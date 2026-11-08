@@ -23,6 +23,8 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
   require Logger
   import AlterneraProxyWeb.NotificationHelpers
 
+  alias AlterneraProxy.Email.DeliveryError
+
   @impl true
   def mount(socket) do
     {:ok, assign(socket, :initialized, false)}
@@ -98,7 +100,7 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
               "Password change validation error for user #{current_user.id}: #{error_messages}"
             )
 
-            {:noreply, notify_error(socket, error_messages)}
+            {:noreply, password_toast(socket, :error, error_messages)}
 
           {:error,
            %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
@@ -106,16 +108,18 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
               "Failed password change attempt for user #{current_user.id}: incorrect current password"
             )
 
-            {:noreply, notify_error(socket, "Current password is incorrect")}
+            {:noreply, password_toast(socket, :error, "Current password is incorrect")}
 
           {:error, error} ->
             Logger.error("Password change error: #{inspect(error)}")
-            {:noreply, notify_error(socket, "Failed to change password. Please try again.")}
+
+            {:noreply,
+             password_toast(socket, :error, "Failed to change password. Please try again.")}
         end
 
       {:error, error} ->
         Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to load user data")}
+        {:noreply, password_toast(socket, :error, "Failed to load user data")}
     end
   end
 
@@ -127,7 +131,8 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
         "Refused email change for user #{socket.assigns.current_user.id}: :multi_user feature not licensed"
       )
 
-      {:noreply, notify_error(socket, "Licensing does not cover changing your email address")}
+      {:noreply,
+       email_toast(socket, :error, "Licensing does not cover changing your email address")}
     end
   end
 
@@ -163,7 +168,7 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
     # satisfies the policy that lets a user read and update themselves.
     case Ash.get(AlterneraProxy.Accounts.User, current_user.id, actor: current_user) do
       {:ok, user_with_password} ->
-        case Ash.update(user_with_password, params, action: :change_email, actor: current_user) do
+        case request_email_change(user_with_password, params, current_user) do
           {:ok, _user} ->
             # What "ok" means depends on whether this installation sends mail,
             # and the sender decided that with a fresh read — so ask the same
@@ -172,13 +177,14 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
               # The stored address does NOT change here: :change_email emails a
               # confirmation link to the new address and applies the change when
               # that link is clicked. Say exactly that — a component's own flash
-              # is dropped, so notify_* (push_event toast) is the channel.
+              # is dropped, so a toast (email_toast/3) is the channel.
               {:noreply,
                socket
                |> assign(:email_enabled, true)
                |> assign(:email_confirmation_sent_to, new_email)
                |> assign(:email_form, to_form(blank_email_form_data()))
-               |> notify_success(
+               |> email_toast(
+                 :success,
                  "Confirmation link sent to #{new_email}. Your current address stays active until you click it."
                )}
             else
@@ -193,7 +199,7 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
               "Email change validation error for user #{current_user.id}: #{inspect(error)}"
             )
 
-            {:noreply, notify_error(socket, email_error_message(errors))}
+            {:noreply, email_toast(socket, :error, email_error_message(errors))}
 
           {:error,
            %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
@@ -201,19 +207,72 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
               "Failed email change attempt for user #{current_user.id}: incorrect current password"
             )
 
-            {:noreply, notify_error(socket, "Current password is incorrect")}
+            {:noreply, email_toast(socket, :error, "Current password is incorrect")}
+
+          # The confirmation link could not be mailed (relay unreachable,
+          # credentials missing, …). The sender raised inside the action's
+          # transaction, so it rolled back: the address, the pending change
+          # and the cooldown stamp are all as they were, and the user can try
+          # again once mail works.
+          {:error, %Ash.Error.Unknown{errors: errors} = error} ->
+            case Enum.find(errors, &match?(%DeliveryError{}, &1)) do
+              %DeliveryError{reason: reason} ->
+                Logger.error(
+                  "Could not send the email-change confirmation for user #{current_user.id}; " <>
+                    "the address is unchanged: #{inspect(reason)}"
+                )
+
+                {:noreply,
+                 email_toast(
+                   socket,
+                   :error,
+                   "Could not send the confirmation email, so your address was not changed. " <>
+                     "Try again later, or ask an administrator to check the email settings."
+                 )}
+
+              nil ->
+                Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
+
+                {:noreply,
+                 email_toast(socket, :error, "Failed to change email address. Please try again.")}
+            end
 
           {:error, error} ->
             Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
 
-            {:noreply, notify_error(socket, "Failed to change email address. Please try again.")}
+            {:noreply,
+             email_toast(socket, :error, "Failed to change email address. Please try again.")}
         end
 
       {:error, error} ->
         Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to load user data")}
+        {:noreply, email_toast(socket, :error, "Failed to load user data")}
     end
   end
+
+  # The confirmation sender runs in the action's after_action hook, whose
+  # return value AshAuthentication ignores, so a mail it cannot send can only
+  # abort the action by raising (`Email.deliver!/2`). Ash wraps that raise in
+  # an `Ash.Error.Unknown` and RAISES it out of the non-bang `Ash.update/3`
+  # rather than returning it; left alone it would take the whole Settings
+  # LiveView down (a LiveComponent runs in its parent's process). Turn it
+  # back into the error tuple the caller already handles.
+  defp request_email_change(user, params, actor) do
+    Ash.update(user, params, action: :change_email, actor: actor)
+  rescue
+    error in Ash.Error.Unknown -> {:error, error}
+  end
+
+  # Each card's notices share one toast id, so a new one replaces the last in
+  # place: a toast lingers for a few seconds, and without this a quick
+  # resubmit showed the earlier error ("Current password is incorrect")
+  # beside the new one as if both were true. Toast only — a component's
+  # flash is dropped, so the notify_* helpers' put_flash did nothing here.
+  defp password_toast(socket, type, message),
+    do: toast(socket, type, message, id: "security-password-notice")
+
+  defp email_toast(socket, type, message),
+    do: toast(socket, type, message, id: "security-email-notice")
 
   # Email is off: the sender applied the change in place of mailing a link,
   # but Ash.update/3 handed back the PRE-confirm struct, so the truth is only
@@ -234,14 +293,14 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
           socket
           |> assign(:current_user, updated)
           |> assign(:email_form, to_form(blank_email_form_data()))
-          |> notify_success("Email address changed to #{new_email}")
+          |> email_toast(:success, "Email address changed to #{new_email}")
         else
           Logger.error(
             "Email change for user #{current_user.id} was accepted but not applied: " <>
               "the stored address is unchanged (email is disabled; see the sender's log line)"
           )
 
-          notify_error(socket, "Failed to change email address. Please try again.")
+          email_toast(socket, :error, "Failed to change email address. Please try again.")
         end
 
       {:error, error} ->
@@ -249,8 +308,9 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
           "Failed to reload user #{current_user.id} after an email change: #{inspect(error)}"
         )
 
-        notify_error(
+        email_toast(
           socket,
+          :error,
           "The email change was submitted, but the page could not be refreshed. Reload to see your current address."
         )
     end
