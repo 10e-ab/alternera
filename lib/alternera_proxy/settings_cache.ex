@@ -773,14 +773,21 @@ defmodule AlterneraProxy.SettingsCache do
     # (This happens AFTER inserts, so there's no empty window)
     stale_keys = MapSet.difference(current_keys, new_keys)
 
-    Enum.each(stale_keys, &delete_settings(table, &1))
+    # A tenant that is gone needs no override generation either: no reader
+    # of its rows is left to compare against it.
+    Enum.each(stale_keys, fn tenant_id ->
+      delete_settings(table, tenant_id)
+      :ets.delete(table, {:context_overrides_generation, tenant_id})
+    end)
 
     # Each tenant's conventions, recipes and context overrides are read
     # again at their next use, so a change another node wrote is seen here
-    # within one refresh.
+    # within one refresh. The overrides are dropped through their
+    # generation (`put_context_overrides/3`), so a read that began before
+    # this refresh cannot cache rows older than another node's write.
     :ets.match_delete(table, {{:conventions, :_}, :_})
     :ets.match_delete(table, {{:recipes, :_}, :_})
-    :ets.match_delete(table, {{:context_overrides, :_}, :_})
+    Enum.each(new_keys, &drop_context_overrides_entry(table, &1))
   end
 
   # Private Functions
