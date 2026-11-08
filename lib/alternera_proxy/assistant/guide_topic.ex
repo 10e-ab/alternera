@@ -23,12 +23,19 @@ defmodule AlterneraProxy.Assistant.GuideTopic do
     * `enabled` — off, the guide is neither searched nor served; the row
       stays.
 
-  At most #{@max_per_tenant} topics a tenant. Tenant admins write the rows; every
+  At most #{@max_per_tenant} topics a tenant, a count before the insert (`validate_room/2`
+  on a create, `MigrationGuides.import/3` for an import's upserts), not a
+  database constraint: two writes at the same moment may both pass it and
+  leave the tenant a topic or two over, which only tenant admins can do and
+  which refuses that tenant's next new topic. Tenant admins write the rows; every
   member reads them; the assistant's conversation key may read and never
   write (`Validations.NotByAssistant` with `fields: :all`): what the model
   is told is the tenant's to decide. A write drops the tenant's cached
   context (`ContextOverrides.refresh/1`, which holds these rows beside the
-  overrides and switches) after its transaction.
+  overrides and switches) after its transaction. Inside an import's outer
+  transaction that drop comes before the commit, which is harmless: it
+  drops and never loads, a reader in between loads what is committed, and
+  the import drops it again once it commits.
   """
 
   use Ash.Resource,
