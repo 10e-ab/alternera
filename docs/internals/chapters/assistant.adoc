@@ -736,7 +736,25 @@ turned-off tenant recipe replaces no shipped one, and the recipes topic
 leaves them out. `ContextReport` gives each switchable part its `item`
 and `enabled?`, counts only the tools that are on in the tool list and
 the totals, and measures a part that is off as it reads when on. The
-switches do not travel in the tenant settings export.
+switches travel in the tenant settings export as its
+`assistant_switches` section (format version 10), `off: [items]`, the
+sorted list of the items turned off (`Hooks.context_switches/1`,
+`ContextOverrides.list_switches/1`); a read that fails leaves the
+section out rather than writing an empty list, which an import reads as
+every item on. The list is the whole set: the import's preview lists
+each item whose state differs here as a field of the section, `on` to
+`off` or back, and Apply makes the file's set the tenant's
+(`Hooks.import_context_switches/3`, `ContextOverrides.import_switches/3`:
+the missing items turned off, the extra rows deleted, in one
+transaction). An item left out (`assistant_switches.<item>` in
+`:leave_out_settings`, noted under the section's `:kept` key, since
+`off` is a list and not a map of fields) keeps its state here. A key
+that is no item (`ContextSwitch.Item.valid?/1`, asked through
+`Hooks.context_switch_item?/1`), or an `off` that is no list, is named
+in the preview's warnings with `Item.refusal/0` and refuses the whole
+section at Apply, as one failed settings group, while the rest of the
+file imports. A file without the section, any version 9 one among them,
+leaves the switches as they are.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

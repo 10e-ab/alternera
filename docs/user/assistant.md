@@ -313,7 +313,9 @@ turned off carries an **Off** badge and is no longer given to the model:
 The tool list and the totals at the top count only what is on; a part
 that is off still shows its size, so turning it back on shows what it
 adds. Only tenant administrators turn parts off and on, and the
-assistant may not.
+assistant may not. Which parts are off travels with the tenant's
+settings in an export, and an import makes the file's choice this
+tenant's (see [Export and import](import-export.md#importing)).
 
 When a release changes a shipped text you edited, the part says **shipped
 text changed** and the tab shows a notice. Your text still stands; open

@@ -476,6 +476,10 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       # Not Tenant fields: the tenant's own texts for what the assistant
       # reads (`Assistant.ContextOverride`, format version 9), by part.
       "assistant" => assistant_section(tenant),
+      # Nor these: the items the tenant turned off in what the assistant
+      # reads (`Assistant.ContextSwitch`, format version 10). The list is
+      # the whole set: an import makes it the target's.
+      "assistant_switches" => assistant_switches_section(tenant),
       # Redaction is destructive at record time: the source destroyed these
       # values before storing anything. Its own block keeps that visible to an
       # operator reading the file; the importer feeds it to the same masking
@@ -526,6 +530,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         "access_token_lifetime_s" => tenant.access_token_lifetime_s
       }
     }
+    # A switches read that failed leaves its section out (see below).
+    |> Map.reject(&match?({"assistant_switches", nil}, &1))
   end
 
   @doc """
@@ -875,6 +881,16 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
       {:error, _error} ->
         %{}
+    end
+  end
+
+  # The items the tenant turned off, sorted. A read that fails is logged by
+  # the hook; the section is then left out (no statement), never written as
+  # an empty list, which an import would read as "every item on".
+  defp assistant_switches_section(tenant) do
+    case Hooks.context_switches(tenant.id) do
+      {:ok, rows} -> %{"off" => rows |> Enum.map(& &1.item) |> Enum.sort()}
+      {:error, _error} -> nil
     end
   end
 

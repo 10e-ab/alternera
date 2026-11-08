@@ -60,11 +60,16 @@ defmodule AlterneraProxy.ExportImport.Format do
       hash of the shipped text it was written against. A version 8
       document has no such section and the importer treats a missing
       section as no statement, so nothing is converted.
+    * 10 — the tenant settings carry an `assistant_switches` section:
+      `off`, the items the tenant turned off in what the assistant reads
+      (`Assistant.ContextSwitch`), the whole set, which an import makes
+      the tenant's. A version 9 document has no such section and leaves
+      the tenant's switches as they are, so nothing is converted.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 9
+  @current_version 10
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -106,6 +111,10 @@ defmodule AlterneraProxy.ExportImport.Format do
   # A version 8 document has no `assistant` settings section: nothing to
   # convert (see version 9 above).
   def migrate(data, 8), do: migrate(data, 9)
+
+  # A version 9 document has no `assistant_switches` section: nothing to
+  # convert (see version 10 above).
+  def migrate(data, 9), do: migrate(data, 10)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

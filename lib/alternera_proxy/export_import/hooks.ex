@@ -47,6 +47,30 @@ defmodule AlterneraProxy.ExportImport.Hooks do
             ) ::
               {:ok, non_neg_integer()} | {:error, String.t(), term()}
 
+  @doc """
+  `Assistant.ContextOverrides.list_switches/1`: the items the tenant
+  turned off in what the assistant reads (`Assistant.ContextSwitch`), for
+  the settings export (format version 10).
+  """
+  @callback context_switches(tenant_id :: String.t()) ::
+              {:ok, [struct()]} | {:error, term()}
+
+  @doc """
+  `Assistant.ContextOverrides.import_switches/3`: makes an import's list
+  of item keys the tenant's set of items turned off, as `actor`.
+  """
+  @callback import_context_switches(off :: [term()], tenant_id :: String.t(), actor :: term()) ::
+              {:ok, %{off: non_neg_integer(), on: non_neg_integer()}}
+              | {:error, String.t(), term()}
+
+  @doc """
+  `Assistant.ContextSwitch.Item.valid?/1` and `refusal/0`: whether a key
+  from a file is an item a switch may have, and what one that is not is
+  told, for the import's preview.
+  """
+  @callback context_switch_item?(item :: term()) :: boolean()
+  @callback context_switch_refusal() :: String.t()
+
   @doc "See `c:import_recipe_create/3`."
   def import_recipe_create(attrs, tenant_id, actor),
     do: impl().import_recipe_create(attrs, tenant_id, actor)
@@ -57,6 +81,19 @@ defmodule AlterneraProxy.ExportImport.Hooks do
   @doc "See `c:import_context_overrides/3`."
   def import_context_overrides(overrides, tenant_id, actor),
     do: impl().import_context_overrides(overrides, tenant_id, actor)
+
+  @doc "See `c:context_switches/1`."
+  def context_switches(tenant_id), do: impl().context_switches(tenant_id)
+
+  @doc "See `c:import_context_switches/3`."
+  def import_context_switches(off, tenant_id, actor),
+    do: impl().import_context_switches(off, tenant_id, actor)
+
+  @doc "See `c:context_switch_item?/1`."
+  def context_switch_item?(item), do: impl().context_switch_item?(item)
+
+  @doc "See `c:context_switch_refusal/0`."
+  def context_switch_refusal, do: impl().context_switch_refusal()
 
   @doc "See `c:import_recipe_replace/3`."
   def import_recipe_replace(recipe, attrs, actor),

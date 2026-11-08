@@ -40,8 +40,7 @@ defmodule AlterneraProxy.ExportImport.ContextOverrideImportTest do
 
   test "the settings export carries the overrides by part", %{source: source} do
     exported = Exporter.export_settings(source)
-    assert exported["format_version"] == 9
-    assert Format.current_version() == 9
+    assert exported["format_version"] == Format.current_version()
 
     assert %{
              "guide:core" => %{"text" => "Our core.", "shipped_hash" => core_hash},
