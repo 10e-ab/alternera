@@ -278,8 +278,9 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @doc """
   Writes the overrides of an import, each `%{"part" => _, "text" => _,
   "shipped_hash" => _}`, as `actor`: `{:ok, written}`, or the first
-  refusal as `{:error, part, error}`. The hash travels as it was, so a
-  part whose shipped text differs here shows as stale.
+  refusal as `{:error, part, error}`, the rows before it written (one
+  action each, no transaction around them). The hash travels as it was,
+  so a part whose shipped text differs here shows as stale.
   """
   @spec import(String.t(), [map()], term()) ::
           {:ok, non_neg_integer()} | {:error, String.t(), term()}

@@ -286,7 +286,10 @@ data-access level and the line about files and commands.
 A tool's description is read by every MCP client in the tenant, not the
 sidebar's assistant alone: an external client on
 [`/mcp`](mcp.md) and a local model get the same list, and the Tools
-table says so. The tool's input schema and what it does stay as shipped.
+table says so. A tenant administrator who edits one is therefore writing
+text that every member's client, and every model they use, reads as the
+tool's own words; the same trust the tenant's settings already carry.
+The tool's input schema and what it does stay as shipped.
 
 When a release changes a shipped text you edited, the part says **shipped
 text changed** and the tab shows a notice. Your text still stands; open

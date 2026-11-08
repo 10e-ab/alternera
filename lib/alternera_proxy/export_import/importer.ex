@@ -2896,12 +2896,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
           {:ok, _count} ->
             {updated + 1, unchanged, errors}
 
+          # The parts before it in the file are written: the rows go in
+          # one by one, with no transaction around them.
           {:error, part, error} ->
             Logger.error(
               "Failed to import the assistant context override #{part}: #{inspect(error)}"
             )
 
-            {updated, unchanged, ["assistant #{part}: #{one_line(error)}" | errors]}
+            {updated, unchanged,
+             [
+               "assistant #{part}: #{one_line(error)} (the parts before it in the file " <>
+                 "were written)"
+               | errors
+             ]}
         end
     end
   end

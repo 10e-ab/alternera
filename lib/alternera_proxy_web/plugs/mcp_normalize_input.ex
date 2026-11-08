@@ -101,9 +101,20 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
         ContextOverrides.for_tenant(tenant_id) == %{} ->
           body
 
+        # A chunked answer has no body here: the list would go out with
+        # the shipped descriptions. AshAi answers a list whole today; the
+        # log says so the day it does not.
+        body == "" ->
+          Logger.warning(
+            "[McpNormalizeInput] tools/list for tenant #{tenant_id} was sent without a " <>
+              "body to rewrite (chunked?); the tenant's tool descriptions did not apply"
+          )
+
+          body
+
         String.starts_with?(body, ["{", "["]) ->
           case Jason.decode(body) do
-            {:ok, decoded} -> Jason.encode!(describe(decoded, tenant_id))
+            {:ok, decoded} -> reencode(decoded, describe(decoded, tenant_id), body)
             {:error, _error} -> body
           end
 
@@ -113,8 +124,11 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
           |> Enum.map_join("\n", fn
             "data: " <> json = line ->
               case Jason.decode(json) do
-                {:ok, decoded} -> "data: " <> Jason.encode!(describe(decoded, tenant_id))
-                {:error, _error} -> line
+                {:ok, decoded} ->
+                  "data: " <> reencode(decoded, describe(decoded, tenant_id), json)
+
+                {:error, _error} ->
+                  line
               end
 
             line ->
@@ -124,6 +138,10 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
 
     Plug.Conn.resp(conn, conn.status, rewritten)
   end
+
+  # The body as it was when no description changed: nothing to re-encode.
+  defp reencode(decoded, decoded, body), do: body
+  defp reencode(_decoded, described, _body), do: Jason.encode!(described)
 
   defp describe(%{"result" => %{"tools" => tools} = result} = message, tenant_id)
        when is_list(tools),
