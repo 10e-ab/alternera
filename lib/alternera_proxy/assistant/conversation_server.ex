@@ -765,7 +765,14 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
          {:ok, conversation} <- touch(state.conversation) do
       state = %{state | conversation: conversation}
       turn_id = Ecto.UUID.generate()
-      user_row = append(state, %{turn_id: turn_id, kind: :user, text: text})
+
+      place =
+        case page_context do
+          %PageContext{place: place} -> PageContext.place_label(place)
+          _other -> nil
+        end
+
+      user_row = append(state, %{turn_id: turn_id, kind: :user, text: text, place: place})
 
       resume? = is_binary(conversation.agent_session_id)
       session_id = conversation.agent_session_id || Ecto.UUID.generate()

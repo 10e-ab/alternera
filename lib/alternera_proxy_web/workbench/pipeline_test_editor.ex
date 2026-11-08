@@ -248,6 +248,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
       class="alternera-flow-details overflow-auto"
       aria-label="Test"
       data-test-view={@view? && "true"}
+      data-place={
+        match?(%{kind: :step, step_id: id} when is_binary(id), @section) && "step:#{@section.step_id}"
+      }
     >
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">

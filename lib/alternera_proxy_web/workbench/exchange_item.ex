@@ -168,7 +168,13 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="text-sm">
+    <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
+    <div
+      id={Workbench.item_dom_id(@key)}
+      data-workbench-item={@key}
+      data-place-private
+      class="text-sm"
+    >
       <.http_exchange_details
         exchange={@state.exchange}
         timezone={@timezone}

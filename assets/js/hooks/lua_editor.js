@@ -37,6 +37,10 @@
 // come in as "editing:remote-carets" [{client_id, name, color, offset}] on
 // the textarea (the latest also as textarea.editingRemoteCarets, for an
 // editor that opens later) and are drawn by CodeMirror.
+//
+// The assistant's place (assets/js/assistant_place.js): the lines the
+// selection covers go out as the DOM event "alternera:code-lines" {from,
+// to} on the textarea (bubbling) when they change while it has the focus.
 
 let loader = null;
 
@@ -127,6 +131,9 @@ export default {
       },
       onCaret: (offset) => {
         this.el.dispatchEvent(new CustomEvent("editing:caret", { bubbles: true, detail: { offset } }));
+      },
+      onLines: (lines) => {
+        this.el.dispatchEvent(new CustomEvent("alternera:code-lines", { bubbles: true, detail: lines }));
       },
     });
 

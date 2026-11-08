@@ -24,7 +24,9 @@
     data-pause-on-focus-lost={to_string(@pause_on_focus_lost)}
   >
   </div>
-  <div id="monitor-container">
+  <%!-- data-place-private: recorded traffic; the assistant's place keeps
+       what it reads here from a tenant that does not let it read traffic. --%>
+  <div id="monitor-container" data-place-private>
     <%!-- Header Section --%>
     <div class="mb-4">
       <h1 class="text-2xl font-bold text-gray-900 dark:text-white">

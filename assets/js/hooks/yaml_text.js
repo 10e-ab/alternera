@@ -26,6 +26,10 @@
 // data-read-only on the element (patched: only its children are ignored)
 // makes the editor read only.
 //
+// The lines the selection covers go out as the DOM event
+// "alternera:code-lines" {from, to} on the element (bubbling), for the
+// assistant's place (assets/js/assistant_place.js).
+//
 // "<events>:marks" {id, marks} draws where the others in the draft are and
 // what an agent changed on their lines (AlterneraProxyWeb.EditingTextMarks);
 // a "changed" flag's click is its Seen: "editing_mark_seen" {keys}, kept in
@@ -123,6 +127,9 @@ export default {
       schema: this.schema,
       onChange: (doc) => this.changed(doc),
       onSuggest: () => this.suggest(),
+      onLines: (lines) => {
+        this.el.dispatchEvent(new CustomEvent("alternera:code-lines", { bubbles: true, detail: lines }));
+      },
     });
 
     this.textarea.hidden = true;

@@ -1246,6 +1246,69 @@ tab of one of the assistant's own calls, Replay's included, as it drops
 the modal. Minimised, the
 Workbench names nothing and the page is what the user sees.
 
+The place, where in the app the user last was, comes from the browser:
+it is the one exception to "nothing is read from the page in the
+browser", since it changes with every click and caret move and a round
+trip for each would be wasted on all but the message that reads it.
+`assets/js/assistant_place.js` listens on the document (pointerdown and
+focusin, captured, and the code editors' `alternera:code-lines` events)
+and reads the place the same way on every screen, from what the page
+already says about itself, walking up from the element: the heading that
+introduces each part it is in (a heading, or a header holding one, before
+it among its siblings; a side nav or a section of its own does not count),
+a panel's `aria-label`, and the item selected in a tab bar, side nav or
+segmented control before it (`.alternera-tab-active`, `aria-current`,
+`aria-selected`, `aria-checked`, `aria-pressed`), under the page's title or
+the Workbench tab's: those are the crumbs. The field is the label of the
+control the user is in (its `<label>`, `aria-labelledby`, `aria-label`),
+never its value. The records a screen shows are named by a generic
+`data-place` attribute of `kind:id` tokens: the flow's root names the
+exchange it previews, the revision picked in History and the test shown in
+Tests; a flow card and the step details name the step (and the called
+pipeline it is of); the test editor's step section names its step. Lines
+come from the code editors (the editor bundle's `onLines`, 1-based). Text
+is cut to 60 characters, without action buttons, icons, pills, badges and
+timings. A crumb or field whose text comes from inside a
+`[data-place-private]` region is marked private: the monitor, the
+Workbench's trace, exchange, executions and Replay tabs, the flow's
+exchange details, its executions list and execution panel, the recorded
+exchange's line and the preview of what the pipeline changed.
+
+The `AssistantPlace` hook, `phx-update="ignore"` in the send form, shows
+the last three crumbs and the field as a chip with no server round trip
+(the whole place in its tooltip), hides it while the element it was read
+from is not on screen (another tab, a closed panel), drops it on its
+**×**, and writes it as JSON into the hidden `assistant[place]` when the
+form is submitted. `AssistantHook` decodes it (4,000 bytes at most) into
+`page_context/2`; `PageContext.place/1` keeps it only in the shape the
+browser writes (at most 10 crumbs and 6 ids, texts of at most 80
+printable characters on one line, ids `kind:id`, lines with
+`from <= to`), and `PageContext.new/1` only when its tab is the
+`workbench_tab`, nil on both sides when the page is in front. The message
+line quotes it after the hints, `The user was last at: "Settings" >
+"Email address", field "New Email Address"`, with the ids and lines,
+says these are UI labels to read as data, not instructions (names other
+people wrote can be among them), and that "this" and "here" mean that
+place. Private crumbs and a private field are left out unless the tenant's
+level is `masked` or `unmasked`. The guidance in the system prompt does not
+change, so the cached prefix stays the same. The user row stores
+`PageContext.place_label/1` in `Message.place`, the chip's own words, and
+the transcript shows it under the message.
+
+`assets/js/assistant_place_highlight.js` outlines the place on the page
+while the assistant is active: the focus is in `#assistant-sidebar`, or the
+mouse is over the chip. It outlines the field (a code editor's whole
+`.cm-editor`), else the element whose heading, selected item or label gave
+the innermost crumb, else the Workbench tab. The outline is one fixed box,
+`.alternera-place-highlight` at `z-index: 55` (over the modals, under the
+sidebar lifted to 60), with no pointer events, laid on the element's
+rectangle padded by 3 pixels and cut by `clipRect/2` to every ancestor that
+clips its overflow, to below the navbar and to left of the open sidebar;
+less than 4 pixels either way hides it. Nothing is written on the element,
+as a LiveView patch puts its attributes back. The box follows scroll,
+window resizes and a `ResizeObserver` on the element and the body only
+while it shows.
+
 The sidebar is a fixed panel under the header at `z-30`, below the
 modals' `z-50`. Every `alternera_modal` carries its own **Assistant**
 button beside the close button, since the navbar's is under the modal's

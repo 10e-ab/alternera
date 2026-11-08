@@ -257,7 +257,13 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="h-full min-h-0">
+    <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
+    <div
+      id={Workbench.item_dom_id(@key)}
+      data-workbench-item={@key}
+      data-place-private
+      class="h-full min-h-0"
+    >
       <.live_component
         module={ReplayModal}
         id={Workbench.item_dom_id(@key) <> "-replay"}

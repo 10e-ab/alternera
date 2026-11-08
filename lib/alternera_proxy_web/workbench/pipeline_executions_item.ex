@@ -104,7 +104,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
+    <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
+    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} data-place-private>
       <.pipeline_executions_modal_body
         executions={@state.executions}
         changes={@state.changes}

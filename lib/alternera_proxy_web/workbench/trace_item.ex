@@ -127,7 +127,12 @@ defmodule AlterneraProxyWeb.Workbench.TraceItem do
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={AlterneraProxyWeb.Workbench.item_dom_id(@key)} data-workbench-item={@key}>
+    <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
+    <div
+      id={AlterneraProxyWeb.Workbench.item_dom_id(@key)}
+      data-workbench-item={@key}
+      data-place-private
+    >
       <.trace_modal_body
         modal={@modal}
         timezone={@timezone}

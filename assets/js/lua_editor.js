@@ -832,7 +832,11 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest) {
 // Opens an editor in `parent` holding `doc`. `onChange(doc)` hears every
 // change the user makes (not the ones `setDoc` brings in); `onCaret(offset)`
 // hears the caret's place while the editor has the focus, and null when it
-// loses it. `language` is "lua" (the default), "lua_mock", "json_template",
+// loses it. `onLines({from, to})` hears the lines the selection covers
+// (1-based, `from` <= `to`; one line for a bare caret) while the editor has
+// the focus, only when they change, and is not told when the focus goes:
+// the assistant's place (assets/js/assistant_place.js) keeps the last
+// lines. `language` is "lua" (the default), "lua_mock", "json_template",
 // "pipeline_yaml" or "test_yaml".
 function create({
   parent,
@@ -842,6 +846,7 @@ function create({
   isDark,
   onChange,
   onCaret,
+  onLines,
   labelledBy,
   label,
   language,
@@ -853,6 +858,7 @@ function create({
   const tooltipConf = new Compartment();
   let fieldTree = buildFieldTree(fields);
   let pipelineSchema = schema || {};
+  let lastLines = null;
 
   const view = new EditorView({
     parent,
@@ -898,6 +904,17 @@ function create({
         remoteCaretTheme,
         textMarks,
         textMarkTheme,
+
+        EditorView.updateListener.of((update) => {
+          if (!onLines || !update.view.hasFocus) return;
+          if (!(update.selectionSet || update.focusChanged || update.docChanged)) return;
+          const { from, to } = update.state.selection.main;
+          const doc = update.state.doc;
+          const lines = { from: doc.lineAt(from).number, to: doc.lineAt(to).number };
+          if (lastLines && lastLines.from === lines.from && lastLines.to === lines.to) return;
+          lastLines = lines;
+          onLines(lines);
+        }),
 
         EditorView.updateListener.of((update) => {
           if (!onCaret) return;

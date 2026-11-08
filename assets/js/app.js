@@ -54,6 +54,9 @@ import ListChangeMarks from "./hooks/list_change_marks";
 import DocsHash from "./hooks/docs_hash";
 import AssistantTranscript from "./hooks/assistant_transcript";
 import AssistantInput from "./hooks/assistant_input";
+import AssistantPlace from "./hooks/assistant_place";
+import { initAssistantPlace } from "./assistant_place";
+import { initPlaceHighlight } from "./assistant_place_highlight";
 import StepsScrollAnchor from "./hooks/steps_scroll_anchor";
 import { SortableSteps, SortableGroupBy, SortableColumns, SortableConditions, SortableNodes } from "./hooks/sortable";
 import { ConnectionTimer, PendingTimer } from "./hooks/elapsed_timer";
@@ -2227,6 +2230,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     DocsHash: DocsHash,
     AssistantTranscript: AssistantTranscript,
     AssistantInput: AssistantInput,
+    AssistantPlace: AssistantPlace,
     StepsScrollAnchor: StepsScrollAnchor,
     OverflowTabs: OverflowTabs,
     ReplayLayout: ReplayLayout,
@@ -2546,6 +2550,8 @@ liveSocket.connect();
 ensureToastRegion();
 initKeyboardShortcuts();
 initLiveLinkUrls();
+initAssistantPlace();
+initPlaceHighlight();
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()
 // >> liveSocket.enableLatencySim(1000)  // enabled for duration of browser session

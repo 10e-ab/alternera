@@ -275,6 +275,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @state.details_tab == :executions && Jason.encode!(FlowExecutions.shared_params(@state))
       }
       data-test-editing={@test_editing? && "true"}
+      data-place={flow_place_ids(@state)}
       class="alternera-flow alternera-card"
     >
       <%!-- The rows above the tab's content stay at the top of what
@@ -2019,6 +2020,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <button
           type="button"
           data-flow-node={@node.path}
+          data-place={"step:#{@node.id}"}
           data-flow-draggable={draggable?(@node, @ctx) && "true"}
           class="alternera-flow-container-head flex-1 border-b-0 pl-1"
           title={@node.description || @node.summary}
@@ -2055,6 +2057,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <div
       id={"#{@ctx.id}-node-#{@node.path}"}
       data-flow-node={@node.path}
+      data-place={"step:#{@node.id}"}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
         "alternera-flow-node relative",
@@ -2145,6 +2148,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <.call_toggle node={@node} ctx={@ctx} open />
         <div
           data-flow-node={@node.path}
+          data-place={"step:#{@node.id}"}
           data-flow-draggable={draggable?(@node, @ctx) && "true"}
           class="alternera-flow-container-head flex-1 border-b-0 pl-1"
           title={@node.description || summary(@node, @ctx.called, @ctx.script_called)}
@@ -2176,6 +2180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       :if={@frames == []}
       id={"#{@ctx.id}-node-#{@node.path}"}
       data-flow-node={@node.path}
+      data-place={"step:#{@node.id}"}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
         "alternera-flow-node relative",
@@ -2237,6 +2242,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-#{@node.path}"}
       data-flow-node={@node.path}
+      data-place={"step:#{@node.id}"}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
         "alternera-flow-node",
@@ -2317,6 +2323,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <button
         type="button"
         data-flow-node={@node.path}
+        data-place={"step:#{@node.id}"}
         data-flow-draggable={draggable?(@node, @ctx) && "true"}
         class="alternera-flow-container-head"
         title={@node.description}
@@ -2986,7 +2993,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp preview_exchange_line(assigns) do
     ~H"""
-    <div class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+    <div
+      class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300"
+      data-place-private
+    >
       <span class="alternera-pill alternera-pill-gray">{preview_kind_label(@preview.kind)}</span>
       <span :if={exchange_label(@preview.exchange)} class="min-w-0 truncate font-mono">
         {exchange_label(@preview.exchange)}
@@ -3037,7 +3047,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Step details">
+    <%!-- data-place: the ids the assistant's place names when the user is
+         in here (assets/js/assistant_place.js). --%>
+    <aside
+      id={"#{@id}-details"}
+      class="alternera-flow-details"
+      aria-label="Step details"
+      data-place={place_ids(@node, @pipeline_id)}
+    >
       <%!-- What an agent changed here: its pill on the canvas says so. --%>
       <div :if={@collab} class="px-3 pb-2">
         <EditingPresence.node_mark_panel
@@ -3481,6 +3498,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     do: not FlowParallel.parallel?(state)
 
   defp execution_tabs?(_state), do: false
+
+  # The records the flow shows, as the assistant's place names them
+  # (`data-place`, assets/js/assistant_place.js): the exchange it previews,
+  # the revision picked in History, the test shown in Tests.
+  defp flow_place_ids(state) do
+    exchange =
+      case state.preview do
+        %{exchange_id: id} when is_binary(id) -> "exchange:" <> id
+        _none -> nil
+      end
+
+    revision =
+      case state do
+        %{details_tab: :history, history: %{picked: picked}} when is_integer(picked) ->
+          "revision:#{picked}"
+
+        _other ->
+          nil
+      end
+
+    test =
+      case FlowTestEditing.shown(state) do
+        %{test: %{id: id}} when not is_nil(id) -> "test:#{id}"
+        _none -> nil
+      end
+
+    case Enum.reject([exchange, revision, test], &is_nil/1) do
+      [] -> nil
+      ids -> Enum.join(ids, " ")
+    end
+  end
+
+  # A step's details: its id, and the called pipeline it is of when it is
+  # not the flow's own.
+  defp place_ids(node, pipeline_id) do
+    step = "step:#{node.id}"
+
+    if node.pipeline_id && node.pipeline_id != pipeline_id,
+      do: step <> " pipeline:#{node.pipeline_id}",
+      else: step
+  end
 
   defp execution_tab?(state), do: execution_tabs?(state) and state.executions.panel == :execution
 

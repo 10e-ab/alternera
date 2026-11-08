@@ -399,6 +399,20 @@ error it got.
   in focus and which others are shown in its panes, so "this pipeline"
   means the one you are looking at even when several editors are open.
   It reads the thing itself through a tool, under the rules below.
+- The agent also knows where on the page you last were, on every page:
+  the headings, tabs and panels around what you clicked, the label of
+  the field you were in (never what you typed in it), the step, test or
+  exchange shown there, and the lines you selected in a script or in a
+  Text layout. A chip above the message box shows what it will be told,
+  such as `Email address › New Email Address` or `Script › Source ·
+  lines 3–6`, with the whole path in its tooltip. It follows you as you
+  move, and clicking into the message box does not change it. While you
+  are in the assistant, or point at the chip, a thin outline marks that
+  place on the page. Its **×** leaves it out until you go somewhere else. The sent message keeps the
+  chip, so you can see later what each question was about. "This" or
+  "here" in a message means that place. What it reads in a view of
+  recorded traffic is left out where the tenant does not let the agent
+  read traffic.
 
 The conversation's heading names its backend and carries these controls:
 
