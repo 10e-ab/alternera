@@ -32,10 +32,13 @@ defmodule AlterneraProxy.Assistant.ContextOverride do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  alias AlterneraProxy.Assistant.ContextOverride.Part
   alias AlterneraProxy.Assistant.ContextOverrides
 
-  # The key's pattern lives with the resolver (`ContextOverrides.part_pattern/0`).
-  @part ContextOverrides.part_pattern()
+  # The key's pattern has a module of its own, so that this resource and
+  # `ContextOverrides` (which calls it at run time) never compile against
+  # each other.
+  @part Part.pattern()
 
   postgres do
     table "assistant_context_overrides"

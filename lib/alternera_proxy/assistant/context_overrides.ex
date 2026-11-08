@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
 
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverride
+  alias AlterneraProxy.Assistant.ContextOverride.Part
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
@@ -51,13 +52,9 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @system_prompt "system_prompt"
   @guide_core "guide:core"
 
-  # The one pattern a part key matches; the resource's constraint reads it
-  # from here (a literal, as the regex call-site test asks).
-  @part_pattern ~r/\A(system_prompt|guide:[a-z0-9_\-]{1,80}|tool:[a-z0-9_]{1,80})\z/
-
   @doc "The pattern a part's key matches."
   @spec part_pattern() :: Regex.t()
-  def part_pattern, do: @part_pattern
+  defdelegate part_pattern, to: Part, as: :pattern
 
   @doc "The part key of the system prompt."
   @spec system_prompt_part() :: String.t()
@@ -69,8 +66,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
 
   @doc "Whether `part` is a key an override may have (`part_pattern/0`)."
   @spec part?(term()) :: boolean()
-  def part?(part) when is_binary(part), do: Regex.match?(@part_pattern, part)
-  def part?(_part), do: false
+  defdelegate part?(part), to: Part, as: :valid?
 
   @doc """
   The budget (`Assistant.ContextBudget`) an override of `part` counts
