@@ -816,7 +816,10 @@ field, and the import writes them in one transaction by slug
 other topics as they are. The upsert skips the create action's room
 check, so `import/3` holds the cap itself: the slugs the tenant does not
 have yet must fit beside the ones it has, or the first one past the cap
-refuses the section.
+refuses the section. The upsert keeps the slug the file names, so
+`GuideTopic.validate_topic/2` refuses one that `GuideTopic.slug/1` would
+change (a leading, trailing or doubled underscore, besides the
+attribute's `[a-z0-9_]+` pattern): no `migrate:` name would reach it.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

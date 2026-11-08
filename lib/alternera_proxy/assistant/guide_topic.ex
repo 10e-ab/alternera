@@ -154,8 +154,8 @@ defmodule AlterneraProxy.Assistant.GuideTopic do
   end
 
   @doc false
-  # The text within the budget, a slug the title gave, and a platform for a
-  # migration guide.
+  # The text within the budget, a slug a title could give, and a platform
+  # for a migration guide.
   def validate_topic(changeset, _context) do
     text = Ash.Changeset.get_attribute(changeset, :text)
     slug = Ash.Changeset.get_attribute(changeset, :slug)
@@ -173,6 +173,14 @@ defmodule AlterneraProxy.Assistant.GuideTopic do
 
       slug == "" ->
         {:error, field: :title, message: "needs a letter or a digit"}
+
+      # An import's `put` names its slug: one a title could not give (a
+      # hand-edited file) would be a topic no `migrate:` name reaches.
+      is_binary(slug) and slug != slug(slug) ->
+        {:error,
+         field: :slug,
+         message:
+           "is lowercase letters, digits and single underscores, as a title gives (#{slug(slug)})"}
 
       kind == :migration and platform in [nil, ""] ->
         {:error,

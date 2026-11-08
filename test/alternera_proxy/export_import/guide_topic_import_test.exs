@@ -170,6 +170,34 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
     assert topics(target) == %{}
   end
 
+  test "a slug no title could give (a hand-edited file) is refused", %{
+    target: target,
+    target_admin: admin
+  } do
+    import = fn slug ->
+      Exporter.to_yaml(%{
+        "format_version" => 11,
+        "resource_type" => "tenant_settings",
+        "assistant_guides" => %{
+          slug => %{"title" => "From Acme", "source_platform" => "Acme", "text" => "x"}
+        }
+      })
+      |> Importer.apply_import(target.id, :update_existing, actor: admin)
+    end
+
+    # Outside the attribute's `[a-z0-9_]+` pattern.
+    assert {:ok, %{settings: %{failed: 1, errors: [error]}}} = import.("From Acme!")
+    assert error =~ "assistant_guides From Acme!: slug"
+
+    # Within it, yet no title gives a leading or a doubled underscore.
+    assert {:ok, %{settings: %{failed: 1, errors: [error]}}} = import.("_from__acme")
+    assert error =~ "assistant_guides _from__acme: slug"
+    assert error =~ "as a title gives (from_acme)"
+    assert error =~ "none of the section was written"
+
+    assert topics(target) == %{}
+  end
+
   test "new topics past the tenant's cap are refused; replacing one is not", %{
     target: target,
     target_admin: admin
