@@ -39,7 +39,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
     Application.put_env(:alternera_proxy, :streaming_bridge_h1_to_h2, true)
     on_exit(fn -> Application.delete_env(:alternera_proxy, :streaming_bridge_h1_to_h2) end)
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     :ok
   end
 

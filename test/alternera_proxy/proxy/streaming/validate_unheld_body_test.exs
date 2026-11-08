@@ -52,7 +52,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       end
     end)
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     :ok
   end
 

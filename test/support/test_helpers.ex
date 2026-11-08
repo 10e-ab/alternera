@@ -454,4 +454,36 @@ defmodule AlterneraProxy.TestHelpers do
     features = Map.new(AlterneraProxy.Licensing.configured_features())
     AlterneraProxy.Licensing.put_test_override(:features, Map.put(features, flag, enabled?))
   end
+
+  @doc """
+  Registers the calling test process under `name`, for an upstream plug
+  that reports back to the test by that name.
+
+  The previous test's process may still hold it: ExUnit's runner moves on
+  when a test reports `:test_finished`, and the test process exits only
+  after sending that, so a plain `Process.register/2` in `setup` fails now
+  and then with "the name is already taken". This waits for that holder
+  to exit first.
+  """
+  @spec register_gate!(atom(), timeout()) :: true
+  def register_gate!(name, timeout \\ 5_000) when is_atom(name) do
+    case Process.whereis(name) do
+      nil ->
+        :ok
+
+      pid when pid == self() ->
+        :ok
+
+      pid ->
+        ref = Process.monitor(pid)
+
+        receive do
+          {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+        after
+          timeout -> raise "#{inspect(name)} is still held by #{inspect(pid)} after #{timeout} ms"
+        end
+    end
+
+    if Process.whereis(name) == self(), do: true, else: Process.register(self(), name)
+  end
 end

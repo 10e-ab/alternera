@@ -38,7 +38,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecTerminationTest do
       end
     end)
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     tenant = AlterneraProxy.TestHelpers.create_tenant(%{})
     %{tenant: tenant}
   end

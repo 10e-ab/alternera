@@ -67,7 +67,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingRowTest do
 
     drain_holder_registry()
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     on_exit(fn -> StreamBuffer.unsubscribe(self()) end)
 
     :ok

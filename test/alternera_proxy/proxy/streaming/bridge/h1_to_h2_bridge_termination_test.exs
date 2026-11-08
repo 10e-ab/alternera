@@ -36,7 +36,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2BridgeTerminationTest do
     Application.put_env(:alternera_proxy, :streaming_bridge_h1_to_h2, true)
     on_exit(fn -> Application.delete_env(:alternera_proxy, :streaming_bridge_h1_to_h2) end)
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     # H2-only outbound makes `h1_outbound_disallowed?/1` true, so the forwarder
     # auto-engages the H1→H2 translator instead of the H1 pool.
     tenant = AlterneraProxy.TestHelpers.create_tenant(%{allowed_outbound_protocols: [:h2c, :h2]})
