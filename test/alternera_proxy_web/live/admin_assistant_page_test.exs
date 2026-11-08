@@ -157,26 +157,25 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
 
       # One Assistant card: the installation's, with the tenant's data
       # access in it. No tenant card, so no second switch. Like the page's
-      # other sections it shows the saved settings; Edit opens the form.
+      # other settings it is an open form that edits in place.
       refute has_element?(view, "#tenant-settings-assistant")
-      refute has_element?(view, "#system-assistant-form")
-      assert has_element?(view, "#system-assistant-data-access-value", "Configuration only")
-      assert has_element?(view, "#system-assistant-backend-claude_code-summary", "Ready")
-
-      # Cancel closes the form and keeps what was saved.
-      view |> element("#system-assistant-edit") |> render_click()
       assert has_element?(view, "#system-assistant-form", "Turn on the assistant")
       refute has_element?(view, "#system-assistant-backend-claude_code-shared")
+      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
 
+      # A change counts in the save bar, the tenant page asks before
+      # leaving, and Discard puts back what was saved.
       view
       |> form("#system-assistant-form", %{"assistant" => %{"retention_days" => "abc"}})
       |> render_change()
 
-      view |> element("#system-assistant-cancel") |> render_click()
-      refute has_element?(view, "#system-assistant-form")
-      assert has_element?(view, "#system-assistant-retention-days-value", "30 days")
+      assert has_element?(view, "#system-assistant-unsaved", "1 unsaved change")
+      view |> element("#tenant-nav-overview") |> render_click()
+      assert has_element?(view, "#system-assistant-leave-question", "open Overview")
+      view |> element("#system-assistant-keep-editing") |> render_click()
 
-      view |> element("#system-assistant-edit") |> render_click()
+      view |> element("#system-assistant-discard") |> render_click()
+      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
       refute has_element?(view, "#system-assistant-retention-days-wrap", "whole number")
 
       assert has_element?(
@@ -195,9 +194,13 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
       assert Ash.get!(AlterneraProxy.Accounts.Tenant, tenant.id, authorize?: false).assistant_data_access ==
                :masked
 
-      # Save closes the form too, and the summary shows the saved level.
-      refute has_element?(view, "#system-assistant-form")
-      assert has_element?(view, "#system-assistant-data-access-value", "Traffic, masked")
+      # The form stays open on the saved level, with nothing unsaved.
+      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+
+      assert has_element?(
+               view,
+               "#system-assistant-data-access option[value='masked'][selected]"
+             )
     end
 
     test "the System tab's own card has no data access select", %{conn: conn} do
@@ -220,13 +223,13 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
   end
 
   describe "on the System tab" do
-    test "the card is an open form with Save only, like the tab's other cards", %{conn: conn} do
+    test "the card is an open form with the save bar, like the other settings pages", %{
+      conn: conn
+    } do
       {:ok, view, _html} = live(conn, @path)
 
       assert has_element?(view, "#system-assistant-form")
-      refute has_element?(view, "#system-assistant-edit")
-      refute has_element?(view, "#system-assistant-cancel")
-      refute has_element?(view, "#system-assistant-summary")
+      assert has_element?(view, "#system-assistant-save")
     end
   end
 

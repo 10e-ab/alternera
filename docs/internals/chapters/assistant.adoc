@@ -471,9 +471,14 @@ read (`:mount_memberships`, `Access.remember/3`), so a page reads no
 membership row for the assistant; the tenant page's Assistant card takes
 the page's own tenant-admin answer the same way.
 
-The tenant page's Assistant entry (`tenants_tab=assistant`) holds that card
-on its Settings sub-tab (`TenantShow.AssistantSection`) and the tenant's
-conventions on its Conventions sub-tab (`assistant_tab=conventions`): a
+The tenant page's Assistant group holds that card on its Settings entry
+(`tenants_tab=assistant`, `TenantShow.AssistantSection`), an edit-in-place
+form with the save bar that reports its unsaved count to the page as the
+settings pages do, and the tenant's conventions on its Conventions entry
+(`tenants_tab=assistant_conventions`). The old sub-tab links
+(`tenants_tab=assistant&assistant_tab=conventions`) are patched to the
+entry that took their place (`TenantShowLive.resolve_active_tab/3`). On
+Conventions a
 member reads them, a tenant admin adds, edits, orders, switches off and
 deletes them, and a "Try a value" box runs a value through the rules of
 one kind (`Conventions.check/3`) without saving anything.
@@ -607,7 +612,7 @@ kind ran. A worker process runs the loop:
   two, without notes and with notes at their cap
   (`system_prompt_with_notes`, 2,100 more).
   `Mcp.ContextReport` measures the same parts for the tenant page's
-  Context sub-tab without a request: the system prompt, the compact core,
+  Context page without a request: the system prompt, the compact core,
   each area's list, the full list, the guide's core and topics, each
   recipe, and the conventions line of `get_pipeline_text`'s note, each in
   bytes beside its budget, with tokens estimated at four bytes. It builds

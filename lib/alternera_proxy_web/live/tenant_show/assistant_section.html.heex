@@ -21,17 +21,6 @@
                 "Whether this tenant offers the assistant, and what it may read. Its backends are set on the installation's card below."}
           </p>
         </div>
-        <.alternera_action_link
-          :if={@can_edit? and not @editing?}
-          id="tenant-assistant-edit"
-          variant="edit"
-          phx-click="edit"
-          phx-target={@myself}
-          class="text-sm"
-          aria-label="Edit Assistant"
-        >
-          Edit
-        </.alternera_action_link>
       </div>
 
       <.callout
@@ -45,305 +34,315 @@
         here. A super admin allows it on Admin → Assistant.
       </.callout>
 
-      <%= if @editing? do %>
+      <%!-- Editors edit in place: a field that differs from what is stored
+           carries the blue edge, and the save bar counts, saves and
+           discards. Anyone else reads the saved values. --%>
+      <%= if @can_edit? do %>
         <.form
           for={@form}
           id="tenant-assistant-form"
           phx-change="validate"
           phx-submit="save"
           phx-target={@myself}
-          class="space-y-5 max-w-2xl"
+          class="space-y-5"
         >
-          <.input
-            id="tenant-assistant-enabled"
-            type="checkbox"
-            field={@form[:enabled]}
-            label="Offer the assistant in this tenant"
-          />
+          <div class="space-y-5 max-w-2xl">
+            <.setting_row field="enabled" changed={@changed}>
+              <.input
+                id="tenant-assistant-enabled"
+                type="checkbox"
+                field={@form[:enabled]}
+                label="Offer the assistant in this tenant"
+              />
+            </.setting_row>
 
-          <div>
-            <.input
-              id="tenant-assistant-pipeline-suggestions"
-              type="checkbox"
-              field={@form[:pipeline_suggestions]}
-              label="Suggest in the Text layouts of pipelines and tests"
-            />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-              Suggest sends the pipeline's or test's text around the cursor, scripts and any values in them
-              included, to the member's API backend. Each member may still turn it off for themselves.
-            </p>
-          </div>
+            <.setting_row field="pipeline_suggestions" changed={@changed}>
+              <.input
+                id="tenant-assistant-pipeline-suggestions"
+                type="checkbox"
+                field={@form[:pipeline_suggestions]}
+                label="Suggest in the Text layouts of pipelines and tests"
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                Suggest sends the pipeline's or test's text around the cursor, scripts and any values in them
+                included, to the member's API backend. Each member may still turn it off for themselves.
+              </p>
+            </.setting_row>
 
-          <div :if={@multi_user?} class="max-w-sm">
-            <.input
-              id="tenant-assistant-users"
-              type="select"
-              field={@form[:users]}
-              label="Who may use it"
-              options={@users_options}
-            />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-              Super admins always may.
-            </p>
-            <p
-              :if={@form[:users].value == "chosen"}
-              id="tenant-assistant-chosen-note"
-              class="mt-1 text-xs text-gray-500 dark:text-gray-300"
-            >
-              Tenant admins always may; the other members are picked on the
-              <%= if @multi_tenant? do %>
-                <.link
-                  id="tenant-assistant-members-link"
-                  patch={~p"/tenants/#{@tenant_id}?tenants_tab=members"}
-                  class="text-indigo-600 dark:text-indigo-300 hover:underline"
-                >
+            <.setting_row :if={@multi_user?} field="users" changed={@changed} class="max-w-sm">
+              <.input
+                id="tenant-assistant-users"
+                type="select"
+                field={@form[:users]}
+                label="Who may use it"
+                options={@users_options}
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                Super admins always may.
+              </p>
+              <p
+                :if={@form[:users].value == "chosen"}
+                id="tenant-assistant-chosen-note"
+                class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+              >
+                Tenant admins always may; the other members are picked on the
+                <%= if @multi_tenant? do %>
+                  <.link
+                    id="tenant-assistant-members-link"
+                    patch={~p"/tenants/#{@tenant_id}?tenants_tab=members"}
+                    class="text-indigo-600 dark:text-indigo-300 hover:underline"
+                  >
                   Tenant Members tab</.link>.
-              <% else %>
-                Tenant Members tab.
-              <% end %>
-            </p>
-          </div>
+                <% else %>
+                  Tenant Members tab.
+                <% end %>
+              </p>
+            </.setting_row>
 
-          <.installation_backends
-            :if={@multi_user?}
-            shared_backends={@shared_backends}
-          />
+            <.installation_backends
+              :if={@multi_user?}
+              shared_backends={@shared_backends}
+            />
 
-          <div :if={@multi_user?} id="tenant-assistant-own-backends" class="space-y-3">
-            <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
-              This tenant's own API backends
-            </h3>
-            <p class="text-xs text-gray-500 dark:text-gray-300">
-              Run on this tenant's own key and settings, for every member who may use the
-              assistant here.
-            </p>
+            <div :if={@multi_user?} id="tenant-assistant-own-backends" class="space-y-3">
+              <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+                This tenant's own API backends
+              </h3>
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                Run on this tenant's own key and settings, for every member who may use the
+                assistant here.
+              </p>
 
-            <div
-              :for={id <- @api_backends}
-              id={"tenant-assistant-backend-#{id}"}
-              class="border border-gray-200 dark:border-gray-700 rounded-md p-4 space-y-3"
-            >
-              <div class="flex items-center justify-between gap-4">
-                <.input
-                  id={"tenant-assistant-backend-#{id}-enabled"}
-                  type="checkbox"
-                  field={@form[:"#{id}_enabled"]}
-                  label={Backends.label(id)}
-                />
-                <.alternera_badge
-                  id={"tenant-assistant-backend-#{id}-status"}
-                  variant="pill"
-                  color={status_color(@problems[id])}
-                  data-problem={@problems[id] || "none"}
-                >
-                  {status_text(@problems[id])}
-                </.alternera_badge>
-              </div>
-
-              <div :if={id == "openai_api"} id="tenant-assistant-openai_api-base-url-wrap">
-                <.input
-                  id="tenant-assistant-openai_api-base-url"
-                  field={@form[:openai_api_base_url]}
-                  label="Base URL"
-                  placeholder="https://api.openai.com/v1"
-                  autocomplete="off"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                  Leave empty for the default hosted service. A model server on a private or
-                  loopback address must first be allowed in the installation's allowed upstream addresses
-                  (Admin → Allowed addresses); a link-local or cloud metadata address never is.
-                </p>
-              </div>
-
-              <div>
-                <.input
-                  id={"tenant-assistant-#{id}-model"}
-                  field={@form[:"#{id}_model"]}
-                  label="Model"
-                  placeholder={Backends.default_model(id)}
-                  autocomplete="off"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                  {if id == "openai_api",
-                    do: "Required: the model name the API expects.",
-                    else: "Leave empty for the default."}
-                </p>
-              </div>
-
-              <div class="flex items-end gap-3">
-                <div class="flex-1">
+              <.setting_row
+                :for={id <- @api_backends}
+                id={"tenant-assistant-backend-#{id}"}
+                field={backend_fields(id, @saved_params)}
+                changed={@changed}
+                class="border border-gray-200 dark:border-gray-700 rounded-md p-4 space-y-3"
+              >
+                <div class="flex items-center justify-between gap-4">
                   <.input
-                    id={"tenant-assistant-#{id}-models"}
-                    field={@form[:"#{id}_models"]}
-                    label="Models members may pick"
+                    id={"tenant-assistant-backend-#{id}-enabled"}
+                    type="checkbox"
+                    field={@form[:"#{id}_enabled"]}
+                    label={Backends.label(id)}
+                  />
+                  <.alternera_badge
+                    id={"tenant-assistant-backend-#{id}-status"}
+                    variant="pill"
+                    color={status_color(@problems[id])}
+                    data-problem={@problems[id] || "none"}
+                  >
+                    {status_text(@problems[id])}
+                  </.alternera_badge>
+                </div>
+
+                <div :if={id == "openai_api"} id="tenant-assistant-openai_api-base-url-wrap">
+                  <.input
+                    id="tenant-assistant-openai_api-base-url"
+                    field={@form[:openai_api_base_url]}
+                    label="Base URL"
+                    placeholder="https://api.openai.com/v1"
+                    autocomplete="off"
+                  />
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                    Leave empty for the default hosted service. A model server on a private or
+                    loopback address must first be allowed in the installation's allowed upstream addresses
+                    (Admin → Allowed addresses); a link-local or cloud metadata address never is.
+                  </p>
+                </div>
+
+                <div>
+                  <.input
+                    id={"tenant-assistant-#{id}-model"}
+                    field={@form[:"#{id}_model"]}
+                    label="Model"
+                    placeholder={Backends.default_model(id)}
+                    autocomplete="off"
+                  />
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                    {if id == "openai_api",
+                      do: "Required: the model name the API expects.",
+                      else: "Leave empty for the default."}
+                  </p>
+                </div>
+
+                <div class="flex items-end gap-3">
+                  <div class="flex-1">
+                    <.input
+                      id={"tenant-assistant-#{id}-models"}
+                      field={@form[:"#{id}_models"]}
+                      label="Models members may pick"
+                      autocomplete="off"
+                    />
+                  </div>
+                  <.alternera_button
+                    type="button"
+                    id={"tenant-assistant-#{id}-fetch-models"}
+                    variant="secondary"
+                    size="sm"
+                    phx-click="fetch_models"
+                    phx-value-backend={id}
+                    phx-target={@myself}
+                    title="Fill the list from the provider, with the saved settings"
+                  >
+                    Fetch models
+                  </.alternera_button>
+                </div>
+                <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
+                  Comma-separated. Each conversation can switch between these and the default in
+                  the sidebar; leave empty for no choice. Fetch models asks the provider with the
+                  saved key and address, so save a new key first.
+                </p>
+
+                <div class="max-w-xs">
+                  <.input
+                    id={"tenant-assistant-#{id}-effort"}
+                    type="select"
+                    field={@form[:"#{id}_effort"]}
+                    label={if id == "openai_api", do: "Reasoning", else: "Effort"}
+                    options={if id == "openai_api", do: @reasoning_options, else: @effort_options}
+                  />
+                </div>
+
+                <div class="max-w-xs">
+                  <.input
+                    id={"tenant-assistant-#{id}-tools"}
+                    type="select"
+                    field={@form[:"#{id}_tools"]}
+                    label="Tools"
+                    options={@tool_options[id]}
+                  />
+                </div>
+                <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
+                  Compact offers the tools most tasks need and finds the rest on demand: about a
+                  fifth of the prompt, for a local model. Default picks Compact when the address is
+                  on this machine or a private network, All tools otherwise.
+                </p>
+
+                <div :if={Backends.prompt_caching?(id)}>
+                  <.input
+                    id={"tenant-assistant-#{id}-prompt-caching"}
+                    type="checkbox"
+                    field={@form[:"#{id}_prompt_caching"]}
+                    label="Prompt caching"
+                  />
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                    Each step of a task re-sends the instructions, the tools and the conversation so
+                    far; cached, the provider reads them again at a fraction of the price and sooner.
+                    Turn it off only for a gateway in front of the API that refuses the cache fields.
+                  </p>
+                </div>
+
+                <div :if={Backends.context_window?(id)} class="max-w-xs">
+                  <.input
+                    id={"tenant-assistant-#{id}-context-window"}
+                    field={@form[:"#{id}_context_window"]}
+                    label="Context window"
+                    placeholder="65536"
                     autocomplete="off"
                   />
                 </div>
-                <.alternera_button
-                  type="button"
-                  id={"tenant-assistant-#{id}-fetch-models"}
-                  variant="secondary"
-                  size="sm"
-                  phx-click="fetch_models"
-                  phx-value-backend={id}
-                  phx-target={@myself}
-                  title="Fill the list from the provider, with the saved settings"
-                >
-                  Fetch models
-                </.alternera_button>
-              </div>
-              <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
-                Comma-separated. Each conversation can switch between these and the default in
-                the sidebar; leave empty for no choice. Fetch models asks the provider with the
-                saved key and address, so save a new key first.
-              </p>
-
-              <div class="max-w-xs">
-                <.input
-                  id={"tenant-assistant-#{id}-effort"}
-                  type="select"
-                  field={@form[:"#{id}_effort"]}
-                  label={if id == "openai_api", do: "Reasoning", else: "Effort"}
-                  options={if id == "openai_api", do: @reasoning_options, else: @effort_options}
-                />
-              </div>
-
-              <div class="max-w-xs">
-                <.input
-                  id={"tenant-assistant-#{id}-tools"}
-                  type="select"
-                  field={@form[:"#{id}_tools"]}
-                  label="Tools"
-                  options={@tool_options[id]}
-                />
-              </div>
-              <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
-                Compact offers the tools most tasks need and finds the rest on demand: about a
-                fifth of the prompt, for a local model. Default picks Compact when the address is
-                on this machine or a private network, All tools otherwise.
-              </p>
-
-              <div :if={Backends.prompt_caching?(id)}>
-                <.input
-                  id={"tenant-assistant-#{id}-prompt-caching"}
-                  type="checkbox"
-                  field={@form[:"#{id}_prompt_caching"]}
-                  label="Prompt caching"
-                />
-                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                  Each step of a task re-sends the instructions, the tools and the conversation so
-                  far; cached, the provider reads them again at a fraction of the price and sooner.
-                  Turn it off only for a gateway in front of the API that refuses the cache fields.
-                </p>
-              </div>
-
-              <div :if={Backends.context_window?(id)} class="max-w-xs">
-                <.input
-                  id={"tenant-assistant-#{id}-context-window"}
-                  field={@form[:"#{id}_context_window"]}
-                  label="Context window"
-                  placeholder="65536"
-                  autocomplete="off"
-                />
-              </div>
-              <p
-                :if={Backends.context_window?(id)}
-                class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
-              >
-                The model's context in tokens, as its server is set to run it. When set, old tool
-                results are cleared at 60% of it, one tool result is cut at a sixteenth of it, and
-                the conversation shows how full it is. Empty keeps the defaults: clearing at about
-                40,000 tokens and results up to 100 KB.
-              </p>
-
-              <div>
-                <div id={"tenant-assistant-#{id}-key-wrap-#{@form_version}"} phx-update="ignore">
-                  <.input
-                    id={"tenant-assistant-#{id}-key"}
-                    name={"tenant_assistant[#{key_field(id)}]"}
-                    type="password"
-                    label="API key"
-                    value=""
-                    autocomplete="new-password"
-                  />
-                </div>
-                <%!-- Outside the ignored wrapper, so it can change. --%>
-                <div :if={@errors[:"#{id}_key"]} id={"tenant-assistant-#{id}-key-error"}>
-                  <.error>API key {@errors[:"#{id}_key"]}</.error>
-                </div>
                 <p
-                  :if={id == "openai_api" and not key_set?(@config, id)}
-                  class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+                  :if={Backends.context_window?(id)}
+                  class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
                 >
-                  A server at an allowed address of your own may take no key.
+                  The model's context in tokens, as its server is set to run it. When set, old tool
+                  results are cleared at 60% of it, one tool result is cut at a sixteenth of it, and
+                  the conversation shows how full it is. Empty keeps the defaults: clearing at about
+                  40,000 tokens and results up to 100 KB.
                 </p>
-                <%= if key_set?(@config, id) do %>
-                  <p
-                    id={"tenant-assistant-#{id}-key-stored"}
-                    class="mt-1 text-xs text-gray-500 dark:text-gray-300"
-                  >
-                    A key is stored. Leave this empty to keep it.
-                  </p>
-                  <div class="mt-2">
+
+                <div>
+                  <div id={"tenant-assistant-#{id}-key-wrap-#{@form_version}"} phx-update="ignore">
                     <.input
-                      id={"tenant-assistant-#{id}-clear-key"}
-                      type="checkbox"
-                      field={@form[:"#{clear_field(id)}"]}
-                      label="Remove the stored key"
+                      id={"tenant-assistant-#{id}-key"}
+                      name={"tenant_assistant[#{key_field(id)}]"}
+                      type="password"
+                      label="API key"
+                      value=""
+                      autocomplete="new-password"
                     />
                   </div>
-                <% end %>
-              </div>
+                  <%!-- Outside the ignored wrapper, so it can change. --%>
+                  <div :if={@errors[:"#{id}_key"]} id={"tenant-assistant-#{id}-key-error"}>
+                    <.error>API key {@errors[:"#{id}_key"]}</.error>
+                  </div>
+                  <p
+                    :if={id == "openai_api" and not key_set?(@config, id)}
+                    class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+                  >
+                    A server at an allowed address of your own may take no key.
+                  </p>
+                  <%= if key_set?(@config, id) do %>
+                    <p
+                      id={"tenant-assistant-#{id}-key-stored"}
+                      class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+                    >
+                      A key is stored. Leave this empty to keep it.
+                    </p>
+                    <div class="mt-2">
+                      <.input
+                        id={"tenant-assistant-#{id}-clear-key"}
+                        type="checkbox"
+                        field={@form[:"#{clear_field(id)}"]}
+                        label="Remove the stored key"
+                      />
+                    </div>
+                  <% end %>
+                </div>
+              </.setting_row>
             </div>
-          </div>
 
-          <div :if={@multi_user?} class="max-w-sm">
-            <.input
-              id="tenant-assistant-default-backend"
-              type="select"
-              field={@form[:default_backend]}
-              label="Default backend"
-              options={@default_options}
-            />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-              What a new conversation in this tenant runs on unless the member picks another.
-              When it is not available to them, the installation's default is tried, then the
-              first one they may use.
-            </p>
-          </div>
-
-          <div id="tenant-assistant-data-access-wrap">
-            <.input
-              id="tenant-assistant-data-access"
-              type="select"
-              field={@form[:assistant_data_access]}
-              label="What it may read of recorded traffic"
-              options={@data_access_options}
-            />
-            <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-              Configuration only: pipelines, tests and settings, no traffic. Traffic, masked:
-              traffic with masked values kept masked. Traffic, unmasked: traffic as the asking
-              user may see it. Whatever it reads goes to the model provider of the conversation's
-              backend.
-            </p>
-          </div>
-
-          <%!-- Where the tab's other forms put them: bottom right, Cancel
-               first (alternera_inline_form's actions). --%>
-          <div class="flex justify-end space-x-3" data-palette-section="Actions">
-            <.alternera_button
-              type="button"
-              id="tenant-assistant-cancel"
-              variant="secondary"
-              phx-click="cancel"
-              phx-target={@myself}
+            <.setting_row
+              :if={@multi_user?}
+              field="default_backend"
+              changed={@changed}
+              class="max-w-sm"
             >
-              Cancel
-            </.alternera_button>
-            <.alternera_button type="submit" id="tenant-assistant-save">
-              Save
-            </.alternera_button>
+              <.input
+                id="tenant-assistant-default-backend"
+                type="select"
+                field={@form[:default_backend]}
+                label="Default backend"
+                options={@default_options}
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                What a new conversation in this tenant runs on unless the member picks another.
+                When it is not available to them, the installation's default is tried, then the
+                first one they may use.
+              </p>
+            </.setting_row>
+
+            <.setting_row
+              id="tenant-assistant-data-access-wrap"
+              field="assistant_data_access"
+              changed={@changed}
+            >
+              <.input
+                id="tenant-assistant-data-access"
+                type="select"
+                field={@form[:assistant_data_access]}
+                label="What it may read of recorded traffic"
+                options={@data_access_options}
+              />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                Configuration only: pipelines, tests and settings, no traffic. Traffic, masked:
+                traffic with masked values kept masked. Traffic, unmasked: traffic as the asking
+                user may see it. Whatever it reads goes to the model provider of the conversation's
+                backend.
+              </p>
+            </.setting_row>
           </div>
+
+          <.save_bar
+            prefix="tenant-assistant"
+            changed={length(@changed)}
+            leave_to={@leave_to}
+            discard="discard"
+            target={@myself}
+            guard_message="The assistant settings have unsaved changes. Leave anyway?"
+          />
         </.form>
       <% else %>
         <div class="space-y-4">
@@ -467,5 +466,6 @@
     current_user={@current_user}
     multi_user?={false}
     tenant={@tenant}
+    leave_to={@leave_to}
   />
 </div>

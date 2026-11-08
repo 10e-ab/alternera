@@ -26,8 +26,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   unsaved (`{:dirty, count}`), so leaving the page asks first; while any
   are, `UnsavedGuard` asks before a reload or a navigation away.
 
-  The assistant's own card is not here: it is the Settings sub-tab of the
-  tenant page's Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantTab`).
+  The assistant's own card is not here: it is the Settings page of the
+  tenant page's Assistant group (`AlterneraProxyWeb.TenantShow.AssistantSection`).
 
   ## The assistant's fills (spec 058, R4)
 

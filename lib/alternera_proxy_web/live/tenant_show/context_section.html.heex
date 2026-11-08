@@ -1,12 +1,12 @@
 <div id={@id} class="space-y-4">
-  <div>
-    <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
-      Context <.help_link topic={:assistant_context} />
-    </h2>
-    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+  <%!-- The page's title in a card of its own, not a heading above the page,
+        so that the page lines up with the side navigation. --%>
+  <.alternera_section title="Context">
+    <:action><.help_link topic={:assistant_context} /></:action>
+    <p class="text-sm text-gray-500 dark:text-gray-300">
       What the assistant gives a model to read in this tenant, measured as a model API backend sends it with the compact tool list, for you; tokens are an estimate at four bytes each.
     </p>
-  </div>
+  </.alternera_section>
 
   <%!-- The totals: what every request carries, and what a first pipeline
         change usually adds to it. --%>

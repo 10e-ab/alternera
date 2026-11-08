@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   alias AlterneraProxyWeb.TenantShow.{
     AccessCertificatesTab,
     ApiTab,
-    AssistantTab,
+    AssistantSection,
     AuthorizationTab,
     CallerAssertionKeysTab,
     CertificatesTab,
@@ -102,22 +102,32 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     "storage" => "Storage",
     "performance" => "Performance",
     "notifications" => "Notifications",
-    "assistant" => "Assistant",
+    "assistant" => "Assistant settings",
+    "assistant_conventions" => "Conventions",
+    "assistant_context" => "Context",
+    "assistant_recipes" => "Recipes",
     "display" => "Display"
   }
 
   @default_tab "overview"
   # `recipe_from` (a pipeline's id, from the pipelines list's Save as
-  # recipe) opens the Recipes sub-tab's editor filled from that pipeline.
+  # recipe) opens the Recipes page's editor filled from that pipeline.
   @assistant_params ["assistant_fill", "group", "recipe_from"]
 
-  # The Assistant tab's sub-tabs, picked by `?assistant_tab=`. The tab itself
-  # exists while the installation is licensed for the assistant
-  # (`Availability.licensed?/0`); it is not one of `@licensed_tabs`, whose
-  # features gate stored rows, but `tab_modes/0` reports it beside them.
-  # The ids are the `<:tab>`s of `tenant_show/assistant_tab.html.heex`.
-  @assistant_tabs ~w(settings conventions context recipes)
-  @default_assistant_tab "settings"
+  # The Assistant group's entries: Settings (`assistant`), Conventions,
+  # Context and Recipes. They exist while the installation is licensed for
+  # the assistant (`Availability.licensed?/0`); they are not
+  # `@licensed_tabs`, whose features gate stored rows, but `tab_modes/0`
+  # reports them beside them.
+  @assistant_pages ~w(assistant assistant_conventions assistant_context assistant_recipes)
+
+  # The old sub-tab bar's `?tenants_tab=assistant&assistant_tab=<id>`, and
+  # the entry each opens now.
+  @legacy_assistant_tabs %{
+    "conventions" => "assistant_conventions",
+    "context" => "assistant_context",
+    "recipes" => "assistant_recipes"
+  }
 
   @doc """
   What the assistant sidebar is told here (spec 057, FR-014): the tenant
@@ -335,7 +345,6 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       |> Map.put(:assistant, :hidden)
       |> Map.put(:rate_limits, :hidden)
     )
-    |> assign(:assistant_tab, @default_assistant_tab)
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
     |> assign(:error, nil)
@@ -650,7 +659,6 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       socket
       |> assign(:active_tab, active_tab)
       |> clear_pending_tab()
-      |> assign(:assistant_tab, assistant_tab(params))
       |> assign(:tab_modes, tab_modes)
       |> assign(:current_uri, current_uri)
       |> assign(:query_string, get_query_string(current_uri))
@@ -680,7 +688,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   # nothing unsaved, or the navigation's leave question would hold every
   # click while no bar shows it.
   defp forget_dirty_off_settings(socket) do
-    if socket.assigns.active_tab in SettingsTab.pages(),
+    if socket.assigns.active_tab in ["assistant" | SettingsTab.pages()],
       do: socket,
       else: assign(socket, :settings_dirty, 0)
   end
@@ -739,8 +747,8 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
   end
 
-  # `?recipe_from=<pipeline id>`: the Recipes sub-tab opens its editor
-  # filled from the pipeline, once per link (`ref`); the sub-tab reads the
+  # `?recipe_from=<pipeline id>`: the Recipes page opens its editor
+  # filled from the pipeline, once per link (`ref`); the page reads the
   # pipeline, as the current user, and refuses what it may not.
   defp take_recipe_from(socket, nil), do: socket
 
@@ -755,8 +763,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
 
   defp take_recipe_from(socket, pipeline_id) do
     socket
-    |> assign(:active_tab, "assistant")
-    |> assign(:assistant_tab, "recipes")
+    |> assign(:active_tab, "assistant_recipes")
     |> assign(:recipe_from, %{
       pipeline_id: pipeline_id,
       ref: System.unique_integer([:positive])
@@ -782,12 +789,26 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   # page. The ids of the old tab bar are the ids of the entries that took
   # their place (Configuration's `settings` is the Settings page), so an old
   # link opens where its content now is.
+  #
+  # The old Assistant sub-tab bar's `assistant_tab` opens the entry that took
+  # the sub-tab's place, and leaves the URL.
   defp resolve_active_tab(tab_modes, active_tab, params) do
-    if tab_hidden?(tab_modes, active_tab) do
-      {@default_tab,
-       params |> Map.put("tenants_tab", @default_tab) |> Map.delete("assistant_tab"), true}
-    else
-      {active_tab, params, false}
+    {legacy, params} = Map.pop(params, "assistant_tab")
+
+    active_tab =
+      if active_tab == "assistant",
+        do: Map.get(@legacy_assistant_tabs, legacy, active_tab),
+        else: active_tab
+
+    cond do
+      tab_hidden?(tab_modes, active_tab) ->
+        {@default_tab, Map.put(params, "tenants_tab", @default_tab), true}
+
+      legacy != nil ->
+        {active_tab, Map.put(params, "tenants_tab", active_tab), true}
+
+      true ->
+        {active_tab, params, false}
     end
   end
 
@@ -808,14 +829,10 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   defp tab_hidden?(tab_modes, active_tab) do
-    [{:assistant, ["assistant"]}, {:rate_limits, ["rate_limits"]}]
+    [{:assistant, @assistant_pages}, {:rate_limits, ["rate_limits"]}]
     |> Enum.concat(Enum.map(@licensed_tabs, fn {key, tabs, _feature} -> {key, tabs} end))
     |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end
-
-  # The Assistant tab's sub-tab; an unknown one (a stale link) is Settings.
-  defp assistant_tab(%{"assistant_tab" => tab}) when tab in @assistant_tabs, do: tab
-  defp assistant_tab(_params), do: @default_assistant_tab
 
   defp extract_cert_form_state(params, socket) do
     case {params["extract_host"], params["extract_port"]} do
@@ -979,7 +996,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  # The Recipes sub-tab's history offers no Restore (a restore would skip
+  # The Recipes page's history offers no Restore (a restore would skip
   # the check every save of a recipe's texts runs); a forged event lands here.
   def handle_info({:version_restore_refused, _resource_id}, socket) do
     {:noreply, put_flash(socket, :error, "A recipe's version is not restored; edit and save it")}
@@ -1247,27 +1264,6 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
   end
 
-  # The Assistant tab's sub-tab bar: the sub-tab is in the URL, so a link
-  # (`?tenants_tab=assistant&assistant_tab=conventions`) opens it.
-  def handle_event("switch_assistant_tab", %{"tab" => tab}, socket)
-      when tab in @assistant_tabs do
-    uri = URI.parse(socket.assigns.current_uri)
-    existing_params = if uri.query, do: URI.decode_query(uri.query), else: %{}
-
-    new_uri =
-      build_tenant_uri(
-        socket.assigns.tenant.id,
-        Map.merge(existing_params, %{"tenants_tab" => "assistant", "assistant_tab" => tab})
-      )
-
-    {:noreply, push_patch(socket, to: new_uri)}
-  end
-
-  def handle_event("switch_assistant_tab", params, socket) do
-    Logger.warning("Tenant page ignored an unknown assistant sub-tab #{inspect(params)}")
-    {:noreply, socket}
-  end
-
   def handle_event("delete_tenant", _params, socket) do
     tenant = socket.assigns.tenant
     current_user = socket.assigns.current_user
@@ -1344,8 +1340,6 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       existing_params
       |> Map.put("tenants_tab", tab)
       |> Map.drop(@viewer_params)
-      # The Assistant tab's sub-tab means nothing on another tab.
-      |> then(&if(tab == "assistant", do: &1, else: Map.delete(&1, "assistant_tab")))
 
     # Build new URI with tenant_id
     tenant_id = socket.assigns.tenant.id

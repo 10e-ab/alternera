@@ -1,23 +1,25 @@
 <div id={@id} class="space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-    <div class="min-w-0 flex-1 basis-64">
-      <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
-        Conventions <.help_link topic={:conventions} />
-      </h2>
-      <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-        Rules for names and descriptions, checked on every save: by the editors, the API, an import and the assistant.
-      </p>
-    </div>
-    <.alternera_button
-      :if={@can_edit?}
-      id="convention-new"
-      variant="primary"
-      phx-click="new"
-      phx-target={@myself}
-    >
-      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New rule
-    </.alternera_button>
-  </div>
+  <%!-- The page's title in a card of its own, not a heading above the page,
+        so that the page lines up with the side navigation. --%>
+  <.alternera_section title="Conventions">
+    <:action>
+      <div class="flex items-center gap-3">
+        <.help_link topic={:conventions} />
+        <.alternera_button
+          :if={@can_edit?}
+          id="convention-new"
+          variant="primary"
+          phx-click="new"
+          phx-target={@myself}
+        >
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New rule
+        </.alternera_button>
+      </div>
+    </:action>
+    <p class="text-sm text-gray-500 dark:text-gray-300">
+      Rules for names and descriptions, checked on every save: by the editors, the API, an import and the assistant.
+    </p>
+  </.alternera_section>
 
   <div id="conventions-card" class="alternera-card">
     <%= if @rows == [] do %>

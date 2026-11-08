@@ -91,13 +91,18 @@ phone they are a drop-down above the content. Each has a
 | Operations | [Storage](app:/tenants/{tenant}?tenants_tab=storage) | `storage` | always |
 | Operations | [Performance](app:/tenants/{tenant}?tenants_tab=performance) | `performance` | always |
 | Operations | [Notifications](app:/tenants/{tenant}?tenants_tab=notifications) | `notifications` | always |
-| Operations | [Assistant](app:/tenants/{tenant}?tenants_tab=assistant) | `assistant` | the assistant is licensed |
 | Operations | [Display](app:/tenants/{tenant}?tenants_tab=display) | `display` | always |
+| Assistant | [Settings](app:/tenants/{tenant}?tenants_tab=assistant) | `assistant` | the assistant is licensed |
+| Assistant | [Conventions](app:/tenants/{tenant}?tenants_tab=assistant_conventions) | `assistant_conventions` | the assistant is licensed |
+| Assistant | [Context](app:/tenants/{tenant}?tenants_tab=assistant_context) | `assistant_context` | the assistant is licensed |
+| Assistant | [Recipes](app:/tenants/{tenant}?tenants_tab=assistant_recipes) | `assistant_recipes` | the assistant is licensed |
 
 No entry is hidden by role; what a page lets you change is. The ids of
 the earlier tab bar still work and open the page that holds what the
 tab held: `settings` (once **Configuration**) opens **Settings**, and
-`reverse_sites` opens **Sites**. Without its gate, the id of an entry
+`reverse_sites` opens **Sites**. A link to the Assistant page's former
+sub-tabs (`tenants_tab=assistant&assistant_tab=conventions`) opens the
+Assistant group's page of that name. Without its gate, the id of an entry
 shown only with `reverse_proxy`, `variables`, `auth_profiles`,
 `rate_limiting` or the assistant leads to **Overview**, whatever rows
 the tenant still holds; the rows are kept. The id of another gated
@@ -298,7 +303,7 @@ on or off.
 The group also holds what the in-app assistant may read of recorded
 traffic (`assistant_data_access`: config only, masked or unmasked;
 config only by default), set on the
-[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page under
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) group's Settings page under
 **What it may read of recorded traffic**; see
 [the assistant](assistant.md#what-the-agent-may-read). Fields:
 [Masking](reference-settings.md#masking).

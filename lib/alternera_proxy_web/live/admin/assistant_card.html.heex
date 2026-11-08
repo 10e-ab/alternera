@@ -23,67 +23,12 @@
         >
           {if @assistant_saved.enabled and @usable_backends != [], do: "Offered", else: "Off"}
         </.alternera_badge>
-        <.alternera_action_link
-          :if={@collapsible? and not @editing?}
-          id="system-assistant-edit"
-          variant="edit"
-          phx-click="edit_assistant"
-          phx-target={@myself}
-          class="text-sm"
-          aria-label="Edit Assistant"
-        >
-          Edit
-        </.alternera_action_link>
       </div>
     </div>
   </div>
 
   <div class="px-6 py-4 text-sm text-gray-700 dark:text-gray-300 space-y-4">
-    <%!-- The tenant page's read view: the saved settings, Edit opens the form. --%>
-    <div :if={not @editing?} id="system-assistant-summary" class="space-y-4">
-      <.alternera_detail_list>
-        <:item label="Turn on the assistant">
-          <span id="system-assistant-enabled-value">
-            {if @assistant_saved.enabled, do: "Yes", else: "No"}
-          </span>
-        </:item>
-        <:item label="Keep conversations for">
-          <span id="system-assistant-retention-days-value">
-            {@assistant_saved.retention_days} days
-          </span>
-        </:item>
-        <:item :if={@tenant} label="What it may read of recorded traffic">
-          <span id="system-assistant-data-access-value">
-            {DataAccess.label(@tenant.assistant_data_access)}
-          </span>
-        </:item>
-        <:item label="Default backend">
-          <span id="system-assistant-default-backend-value">
-            {Backends.label(@assistant_saved.default_backend)}
-          </span>
-        </:item>
-        <:item label="Record model calls">
-          <span id="system-assistant-record-value">
-            {record_summary(@assistant_saved.record_tenant_id, @record_tenant_options)}
-          </span>
-        </:item>
-      </.alternera_detail_list>
-      <ul id="system-assistant-backends-summary" class="space-y-1">
-        <li
-          :for={id <- @backend_ids}
-          id={"system-assistant-backend-#{id}-summary"}
-          class="flex items-center gap-2"
-        >
-          <span class="text-gray-900 dark:text-gray-100">{Backends.label(id)}</span>
-          <.alternera_badge variant="pill" color={backend_status_color(@backend_problems[id])}>
-            {backend_status_text(@backend_problems[id])}
-          </.alternera_badge>
-        </li>
-      </ul>
-    </div>
-
     <.form
-      :if={@editing?}
       for={@assistant_form}
       id="system-assistant-form"
       phx-change="validate_assistant"
@@ -467,10 +412,9 @@
         </.setting_row>
       </div>
 
-      <%!-- On the Admin page: the save bar of the edit-in-place pages, which
-           sticks while there are changes (`overflow-clip` on the card lets it). --%>
+      <%!-- The save bar of the edit-in-place pages, which sticks while there
+           are changes (`overflow-clip` on the card lets it). --%>
       <.save_bar
-        :if={not @collapsible?}
         prefix="system-assistant"
         changed={length(@assistant_changed)}
         leave_to={@leave_to}
@@ -478,29 +422,6 @@
         target={@myself}
         guard_message="The assistant settings have unsaved changes. Leave anyway?"
       />
-
-      <%!-- On the tenant page the form is opened by Edit, so it closes with
-           Cancel or Save: bottom right, Cancel first (alternera_inline_form's
-           actions), sticky as the form runs for several screens. --%>
-      <div
-        :if={@collapsible?}
-        id="system-assistant-actions"
-        class="alternera-card sticky bottom-0 z-10 flex justify-end space-x-3 px-3 py-2"
-        data-palette-section="Actions"
-      >
-        <.alternera_button
-          type="button"
-          id="system-assistant-cancel"
-          variant="secondary"
-          phx-click="cancel_assistant"
-          phx-target={@myself}
-        >
-          Cancel
-        </.alternera_button>
-        <.alternera_button type="submit" id="system-assistant-save">
-          Save
-        </.alternera_button>
-      </div>
     </.form>
   </div>
 </div>

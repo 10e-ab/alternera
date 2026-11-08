@@ -39,7 +39,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSectionTest do
 
   defp open(conn, tenant) do
     {:ok, view, _html} =
-      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant&assistant_tab=context")
+      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_context")
 
     view
   end
@@ -55,14 +55,14 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSectionTest do
         available: &McpNormalizeInput.available_tools/1
       )
 
-  test "the sub-tab renders every section with a size on each row", %{
+  test "the page renders every section with a size on each row", %{
     conn: conn,
     owner: owner,
     tenant: tenant
   } do
     view = open(conn, tenant)
 
-    assert has_element?(view, "#tenant-assistant-tabs button[phx-value-tab=context]")
+    assert has_element?(view, "#tenant-nav-assistant_context[aria-current='page']")
     assert has_element?(view, "#tenant-context-section")
     assert has_element?(view, "a[data-help-topic=assistant_context]")
     assert has_element?(view, "#context-total-every-request")

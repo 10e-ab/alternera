@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
   @moduledoc """
-  The Assistant tab's **Recipes** sub-tab: the tenant's own pipeline
+  The tenant page's **Recipes** page, in its Assistant group: the tenant's own pipeline
   recipes (`AlterneraProxy.Pipelines.Recipe`), which a model finds beside
   the shipped ones when it searches the guide.
 
@@ -10,7 +10,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
       the size a model reads when it opens it: the bytes of
       `get_pipeline_guide`'s answer for topic `recipe:tenant/<slug>`
       (`RecipeIndex.text/1` of the recipe's entry, JSON-encoded as the
-      Context sub-tab measures it), with an estimate in tokens.
+      Context page measures it), with an estimate in tokens.
     * **The editor**: title, description, category, labels (`name=value`,
       comma separated, as the shipped recipes write them) and the two
       texts, in the Text layouts' editor (`Components.YamlTextEditor`,
