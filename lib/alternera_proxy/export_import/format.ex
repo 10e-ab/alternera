@@ -54,11 +54,17 @@ defmodule AlterneraProxy.ExportImport.Format do
       A version 7 document has none: the importer's document gets an
       empty `:recipes` list (`no_recipes/1`), whatever entries an older
       archive happened to hold.
+    * 9 — the tenant settings carry an `assistant` section: the tenant's
+      own texts for parts of what the assistant reads
+      (`Assistant.ContextOverride`), by part, each with its text and the
+      hash of the shipped text it was written against. A version 8
+      document has no such section and the importer treats a missing
+      section as no statement, so nothing is converted.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 8
+  @current_version 9
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -96,6 +102,10 @@ defmodule AlterneraProxy.ExportImport.Format do
   def migrate(data, 6), do: migrate(data, 7)
 
   def migrate(data, 7), do: data |> no_recipes() |> migrate(8)
+
+  # A version 8 document has no `assistant` settings section: nothing to
+  # convert (see version 9 above).
+  def migrate(data, 8), do: migrate(data, 9)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

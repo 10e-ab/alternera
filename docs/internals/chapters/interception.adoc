@@ -1072,7 +1072,12 @@ Markdown file in `user_doc/0`, and
 `AlterneraProxyWeb.UserDocs.PluginPages` turns it into the page
 `plugin-<id>` in the Pipeline plugins section, gated by the plugin's `feature`.
 `UserDocs.Coverage.plugins_without_page/0` lists the core plugins, whose
-prose stays in `pipelines.md`. How a plugin works internally is in the second book,
+prose stays in `pipelines.md`. For a model, `guide: "…"` embeds the notes
+`get_pipeline_guide` serves under the plugin's id (`guide/0`), and
+`recipes: "…"` the plugin's recipes (`recipes/0`), which the recipe index
+lists as `<plugin id>/<slug>` (<<pipeline-recipes>>); the four extracted
+packages (Throttle, Circuit breaker, Response cache, Validate JSON) carry
+one of each. How a plugin works internally is in the second book,
 xref:plugins.adoc[the plugins guide].
 
 The modules a step builds on are listed in
@@ -1447,18 +1452,36 @@ creates at the same moment can pass it by a few.
 `Workers.RecipeStalenessChecker` re-runs every check nightly
 (<<background-jobs>>).
 
-`RecipeIndex` takes the tenant: `entries/1`, `fetch/2`, `search/2`
-(`tenant_id:`), `hint/2` and `match/2` read `Recipes.for_tenant/1` on
-each call and put the tenant's entries before the shipped ones, slugged
-`tenant/<slug>` with topic `tenant`, so on an equal score the sort,
-which keeps that order, gives the tenant's first. `fetch/2` serves a
-bare slug that no shipped recipe has from the tenant's, since a model
-asks for `recipe:<slug>` without the `tenant/`. `get_pipeline_guide`
-passes the call's tenant to all of them; the `recipes` topic
-(`PipelineGuide.recipes/1`) appends a "This tenant's recipes" index,
-one line each, while the topic's JSON stays 160 bytes under the
-`recipes_topic` budget, and ends with how many more there are and that
-a `query` finds them. Three MCP tools work on the rows through
+`RecipeIndex` has three sources. `shipped/0` is the guide's two files,
+parsed at compile time by `AlterneraProxy.Plugin.Recipes` (the SDK's
+reader of the format, which `RecipeIndex.Source` wraps to mark each
+entry's `source`). `plugin_entries/0` reads, on each call, the recipes
+every installed plugin declares with `use AlterneraProxy.Plugin,
+recipes: "…"` (`Source.plugin/1`: the file's text is embedded in the
+plugin's module as `recipes/0`, checked at the plugin's compile with
+`Plugin.Recipes.problems/1`), slugged `<plugin id>/<slug>` under the
+topic `plugin:<id>`, all index entries; `entries/0` is both. The third
+is the tenant's: `entries/1`, `fetch/2`, `search/2` (`tenant_id:`),
+`hint/2` and `match/2` read `Recipes.for_tenant/1` on each call. **The
+tenant's wins.** `candidates/1` puts the tenant's entries, slugged
+`tenant/<slug>` with topic `tenant`, before the shipped and the plugins',
+so on an equal score the sort, which keeps that order, gives the
+tenant's first; and it leaves out a shipped recipe whose slug a tenant
+recipe has (`shadowed/1`), so the tenant's copy of a shipped recipe is
+the one a search names. `fetch/2` looks a bare slug up among the
+tenant's first (a model asks for `recipe:<slug>` without the `tenant/`,
+and the tenant's "Set a request header" must answer `set_a_request_header`),
+then the shipped and plugin entries. `get_pipeline_guide` passes the
+call's tenant to all of them; the `recipes` topic
+(`PipelineGuide.recipes/1`) is built from the entries, a shadowed
+recipe served as the tenant's (in full or as its index line), the
+plugins' among the index lines, and appends a "This tenant's recipes"
+index of the tenant's other recipes, one line each, while the topic's
+JSON stays 160 bytes under the `recipes_topic` budget, ending with how
+many more there are and that a `query` finds them. The Recipes page
+(`TenantShow.RecipesSection`) lists all three sources in one table with
+each entry's size, the shipped and plugin ones read-only with a **Copy to
+this tenant** that fills the editor from the entry. Three MCP tools work on the rows through
 `Mcp.RecipeTools`: `list_recipes` (the tenant's, stale ones marked,
 then the shipped), `save_recipe` (texts, or `pipeline_id` for a stored
 pipeline's text and stored tests, through `RecipeCheck`) and

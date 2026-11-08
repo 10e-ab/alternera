@@ -94,6 +94,13 @@ defmodule AlterneraProxy.Mcp.RecipeToolsTest do
     assert {:ok, ^text} =
              run(ctx, :get_pipeline_guide, %{topic: "recipe:add_the_standard_tracing_header"})
 
+    # Or with the slug alone as the topic, without the recipe: (a model
+    # did, and gave up on the recipe when told there was no such topic).
+    assert {:ok, ^text} =
+             run(ctx, :get_pipeline_guide, %{topic: "tenant/add_the_standard_tracing_header"})
+
+    assert {:error, _} = run(ctx, :get_pipeline_guide, %{topic: "tenant/no_such_recipe"})
+
     assert {:ok, query} = run(ctx, :get_pipeline_guide, %{query: "standard tracing header"})
     assert query |> String.split("\n") |> Enum.at(1) =~ "recipe:#{slug}"
 

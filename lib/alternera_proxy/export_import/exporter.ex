@@ -11,6 +11,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.Format
+  alias AlterneraProxy.ExportImport.Hooks
   alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
@@ -472,6 +473,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         "upstream_connect_timeout_ms" => tenant.upstream_connect_timeout_ms
       },
       "masking" => masking_section(tenant),
+      # Not Tenant fields: the tenant's own texts for what the assistant
+      # reads (`Assistant.ContextOverride`, format version 9), by part.
+      "assistant" => assistant_section(tenant),
       # Redaction is destructive at record time: the source destroyed these
       # values before storing anything. Its own block keeps that visible to an
       # operator reading the file; the importer feeds it to the same masking
@@ -857,6 +861,21 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || [],
       "trusted_roots_dropped_policy" => atom_to_string(tenant.trusted_roots_dropped_policy)
     }
+  end
+
+  # The tenant's own texts for what the assistant reads, by part: each its
+  # text and the hash of the shipped text it was written against, so the
+  # importing side can tell whether its shipped text is the same. A read
+  # that fails is logged by the hook; the section is then empty, as for a
+  # tenant that edited nothing.
+  defp assistant_section(tenant) do
+    case Hooks.context_overrides(tenant.id) do
+      {:ok, rows} ->
+        Map.new(rows, &{&1.part, %{"text" => &1.text, "shipped_hash" => &1.shipped_hash}})
+
+      {:error, _error} ->
+        %{}
+    end
   end
 
   defp masking_section(tenant) do

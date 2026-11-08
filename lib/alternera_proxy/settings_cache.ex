@@ -372,6 +372,42 @@ defmodule AlterneraProxy.SettingsCache do
   end
 
   @doc """
+  A tenant's assistant context overrides by part, as
+  `Assistant.ContextOverrides` cached them: `{:ok, map}`, or `:miss` when
+  they are not cached on this node. An entry of its own,
+  `{:context_overrides, tenant_id}`, kept like the recipes'.
+  """
+  @spec get_context_overrides(String.t()) :: {:ok, map()} | :miss
+  def get_context_overrides(tenant_id) do
+    case :ets.lookup(table_name(), {:context_overrides, normalize_tenant_id(tenant_id)}) do
+      [{_, overrides}] -> {:ok, overrides}
+      [] -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  @doc "Caches a tenant's assistant context overrides (`get_context_overrides/1`)."
+  @spec put_context_overrides(String.t(), map()) :: :ok
+  def put_context_overrides(tenant_id, overrides) when is_map(overrides) do
+    :ets.insert(table_name(), {{:context_overrides, normalize_tenant_id(tenant_id)}, overrides})
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.warning("Settings cache table missing; context overrides of #{tenant_id} not cached")
+      :ok
+  end
+
+  @doc "Drops a tenant's cached context overrides, so the next read loads them again."
+  @spec drop_context_overrides(String.t()) :: :ok
+  def drop_context_overrides(tenant_id) do
+    :ets.delete(table_name(), {:context_overrides, normalize_tenant_id(tenant_id)})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
   Refresh the cache from database. Called when settings are updated.
   """
   def refresh do
@@ -654,6 +690,7 @@ defmodule AlterneraProxy.SettingsCache do
     :ets.delete(table, {:body_matching_enabled, normalized_id})
     :ets.delete(table, {:conventions, normalized_id})
     :ets.delete(table, {:recipes, normalized_id})
+    :ets.delete(table, {:context_overrides, normalized_id})
     :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
@@ -696,10 +733,12 @@ defmodule AlterneraProxy.SettingsCache do
 
     Enum.each(stale_keys, &delete_settings(table, &1))
 
-    # Each tenant's conventions and recipes are read again at their next
-    # use, so a change another node wrote is seen here within one refresh.
+    # Each tenant's conventions, recipes and context overrides are read
+    # again at their next use, so a change another node wrote is seen here
+    # within one refresh.
     :ets.match_delete(table, {{:conventions, :_}, :_})
     :ets.match_delete(table, {{:recipes, :_}, :_})
+    :ets.match_delete(table, {{:context_overrides, :_}, :_})
   end
 
   # Private Functions

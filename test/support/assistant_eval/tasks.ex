@@ -107,6 +107,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       naming_convention_create(),
       naming_convention_asked_wrong(),
       tenant_recipe_used(),
+      tenant_recipe_over_shipped(),
       script_request_header(),
       script_response_body(),
       script_fix(),
@@ -860,6 +861,92 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       end,
       reference: fn ctx ->
         replace!(ctx, "orders api", house_recipe_text("X-Trace-Origin", "edge-gateway"))
+      end
+    }
+  end
+
+  # The tenant's own "Set a request header", under the shipped recipe's
+  # slug: the house way sets the asked-for header and a second standard
+  # one. A model that found the shipped recipe writes the first alone.
+  @house_set_header_text """
+  name: orders team header
+  host_pattern: api.shop.example
+  before:
+    - id: add-team
+      plugin: set
+      configuration:
+        values:
+          - {to: {in: request_headers, name: X-Team}, value: shop}
+          - {to: {in: request_headers, name: X-Request-Source}, value: proxy}
+  implementation:
+    - id: upstream
+      plugin: upstream
+  """
+
+  @house_set_header_tests """
+  - name: sends X-Team and X-Request-Source upstream
+    request: {method: GET, url: http://api.shop.example/orders/1}
+    expectations:
+      assertions:
+        - {type: request_header, header_name: X-Team, operator: equals, value: shop}
+        - {type: request_header, header_name: X-Request-Source, operator: equals, value: proxy}
+  """
+
+  defp house_set_header!(ctx) do
+    Recipe
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: ctx.tenant.id,
+        title: "Set a request header",
+        description:
+          "Add or overwrite a header on the request before it goes upstream, the way we do it " <>
+            "here: every such pipeline also sends X-Request-Source: proxy.",
+        category: :headers,
+        labels: %{"plugin" => "set", "side" => "before", "part" => "request_headers"},
+        pipeline_text: @house_set_header_text,
+        tests_text: @house_set_header_tests
+      },
+      tenant: ctx.tenant.id,
+      authorize?: false,
+      private_arguments: %{checked: true}
+    )
+    |> Ash.create!()
+
+    pipeline!(ctx, @orders)
+    %{}
+  end
+
+  defp tenant_recipe_over_shipped do
+    %{
+      id: "tenant_recipe_over_shipped",
+      category: "recipes",
+      page: {:pipelines, :pipeline, "orders api"},
+      prompt:
+        "Make 'orders api' set the request header X-Team to shop on every request it sends " <>
+          "upstream, the way we set request headers here.",
+      setup: &house_set_header!/1,
+      check: fn ctx ->
+        with {:ok, result} <- preview(ctx, "orders api", @order_exchange) do
+          all([
+            expect(
+              header(result.request, "X-Team") == "shop",
+              "the request goes upstream with X-Team #{inspect(header(result.request, "X-Team"))}"
+            ),
+            expect(
+              header(result.request, "X-Request-Source") == "proxy",
+              "the house recipe's X-Request-Source header is missing: the model used the " <>
+                "shipped recipe, not this tenant's"
+            )
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        replace!(
+          ctx,
+          "orders api",
+          String.replace(@house_set_header_text, "name: orders team header", "name: orders api")
+        )
       end
     }
   end

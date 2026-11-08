@@ -74,8 +74,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSectionTest do
     for {table, parts} <- [
           {"#context-every-request-table", report.every_request},
           {"#context-areas-table", report.areas},
-          {"#context-guide-table", report.guide},
-          {"#context-recipes-table", report.recipes}
+          {"#context-guide-table", report.guide}
         ] do
       assert has_element?(view, table)
       assert parts != []
@@ -89,6 +88,22 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSectionTest do
 
     # No notes yet: the Every request table holds no notes row.
     refute has_element?(view, "#context-part-notes")
+
+    # The recipes are one line, with a link to the Recipes sub-tab.
+    assert has_element?(
+             view,
+             "#context-recipes-summary",
+             "Topic recipes: #{ContextSection.size(report.recipes.topic.bytes)}"
+           )
+
+    assert has_element?(
+             view,
+             "#context-recipes-summary",
+             "#{report.recipes.shipped} shipped, #{report.recipes.plugin} from plugins, 0 of this tenant's own"
+           )
+
+    assert has_element?(view, "#context-recipes-link[href*='tenants_tab=assistant_recipes']")
+    refute has_element?(view, "#context-recipes-table")
   end
 
   test "Show opens a part's text and Hide closes it", %{conn: conn, tenant: tenant} do
@@ -112,7 +127,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSectionTest do
   test "the counter follows the textarea", %{conn: conn, tenant: tenant} do
     view = open(conn, tenant)
 
-    assert has_element?(view, "#assistant-notes-count", "0 of 2,048 bytes")
+    assert has_element?(view, "#assistant-notes-count", "0 B of 2.0 KB")
     assert has_element?(view, "#assistant-notes-count", "adds ~0 tokens")
 
     text = "Answer in British English."
@@ -121,14 +136,14 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSectionTest do
     added =
       ContextReport.tokens(byte_size(PageContext.notes_block(text)))
 
-    assert has_element?(view, "#assistant-notes-count", "26 of 2,048 bytes")
+    assert has_element?(view, "#assistant-notes-count", "26 B of 2.0 KB")
     assert has_element?(view, "#assistant-notes-count", "adds ~#{added} tokens")
     refute has_element?(view, "#assistant-notes-count", "over the limit")
 
     over = String.duplicate("é", 1025)
     view |> form(@form, %{"notes" => %{"text" => over}}) |> render_change()
-    assert has_element?(view, "#assistant-notes-count", "2,050 of 2,048 bytes")
-    assert has_element?(view, "#assistant-notes-count", "2 over the limit")
+    assert has_element?(view, "#assistant-notes-count", "2.0 KB of 2.0 KB")
+    assert has_element?(view, "#assistant-notes-count", "2 B over the limit")
   end
 
   test "a note over the cap is refused with the message and not saved", %{

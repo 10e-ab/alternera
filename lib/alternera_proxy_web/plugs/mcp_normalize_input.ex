@@ -19,6 +19,10 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   other key loses `assistant_permission` and `propose_form_values`, which
   only the assistant calls. Both are also gated on the `:assistant` feature.
 
+  A `tools/list` answer is sent with each tool's description as the
+  request's tenant edited it (`AlterneraProxy.Assistant.ContextOverrides`,
+  `rewrite_tool_descriptions/2`), for every client alike.
+
   `DELETE /mcp` ends a session: its entry in `AlterneraProxy.Mcp.SessionStore`
   is removed once AshAi accepts the termination.
   """
@@ -28,6 +32,7 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   use Plug.Router, copy_opts_to_assign: :router_opts
 
   alias AlterneraProxy.Accounts.ApiKey
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.Licensing
@@ -63,9 +68,74 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
     else
       conn
       |> single_text_block_for_permission_answers(params)
+      |> with_tenant_tool_descriptions(params)
       |> Server.handle_post(params, session_id, opts)
     end
   end
+
+  # A `tools/list` answer carries each tool's description as the tenant
+  # edited it (`Assistant.ContextOverrides`, parts `tool:<name>`): the
+  # answer is rewritten before it is sent, whatever client asked, so the
+  # hosted assistant, an external client and a local model read the same
+  # list. The tenant is the request's (`McpSessionTenant`). AshAi answers
+  # as JSON or as one SSE `data:` frame; both are rewritten in place, and
+  # an answer that does not decode is sent as it was.
+  defp with_tenant_tool_descriptions(conn, params) do
+    tenant_id = Ash.PlugHelpers.get_tenant(conn)
+
+    if tools_list?(params) and is_binary(tenant_id),
+      do: Plug.Conn.register_before_send(conn, &rewrite_tool_descriptions(&1, tenant_id)),
+      else: conn
+  end
+
+  defp tools_list?(%{"method" => "tools/list"}), do: true
+  defp tools_list?(params) when is_list(params), do: Enum.any?(params, &tools_list?/1)
+  defp tools_list?(_params), do: false
+
+  @doc false
+  def rewrite_tool_descriptions(conn, tenant_id) do
+    body = IO.iodata_to_binary(conn.resp_body || "")
+
+    rewritten =
+      cond do
+        ContextOverrides.for_tenant(tenant_id) == %{} ->
+          body
+
+        String.starts_with?(body, ["{", "["]) ->
+          case Jason.decode(body) do
+            {:ok, decoded} -> Jason.encode!(describe(decoded, tenant_id))
+            {:error, _error} -> body
+          end
+
+        true ->
+          body
+          |> String.split("\n")
+          |> Enum.map_join("\n", fn
+            "data: " <> json = line ->
+              case Jason.decode(json) do
+                {:ok, decoded} -> "data: " <> Jason.encode!(describe(decoded, tenant_id))
+                {:error, _error} -> line
+              end
+
+            line ->
+              line
+          end)
+      end
+
+    Plug.Conn.resp(conn, conn.status, rewritten)
+  end
+
+  defp describe(%{"result" => %{"tools" => tools} = result} = message, tenant_id)
+       when is_list(tools),
+       do: %{
+         message
+         | "result" => %{result | "tools" => ContextOverrides.apply_to_tools(tenant_id, tools)}
+       }
+
+  defp describe(messages, tenant_id) when is_list(messages),
+    do: Enum.map(messages, &describe(&1, tenant_id))
+
+  defp describe(message, _tenant_id), do: message
 
   get "/" do
     session_id = get_mcp_session_id(conn)

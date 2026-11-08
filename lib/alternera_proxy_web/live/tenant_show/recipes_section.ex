@@ -1,16 +1,22 @@
 defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
   @moduledoc """
-  The tenant page's **Recipes** page, in its Assistant group: the tenant's own pipeline
-  recipes (`AlterneraProxy.Pipelines.Recipe`), which a model finds beside
-  the shipped ones when it searches the guide.
+  The tenant page's **Recipes** page, in its Assistant group: every recipe a model finds in
+  this tenant (`AlterneraProxy.Pipelines.RecipeIndex`), from its three
+  sources, in one list: the tenant's own (`Pipelines.Recipe`), the shipped
+  ones and the installed plugins' (`use AlterneraProxy.Plugin, recipes:`).
 
-    * **The table**: each recipe's title, category, labels, status in words
-      ("passes", or "stale: <reason>" after the nightly check failed it,
-      sky and orange as `ObservatoryLive.StatusColours` pairs them) and
-      the size a model reads when it opens it: the bytes of
-      `get_pipeline_guide`'s answer for topic `recipe:tenant/<slug>`
-      (`RecipeIndex.text/1` of the recipe's entry, JSON-encoded as the
-      Context page measures it), with an estimate in tokens.
+    * **The table**: each recipe's title, source (this tenant, shipped, or
+      the plugin's id), category, labels, status in words (a tenant's:
+      "passes", or "stale: <reason>" after the nightly check failed it,
+      sky and orange as `ObservatoryLive.StatusColours` pairs them; a
+      shipped or plugin recipe is checked at build) and the size a model
+      reads when it opens it: the bytes of `get_pipeline_guide`'s answer
+      for its topic (`RecipeIndex.text/1` of the entry, JSON-encoded as
+      the Context page measures it), with an estimate in tokens. A
+      shipped recipe the tenant's replace (`RecipeIndex.shadowed/1`, the
+      same slug) says so. Shipped and plugin recipes are read-only; **Copy
+      to this tenant** opens the editor filled from one, and a copy saved
+      under the same title is the one a model then finds.
     * **The editor**: title, description, category, labels (`name=value`,
       comma separated, as the shipped recipes write them) and the two
       texts, in the Text layouts' editor (`Components.YamlTextEditor`,
@@ -50,6 +56,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxyWeb.Components.VersionHistory
   alias AlterneraProxyWeb.PipelinesLive.Editor.TextMode
+  alias AlterneraProxyWeb.TenantShow.ContextSection
 
   @fields ~w(title description category labels pipeline_text tests_text)
 
@@ -59,6 +66,9 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
      socket
      |> assign(:tenant_id, nil)
      |> assign(:recipes, [])
+     |> assign(:rows, [])
+     |> assign(:shipped_count, 0)
+     |> assign(:plugin_count, 0)
      |> assign(:sizes, %{})
      |> assign(:load_error, nil)
      |> assign(:editor, nil)
@@ -122,6 +132,23 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
 
   def handle_event("close_editor", _params, socket) do
     {:noreply, assign(socket, :editor, nil)}
+  end
+
+  # A shipped or plugin recipe as a starting point: the editor filled from
+  # its texts. Saved under the same title, the copy replaces it for this
+  # tenant's models (`RecipeIndex.shadowed/1`).
+  def handle_event("copy", %{"slug" => slug}, socket) do
+    with_edit_rights(socket, "copy recipe #{slug}", fn ->
+      case RecipeIndex.fetch(slug) do
+        nil ->
+          Logger.warning("[TenantShow.RecipesSection] copy of an unknown recipe #{inspect(slug)}")
+          {:noreply, notify(socket, {:error, "That recipe is not shipped here."})}
+
+        entry ->
+          {params, note} = copy_params(entry)
+          {:noreply, open_editor(socket, nil, params, nil, note)}
+      end
+    end)
   end
 
   def handle_event("validate", %{"recipe" => params}, socket) do
@@ -243,10 +270,14 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
     case Recipe.list_recipes(actor: user, tenant: tenant_id) do
       {:ok, recipes} ->
         recipes = Enum.sort_by(recipes, &String.downcase(&1.title))
+        shipped = RecipeIndex.entries()
 
         socket
         |> assign(:recipes, recipes)
-        |> assign(:sizes, Map.new(recipes, &{&1.id, read_bytes(&1)}))
+        |> assign(:rows, rows(recipes, shipped))
+        |> assign(:shipped_count, Enum.count(shipped, &(&1.source == :shipped)))
+        |> assign(:plugin_count, Enum.count(shipped, &(&1.source == :plugin)))
+        |> assign(:sizes, Map.new(recipes, &{&1.id, read_bytes(RecipeIndex.entry(&1))}))
         |> assign(:load_error, nil)
 
       {:error, error} ->
@@ -257,6 +288,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
 
         socket
         |> assign(:recipes, [])
+        |> assign(:rows, rows([], RecipeIndex.entries()))
         |> assign(:sizes, %{})
         |> assign(
           :load_error,
@@ -265,11 +297,98 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
     end
   end
 
+  # One list: the tenant's own first (the house way), then the shipped,
+  # then the plugins', each with the source a model is told and the size
+  # it reads. A shipped recipe a tenant's replaces (the same slug) is
+  # marked; a plugin's slug carries the plugin's id, so none replaces it.
+  defp rows(recipes, shipped) do
+    shadowing = MapSet.new(recipes, & &1.slug)
+
+    own =
+      for recipe <- recipes do
+        %{
+          id: "recipe-#{recipe.id}",
+          source: :tenant,
+          plugin: nil,
+          slug: "tenant/" <> recipe.slug,
+          title: recipe.title,
+          description: recipe.description,
+          category: label(recipe.category),
+          labels: recipe.labels || %{},
+          stale: recipe.stale,
+          stale_reason: recipe.stale_reason,
+          bytes: read_bytes(RecipeIndex.entry(recipe)),
+          replaced?: false,
+          recipe: recipe
+        }
+      end
+
+    rest =
+      for entry <- shipped do
+        %{
+          id: "recipe-shipped-" <> String.replace(entry.slug, ~r/[^A-Za-z0-9_-]/, "-"),
+          source: entry.source,
+          plugin: entry.plugin,
+          slug: entry.slug,
+          title: entry.title,
+          description: entry.description,
+          category: String.capitalize(entry.category || "other"),
+          labels: entry.labels,
+          stale: false,
+          stale_reason: nil,
+          bytes: read_bytes(entry),
+          replaced?: entry.source == :shipped and MapSet.member?(shadowing, entry.slug),
+          recipe: nil
+        }
+      end
+
+    own ++ rest
+  end
+
   # What a model reads when it opens the recipe: `get_pipeline_guide`'s
   # answer for its topic, as a tool result carries it (JSON), measured as
   # `ContextReport` measures a guide topic.
-  defp read_bytes(recipe) do
-    recipe |> RecipeIndex.entry() |> RecipeIndex.text() |> Jason.encode!() |> byte_size()
+  defp read_bytes(entry), do: entry |> RecipeIndex.text() |> Jason.encode!() |> byte_size()
+
+  # The editor's params from a shipped or plugin recipe: its title,
+  # description, category, labels and its two YAML blocks. A recipe with a
+  # private helper (three blocks) copies the caller and the tests; the
+  # helper is named, to save first.
+  defp copy_params(entry) do
+    blocks =
+      ~r/```yaml\n(.*?)```/s
+      |> Regex.scan(entry.text, capture: :all_but_first)
+      |> List.flatten()
+
+    {pipeline, tests, note} =
+      case blocks do
+        [pipeline, tests] ->
+          {pipeline, tests, nil}
+
+        [_helper, pipeline, tests] ->
+          {pipeline, tests,
+           "This recipe has a private helper pipeline, which a recipe here cannot hold: save " <>
+             "the helper first (the first pipeline of get_pipeline_guide topic " <>
+             "recipe:#{entry.slug}), then this one, which calls it."}
+
+        _other ->
+          {"", "", "The recipe's texts could not be read; write them here."}
+      end
+
+    params = %{
+      "title" => String.slice(entry.title, 0, 80),
+      "description" => String.slice(entry.description, 0, 200),
+      "category" =>
+        if(entry.category in Enum.map(Recipe.categories(), &Atom.to_string/1),
+          do: entry.category,
+          else: "other"
+        ),
+      "labels" => labels_text(entry.labels),
+      "pipeline_text" => pipeline,
+      "tests_text" => tests
+    }
+
+    {params, note}
   end
 
   ## The editor

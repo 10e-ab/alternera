@@ -28,9 +28,35 @@ defmodule AlterneraProxy.ExportImport.Hooks do
   @callback import_recipe_replace(recipe :: struct(), attrs :: map(), actor :: term()) ::
               {:ok, struct()} | {:error, term()}
 
+  @doc """
+  `Assistant.ContextOverrides.list/1`: the tenant's own texts for parts of
+  what the assistant reads, for the settings export (format version 9).
+  `Assistant` depends on `ExportImport`, so the exporter does not name it.
+  """
+  @callback context_overrides(tenant_id :: String.t()) ::
+              {:ok, [struct()]} | {:error, term()}
+
+  @doc """
+  `Assistant.ContextOverrides.import/3`: writes an import's overrides,
+  each `%{"part" => _, "text" => _, "shipped_hash" => _}`, as `actor`.
+  """
+  @callback import_context_overrides(
+              overrides :: [map()],
+              tenant_id :: String.t(),
+              actor :: term()
+            ) ::
+              {:ok, non_neg_integer()} | {:error, String.t(), term()}
+
   @doc "See `c:import_recipe_create/3`."
   def import_recipe_create(attrs, tenant_id, actor),
     do: impl().import_recipe_create(attrs, tenant_id, actor)
+
+  @doc "See `c:context_overrides/1`."
+  def context_overrides(tenant_id), do: impl().context_overrides(tenant_id)
+
+  @doc "See `c:import_context_overrides/3`."
+  def import_context_overrides(overrides, tenant_id, actor),
+    do: impl().import_context_overrides(overrides, tenant_id, actor)
 
   @doc "See `c:import_recipe_replace/3`."
   def import_recipe_replace(recipe, attrs, actor),

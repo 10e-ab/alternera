@@ -28,6 +28,10 @@ defmodule AlterneraProxy.ExportImport.SettingsCoverageTest do
       exported_keys =
         tenant
         |> Exporter.export_settings()
+        # The assistant section carries the tenant's own texts for what the
+        # assistant reads (`Assistant.ContextOverride`, by part), not
+        # Tenant fields.
+        |> Enum.reject(fn {name, _value} -> name == "assistant" end)
         |> Enum.filter(fn {_name, value} -> is_map(value) end)
         |> Enum.flat_map(fn {_name, section} -> Map.keys(section) end)
 

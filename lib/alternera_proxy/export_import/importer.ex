@@ -626,6 +626,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
   @settings_sections ~w(recording protocol ssl rate_limits pool masking redaction retention
                         storage connection_quota monitor store testing tree_views reverse_proxy)
 
+  # Not a Tenant group: the tenant's own texts for what the assistant reads
+  # (`Assistant.ContextOverride`), by part, written through the hooks.
+  @assistant_section "assistant"
+
   # `:leave_out_settings`: `"<section>"` leaves a section of the settings
   # block out, `"<section>.<field>"` one field of it, which then stays as
   # it is here (an update writes only the fields it is given).
@@ -636,7 +640,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       leave_out ->
         settings = Enum.reduce(leave_out, settings, &drop_setting/2)
-        kept? = Enum.any?(@settings_sections, &section_kept?(Map.get(settings, &1)))
+
+        kept? =
+          Enum.any?(
+            [@assistant_section | @settings_sections],
+            &section_kept?(Map.get(settings, &1))
+          )
+
         %{parsed | settings: if(kept?, do: settings)}
     end
   end
@@ -673,7 +683,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:ok, tenant} ->
         for section <- @settings_sections, %{} = fields <- [Map.get(settings, section)] do
           %{section: section, fields: changed_settings(fields, tenant)}
-        end
+        end ++ assistant_changes(Map.get(settings, @assistant_section), tenant_id)
 
       {:error, error} ->
         Logger.error(
@@ -702,6 +712,45 @@ defmodule AlterneraProxy.ExportImport.Importer do
       if from == to, do: [], else: [%{field: Atom.to_string(field), from: from, to: to}]
     end)
   end
+
+  # The file's `assistant` section (format version 9): the tenant's own
+  # texts for what the assistant reads, by part, each against the text the
+  # tenant has for that part here (nil: the shipped text). A part whose
+  # text is the same is left out, as a setting that holds what the tenant
+  # has is.
+  defp assistant_changes(%{} = parts, tenant_id) do
+    case Hooks.context_overrides(tenant_id) do
+      {:ok, rows} ->
+        here = Map.new(rows, &{&1.part, &1.text})
+
+        fields =
+          parts
+          |> Enum.sort()
+          |> Enum.flat_map(fn
+            {part, %{"text" => text}} when is_binary(part) and is_binary(text) ->
+              if Map.get(here, part) == text,
+                do: [],
+                else: [%{field: part, from: Map.get(here, part), to: text}]
+
+            {part, _malformed} ->
+              [%{field: to_string(part), from: nil, to: nil}]
+          end)
+
+        [%{section: @assistant_section, fields: fields}]
+
+      {:error, _error} ->
+        # Logged by the hook: the section is then shown with every part.
+        [
+          %{
+            section: @assistant_section,
+            fields:
+              for({part, %{"text" => text}} <- parts, do: %{field: part, from: nil, to: text})
+          }
+        ]
+    end
+  end
+
+  defp assistant_changes(_none, _tenant_id), do: []
 
   # One shape for a value as the tenant holds it and as the file states
   # it: string keys and strings for atoms, as the file reads.
@@ -2804,6 +2853,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
           end
       end)
 
+    {updated, unchanged, errors} =
+      import_assistant_section(
+        Map.get(settings, @assistant_section),
+        tenant.id,
+        actor,
+        {updated, unchanged, errors}
+      )
+
     errors = Enum.reverse(errors)
 
     results
@@ -2812,6 +2869,45 @@ defmodule AlterneraProxy.ExportImport.Importer do
     |> put_in([:settings, :failed], length(errors))
     |> put_in([:settings, :errors], errors)
   end
+
+  # The `assistant` section, one group: its parts whose text differs from
+  # the tenant's are written through the hooks (`ContextOverrides.import/3`,
+  # with the hash each travelled with, so a part whose shipped text differs
+  # here shows as stale), as the preview showed them.
+  defp import_assistant_section(nil, _tenant_id, _actor, acc), do: acc
+
+  defp import_assistant_section(%{} = parts, tenant_id, actor, {updated, unchanged, errors}) do
+    overrides =
+      for {part, %{"text" => text, "shipped_hash" => hash}} <- parts,
+          do: %{"part" => part, "text" => text, "shipped_hash" => hash}
+
+    changed =
+      case assistant_changes(parts, tenant_id) do
+        [%{fields: fields}] -> MapSet.new(fields, & &1.field)
+        _none -> MapSet.new()
+      end
+
+    case Enum.filter(overrides, &MapSet.member?(changed, &1["part"])) do
+      [] ->
+        {updated, unchanged + 1, errors}
+
+      to_write ->
+        case Hooks.import_context_overrides(to_write, tenant_id, actor) do
+          {:ok, _count} ->
+            {updated + 1, unchanged, errors}
+
+          {:error, part, error} ->
+            Logger.error(
+              "Failed to import the assistant context override #{part}: #{inspect(error)}"
+            )
+
+            {updated, unchanged, ["assistant #{part}: #{one_line(error)}" | errors]}
+        end
+    end
+  end
+
+  defp import_assistant_section(other, _tenant_id, _actor, {updated, unchanged, errors}),
+    do: {updated, unchanged, ["assistant: expected an object, got #{describe(other)}" | errors]}
 
   # The human rendering of an Ash error spans several lines ("Value: 0" on
   # its own); the results list one line per group.

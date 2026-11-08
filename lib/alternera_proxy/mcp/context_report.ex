@@ -10,9 +10,18 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       at its end) and the compact profile's tool list
       (`Assistant.Turn.ToolProfile`), and a page's area adds its tools to
       that list;
-    * **when read**: the pipeline guide's core, each of its topics, each
-      recipe and the conventions line of `get_pipeline_text`'s note reach
-      the model only when it calls for them.
+    * **when read**: the pipeline guide's core, each of its topics, the
+      recipes topic and the conventions line of `get_pipeline_text`'s
+      note reach the model only when it calls for them.
+
+  Every part is measured as the tenant reads it: with the tenant's own
+  text where one exists (`Assistant.ContextOverrides`). A part a tenant
+  may edit (the system prompt, the guide's core and each topic, each
+  tool's description) carries its `part` key, the `shipped` text the
+  tenant's is compared against and its `status` (`:shipped`, `:modified`,
+  or `:stale` when the shipped text changed since the edit); the others
+  carry nil. The tools are listed one by one (`tools`), each the bytes of
+  its whole definition against the one-tool budget.
 
   The tool definitions come from `AshAi.exposed_tools/1` over the
   application's domains for the user and tenant, as the MCP endpoint's
@@ -27,6 +36,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   """
 
   alias AlterneraProxy.Assistant.ContextBudget
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ConversationKey
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.ToolScope
@@ -37,19 +47,35 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.RecipeIndex
 
+  @typedoc """
+  A part: `text` is what the model reads in the tenant (the system prompt
+  filled in for the viewing user), `shipped` the shipped text (the
+  prompt's template) and `edited` the tenant's own text as stored, nil
+  without an override.
+  """
   @type part :: %{
           id: String.t(),
           label: String.t(),
           bytes: non_neg_integer(),
           budget: pos_integer() | nil,
-          text: String.t()
+          text: String.t(),
+          part: String.t() | nil,
+          shipped: String.t() | nil,
+          edited: String.t() | nil,
+          status: ContextOverrides.status() | nil
         }
 
   @type t :: %{
           every_request: [part()],
+          tools: [part()],
           areas: [part()],
           guide: [part()],
-          recipes: [part()],
+          recipes: %{
+            topic: part(),
+            shipped: non_neg_integer(),
+            plugin: non_neg_integer(),
+            tenant: non_neg_integer()
+          },
           notes: part() | nil,
           totals: %{every_request: non_neg_integer(), first_change: non_neg_integer()},
           full_tools: %{bytes: non_neg_integer(), count: non_neg_integer()}
@@ -91,17 +117,29 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
     # The budget holds the guidance the full profile sends; the compact
     # profile's line about find_tools (`ToolProfile.prompt/2`) is a row of
-    # its own, so the two compare like with like.
-    system = PageContext.api_system_prompt(prompt_opts)
+    # its own, so the two compare like with like. The prompt is the
+    # tenant's where it edited one, filled in for the viewing user; the
+    # shipped side of the comparison is the template, as the tenant edits
+    # it (`PageContext.api_system_prompt_template/0`).
+    system = ContextOverrides.system_prompt(tenant_id, prompt_opts)
     compact_line = ToolProfile.prompt(system, "compact") |> String.replace_prefix(system, "")
     notes = PageContext.notes_block(opts[:notes])
 
-    tools = tools(tenant_id, actor, level, Keyword.get(opts, :available, & &1))
+    shipped_tools = shipped_tools(tenant_id, actor, level, Keyword.get(opts, :available, & &1))
+    tools = with_overrides(tenant_id, shipped_tools)
     {core, _callable} = ToolProfile.offer(tools, "compact")
     core_json = encode(core)
 
+    prompt_part =
+      part("system_prompt", "System prompt", byte_size(system), :system_prompt, system)
+      |> editable(
+        tenant_id,
+        ContextOverrides.system_prompt_part(),
+        PageContext.api_system_prompt_template()
+      )
+
     every_request = [
-      part("system_prompt", "System prompt", byte_size(system), :system_prompt, system),
+      prompt_part,
       part(
         "compact_line",
         "The tool list's note in the system prompt",
@@ -124,18 +162,19 @@ defmodule AlterneraProxy.Mcp.ContextReport do
         do: part("notes", "Notes", byte_size(notes), nil, String.trim_leading(notes))
 
     guide = guide_parts(tenant_id)
-    recipes = recipe_parts(tenant_id)
+    recipes = recipe_report(tenant_id)
     every_bytes = Enum.sum(Enum.map(every_request, & &1.bytes)) + byte_size(notes)
 
     %{
       every_request: every_request,
+      tools: tool_parts(tenant_id, shipped_tools, tools),
       notes: notes_part,
       areas: area_parts(tools, core),
       guide: guide,
       recipes: recipes,
       totals: %{
         every_request: every_bytes,
-        first_change: every_bytes + hd(guide).bytes + largest(recipes)
+        first_change: every_bytes + hd(guide).bytes + largest_recipe(tenant_id)
       },
       full_tools: %{bytes: byte_size(encode(tools)), count: length(tools)}
     }
@@ -148,10 +187,22 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   @doc """
   The tools a conversation key of `actor` lists in `tenant_id` at `level`,
   flattened as a model API turn offers them (`Assistant.Turn.Api`), by
-  name.
+  name, each description as the tenant edited it.
   """
   @spec tools(String.t(), term(), atom(), ([atom()] -> [atom()])) :: [map()]
-  def tools(tenant_id, actor, level, available \\ & &1) do
+  def tools(tenant_id, actor, level, available \\ & &1),
+    do: with_overrides(tenant_id, shipped_tools(tenant_id, actor, level, available))
+
+  defp with_overrides(tenant_id, tools) do
+    Enum.map(tools, fn tool ->
+      %{
+        tool
+        | description: ContextOverrides.tool_description(tenant_id, tool.name, tool.description)
+      }
+    end)
+  end
+
+  defp shipped_tools(tenant_id, actor, level, available) do
     allowed =
       [:alternera_proxy]
       |> all_tool_names()
@@ -223,6 +274,28 @@ defmodule AlterneraProxy.Mcp.ContextReport do
     if Spark.Dsl.is?(domain, Ash.Domain), do: AshAi.Info.tools(domain), else: []
   end
 
+  # One part per tool the key may use: the bytes of its whole definition
+  # (what a request carries) against the one-tool budget, its text the
+  # description, which is what a tenant edits.
+  defp tool_parts(tenant_id, shipped_tools, tools) do
+    shipped = Map.new(shipped_tools, &{&1.name, &1.description})
+
+    for tool <- tools do
+      part(
+        "tool:#{tool.name}",
+        tool.name,
+        byte_size(encode([tool])),
+        :largest_tool,
+        tool.description
+      )
+      |> editable(
+        tenant_id,
+        ContextOverrides.tool_part(tool.name),
+        Map.fetch!(shipped, tool.name)
+      )
+    end
+  end
+
   defp area_parts(tools, core) do
     core_names = MapSet.new(core, & &1.name)
 
@@ -239,9 +312,10 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   defp guide_parts(tenant_id) do
     topics =
       for({slug, _title, _text} <- PipelineGuide.topics(), slug != "plugins", do: slug) ++
-        ["plugins" | Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)]
+        ["plugins" | Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)] ++
+        ["large-bodies"]
 
-    core = guide_part(nil, "Guide core (get_pipeline_guide)", :guide_core)
+    core = guide_part(nil, "Guide core (get_pipeline_guide)", :guide_core, tenant_id)
 
     conventions =
       case Conventions.hint(tenant_id, Conventions.kinds()) do
@@ -260,35 +334,71 @@ defmodule AlterneraProxy.Mcp.ContextReport do
           ]
       end
 
-    [core | Enum.map(topics, &guide_part(&1, "Topic #{&1}", :guide_topic))] ++ conventions
+    [core | Enum.map(topics, &guide_part(&1, "Topic #{&1}", :guide_topic, tenant_id))] ++
+      conventions
   end
 
-  # The shipped recipes, then the tenant's own (slug `tenant/<slug>`).
-  defp recipe_parts(tenant_id) do
-    recipes = guide_part("recipes", "Topic recipes", :recipes_topic, tenant_id)
+  # The recipes topic, read whole, and how many recipes each source holds;
+  # the recipes themselves are the Recipes page's.
+  defp recipe_report(tenant_id) do
+    entries = RecipeIndex.entries(tenant_id)
 
-    entries =
-      for entry <- RecipeIndex.entries(tenant_id) do
-        label =
-          if entry.topic == "tenant", do: "#{entry.title} (this tenant's)", else: entry.title
-
-        guide_part("recipe:#{entry.slug}", label, :guide_topic, tenant_id)
-      end
-
-    [recipes | entries]
+    %{
+      topic: guide_part("recipes", "Topic recipes", :recipes_topic, tenant_id),
+      shipped: Enum.count(entries, &(&1.source == :shipped)),
+      plugin: Enum.count(entries, &(&1.source == :plugin)),
+      tenant: Enum.count(entries, &(&1.source == :tenant))
+    }
   end
 
-  # The answer as `get_pipeline_guide` returns it, measured as JSON as the
-  # tool result carries it (`context_budget_test` measures the same).
-  defp guide_part(topic, label, budget, tenant_id \\ nil) do
+  # The answer as `get_pipeline_guide` returns it in the tenant, measured
+  # as JSON as the tool result carries it (`context_budget_test` measures
+  # the same); the shipped answer beside it where the tenant may edit it.
+  defp guide_part(topic, label, budget, tenant_id) do
     {:ok, text} = PipelineGuide.guide(topic, nil, tenant_id)
-    part("guide:#{topic || "core"}", label, byte_size(Jason.encode!(text)), budget, text)
+    row = part("guide:#{topic || "core"}", label, byte_size(Jason.encode!(text)), budget, text)
+
+    case PipelineGuide.part(topic, nil) do
+      nil ->
+        row
+
+      key ->
+        {:ok, shipped} = PipelineGuide.guide(topic, nil, nil)
+        editable(row, tenant_id, key, shipped)
+    end
   end
 
-  defp largest(parts), do: parts |> Enum.map(& &1.bytes) |> Enum.max(fn -> 0 end)
+  defp largest_recipe(tenant_id) do
+    tenant_id
+    |> RecipeIndex.entries()
+    |> Enum.map(&byte_size(Jason.encode!(RecipeIndex.text(&1))))
+    |> Enum.max(fn -> 0 end)
+  end
 
   defp part(id, label, bytes, budget, text) when is_integer(bytes) do
-    %{id: id, label: label, bytes: bytes, budget: budget(budget), text: text}
+    %{
+      id: id,
+      label: label,
+      bytes: bytes,
+      budget: budget(budget),
+      text: text,
+      part: nil,
+      shipped: nil,
+      edited: nil,
+      status: nil
+    }
+  end
+
+  defp editable(row, tenant_id, key, shipped) do
+    override = ContextOverrides.get(tenant_id, key)
+
+    %{
+      row
+      | part: key,
+        shipped: shipped,
+        edited: override && override.text,
+        status: ContextOverrides.status(tenant_id, key, shipped)
+    }
   end
 
   defp budget(nil), do: nil

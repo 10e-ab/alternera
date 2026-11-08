@@ -245,10 +245,11 @@ A tenant has at most 50 rules. Each change is kept with who made it.
 The Assistant group's
 [**Context**](app:/tenants/{tenant}?tenants_tab=assistant_context)
 page shows what the assistant gives a model to read in this tenant,
-part by part, with the size of each in bytes and an estimate in tokens
-(about four bytes a token). It is measured as a model API backend sends
-it, with the compact tool list, for you and the tenant's data-access
-level:
+part by part, with the size of each and an estimate in tokens. Sizes are
+kilobytes of text (1,024 bytes; the exact bytes on hover) and a token is
+about four bytes; a part's **Budget** is in the same unit. It is measured
+as a model API backend sends it, with the compact tool list, for you and
+the tenant's data-access level:
 
 - **Every request** carries the system prompt, the tenant's notes and the
   tool list. A local model reads all of it before your first word, so
@@ -264,7 +265,40 @@ The totals at the top are what every request carries and what a first
 pipeline change usually adds to it (the guide's core and one recipe).
 Each part shows its ceiling: the proxy's tests keep its own parts within
 these, so a change that makes one larger has to say why. **Show** opens a
-part's text as the model reads it.
+part's text as the model reads it. The recipes are one line here, with a
+link to the [Recipes](#recipes) page where they are managed.
+
+**Editing a part.** Every text the model reads can be replaced for this
+tenant: the system prompt, the pipeline guide's core and each of its
+topics, and the description of each tool (**Tools**, under the tool list,
+lists them). **Edit** opens the text in a box with its size against the
+part's budget; a text over the budget is refused, since an edited part
+counts against the same budget as the shipped one. Saving asks first and
+the message says the size change. An edited part carries a **Modified**
+badge; **Compare** shows the shipped text against yours, line by line, as
+the pipeline release comparison does; **Restore** deletes your text and
+the shipped one is read again, nothing else changes; **Restore all** at
+the top does that for every part. The system prompt is edited as a
+template: `{{user_name}}`, `{{data_access}}` and `{{files}}` are filled in
+for each conversation with the user's name, the line about the tenant's
+data-access level and the line about files and commands.
+
+A tool's description is read by every MCP client in the tenant, not the
+sidebar's assistant alone: an external client on
+[`/mcp`](mcp.md) and a local model get the same list, and the Tools
+table says so. The tool's input schema and what it does stay as shipped.
+
+When a release changes a shipped text you edited, the part says **shipped
+text changed** and the tab shows a notice. Your text still stands; open
+**Compare** to see the change and choose **Keep my text** or **Restore
+the shipped text** and edit it again.
+
+Editing the prompt or a guide changes what the assistant is told, never
+what it may do: its tools, your role and the tenant's data-access level
+decide that, and a save still waits for the card in the sidebar, whatever
+the prompt says. The assistant may read these texts and may not change
+them. The texts travel with the tenant's settings in an export (see
+[Export and import](import-export.md)).
 
 **Notes** are the tenant administrators' own words to the assistant,
 added at the end of its system prompt in every conversation in the
@@ -283,13 +317,21 @@ change is kept with who made it.
 
 A recipe is a whole pipeline with the tests that prove it, written as an
 example for the assistant to copy: "how we add the tracing header", "how
-our maintenance page answers". The assistant ships with recipes for the
-common changes; a tenant adds its own on the Assistant group's
+our maintenance page answers". The Assistant group's
 [**Recipes**](app:/tenants/{tenant}?tenants_tab=assistant_recipes)
-page, with **New**, or from a pipeline with tests with **Save as
-recipe** in its row's **Actions** menu on the
-[**Pipelines**](app:/pipelines) page, which opens the editor filled in
-from it.
+page lists every recipe a model finds in this tenant, in one table
+with a **Source** column: the recipes the proxy ships with for the common
+changes, the ones a pipeline plugin brings with it (**plugin** and the
+plugin's id), and this tenant's own (**this tenant**), which come first.
+The shipped and plugin recipes are always there, checked when the proxy
+is built, and cannot be edited; **Copy to this tenant** opens the editor
+filled in from one, to adapt it. A tenant adds its own with **New**, or
+from a pipeline with tests with **Save as recipe** in its row's
+**Actions** menu on the [**Pipelines**](app:/pipelines) page, which opens
+the editor filled in from it. A tenant recipe saved under a shipped
+recipe's title (the same slug) replaces it for this tenant: the shipped
+row says **replaced by this tenant's**, and a model that asks for that
+recipe, or searches, gets yours.
 
 Each recipe has a title, a one-sentence description, a category
 (headers, body, routing, answering, auth, caching, testing or other),
@@ -303,11 +345,11 @@ assistant reads when it opens it. A tenant
 keeps at most 200; a pipeline's text holds at most 4,096 bytes and its
 tests 2,048.
 
-The assistant finds a tenant's recipes as it finds the shipped ones:
-when it asks for the recipes that fit a change, and on your message when
-a recipe's title or description fits it. Where a tenant's recipe and a
-shipped one fit equally well, the tenant's comes first, so the
-assistant does things the house way. **Try a search** shows which
+The assistant finds a tenant's recipes as it finds the shipped and
+plugin ones: when it asks for the recipes that fit a change, and on your
+message when a recipe's title or description fits it. Where a tenant's
+recipe and a shipped one fit equally well, the tenant's comes first, so
+the assistant does things the house way. **Try a search** shows which
 recipes a few words would find.
 
 The proxy runs every recipe's tests again each night. A recipe whose

@@ -96,7 +96,11 @@ changes nothing.
 
 Rewrite, Transform and Configuration are described on this page, and
 Continue and Upstream with [the sections](#the-sections); the others
-have a page each under **Pipeline plugins** in this guide.
+have a page each under **Pipeline plugins** in this guide. A plugin may
+also bring notes for the [assistant](assistant.md), served with its
+topic of the pipeline guide, and recipes of its own, whole pipelines with
+tests that the assistant finds beside the shipped ones and the Assistant
+group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 
 | Plugin        | Plugin id       | What it does                                                    | Gate                   |
 |---------------|-----------------|-----------------------------------------------------------------|------------------------|
