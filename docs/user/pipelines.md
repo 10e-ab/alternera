@@ -3955,10 +3955,14 @@ conditions and priority do not apply there). Called pipelines' own Call
 steps open the same way a few levels deep; a call back into a pipeline
 already on the way down is not drawn again. Their steps open details
 like any other and, on the preview, show what the Call recorded of them;
-the called pipeline's name opens its flow. The outward arrows on one
-Call step open just that one, the inward arrows close it with all it
-holds; the switch opens all when some are closed and closes all when
-all are open.
+the called pipeline's name opens its flow. A Script step that calls
+pipelines with `pipeline.call` names each on its card, each a link to
+its flow, and the switch draws them inside it too, one below the other
+in the order the script names them; on the preview each shows the last
+call the script made to it. A name no pipeline has stays plain text and
+draws nothing. The outward arrows on one step open just its callees,
+the inward arrows close them with all they hold; the switch opens all
+when some are closed and closes all when all are open.
 
 A Call step's details list the **Inputs** it gave, each as
 `input.<name>` with the value it resolved to on the exchange, masked as

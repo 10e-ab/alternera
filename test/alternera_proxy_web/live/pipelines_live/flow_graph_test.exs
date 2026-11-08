@@ -121,6 +121,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
     assert FlowGraph.script_targets(flow) == ["tax", "fee"]
     assert FlowGraph.called_ids(flow) == []
     assert FlowGraph.call_nodes(flow) == []
+
+    # Each pipeline the script calls is a callee the flow can draw in it.
+    assert FlowGraph.callee_nodes(flow) == [
+             {"after/0/branch:0/0#0", "tax"},
+             {"after/0/branch:0/0#1", "fee"}
+           ]
+
+    assert FlowGraph.callee_owner("after/0/branch:0/0#1") == "after/0/branch:0/0"
+    assert FlowGraph.callee_owner("after/0") == "after/0"
+  end
+
+  test "script_callee_runs takes each drawn callee's last call from a Script's entries" do
+    calls = %{
+      "after/0" => %{scope: "c0", pipeline: %{id: "p-call"}},
+      "after/1#0" => %{scope: "c1", pipeline: %{id: "p-tax"}},
+      "after/1#1" => %{scope: "c2", pipeline: %{id: "p-fee"}}
+    }
+
+    entries = [
+      %{summary: %{pipeline_id: "p-tax"}, calls: [%{path: "implementation/0", n: 1}]},
+      %{"summary" => %{"pipeline_id" => "p-tax"}, "calls" => [%{path: "implementation/0", n: 2}]}
+    ]
+
+    assert FlowGraph.script_callee_runs(calls, "after/1", entries) == [
+             {"c1", [%{path: "implementation/0", n: 2}]}
+           ]
+
+    # A Call step's own frame is not a Script's callee.
+    assert FlowGraph.script_callee_runs(calls, "after/0", entries) == []
   end
 
   test "every node has a unique path, and find/2 reaches it at any depth" do

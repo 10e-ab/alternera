@@ -160,12 +160,66 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
     assert has_element?(callee, "#pipeline-flow-called-by-#{script.id}")
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{script.id}/flow")
-    assert has_element?(view, "#pipeline-flow", "calls 2 pipelines")
+    # The canvas links each callee it knows and names the one it does not.
+    assert has_element?(
+             view,
+             ~s|#pipeline-flow-node-implementation\\/0 a#pipeline-flow-script-callee-implementation\\/0-0[href^="/pipelines/#{private.id}/flow"][data-workbench-open^="pipeline-flow:#{private.id}"]|,
+             private.name
+           )
+
+    assert has_element?(view, "#pipeline-flow-node-implementation\\/0 .font-mono", "nobody")
+    refute has_element?(view, "#pipeline-flow-script-callee-implementation\\/0-1")
 
     render_hook(view, "select_node", %{"path" => "implementation/0"})
 
     assert has_element?(view, ~s|a[href^="/pipelines/#{private.id}/flow"]|, private.name)
     assert render(view) =~ "(not found)"
+  end
+
+  test "a Script draws the pipelines it calls inside it, with its own toggle", %{
+    conn: conn,
+    tenant: tenant,
+    private: private
+  } do
+    script =
+      create_pipeline(tenant, %{
+        name: "Scripted #{System.unique_integer([:positive])}",
+        implementation: [
+          %{
+            "id" => "costs",
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" =>
+                ~s|local ok, r = pcall(pipeline.call, "#{private.name}", {item_number = "1"})\n| <>
+                  ~s|pcall(pipeline.call, "nobody")\nreturn "x"|
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{script.id}/flow")
+
+    # Only the callee that exists is drawn: one called pipeline.
+    assert has_element?(view, "#pipeline-flow", "Called pipelines (1)")
+    refute has_element?(view, "[id='pipeline-flow-call-body-implementation/0']")
+    assert has_element?(view, "[id='pipeline-flow-call-toggle-implementation/0']")
+
+    view |> element("#pipeline-flow-calls") |> render_click()
+
+    assert has_element?(view, "[id='pipeline-flow-call-body-implementation/0']")
+    assert has_element?(view, "[id='pipeline-flow-node-c0:implementation/0']")
+    # The step keeps its links while it heads the box.
+    assert has_element?(
+             view,
+             "[id='pipeline-flow-node-implementation/0'] a[id='pipeline-flow-script-callee-implementation/0-0']",
+             private.name
+           )
+
+    view |> element("[id='pipeline-flow-call-toggle-implementation/0']") |> render_click()
+
+    refute has_element?(view, "[id='pipeline-flow-call-body-implementation/0']")
+    refute has_element?(view, "[id='pipeline-flow-node-c0:implementation/0']")
   end
 
   test "an ordinary pipeline keeps its request and its match", %{conn: conn, caller: caller} do

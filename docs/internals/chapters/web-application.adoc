@@ -823,20 +823,32 @@ one no frame draws is left out. A For each that shares no inputs still
 has an entry, for its item count. Under a For each the module steps past
 the iterations' own outcomes, which stand at the loop's path: the steps
 at `<path>/each/` keep the caller's prefix, the rest take the frame's
-scope, and a Call in a loop shows its last recorded iteration. A box
+scope, and a Call in a loop shows its last recorded iteration.
 A Script's `calls` hold one outcome per `pipeline.call` that reached its
 pipeline, in run order, a failed call's callee nested under its own
-outcome. No callee is drawn inside a Script, so the module does not go
-down them: the entry is the last call's `inputs`, the count of those
-outcomes, added up over the recorded runs of a Script in a loop, and the
-last pipeline's name when `summary.pipeline_id` differs between them. A
-call refused before it ran (`not_found`, `input_error`, `depth_exceeded`)
-leaves no outcome and is not counted, and a failed Script's outcome has no
-`calls` (`Runner.put_calls/2`), so its box shows none. A box
-shows `@box_inputs`, 6, with the rest counted and listed in that count's
-title, each value cut by `FlowStepChanges.cut/1` with all of it in the
-`title`. `FlowStepChanges.compact/1`, the selected step's result card,
-has no inputs row.
+outcome. The Script's entry is the last call's `inputs`, the count of
+those outcomes, added up over the recorded runs of a Script in a loop,
+and the last pipeline's name when `summary.pipeline_id` differs between
+them. A callee the Script draws (below) is gone down from the last
+outcome whose `summary.pipeline_id` is its frame's pipeline
+(`FlowGraph.script_callee_runs/3`), as `FlowContextValues` and the
+outcome pills (`FlowState`'s `scope_runs/1`) do.
+A call refused before it ran (`not_found`, `input_error`,
+`depth_exceeded`) leaves no outcome and is not counted, and a failed
+Script's outcome has no `calls` (`Runner.put_calls/2`), so its box shows
+none. A box shows `@box_inputs`, 6, with the rest counted and listed in
+that count's title, each value cut by `FlowStepChanges.cut/1` with all of
+it in the `title`. `FlowStepChanges.compact/1`, the selected step's
+result card, has no inputs row.
+
+The frames drawn inside steps (`FlowState`'s `calls`) are keyed by
+`FlowGraph.callee_nodes/1`: a Call step's or For each's by its path, and
+each pipeline a Script names to `pipeline.call` by
+`FlowGraph.script_call_key/2`, the Script's path and `#<index>`. A
+Script's target is an id or a name, so `callee_frames/2` looks the
+tenant's pipelines up by both; a name no pipeline has draws no frame.
+The open/close override is kept per step (`FlowGraph.callee_owner/1`),
+so a Script's callees open and close together.
 
 The side panels' widths are the hook's too: dragging a
 `data-flow-resize` handle sets `--flow-details-width`,
