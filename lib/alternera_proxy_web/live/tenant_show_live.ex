@@ -951,8 +951,6 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
-  # A proxy user changed in the Workbench: its row, and the certificates it
-  # may have bound or released, are read again.
   # A reverse site changed in the Workbench: an open Sites page reads its
   # list again (another page reads it when it next mounts).
   def handle_info({:reverse_sites_changed, _tenant_id}, socket) do
@@ -962,6 +960,8 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     {:noreply, socket}
   end
 
+  # A proxy user changed in the Workbench: its row, and the certificates it
+  # may have bound or released, are read again.
   def handle_info({:proxy_users_changed, _tenant_id}, socket) do
     send_update(ProxyUsersTab, id: "proxy-users-tab", reload_proxy_users: true)
     send_update(AccessCertificatesTab, id: "access-certificates-tab", reload_certificates: true)
