@@ -25,11 +25,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   use Phoenix.Component
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Plugin.Editor
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -159,7 +163,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             tenant_id={@ctx.tenant_id}
             read_only={@ctx.read_only}
             json_paths={@ctx.json_paths}
-            name_hints={@ctx.name_hints}
+            name_hints={step_name_hints(@ctx, @node.key)}
             played_header_names={@played_header_names}
             step_input?={@ctx.step_input?}
             input_as_recorded?={MapSet.member?(@ctx.as_recorded, @node.key)}
@@ -173,6 +177,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             step_id={Map.get(@ctx.info, @node.key, %{id: nil}).id}
             cache_ids={@ctx.cache_ids}
+            store_names={@ctx.store_names}
+            shared_names={
+              SharedNames.for_plugin(@ctx.shared_names, @node.plugin, @ctx.shared_names_here)
+            }
             pair={Map.get(@ctx.pairs, @node.key)}
             notify={@ctx.myself}
           />
@@ -653,6 +661,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       |> assign(:steps_before, Map.get(assigns.ctx.steps_before, assigns.node.key, []))
       |> assign(:id, Map.get(assigns.ctx.info, assigns.node.key, %{id: nil}).id || "<id>")
 
+    assigns =
+      assign(
+        assigns,
+        :key_suggestions,
+        TemplateSuggestions.for_step(%{
+          name_hints: step_name_hints(assigns.ctx, assigns.node.key),
+          steps_before: assigns.steps_before
+        })
+      )
+
     ~H"""
     <div class="space-y-3">
       <p id={"#{@dom}-cache-help"} class="text-xs text-gray-500 dark:text-gray-300">
@@ -670,6 +688,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
           label="Key"
           value={@node.cache_key}
           placeholder={CacheKey.default()}
+          mode="template"
+          suggestions={@key_suggestions}
           wide
           mono
           ctx={@ctx}
@@ -681,6 +701,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
           label="Store"
           value={@node.store}
           placeholder="its own entries"
+          suggestions={Map.get(@ctx, :store_names, [])}
           mono
           ctx={@ctx}
         />
@@ -798,7 +819,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         segment: Atom.to_string(kind),
         guard: guard,
         fields: GuardText.fields(kind),
-        counted: GuardText.failures_counted(guard["on"])
+        counted: GuardText.failures_counted(guard["on"]),
+        # Steps and containers of this kind that give the same name share
+        # a gate, so the names in use are offered (`SharedNames`).
+        name_suggestions:
+          assigns.ctx
+          |> Map.get(:shared_names, %{})
+          |> SharedNames.for_plugin(
+            Atom.to_string(kind),
+            Map.get(assigns.ctx, :shared_names_here, [])
+          )
+          |> Editor.shared_name_suggestions()
       )
 
     ~H"""
@@ -817,6 +848,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
                 label={label}
                 value={@guard[field] || ""}
                 placeholder={GuardText.placeholder(@kind, field)}
+                suggestions={if(field == "name", do: @name_suggestions)}
                 mono
                 ctx={@ctx}
               />
@@ -897,6 +929,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :type, :string, default: "text"
   attr :mono, :boolean, default: false
   attr :ctx, :map, required: true
+  attr :suggestions, :any, default: nil, doc: "what a text field suggests (`SuggestInput`)"
+  attr :mode, :string, default: "value", doc: "the `SuggestInput` mode"
   attr :rest, :global, include: ~w(placeholder min max)
 
   defp guard_field(assigns) do
@@ -908,7 +942,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       >
         {@label}
       </label>
+      <.suggest_input
+        :if={@suggestions}
+        id={"#{@dom}-guard-#{@field}"}
+        name={"guard_field[#{@node.key}][#{@field}]"}
+        value={@value}
+        mode={@mode}
+        suggestions={@suggestions}
+        data-editing-node={Map.get(@node, :doc_id)}
+        data-editing-field={@field}
+        spellcheck="false"
+        phx-change="set_guard_field"
+        phx-target={@ctx.myself}
+        phx-debounce="300"
+        class={["alternera-input-sm w-full", @mono && "font-mono"]}
+        wrapper_class="mt-1"
+        {@rest}
+      />
       <input
+        :if={!@suggestions}
         type={@type}
         id={"#{@dom}-guard-#{@field}"}
         name={"guard_field[#{@node.key}][#{@field}]"}
@@ -1050,6 +1102,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :wide, :boolean, default: false
   attr :mono, :boolean, default: false
   attr :ctx, :map, required: true
+  attr :suggestions, :any, default: nil, doc: "what a text field suggests (`SuggestInput`)"
+  attr :mode, :string, default: "value", doc: "the `SuggestInput` mode"
   attr :rest, :global, include: ~w(placeholder min max)
 
   defp cache_field(assigns) do
@@ -1061,7 +1115,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       >
         {@label}
       </label>
+      <.suggest_input
+        :if={@suggestions}
+        id={"#{@dom}-cache-#{@field}"}
+        name={"cache_field[#{@node.key}][#{@field}]"}
+        value={@value}
+        mode={@mode}
+        suggestions={@suggestions}
+        data-editing-node={Map.get(@node, :doc_id)}
+        data-editing-field={@field}
+        spellcheck="false"
+        phx-change="set_cache_field"
+        phx-target={@ctx.myself}
+        phx-debounce="300"
+        class={["alternera-input-sm w-full", @mono && "font-mono"]}
+        wrapper_class="mt-1"
+        {@rest}
+      />
       <input
+        :if={!@suggestions}
         type={@type}
         id={"#{@dom}-cache-#{@field}"}
         name={"cache_field[#{@node.key}][#{@field}]"}
@@ -1229,4 +1301,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp add_button_class,
     do:
       "inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded border border-gray-300 text-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+
+  # The pipeline's names, and the handled error's fields for a step inside
+  # a Try's catch or On error (`EditorTree.error_handling_keys/1`), which
+  # its template fields offer as `${error.<field>}`.
+  defp step_name_hints(ctx, key) do
+    if MapSet.member?(Map.get(ctx, :error_keys, MapSet.new()), key),
+      do: Map.put(ctx.name_hints, :error, TemplateSuggestions.error_hints()),
+      else: ctx.name_hints
+  end
 end

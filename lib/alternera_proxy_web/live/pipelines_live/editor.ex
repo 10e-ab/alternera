@@ -57,8 +57,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Settings
@@ -737,6 +739,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:call_targets, [])
         |> assign(:nesting_pipelines, [])
         |> assign(:outer_names, [])
+        |> assign(:shared_names, %{})
+        |> assign(:store_names, [])
 
       true ->
         pipelines = read_tenant_pipelines(socket.assigns)
@@ -747,6 +751,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:nesting_pipelines, nesting)
         # The Outer pipeline parameter suggestions, worked out once here.
         |> assign(:outer_names, outer_names(socket.assigns[:pipeline], nesting))
+        # The names the other pipelines' Throttle and Circuit breaker steps
+        # and containers share gates under, and the tenant's store names,
+        # which the step editors suggest (`shared_names`, `store_names`).
+        |> assign(:shared_names, SharedNames.by_plugin(pipelines))
+        |> assign(:store_names, StoreRefs.tenant_names(socket.assigns.tenant_id))
     end
   end
 
@@ -1320,6 +1329,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       proxy_user_options={@proxy_user_options}
                       call_targets={@call_targets}
                       granted_proxy_users={@granted_proxy_users}
+                      store_names={assigns[:store_names] || []}
+                      shared_names={assigns[:shared_names] || %{}}
                       pipeline_id={@pipeline.id}
                       over_limit={@form[:over_limit].value}
                       deadline_ms={@form[:deadline_ms].value}

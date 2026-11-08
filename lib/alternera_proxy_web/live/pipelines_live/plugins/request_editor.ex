@@ -11,7 +11,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
       `add_header` and removed with `remove_header`. A row without a name
       is kept as typed and refused by name on save, as in the Respond
       editor. A name suggests the common request headers and a value the
-      typical values of its row's header (`Editor.HeaderSuggestions`).
+      typical values of its row's header (`Editor.HeaderSuggestions`) beside
+      the `${…}` references (`Editor.TemplateSuggestions.json/2`), which
+      the URL suggests too.
     * **Send a body** and **From** (`source`, optional: without it the call
       has no body), the `LocationPicker` the Transform editor uses, bounded
       by the side of the step's section, and stored explicitly: the
@@ -49,7 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the section's side in `direction`), `errors`,
-  `read_only`, `json_paths`, `name_hints`, `played_header_names`,
+  `read_only`, `json_paths`, `name_hints`, `steps_before`, `played_header_names`,
   `granted_proxy_users` and `notify`. Every field reports as it is typed
   (`change`, its own `phx-change` inside the pipeline form, `_target`
   naming it); From reports through `location`, the To list through
@@ -63,6 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
@@ -463,6 +466,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     retry = retry(settings)
     url = Map.get(settings, "url")
     selected = Map.get(settings, "proxy_user_id")
+    template_entries = TemplateSuggestions.step_entries(assigns)
 
     assigns =
       assign(assigns,
@@ -484,6 +488,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
         header_names: HeaderSuggestions.names_json(:request),
+        template_entries: template_entries,
+        template_suggestions: TemplateSuggestions.json([], template_entries),
         input_class: @input_class,
         select_class: @select_class
       )
@@ -513,13 +519,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
           </div>
           <div class="min-w-0">
             <label for={"#{@prefix}-url"} class={label_class()}>URL</label>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-url"}
               name={"#{@prefix}-url"}
               value={text(@values["url"])}
+              mode="template"
+              suggestions={@template_suggestions}
               placeholder="https://api.example.com/v2/items/${var.id}"
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -575,7 +581,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               id={"#{@prefix}-header-#{row}-value"}
               name={"#{@prefix}-header-#{row}-value"}
               value={text(header["value"])}
-              suggestions={HeaderSuggestions.values(:request, text(header["name"]))}
+              mode="template"
+              suggestions={
+                TemplateSuggestions.json(
+                  HeaderSuggestions.values(:request, text(header["name"])),
+                  @template_entries
+                )
+              }
               placeholder="Value"
               aria-label={"Header #{row + 1} value"}
               phx-change="change"

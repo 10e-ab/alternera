@@ -18,7 +18,8 @@ count; `${client_ip}` counts them by address instead. The key can be any
 template, such as `${var.tenant}` to count per value of a header a Set step
 read into a variable, or a fixed text to count every request the step sees
 together. A key that resolves empty is one count that all such requests
-share.
+share. The field suggests the references a key can read
+([What a field suggests](pipelines.md#what-a-field-suggests)).
 
 Over the rate, the step fails with the error type `rate_limited` and the
 status `429`, and the answer the client gets carries `Retry-After` with the

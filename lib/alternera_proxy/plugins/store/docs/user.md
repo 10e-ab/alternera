@@ -28,7 +28,8 @@ lock. Add one to a pipeline from [**Pipelines**](app:/pipelines).
           name: hits
 ```
 
-Pick the **Operation** (`operation`) and the **Store** (`store`) first;
+Pick the **Operation** (`operation`) and the **Store** (`store`) first
+(the field suggests the tenant's stores);
 the fields below follow the operation. **Key** (`key`), and a **Value**
 or **Default** whose **Value is** **Text (a template)**, are templates:
 `${path}`, `${var.customer_id}`, `${steps.lookup.value}`. A **JSON**

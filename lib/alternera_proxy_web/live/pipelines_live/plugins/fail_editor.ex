@@ -9,8 +9,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only` and `notify` (it ignores the others).
-  Every field reports as it is typed (`change`, `_target` naming it) and is
+  `settings`, `errors`, `read_only`, `notify`, and `name_hints` and
+  `steps_before`, from which Message and Error target suggest the `${…}`
+  references (`Editor.TemplateSuggestions.for_step/1`); it ignores the
+  others. Every field reports as it is typed (`change`, `_target` naming it) and is
   kept as typed: a type that is not a slug or a status that is not a
   number is refused by name on save. Blank fields are left out of the
   settings, which go to the pipeline editor with
@@ -19,6 +21,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -115,7 +120,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
   @impl true
   def render(assigns) do
     assigns =
-      assign(assigns, values: settings(assigns.settings), input_class: @input_class)
+      assign(assigns,
+        values: settings(assigns.settings),
+        input_class: @input_class,
+        template_suggestions: TemplateSuggestions.for_step(assigns)
+      )
 
     ~H"""
     <div id={@id} data-step-editor="fail" class="group/code">
@@ -162,13 +171,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
         </div>
         <div>
           <label for={"#{@prefix}-message"} class={label_class()}>Message</label>
-          <input
-            type="text"
+          <.suggest_input
             id={"#{@prefix}-message"}
             name={"#{@prefix}-message"}
             value={text(@values["message"])}
+            mode="template"
+            suggestions={@template_suggestions}
             placeholder={message_placeholder()}
-            autocomplete="off"
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
@@ -177,13 +186,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
         </div>
         <div>
           <label for={"#{@prefix}-error-target"} class={label_class()}>Error target</label>
-          <input
-            type="text"
+          <.suggest_input
             id={"#{@prefix}-error-target"}
             name={"#{@prefix}-error-target"}
             value={text(@values["error_target"])}
+            mode="template"
+            suggestions={@template_suggestions}
             placeholder="(none) what the error is about: q, ${var.field}"
-            autocomplete="off"
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

@@ -29,6 +29,35 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   end
 
   @doc """
+  The names `step` shares its state under with steps of its plugin
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.shared_names/1`), `[]`
+  for a plugin that shares nothing by name.
+  """
+  @spec shared_names(map()) :: [String.t()]
+  def shared_names(step) do
+    case ask(step, :shared_names, []) do
+      names when is_list(names) ->
+        Enum.filter(names, &(is_binary(&1) and &1 != ""))
+
+      other ->
+        Logger.warning("A plugin's shared_names/1 gave #{inspect(other)}, not a list; ignored")
+        []
+    end
+  end
+
+  @doc "Whether the plugin `plugin` (an id) shares state by name (`shared_names/1`)."
+  @spec shares_names?(String.t() | nil) :: boolean()
+  def shares_names?(plugin) do
+    case PluginRegistry.fetch(to_string(plugin)) do
+      {:ok, module} ->
+        Code.ensure_loaded?(module) and function_exported?(module, :shared_names, 1)
+
+      _none ->
+        false
+    end
+  end
+
+  @doc """
   `step`'s settings with its plugin's own text pointing at `new` wherever it
   names `old` of `kind` (`c:AlterneraProxy.Plugin.Provisional.Analysis.rename/4`):
   `{:ok, settings}`, or `:unknown` when the plugin cannot say, does not

@@ -129,8 +129,16 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
 
   defp header(_other), do: {:error, "the header must be text"}
 
-  defp reserved_header?(name),
-    do: name in @reserved_headers or String.starts_with?(name, "x-forwarded-")
+  @doc """
+  Whether the token may not go in the header `name` (any case): one the
+  request needs as it is, a hop-by-hop one or one the proxy writes itself.
+  The editor leaves these out of the names it suggests.
+  """
+  @spec reserved_header?(String.t()) :: boolean()
+  def reserved_header?(name) do
+    name = String.downcase(name)
+    name in @reserved_headers or String.starts_with?(name, "x-forwarded-")
+  end
 
   defp anonymous(nil), do: {:ok, :fail}
   defp anonymous(""), do: {:ok, :fail}

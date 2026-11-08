@@ -51,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
@@ -847,6 +848,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   def steps_before(_pipeline, _step_id), do: []
+
+  @doc """
+  `name_hints` with the handled error's fields (`:error`,
+  `TemplateSuggestions.error_hints/0`) when the node with `step_id` runs
+  while an error is handled, inside a Try's catch or On error
+  (`EditorTree.error_handling_keys/1`), as the pipeline editor gives them.
+  """
+  @spec with_error_hints(map(), map() | nil, String.t() | nil) :: map()
+  def with_error_hints(name_hints, %{} = pipeline, step_id)
+      when is_binary(step_id) and step_id != "" do
+    sections = EditorTree.from_pipeline(pipeline)
+    handling = EditorTree.error_handling_keys(sections)
+
+    if Enum.any?(EditorTree.walk(sections), fn {node, _list, _index} ->
+         Map.get(node, :step_id) == step_id and MapSet.member?(handling, node.key)
+       end),
+       do: Map.put(name_hints, :error, TemplateSuggestions.error_hints()),
+       else: name_hints
+  end
+
+  def with_error_hints(name_hints, _pipeline, _step_id), do: name_hints
 
   @doc """
   The container at `path` as the draft's session holds it, its parts'

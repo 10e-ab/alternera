@@ -29,23 +29,80 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
 
   defp values(entries), do: Enum.map(entries, & &1.value)
 
+  defp caller,
+    do: ~w(caller.key caller.id caller.name caller.method caller.subject caller.issuer
+           caller.groups caller.scopes)
+
   test "the facts, then the pipeline's inputs, path parameters and context" do
-    assert values(TemplateSuggestions.base(@hints)) == [
-             "method",
-             "path",
-             "client_ip",
-             "request_id",
-             "timestamp",
-             "allowed_methods",
-             "input.order_id",
-             "var.total",
-             "path.id",
-             "context.tenant_tier"
-           ]
+    assert values(TemplateSuggestions.base(@hints)) ==
+             [
+               "method",
+               "path",
+               "client_ip",
+               "request_id",
+               "timestamp",
+               "allowed_methods",
+               "input.order_id",
+               "var.total",
+               "path.id",
+               "context.tenant_tier"
+             ] ++ caller()
   end
 
-  test "without hints only the facts" do
-    assert length(TemplateSuggestions.base(nil)) == 6
+  test "without hints the facts and the caller" do
+    assert values(TemplateSuggestions.base(nil)) ==
+             ~w(method path client_ip request_id timestamp allowed_methods) ++ caller()
+  end
+
+  test "the caller's fields are always offered" do
+    assert "caller.subject" in values(TemplateSuggestions.base(%{}))
+    assert "caller.groups" in values(TemplateSuggestions.base(@hints))
+  end
+
+  test "the error's fields only for a step that handles an error" do
+    refute Enum.any?(values(TemplateSuggestions.base(@hints)), &String.starts_with?(&1, "error."))
+
+    with_error = Map.put(@hints, :error, TemplateSuggestions.error_hints())
+    errors = for "error." <> _ = value <- values(TemplateSuggestions.base(with_error)), do: value
+
+    assert "error.message" in errors
+    assert "error.status" in errors
+    assert "error.step_id" in errors
+    refute "error.outputs" in errors
+  end
+
+  test "an error hint names the fields offered" do
+    hints = %{error: [{"message", nil}]}
+
+    assert for("error." <> _ = v <- values(TemplateSuggestions.base(hints)), do: v) ==
+             ["error.message"]
+  end
+
+  test "step_entries reads name_hints and steps_before from a step editor's assigns" do
+    entries = TemplateSuggestions.step_entries(%{name_hints: @hints, steps_before: @steps})
+    assert "input.order_id" in values(entries)
+    assert "steps.lookup.body" in values(entries)
+    assert values(TemplateSuggestions.step_entries(%{})) == values(TemplateSuggestions.base(nil))
+  end
+
+  test "json puts whole values first, marked literal, and gives nil for none" do
+    assert TemplateSuggestions.json([], []) == nil
+    assert TemplateSuggestions.json(nil, []) == nil
+
+    [first, second | _] =
+      [%{value: "no-store", description: "Never stored"}]
+      |> TemplateSuggestions.json(TemplateSuggestions.base(nil))
+      |> Jason.decode!()
+
+    assert first == %{"value" => "no-store", "description" => "Never stored", "literal" => true}
+    assert second["value"] == "method"
+    refute Map.has_key?(second, "literal")
+  end
+
+  test "for_step is the JSON of a step editor's entries" do
+    json = TemplateSuggestions.for_step(%{steps_before: @steps}, [%{value: "x"}])
+    assert [%{"value" => "x", "literal" => true} | rest] = Jason.decode!(json)
+    assert Enum.any?(rest, &(&1["value"] == "steps.lookup.body"))
   end
 
   test "each step output, and a keyed one's known keys" do
@@ -63,7 +120,8 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
   end
 
   test "every suggestion is a reference the template resolver knows" do
-    entries = TemplateSuggestions.base(@hints) ++ TemplateSuggestions.steps(@steps)
+    hints = Map.put(@hints, :error, TemplateSuggestions.error_hints())
+    entries = TemplateSuggestions.base(hints) ++ TemplateSuggestions.steps(@steps)
 
     for %{value: value} <- entries do
       assert Template.check("${#{value}}") == :ok, value

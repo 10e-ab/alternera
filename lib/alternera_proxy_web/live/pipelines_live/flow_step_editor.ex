@@ -44,7 +44,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.SharedNames
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.PipelinesLive.Editor
@@ -68,6 +71,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        drawn: nil,
        call_targets: nil,
        proxy_users: nil,
+       store_names: nil,
+       shared_names: nil,
        latest: nil,
        unseen: [],
        auto_generated: nil,
@@ -173,7 +178,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         socket.assigns.editing? != editing? ->
           socket
           |> reset(step, nil)
-          |> assign(editing?: editing?, call_targets: nil, proxy_users: nil)
+          |> assign(
+            editing?: editing?,
+            call_targets: nil,
+            proxy_users: nil,
+            store_names: nil,
+            shared_names: nil
+          )
 
         socket.assigns.step != step ->
           reset(socket, step, nil)
@@ -406,6 +417,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 steps_before={@steps_before}
                 step_id={@node.step_id}
                 cache_ids={[]}
+                store_names={@store_names || []}
+                shared_names={shared_names(@shared_names, @flow, @node)}
                 pair={pair(@node, @flow.flow)}
                 notify={@myself}
               />
@@ -451,7 +464,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         assign(socket,
           steps_before_of: of,
           steps_before: steps_before(pipeline, node),
-          name_hints: Editor.with_path_hints(NameHints.none(), pipeline, outer)
+          name_hints:
+            NameHints.none()
+            |> Editor.with_path_hints(pipeline, outer)
+            |> FlowEditing.with_error_hints(pipeline, Map.get(node, :step_id))
         )
   end
 
@@ -551,8 +567,57 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   # The step the editor is open on: its place, and which step is there.
   defp step_of(node), do: {node.path, node.step_id, node.plugin}
 
-  # What a Call step's and a Request step's editors list, read once.
+  # What a Call step's and a Request step's editors list, read once, and
+  # the names the step editors suggest (`store_names`, `shared_names`).
   defp load_editor_context(socket) do
+    socket |> load_plugin_lists() |> load_names()
+  end
+
+  defp load_names(%{assigns: assigns} = socket) do
+    socket =
+      if is_nil(assigns.store_names),
+        do: assign(socket, :store_names, StoreRefs.tenant_names(assigns.flow.tenant_id)),
+        else: socket
+
+    if is_nil(assigns.shared_names) and StepAnalysis.shares_names?(assigns.node.plugin),
+      do: assign(socket, :shared_names, other_shared_names(assigns)),
+      else: socket
+  end
+
+  # The names steps of the node's plugin share gates under: the tenant's
+  # other pipelines' as stored, and its own pipeline's as the flow draws it.
+  defp shared_names(nil, _flow, _node), do: []
+
+  defp shared_names(elsewhere, flow, node) do
+    here =
+      case node_pipeline(flow, Map.get(node, :pipeline_id)) do
+        %{} = pipeline -> SharedNames.in_lists(pipeline)
+        _none -> []
+      end
+
+    SharedNames.for_plugin(elsewhere, node.plugin, here)
+  end
+
+  defp other_shared_names(%{flow: flow, current_user: user, node: node}) do
+    Pipeline
+    |> other_than(node.pipeline_id)
+    |> Ash.Query.select([:id, :name] ++ Flow.keys())
+    |> Ash.read(actor: user, tenant: flow.tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        SharedNames.by_plugin(pipelines)
+
+      {:error, error} ->
+        Logger.error(
+          "PipelinesLive.FlowStepEditor: the names other pipelines share were not read: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
+
+  defp load_plugin_lists(socket) do
     case socket.assigns.node.plugin do
       plugin when plugin in ["call", "for_each"] and is_nil(socket.assigns.call_targets) ->
         assign(socket, :call_targets, call_targets(socket.assigns))

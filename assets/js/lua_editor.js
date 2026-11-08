@@ -50,6 +50,7 @@ import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor
 import { pipelineYaml, testYaml } from "./lua_editor/pipeline_yaml";
 import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
 import { testCompletions, testHover } from "./lua_editor/test_completions";
+import { templateCompletionSource } from "./lua_editor/template_completions";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -786,10 +787,12 @@ const remoteCaretTheme = EditorView.baseTheme({
 });
 
 // What a language brings: Lua's colouring, completion and hover docs; or,
-// for a JSON body template, JSON's colouring with the placeholders marked,
-// in a shorter box (a body is usually a few lines). "lua_mock" is Lua for
-// a mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree, getSchema, onSuggest) {
+// for a JSON body template, JSON's colouring with the placeholders marked
+// and the `${…}` references completed (`getFields()`, the entries
+// `TemplateSuggestions` lists, lua_editor/template_completions.js), in a
+// shorter box (a body is usually a few lines). "lua_mock" is Lua for a
+// mock's response script: the completions and docs of its context.
+function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields) {
   // A pipeline or a test as YAML, its Lua block coloured as Lua, in a box
   // as tall as the page leaves; completion and hover from the schema.
   const text = TEXT_LANGUAGES[language];
@@ -816,6 +819,7 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest) {
       StreamLanguage.define(json),
       placeholders,
       placeholderTheme,
+      autocompletion({ override: [templateCompletionSource(getFields)] }),
       EditorView.theme({ ".cm-scroller": { minHeight: "6.5rem" } }),
     ];
   }
@@ -856,6 +860,9 @@ function create({
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
   const tooltipConf = new Compartment();
+  // `fields` are the step input's JSON paths for Lua, the `${…}`
+  // references for a JSON body template.
+  let rawFields = fields || [];
   let fieldTree = buildFieldTree(fields);
   let pipelineSchema = schema || {};
   let lastLines = null;
@@ -876,7 +883,7 @@ function create({
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest),
+        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -998,6 +1005,7 @@ function create({
       view.dispatch({ effects: themeConf.reconfigure(themeExtension(flag)) });
     },
     setFields(paths) {
+      rawFields = paths || [];
       fieldTree = buildFieldTree(paths);
     },
     // The Text layout's schema (pipeline_completions.js), for completion

@@ -31,7 +31,8 @@ to an error in a catch or On error. Add one to a pipeline from
   step, and a `Connection` header is replaced by the proxy's own. A name
   field suggests the common response headers and a value field the
   typical values of the header its row names, such as `no-store` for
-  `Cache-Control`.
+  `Cache-Control`, then the template references it can read
+  ([What a field suggests](pipelines.md#what-a-field-suggests)).
 - **Body** (`body`): a template of at most 1 MiB. **Body from**
   (`body_from`) reads a
   [location](pipelines.md#sources-targets-and-variables) instead: a value
@@ -85,4 +86,5 @@ JSON is coloured and the placeholders, `${…}` and `{{…}}`, stand out.
 the JSON is read, so `"dependencies": ${input.health}` stays as it is.
 Only the spaces and line breaks change: keys keep their order and
 numbers stay as typed. A body that is not JSON is left alone, and a line
-under it says so.
+under it says so. Typing `${` lists the references the body can read,
+as the Status and header fields do; in On error, the error's fields too.

@@ -33,7 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PluginEditorTest do
 
   test "props/0 are the assigns StepBodies passes every step editor" do
     assert Editor.props() == passed_props()
-    assert length(Editor.props()) == 26
+    assert length(Editor.props()) == 28
   end
 
   test "the Map plugin's editor/0 is its own LiveComponent, passed on" do

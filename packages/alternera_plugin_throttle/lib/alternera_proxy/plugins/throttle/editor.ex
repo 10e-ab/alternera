@@ -16,7 +16,10 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
   neither package depends on the other.
 
   Of the props (`AlterneraProxy.Plugin.Editor.props/0`) it reads `id`,
-  `prefix` (the step's DOM id), `settings`, `read_only` and, through the
+  `prefix` (the step's DOM id), `settings`, `read_only`, `shared_names`
+  (the names steps and containers of its kind use across the tenant,
+  which Name suggests, `Plugin.Editor.shared_name_suggestions/1`) and,
+  through the
   notify, `node_key` and `notify`. A number is kept as an integer when it is
   one, as typed otherwise, so the save refuses it by name; a blank field is
   left out (`Plugin.Editor.put_number/3`, `put_text/3`). The settings go to
@@ -27,7 +30,15 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
   require Logger
 
   import AlterneraProxy.Plugin.Editor,
-    only: [notify_step_settings_changed: 2, put_number: 3, put_text: 3, section_toggle: 1]
+    only: [
+      notify_step_settings_changed: 2,
+      put_number: 3,
+      put_text: 3,
+      section_toggle: 1,
+      shared_name_suggestions: 1
+    ]
+
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugins.Throttle
   alias AlterneraProxy.Plugins.Throttle.Gate
@@ -38,6 +49,7 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
      socket
      |> assign(assigns)
      |> assign_new(:read_only, fn -> false end)
+     |> assign_new(:shared_names, fn -> [] end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -166,21 +178,39 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
             >
               {label}
             </label>
+            <%!-- The one text field is Name: steps and containers that give the
+                 same one share a gate, so the names in use are offered. --%>
+            <.suggest_input
+              :if={input == :text}
+              id={"#{@prefix}-guard-#{field}"}
+              name={"#{@prefix}-guard-#{field}"}
+              value={text(@values[field])}
+              suggestions={shared_name_suggestions(@shared_names)}
+              placeholder={placeholder(field)}
+              spellcheck="false"
+              phx-change="change"
+              phx-target={@myself}
+              phx-debounce="300"
+              disabled={@read_only}
+              class="alternera-input-sm w-full font-mono"
+              wrapper_class="mt-1"
+            />
             <input
-              type={if input == :number, do: "number", else: "text"}
+              :if={input == :number}
+              type="number"
               id={"#{@prefix}-guard-#{field}"}
               name={"#{@prefix}-guard-#{field}"}
               value={text(@values[field])}
               placeholder={placeholder(field)}
-              min={input == :number && elem(range(field), 0)}
-              max={input == :number && elem(range(field), 1)}
+              min={elem(range(field), 0)}
+              max={elem(range(field), 1)}
               autocomplete="off"
               spellcheck="false"
               phx-change="change"
               phx-target={@myself}
               phx-debounce="300"
               disabled={@read_only}
-              class={["alternera-input-sm mt-1 w-full", input == :text && "font-mono"]}
+              class="alternera-input-sm mt-1 w-full"
             />
           </div>
         </div>

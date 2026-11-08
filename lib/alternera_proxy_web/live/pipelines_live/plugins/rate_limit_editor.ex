@@ -7,7 +7,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only` and `notify` (it ignores the others).
+  `settings`, `errors`, `read_only`, `notify`, and `name_hints` and
+  `steps_before`, from which Key suggests the `${…}` references
+  (`Editor.TemplateSuggestions.for_step/1`); it ignores the others.
   Every field reports as it is typed (`change`, `_target` naming it) and is
   kept as typed: a number out of range or not a number is refused by name
   on save by the plugin's `init/1`, whose message the step card shows.
@@ -17,6 +19,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -112,7 +117,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
   @impl true
   def render(assigns) do
     assigns =
-      assign(assigns, values: settings(assigns.settings), input_class: @input_class)
+      assign(assigns,
+        values: settings(assigns.settings),
+        input_class: @input_class,
+        template_suggestions: TemplateSuggestions.for_step(assigns)
+      )
 
     ~H"""
     <div id={@id} data-step-editor="rate_limit" class="group/code">
@@ -175,14 +184,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
         </div>
         <div>
           <label for={"#{@prefix}-key"} class={label_class()}>Key</label>
-          <input
-            type="text"
+          <.suggest_input
             id={"#{@prefix}-key"}
             name={"#{@prefix}-key"}
             value={text(@values["key"])}
+            mode="template"
+            suggestions={@template_suggestions}
             placeholder="${caller.key}"
             maxlength="256"
-            autocomplete="off"
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

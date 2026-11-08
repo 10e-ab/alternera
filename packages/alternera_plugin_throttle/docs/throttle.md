@@ -27,7 +27,9 @@ It takes the container's settings:
 - **Name** (`name`): steps and containers with the same name share their
   turns across the tenant's pipelines, so a partner reached through a whole
   exchange and through a Request step elsewhere sees one limit. A step
-  without a name counts its own exchanges.
+  without a name counts its own exchanges. The field suggests the names
+  throttles already use, in this pipeline and the tenant's others, each
+  saying where, so a step joins a throttle without misspelling its name.
 
 A throttle needs calls per period, a cap at a time, or both. Requests wait
 in the order they came. The count is kept in memory on each proxy instance:

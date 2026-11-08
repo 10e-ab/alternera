@@ -31,7 +31,9 @@ with an error answer of your own. Add one to a pipeline from
   there is no target.
 
 The message and the target take plain variables (`${var.field}`,
-`${path}`, `{{NAME}}`), never a secret.
+`${path}`, `{{NAME}}`), never a secret. In the editor both suggest the
+references they can read, the error's fields too in a catch or On error
+([What a field suggests](pipelines.md#what-a-field-suggests)).
 
 When nothing handles the failure, the client gets the
 [error answer](pipelines.md#the-error-answer) with the step's status

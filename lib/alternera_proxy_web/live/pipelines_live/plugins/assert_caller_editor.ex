@@ -4,7 +4,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
   (`AlterneraProxy.Plugins.AssertCaller`), mounted by the pipeline editor
   once per step: **Audience** (required: the token's `aud`, what the
   upstream calls itself), **Lifetime** (seconds, 5..3600, 60 when blank),
-  **Header** (`Alternera-Caller` when blank) and **Anonymous caller**, a
+  **Header** (`Alternera-Caller` when blank; it suggests the common
+  request headers the step may write, `AssertCaller.reserved_header?/1`
+  leaving out the rest) and **Anonymous caller**, a
   segmented Fail / Skip.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
@@ -20,6 +22,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
+  alias AlterneraProxy.Plugins.AssertCaller
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -127,6 +133,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   defp settings(_settings), do: %{}
 
+  # The common request headers, less those the step refuses.
+  defp header_names do
+    :request
+    |> HeaderSuggestions.names()
+    |> Enum.reject(&AssertCaller.reserved_header?(&1.value))
+    |> Jason.encode!()
+  end
+
   defp text(nil), do: ""
   defp text(value) when is_binary(value), do: value
   defp text(value), do: to_string(value)
@@ -140,6 +154,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
       assign(assigns,
         values: settings(assigns.settings),
         input_class: @input_class,
+        header_names: header_names(),
         anonymous_options: @anonymous_options
       )
 
@@ -193,13 +208,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
           </div>
           <div>
             <label for={"#{@prefix}-header"} class={label_class()}>Header</label>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-header"}
               name={"#{@prefix}-header"}
               value={text(@values["header"])}
+              suggestions={@header_names}
               placeholder="Alternera-Caller"
-              autocomplete="off"
               spellcheck="false"
               phx-change="change"
               phx-debounce="300"

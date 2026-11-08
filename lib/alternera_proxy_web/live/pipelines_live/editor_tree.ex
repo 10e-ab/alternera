@@ -1142,6 +1142,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
+  @doc """
+  The keys of the nodes that run while an error is handled, where
+  `${error.<field>}` is set: every node of On error and of a Try's
+  catches, at any depth, a Try's own steps inside one too. The steps of an
+  inline For each are a pipeline of their own and run without it.
+  """
+  @spec error_handling_keys(sections()) :: MapSet.t(String.t())
+  def error_handling_keys(sections) do
+    Enum.reduce(section_names(), MapSet.new(), fn name, acc ->
+      handling_keys(Map.get(sections, name, []), name == "on_error", acc)
+    end)
+  end
+
+  defp handling_keys(nodes, handling?, acc) do
+    Enum.reduce(nodes, acc, fn node, acc ->
+      acc = if handling?, do: MapSet.put(acc, node.key), else: acc
+
+      Enum.reduce(child_lists(node), acc, fn {list_key, list}, acc ->
+        handling_keys(list, inner_handling?(node, list_key, handling?), acc)
+      end)
+    end)
+  end
+
+  defp inner_handling?(%{kind: :try} = node, list_key, handling?),
+    do: handling? or list_key != node.key <> "/try"
+
+  defp inner_handling?(node, _list_key, handling?), do: handling? and not inline_loop?(node)
+
   defp nodes_until(walked, key) do
     walked
     |> Enum.take_while(fn {node, _list, _index} -> node.key != key end)

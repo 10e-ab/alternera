@@ -8,7 +8,9 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
   A row is two lines. The first is **To**, a `LocationPicker`. The second is
   the row's mode select, **From**, **Text** (a template) or **JSON**, and then
   a `LocationPicker` or a value field; a From row has an optional **If
-  missing** default under it. Rows are added, removed and moved up or down,
+  missing** default under it. A Text value and If missing are templates
+  and suggest the `${…}` references (`TemplateSuggestions.for_step/1`).
+  Rows are added, removed and moved up or down,
   and run in the order shown.
 
   A row's mode is the stored row itself: with a `from` it is a From row, and
@@ -40,9 +42,12 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
   import AlterneraProxy.Plugin.Editor,
     only: [icon: 1, notify_step_settings_changed: 2, section_toggle: 1]
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
 
   @modes [{"From", "from"}, {"Text", "text"}, {"JSON", "json"}]
   @row_keys ~w(to from value default)
@@ -424,6 +429,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
         to_kinds: TargetList.kinds(%{}, side, []),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        template_suggestions: TemplateSuggestions.for_step(assigns),
         rows:
           rows
           |> Enum.with_index()
@@ -497,6 +503,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
             to_kinds={@to_kinds}
             hints={@location_hints}
             steps_before={@steps_before}
+            template_suggestions={@template_suggestions}
             target={@myself}
           />
         </fieldset>
@@ -511,6 +518,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
   attr :to_kinds, :list, required: true
   attr :hints, :map, required: true
   attr :steps_before, :list, required: true
+  attr :template_suggestions, :string, default: nil
   attr :target, :any, required: true
 
   defp value_row(assigns) do
@@ -629,9 +637,13 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
         </div>
 
         <div :if={@row.mode != "from"} class="flex-1 min-w-0">
-          <textarea
+          <.suggest_input
+            type="textarea"
             id={"#{@row.dom}-text"}
             name={"#{@row.dom}-text"}
+            value={@row.text}
+            mode="template"
+            suggestions={if(@row.mode == "text", do: @template_suggestions)}
             rows="2"
             spellcheck="false"
             phx-change="change"
@@ -646,7 +658,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
               )
             }
             class={[@input_class, "font-mono", @row.parse_error && "alternera-input-error"]}
-          >{@row.text}</textarea>
+          />
           <p
             :if={@row.parse_error}
             id={"#{@row.dom}-text-error"}
@@ -664,12 +676,13 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
         >
           If missing
         </label>
-        <input
-          type="text"
+        <.suggest_input
           id={"#{@row.dom}-default"}
           name={"#{@row.dom}-default"}
           value={@row.default}
-          autocomplete="off"
+          mode="template"
+          suggestions={@template_suggestions}
+          wrapper_class="flex-1 min-w-0"
           spellcheck="false"
           phx-change="change"
           phx-debounce="300"

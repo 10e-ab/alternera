@@ -53,4 +53,10 @@ defmodule AlterneraProxy.Plugins.CircuitBreakerContractTest do
 
     assert {:error, ["on lists outcomes of " <> _]} = CircuitBreaker.init(%{"on" => ["nope"]})
   end
+
+  test "shared_names/1 is the name its gate is shared under, none when blank" do
+    assert CircuitBreaker.shared_names(%{"name" => "erp"}) == ["erp"]
+    assert CircuitBreaker.shared_names(%{"name" => ""}) == []
+    assert CircuitBreaker.shared_names(%{}) == []
+  end
 end

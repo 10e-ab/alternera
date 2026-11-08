@@ -148,6 +148,13 @@ defmodule AlterneraProxy.Plugins.Throttle do
       rank: 2
     }
 
+  # Steps and containers of this kind that give the same `name`, in any
+  # of the tenant's pipelines, share one gate (`Gate`); a step without one
+  # has a gate of its own.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def shared_names(%{"name" => name}) when is_binary(name) and name != "", do: [name]
+  def shared_names(_settings), do: []
+
   @impl true
   def editor, do: AlterneraProxy.Plugins.Throttle.Editor
 
