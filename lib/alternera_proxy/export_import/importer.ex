@@ -2877,9 +2877,20 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp import_assistant_section(nil, _tenant_id, _actor, acc), do: acc
 
   defp import_assistant_section(%{} = parts, tenant_id, actor, {updated, unchanged, errors}) do
-    overrides =
-      for {part, %{"text" => text, "shipped_hash" => hash}} <- parts,
-          do: %{"part" => part, "text" => text, "shipped_hash" => hash}
+    # An entry without its text or hash is reported, not skipped: the
+    # preview listed the part.
+    {overrides, malformed} =
+      Enum.reduce(parts, {[], []}, fn
+        {part, %{"text" => text, "shipped_hash" => hash}}, {ok, bad}
+        when is_binary(text) and is_binary(hash) ->
+          {[%{"part" => part, "text" => text, "shipped_hash" => hash} | ok], bad}
+
+        {part, _entry}, {ok, bad} ->
+          {ok, ["assistant #{part}: an override is a text and a shipped_hash" | bad]}
+      end)
+
+    overrides = Enum.reverse(overrides)
+    errors = Enum.reverse(malformed) ++ errors
 
     changed =
       case assistant_changes(parts, tenant_id) do
@@ -2896,19 +2907,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
           {:ok, _count} ->
             {updated + 1, unchanged, errors}
 
-          # The parts before it in the file are written: the rows go in
-          # one by one, with no transaction around them.
+          # One transaction: a refusal writes none of the section's parts.
           {:error, part, error} ->
             Logger.error(
               "Failed to import the assistant context override #{part}: #{inspect(error)}"
             )
 
             {updated, unchanged,
-             [
-               "assistant #{part}: #{one_line(error)} (the parts before it in the file " <>
-                 "were written)"
-               | errors
-             ]}
+             ["assistant #{part}: #{one_line(error)} (none of the section was written)" | errors]}
         end
     end
   end

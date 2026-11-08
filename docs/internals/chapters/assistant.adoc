@@ -689,10 +689,11 @@ the flash. The rows travel in the tenant settings export as its
 through `ExportImport.Hooks.context_overrides/1`, since `Assistant`
 depends on `ExportImport`): the import's preview lists each part whose
 text differs here as a field of that section with a text diff, a part
-can be left out like a setting, and the rest are written with the hash
-each travelled with (`Hooks.import_context_overrides/3`,
-`ContextOverrides.import/3`), so a part whose shipped text differs on
-the importing installation shows as stale.
+can be left out like a setting, an entry without its text or hash is
+reported by name, and the rest are written in one transaction with the
+hash each travelled with (`Hooks.import_context_overrides/3`,
+`ContextOverrides.import/3`; a refusal writes none of them), so a part
+whose shipped text differs on the importing installation shows as stale.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

@@ -278,27 +278,35 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @doc """
   Writes the overrides of an import, each `%{"part" => _, "text" => _,
   "shipped_hash" => _}`, as `actor`: `{:ok, written}`, or the first
-  refusal as `{:error, part, error}`, the rows before it written (one
-  action each, no transaction around them). The hash travels as it was,
-  so a part whose shipped text differs here shows as stale.
+  refusal as `{:error, part, error}` with nothing written: the rows go
+  in one transaction, rolled back on a refusal. The hash travels as it
+  was, so a part whose shipped text differs here shows as stale.
   """
   @spec import(String.t(), [map()], term()) ::
           {:ok, non_neg_integer()} | {:error, String.t(), term()}
   def import(tenant_id, overrides, actor) do
-    Enum.reduce_while(overrides, {:ok, 0}, fn
-      %{"part" => part, "text" => text, "shipped_hash" => hash}, {:ok, count} ->
-        case ContextOverride.put(
-               %{tenant_id: tenant_id, part: part, text: text, shipped_hash: hash},
-               actor: actor,
-               tenant: tenant_id
-             ) do
-          {:ok, _row} -> {:cont, {:ok, count + 1}}
-          {:error, error} -> {:halt, {:error, to_string(part), error}}
-        end
+    AlterneraProxy.Repo.transaction(fn ->
+      Enum.reduce(overrides, 0, fn
+        %{"part" => part, "text" => text, "shipped_hash" => hash}, count ->
+          case ContextOverride.put(
+                 %{tenant_id: tenant_id, part: part, text: text, shipped_hash: hash},
+                 actor: actor,
+                 tenant: tenant_id
+               ) do
+            {:ok, _row} -> count + 1
+            {:error, error} -> AlterneraProxy.Repo.rollback({to_string(part), error})
+          end
 
-      other, _acc ->
-        {:halt, {:error, inspect(other), "an override is a part, a text and a shipped_hash"}}
+        other, _count ->
+          AlterneraProxy.Repo.rollback(
+            {inspect(other), "an override is a part, a text and a shipped_hash"}
+          )
+      end)
     end)
+    |> case do
+      {:ok, count} -> {:ok, count}
+      {:error, {part, error}} -> {:error, part, error}
+    end
   end
 
   @doc "Drops the tenant's cached overrides on this node; the next read loads them again."

@@ -288,5 +288,26 @@ defmodule AlterneraProxy.Assistant.ContextOverridesTest do
 
     assert {:error, _what, "an override is a part, a text and a shipped_hash"} =
              ContextOverrides.import(tenant.id, [%{"part" => "guide:core"}], admin)
+
+    # One transaction: the row before the refused entry is not kept.
+    assert {:error, "nonsense", _error} =
+             ContextOverrides.import(
+               tenant.id,
+               [
+                 %{
+                   "part" => "guide:script",
+                   "text" => "s",
+                   "shipped_hash" => ContextOverrides.hash("x")
+                 },
+                 %{
+                   "part" => "nonsense",
+                   "text" => "a",
+                   "shipped_hash" => ContextOverrides.hash("x")
+                 }
+               ],
+               admin
+             )
+
+    refute Map.has_key?(ContextOverrides.for_tenant(tenant.id), "guide:script")
   end
 end

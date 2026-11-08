@@ -93,19 +93,39 @@ defmodule AlterneraProxy.ExportImport.ContextOverrideImportTest do
     assert %{text: "Lists ours."} = ContextOverrides.get(target.id, "tool:list_pipelines")
   end
 
-  test "a malformed part is reported, not written", %{target: target, target_admin: admin} do
+  test "a refused part writes none of the section, and an entry without its hash is reported",
+       %{target: target, target_admin: admin} do
     yaml =
       Exporter.to_yaml(%{
         "format_version" => 9,
         "resource_type" => "tenant_settings",
         "assistant" => %{
+          "guide:core" => %{"text" => "fine", "shipped_hash" => ContextOverrides.hash("s")},
           "nonsense" => %{"text" => "x", "shipped_hash" => ContextOverrides.hash("s")}
         }
       })
 
-    assert {:ok, %{settings: %{failed: 1, errors: ["assistant nonsense: " <> _]}}} =
+    assert {:ok, %{settings: %{failed: 1, errors: ["assistant nonsense: " <> rest]}}} =
              Importer.apply_import(yaml, target.id, :update_existing, actor: admin)
 
-    assert ContextOverrides.for_tenant(target.id) == %{}
+    assert rest =~ "none of the section was written"
+    assert {:ok, []} = ContextOverrides.list(target.id)
+
+    # An entry without its hash is an error of its own; the rest goes in.
+    yaml =
+      Exporter.to_yaml(%{
+        "format_version" => 9,
+        "resource_type" => "tenant_settings",
+        "assistant" => %{
+          "guide:core" => %{"text" => "fine", "shipped_hash" => ContextOverrides.hash("s")},
+          "tool:get_test" => %{"text" => "no hash"}
+        }
+      })
+
+    assert {:ok, %{settings: %{updated: 1, failed: 1, errors: [error]}}} =
+             Importer.apply_import(yaml, target.id, :update_existing, actor: admin)
+
+    assert error =~ "assistant tool:get_test: an override is a text and a shipped_hash"
+    assert {:ok, [%{part: "guide:core", text: "fine"}]} = ContextOverrides.list(target.id)
   end
 end
