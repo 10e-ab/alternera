@@ -3099,17 +3099,17 @@ side.
 **Preview against:** names the exchange and offers the others; only the
 active one shows its time, the rest have it as a tooltip:
 
+- **Connected exchange · <time>**: the [connected
+  exchange](#connecting-an-exchange). Once it is no longer stored the
+  preview runs on its [copy](#the-copy-of-the-connected-exchange) and
+  this reads **Connected exchange · copy from <time>**. A saved pipeline
+  with none shows **Connected exchange · none**, greyed out.
 - **Linked exchange · <time>**: the exchange you opened the pipeline
   from, through **Pipeline**, **View pipeline** or **Show** on an
   execution or an exchange. Choosing it never changes the connection
   (**Connect it** does). It is not offered when it is the connected
   exchange; when it is not in this tenant or you cannot read it, the
   column says the exchange you opened the editor from is not available.
-- **Connected exchange · <time>**: the [connected
-  exchange](#connecting-an-exchange). Once it is no longer stored the
-  preview runs on its [copy](#the-copy-of-the-connected-exchange) and
-  this reads **Connected exchange · copy from <time>**. A saved pipeline
-  with none shows **Connected exchange · none**, greyed out.
 - **Last match · 12 min ago**: the exchange of the pipeline's newest
   recorded execution in the last day (**Last call** for a [private
   pipeline](#private-pipelines)). The refresh button after it looks
@@ -3579,8 +3579,13 @@ the list.
 pipelines. **Save** and **Discard** stand in the bar at the flow's foot
 and turn on with unsaved changes. Changes go into the pipeline's draft,
 the one the editor works on, so each shows the other's changes as they
-are made. A row under the toolbar counts the unsaved changes and names
-what would stop a save. **Discard** drops them for everyone in the
+are made. A row under the toolbar names the saved revision, when it was
+saved and by whom (shown without edit mode too), counts the unsaved
+changes and names what would stop a save. When the exchange the preview
+runs against went through another revision than the saved one, a note
+above that row says which: steps added or changed since have no
+recorded calls on it, so the preview may answer otherwise than the
+exchange did. **Discard** drops them for everyone in the
 draft. Another tab leaves edit mode and keeps the draft. A link from an
 exchange or execution opens **Executions** with that execution picked.
 
@@ -3670,10 +3675,11 @@ on an exchange: a dry run as the editor's preview does, of your draft
 when you have one open in the editor (rerun as it changes), else the
 saved pipeline. Steps that reach outside use what they recorded, the
 upstream's response is the recorded one, and wrappers show what they
-recorded. **Preview against**, under the toolbar, offers **Linked
-exchange** (the one the editor previewed when you pressed **Flow**, or
-whose executions you came from), **Connected exchange** (or *none*) and
-**Last match** in the day; the first offered is chosen. The refresh
+recorded. **Preview against**, under the toolbar, offers **Connected
+exchange** (or *none*), **Linked exchange** (the one the editor previewed
+when you pressed **Flow**, or whose executions you came from) and
+**Last match** in the day; it starts on the linked exchange, else the
+connected one, else the last match. The refresh
 button after **Last match** looks for a newer match, and a preview on
 **Last match** moves to it. The Pipeline card's settings show the last
 match, or **No match in the last day**, with a button that looks again. With no exchange, the **Request** end

@@ -138,7 +138,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     refute PipelineExecutionComponents.pipeline_edit_path("p1", "t1", "/monitor") =~ "exchange="
   end
 
-  test "the opened exchange is offered first, chosen, and previewed; the link and the draft stay",
+  test "the opened exchange is offered after the connected one, chosen, and previewed; the link and the draft stay",
        %{conn: conn, tenant: tenant} do
     linked = exchange(tenant, "/linked")
     opened = exchange(tenant, "/opened")
@@ -152,9 +152,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     assert has_element?(view, "#pipeline-preview-option-source")
     assert has_element?(view, "#pipeline-preview-option-last")
 
+    # The connected exchange comes first; the opened one is still chosen.
     assert has_element?(
              view,
-             "#pipeline-preview-selector button:first-child#pipeline-preview-option-opened"
+             "#pipeline-preview-selector button:first-child#pipeline-preview-option-source"
            )
 
     assert selected?(view, "opened")
@@ -275,7 +276,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     assert previewed?(view, "/matched")
   end
 
-  test "with no link, the linked option is listed disabled between this exchange and the last match",
+  test "with no link, the connected option is listed disabled before this exchange and the last match",
        %{conn: conn, tenant: tenant} do
     opened = exchange(tenant, "/opened")
     matched = exchange(tenant, "/matched")
@@ -286,7 +287,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
 
     assert has_element?(
              view,
-             "#pipeline-preview-option-opened + #pipeline-preview-option-source[disabled] + #pipeline-preview-option-last"
+             "#pipeline-preview-option-source[disabled] + #pipeline-preview-option-opened + #pipeline-preview-option-last"
            )
 
     assert has_element?(view, "#pipeline-preview-option-source", "Connected exchange · none")

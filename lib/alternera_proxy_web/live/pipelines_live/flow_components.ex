@@ -654,11 +654,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
         <%!-- Parallel has the editor's bar; Executions in Parallel still
            reports its Connect here. --%>
+        <%!-- The preview's exchange went through another revision than
+           the one drawn: its recorded calls are those of that revision's
+           steps (`FlowState.preview_revision_gap/1`). --%>
+        <.revision_gap_note
+          :if={not @parallel? and @state.details_tab not in [:tests, :history]}
+          id={@id}
+          gap={FlowState.preview_revision_gap(@state)}
+        />
+
         <.edit_bar
           :if={not @parallel? or @state.details_tab == :executions}
           id={@id}
           state={@state}
           target={@target}
+          current_user={@current_user}
         />
 
         <div
@@ -1508,12 +1518,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp pipeline_actions?(%{details_tab: tab}) when tab in [:history, :executions], do: false
   defp pipeline_actions?(state), do: state.editing? or FlowEditing.can_edit?(state)
 
-  # Edit mode's row under the toolbar (`FlowEditing`): what the draft
-  # holds and its save check (the buttons are `edit_actions/1`, in the
-  # bottom bar); and the last notice.
+  attr :id, :string, required: true
+  attr :gap, :any, required: true, doc: "`{ran, drawn}` or nil"
+
+  defp revision_gap_note(%{gap: {ran, drawn}} = assigns) do
+    assigns = assign(assigns, ran: ran, drawn: drawn)
+
+    ~H"""
+    <div
+      id={"#{@id}-preview-revision-gap"}
+      role="note"
+      class="flex flex-wrap items-center gap-2 border-b border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-100"
+    >
+      <.icon
+        name="hero-exclamation-triangle"
+        class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+      />
+      <span class="flex-1">
+        This exchange went through revision {@ran}; the preview runs revision {@drawn}. Steps added or changed since have no recorded calls, so the preview may answer otherwise than the exchange did.
+      </span>
+    </div>
+    """
+  end
+
+  defp revision_gap_note(assigns), do: ~H""
+
+  # The row under the toolbar: the saved revision, when and by whom
+  # (`FlowState.saved`), whether editing or not; in edit mode
+  # (`FlowEditing`) also what the draft holds and its save check (the
+  # buttons are `edit_actions/1`, in the bottom bar); and the last notice.
   attr :id, :string, required: true
   attr :state, :map, required: true
   attr :target, :any, required: true
+  attr :current_user, :any, default: nil
 
   defp edit_bar(assigns) do
     draft = assigns.state.draft
@@ -1523,16 +1560,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         dirty?: draft != nil and draft.dirty?,
         changes: (draft && draft.changes) || 0,
         problems: FlowEditing.problems(draft),
-        diverged: draft && draft[:diverged]
+        diverged: draft && draft[:diverged],
+        saved: Map.get(assigns.state, :saved)
       )
 
     ~H"""
+    <%!-- `-edit-bar` while editing, as it was; `-saved-bar` when the row
+         only names the saved revision. --%>
     <div
-      :if={@state.editing?}
-      id={"#{@id}-edit-bar"}
+      :if={@state.editing? or @saved}
+      id={if(@state.editing?, do: "#{@id}-edit-bar", else: "#{@id}-saved-bar")}
       class="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800"
     >
-      <span class="alternera-pill alternera-pill-amber">Editing</span>
+      <span :if={@state.editing?} class="alternera-pill alternera-pill-amber">Editing</span>
+      <span
+        :if={@saved}
+        id={"#{@id}-saved-revision"}
+        class="text-gray-600 dark:text-gray-300"
+      >
+        <span class="font-medium text-gray-900 dark:text-white">Revision {@saved.revision}</span><span :if={
+          @saved.at
+        }> · saved {LastMatch.absolute_time(@saved.at, @current_user)}</span><span :if={@saved.by}> by {@saved.by}</span>
+      </span>
       <%!-- Leaving the page with changes asks the browser first
            (`UnsavedGuard`); the draft itself stays. --%>
       <div
@@ -1543,7 +1592,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="hidden"
       >
       </div>
-      <span id={"#{@id}-edit-changes"} class="text-gray-600 dark:text-gray-300">
+      <span :if={@state.editing?} id={"#{@id}-edit-changes"} class="text-gray-600 dark:text-gray-300">
         <%= cond do %>
           <% not @dirty? -> %>
             No unsaved changes.

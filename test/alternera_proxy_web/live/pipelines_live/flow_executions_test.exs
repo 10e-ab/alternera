@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
         do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
     end)
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline, key: key}
+    {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant, pipeline: pipeline, key: key}
   end
 
   defp pipeline(tenant, attrs) do
@@ -77,22 +77,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
-  defp exchange(tenant, path \\ "/items", status \\ 200) do
+  defp exchange(tenant, path \\ "/items", status \\ 200, attrs \\ %{}) do
     HttpExchange
-    |> Ash.Changeset.for_create(:create, %{
-      tenant_id: tenant.id,
-      method: "GET",
-      url: "https://flow-executions.example.test#{path}?token=secret",
-      status_code: status,
-      client_ip: "127.0.0.1",
-      request_headers: %{"x-trace" => "abc"},
-      response_headers: %{"content-type" => "application/json"},
-      response_text_body: ~s({"items":[1]}),
-      response_body_size: 13,
-      response_storage_type: :inline_text,
-      response_content_type: "application/json",
-      requested_at: DateTime.utc_now()
-    })
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://flow-executions.example.test#{path}?token=secret",
+          status_code: status,
+          client_ip: "127.0.0.1",
+          request_headers: %{"x-trace" => "abc"},
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body: ~s({"items":[1]}),
+          response_body_size: 13,
+          response_storage_type: :inline_text,
+          response_content_type: "application/json",
+          requested_at: DateTime.utc_now()
+        },
+        attrs
+      )
+    )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
@@ -278,6 +284,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     assert has_element?(view, "#pipeline-flow-execution-pinned[aria-current='true']")
   end
 
+  test "the bar names the saved revision, and a note says when the exchange ran another",
+       %{conn: conn, user: user, tenant: tenant, pipeline: pipeline} do
+    saved =
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{priority: 90}, actor: user, tenant: tenant.id)
+      |> Ash.update!(actor: user, tenant: tenant.id)
+
+    id = to_string(saved.id)
+
+    current =
+      exchange(tenant, "/items", 200, %{applied_pipeline_revisions: %{id => saved.revision}})
+
+    older =
+      exchange(tenant, "/items", 200, %{applied_pipeline_revisions: %{id => saved.revision - 1}})
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{saved}/flow?exchange=#{current.id}")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-saved-revision",
+             "Revision #{saved.revision} · saved"
+           )
+
+    assert has_element?(view, "#pipeline-flow-saved-revision", "by #{user.email}")
+    refute has_element?(view, "#pipeline-flow-preview-revision-gap")
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{saved}/flow?exchange=#{older.id}")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-preview-revision-gap",
+             "This exchange went through revision #{saved.revision - 1}; the preview runs revision #{saved.revision}."
+           )
+  end
+
   test "Preview against offers the pick beside the link it came by",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     linked = record(tenant, pipeline, exchange(tenant))
@@ -291,9 +332,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
     pick(view, other)
 
+    # The connected exchange comes first; the one the flow was opened
+    # with is still the one the preview starts on.
     assert [
-             %{kind: :opened, exchange_id: from},
              %{kind: :source},
+             %{kind: :opened, exchange_id: from},
              %{kind: :selected, exchange_id: to} | _
            ] =
              FlowState.preview_options(flow(view))

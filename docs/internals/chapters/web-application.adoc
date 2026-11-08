@@ -1108,6 +1108,18 @@ so that the tests run on it and follow its changes. Closing a Workbench tab with
 `close_warning`), on any tab while the draft is dirty, and in the pipeline's
 Parallel and Text. On the page the edit bar's `UnsavedGuard` asks the browser.
 
+The edit bar also names the save the flow draws, `FlowState`'s `saved`
+(`%{revision, at, by}`): the pipeline's `revision` and `updated_at`, and
+the email of the user the latest `Pipeline.Version` names (else its API
+key's name) when that version holds this revision, read once per
+`build/3`. It is nil for a new pipeline and for an earlier revision. With
+it the row shows outside edit mode too, as `-saved-bar` (`-edit-bar` stays
+the edit mode's). Above it, `FlowState.preview_revision_gap/1` compares
+the revision the preview's exchange recorded for the pipeline
+(`applied_pipeline_revisions`, `Revisions.of_exchange/2`) with the one
+drawn, and a note says so when they differ: the recorded calls a dry run
+reuses are that revision's steps'.
+
 The rows above the tab's content (the mode and layout row, the Preview
 bar, the edit bar, the test bar) are one `.alternera-flow-top`, sticky in
 every layout: under the app header on the page, at the top of the

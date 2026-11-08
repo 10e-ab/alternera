@@ -180,9 +180,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   def opened_exchange_id(%{opened_exchange: {:ok, id}}), do: id
   def opened_exchange_id(_assigns), do: nil
 
-  # What the preview selector offers, in order: the exchange the editor was
-  # opened from (unless it is the linked one), the linked exchange, then
-  # the last match when it ran on a recorded exchange. Each with its time,
+  # What the preview selector offers, in the order shown: the linked
+  # exchange, the exchange the editor was opened from (unless it is the
+  # linked one), then the last match when it ran on a recorded exchange. Each with its time,
   # the opened and the linked exchange's from its UUIDv7 id. A saved
   # pipeline with no link still lists the linked exchange, `disabled: true`
   # (shown greyed as "Linked exchange · none", never chosen).
@@ -210,7 +210,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
           []
       end
 
-    opened ++ linked ++ last
+    linked ++ opened ++ last
   end
 
   defp exchange_time(exchange_id) do
@@ -251,7 +251,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
       end
 
     offered = Enum.reject(options, &Map.get(&1, :disabled, false))
-    Enum.find(offered, &(&1.kind == kind)) || List.first(offered)
+
+    Enum.find(offered, &(&1.kind == kind)) ||
+      Enum.find_value([:opened, :source, :last], fn kind ->
+        Enum.find(offered, &(&1.kind == kind))
+      end)
   end
 
   @doc """

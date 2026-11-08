@@ -114,6 +114,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           missing?: boolean()
         }
 
+  @typedoc """
+  The save the flow draws (`last_save/1`), for the edit bar: the
+  pipeline's revision, when it was saved and who saved it (the email of
+  the user the latest version names, else its API key's name; nil when no
+  version names one). Nil for a new pipeline and for an earlier revision,
+  which `revision` describes.
+  """
+  @type saved :: %{
+          revision: pos_integer(),
+          at: DateTime.t() | nil,
+          by: String.t() | nil
+        }
+
   @type t :: %{
           pipeline: map(),
           tenant_id: String.t(),
@@ -169,6 +182,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           follow_timer: reference() | nil,
           marks_seen: MapSet.t(String.t()),
           revision: revision() | nil,
+          saved: saved() | nil,
           access_live: :saved | :not_released | {:revision, pos_integer(), map()} | :error,
           created: String.t() | nil
         }
@@ -486,6 +500,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       follow_timer: nil,
       marks_seen: MapSet.new(),
       revision: revision,
+      saved: if(new? or historical?, do: nil, else: last_save(pipeline)),
       # Whether the saved access block is the one callers meet
       # (`Releases.live_access/1`); a new pipeline or an old revision has
       # nothing to say.
@@ -508,6 +523,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     |> put_preview(new?, user, opts)
     |> read_tests(user, new? or historical?)
   end
+
+  # The pipeline's revision and save time, and who saved it: the user or
+  # API key the latest version names, when that version is this revision.
+  defp last_save(%{revision: revision} = pipeline)
+       when is_integer(revision) and revision > 0 do
+    %{revision: revision, at: Map.get(pipeline, :updated_at), by: saved_by(pipeline)}
+  end
+
+  defp last_save(_pipeline), do: nil
+
+  defp saved_by(%{id: id, revision: revision, tenant_id: tenant_id}) do
+    query =
+      Pipeline.Version
+      |> Ash.Query.filter(version_source_id == ^to_string(id))
+      |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
+      |> Ash.Query.limit(1)
+      |> Ash.Query.load(:user)
+
+    case Ash.read(query, authorize?: false, tenant: tenant_id) do
+      {:ok, [%{changes: %{"revision" => ^revision}} = version]} ->
+        version_author(version)
+
+      {:ok, _none_or_older} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: the latest version of pipeline #{id} not read: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp version_author(%{user: %{email: email}}) when not is_nil(email), do: to_string(email)
+
+  defp version_author(%{api_key_name: name}) when is_binary(name) and name != "",
+    do: "API key #{name}"
+
+  defp version_author(_version), do: nil
+
+  @doc """
+  The revision the preview's exchange went through when it is not the
+  one the flow draws: `{ran, drawn}`, else nil (no exchange, or one
+  recorded before revisions, `Revisions.of_exchange/2`). Steps added or
+  changed since have no recorded calls on that exchange, so the dry run
+  can answer otherwise than the exchange did.
+  """
+  @spec preview_revision_gap(t()) :: {pos_integer(), pos_integer()} | nil
+  def preview_revision_gap(%{preview: %{exchange: %{} = exchange}, pipeline: pipeline}) do
+    drawn = Map.get(pipeline, :revision)
+    ran = Revisions.of_exchange(exchange, to_string(pipeline.id))
+
+    if is_integer(drawn) and is_integer(ran) and ran != drawn, do: {ran, drawn}
+  end
+
+  def preview_revision_gap(_state), do: nil
 
   # The tests are read on opening, for **Tests** to say what fails from the
   # latest stored run; nothing runs until the tab is shown (`take_run/1`).
@@ -1255,12 +1327,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   @doc """
   The editor's "Preview against" options for this flow
-  (`PipelinesLive.PreviewPanel.selector/1`): the exchange the flow was
-  opened with (`:opened`, unless it is the linked one or the one picked),
-  the linked exchange (`:source`, disabled and labelled none without one),
-  the execution picked in Executions (`:selected`, unless it is the linked
-  one) and the last match in the day (`:last`), each
-  `%{kind, exchange_id, at}`.
+  (`PipelinesLive.PreviewPanel.selector/1`), in the order shown: the
+  linked exchange (`:source`, disabled and labelled none without one),
+  the exchange the flow was opened with (`:opened`, unless it is the
+  linked one or the one picked), the execution picked in Executions
+  (`:selected`, unless it is the linked one) and the last match in the
+  day (`:last`), each `%{kind, exchange_id, at}`. With no option chosen
+  the preview takes the first offered by `@default_choice`, not by this
+  order: the exchange the flow was opened with comes before the linked one.
   """
   @spec preview_options(t()) :: [map()]
   def preview_options(state) do
@@ -1292,11 +1366,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           []
       end
 
-    opened ++ source ++ selected ++ last
+    source ++ opened ++ selected ++ last
   end
 
+  # The option the preview takes when none is chosen, first offered first.
+  @default_choice [:opened, :source, :selected, :last]
+
   # The Preview's exchange, as the editor chooses it: the option picked
-  # (`preview_choice`) while it is offered, else the first offered; and
+  # (`preview_choice`) while it is offered, else the first offered by
+  # `@default_choice`; and
   # every execution recorded for it. The last match is read the first time.
   defp load_preview(state, user) do
     state =
@@ -1308,7 +1386,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         else: state
 
     offered = Enum.reject(preview_options(state), &Map.get(&1, :disabled, false))
-    chosen = Enum.find(offered, &(&1.kind == state.preview_choice)) || List.first(offered)
+
+    chosen =
+      Enum.find(offered, &(&1.kind == state.preview_choice)) ||
+        Enum.find_value(@default_choice, fn kind -> Enum.find(offered, &(&1.kind == kind)) end)
 
     preview = if(chosen, do: read_exchange(chosen, state, user), else: :none)
     %{state | preview: preview, preview_choice: chosen && chosen.kind}
