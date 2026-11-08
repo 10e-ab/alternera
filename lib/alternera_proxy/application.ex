@@ -236,7 +236,7 @@ defmodule AlterneraProxy.Application do
       # since a job left available across a restart would otherwise run
       # its licence checks against an empty term.
       AlterneraProxy.Licensing.Loader,
-      # The SSRF allowlist saved on Admin → System, snapshotted for the dial
+      # The SSRF allowlist saved on Admin → Allowed addresses, snapshotted for the dial
       # path. After the licence loader, which has waited for the database,
       # and ahead of the proxy listeners, so the first dial sees it.
       AlterneraProxy.SsrfAllowlist.Loader,

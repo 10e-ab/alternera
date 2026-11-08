@@ -46,7 +46,7 @@ Tables and state created here, in order:
   connect-gate table (`H1Connection.init_tls_gate/0`).
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
-* The SSRF allowlist saved on Admin → System is not read here either:
+* The SSRF allowlist saved on Admin → Allowed addresses is not read here either:
   `SsrfAllowlist.Loader`, the child right after `Licensing.Loader`
   (which has already waited for the database), reads it once into a
   `persistent_term` snapshot before the proxy listeners start. A failed

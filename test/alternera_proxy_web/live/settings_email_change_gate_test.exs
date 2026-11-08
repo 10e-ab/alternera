@@ -38,10 +38,10 @@ defmodule AlterneraProxyWeb.SettingsEmailChangeGateTest do
     User |> Ash.get!(user.id, authorize?: false) |> Map.fetch!(:email) |> to_string()
   end
 
-  test "licensed, the Security tab offers the email card", %{conn: conn} do
+  test "licensed, Settings has an Email address page", %{conn: conn} do
     put_multi_user(true)
 
-    {:ok, view, _html} = live(conn, "/settings?settings_tab=security")
+    {:ok, view, _html} = live(conn, "/settings?settings_tab=email")
 
     assert has_element?(view, "#change-email-form")
   end
@@ -52,15 +52,19 @@ defmodule AlterneraProxyWeb.SettingsEmailChangeGateTest do
       :ok
     end
 
-    test "the Security tab has no email card", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/settings?settings_tab=security")
+    test "Settings has no Email address page", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=password")
 
       assert has_element?(view, "#security-tab")
+      refute has_element?(view, "#settings-nav-email")
       refute has_element?(view, "#change-email-form")
+
+      assert {:error, {:live_redirect, %{to: "/settings?settings_tab=preferences"}}} =
+               live(conn, "/settings?settings_tab=email")
     end
 
     test "a hand-sent change_email event is refused", %{conn: conn, user: user} do
-      {:ok, view, _html} = live(conn, "/settings?settings_tab=security")
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=password")
 
       view
       |> with_target("#security-tab")

@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.TenantSystemSettingsLinkTest do
       view
       |> element(@link)
       |> render_click()
-      |> follow_redirect(conn, "/admin?admin_tab=system")
+      |> follow_redirect(conn, "/admin?admin_tab=assistant")
 
     assert has_element?(admin_view, "#system-assistant-card")
   end

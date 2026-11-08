@@ -33,7 +33,8 @@ tables, the same figure the
 moves when the tables are analysed rather than on every request.
 
 The **Actions** menu beside the name holds **System settings** (for a
-super admin who may open only the admin page's System tab), **Export
+super admin who may open only the Admin page's Email, Allowed addresses
+and Assistant pages), **Export
 all** (tests, pipelines and settings as a ZIP), **Export settings** and
 **Import** ([export and import](import-export.md#exporting)).
 

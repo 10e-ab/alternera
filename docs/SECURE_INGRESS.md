@@ -298,7 +298,7 @@ mechanism. Operationally:
   instead of relaying it blind; put pinned hosts on the tenant's ignore
   list to tunnel them deliberately.
 - A blind tunnel's target is checked against the SSRF allowlist
-  (`SSRF_CONNECT_ALLOWLIST`, plus the hosts added on Admin → System while
+  (`SSRF_CONNECT_ALLOWLIST`, plus the hosts added on Admin → Allowed addresses while
   the `multi_user` gate is on) as part of the dial: `403` with the body
   `Access denied`, an error-level log line containing `SSRF protection
   blocked passthrough`, an exchange recorded with that `403` and the

@@ -236,8 +236,8 @@ end
 # system test suites (mock upstreams on loopback) work. Set this env var
 # (comma-separated) to enable those suites against a release build, e.g. on a
 # staging/test host: SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1
-# With the :multi_user licensing gate on, Admin → System adds hosts of its own
-# (`AlterneraProxy.SsrfAllowlist`); they apply without a restart and can
+# With the :multi_user licensing gate on, Admin → Allowed addresses adds hosts
+# of its own (`AlterneraProxy.SsrfAllowlist`); they apply without a restart and can
 # only add to this list, never remove from it.
 if env = System.get_env("SSRF_CONNECT_ALLOWLIST") do
   allowlist = env |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
@@ -875,7 +875,7 @@ end
 # tests want a fixed key.
 
 # The assistant's model API keys from the environment. When set, each replaces
-# the key stored under Admin → System → Assistant
+# the key stored under Admin → Assistant
 # (`AlterneraProxy.SystemSettings.assistant_api_key/1`), for operators who keep
 # secrets out of the database. Never passed to a CLI agent's environment.
 if config_env() != :test do

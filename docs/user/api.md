@@ -252,7 +252,7 @@ release control is off.
 The [trusted roots](admin-users-and-tenants.md#trusted-roots) answer in
 the same plain JSON, their arguments flat under `data`. The
 installation's roots are under `/trusted-roots`, for a super admin of an
-installation with the Admin Panel (a key needs the `super_admin` role):
+installation with the Admin page (a key needs the `super_admin` role):
 
 | Route | What it does |
 |-------|--------------|

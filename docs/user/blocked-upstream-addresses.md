@@ -69,7 +69,7 @@ carry a note naming the host that would need allowing:
 
 - A super admin's note also shows the current allowlist and how to add
   the host: on an installation licensed for `multi_user` the **Allowed
-  upstream addresses** card on Admin → System, which applies at once,
+  addresses** page on Admin, which applies at once,
   then the `SSRF_CONNECT_ALLOWLIST` line and a restart as the
   alternative; otherwise only the line.
 - Everyone else's note says to ask whoever runs the installation.
@@ -93,8 +93,8 @@ SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,app.internal.example.com
 ```
 
 On an installation licensed for `multi_user`, a super admin can also add
-hosts without a restart on the **Allowed upstream addresses** card of the
-Admin Panel's [**System**](app:/admin?admin_tab=system) tab. The card
+hosts without a restart on the Admin page's
+[**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) page. The page
 applies them at once on every instance and lists the environment's hosts
 beside them; see
 [allowed upstream addresses](admin-users-and-tenants.md#allowed-upstream-addresses).

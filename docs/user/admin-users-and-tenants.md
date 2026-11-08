@@ -2,7 +2,7 @@
 title: Users and tenants
 section: Installation administration
 order: 40
-summary: Create and disable user accounts and tenants from the Admin Panel, and what a super admin can do.
+summary: Create and disable user accounts and tenants on the Admin page, and what a super admin can do.
 verified: "0.1.0"
 licensed: multi_user
 ---
@@ -12,12 +12,34 @@ creating and disabling user accounts and tenants, passwords and sign-in,
 the licence key, and the installation's email, upstream-address and
 assistant settings.
 
-The [**Admin Panel**](app:/admin) (the **Admin** link in the navigation
-bar, shortcut `G A`) has the tabs **Tenants**, **Users**,
-**Notifications**, **License** and **System**. It opens only for a super
-admin on an installation with the `super_admin_bypass` feature; anyone
-else is sent to the monitor with "You must be a super admin to access
-this page" (see [Super admins](#super-admins), and [System](#system) for
+The [**Admin**](app:/admin) page (the **Admin** link in the navigation
+bar, shortcut `G A`) holds the settings of the whole installation; each
+tenant has its own page. A list down the left side, a menu above the
+page on a phone, groups its pages:
+
+- **People:** [**Tenants**](app:/admin?admin_tab=tenants) and
+  [**Users**](app:/admin?admin_tab=users).
+- **Security:** [**Trusted roots**](app:/admin?admin_tab=trusted_roots)
+  and [**Allowed addresses**](app:/admin?admin_tab=allowed_addresses).
+- **Services:** [**Email**](app:/admin?admin_tab=email) and
+  [**Assistant**](app:/admin?admin_tab=assistant).
+- **Installation:**
+  [**Notifications**](app:/admin?admin_tab=notifications), with the
+  number of pending ones beside it, and
+  [**License**](app:/admin?admin_tab=license).
+
+Allowed addresses and Email need the `multi_user` feature, Assistant the
+assistant's, and License exists only in an installation that can hold a
+licence key. The line under the page title counts the tenants, the users
+and the pending installation notifications and names the licence state;
+each opens its page. A link to the old **System** tab opens Email, or
+the first of Allowed addresses and Assistant the installation has.
+
+The page opens only for a super admin on an installation with the
+`super_admin_bypass` feature; anyone else is sent to the monitor with
+"You must be a super admin to access this page" (see
+[Super admins](#super-admins), and
+[installation services](#email-allowed-addresses-and-the-assistant) for
 the one exception). What a tenant admin manages inside one tenant
 (members, proxy users, settings) is on
 [the tenant's own page](app:/tenants/{tenant}); see
@@ -25,7 +47,7 @@ the one exception). What a tenant admin manages inside one tenant
 
 ## Users [pro]
 
-The [**Users**](app:/admin?admin_tab=users) tab lists every account, 20
+The [**Users**](app:/admin?admin_tab=users) page lists every account, 20
 per page, newest first. The **User**, **Created** and **Last Sign In**
 headers sort, and the search box matches the email or the name as you
 type; search, sort and page live in the URL. Each row shows:
@@ -76,8 +98,8 @@ This section applies to every installation; only emailed resets need the
 ### Passwords
 
 Users change their own password under
-[**Settings → Security**](app:/settings?settings_tab=security) (see
-[Your account](your-account.md#security)); the change signs them out of
+[**Settings → Password**](app:/settings?settings_tab=password) (see
+[Your account](your-account.md#password)); the change signs them out of
 every session, the current one included. For someone else's password a
 super admin has two buttons on [the user's page](#a-users-page):
 **Send Password Reset** emails the reset link described below, and
@@ -149,7 +171,7 @@ one `admin` signs in as, and changes nothing until one is named. When no
 enabled super admin is left it re-enables the disabled one before
 resetting (several disabled ones must be named by email). A disabled
 account named while another super admin is enabled is refused, with a
-pointer to the [Admin Panel](app:/admin): shell access already owns the
+pointer to the [Admin page](app:/admin): shell access already owns the
 installation, so the console only rescues a lockout.
 
 ## Tenants [pro]
@@ -161,7 +183,7 @@ admin. Working in more than one tenant needs the `multi_tenant` feature:
 without it members cannot be added or switched, and a user can only work
 in the first tenant they belong to.
 
-The [**Tenants**](app:/admin?admin_tab=tenants) tab lists tenants with
+The [**Tenants**](app:/admin?admin_tab=tenants) page lists tenants with
 **Tenant** (sortable), **Status** (**Active** / **Disabled**),
 **Members** (disabled memberships left out) and **Created** (sortable),
 newest first, 20 per page, with a search box on the name; search, sort
@@ -169,7 +191,7 @@ and page live in the URL. Click a row to open the tenant's page.
 
 ### Creating a tenant
 
-On the [**Tenants**](app:/admin?admin_tab=tenants) tab click **New
+On the [**Tenants**](app:/admin?admin_tab=tenants) page click **New
 Tenant**. The dialog asks for a **Tenant Name**, unique across the
 installation ("has already been taken"), and, with the
 `advanced_retention` feature, a **Partition Interval** — **Weekly
@@ -255,7 +277,7 @@ jobs. User accounts are never touched.
 
 The **Super Admin** flag on an account is installation-wide: a super admin
 reaches every tenant without holding a membership there, opens the
-[Admin Panel](app:/admin), creates and deletes tenants and users, sees
+[Admin page](app:/admin), creates and deletes tenants and users, sees
 the installation's own notifications as a banner on every page (see
 [System notifications](system-notifications.md#installation-notifications)).
 
@@ -263,8 +285,9 @@ All of that depends on the `super_admin_bypass` feature. Without it the
 flag grants nothing extra (the **Admin** link opens the tenant's page
 and the account is treated like any other member) except that the
 licence card stays editable for a super admin, so the seeded admin of a
-free-mode installation can enter a key, and the [System](#system) tab
-stays reachable with `multi_user`. The bypass never overrides one thing: an API key bound
+free-mode installation can enter a key, and the
+[Email, Allowed addresses and Assistant](#email-allowed-addresses-and-the-assistant)
+pages stay reachable with `multi_user`. The bypass never overrides one thing: an API key bound
 to a tenant is confined to that tenant, whatever its owner could
 otherwise reach.
 
@@ -281,7 +304,7 @@ with a membership in a tenant:
   and sets the password; a tenant admin then adds the address with
   **Add Member** on the tenant's **Members** page
   (`multi_tenant`). Use this when you hand the password over yourself.
-- **Invite by email** (only while [email is enabled](#system)). A super admin opens the tenant's
+- **Invite by email** (only while [email is enabled](#email)). A super admin opens the tenant's
   **Members** page, enters the unknown address under **Add Member** and
   picks the role. The person gets **You've been invited to Alternera
   Proxy**, follows **Set Up Your Account** within three days and
@@ -316,7 +339,7 @@ Clicking a user opens `/users/<id>`. The header shows the email, the
 **Active** / **Disabled** state and a **Super Admin** badge, with
 **Disable User** / **Enable User** and **Delete User** for any account but
 your own, and **← Back to Users** above it. The page opens for the same
-people as the Admin Panel; anyone else is sent to the monitor with "You
+people as the Admin page; anyone else is sent to the monitor with "You
 must be a super admin to access this page".
 
 - **User Details** — name, email, timezone, **Auto Pause on Expand** (the
@@ -324,7 +347,7 @@ must be a super admin to access this page".
   **Edit** changes the name, email, timezone and that preference, on
   your own account too. A new address takes effect the moment you save,
   with nothing mailed or confirmed, unlike
-  [changing your own email](your-account.md#changing-your-email) in
+  [changing your own email](your-account.md#email-address) in
   Settings: that is how an installation without working mail, or with a
   single super admin, changes an address. On your own account the
   address you save is the one you sign in with next time. A blank
@@ -370,7 +393,7 @@ They must choose a new one at next sign-in." Then:
 
 Hand the password over out of band. The button is not on your own page;
 change your own password under
-[**Settings → Security**](app:/settings?settings_tab=security), which
+[**Settings → Password**](app:/settings?settings_tab=password), which
 asks for the current one.
 
 Roles are not changed here. A member's role is set on the tenant's
@@ -385,7 +408,7 @@ keys are likewise per tenant, under the tenant's
 
 Whether an installation can hold a licence key is decided when it
 starts. Started with `ALTERNERA_PROXY_PRO=true` it is licensable: the
-Admin Panel has a **License** tab, the tenant page's **Overview**
+Admin page has a **License** page, the tenant page's **Overview**
 carries a licence card, and this guide describes the gated features.
 Started without it, it is the Free edition: there is nowhere to enter a
 key, a key already in the database is ignored, and this guide leaves
@@ -399,8 +422,8 @@ turns on.
 1. Sign in as the installation's admin — on a fresh installation the
    setup page takes the key directly
    ([the first sign-in](#the-first-sign-in-and-the-console-reset)).
-2. Paste the key on the [**License**](app:/admin?admin_tab=license) tab,
-   or, where the Admin Panel is not reachable yet, on the licence card
+2. Paste the key on the [**License**](app:/admin?admin_tab=license) page,
+   or, where the Admin page is not reachable yet, on the licence card
    of the tenant page's
    [**Overview**](app:/tenants/{tenant}?tenants_tab=overview);
    **Verify**, then **Save license**.
@@ -413,8 +436,8 @@ turns on.
    without a key still has the seeded address `admin@example.com` on its
    admin account; until that address changes, the username `admin`
    keeps working with the same password. Replace it promptly under
-   [**Settings → Security**](app:/settings?settings_tab=security) (see
-   [changing your email](your-account.md#changing-your-email)), since a
+   [**Settings → Email address**](app:/settings?settings_tab=email) (see
+   [changing your email](your-account.md#email-address)), since a
    password reset would go to `admin@example.com`, which is nobody's
    mailbox. With email off the address moves at once; with
    [email enabled](#email) it moves when you click the link sent to the
@@ -472,12 +495,12 @@ it, **License key rejected** for a stored key that fails; see
 
 ## Trusted roots
 
-The [**Trusted roots**](app:/admin?admin_tab=trusted_roots) tab holds
+The [**Trusted roots**](app:/admin?admin_tab=trusted_roots) page holds
 the certificate authorities the proxy trusts when it connects to an
 upstream over HTTPS, for every tenant whose
 [verification mode](certificates.md#ssl-verification) is **Verify with
 trusted roots**, and a blocklist that holds in every mode that verifies.
-Without `super_admin_bypass` the Admin Panel is out of reach, so a super
+Without `super_admin_bypass` the Admin page is out of reach, so a super
 admin finds the same cards at the top of a tenant's
 [**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
 page instead.
@@ -492,7 +515,7 @@ beside them. It adds no root, and a root Mozilla adds is never reported:
 what matters is a root your host still carries that Mozilla no longer
 trusts. Such a root is marked **Removed by Mozilla**, with the Firefox
 release and the bug that removed it, and is flagged or turned off as you
-choose below. Until the list is first checked the tab says so; **Check
+choose below. Until the list is first checked the page says so; **Check
 for update** loads it.
 
 Every change applies at once on every instance of the installation, and
@@ -534,7 +557,7 @@ When Mozilla's list names a root your host's store holds, **When Mozilla
 removes a root in this store** decides what happens:
 
 - **Flag it** (the default): the root stays trusted. A red notice at the
-  top of the tab counts the flagged roots, and a
+  top of the page counts the flagged roots, and a
   [system notification](system-notifications.md) names them while they
   are still trusted. Review them as described below; a root turned off,
   blocked or kept no longer counts. A root removed later raises it again.
@@ -585,30 +608,43 @@ The same roots are on the [JSON:API](api.md#trusted-roots) under
 `list_blocked_certificates`, `block_certificate`, `unblock_certificate`,
 `review_removed_roots`, `check_trusted_roots_update` and
 `apply_trusted_roots_update`. They
-need a super admin and an installation with the Admin Panel; a key needs
+need a super admin and an installation with the Admin page; a key needs
 the `super_admin` role. An update is applied only with the SHA-256 the
 check answered, so a program applies the list it reviewed, not a newer
 one published in between.
 
-## System
+## Email, allowed addresses and the assistant
 
-The [**System**](app:/admin?admin_tab=system) tab holds settings that
-belong to the installation rather than to a tenant: **Email** and
-**Allowed upstream addresses** with the `multi_user` feature, and the
-**Assistant** card for the [assistant](assistant.md).
+[**Email**](app:/admin?admin_tab=email),
+[**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) and
+[**Assistant**](app:/admin?admin_tab=assistant) hold settings that
+belong to the installation rather than to a tenant: the first two with
+the `multi_user` feature, the third for the [assistant](assistant.md).
+
+Each edits in place, as a tenant's settings pages do. A field you change
+is marked with a blue edge until it is saved, and the bar at the foot of
+the page counts the unsaved changes, with **Discard** and **Save**; while
+there are any, it stays at the bottom of the window. Picking another
+page in the list then asks **Discard your unsaved changes and open …?**,
+with **Keep editing** and **Discard and leave**, and the browser asks
+before the page is reloaded or left. **More** under a field opens the
+longer explanation.
 
 Without `super_admin_bypass`, the top bar's **Admin** opens the current
-tenant's page instead of the Admin Panel. With `multi_user`, that page
+tenant's page instead of the Admin page. With `multi_user`, that page
 shows super admins **System settings** in its **Actions** menu, which
-opens the System tab, the only tab of the Admin Panel they then see. Without
-`multi_user` there is no such item: the installation's **Assistant**
-card is on the tenant's
-[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page instead, as its one Assistant
-card, with the tenant's **What it may read of recorded traffic** in it.
+opens these three pages, the only ones of the Admin page they then see.
+Without `multi_user` there is no such item: the installation's
+**Assistant** card is on the tenant's
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page instead,
+as its one Assistant card, with the tenant's **What it may read of
+recorded traffic** in it, and it keeps its **Edit**, **Cancel** and
+**Save** buttons there.
 
 ### Email [pro]
 
-The **Email** card is shown with the `multi_user` feature. Outbound
+The [**Email**](app:/admin?admin_tab=email) page is shown with the
+`multi_user` feature. Outbound
 email (address confirmations, password resets, invitations and
 email-change confirmations) is off until it is configured here. The
 settings live in the database: a save applies at once on every
@@ -620,7 +656,7 @@ credentials and sender address here, tick **Email enabled**, save, and
 confirm with **Send test email**.
 
 **Email enabled** switches the whole feature. Ticking it reveals the
-relay settings:
+relay settings, under **Relay** and **Sign-in**:
 
 | Field | Meaning |
 |---|---|
@@ -634,7 +670,7 @@ relay settings:
 | **Sender name** | Display name of the From header, "Alternera Proxy" by default |
 | **Sender address** | From address, required while email is enabled |
 
-**Save** validates and stores the card; a rejected field is marked in
+**Save** in the bar validates and stores the page; a rejected field is marked in
 place ("is required when email is enabled", "must contain @", "must not
 contain spaces or control characters"). Unticking **Email enabled** and
 saving keeps the relay settings for later — including both stored
@@ -673,7 +709,7 @@ method replaces **Password** with:
 
 A missing token URL, client ID, scope or username is refused on its own
 field ("is required for OAuth2 SMTP authentication", "must be an
-https:// URL with a host"). A missing client secret is not: the card
+https:// URL with a host"). A missing client secret is not: the page
 saves and warns "No client secret is stored. The settings can be saved,
 but sending will fail until one is saved."
 
@@ -684,7 +720,7 @@ switch back.
 
 #### The Microsoft 365 preset
 
-In OAuth2 mode the card offers a **Microsoft 365 preset**. Enter the
+In OAuth2 mode the page offers a **Microsoft 365 preset**. Enter the
 **Directory (tenant) ID** of your Microsoft Entra tenant — the GUID, or
 a verified domain — and press **Fill in**. It sets:
 
@@ -710,7 +746,7 @@ provider side, before the first test mail:
 1. Register an application in Microsoft Entra, give it the
    `SMTP.SendAsApp` *application* permission of Office 365 Exchange
    Online, and grant admin consent. Create a client secret; the
-   application (client) ID and that secret go on the card.
+   application (client) ID and that secret go on the page.
 2. Register the application's service principal in Exchange Online and
    grant it access to the sender mailbox.
 3. Make sure SMTP AUTH is enabled for that mailbox.
@@ -729,7 +765,7 @@ sign-in it adds that the application's permission to send as the
 mailbox, SMTP AUTH on the mailbox and the **Username** are the usual
 causes. It tests the *saved* settings, so it is offered only
 while the saved settings have email enabled, and is disabled while the
-card has unsaved changes — save first. The send runs in the background;
+page has unsaved changes — save first. The send runs in the background;
 the button reads **Sending…** until the relay has answered or timed
 out.
 
@@ -739,7 +775,7 @@ With email off the application stops promising mail it cannot send:
 
 - No confirmation mails. A new account can sign in at once, and the
   confirmation status disappears: the **Email Confirmed** column of the
-  [**Users**](app:/admin?admin_tab=users) tab, the **Email Confirmed**
+  [**Users**](app:/admin?admin_tab=users) page, the **Email Confirmed**
   item and **Resend Confirmation Email** on a user's page, and the
   **Unverified** marker and resend button on a tenant's **Tenant
   Members** tab.
@@ -757,25 +793,27 @@ With email off the application stops promising mail it cannot send:
   answers that a super admin has to create the account, with a password,
   under Admin → Users first.
 - Email changes apply immediately. Under
-  [**Settings → Security**](app:/settings?settings_tab=security) the
+  [**Settings → Email address**](app:/settings?settings_tab=email) the
   new address becomes the sign-in address as soon as the current
   password is accepted, with no confirmation link
-  ([changing your email](your-account.md#changing-your-email)).
+  ([changing your email](your-account.md#email-address)).
 
 ### Allowed upstream addresses [pro]
 
 The proxy refuses to connect to an address on its own host or on a
 private network unless the host is allowed; see
 [blocked upstream addresses](blocked-upstream-addresses.md) for why and
-for which addresses. The **Allowed upstream addresses** card, shown with
-the `multi_user` feature, lists the allowed hosts from two places:
+for which addresses. The
+[**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) page,
+shown with the `multi_user` feature, lists the allowed hosts from two
+places:
 
 - **From the environment** are the hosts in the proxy's
   `SSRF_CONNECT_ALLOWLIST` environment variable or, when it is not set,
-  the proxy's configuration. The card shows them and says which; they
+  the proxy's configuration. The page shows them and says which; they
   change only by editing that and restarting.
-- **Added here** are the hosts entered on the card, one per line or
-  separated by commas. **Save** applies them at once on every instance of
+- **Added here** are the hosts entered on the page, one per line or
+  separated by commas. **Save** in the bar applies them at once on every instance of
   the installation, without a restart, and they are kept with the
   installation's settings.
 
@@ -791,13 +829,13 @@ refused: an allowed host on the forward proxy is connected to without
 any check, so allowing one would open the metadata service.
 
 The hosts added here count only while `multi_user` is licensed. Without
-it the card is absent and only the environment's hosts are allowed; the
+it the page is absent and only the environment's hosts are allowed; the
 added ones are kept for when the licence returns. The monitor's note on
 a refused exchange links here for a super admin.
 
 ### Assistant
 
-The **Assistant** card's switch, **Allow the assistant on this
+The [**Assistant**](app:/admin?admin_tab=assistant) page's switch, **Allow the assistant on this
 installation** (**Turn on the assistant** without `multi_user`), turns
 the [assistant](assistant.md) sidebar off for the whole installation; it
 is on by default, and the sidebar shows only while at least one backend

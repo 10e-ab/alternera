@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Assistant.Recording do
   @moduledoc """
-  Admin → System → Assistant, **Record the assistant's model calls**: an API
+  Admin → Assistant, **Record the assistant's model calls**: an API
   backend's model calls for a conversation in the chosen tenant
   (`SystemSettings.assistant/0`'s `record_tenant_id`) go through the proxy's
   forward door and are recorded there as exchanges of that tenant

@@ -1,0 +1,126 @@
+<div id="system-ssrf-allowlist-card" class="space-y-6">
+  <.settings_section
+    id="system-ssrf-allowlist-configured"
+    title="Allowed upstream addresses"
+    data-palette-section="Allowed upstream addresses"
+  >
+    <:help_links><.help_link topic={:admin_system_ssrf_allowlist} /></:help_links>
+    <:description>
+      <span id="system-ssrf-allowlist-intro">
+        The proxy refuses to connect to an address on its own host, on a private network or at
+        a cloud metadata service unless the host is allowed here.
+        <.link
+          navigate={Help.path(:blocked_upstream_addresses)}
+          id="system-ssrf-allowlist-docs"
+          class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          Why the proxy refuses these addresses
+        </.link>
+      </span>
+    </:description>
+    <div class="space-y-1">
+      <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">From the environment</h4>
+      <%= if @configured == [] do %>
+        <p
+          id="system-ssrf-allowlist-configured-empty"
+          class="text-sm text-gray-500 dark:text-gray-400"
+        >
+          None.
+        </p>
+      <% else %>
+        <ul id="system-ssrf-allowlist-configured-hosts" class="flex flex-wrap gap-1.5">
+          <li :for={host <- @configured}>
+            <code class="alternera-pill alternera-pill-gray font-mono">{host}</code>
+          </li>
+        </ul>
+      <% end %>
+      <p id="system-ssrf-allowlist-source" class="text-xs text-gray-500 dark:text-gray-300">
+        <%= if @source == :env do %>
+          From <code class="font-mono">SSRF_CONNECT_ALLOWLIST</code>.
+        <% else %>
+          From the proxy's configuration (<code class="font-mono">SSRF_CONNECT_ALLOWLIST</code>
+          is not set).
+        <% end %>
+        These change only by editing that and restarting the proxy.
+      </p>
+    </div>
+  </.settings_section>
+
+  <.form
+    for={@form}
+    id="ssrf-allowlist-form"
+    phx-change="validate"
+    phx-submit="save"
+    phx-target={@myself}
+    class="space-y-6"
+  >
+    <.settings_section id="system-ssrf-allowlist-added" title="Added here">
+      <.callout
+        :if={@read_error?}
+        id="system-ssrf-allowlist-read-error"
+        kind={:error}
+        size={:sm}
+      >
+        The saved list could not be read. The field shows the list this instance last loaded;
+        saving replaces the stored one.
+      </.callout>
+
+      <.setting_row
+        id="system-ssrf-allowlist-hosts-row"
+        field="hosts"
+        changed={@changed}
+        label="Hosts"
+        for="system-ssrf-allowlist-hosts"
+        class="max-w-2xl"
+      >
+        <textarea
+          id="system-ssrf-allowlist-hosts"
+          name={@form[:hosts].name}
+          rows="5"
+          placeholder="mule.local, 10.0.0.7"
+          autocomplete="off"
+          class={["alternera-input w-full font-mono", @errors != [] && "alternera-input-error"]}
+        >{Phoenix.HTML.Form.normalize_value("textarea", @form[:hosts].value)}</textarea>
+        <ul
+          :if={@errors != []}
+          id="ssrf-allowlist-errors"
+          class="mt-1 text-sm text-red-600 dark:text-red-400 space-y-0.5"
+        >
+          <li :for={{entry, message} <- @errors}>
+            <code :if={entry != ""} class="font-mono">{entry}</code> {message}
+          </li>
+        </ul>
+        <p
+          :if={@in_env != []}
+          id="ssrf-allowlist-in-env"
+          class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+        >
+          Already allowed by the environment:
+          <%= for host <- @in_env do %>
+            <code class="font-mono">{host}</code>
+          <% end %>
+        </p>
+        <:help>
+          One host name or IP address per line, or separated by commas, without a scheme, port
+          or path. Applies at once on every instance, without a restart.
+        </:help>
+        <:more>
+          <p id="system-ssrf-allowlist-metadata-note">
+            A link-local or cloud metadata address, such as <code class="font-mono">169.254.169.254</code>, is never allowed. An allowed name is
+            trusted whatever it resolves to when the proxy connects, a metadata address
+            included, so allow only names whose DNS you control.
+          </p>
+        </:more>
+      </.setting_row>
+    </.settings_section>
+
+    <.save_bar
+      prefix="system-ssrf-allowlist"
+      changed={length(@changed)}
+      leave_to={@leave_to}
+      discard="discard"
+      target={@myself}
+      guard_message="The allowed addresses have unsaved changes. Leave anyway?"
+    />
+  </.form>
+</div>

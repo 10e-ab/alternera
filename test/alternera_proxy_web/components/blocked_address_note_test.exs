@@ -161,14 +161,14 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
       :ok
     end
 
-    test "is pointed at the System card first, with the line as the alternative" do
+    test "is pointed at the Allowed addresses page first, with the line as the alternative" do
       doc = note(refused(), true)
 
       assert text(doc, "#note-card") =~ "internal.example"
       assert text(doc, "#note-card") =~ "applies at once"
 
       assert doc |> LazyHTML.query("#note-card-link") |> LazyHTML.attribute("href") ==
-               ["/admin?admin_tab=system#system-ssrf-allowlist-card"]
+               ["/admin?admin_tab=allowed_addresses"]
 
       assert text(doc, "#note") =~ "restart"
       assert has?(doc, "#note-env")

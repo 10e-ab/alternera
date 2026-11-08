@@ -74,11 +74,13 @@ defmodule AlterneraProxyWeb.AdminLicenseTabTest do
     Licensing.put_test_override(:pro_edition, false)
 
     {:ok, view, _html} = live(conn, "/admin")
-    refute has_element?(view, "[data-tab-item][phx-value-tab=license]")
-    assert has_element?(view, "[data-tab-item][phx-value-tab=users]")
+    refute has_element?(view, "#admin-nav-license")
+    assert has_element?(view, "#admin-nav-users")
 
     # A direct link lands on the default tab rather than on an empty page.
-    {:ok, view, _html} = live(conn, @license_path)
+    {:ok, view, _html} =
+      conn |> live(@license_path) |> follow_redirect(conn, "/admin?admin_tab=tenants")
+
     refute has_element?(view, @license_tab)
     assert has_element?(view, "#admin-tenants-table")
   end

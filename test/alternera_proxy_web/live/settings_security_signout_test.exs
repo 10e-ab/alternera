@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.SettingsSecuritySignoutTest do
   @moduledoc """
-  Changing your password on Settings → Security revokes every session, this
+  Changing your password on Settings → Password revokes every session, this
   one included, yet the tab toasted "Password changed successfully" and stayed
   put. It now sends you to the sign-in page with a flash that says so.
   """
@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.SettingsSecuritySignoutTest do
     tenant = create_tenant()
     user = create_user(%{current_tenant_id: tenant.id})
 
-    {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=security")
+    {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=password")
 
     view
     |> form("form[phx-submit='change_password']", %{

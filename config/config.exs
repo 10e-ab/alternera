@@ -803,7 +803,7 @@ config :alternera_proxy, AlterneraProxyWeb.Endpoint,
 # This "Local" adapter is the compile-time fallback only — AlterneraProxy.Email
 # (the only place outbound mail is actually sent from) overrides the adapter
 # per call with an SMTP config built from the installation's stored email
-# settings (Admin → System, AlterneraProxy.SystemSettings; there is no
+# settings (Admin → Email, AlterneraProxy.SystemSettings; there is no
 # environment-variable configuration). This line is effectively unused
 # outside of `config :alternera_proxy, :email_delivery, :configured_mailer`
 # (config/test.exs), which is what lets the test suite's

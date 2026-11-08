@@ -107,7 +107,7 @@ The Observatory and conformance runners read their own set when a run starts:
 |===
 
 Mail is not an environment variable: outbound email (relay, port, credentials, TLS,
-sender identity) is configured in Admin → System and stored in the
+sender identity) is configured in Admin → Email and stored in the
 `installation_settings` singleton row (`AlterneraProxy.Accounts.InstallationSettings`,
 behind the `AlterneraProxy.SystemSettings` facade), with no fallback — a fresh
 install with no saved row has email disabled, and the feature sits behind the
@@ -115,7 +115,7 @@ install with no saved row has email disabled, and the feature sits behind the
 mail is actually sent from.
 
 `SSRF_CONNECT_ALLOWLIST` is the one source of the SSRF allowlist that every
-edition reads. With the `:multi_user` gate, Admin → System adds hosts to it
+edition reads. With the `:multi_user` gate, Admin → Allowed addresses adds hosts to it
 (the same row's `ssrf_allowlist`, applied without a restart); it cannot
 remove one.
 

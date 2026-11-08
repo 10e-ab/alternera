@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.AssistantTraffic do
   @moduledoc """
-  The assistant's own model calls, recorded as exchanges (Admin → System →
+  The assistant's own model calls, recorded as exchanges (Admin → Assistant →
   Assistant, **Record the assistant's model calls**).
 
   With the setting on, an API backend's call for a conversation in the

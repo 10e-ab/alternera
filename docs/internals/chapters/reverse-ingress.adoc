@@ -1320,7 +1320,7 @@ reverse-trusted target through `SsrfProtection.resolve_reverse_upstream/3`
 where a forward target goes through `resolve_connection/3`. Both look the
 name up once and answer with the addresses to dial. They differ in what
 the allowlist (`SsrfProtection.allowlist/0`: `:ssrf_connect_allowlist`,
-`SSRF_CONNECT_ALLOWLIST`, and the hosts saved on Admin → System while the
+`SSRF_CONNECT_ALLOWLIST`, and the hosts saved on Admin → Allowed addresses while the
 `multi_user` gate is on) does:
 on the forward path an allowlisted host is not looked up and is dialed by
 name; on the reverse path it is still looked up, a loopback, private or

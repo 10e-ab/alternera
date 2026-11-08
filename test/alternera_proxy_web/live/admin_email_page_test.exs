@@ -1,7 +1,8 @@
-defmodule AlterneraProxyWeb.AdminSystemTabTest do
+defmodule AlterneraProxyWeb.AdminEmailPageTest do
   @moduledoc """
-  The Admin panel's System tab (`AlterneraProxyWeb.Admin.SystemTab`): the
-  outbound email card over `AlterneraProxy.SystemSettings`.
+  Admin → Email (`AlterneraProxyWeb.Admin.EmailPage`): the outbound email
+  settings over `AlterneraProxy.SystemSettings`, edited in place with a save
+  bar.
 
   `async: false` because the save tests write the real singleton
   `installation_settings` row through `SystemSettings.put_email/1` (the
@@ -20,10 +21,10 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
   alias AlterneraProxy.Test.StubEmailDeliverer
   alias AlterneraProxy.Test.StubOAuthTokenRequester
 
-  @system_path "/admin?admin_tab=system"
+  @system_path "/admin?admin_tab=email"
   @form "#system-email-form"
   @smtp_fields "#system-email-smtp-fields"
-  @tab_button "#admin-tabs [data-tab-item][phx-value-tab='system']"
+  @tab_button "#admin-nav-email"
 
   setup %{conn: conn} do
     unique_id = System.unique_integer([:positive])
@@ -66,12 +67,12 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
 
   defp open_system_tab(conn) do
     {:ok, view, _html} = live(conn, @system_path)
-    assert has_element?(view, "#system-tab")
+    assert has_element?(view, "#system-email-card")
     view
   end
 
   describe "the licensing gate" do
-    test "without multi_user the tab is absent and ?admin_tab=system falls back to Tenants",
+    test "without multi_user the page is absent and ?admin_tab=email falls back to Tenants",
          %{conn: conn} do
       # The assistant's gate also offers the tab (C6, D5), so it is off here.
       Licensing.put_test_override(:features, %{
@@ -80,10 +81,11 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
         assistant: false
       })
 
-      {:ok, view, _html} = live(conn, @system_path)
+      {:ok, view, _html} =
+        conn |> live(@system_path) |> follow_redirect(conn, "/admin?admin_tab=tenants")
 
       refute has_element?(view, @tab_button)
-      refute has_element?(view, "#system-tab")
+      refute has_element?(view, "#system-email-card")
       assert has_element?(view, "#admin-tenants-table")
     end
 
@@ -93,7 +95,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
       view = open_system_tab(conn)
 
       assert has_element?(view, @tab_button)
-      assert has_element?(view, "#system-email-card [data-help-topic='admin_system']")
+      assert has_element?(view, "#system-email-card [data-help-topic='admin_email']")
     end
   end
 

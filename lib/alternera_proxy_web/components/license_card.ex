@@ -154,6 +154,8 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
     default: true,
     doc: "renders the key form and the Remove button; the status is shown regardless"
 
+  slot :help, doc: "a help link, shown in the header beside the title"
+
   def license_card(assigns) do
     ~H"""
     <div
@@ -163,14 +165,17 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
       <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
         <div class="flex items-center justify-between gap-4">
           <h2 class="text-lg font-semibold text-gray-900 dark:text-white">License</h2>
-          <.alternera_badge
-            id="license-state"
-            variant="pill"
-            color={state_color(@status.state)}
-            data-state={@status.state}
-          >
-            {state_label(@status.state)}
-          </.alternera_badge>
+          <div class="flex items-center gap-2">
+            <.alternera_badge
+              id="license-state"
+              variant="pill"
+              color={state_color(@status.state)}
+              data-state={@status.state}
+            >
+              {state_label(@status.state)}
+            </.alternera_badge>
+            {render_slot(@help)}
+          </div>
         </div>
       </div>
 
@@ -350,13 +355,15 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
     """
   end
 
-  defp state_label(:none), do: "Free mode"
-  defp state_label(:configured), do: "Licensed by configuration"
-  defp state_label(:valid), do: "Licensed"
-  defp state_label(:expiring), do: "Expiring"
-  defp state_label(:grace), do: "In grace period"
-  defp state_label(:expired), do: "Expired"
-  defp state_label(:invalid), do: "Key rejected"
+  @doc "The licence state in a few words, as the card's badge says it."
+  @spec state_label(atom()) :: String.t()
+  def state_label(:none), do: "Free mode"
+  def state_label(:configured), do: "Licensed by configuration"
+  def state_label(:valid), do: "Licensed"
+  def state_label(:expiring), do: "Expiring"
+  def state_label(:grace), do: "In grace period"
+  def state_label(:expired), do: "Expired"
+  def state_label(:invalid), do: "Key rejected"
 
   defp state_color(:none), do: "gray"
   defp state_color(:configured), do: "green"

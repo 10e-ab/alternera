@@ -1,13 +1,15 @@
 <div class="space-y-8">
   <div data-palette-section="Certificates to install">
-    <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100 mb-4">
-      Certificates to install <.help_link topic={:settings_certificates} />
-    </h2>
-    <p class="text-sm text-gray-600 dark:text-gray-300 mb-6">
-      Download your tenant's CA certificate and install it in your browser or system
-      trust store to enable HTTPS interception through the proxy. Each tenant uses its
-      own CA — there is no shared application CA.
-    </p>
+    <%!-- A card, not a heading above the page, so that the page lines up
+    with the side navigation. --%>
+    <.alternera_section title="Certificates to install" class="mb-4">
+      <:action><.help_link topic={:settings_certificates} /></:action>
+      <p class="text-sm text-gray-600 dark:text-gray-300">
+        Download your tenant's CA certificate and install it in your browser or system
+        trust store to enable HTTPS interception through the proxy. Each tenant uses its
+        own CA — there is no shared application CA.
+      </p>
+    </.alternera_section>
 
     <%!-- Active tenant CA certificate --%>
     <%= if @active_ca do %>
@@ -387,7 +389,13 @@ sudo update-ca-trust</.code_block>
                 </.callout>
             <% end %>
             <%!-- Bundle note --%>
-            <.callout kind={:info} size={:sm} icon="hero-document-duplicate" class="mt-2">
+            <.callout
+              :if={@bundles?}
+              kind={:info}
+              size={:sm}
+              icon="hero-document-duplicate"
+              class="mt-2"
+            >
               <p>
                 <strong>Installing a bundle?</strong>
                 Domain certificate bundles (downloaded with the <em>Bundle</em>
@@ -920,8 +928,8 @@ systemProp.https.proxyPort=8888</.code_block>
       </div>
     <% end %>
 
-    <%!-- Bundle Note --%>
-    <.callout kind={:warning} size={:sm} class="mt-6">
+    <%!-- Bundle Note: only with a bundle on the page to download. --%>
+    <.callout :if={@bundles?} kind={:warning} size={:sm} class="mt-6">
       <p>
         <strong>Note:</strong>
         Domain certificate bundles only include certificates for hosts already accessed through the proxy.

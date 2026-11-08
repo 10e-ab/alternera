@@ -318,21 +318,37 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "tests/executions_tab.html.heex"
     ),
 
-    # ── personal settings tabs (rendered from SettingsLive.tabs/0) ────
+    # ── personal settings pages (the Settings page's side navigation) ──
     tab.(
-      :settings_user,
+      :settings_preferences,
       @settings_bar,
-      "user",
-      "/settings?settings_tab=user",
-      :settings_user,
+      "preferences",
+      "/settings?settings_tab=preferences",
+      :settings_preferences,
       "settings/user_tab.html.heex"
     ),
     tab.(
-      :settings_security,
+      :settings_assistant_personal,
       @settings_bar,
-      "security",
-      "/settings?settings_tab=security",
-      :settings_security,
+      "assistant",
+      "/settings?settings_tab=assistant",
+      :settings_assistant_personal,
+      "settings/user_tab.html.heex"
+    ),
+    tab.(
+      :settings_email,
+      @settings_bar,
+      "email",
+      "/settings?settings_tab=email",
+      :settings_email,
+      "settings/security_tab.html.heex"
+    ),
+    tab.(
+      :settings_password,
+      @settings_bar,
+      "password",
+      "/settings?settings_tab=password",
+      :settings_password,
       "settings/security_tab.html.heex"
     ),
     tab.(
@@ -352,38 +368,22 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "settings/certificates_tab.html.heex"
     ),
 
-    # ── admin tabs ─────────────────────────────────────────────────────
-    tab.(
-      :admin_users,
-      @admin_bar,
-      "users",
-      "/admin?tab=users",
-      :admin_users,
-      "admin/users_tab.html.heex"
-    ),
+    # ── admin pages (the Admin page's side navigation) ─────────────────
     tab.(
       :admin_tenants,
       @admin_bar,
       "tenants",
-      "/admin?tab=tenants",
+      "/admin?admin_tab=tenants",
       :admin_tenants,
       "admin/tenants_tab.html.heex"
     ),
     tab.(
-      :admin_license,
+      :admin_users,
       @admin_bar,
-      "license",
-      "/admin?admin_tab=license",
-      :admin_license,
-      "admin_live.html.heex"
-    ),
-    tab.(
-      :admin_system,
-      @admin_bar,
-      "system",
-      "/admin?admin_tab=system",
-      :admin_system,
-      "admin/system_tab.html.heex"
+      "users",
+      "/admin?admin_tab=users",
+      :admin_users,
+      "admin/users_tab.html.heex"
     ),
     tab.(
       :admin_trusted_roots,
@@ -394,12 +394,44 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "admin/trusted_roots_tab.html.heex"
     ),
     tab.(
+      :admin_allowed_addresses,
+      @admin_bar,
+      "allowed_addresses",
+      "/admin?admin_tab=allowed_addresses",
+      :admin_system_ssrf_allowlist,
+      "admin/allowed_addresses_page.html.heex"
+    ),
+    tab.(
+      :admin_email,
+      @admin_bar,
+      "email",
+      "/admin?admin_tab=email",
+      :admin_email,
+      "admin/email_page.html.heex"
+    ),
+    tab.(
+      :admin_assistant,
+      @admin_bar,
+      "assistant",
+      "/admin?admin_tab=assistant",
+      :admin_system_assistant,
+      "admin/assistant_card.html.heex"
+    ),
+    tab.(
       :admin_notifications,
       @admin_bar,
       "notifications",
       "/admin?admin_tab=notifications",
       :admin_notifications,
       "admin/notifications_tab.html.heex"
+    ),
+    tab.(
+      :admin_license,
+      @admin_bar,
+      "license",
+      "/admin?admin_tab=license",
+      :admin_license,
+      "admin_live.html.heex"
     ),
 
     # ── tenant tabs ────────────────────────────────────────────────────

@@ -97,6 +97,7 @@ defmodule AlterneraProxyWeb.Settings.CertificatesTab do
       |> assign(:ca_filename_crt, Path.rootname(ca_download_filename(active_ca)) <> ".crt")
       |> assign(:ca_display_name, ca_display_name(active_ca))
       |> assign(:cert_domain_counts, cert_domain_counts)
+      |> assign(:bundles?, bundles?(current_tenant, cert_domain_counts))
     end
   end
 
@@ -132,5 +133,14 @@ defmodule AlterneraProxyWeb.Settings.CertificatesTab do
         Logger.error("Failed to load tenant certificates: #{inspect(reason)}")
         []
     end
+  end
+
+  # Whether the page offers a bundle download: a CA that has signed domain
+  # certificates (its Bundle button), or the recorded hosts' bundle. The
+  # notes about bundles show only then.
+  defp bundles?(tenant, cert_domain_counts) do
+    Enum.any?(cert_domain_counts, fn {_id, count} -> count > 0 end) or
+      (tenant != nil and tenant.recording_mode == :record_selected and
+         tenant.recorded_hosts != [])
   end
 end

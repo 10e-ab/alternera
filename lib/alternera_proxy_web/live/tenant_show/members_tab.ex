@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.TenantShow.MembersTab do
         |> assign(:add_member_flag_errors, [])
 
       # Read fresh, not from the mount-time assign: email switched off under
-      # Admin → System while this tab is open must not create an account
+      # Admin → Email while this tab is open must not create an account
       # whose invitation can never be sent.
       email_enabled = AlterneraProxy.SystemSettings.email_enabled?()
 

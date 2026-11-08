@@ -5,7 +5,7 @@ defmodule AlterneraProxy.SsrfAllowlist do
 
     * the configured list, `config :alternera_proxy, :ssrf_connect_allowlist`,
       which `SSRF_CONNECT_ALLOWLIST` replaces at boot (`config/runtime.exs`);
-    * the saved list, entered on Admin → System and stored on the
+    * the saved list, entered on Admin → Allowed addresses and stored on the
       `AlterneraProxy.Accounts.InstallationSettings` row
       (`AlterneraProxy.SystemSettings.put_ssrf_allowlist/1`).
 
@@ -83,13 +83,13 @@ defmodule AlterneraProxy.SsrfAllowlist do
 
   @doc """
   Where an operator allows a host, for a message that tells them to:
-  Admin → System while the saved list counts, and the environment variable
+  Admin → Allowed addresses while the saved list counts, and the environment variable
   in either case.
   """
   @spec where_to_allow() :: String.t()
   def where_to_allow do
     if saved_counts?(),
-      do: "Admin → System, or SSRF_CONNECT_ALLOWLIST",
+      do: "Admin → Allowed addresses, or SSRF_CONNECT_ALLOWLIST",
       else: "SSRF_CONNECT_ALLOWLIST"
   end
 
@@ -102,7 +102,7 @@ defmodule AlterneraProxy.SsrfAllowlist do
   def admin_hint(host) do
     if saved_counts?(),
       do:
-        " Or add `#{host}` under Allowed upstream addresses on Admin → System, which " <>
+        " Or add `#{host}` under Admin → Allowed addresses, which " <>
           "applies without a restart.",
       else: ""
   end

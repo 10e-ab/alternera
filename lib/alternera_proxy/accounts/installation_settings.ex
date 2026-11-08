@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
   signed licence key string as issued (format `"RPL1-…"`); verifying and
   decoding it is `AlterneraProxy.Licensing.License`'s job, not this
   resource's — this table only persists the raw value. The `email_*` and
-  `smtp_*` columns hold the Admin → System page's mail configuration; there
+  `smtp_*` columns hold the Admin → Email page's mail configuration; there
   is no environment-variable fallback for any of them — a fresh install with
   no saved row has email DISABLED (`email_enabled` defaults to `false`).
 
@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
   roots last applied, and the scheduled check.
 
   `ssrf_allowlist` holds the hosts the operator allowed through the SSRF
-  guard from Admin → System, on top of the `SSRF_CONNECT_ALLOWLIST` /
+  guard from Admin → Allowed addresses, on top of the `SSRF_CONNECT_ALLOWLIST` /
   `:ssrf_connect_allowlist` list. It only counts while the `:multi_user`
   licensing gate is on, and it is read and written only through
   `AlterneraProxy.SystemSettings`, which normalises the entries
@@ -715,7 +715,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
 
       description """
       Hosts the installation's operator allowed through the SSRF guard from
-      Admin → System, added to the `SSRF_CONNECT_ALLOWLIST` /
+      Admin → Allowed addresses, added to the `SSRF_CONNECT_ALLOWLIST` /
       `:ssrf_connect_allowlist` list. Only counts while the `:multi_user`
       licensing gate is on. Read and written only through
       `AlterneraProxy.SystemSettings`.

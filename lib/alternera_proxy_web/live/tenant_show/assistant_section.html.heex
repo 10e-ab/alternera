@@ -42,7 +42,7 @@
         class="mb-4"
       >
         The installation does not allow the assistant, so no tenant offers it, whatever is set
-        here. A super admin allows it on Admin → System.
+        here. A super admin allows it on Admin → Assistant.
       </.callout>
 
       <%= if @editing? do %>
@@ -151,7 +151,7 @@
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                   Leave empty for the default hosted service. A model server on a private or
                   loopback address must first be allowed in the installation's allowed upstream addresses
-                  (Admin → System); a link-local or cloud metadata address never is.
+                  (Admin → Allowed addresses); a link-local or cloud metadata address never is.
                 </p>
               </div>
 

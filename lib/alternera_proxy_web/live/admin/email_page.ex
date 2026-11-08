@@ -1,33 +1,22 @@
-defmodule AlterneraProxyWeb.Admin.SystemTab do
+defmodule AlterneraProxyWeb.Admin.EmailPage do
   @moduledoc """
-  The Admin panel's System tab: installation-wide settings that are not the
-  licence key, over `AlterneraProxy.SystemSettings`. Three cards:
+  Admin → Email: the SMTP relay outbound mail goes through, over
+  `AlterneraProxy.SystemSettings`. Rendered only with the `:multi_user`
+  gate (`AdminLive`), which is also what `SystemSettings.put_email/1` checks
+  before writing. `AdminLive.mount/3` is the authorization boundary (a super
+  admin; see its moduledoc for the System-only admission).
 
-    * **Email** — the SMTP relay outbound mail goes through. Rendered only
-      with the `:multi_user` gate (`multi_user?` from `AdminLive`), which is
-      also what `SystemSettings.put_email/1` checks before writing.
-    * **Allowed upstream addresses** — the hosts the SSRF guard lets
-      through (`AlterneraProxy.SsrfAllowlist`). **From the environment**
-      shows the configured list read-only, with where it came from; **Added
-      here** is a textarea of the saved list, read from the database on
-      mount (`SystemSettings.read_ssrf_allowlist/0`), checked entry by entry
-      on change with `SsrfAllowlist.normalize/1` and saved with
-      `SystemSettings.put_ssrf_allowlist/1`, which applies it on every node
-      at once. Same gate as Email, rendered and re-checked the same way:
-      the card is absent without `:multi_user`, and a save that arrives
-      anyway is refused by the facade and logged here.
-    * **Assistant** — `AlterneraProxyWeb.Admin.AssistantCard`, a component
-      of its own (the tenant page renders it too, in the Free edition).
-      Rendered whenever this tab is (`AdminLive` offers the tab for it alone
-      while the `:assistant` gate is on, C6).
-
-  `AdminLive.mount/3` is the authorization boundary (a super admin; see its
-  moduledoc for the System-only admission).
+  The page edits in place: each field the form holds differently from what
+  is stored is in `@changed` and carries the blue edge
+  (`AlterneraProxyWeb.Components.SettingRow`), and the save bar
+  (`AlterneraProxyWeb.Components.SaveBar`) counts them, saves and discards.
+  `AdminLive` is told the count (`{:admin_page_dirty, count}`) so its side
+  navigation asks before leaving.
 
   ## Form state
 
   The inputs are the project's `alternera_input` / `alternera_select` /
-  `alternera_checkbox`, like the sibling tabs, with field errors passed through
+  `alternera_checkbox` inside setting rows, with field errors passed through
   their `error` attribute from `@errors`.
 
   The form is a plain params map, not a changeset: `SystemSettings` is a
@@ -80,7 +69,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   `AlterneraProxy.Email.send_test/1` can block for an SMTP timeout, so it runs
   under `start_async/3`. It reads the SAVED settings, so the button is only
   offered while the saved settings have email enabled and is disabled while
-  the form differs from them.
+  the form differs from them (`@changed` is not empty).
 
   A component's own flash is dropped, so every message is a `notify_*` toast
   (its `push_event` half is what arrives).
@@ -89,14 +78,14 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   use AlterneraProxyWeb, :live_component
 
   import AlterneraProxyWeb.NotificationHelpers
+  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1, settings_section: 1]
+  import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
   require Logger
 
   alias AlterneraProxy.Email
   alias AlterneraProxy.ErrorMessage
-  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemSettings
-  alias AlterneraProxyWeb.UserDocs.Help
 
   # {value, label}, the shape alternera_select takes
   @tls_options [{"always", "Always"}, {"if_available", "If available"}, {"never", "Never"}]
@@ -145,6 +134,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
      |> assign(:form_version, 0)
      |> assign(:secret_typed?, false)
      |> assign(:preset_error, nil)
+     |> assign(:reported_dirty, 0)
      |> assign(:tls_options, @tls_options)
      |> assign(:auth_options, @auth_options)}
   end
@@ -154,7 +144,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
     socket =
       socket
       |> assign(:current_user, assigns.current_user)
-      |> assign(:multi_user?, Map.get(assigns, :multi_user?, true))
+      |> assign(:leave_to, assigns[:leave_to])
 
     socket =
       if socket.assigns.initialized do
@@ -163,7 +153,6 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
         socket
         |> assign(:initialized, true)
         |> load_saved()
-        |> load_ssrf_allowlist()
       end
 
     {:ok, socket}
@@ -175,7 +164,19 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
      socket
      |> assign(:secret_typed?, secret_typed?(params))
      |> assign(:preset_error, nil)
-     |> assign_form(merge_params(socket.assigns.params, params), [])}
+     |> assign_form(merge_params(socket.assigns.params, params), [])
+     |> report_dirty()}
+  end
+
+  # Puts back the saved settings; the secret inputs come back empty.
+  def handle_event("discard", _params, socket) do
+    {:noreply,
+     socket
+     |> load_saved()
+     |> update(:form_version, &(&1 + 1))
+     |> assign(:secret_typed?, false)
+     |> assign(:preset_error, nil)
+     |> report_dirty()}
   end
 
   # Fills the form for Microsoft 365; stores nothing. See the moduledoc.
@@ -197,10 +198,11 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
             "username" => preset_username(params)
           })
 
-        {:noreply, socket |> assign(:preset_error, nil) |> assign_form(filled, [])}
+        {:noreply,
+         socket |> assign(:preset_error, nil) |> assign_form(filled, []) |> report_dirty()}
 
       {:error, message} ->
-        Logger.warning("[Admin.SystemTab] Microsoft 365 preset refused: tenant id #{message}")
+        Logger.warning("[Admin.EmailPage] Microsoft 365 preset refused: tenant id #{message}")
         {:noreply, assign(socket, :preset_error, "Directory (tenant) ID " <> message)}
     end
   end
@@ -216,11 +218,12 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
          |> update(:form_version, &(&1 + 1))
          |> assign(:secret_typed?, false)
          |> assign(:preset_error, nil)
+         |> report_dirty()
          |> notify_success("Email settings saved")}
 
       {:error, :invalid_auth} ->
         Logger.warning(
-          "[Admin.SystemTab] email settings rejected for #{socket.assigns.current_user.id}: " <>
+          "[Admin.EmailPage] email settings rejected for #{socket.assigns.current_user.id}: " <>
             "unknown authentication method"
         )
 
@@ -231,7 +234,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
 
       {:error, :not_licensed} ->
         Logger.warning(
-          "[Admin.SystemTab] email settings not saved for #{socket.assigns.current_user.id}: " <>
+          "[Admin.EmailPage] email settings not saved for #{socket.assigns.current_user.id}: " <>
             "the multi_user licensing gate is off"
         )
 
@@ -242,7 +245,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
 
       {:error, error} ->
         Logger.warning(
-          "[Admin.SystemTab] email settings rejected for #{socket.assigns.current_user.id}: " <>
+          "[Admin.EmailPage] email settings rejected for #{socket.assigns.current_user.id}: " <>
             inspect(error)
         )
 
@@ -260,20 +263,23 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   end
 
   def handle_event("send_test", _params, socket) do
-    %{saved: saved, dirty?: dirty?, sending_test?: sending?, current_user: user} = socket.assigns
+    %{saved: saved, changed: changed, sending_test?: sending?, current_user: user} =
+      socket.assigns
+
+    dirty? = changed != []
 
     cond do
       sending? ->
         {:noreply, socket}
 
       not saved.enabled ->
-        Logger.warning("[Admin.SystemTab] test email refused: the saved settings have email off")
+        Logger.warning("[Admin.EmailPage] test email refused: the saved settings have email off")
 
         {:noreply,
          notify_error(socket, "Email is off in the saved settings, so nothing was sent")}
 
       dirty? ->
-        Logger.warning("[Admin.SystemTab] test email refused: the form has unsaved changes")
+        Logger.warning("[Admin.EmailPage] test email refused: the form has unsaved changes")
 
         {:noreply,
          notify_error(socket, "Save the settings first — the test uses the saved settings")}
@@ -288,67 +294,6 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
     end
   end
 
-  # Checks the entries as typed; stores nothing.
-  def handle_event("validate_ssrf_allowlist", %{"ssrf_allowlist" => %{"hosts" => text}}, socket)
-      when is_binary(text) do
-    errors =
-      case SsrfAllowlist.normalize(text) do
-        {:ok, _hosts} -> []
-        {:error, errors} -> errors
-      end
-
-    {:noreply, assign_ssrf_form(socket, text, errors)}
-  end
-
-  def handle_event("save_ssrf_allowlist", %{"ssrf_allowlist" => %{"hosts" => text}}, socket)
-      when is_binary(text) do
-    user_id = socket.assigns.current_user.id
-
-    case SystemSettings.put_ssrf_allowlist(text) do
-      {:ok, hosts} ->
-        Logger.info("[Admin.SystemTab] SSRF allowlist saved by #{user_id}: #{inspect(hosts)}")
-
-        {:noreply,
-         socket
-         |> assign(:ssrf_read_error?, false)
-         |> assign_ssrf_form(Enum.join(hosts, "\n"), [])
-         |> notify_success("Saved; applies now on every instance")}
-
-      {:error, {:invalid, errors}} ->
-        Logger.warning(
-          "[Admin.SystemTab] SSRF allowlist rejected for #{user_id}: #{inspect(errors)}"
-        )
-
-        {:noreply,
-         socket
-         |> assign_ssrf_form(text, errors)
-         |> notify_error("Allowed upstream addresses were not saved — check the listed entries")}
-
-      {:error, :not_licensed} ->
-        Logger.warning(
-          "[Admin.SystemTab] SSRF allowlist not saved for #{user_id}: " <>
-            "the multi_user licensing gate is off"
-        )
-
-        {:noreply,
-         socket
-         |> assign_ssrf_form(text, [])
-         |> notify_error("Allowed upstream addresses are gated by licensing and were not saved")}
-
-      {:error, error} ->
-        Logger.error(
-          "[Admin.SystemTab] SSRF allowlist not saved for #{user_id}: #{inspect(error)}"
-        )
-
-        {:noreply,
-         socket
-         |> assign_ssrf_form(text, [])
-         |> notify_error(
-           "Allowed upstream addresses were not saved: " <> ErrorMessage.human(error)
-         )}
-    end
-  end
-
   @impl true
   def handle_async(:send_test, {:ok, {address, {:ok, _result}}}, socket) do
     {:noreply,
@@ -360,7 +305,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   # `reason` never carries a secret or a token: `Email` and `Email.OAuthToken`
   # return classifications only (their own log lines are redacted there).
   def handle_async(:send_test, {:ok, {address, {:error, reason}}}, socket) do
-    Logger.error("[Admin.SystemTab] test email to #{address} failed: #{inspect(reason)}")
+    Logger.error("[Admin.EmailPage] test email to #{address} failed: #{inspect(reason)}")
 
     {:noreply,
      socket
@@ -369,49 +314,12 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   end
 
   def handle_async(:send_test, {:exit, reason}, socket) do
-    Logger.error("[Admin.SystemTab] test email task exited: #{inspect(reason)}")
+    Logger.error("[Admin.EmailPage] test email task exited: #{inspect(reason)}")
 
     {:noreply,
      socket
      |> assign(:sending_test?, false)
      |> notify_error("Test email failed — see the server logs for details")}
-  end
-
-  ## Allowed upstream addresses card
-
-  # The saved list is read from the database, not the snapshot, so the form
-  # shows what is stored even when this node's snapshot lags. When the read
-  # fails (`read_ssrf_allowlist/0` logs it) the form falls back to the
-  # snapshot and the card says so.
-  defp load_ssrf_allowlist(socket) do
-    {saved, read_error?} =
-      case SystemSettings.read_ssrf_allowlist() do
-        {:ok, hosts} ->
-          {hosts, false}
-
-        :error ->
-          Logger.error(
-            "[Admin.SystemTab] saved SSRF allowlist could not be read; " <>
-              "showing this node's snapshot"
-          )
-
-          {SsrfAllowlist.saved(), true}
-      end
-
-    socket
-    |> assign(:ssrf_configured, SsrfAllowlist.configured())
-    |> assign(:ssrf_source, SsrfAllowlist.configured_source())
-    |> assign(:ssrf_read_error?, read_error?)
-    |> assign_ssrf_form(Enum.join(saved, "\n"), [])
-  end
-
-  defp assign_ssrf_form(socket, text, errors) do
-    configured = socket.assigns.ssrf_configured
-
-    socket
-    |> assign(:ssrf_form, to_form(%{"hosts" => text}, as: :ssrf_allowlist))
-    |> assign(:ssrf_errors, errors)
-    |> assign(:ssrf_in_env, Enum.filter(SsrfAllowlist.entries(text), &(&1 in configured)))
   end
 
   ## State
@@ -466,7 +374,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
     |> assign(:params, params)
     |> assign(:enabled?, params["enabled"] == "true")
     |> assign(:oauth?, params["auth"] == "oauth2_client_credentials")
-    |> assign(:dirty?, dirty?(params, socket.assigns.saved))
+    |> assign(:changed, changed_fields(params, socket.assigns.saved))
     |> assign(:errors, Map.new(errors))
     |> assign(:form, to_form(params, as: :email))
   end
@@ -489,12 +397,26 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
   defp untick_hidden_remove_box(params),
     do: Map.put(params, "clear_oauth_client_secret", "false")
 
-  # The secret inputs are client-side only (phx-update="ignore"), so a typed
-  # but unsaved secret does not count; ticking a "Remove stored …" box does.
-  defp dirty?(params, saved) do
-    Map.take(params, @compared) != Map.take(saved_params(saved), @compared) or
-      params["clear_password"] == "true" or
-      params["clear_oauth_client_secret"] == "true"
+  # The fields that differ from the saved settings, in the form's names. The
+  # secret inputs are client-side only (phx-update="ignore"), so a typed but
+  # unsaved secret does not count; ticking a "Remove stored …" box does.
+  defp changed_fields(params, saved) do
+    stored = saved_params(saved)
+    differing = Enum.filter(@compared, &(params[&1] != stored[&1]))
+    removals = Enum.filter(~w(clear_password clear_oauth_client_secret), &(params[&1] == "true"))
+    differing ++ removals
+  end
+
+  # `AdminLive` asks before leaving while this is above zero.
+  defp report_dirty(socket) do
+    count = length(socket.assigns.changed)
+
+    if count != socket.assigns.reported_dirty do
+      send(self(), {:admin_page_dirty, count})
+      assign(socket, :reported_dirty, count)
+    else
+      socket
+    end
   end
 
   # Only whether something is in the client-secret input, never what. The

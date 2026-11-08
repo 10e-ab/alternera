@@ -15,8 +15,15 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   Rendered by two pages, always for a super admin:
 
-    * Admin → System (`AlterneraProxyWeb.Admin.SystemTab`), whose
-      authorization boundary is `AdminLive.mount/3`.
+    * Admin → Assistant, whose authorization boundary is
+      `AdminLive.mount/3`. There the card is an always-open form that edits
+      in place: the fields that differ from what is stored carry the blue
+      edge (`AlterneraProxyWeb.Components.SettingRow`; a backend's box takes
+      it for any of its fields), the save bar
+      (`AlterneraProxyWeb.Components.SaveBar`) counts, saves and discards,
+      and `AdminLive` is told the count (`{:admin_page_dirty, count}`) so its
+      side navigation asks before leaving. A typed key is not counted: the
+      server never sees it before a save.
     * The tenant page's Assistant card, the Settings sub-tab of its
       Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantSection`), on
       an installation without `:multi_user` (the Free edition), where that
@@ -61,6 +68,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   import AlterneraProxyWeb.NotificationHelpers
 
   import AlterneraProxyWeb.AlterneraActionLink
+  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1]
+  import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
   require Logger
 
@@ -99,6 +108,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
      socket
      |> assign(:initialized, false)
      |> assign(:assistant_form_version, 0)
+     |> assign(:reported_dirty, 0)
      |> assign(:effort_options, @effort_options)
      |> assign(:reasoning_options, @reasoning_options)
      |> assign(:anthropic_tool_options, @anthropic_tool_options)
@@ -119,6 +129,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       # read view, Edit, and a form that Save and Cancel close. On Admin →
       # System it is an always-open form, like that tab's other cards.
       |> assign(:collapsible?, Map.has_key?(assigns, :tenant))
+      |> assign(:leave_to, assigns[:leave_to])
 
     socket =
       if socket.assigns.initialized do
@@ -135,7 +146,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   @impl true
   def handle_event("validate_assistant", %{"assistant" => params}, socket) do
-    {:noreply, assign_assistant_form(socket, params, assistant_errors(params))}
+    {:noreply,
+     socket |> assign_assistant_form(params, assistant_errors(params)) |> report_dirty()}
   end
 
   # Fills a backend's "Models users may pick" from its provider's list, in
@@ -164,6 +176,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         {:noreply,
          socket
          |> assign_assistant_form(params, socket.assigns.assistant_errors)
+         |> report_dirty()
          |> notify_success(
            "#{length(models)} models filled in. Remove the ones not to offer, then Save."
          )}
@@ -202,12 +215,15 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     {:noreply, socket |> load_assistant() |> assign(:editing?, true)}
   end
 
-  def handle_event("cancel_assistant", _params, socket) do
+  # Cancel on the tenant page, Discard in the Admin page's save bar.
+  def handle_event(event, _params, socket)
+      when event in ["cancel_assistant", "discard_assistant"] do
     {:noreply,
      socket
      |> load_assistant()
      |> update(:assistant_form_version, &(&1 + 1))
-     |> assign(:editing?, not socket.assigns.collapsible?)}
+     |> assign(:editing?, not socket.assigns.collapsible?)
+     |> report_dirty()}
   end
 
   def handle_event("save_assistant", %{"assistant" => params}, socket) do
@@ -241,6 +257,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
              |> load_assistant()
              |> update(:assistant_form_version, &(&1 + 1))
              |> assign(:editing?, not socket.assigns.collapsible?)
+             |> report_dirty()
              |> notify_success("Assistant settings saved")}
 
           {:error, error} ->
@@ -312,6 +329,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       "anthropic_api" => SystemSettings.assistant_api_key_from_env?("anthropic_api"),
       "openai_api" => SystemSettings.assistant_api_key_from_env?("openai_api")
     })
+    |> assign(:assistant_saved_params, nil)
     |> assign_assistant_form(
       Map.merge(shared, %{
         "enabled" => to_string(saved.enabled),
@@ -351,10 +369,56 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   # themselves (phx-update="ignore").
   defp assign_assistant_form(socket, params, errors) do
     params = Map.drop(params, ["anthropic_api_key", "openai_api_key"])
+    # The first form after a load is the stored settings.
+    saved = socket.assigns[:assistant_saved_params] || params
 
     socket
+    |> assign(:assistant_saved_params, saved)
     |> assign(:assistant_form, to_form(params, as: :assistant))
     |> assign(:assistant_errors, errors)
+    |> assign(:assistant_changed, changed_fields(params, saved))
+  end
+
+  # The form fields that differ from the stored settings. A backend's switch
+  # is a checkbox without a hidden "false", so its absence means off; any
+  # other field the form does not post (a share box without `:multi_user`,
+  # the data access off the tenant page) is not on screen and not compared.
+  defp changed_fields(params, saved) do
+    for {key, stored} <- saved,
+        value = posted_value(params, key),
+        value != nil and String.trim(value) != String.trim(stored),
+        do: key
+  end
+
+  defp posted_value(params, key) do
+    case Map.fetch(params, key) do
+      {:ok, value} when is_binary(value) -> value
+      {:ok, _other} -> nil
+      :error -> if String.ends_with?(key, "_enabled"), do: "false"
+    end
+  end
+
+  # The fields of one backend's box, which carries the blue edge for any of them.
+  defp backend_fields(id, saved) do
+    [
+      "clear_#{id}_key"
+      | for(key <- Map.keys(saved), String.starts_with?(key, id <> "_"), do: key)
+    ]
+  end
+
+  # On the Admin page `AdminLive` asks before leaving while this is above
+  # zero. The tenant page's card is Edit/Cancel/Save and reports nothing.
+  defp report_dirty(%{assigns: %{collapsible?: true}} = socket), do: socket
+
+  defp report_dirty(socket) do
+    count = length(socket.assigns.assistant_changed)
+
+    if count != socket.assigns.reported_dirty do
+      send(self(), {:admin_page_dirty, count})
+      assign(socket, :reported_dirty, count)
+    else
+      socket
+    end
   end
 
   defp assistant_errors(params) do

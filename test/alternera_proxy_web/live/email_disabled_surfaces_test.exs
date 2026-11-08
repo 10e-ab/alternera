@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.EmailDisabledSurfacesTest do
     test "applies at once while email is off, and the page shows the new address",
          %{conn: conn, user: user} do
       email_off()
-      {:ok, view, html} = live(conn, "/settings?settings_tab=security")
+      {:ok, view, html} = live(conn, "/settings?settings_tab=email")
       flush_emails()
 
       refute html =~ "confirmation link"
@@ -258,7 +258,7 @@ defmodule AlterneraProxyWeb.EmailDisabledSurfacesTest do
 
     test "still mails a confirmation link while email is on", %{conn: conn, user: user} do
       email_on()
-      {:ok, view, _html} = live(conn, "/settings?settings_tab=security")
+      {:ok, view, _html} = live(conn, "/settings?settings_tab=email")
 
       assert has_element?(view, "#change-email-submit-label", "Send Confirmation Link")
 

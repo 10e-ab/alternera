@@ -46,7 +46,6 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
       assert html =~ "Admin"
       assert html =~ "Users"
       assert html =~ "Tenants"
-      assert html =~ "Admin Panel"
     end
 
     test "denies regular user access", %{conn: conn, regular_user: regular_user} do
@@ -92,7 +91,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
 
       # Click users tab
       view
-      |> element("[phx-value-tab='users']")
+      |> element("#admin-nav-users")
       |> render_click()
 
       # Tab should be switched to users
@@ -308,7 +307,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
 
       # Click tenants tab
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       # Tab should be switched to tenants
@@ -322,7 +321,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
 
       # Switch to tenants tab
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       html = render(view)
@@ -336,7 +335,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
 
       # Switch to tenants tab first
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       # Click add tenant button
@@ -360,7 +359,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
 
       # Go to tenants tab
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       # Open add tenant modal
@@ -386,7 +385,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
       {:ok, view, _html} = live(conn, "/admin")
 
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       view
@@ -411,7 +410,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
       {:ok, view, _html} = live(conn, "/admin")
 
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       view
@@ -439,7 +438,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
       {:ok, view, _html} = live(conn, "/admin")
 
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       # Search for "Alpha"
@@ -473,7 +472,7 @@ defmodule AlterneraProxyWeb.AdminLiveTest do
       {:ok, view, _html} = live(conn, "/admin")
 
       view
-      |> element("[phx-value-tab='tenants']")
+      |> element("#admin-nav-tenants")
       |> render_click()
 
       page_one =

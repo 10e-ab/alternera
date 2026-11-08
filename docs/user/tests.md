@@ -552,7 +552,7 @@ draw a mock or spy on a canvas ([The canvas](#the-canvas)). The layout
 is part of the address (`?test_layout=horizontal`, `vertical`,
 `parallel` or `text`) and goes along as you move around the app; with
 none in the address, the test opens in your **Default editor layout**
-([Your account](your-account.md#timezone-and-monitor-pausing)), or
+([Your account](your-account.md#display-and-live-updates)), or
 Parallel when you have not set one.
 
 On **Executions** the editor lists the test's runs in a time range,

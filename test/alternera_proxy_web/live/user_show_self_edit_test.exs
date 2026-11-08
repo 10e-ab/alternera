@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.UserShowSelfEditTest do
 
       assert has_element?(
                view,
-               ~s|#self-edit-email-notice a[href="/settings?settings_tab=security"]|
+               ~s|#self-edit-email-notice a[href="/settings?settings_tab=email"]|
              )
     end
 

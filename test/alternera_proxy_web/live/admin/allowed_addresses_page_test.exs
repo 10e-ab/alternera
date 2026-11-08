@@ -1,7 +1,7 @@
-defmodule AlterneraProxyWeb.Admin.SystemTabSsrfAllowlistTest do
+defmodule AlterneraProxyWeb.Admin.AllowedAddressesPageTest do
   @moduledoc """
-  The System tab's **Allowed upstream addresses** card
-  (`AlterneraProxyWeb.Admin.SystemTab`): absent without the `:multi_user`
+  Admin → Allowed addresses
+  (`AlterneraProxyWeb.Admin.AllowedAddressesPage`): absent without the `:multi_user`
   gate, the configured hosts shown read-only with their source, the saved
   list checked on change and stored through
   `SystemSettings.put_ssrf_allowlist/1` on save.
@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTabSsrfAllowlistTest do
   alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemSettings
 
-  @path "/admin?admin_tab=system"
+  @path "/admin?admin_tab=allowed_addresses"
   @card "#system-ssrf-allowlist-card"
   @form "#ssrf-allowlist-form"
 
@@ -87,16 +87,13 @@ defmodule AlterneraProxyWeb.Admin.SystemTabSsrfAllowlistTest do
   describe "with multi_user" do
     setup :licensed
 
-    test "sits between the Email and Assistant cards, with its help link", %{conn: conn} do
-      {:ok, _view, html} = live(conn, @path)
+    test "has a page of its own, with its help link", %{conn: conn} do
+      {:ok, view, html} = live(conn, @path)
 
-      [email, ssrf, assistant] =
-        Enum.map(
-          ["system-email-card", "system-ssrf-allowlist-card", "system-assistant-card"],
-          fn id -> html |> :binary.match(~s(id="#{id}")) |> elem(0) end
-        )
-
-      assert email < ssrf and ssrf < assistant
+      assert has_element?(view, "#admin-nav-allowed_addresses[aria-current='page']")
+      assert has_element?(view, "#system-ssrf-allowlist-card")
+      refute has_element?(view, "#system-email-card")
+      refute has_element?(view, "#system-assistant-card")
 
       doc = LazyHTML.from_fragment(html)
 

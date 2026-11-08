@@ -16,7 +16,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
   The table is the router plus the query parameter that selects a tab on
   each LiveView, with the tab ids read at compile time from the page
   templates' `<:tab id="…">` literals (as the user-guide coverage test reads
-  them), `SettingsLive.tabs/0`, or a fixed list.
+  them), or a fixed list.
 
   The agent may link to fewer screens and with more parameters than the
   guide: only the monitor, search, the pipelines and tests lists and
@@ -70,6 +70,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
     tests_live.html.heex
     pipelines_live/index.html.heex
     search_live.html.heex
+    settings_live.html.heex
   )
 
   for template <- @templates do
@@ -137,7 +138,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
       ],
       TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
       PipelinesLive.Index => {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
-      SettingsLive => {"settings_tab", {:settings, nil}},
+      SettingsLive => {"settings_tab", {:template, "settings_live.html.heex"}},
       SearchLive => [
         {"search_tab", {:ids, ~w(simple advanced)}},
         {"search_type", {:template, "search_live.html.heex"}}
@@ -146,10 +147,9 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
   end
 
   @doc "The tab ids a tab source names."
-  @spec tab_ids({:template, String.t()} | {:settings, nil} | {:ids, [String.t()]}) ::
+  @spec tab_ids({:template, String.t()} | {:ids, [String.t()]}) ::
           [String.t()]
   def tab_ids({:template, template}), do: Map.fetch!(@template_tab_ids, template)
-  def tab_ids({:settings, _}), do: Enum.map(SettingsLive.tabs(), & &1.id)
   def tab_ids({:ids, ids}), do: ids
 
   @doc """

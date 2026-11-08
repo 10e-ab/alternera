@@ -47,7 +47,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
       {:ok, view, html} = live(conn, "/settings")
 
       assert html =~ "Settings"
-      assert html =~ "Personal Settings"
+      assert has_element?(view, "#settings-preferences-form")
 
       # Should show current timezone
       assert html =~ user.timezone
@@ -116,17 +116,35 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
       assert has_element?(view, "#settings-auto-pause-on-expand[checked]")
     end
 
-    test "the renamed tabs keep their old ids", %{conn: conn, user: user} do
+    test "the old tab ids open their pages", %{conn: conn, user: user} do
       {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=api")
-      assert has_element?(view, "button[data-tab-item][phx-value-tab='api']", "Your API keys")
+      assert has_element?(view, "#settings-nav-api[aria-current='page']", "Your API keys")
 
       {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=certificates")
 
       assert has_element?(
                view,
-               "button[data-tab-item][phx-value-tab='certificates']",
+               "#settings-nav-certificates[aria-current='page']",
                "Certificates to install"
              )
+
+      # Ids that are not page ids any more land on their page, which the URL
+      # then names.
+      conn = log_in_user(conn, user)
+
+      {:ok, view, _html} =
+        conn
+        |> live("/settings?settings_tab=user")
+        |> follow_redirect(conn, "/settings?settings_tab=preferences")
+
+      assert has_element?(view, "#settings-nav-preferences[aria-current='page']")
+
+      {:ok, view, _html} =
+        conn
+        |> live("/settings?settings_tab=security")
+        |> follow_redirect(conn, "/settings?settings_tab=password")
+
+      assert has_element?(view, "#settings-nav-password[aria-current='page']")
     end
   end
 
@@ -137,11 +155,11 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
       {:ok, view, html} = live(conn, "/settings")
 
       # Should start on user preferences tab
-      assert html =~ "Personal Preferences"
+      assert html =~ "Preferences"
 
       # Switch to security tab
       view
-      |> element("[phx-value-tab='security']")
+      |> element("#settings-nav-password")
       |> render_click()
 
       html = render(view)
@@ -149,11 +167,33 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       # Switch to API keys
       view
-      |> element("[phx-value-tab='api']")
+      |> element("#settings-nav-api")
       |> render_click()
 
       html = render(view)
       assert html =~ "API keys"
+    end
+  end
+
+  describe "the header's API key count" do
+    test "follows a key created on the page", %{conn: conn, user: user, tenant: tenant} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=api")
+      assert has_element?(view, "#settings-stats-api-keys", "0 API keys")
+
+      view |> element("button[phx-click='show_create_modal']") |> render_click()
+
+      view
+      |> form("#create-api-key-form", %{
+        "create_api_key" => %{
+          "name" => "header-count",
+          "tenant_id" => tenant.id,
+          "role" => "log_viewer",
+          "expires_in_days" => "30"
+        }
+      })
+      |> render_submit()
+
+      assert has_element?(view, "#settings-stats-api-keys", "1 API key")
     end
   end
 
@@ -173,7 +213,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
       conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/settings")
 
-      html = view |> element("[phx-value-tab='api']") |> render_click()
+      html = view |> element("#settings-nav-api") |> render_click()
 
       assert length(names_shown(html, names)) == 10
       refute has_element?(view, "button[phx-click='api_keys_page']")
@@ -192,7 +232,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       first_page =
         view
-        |> element("[phx-value-tab='api']")
+        |> element("#settings-nav-api")
         |> render_click()
         |> names_shown(names)
 
@@ -332,13 +372,12 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       {:ok, view, _html} = live(conn, "/settings")
 
-      # Initially on user tab
-      html = render(view)
-      assert html =~ "Personal Settings"
+      # Initially on Preferences
+      assert has_element?(view, "#settings-preferences-form")
 
-      # Switch to certificates tab (use data-tab-item to target main tab, not mobile dropdown)
+      # Switch to the certificates page
       view
-      |> element("button[data-tab-item]", "Certificates to install")
+      |> element("#settings-nav-certificates")
       |> render_click()
 
       html = render(view)

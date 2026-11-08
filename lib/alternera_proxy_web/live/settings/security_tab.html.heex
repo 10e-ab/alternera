@@ -1,6 +1,6 @@
 <div id="security-tab" class="space-y-6">
-  <.alternera_section title="Change Password">
-    <:action><.help_link topic={:settings_security} /></:action>
+  <.alternera_section :if={@page == "password"} title="Password">
+    <:action><.help_link topic={:settings_password} /></:action>
     <.form
       for={@password_form}
       phx-submit="change_password"
@@ -43,7 +43,11 @@
 
   <%!-- Gated on :multi_user, like the :change_email action: the Free tier
         signs its single admin in by username. --%>
-  <.alternera_section :if={@email_change_licensed} title="Change Email Address">
+  <.alternera_section
+    :if={@page == "email" and @email_change_licensed}
+    title="Email address"
+  >
+    <:action><.help_link topic={:settings_email} /></:action>
     <div class="max-w-md space-y-4">
       <p class="text-sm text-gray-500 dark:text-gray-300">
         Current address:
