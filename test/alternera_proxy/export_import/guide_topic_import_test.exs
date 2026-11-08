@@ -144,4 +144,29 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
     assert rest =~ "none of the section was written"
     assert %{"from_acme_gateway" => %{text: "Old."}} = topics(target)
   end
+
+  test "a topic of a kind there is not is refused, not raised", %{
+    target: target,
+    target_admin: admin
+  } do
+    yaml =
+      Exporter.to_yaml(%{
+        "format_version" => 11,
+        "resource_type" => "tenant_settings",
+        "assistant_guides" => %{
+          "odd" => %{
+            "kind" => "no_such_kind_anywhere",
+            "title" => "Odd",
+            "source_platform" => "P",
+            "text" => "x"
+          }
+        }
+      })
+
+    assert {:ok, %{settings: %{failed: 1, errors: ["assistant_guides odd: " <> rest]}}} =
+             Importer.apply_import(yaml, target.id, :update_existing, actor: admin)
+
+    assert rest =~ "none of the section was written"
+    assert topics(target) == %{}
+  end
 end

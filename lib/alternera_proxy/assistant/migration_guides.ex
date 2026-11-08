@@ -36,7 +36,9 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
   for a plain change ("add a header") finds none, whatever words of a
   guide it shares. The ones taken are ranked with `TextSearch` over the
   recipes' words (`RecipeIndex.tokens/1`): title and platform 12, the
-  vocabulary and the description 6, the text 1 per word. **Hint.** `hint/2` names a guide beside the user's message only
+  vocabulary and the description 6, the text 1 per word.
+
+  **Hint.** `hint/2` names a guide beside the user's message only
   when the message names the platform of one of the tenant's or a
   plugin's guides by a word that tells it apart (not "gateway" or
   "proxy"): nothing is added to any other message.
@@ -382,14 +384,12 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
   defp names_platform?(%{platform: platform}, said) when is_binary(platform) do
     case TextSearch.words(platform) -- @generic do
       [] -> false
-      words -> Enum.any?(words, &(String.length(&1) >= 3 and said_word?(&1, said)))
+      # "acme" is named by "acme" and "acme's" ("acme", "s"), not by "acmes".
+      words -> Enum.any?(words, &(String.length(&1) >= 3 and MapSet.member?(said, &1)))
     end
   end
 
   defp names_platform?(_entry, _said), do: false
-
-  # "acme" is named by "acme" and "acme's" ("acme", "s"), not by "acmes".
-  defp said_word?(word, said), do: MapSet.member?(said, word)
 
   ## The tenant's own guides
 
