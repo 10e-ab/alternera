@@ -280,8 +280,9 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
           {:noreply, socket}
 
         site ->
-          case ReverseSiteForm.toggle(
-                 site,
+          case ReverseSiteForm.set_enabled(
+                 site.id,
+                 not site.enabled,
                  socket.assigns.tenant_id,
                  socket.assigns.current_user
                ) do

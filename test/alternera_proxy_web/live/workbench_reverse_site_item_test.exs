@@ -235,6 +235,25 @@ defmodule AlterneraProxyWeb.WorkbenchReverseSiteItemTest do
     refute saved.enabled
   end
 
+  test "the serving switch does what it shows, though the site changed elsewhere", %{
+    conn: conn,
+    tenant: tenant,
+    site: site
+  } do
+    view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
+    assert has_element?(view, "#p0-reverse-site-enabled-label", "Served")
+
+    # Another tab stops serving it; this editor still shows "Served".
+    site
+    |> Ash.Changeset.for_update(:disable, %{}, tenant: tenant.id)
+    |> Ash.update!(authorize?: false)
+
+    view |> element("#p0-reverse-site-enabled") |> render_click()
+
+    refute reload(site, tenant).enabled
+    assert has_element?(view, "#p0-reverse-site-enabled-label", "Not served")
+  end
+
   test "Delete removes the site and closes the tab", %{conn: conn, tenant: tenant, site: site} do
     view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
 

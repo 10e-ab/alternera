@@ -330,14 +330,22 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSiteForm do
     end
   end
 
-  @doc "Starts or stops serving `site`."
-  @spec toggle(ReverseSite.t(), String.t(), term()) :: {:ok, ReverseSite.t()} | {:error, term()}
-  def toggle(site, tenant_id, actor) do
-    action = if site.enabled, do: :disable, else: :enable
+  @doc """
+  Starts (`true`) or stops (`false`) serving `site_id`. The caller names
+  the state it wants rather than flipping its own copy of the site, which
+  another tab may have made stale; the site is read again for the same
+  reason as in `update/4`.
+  """
+  @spec set_enabled(String.t(), boolean(), String.t(), term()) ::
+          {:ok, ReverseSite.t()} | {:error, term()}
+  def set_enabled(site_id, enabled?, tenant_id, actor) do
+    action = if enabled?, do: :enable, else: :disable
 
-    site
-    |> Ash.Changeset.for_update(action, %{}, tenant: tenant_id, actor: actor)
-    |> Ash.update()
+    with {:ok, fresh} <- get_site(site_id, tenant_id, actor) do
+      fresh
+      |> Ash.Changeset.for_update(action, %{}, tenant: tenant_id, actor: actor)
+      |> Ash.update()
+    end
   end
 
   @doc "Deletes `site`."

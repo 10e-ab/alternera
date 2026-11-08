@@ -322,8 +322,12 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
     %{state: %{site: site, tenant_id: tenant_id} = state, current_user: current_user} =
       socket.assigns
 
+    # The opposite of what the switch shows, not of `site`, which another
+    # tab may have changed since.
+    enable? = state.saved_form["enabled"] != "true"
+
     with :ok <- licensed("Switching a site on or off"),
-         {:ok, updated} <- ReverseSiteForm.toggle(site, tenant_id, current_user) do
+         {:ok, updated} <- ReverseSiteForm.set_enabled(site.id, enable?, tenant_id, current_user) do
       ReverseSiteForm.broadcast_changed(tenant_id)
       enabled = to_string(updated.enabled)
 
@@ -446,7 +450,9 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
             "#{@log} Could not read reverse site #{record.id} again: #{inspect(error)}"
           )
 
-          record
+          # The write's record lacks the hostnames aggregate; the ones just
+          # saved are the form's.
+          %{record | hostnames: ReverseSiteForm.parse_hostnames(state.form["hostnames"])}
       end
 
     fresh = new_state(state.tenant_id, site, current_user)
