@@ -15,7 +15,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   **Inputs** (`inputs`, spec 056 S4): once a pipeline is chosen, one text
   field per input it reads (`<prefix>-input-<name>`, the names the
   pipeline editor computed with `Pipelines.CallInputs.refs/1` when it read
-  the list). A value typed there is stored as `%{"name" => name, "value"
+  the list), which suggests the `${…}` references this step can read as
+  `${` is typed (`SuggestInput` in `"template"` mode,
+  `TemplateSuggestions`). A value typed there is stored as `%{"name" => name, "value"
   => text}`, a template resolved in this exchange; an empty one removes
   the input. An input stored with `from` (a place, set through the API or
   the assistant) shows that place instead of the text field, in the
@@ -95,11 +97,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.RowError
   alias AlterneraProxy.Plugins.Call
   alias AlterneraProxy.Plugins.ForEach
@@ -760,6 +765,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         (selected == assigns.pipeline_id or MapSet.member?(assigns.calls_back, selected))
 
     inline? = assigns.plugin == "for_each" and inline?(settings)
+    hints = LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{})
 
     assigns =
       assign(assigns,
@@ -791,8 +797,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         max_items: Map.get(settings, "max_items"),
         default_max_items: ForEach.default_max_items(),
         most_items: ForEach.max_items(),
-        location_hints:
-          LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        location_hints: hints,
+        template_suggestions: TemplateSuggestions.encode(hints["template"], assigns.steps_before),
         input_class: @input_class,
         select_class: @select_class
       )
@@ -1166,14 +1172,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                   steps_before={@steps_before}
                 />
               </LocationPicker.grid>
-              <input
+              <.suggest_input
                 :if={!field.from}
-                type="text"
                 id={"#{@prefix}-input-#{field.name}"}
                 name={"#{@prefix}-input-#{field.name}"}
                 value={field.value}
+                suggestions={@template_suggestions}
+                mode="template"
                 placeholder={field.placeholder}
-                autocomplete="off"
                 spellcheck="false"
                 phx-change="change"
                 phx-debounce="300"

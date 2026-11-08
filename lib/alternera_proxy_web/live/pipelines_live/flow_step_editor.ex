@@ -70,6 +70,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        unseen: [],
        auto_generated: nil,
        steps_before: [],
+       name_hints: NameHints.none(),
        steps_before_of: nil
      )}
   end
@@ -390,7 +391,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 tenant_id={@flow.tenant_id}
                 read_only={not @editing?}
                 json_paths={FlowState.json_paths(@flow)}
-                name_hints={NameHints.none()}
+                name_hints={@name_hints}
                 played_header_names={[]}
                 step_input?={@editing? and StepEditing.starter?(@node.plugin)}
                 input_as_recorded?={false}
@@ -430,7 +431,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   end
 
   # The earlier steps of the node's own pipeline a source may read
-  # (`EditorTree.steps_before/2`), as the pipeline editor offers them: the
+  # (`EditorTree.steps_before/2`), and the names that pipeline holds
+  # (`Editor.with_path_hints/2`), as the pipeline editor offers them: the
   # flow's pipeline as drawn (its draft in edit mode), a wrapper's or a
   # callee's as stored. Worked out again only when that pipeline or the
   # step changes, not on every render: it walks the whole pipeline.
@@ -440,7 +442,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
     if socket.assigns.steps_before_of == of,
       do: socket,
-      else: assign(socket, steps_before_of: of, steps_before: steps_before(pipeline, node))
+      else:
+        assign(socket,
+          steps_before_of: of,
+          steps_before: steps_before(pipeline, node),
+          name_hints: Editor.with_path_hints(NameHints.none(), pipeline)
+        )
   end
 
   defp steps_before(pipeline, node),

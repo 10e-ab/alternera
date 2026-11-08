@@ -99,6 +99,23 @@ declares, the required ones first. An input stored with `from` shows its
 source instead of a field, where it can be changed; choosing **Text or a
 template** as its kind makes it a template field.
 
+A template field suggests what it can read: an empty field lists it
+all, and typing `${`, or a word of two letters or more, lists the
+references that match it. The match is loose: the letters typed need
+only appear in order, so `sreq` finds `${steps.parse-request.request}`,
+with the matched letters in bold and the closest matches first. A word
+typed outside `${` stays plain text unless you pick a suggestion. The list holds
+the request's facts (`${method}`, `${path}`, `${client_ip}`, …), this
+pipeline's declared parameters (`${input.<name>}`), the variables its
+steps write (`${var.<name>}`), the parameters of
+its path template (`${path.<name>}`), its declared context names
+(`${context.<name>}`) and the outputs of the steps before this one
+(`${steps.<id>.<output>}`, a headers output's known names too). Arrow
+keys and Enter pick one, written as the whole reference; inside `${`
+the closest match is already chosen, so Enter or Tab takes it.
+The variables are those of the whole pipeline, including ones a later
+step writes.
+
 The **result** is what the called pipeline's
 [Return](plugin-return.md) step names or, without one, the output of
 its last step that produced one: a Request's body, a Script's or
