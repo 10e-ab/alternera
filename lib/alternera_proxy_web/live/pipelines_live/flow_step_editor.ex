@@ -47,10 +47,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
-  alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -436,24 +434,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
       else: assign(socket, steps_before_of: of, steps_before: steps_before(pipeline, node))
   end
 
-  defp steps_before(%{} = pipeline, %{step_id: step_id})
-       when is_binary(step_id) and step_id != "" do
-    sections = EditorTree.from_pipeline(pipeline)
-
-    case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
-           node.kind == :step and node.step_id == step_id
-         end) do
-      {node, _list, _index} ->
-        sections
-        |> EditorTree.steps_before(node.key)
-        |> Enum.flat_map(&List.wrap(Sections.readable_step(&1.step_id, &1.plugin, &1.settings)))
-
-      nil ->
-        []
-    end
-  end
-
-  defp steps_before(_pipeline, _node), do: []
+  defp steps_before(pipeline, node),
+    do: FlowEditing.steps_before(pipeline, Map.get(node, :step_id))
 
   defp node_pipeline(flow, pipeline_id) do
     if to_string(flow.pipeline.id) == to_string(pipeline_id) do

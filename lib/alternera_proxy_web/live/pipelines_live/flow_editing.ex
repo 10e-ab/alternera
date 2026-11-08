@@ -55,6 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -818,6 +819,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         end
     end
   end
+
+  @doc """
+  The earlier steps of `pipeline` whose outputs the node with `step_id`
+  may read (`EditorTree.steps_before/2`), as `%{id, outputs}`
+  (`Sections.readable_step/3`), as the pipeline editor offers them to the
+  location picker and the `step` condition. The node is a plugin step or a
+  container (a choice's branches, a try's catches and a cache's lists read
+  the steps before it). `[]` for a node without an id or not in `pipeline`.
+  It walks the whole pipeline.
+  """
+  @spec steps_before(map() | nil, String.t() | nil) :: [map()]
+  def steps_before(%{} = pipeline, step_id) when is_binary(step_id) and step_id != "" do
+    sections = EditorTree.from_pipeline(pipeline)
+
+    case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
+           Map.get(node, :step_id) == step_id
+         end) do
+      {node, _list, _index} ->
+        sections
+        |> EditorTree.steps_before(node.key)
+        |> Enum.flat_map(&List.wrap(Sections.readable_step(&1.step_id, &1.plugin, &1.settings)))
+
+      nil ->
+        []
+    end
+  end
+
+  def steps_before(_pipeline, _step_id), do: []
 
   @doc """
   The container at `path` as the draft's session holds it, its parts'

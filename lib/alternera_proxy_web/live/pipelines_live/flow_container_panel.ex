@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         stored: stored,
         dom: "#{assigns.id}-container",
         types: ConditionEditor.node_types(Map.get(assigns.node, :side) || "request"),
+        steps_before: steps_before(stored, assigns.flow, assigns.node),
         proxy_users: ProxyUserCondition.options(assigns.flow.tenant_id, assigns.current_user)
       )
 
@@ -62,6 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             types={@types}
             target={@target}
             proxy_users={@proxy_users}
+            steps_before={@steps_before}
             gen={@flow.edit_gen}
           />
         <% :try -> %>
@@ -72,6 +74,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             types={@types}
             target={@target}
             proxy_users={@proxy_users}
+            steps_before={@steps_before}
             gen={@flow.edit_gen}
           />
         <% :cache -> %>
@@ -82,6 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             types={@types}
             target={@target}
             proxy_users={@proxy_users}
+            steps_before={@steps_before}
             gen={@flow.edit_gen}
           />
         <% guard when guard in [:throttle, :circuit_breaker] -> %>
@@ -98,6 +102,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :types, :list, required: true
   attr :target, :any, required: true
   attr :proxy_users, :list, required: true
+  attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
 
   defp choice(assigns) do
@@ -170,6 +175,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         types={@types}
         target={@target}
         proxy_users={@proxy_users}
+        steps_before={@steps_before}
         label="When"
       />
     </div>
@@ -207,6 +213,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :types, :list, required: true
   attr :target, :any, required: true
   attr :proxy_users, :list, required: true
+  attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
 
   defp try_parts(assigns) do
@@ -281,6 +288,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         types={@types}
         target={@target}
         proxy_users={@proxy_users}
+        steps_before={@steps_before}
         label="When"
       />
     </div>
@@ -304,6 +312,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :types, :list, required: true
   attr :target, :any, required: true
   attr :proxy_users, :list, required: true
+  attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
 
   defp cache(assigns) do
@@ -405,6 +414,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       types={@types}
       target={@target}
       proxy_users={@proxy_users}
+      steps_before={@steps_before}
       label="Skip the lookup when"
     />
     <.when_list
@@ -414,6 +424,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       types={@types}
       target={@target}
       proxy_users={@proxy_users}
+      steps_before={@steps_before}
       label="Keep only when"
     />
     <%!-- A response cache, around the Upstream step: its rules. --%>
@@ -548,6 +559,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :types, :list, required: true
   attr :target, :any, required: true
   attr :proxy_users, :list, required: true
+  attr :steps_before, :list, required: true
   attr :label, :string, required: true
 
   defp when_list(assigns) do
@@ -576,11 +588,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         conditions={@conditions}
         target={@target}
         proxy_user_options={@proxy_users}
+        steps_before={@steps_before}
         numbered_labels
       />
     </form>
     """
   end
+
+  # The earlier steps a `step` condition of this container may read
+  # (`FlowEditing.steps_before/2`), from the pipeline as drawn: its draft
+  # in edit mode. The panel shows only the flow's own pipeline's
+  # containers (`FlowEditing.node_fields?/2`). Not worked out when the
+  # panel shows nothing, as it walks the whole pipeline.
+  defp steps_before(nil, _flow, _node), do: []
+
+  defp steps_before(_stored, flow, node),
+    do: FlowEditing.steps_before(Map.get(flow, :drawn_from) || flow.pipeline, node.step_id)
 
   # A branch's or catch's conditions by their editing ids, in order.
   defp keyed(conditions) do

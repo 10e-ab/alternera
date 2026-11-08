@@ -1373,6 +1373,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     end
   end
 
+  test "a choice's Step Output condition offers the steps before it, as the pipeline editor does",
+       %{conn: conn, pipeline: pipeline, tenant: tenant} do
+    first = %{"id" => "first", "plugin" => "transform", "settings" => %{"actions" => []}}
+
+    choice = %{
+      "id" => "pick",
+      "type" => "choice",
+      "branches" => [
+        %{
+          "when" => [
+            %{"type" => "step", "id" => "first", "output" => "body", "operator" => "exists"}
+          ],
+          "steps" => []
+        }
+      ]
+    }
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{before: [first, choice]},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.update!()
+
+    view = conn |> open(pipeline) |> edit()
+    render_hook(view, "select_node", %{"path" => "before/1"})
+    html = view |> element("#pipeline-flow-container-branch-0") |> render()
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-container-branch-0 select option[value='first'][selected]"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-container-branch-0 select option[value='body'][selected]"
+           )
+
+    refute html =~ "not a step before this one"
+    refute html =~ "not an output of this step"
+    refute html =~ "No step before this one leaves an output to read."
+  end
+
   describe "moving a choice's branches" do
     setup %{tenant: tenant, pipeline: pipeline} do
       branch = fn method ->
