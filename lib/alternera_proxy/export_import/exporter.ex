@@ -480,6 +480,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       # reads (`Assistant.ContextSwitch`, format version 10). The list is
       # the whole set: an import makes it the target's.
       "assistant_switches" => assistant_switches_section(tenant),
+      # The tenant's own guide topics (`Assistant.GuideTopic`, format
+      # version 11), by slug.
+      "assistant_guides" => assistant_guides_section(tenant),
       # Redaction is destructive at record time: the source destroyed these
       # values before storing anything. Its own block keeps that visible to an
       # operator reading the file; the importer feeds it to the same masking
@@ -891,6 +894,27 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     case Hooks.context_switches(tenant.id) do
       {:ok, rows} -> %{"off" => rows |> Enum.map(& &1.item) |> Enum.sort()}
       {:error, _error} -> nil
+    end
+  end
+
+  # A read that fails is logged by the hook; the section is then empty, as
+  # for a tenant with no guide topics of its own.
+  defp assistant_guides_section(tenant) do
+    case Hooks.guide_topics(tenant.id) do
+      {:ok, rows} ->
+        Map.new(rows, fn row ->
+          {row.slug,
+           %{
+             "kind" => Atom.to_string(row.kind),
+             "title" => row.title,
+             "source_platform" => row.source_platform,
+             "text" => row.text,
+             "enabled" => row.enabled
+           }}
+        end)
+
+      {:error, _error} ->
+        %{}
     end
   end
 

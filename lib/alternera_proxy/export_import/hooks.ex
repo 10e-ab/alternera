@@ -71,6 +71,27 @@ defmodule AlterneraProxy.ExportImport.Hooks do
   @callback context_switch_item?(item :: term()) :: boolean()
   @callback context_switch_refusal() :: String.t()
 
+  @doc """
+  `Assistant.MigrationGuides.list/1`: the tenant's own guide topics, for
+  the settings export (format version 11).
+  """
+  @callback guide_topics(tenant_id :: String.t()) :: {:ok, [struct()]} | {:error, term()}
+
+  @doc """
+  `Assistant.MigrationGuides.import/3`: writes an import's guide topics,
+  each `%{"slug" => _, "kind" => _, "title" => _, "source_platform" => _,
+  "text" => _, "enabled" => _}`, as `actor`.
+  """
+  @callback import_guide_topics(topics :: [map()], tenant_id :: String.t(), actor :: term()) ::
+              {:ok, non_neg_integer()} | {:error, String.t(), term()}
+
+  @doc "See `c:guide_topics/1`."
+  def guide_topics(tenant_id), do: impl().guide_topics(tenant_id)
+
+  @doc "See `c:import_guide_topics/3`."
+  def import_guide_topics(topics, tenant_id, actor),
+    do: impl().import_guide_topics(topics, tenant_id, actor)
+
   @doc "See `c:import_recipe_create/3`."
   def import_recipe_create(attrs, tenant_id, actor),
     do: impl().import_recipe_create(attrs, tenant_id, actor)

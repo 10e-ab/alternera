@@ -658,12 +658,13 @@ with the per-user and per-tenant lines as placeholders; the template's
 link forms are the traffic levels', the two exchange links included),
 `guide:core`, `guide:<topic>` (a topic of `PipelineGuide.topics/0`, a
 plugin's id or `large-bodies`; `PipelineGuide.part/2` says which topic is
-which part, and nil for a query, the recipes and the whole format) and
-`tool:<name>`. No row means the shipped text; Restore deletes the row and
+which part, and nil for a query, the recipes, a migration guide and the
+whole format), `migrate:<slug>` (a shipped or plugin migration guide,
+xref:#assistant-migration-guides[below]) and `tool:<name>`. No row means the shipped text; Restore deletes the row and
 nothing else, so no copy of a shipped text is ever stored. An override
 counts against the budget of the part it replaces
 (`ContextOverrides.max_bytes/1`: `system_prompt`, `guide_core`,
-`guide_topic`, `largest_tool`), enforced by the resource at save, so the
+`guide_topic`, `migration_guide`, `largest_tool`), enforced by the resource at save, so the
 ratchet's worst case holds. `Assistant.ContextOverrides` is the one
 place a shipped text is swapped: `text/3` takes the shipped text and
 answers the override's when one exists, stale or not; `status/3` answers
@@ -700,7 +701,7 @@ the budget, Compare (`DiffHelper.numbered_diff/2` drawn by
 `Components.VersionDiff.diff_lines/1`, the Release compare's), Restore
 and Restore all, each save and restore confirmed with the size change in
 the flash. The rows travel in the tenant settings export as its
-`assistant` section (format version 9, `Exporter.export_settings/1`
+`assistant` section (since format version 9, `Exporter.export_settings/1`
 through `ExportImport.Hooks.context_overrides/1`, since `Assistant`
 depends on `ExportImport`): the import's preview lists each part whose
 text differs here as a field of that section with a text diff, a part
@@ -716,9 +717,10 @@ whose shipped text differs on the importing installation shows as stale.
 identity `unique_item`; no row means on, turning an item back on deletes
 the row). The item keys (`ContextSwitch.Item`) are `area:<area>`,
 `guide:<topic>` (never `guide:core`, the guide's index), `conventions`,
-`tool:<name>` and `recipe:<slug>`. The rows share the overrides' cache
-entry, which holds `%{overrides: _, disabled: _}`, its generation and
-its drops, so one read fills both and a write of either drops both;
+`tool:<name>`, `recipe:<slug>` and `migrate:<slug>`. The rows share the
+overrides' cache entry, which holds `%{overrides: _, disabled: _,
+guides: _}` (the third the tenant's guide topics, below), its generation
+and its drops, so one read fills all three and a write of any drops them;
 `ContextOverrides.disabled/1`, `enabled?/2` and `disabled_names/2` read
 the set, and `disable/3` and `enable/3` write it, with the overrides'
 policies and `NotByAssistant`. The readers: `McpNormalizeInput` drops a
@@ -758,6 +760,60 @@ in the preview's warnings with `Item.refusal/0` and refuses the whole
 section at Apply, as one failed settings group, while the rest of the
 file imports. A file without the section, any version 9 one among them,
 leaves the switches as they are.
++
+[[assistant-migration-guides]]
+*Migration guides.* A migration guide maps the pieces of another
+platform's configuration onto pipelines, sites and usage plans, names
+the recipe to copy for each mapping and lists what has no equivalent.
+`Assistant.MigrationGuides` gathers three sources: the shipped guides,
+one per `#####` section of `lib/alternera_proxy/assistant/docs/migration_guides.md`
+read at compile time (from another API gateway, from a hand-written
+reverse proxy configuration, from a request collection; they name no
+product); a plugin's, declared with `use AlterneraProxy.Plugin,
+migration_guides:` (xref:plugins.adoc#plugin-sdk[the SDK]) and slugged
+`<plugin id>/<slug>`; and the tenant's own, rows of
+`Assistant.GuideTopic` (table `assistant_guide_topics`, identity
+`unique_slug` on tenant and slug) with a `kind` (only `migration` so
+far), `title`, `slug` derived from the title, `source_platform`, `text`
+and `enabled`, slugged `tenant/<slug>`. A tenant has at most 50, each
+at most the `migration_guide` budget of 10,240 bytes of text, written
+by tenant admins with the overrides' policies and `NotByAssistant`; the
+rows are the `guides` of the overrides' cache entry, so a write drops
+it as an override's does. A tenant edits a shipped or plugin guide as
+an override (part `migrate:<slug>`, stale when a release changes its
+text) and turns it off with a switch (item `migrate:<slug>`); a tenant
+guide turns off by its own `enabled`. A tenant guide whose bare slug is
+a shipped guide's replaces it (`candidates/1`), as a tenant recipe
+replaces a shipped one. Nothing of a guide reaches a request until the
+model asks: `PipelineGuide.guide/3` serves topic `migrate` as an index
+(`index/1`, one line a guide) and `migrate:<slug>` as the guide with a
+closing line on what to do with it (`serve/1`), measured against the
+`guide_topic` budget; the core's list of topics names `migrate` in one
+entry. A `query` without a topic runs `search/3` beside the recipe
+search and, when a guide is about the query, appends "A migration guide
+exists for this" with its line. `search/3` takes a guide only when the
+query names its platform or title by a word that tells it apart (not one
+of the generic words in `@generic`, such as gateway or proxy), or says
+"migrate" and names any word of either, or holds three of the guide's
+`words:` phrases (one with "migrate"); the ones taken are ranked with
+`TextSearch` (title and platform 12, phrases and description 6, the text
+by count), at most two and at least half the best score. The line beside
+the user's message (`PageContext.api_message/3`, from
+`ConversationServer` on both backends) gains "A migration guide from …
+exists" only when the message names, by such a distinctive word, the
+platform of a tenant or plugin guide that is on (`hint/2`, at most two);
+the shipped guides name no platform, so they never raise it. The Context
+page lists every guide in its Migration guides group
+(`ContextReport.migration_guides`): Source, size against the topic
+budget, On switch, Edit, Compare and Restore for a shipped or plugin
+guide, Edit a copy (a new tenant guide filled in from it), and Edit and
+Delete for a tenant's. The tenant's own travel in the tenant settings
+export as its `assistant_guides` section (format version 11, by slug,
+through `ExportImport.Hooks.guide_topics/1` and
+`import_guide_topics/3`): the preview shows each topic that differs as a
+field, and the import writes them in one transaction by slug
+(`MigrationGuides.import/3`, the `put` upsert), leaving the tenant's
+other topics as they are.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

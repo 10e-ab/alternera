@@ -934,14 +934,15 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       client does not carry it in every request. Without a topic, the core
       and an index of the topics; with one, that part. "all" (the whole
       format) is accepted but not named to the model: see `guide/1`.
+      migrate:<slug> is a migration guide (`Assistant.MigrationGuides`).
       """
 
       argument :topic, :string do
-        description ~s[A topic from the core's index, a plugin id ("script" adds a Lua brief), or recipe:<slug>]
+        description ~s[A topic from the core's index, a plugin id ("script" adds a Lua brief), recipe:<slug> or migrate:<slug>]
       end
 
       argument :query, :string do
-        description "A few words of the change, to list the recipes that fit it (without a topic)"
+        description "Words of the change, or the platform migrated from: recipes and migration guides that fit (no topic)"
       end
 
       run fn input, context ->

@@ -237,8 +237,14 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
       Enum.reject(entries(), &MapSet.member?(left_out, &1.slug))
   end
 
-  # A plural finds its singular too: "answers" is no prefix of "Answer".
-  defp tokens(query) do
+  @doc """
+  The words of `query` a search scores: lowercase, two characters at
+  least, without the words every message is made of, each plural as its
+  singular ("answers" is no prefix of "Answer"). `Assistant.MigrationGuides`
+  searches with the same.
+  """
+  @spec tokens(String.t()) :: [String.t()]
+  def tokens(query) do
     (TextSearch.tokenize(query) -- @stop_words)
     |> Enum.map(&singular/1)
     |> Enum.uniq()

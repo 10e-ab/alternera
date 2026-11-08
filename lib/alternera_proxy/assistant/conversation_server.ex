@@ -98,6 +98,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.Folders
   alias AlterneraProxy.Assistant.Message
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Permissions
@@ -967,6 +968,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: nil,
       recipes: recipe_hint(text, tenant_id),
+      migration_guides: migration_hint(text, tenant_id),
       notes: TenantConfig.get(tenant_id).notes
     ]
 
@@ -1020,6 +1022,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp recipe_hint(text, tenant_id),
     do: text |> RecipeIndex.hint(tenant_id) |> Enum.map(&{&1.slug, &1.title})
 
+  # Only when the message names the platform of one of the tenant's or a
+  # plugin's guides; nothing on any other message.
+  defp migration_hint(text, tenant_id),
+    do: text |> MigrationGuides.hint(tenant_id) |> Enum.map(&{&1.slug, &1.platform})
+
   defp put_model(config, nil), do: config
   defp put_model(config, model), do: Map.put(config, :model, model)
 
@@ -1039,6 +1046,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: working_dir,
       recipes: recipe_hint(text, tenant_id),
+      migration_guides: migration_hint(text, tenant_id),
       notes: TenantConfig.get(tenant_id).notes
     ]
 

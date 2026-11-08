@@ -28,7 +28,13 @@ defmodule AlterneraProxy.AssistantEval.ReferenceTest do
       ctx = ctx |> Map.merge(task.setup.(ctx)) |> Map.put(:answer, "")
 
       assert {:fail, _reason} = task.check.(ctx)
-      task.reference.(ctx)
+      # A reference may give the answer a right turn ends with.
+      ctx =
+        case task.reference.(ctx) do
+          %{answer: answer} -> Map.put(ctx, :answer, answer)
+          _made -> ctx
+        end
+
       assert task.check.(ctx) == :ok
     end
   end

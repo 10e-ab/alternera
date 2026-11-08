@@ -189,6 +189,51 @@
     </.alternera_section>
   </div>
 
+  <div id="context-migration-guides">
+    <.alternera_section
+      title="Migration guides"
+      description="For a user who brings an integration from another platform: how its pieces map onto pipelines, sites and usage plans, the recipes to copy and what has no equivalent. A guide reaches the model only when it searches for the platform or asks for the guide, so it adds nothing to other requests. Your own guides may name the platform they are a migration from."
+    >
+      <:action>
+        <div class="flex flex-wrap items-center gap-3">
+          <.alternera_button
+            :if={@can_edit?}
+            id="context-guide-new"
+            type="button"
+            variant="secondary"
+            size="sm"
+            phx-click="new_guide"
+            phx-target={@myself}
+          >
+            <.icon name="hero-plus" class="w-4 h-4" /> New guide
+          </.alternera_button>
+          <.help_link topic={:assistant_migration_guides} />
+        </div>
+      </:action>
+      <div :if={@guide && @guide.target == :new} id="context-guide-new-panel" class="mb-4">
+        <.guide_form
+          guide={@guide}
+          form={@guide_form}
+          max={@guide_max}
+          target={@myself}
+        />
+      </div>
+      <.guides_table
+        guides={@report.migration_guides}
+        open={@open}
+        can_edit?={@can_edit?}
+        editor={@editor}
+        editor_form={assigns[:editor_form]}
+        editor_bytes={assigns[:editor_bytes] || 0}
+        editor_max={assigns[:editor_max]}
+        guide={@guide}
+        guide_form={assigns[:guide_form]}
+        guide_max={@guide_max}
+        target={@myself}
+      />
+    </.alternera_section>
+  </div>
+
   <div id="context-notes">
     <.alternera_section
       title="Notes"

@@ -634,6 +634,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # (`Assistant.ContextSwitch`), as `off`, the whole set, which an import
   # makes the tenant's (format version 10).
   @switches_section "assistant_switches"
+  # Not a Tenant group either: the tenant's own guide topics
+  # (`Assistant.GuideTopic`), by slug, written through the hooks.
+  @assistant_guides_section "assistant_guides"
 
   # `:leave_out_settings`: `"<section>"` leaves a section of the settings
   # block out, `"<section>.<field>"` one field of it, which then stays as
@@ -648,7 +651,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
         kept? =
           Enum.any?(
-            [@assistant_section, @switches_section | @settings_sections],
+            [
+              @assistant_section,
+              @switches_section,
+              @assistant_guides_section | @settings_sections
+            ],
             &section_kept?(Map.get(settings, &1))
           )
 
@@ -703,7 +710,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
           %{section: section, fields: changed_settings(fields, tenant)}
         end ++
           assistant_changes(Map.get(settings, @assistant_section), tenant_id) ++
-          switch_changes(Map.get(settings, @switches_section), tenant_id)
+          switch_changes(Map.get(settings, @switches_section), tenant_id) ++
+          assistant_guides_changes(Map.get(settings, @assistant_guides_section), tenant_id)
 
       {:error, error} ->
         Logger.error(
@@ -844,6 +852,55 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp switch_warnings(_settings), do: []
+
+  # The file's `assistant_guides` section (format version 11): the
+  # tenant's own guide topics by slug, each against the one of that slug
+  # here (nil: none). A topic that reads the same is left out.
+  defp assistant_guides_changes(%{} = topics, tenant_id) do
+    here =
+      case Hooks.guide_topics(tenant_id) do
+        {:ok, rows} ->
+          Map.new(rows, fn row ->
+            {row.slug,
+             guide_text(%{
+               "title" => row.title,
+               "source_platform" => row.source_platform,
+               "text" => row.text,
+               "enabled" => row.enabled
+             })}
+          end)
+
+        # Logged by the hook: every topic is shown as new.
+        {:error, _error} ->
+          %{}
+      end
+
+    fields =
+      topics
+      |> Enum.sort()
+      |> Enum.flat_map(fn
+        {slug, %{"title" => _, "text" => _} = topic} when is_binary(slug) ->
+          to = guide_text(topic)
+
+          if Map.get(here, slug) == to,
+            do: [],
+            else: [%{field: slug, from: Map.get(here, slug), to: to}]
+
+        {slug, _malformed} ->
+          [%{field: to_string(slug), from: nil, to: nil}]
+      end)
+
+    [%{section: @assistant_guides_section, fields: fields}]
+  end
+
+  defp assistant_guides_changes(_none, _tenant_id), do: []
+
+  # A topic as the preview compares and shows it: one text.
+  defp guide_text(topic) do
+    off = if topic["enabled"] == false, do: " (off)", else: ""
+
+    "#{topic["title"]}#{off}\nFrom: #{topic["source_platform"]}\n\n#{topic["text"]}"
+  end
 
   # One shape for a value as the tenant holds it and as the file states
   # it: string keys and strings for atoms, as the file reads.
@@ -2963,6 +3020,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
         {updated, unchanged, errors}
       )
 
+    {updated, unchanged, errors} =
+      import_assistant_guides_section(
+        Map.get(settings, @assistant_guides_section),
+        tenant.id,
+        actor,
+        {updated, unchanged, errors}
+      )
+
     errors = Enum.reverse(errors)
 
     results
@@ -3076,6 +3141,62 @@ defmodule AlterneraProxy.ExportImport.Importer do
          ]}
     end
   end
+
+  # The `assistant_guides` section, one group: its topics that differ from
+  # the tenant's of the same slug are written through the hooks
+  # (`MigrationGuides.import/3`, one transaction). The tenant's topics the
+  # file does not name stay.
+  defp import_assistant_guides_section(nil, _tenant_id, _actor, acc), do: acc
+
+  defp import_assistant_guides_section(
+         %{} = topics,
+         tenant_id,
+         actor,
+         {updated, unchanged, errors}
+       ) do
+    {valid, malformed} =
+      Enum.reduce(topics, {[], []}, fn
+        {slug, %{"title" => title, "text" => text} = topic}, {ok, bad}
+        when is_binary(slug) and is_binary(title) and is_binary(text) ->
+          {[Map.put(topic, "slug", slug) | ok], bad}
+
+        {slug, _entry}, {ok, bad} ->
+          {ok, ["assistant_guides #{slug}: a guide topic is a title and a text" | bad]}
+      end)
+
+    errors = Enum.reverse(malformed) ++ errors
+
+    changed =
+      case assistant_guides_changes(topics, tenant_id) do
+        [%{fields: fields}] -> MapSet.new(fields, & &1.field)
+        _none -> MapSet.new()
+      end
+
+    case Enum.filter(Enum.reverse(valid), &MapSet.member?(changed, &1["slug"])) do
+      [] ->
+        {updated, unchanged + 1, errors}
+
+      to_write ->
+        case Hooks.import_guide_topics(to_write, tenant_id, actor) do
+          {:ok, _count} ->
+            {updated + 1, unchanged, errors}
+
+          {:error, slug, error} ->
+            Logger.error("Failed to import the assistant guide topic #{slug}: #{inspect(error)}")
+
+            {updated, unchanged,
+             [
+               "assistant_guides #{slug}: #{one_line(error)} (none of the section was written)"
+               | errors
+             ]}
+        end
+    end
+  end
+
+  defp import_assistant_guides_section(other, _tenant_id, _actor, {updated, unchanged, errors}),
+    do:
+      {updated, unchanged,
+       ["assistant_guides: expected an object, got #{describe(other)}" | errors]}
 
   # The human rendering of an Ash error spans several lines ("Value: 0" on
   # its own); the results list one line per group.

@@ -27,6 +27,17 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   descriptions reach every MCP client of the tenant, and the tools table
   says so.
 
+  **Migration guides** (`Assistant.MigrationGuides`) have a group of
+  their own: every guide in the tenant, shipped, from a plugin or the
+  tenant's own, with its source, size and switch. A shipped or plugin
+  guide is edited, compared, restored and turned off as any part (part
+  and item `migrate:<slug>`), and **Edit a copy** opens the new-guide form
+  filled with it, under its title, so the copy replaces it in the tenant
+  until renamed. **New guide** adds the tenant's own (`Assistant.GuideTopic`:
+  title, the platform it is a migration from, the text within
+  `GuideTopic.max_bytes/0`); a tenant's guide is edited, turned off and
+  deleted on its row.
+
   **Notes** (`Assistant.TenantConfig`, `notes`) are added to the end of the
   system prompt in every conversation in the tenant
   (`PageContext.notes_block/1`). Tenant admins (and super admins with
@@ -46,6 +57,8 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   require Logger
 
   alias AlterneraProxy.Assistant.ContextOverrides
+  alias AlterneraProxy.Assistant.GuideTopic
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.ErrorMessage
@@ -67,6 +80,8 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
      |> assign(:editor, nil)
      |> assign(:notes, nil)
      |> assign(:form_error, nil)
+     |> assign(:guide, nil)
+     |> assign(:guide_max, GuideTopic.max_bytes())
      |> assign(:notes_max, TenantConfig.notes_max_bytes())}
   end
 
@@ -91,6 +106,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         |> assign(:open, nil)
         |> assign(:editor, nil)
         |> assign(:form_error, nil)
+        |> assign(:guide, nil)
         |> assign_notes_form(notes || "", [])
         |> build_report()
       end
@@ -341,6 +357,114 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
     end)
   end
 
+  ## Events: migration guides
+
+  def handle_event("new_guide", _params, socket) do
+    with_edit_rights(socket, "add a migration guide", fn ->
+      {:noreply,
+       socket
+       |> assign(:open, nil)
+       |> assign(:editor, nil)
+       |> open_guide(:new, %{"title" => "", "source_platform" => "", "text" => ""})}
+    end)
+  end
+
+  # A shipped or plugin guide as the start of the tenant's own: under its
+  # title, so the copy replaces it here until it is renamed.
+  def handle_event("copy_guide", %{"id" => id}, socket) do
+    with_edit_rights(socket, "copy #{id}", fn ->
+      case find_guide(socket, id) do
+        %{source: source} = part when source in [:shipped, :plugin] ->
+          {:noreply,
+           socket
+           |> assign(:open, nil)
+           |> assign(:editor, nil)
+           |> open_guide(:new, %{
+             "title" => part.label,
+             "source_platform" => part.platform || "",
+             "text" => guide_body(part.edited || part.shipped)
+           })}
+
+        _other ->
+          Logger.warning(
+            "[TenantShow.ContextSection] copy of a guide that is none: #{inspect(id)}"
+          )
+
+          {:noreply, socket}
+      end
+    end)
+  end
+
+  def handle_event("edit_guide", %{"id" => id}, socket) do
+    with_edit_rights(socket, "edit #{id}", fn ->
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+      with %{guide_id: guide_id} when is_binary(guide_id) <- find_guide(socket, id),
+           {:ok, row} <- MigrationGuides.get(tenant_id, guide_id, user) do
+        {:noreply,
+         socket
+         |> assign(:open, {id, :guide})
+         |> assign(:editor, nil)
+         |> open_guide(row, %{
+           "title" => row.title,
+           "source_platform" => row.source_platform || "",
+           "text" => row.text
+         })}
+      else
+        {:error, error} ->
+          Logger.error(
+            "[TenantShow.ContextSection] guide #{id} of tenant #{tenant_id} not read for " <>
+              "#{user.id}: #{inspect(error)}"
+          )
+
+          {:noreply, notify(socket, {:error, "The guide could not be read"})}
+
+        _none ->
+          Logger.warning(
+            "[TenantShow.ContextSection] edit of a tenant guide that is none: #{inspect(id)}"
+          )
+
+          {:noreply, socket}
+      end
+    end)
+  end
+
+  def handle_event("cancel_guide", _params, socket) do
+    {:noreply, socket |> assign(:guide, nil) |> assign(:open, nil)}
+  end
+
+  def handle_event("validate_guide", %{"guide" => params}, socket) do
+    case socket.assigns.guide do
+      nil -> {:noreply, socket}
+      guide -> {:noreply, assign_guide(socket, %{guide | error: nil}, params, [])}
+    end
+  end
+
+  def handle_event("save_guide", %{"guide" => params}, socket) do
+    with_edit_rights(socket, "save a migration guide", fn ->
+      case socket.assigns.guide do
+        nil -> {:noreply, socket}
+        guide -> save_guide(socket, guide, params)
+      end
+    end)
+  end
+
+  def handle_event("toggle_guide", %{"id" => id}, socket) do
+    with_edit_rights(socket, "switch #{id}", fn ->
+      tenant_guide_action(socket, id, "switched", fn row, user ->
+        MigrationGuides.update(row, %{enabled: not row.enabled}, user)
+      end)
+    end)
+  end
+
+  def handle_event("delete_guide", %{"id" => id}, socket) do
+    with_edit_rights(socket, "delete #{id}", fn ->
+      tenant_guide_action(socket, id, "deleted", fn row, user ->
+        MigrationGuides.delete(row, user)
+      end)
+    end)
+  end
+
   ## Events: notes
 
   def handle_event("validate_notes", %{"notes" => %{"text" => text}}, socket) do
@@ -387,6 +511,145 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
     end
   end
 
+  ## Migration guides
+
+  defp find_guide(socket, id),
+    do: Enum.find(socket.assigns.report.migration_guides, &(&1.id == id))
+
+  # A guide's text without its heading line: what the tenant's own holds
+  # (its title is a field of its own).
+  defp guide_body(text) do
+    case String.split(text, "\n", parts: 2) do
+      ["##### " <> _title, rest] -> String.trim(rest)
+      _other -> String.trim(text)
+    end
+  end
+
+  # `target` is `:new` or the tenant's row being edited.
+  defp open_guide(socket, target, params) do
+    assign_guide(socket, %{target: target, error: nil}, params, [])
+  end
+
+  defp assign_guide(socket, guide, params, errors) do
+    text = params["text"] || ""
+
+    socket
+    |> assign(:guide, Map.put(guide, :bytes, byte_size(text)))
+    |> assign(:guide_form, to_form(params, as: :guide, errors: errors))
+  end
+
+  defp save_guide(socket, guide, params) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    attrs = %{
+      title: params["title"],
+      source_platform: params["source_platform"],
+      text: params["text"]
+    }
+
+    result =
+      case guide.target do
+        :new -> MigrationGuides.create(tenant_id, attrs, user)
+        %GuideTopic{} = row -> MigrationGuides.update(row, attrs, user)
+      end
+
+    case result do
+      {:ok, row} ->
+        Logger.info(
+          "[TenantShow.ContextSection] migration guide #{row.slug} of tenant #{tenant_id} " <>
+            "saved by #{user.id}"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:guide, nil)
+         |> assign(:open, nil)
+         |> build_report()
+         |> notify(
+           {:success, "Migration guide #{row.title} saved (#{size(byte_size(row.text))})"}
+         )}
+
+      {:error, error} ->
+        Logger.error(
+          "[TenantShow.ContextSection] migration guide of tenant #{tenant_id} not saved for " <>
+            "#{user.id}: #{inspect(error)}"
+        )
+
+        {field_errors, other} = split_guide_errors(error)
+        {:noreply, assign_guide(socket, %{guide | error: other}, params, field_errors)}
+    end
+  end
+
+  defp tenant_guide_action(socket, id, verb, fun) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    with %{guide_id: guide_id} = part when is_binary(guide_id) <- find_guide(socket, id),
+         {:ok, row} <- MigrationGuides.get(tenant_id, guide_id, user),
+         {:ok, result} <- done(fun.(row, user)) do
+      Logger.info(
+        "[TenantShow.ContextSection] migration guide #{row.slug} of tenant #{tenant_id} " <>
+          "#{verb} by #{user.id}"
+      )
+
+      message =
+        case {verb, result} do
+          {"deleted", _} -> "#{part.label} deleted"
+          {_, {:ok, %{enabled: true}}} -> "#{part.label} turned back on."
+          {_, _off} -> "#{part.label} turned off: the assistant no longer gets it in this tenant."
+        end
+
+      {:noreply,
+       socket
+       |> assign(:guide, nil)
+       |> assign(:open, nil)
+       |> build_report()
+       |> notify({:success, message})}
+    else
+      {:error, error} ->
+        Logger.error(
+          "[TenantShow.ContextSection] migration guide #{id} of tenant #{tenant_id} not " <>
+            "#{verb} for #{user.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         notify(socket, {:error, "The guide was not #{verb}: #{ErrorMessage.human(error)}"})}
+
+      _none ->
+        Logger.warning(
+          "[TenantShow.ContextSection] #{verb} of a tenant guide that is none: #{inspect(id)}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  defp done(:ok), do: {:ok, :ok}
+  defp done({:ok, row}), do: {:ok, {:ok, row}}
+  defp done({:error, error}), do: {:error, error}
+
+  # Each field's error under its field, and one sentence for the rest.
+  @guide_fields [:title, :source_platform, :text]
+
+  defp split_guide_errors(%Ash.Error.Invalid{errors: errors}) do
+    {field_errors, rest} =
+      Enum.split_with(errors, fn
+        %{field: field} when field in @guide_fields -> true
+        %{fields: [field | _]} when field in @guide_fields -> true
+        _error -> false
+      end)
+
+    {Enum.map(field_errors, fn error ->
+       field = Map.get(error, :field) || hd(Map.get(error, :fields))
+       {field, {ErrorMessage.field_message(error), []}}
+     end),
+     case rest do
+       [] -> nil
+       rest -> Enum.map_join(rest, "; ", &ErrorMessage.human/1)
+     end}
+  end
+
+  defp split_guide_errors(error), do: {[], ErrorMessage.human(error)}
+
   ## The report
 
   defp build_report(socket) do
@@ -407,10 +670,15 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
     |> assign(:stale, Enum.count(all_parts(report), &(&1.status == :stale)))
   end
 
-  defp all_parts(report), do: report.every_request ++ report.tools ++ report.guide
+  defp all_parts(report),
+    do: report.every_request ++ report.tools ++ report.guide ++ report.migration_guides
 
   defp switchable_parts(report),
-    do: Enum.filter(report.tools ++ report.areas ++ report.guide, &is_binary(&1.item))
+    do:
+      Enum.filter(
+        report.tools ++ report.areas ++ report.guide ++ report.migration_guides,
+        &is_binary(&1.item)
+      )
 
   defp switch_item(socket, part) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
@@ -691,6 +959,296 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         </tbody>
       </table>
     </div>
+    """
+  end
+
+  # The migration guides, one row each with its source; a shipped or
+  # plugin guide's row acts as a part's (Edit, Compare, Restore, its
+  # switch) and offers Edit a copy, a tenant's is edited, switched and
+  # deleted as its own row.
+  attr :guides, :list, required: true
+  attr :open, :any, default: nil
+  attr :can_edit?, :boolean, required: true
+  attr :editor, :any, default: nil
+  attr :editor_form, :any, default: nil
+  attr :editor_bytes, :integer, default: 0
+  attr :editor_max, :any, default: nil
+  attr :guide, :any, default: nil
+  attr :guide_form, :any, default: nil
+  attr :guide_max, :integer, required: true
+  attr :target, :any, required: true
+
+  defp guides_table(assigns) do
+    ~H"""
+    <div class="overflow-x-auto">
+      <table id="context-guides-table" class="alternera-table alternera-table-plain text-sm">
+        <thead>
+          <tr>
+            <th class="w-12">On</th>
+            <th class="min-w-56">Guide</th>
+            <th>Source</th>
+            <th class="text-right">Size</th>
+            <th class="text-right">Tokens (est.)</th>
+            <th class="text-right">Budget</th>
+            <th><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= for part <- @guides do %>
+            <tr
+              id={"context-part-#{dom_id(part.id)}"}
+              data-source={part.source}
+              data-status={part.status}
+              data-enabled={to_string(part.enabled?)}
+            >
+              <td>
+                <%= if part.source == :tenant do %>
+                  <.switch_button
+                    id={"context-switch-#{dom_id(part.id)}"}
+                    checked={part.enabled?}
+                    phx-click="toggle_guide"
+                    phx-value-id={part.id}
+                    phx-target={@target}
+                    disabled={not @can_edit?}
+                    aria-label={"#{part.label}: " <> if(part.enabled?, do: "on", else: "off")}
+                  />
+                <% else %>
+                  <.item_switch part={part} can_edit?={@can_edit?} target={@target} />
+                <% end %>
+              </td>
+              <td>
+                <div>
+                  <span class={[not part.enabled? && "text-gray-500 dark:text-gray-400"]}>
+                    {part.label}
+                  </span>
+                  <.alternera_badge
+                    :if={not part.enabled?}
+                    id={"context-part-off-#{dom_id(part.id)}"}
+                    color="gray"
+                    class="ml-1"
+                  >
+                    Off
+                  </.alternera_badge>
+                  <.alternera_badge
+                    :if={part.status == :modified}
+                    id={"context-part-modified-#{dom_id(part.id)}"}
+                    color="blue"
+                    class="ml-1"
+                  >
+                    Modified
+                  </.alternera_badge>
+                  <.alternera_badge
+                    :if={part.status == :stale}
+                    id={"context-part-stale-#{dom_id(part.id)}"}
+                    color="orange"
+                    class="ml-1"
+                  >
+                    Modified, shipped text changed
+                  </.alternera_badge>
+                </div>
+                <div
+                  :if={guide_subtitle(part) != ""}
+                  id={"context-guide-about-#{dom_id(part.id)}"}
+                  class="text-xs text-gray-500 dark:text-gray-300 break-words"
+                >
+                  {guide_subtitle(part)}
+                </div>
+              </td>
+              <td id={"context-guide-source-#{dom_id(part.id)}"} class="whitespace-nowrap">
+                {guide_source(part)}
+              </td>
+              <.size_cells part={part} />
+              <td class="text-right whitespace-nowrap">
+                <%= if part.source == :tenant do %>
+                  <div class="flex flex-wrap justify-end gap-x-3 gap-y-1">
+                    <button
+                      type="button"
+                      id={"context-part-toggle-#{dom_id(part.id)}"}
+                      phx-click="toggle_part"
+                      phx-value-id={part.id}
+                      phx-target={@target}
+                      aria-expanded={to_string(@open == {part.id, :text})}
+                      class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      {if @open == {part.id, :text}, do: "Hide", else: "Show"}
+                    </button>
+                    <button
+                      :if={@can_edit?}
+                      type="button"
+                      id={"context-guide-edit-#{dom_id(part.id)}"}
+                      phx-click="edit_guide"
+                      phx-value-id={part.id}
+                      phx-target={@target}
+                      class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      :if={@can_edit?}
+                      type="button"
+                      id={"context-guide-delete-#{dom_id(part.id)}"}
+                      phx-click="delete_guide"
+                      phx-value-id={part.id}
+                      phx-target={@target}
+                      data-confirm={"Delete the migration guide #{part.label}? The assistant no longer finds it in this tenant."}
+                      class="text-xs text-orange-700 hover:underline dark:text-orange-400"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                <% else %>
+                  <div class="flex flex-wrap justify-end gap-x-3 gap-y-1">
+                    <.row_actions part={part} open={@open} can_edit?={@can_edit?} target={@target} />
+                    <button
+                      :if={@can_edit?}
+                      type="button"
+                      id={"context-guide-copy-#{dom_id(part.id)}"}
+                      phx-click="copy_guide"
+                      phx-value-id={part.id}
+                      phx-target={@target}
+                      class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Edit a copy
+                    </button>
+                  </div>
+                <% end %>
+              </td>
+            </tr>
+            <tr :if={open_kind(@open, part.id)} id={"context-part-open-#{dom_id(part.id)}"}>
+              <td colspan="7" class="pb-3 max-w-0">
+                <%= case open_kind(@open, part.id) do %>
+                  <% :text -> %>
+                    <div class="max-h-96 overflow-y-auto">
+                      <.code_block
+                        id={"context-part-text-#{dom_id(part.id)}"}
+                        label={part.label}
+                        title="Copy text"
+                        phx-no-format
+                      >{part.text}</.code_block>
+                    </div>
+                  <% :edit -> %>
+                    <.override_editor
+                      part={part}
+                      editor={@editor}
+                      form={@editor_form}
+                      bytes={@editor_bytes}
+                      max={@editor_max}
+                      target={@target}
+                    />
+                  <% :compare -> %>
+                    <.comparison part={part} can_edit?={@can_edit?} target={@target} />
+                  <% :guide -> %>
+                    <.guide_form
+                      :if={@guide}
+                      guide={@guide}
+                      form={@guide_form}
+                      max={@guide_max}
+                      target={@target}
+                    />
+                <% end %>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
+    """
+  end
+
+  # The line under a guide's title: the platform where the title does not
+  # say it already ("From Acme" names Acme), then what the guide covers.
+  defp guide_subtitle(part) do
+    platform = part.platform || ""
+
+    from =
+      if platform == "" or
+           String.contains?(String.downcase(part.label), String.downcase(platform)),
+         do: nil,
+         else: "From #{platform}."
+
+    Enum.join(Enum.reject([from, part.description], &(&1 in [nil, ""])), " ")
+  end
+
+  defp guide_source(%{source: :tenant}), do: "This tenant"
+  defp guide_source(%{source: :plugin, plugin: id}), do: "Plugin #{id}"
+  defp guide_source(_shipped), do: "Shipped"
+
+  # The tenant's own guide: its title, the platform it is a migration
+  # from, and its text with the live size against the budget.
+  attr :guide, :map, required: true
+  attr :form, :any, required: true
+  attr :max, :integer, required: true
+  attr :target, :any, required: true
+
+  defp guide_form(assigns) do
+    assigns = assign(assigns, :over?, assigns.guide.bytes > assigns.max)
+
+    ~H"""
+    <.form
+      for={@form}
+      id="context-guide-form"
+      phx-change="validate_guide"
+      phx-submit="save_guide"
+      phx-target={@target}
+      class="space-y-3"
+    >
+      <.callout :if={@guide.error} id="context-guide-error" kind={:error}>
+        {@guide.error}
+      </.callout>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <.input
+          field={@form[:title]}
+          type="text"
+          label="Title"
+          placeholder="From our old gateway"
+        />
+        <.input
+          field={@form[:source_platform]}
+          type="text"
+          label="Migration from"
+          placeholder="The platform's name, as users call it"
+        />
+      </div>
+      <div>
+        <.input
+          field={@form[:text]}
+          type="textarea"
+          label="Guide"
+          rows="16"
+          class="mt-2 block w-full font-mono text-xs"
+          placeholder="###### Concept map&#10;| Their piece | Here | How |&#10;|---|---|---|&#10;&#10;###### No equivalent&#10;- …"
+        />
+        <p
+          id="context-guide-count"
+          class={[
+            "mt-1 text-xs tabular-nums",
+            if(@over?,
+              do: "text-rose-600 dark:text-rose-400 font-medium",
+              else: "text-gray-500 dark:text-gray-300"
+            )
+          ]}
+        >
+          {size(@guide.bytes)} of {size(@max)}<span :if={@over?}>, {size(@guide.bytes - @max)} over the budget</span>; ~{delimit(
+            ContextReport.tokens(@guide.bytes)
+          )} tokens when read. Map each of the platform's pieces onto this proxy's, name the recipe to copy for each, and list what has no equivalent.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <.alternera_button id="context-guide-save" type="submit" variant="primary" size="sm">
+          Save guide
+        </.alternera_button>
+        <.alternera_button
+          id="context-guide-cancel"
+          type="button"
+          variant="secondary"
+          size="sm"
+          phx-click="cancel_guide"
+          phx-target={@target}
+        >
+          Cancel
+        </.alternera_button>
+      </div>
+    </.form>
     """
   end
 

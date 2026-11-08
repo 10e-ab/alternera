@@ -451,9 +451,9 @@ value answers `400`. MCP's `import_apply` takes the same four.
 
 ## Format versions
 
-A file carries `format_version: 10`. A file without the field is read as
+A file carries `format_version: 11`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 10. Please upgrade." An older file
+N. This system supports up to version 11. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -490,6 +490,10 @@ is brought up to date as it is read, one version at a time:
 - Version 10 adds the `assistant_switches` settings section, the parts
   of that context turned off. A file of an older version leaves them as
   they are.
+- Version 11 adds the settings section `assistant_guides`: the tenant's
+  own [migration guides](assistant.md#migration-guides), by slug. An
+  import replaces a guide of the same slug and leaves the tenant's
+  others as they are.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

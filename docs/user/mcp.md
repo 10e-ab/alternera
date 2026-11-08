@@ -272,10 +272,14 @@ passes a save:
    [recipes](assistant.md#recipes), named `tenant/<slug>`, which come
    first where one fits as well as a shipped one; a tenant recipe saved
    under a shipped recipe's slug is the one `recipe:<slug>` and a query
-   answer with. `list_recipes` lists them with the shipped
-   ones; `save_recipe` saves one from `pipeline_text` and `tests_text`,
-   or with `pipeline_id` from a stored pipeline and its tests, and keeps
-   it only when every test passes; `delete_recipe` deletes one. `describe_pipelines` returns
+   answer with. A query that names the platform a user migrates from
+   ("migrate our gateway config") also names the
+   [migration guide](assistant.md#migration-guides) for it, read with
+   `topic` `migrate:<slug>`; topic `migrate` lists them. `list_recipes`
+   lists the tenant's recipes with the shipped ones; `save_recipe` saves
+   one from `pipeline_text` and `tests_text`, or with `pipeline_id` from a
+   stored pipeline and its tests, and keeps it only when every test
+   passes; `delete_recipe` deletes one. `describe_pipelines` returns
    the same facts as data: with `plugin` one plugin's entry (its settings,
    the sections it may sit in, whether a timeout stops it), with
    `vocabulary` the places a step may read and write in each section, the
@@ -425,7 +429,8 @@ can steer what an agent tries, never what the tool allows it.
 The same page can turn a tool off for the tenant: it leaves the
 `tools/list` answer and a call to it is refused, for every client, as a
 tool outside your role is. A guide topic or a recipe turned off there is
-no longer served by `get_pipeline_guide` either.
+no longer served by `get_pipeline_guide` either, and neither is a
+migration guide.
 
 ### Working in a shared draft
 

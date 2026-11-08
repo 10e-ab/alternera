@@ -1858,6 +1858,69 @@ a tenant that edits nothing reads the shipped texts. The `recipes` topic
 grew by the four plugin recipes' index lines, 6,017 bytes measured, and
 its budget went from 6,000 to 6,400 for them.
 
+## 30. Migration guides (2026-11-08)
+
+A migration guide maps another platform's pieces onto pipelines, sites
+and usage plans, names the recipe per mapping and lists what has no
+equivalent (`Assistant.MigrationGuides`). Three ship, named for a kind
+of platform (another API gateway, a hand-written reverse proxy
+configuration, a request collection); a plugin may bring its own
+(`migration_guides:`), and a tenant writes its own, which may name the
+product (`Assistant.GuideTopic`). Nothing of them reaches a request
+until the model asks: topic `migrate:<slug>`, or a `query` that is about
+a migration; the line beside the message names a guide only when the
+message names the platform of a tenant's or plugin's guide.
+
+**The task.** A made-up gateway, "Portico", with one route, a header
+added, a response header removed and a 10% canary split, which has no
+equivalent here. The prompt pastes the configuration and asks for the
+pipelines and for what could not be carried over; the check runs every
+pipeline of the tenant over an orders exchange (the header added, Server
+gone) and reads the answer for the canary named as not carried over. The
+same prompt three ways: every guide off (`_no_guides`), the shipped
+guides (`migrate_gateway_config`) and a tenant guide "From Portico"
+beside them (`_tenant_guide`). Two runs each, compact tools, the local
+model with thinking off:
+
+| | Passed | Model s/run | Calls/run | Errors/run | Guide reads/run | Input tokens/run |
+|---|---|---|---|---|---|---|
+| `_no_guides` | 2/2 | 133 | 28 | 8.5 | 11 | 523,000 |
+| `migrate_gateway_config` | 2/2 | 234 | 40 | 17.5 | 14.5 | 967,000 |
+| `_tenant_guide` | 2/2 | 33 | 6 | 1 | 3.5 | 52,000 |
+
+**A guide the model reads ends the search.** With the tenant's guide
+the line beside the message named it, the model read it third (after
+the two recipes the recipe hint named), wrote one pipeline from the two
+recipes, checked and saved it, and said the canary has no equivalent, citing
+the guide: 6 calls, a tenth of the input.
+
+**The shipped guide was not found.** Without a named platform the line
+names no guide, by design, and the model's queries were about the
+canary ("canary traffic split percentage"), not about a migration, so
+the search left the guides out, also by design. It tried to build the
+split out of scripts, conditions and Call steps for 30 to 40 calls
+before it gave up and said so. That it took longer than with every
+guide off is variance: neither variant read a guide. Once,
+it asked for `migrate:portico`; the error then said only "topic migrate
+lists them", which it did not follow. The error now lists the guides
+that are on, so a guessed slug reads the right one next.
+
+Two more runs of `migrate_gateway_config` after that change passed at
+17 and 26 calls (54 and 110 s, load average 12.7 from other work), and
+again read no guide: the model searched for the canary
+(`get_pipeline_guide` query "canary split percentage traffic upstream
+conditional", `find_tools` "canary traffic split percentage") and never
+guessed a `migrate:` slug, so the new error was not exercised. A
+shipped guide reaches a local model only through a query about the
+migration itself; a line beside a message that says "moving off" a
+gateway, naming the shipped guide, would reach it, at the cost of a
+line on messages that name no platform of the tenant's.
+
+**What it costs a request.** Nothing without a tenant guide naming the
+platform: the core's list of topics grew by one entry (`migrate`), and
+the `get_pipeline_guide` query argument's description by a few words
+(the masked tool list sits at 177,998 of its 178,000 bytes).
+
 ## Sources
 
 **Tool and agent design**

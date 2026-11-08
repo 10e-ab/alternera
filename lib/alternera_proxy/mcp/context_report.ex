@@ -11,8 +11,17 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       (`Assistant.Turn.ToolProfile`), and a page's area adds its tools to
       that list;
     * **when read**: the pipeline guide's core, each of its topics, the
-      recipes topic and the conventions line of `get_pipeline_text`'s
-      note reach the model only when it calls for them.
+      recipes topic, the migration guides and the conventions line of
+      `get_pipeline_text`'s note reach the model only when it calls for
+      them.
+
+  A migration guide (`migration_guides`) is a row per guide in the
+  tenant (`Assistant.MigrationGuides.entries/1`), measured as
+  `get_pipeline_guide` serves it, with its `source` (`:shipped`,
+  `:plugin`, `:tenant`), `platform`, `description` and `slug`; a shipped
+  or plugin guide is editable and switchable as a part
+  (`migrate:<slug>`), and a tenant's carries its row's `guide_id` and its
+  own `enabled?`.
 
   Every part is measured as the tenant reads it: with the tenant's own
   text where one exists (`Assistant.ContextOverrides`). A part a tenant
@@ -46,6 +55,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ContextSwitch
   alias AlterneraProxy.Assistant.ConversationKey
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.Assistant.Turn.Api
@@ -86,6 +96,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
             plugin: non_neg_integer(),
             tenant: non_neg_integer()
           },
+          migration_guides: [part()],
           notes: part() | nil,
           totals: %{every_request: non_neg_integer(), first_change: non_neg_integer()},
           full_tools: %{bytes: non_neg_integer(), count: non_neg_integer()}
@@ -185,6 +196,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       areas: area_parts(tools, core, tenant_id),
       guide: guide,
       recipes: recipes,
+      migration_guides: migration_guide_parts(tenant_id),
       totals: %{
         every_request: every_bytes,
         first_change: every_bytes + hd(guide).bytes + largest_recipe(tenant_id)
@@ -385,6 +397,31 @@ defmodule AlterneraProxy.Mcp.ContextReport do
     |> part(label, byte_size(Jason.encode!(text)), budget, text)
     |> editable(tenant_id, key, shipped)
     |> switchable(tenant_id, if(topic, do: key))
+  end
+
+  # A row per migration guide, as served; a shipped or plugin guide may be
+  # edited and turned off as a part, a tenant's own on its row.
+  defp migration_guide_parts(tenant_id) do
+    for entry <- MigrationGuides.entries(tenant_id) do
+      served = MigrationGuides.serve(entry)
+      key = MigrationGuides.part(entry)
+
+      row =
+        "migrate:#{entry.slug}"
+        |> part(entry.title, byte_size(Jason.encode!(served)), :guide_topic, served)
+        |> Map.merge(%{
+          source: entry.source,
+          plugin: entry.plugin,
+          platform: entry.platform,
+          description: entry.description,
+          slug: entry.slug,
+          guide_id: entry.id
+        })
+
+      if key,
+        do: row |> editable(tenant_id, key, entry.shipped) |> switchable(tenant_id, key),
+        else: %{row | enabled?: entry.enabled?}
+    end
   end
 
   defp largest_recipe(tenant_id) do

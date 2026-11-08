@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
     # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
     quote bind_quoted: [plugin: plugin, extra_settings: settings] do
       alias AlterneraProxy.Plugin.Error, as: PluginError
+      alias AlterneraProxy.Plugin.MigrationGuides, as: PluginMigrationGuides
       alias AlterneraProxy.Plugin.Recipes, as: PluginRecipes
       alias AlterneraProxy.Plugin.Test, as: PluginTest
 
@@ -177,13 +178,18 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
           end
         end
 
-        test "a guide topic and a recipes file, when declared, are text the proxy can serve" do
+        test "a guide topic, a recipes file and a migration guides file, when declared, are text the proxy can serve" do
           guide = PluginTest.call(@contract_plugin, :guide, [])
           assert is_nil(guide) or (is_binary(guide) and String.trim(guide) != "")
 
           case PluginTest.call(@contract_plugin, :recipes, []) do
             nil -> :ok
             recipes -> assert PluginRecipes.problems(recipes) == []
+          end
+
+          case PluginTest.call(@contract_plugin, :migration_guides, []) do
+            nil -> :ok
+            guides -> assert PluginMigrationGuides.problems(guides) == []
           end
         end
 

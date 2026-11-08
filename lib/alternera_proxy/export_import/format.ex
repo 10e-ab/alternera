@@ -65,11 +65,16 @@ defmodule AlterneraProxy.ExportImport.Format do
       (`Assistant.ContextSwitch`), the whole set, which an import makes
       the tenant's. A version 9 document has no such section and leaves
       the tenant's switches as they are, so nothing is converted.
+    * 11 — the tenant settings carry an `assistant_guides` section: the
+      tenant's own guide topics (`Assistant.GuideTopic`, migration guides
+      so far), by slug, each with its kind, title, source platform, text
+      and whether it is on. A version 10 document has no such section, and
+      a missing section is no statement: nothing is converted.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 10
+  @current_version 11
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -115,6 +120,10 @@ defmodule AlterneraProxy.ExportImport.Format do
   # A version 9 document has no `assistant_switches` section: nothing to
   # convert (see version 10 above).
   def migrate(data, 9), do: migrate(data, 10)
+
+  # A version 10 document has no `assistant_guides` section: nothing to
+  # convert (see version 11 above).
+  def migrate(data, 10), do: migrate(data, 11)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
