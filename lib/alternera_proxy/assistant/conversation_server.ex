@@ -1140,7 +1140,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
           kind: :tool_call,
           tool_name: use.name,
           tool_use_id: use.id,
-          input_summary: truncate(summary(use.input))
+          input_summary: truncate(summary(use.input)),
+          input_preview: truncate(input_json(use.input))
         })
 
       broadcast(state, {:message, state.turn.id, row})
@@ -1852,6 +1853,25 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   end
 
   defp summary(_input), do: ""
+
+  # The input the agent sent, indented, for the card's Input: a proxy
+  # tool's arguments without the `{"input": …}` the agent wraps them in.
+  # Nothing for a call without arguments.
+  defp input_json(%{"input" => inner} = input) when map_size(input) == 1 and is_map(inner),
+    do: input_json(inner)
+
+  defp input_json(input) when is_map(input) and map_size(input) > 0 do
+    case Jason.encode(input, pretty: true) do
+      {:ok, json} ->
+        json
+
+      {:error, error} ->
+        Logger.warning("Assistant tool input not encoded: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp input_json(_input), do: nil
 
   # A JSON result is indented in full before the preview is cut, so the card
   # shows it formatted even when it is longer than the preview. Key order is

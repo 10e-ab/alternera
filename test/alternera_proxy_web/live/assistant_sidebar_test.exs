@@ -294,6 +294,27 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert Ash.get!(User, ctx.admin.id, authorize?: false).assistant_show_tools
     end
 
+    test "a tool call card shows the input the agent sent, folded", ctx do
+      {:ok, listener} =
+        start_supervised(
+          {Bandit, plug: AlterneraProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+        )
+
+      {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+      put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
+
+      conversation_with_server(ctx, "propose_form")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      send_message(view, "lower the rate limit")
+      assert %{kind: :result} = await_turn()
+
+      input = "#assistant-transcript [data-kind='tool_call'] details[data-part='input']"
+      eventually(view, input, "tenant_settings.rate_limits")
+      refute has_element?(view, input <> "[open]")
+      assert has_element?(view, input <> " pre[data-is-json='true']")
+    end
+
     test "the model picker lists the offered models and saves the pick on the conversation",
          ctx do
       SystemSettings.put_test_override(:assistant, %{

@@ -54,6 +54,7 @@ defmodule AlterneraProxy.Assistant.Message do
         :tool_name,
         :tool_use_id,
         :input_summary,
+        :input_preview,
         :result_preview,
         :result_size,
         :is_error,
@@ -160,6 +161,14 @@ defmodule AlterneraProxy.Assistant.Message do
       constraints max_length: 2048
 
       description "The target of a tool call (path, command or URL) or the first keys of its input; never a body."
+    end
+
+    attribute :input_preview, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 2048
+
+      description "A tool call's input as the agent sent it, indented JSON cut to the card's preview length."
     end
 
     attribute :result_preview, :string do
