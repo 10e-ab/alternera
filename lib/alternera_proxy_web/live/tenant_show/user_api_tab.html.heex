@@ -1,20 +1,4 @@
 <div data-palette-section="Your API keys">
-  <div class="flex items-center justify-between mb-4">
-    <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-      Your API keys <.help_link topic={:settings_api} />
-    </h2>
-    <.alternera_button
-      type="button"
-      variant="primary"
-      phx-click="show_create_modal"
-      phx-target={@myself}
-      data-palette-section="Actions"
-      data-palette-action
-    >
-      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Generate API Key
-    </.alternera_button>
-  </div>
-
   <.alternera_simple_table
     id="user-api-keys-table"
     rows={@api_keys}
@@ -32,9 +16,9 @@
         </div>
       </div>
     </:col>
-    <:col :let={api_key} label="Client ID" class="w-52 hidden xl:block">
+    <:col :let={api_key} label="Client ID" class="w-80 hidden xl:block">
       <div class="flex items-center gap-1">
-        <code class="alternera-pill alternera-pill-gray font-mono truncate">
+        <code class="alternera-pill alternera-pill-gray font-mono">
           {api_key.id}
         </code>
         <.copy_button
@@ -146,6 +130,22 @@
     page_event="api_keys_page"
     target={@myself}
   />
+
+  <%!-- No heading above the table, so that it lines up with the side
+  navigation; the page's actions sit below it. --%>
+  <div class="mt-4 flex items-center justify-end gap-2">
+    <.help_link topic={:settings_api} />
+    <.alternera_button
+      type="button"
+      variant="primary"
+      phx-click="show_create_modal"
+      phx-target={@myself}
+      data-palette-section="Actions"
+      data-palette-action
+    >
+      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Generate API Key
+    </.alternera_button>
+  </div>
 
   <%!-- Edit API Key Modal --%>
   <.alternera_modal

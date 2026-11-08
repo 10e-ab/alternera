@@ -128,15 +128,14 @@
        tab. Not in the Free edition, which holds no key. --%>
       <%= if @active_tab == "license" and "license" in @shown_pages do %>
         <div id="license-tab">
-          <div class="flex justify-end mb-2">
-            <.help_link topic={:admin_license} />
-          </div>
           <AlterneraProxyWeb.Components.LicenseCard.license_card
             status={@license_status}
             pro={@license_pro}
             key={@license_key}
             check={@license_check}
-          />
+          >
+            <:help><.help_link topic={:admin_license} /></:help>
+          </AlterneraProxyWeb.Components.LicenseCard.license_card>
         </div>
       <% end %>
 

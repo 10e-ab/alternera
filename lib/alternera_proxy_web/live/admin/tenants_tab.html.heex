@@ -1,7 +1,4 @@
 <div>
-  <div class="flex justify-end mb-2">
-    <.help_link topic={:admin_tenants} />
-  </div>
   <%!-- Search Box --%>
   <.alternera_filter_panel
     id="tenants-filter-form"
@@ -28,6 +25,9 @@
     />
 
     <:action>
+      <%!-- In the panel, not a row above it, so that the panel lines up
+      with the side navigation. --%>
+      <.help_link topic={:admin_tenants} />
       <.alternera_button
         type="button"
         variant="primary"
