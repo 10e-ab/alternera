@@ -165,10 +165,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
   def list_to_map_for_ui(map) when is_map(map), do: map
 
-  # The parameters of the pipeline's path template, for the From pickers'
-  # `path` kind (`LocationPicker.hints/2`), in the form `NameHints` gives
-  # header names.
-  defp with_path_hints(name_hints, pipeline) do
+  # The lists of a pipeline that hold steps.
+  @step_lists [:before, :implementation, :after, :on_error]
+
+  @doc """
+  `name_hints` with what `pipeline` itself names, in the form `NameHints`
+  gives header names: its path template's parameters (`:path`, the From
+  pickers' `path` kind, `LocationPicker.hints/2`, and `${path.<name>}`),
+  its declared context names (`:context`) and its declared parameters
+  (`:input`, `${input.<name>}`, `TemplateSuggestions`), and the
+  variables its steps write (`:vars`, `Draft.var_hints/1`, which
+  `Sections` works out again from the sections being edited). The flow's
+  step editor adds them the same way, for the pipeline the step is in.
+  """
+  def with_path_hints(name_hints, pipeline) do
     names =
       pipeline
       |> Map.get(:conditions)
@@ -176,12 +186,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> PathParams.names()
 
     context = pipeline |> Map.get(:context) |> List.wrap() |> Draft.context_names()
+    inputs = pipeline |> Map.get(:parameters) |> Draft.input_names()
 
     (name_hints || %{})
     |> Map.put(:path, Enum.map(names, &{&1, nil}))
+    # The declared parameters, which a template reads as `${input.<name>}`
+    # (`TemplateSuggestions`).
+    |> Map.put(:input, Enum.map(inputs, &{&1, nil}))
     # The declared context names, the To place Context's suggestions; none
     # leaves the place out of the To pickers (`LocationPicker`).
     |> Map.put(:context, Enum.map(context, &{&1, nil}))
+    |> Map.put(:vars, pipeline |> Map.take(@step_lists) |> Draft.var_hints())
   end
 
   # A message of the editing session, forwarded by the host (the Pipelines

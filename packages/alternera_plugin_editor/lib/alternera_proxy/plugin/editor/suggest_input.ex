@@ -19,8 +19,12 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   A `phx-blur` input reports when it loses focus, as with typed text.
 
   `mode` says what a pick completes: the whole value (`"value"`), the item
-  of a comma-separated list the cursor is in (`"list"`), or a `{{NAME`
-  reference before the cursor, written out as `{{NAME}}` (`"variable"`).
+  of a comma-separated list the cursor is in (`"list"`), a `{{NAME`
+  reference before the cursor, written out as `{{NAME}}` (`"variable"`),
+  or a `${ref` reference before the cursor, written out as `${ref}`
+  (`"template"`, the references `TemplateSuggestions` lists). A template
+  field also shows the whole list while it is empty, so the references
+  can be found without knowing to type `${`.
 
   Without suggestions (`nil` or `[]`) the input renders plain, with no
   hook. The wrapper is rendered either way, so layout classes belong on
@@ -61,7 +65,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
     default: nil,
     doc: "a list of strings or option maps, the same list as JSON, or nil/[] for none"
 
-  attr :mode, :string, default: "value", values: ~w(value list variable)
+  attr :mode, :string, default: "value", values: ~w(value list variable template)
 
   attr :class, :any, default: nil, doc: "the input's classes"
   attr :wrapper_class, :any, default: nil, doc: "classes beside `relative` on the wrapper"
@@ -98,9 +102,18 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        *     completes to `{{NAME}}` (replacing the rest of the name and its `}}`
        *     when the cursor is inside one). Nothing is offered outside one, and the top
        *     match starts highlighted, so Enter inserts it.
+       *   * `template`: the same for a `${ref` reference, completed to `${ref}`.
+       *     An empty field offers the whole list too, and so does a bare word of
+       *     two letters or more before the cursor (`ste`), which a pick replaces
+       *     with the reference; in both nothing starts highlighted, so Tab moves
+       *     on and Enter keeps the typed text.
        *
-       * Filtering is a case-insensitive substring match on the value, prefix
-       * matches first. Accepting a suggestion (a click, Enter on a highlighted one,
+       * Filtering is fuzzy and case-insensitive: a suggestion matches when the
+       * typed letters appear in its value in order, not necessarily together
+       * (`sreq` finds `steps.parse-request.request`). Prefix matches come first,
+       * then other substring matches, then the scattered ones, the tightest
+       * first and a letter at the start of a word (after `.`, `-`, `_`, `/`)
+       * counting as tighter; the matched letters are shown in bold. Accepting a suggestion (a click, Enter on a highlighted one,
        * or Tab, which takes the top match when none is highlighted and something
        * has been typed) writes it into
        * the value, puts the cursor after it and dispatches an `input` event, so the
@@ -112,6 +125,81 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        * (`AlterneraProxy.Plugin.Editor.SuggestInput`), which owns the markup.
        */
       const MAX_SHOWN = 200;
+      const WORD_START = /[.\-_/\s:]/;
+
+      // How `text` matches `query` (both lower case), or null: `tier` 0 for a
+      // prefix, 1 for a substring, 2 for the letters in order with gaps;
+      // `score` orders within a tier (lower first); `indices` are the matched
+      // letters' positions.
+      function fuzzy(text, query) {
+        if (query === "") return { tier: 0, score: 0, indices: [] };
+
+        const at = text.indexOf(query);
+        if (at !== -1) {
+          const indices = Array.from(query, (_c, i) => at + i);
+          if (at === 0) return { tier: 0, score: 0, indices };
+          // A substring at a word's start before one inside a word.
+          const boundary = WORD_START.test(text[at - 1]) ? 0 : 1000;
+          return { tier: 1, score: boundary + at, indices };
+        }
+
+        // Letters in order, each taken at a word's start when one follows
+        // before the next letter could be matched, else at its first place.
+        const indices = [];
+        let from = 0;
+        for (const c of query) {
+          let found = -1;
+          for (let i = from; i < text.length; i++) {
+            if (text[i] !== c) continue;
+            if (found === -1) found = i;
+            if (i === 0 || WORD_START.test(text[i - 1])) {
+              found = i;
+              break;
+            }
+          }
+          if (found === -1) return null;
+          indices.push(found);
+          from = found + 1;
+        }
+
+        const span = indices[indices.length - 1] - indices[0];
+        const starts = indices.filter((i) => i === 0 || WORD_START.test(text[i - 1])).length;
+        return { tier: 2, score: span - 2 * starts, indices };
+      }
+
+      // The label as text nodes, the matched letters in bold. The indices are
+      // in the value; a label that shows the value inside it (`${value}`)
+      // is offset to it, and one that does not is shown plain.
+      function marked({ label, value, indices }) {
+        const offset = label.toLowerCase().indexOf(value.toLowerCase());
+        if (!indices || indices.length === 0 || offset === -1) return [label];
+
+        const bold = new Set(indices.map((i) => i + offset));
+        const parts = [];
+        let run = "";
+        let runBold = false;
+        const flush = () => {
+          if (run === "") return;
+          if (runBold) {
+            const b = document.createElement("span");
+            b.className = "font-bold text-blue-700 dark:text-blue-300";
+            b.textContent = run;
+            parts.push(b);
+          } else {
+            parts.push(document.createTextNode(run));
+          }
+          run = "";
+        };
+        Array.from(label).forEach((c, i) => {
+          if (bold.has(i) !== runBold) {
+            flush();
+            runBold = bold.has(i);
+          }
+          run += c;
+        });
+        flush();
+        return parts;
+      }
 
       const SuggestInput = {
         mounted() {
@@ -187,6 +275,25 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
               const rest = value.slice(cursor).match(/^[A-Za-z0-9_]*(\}\})?/)[0];
               return { start: cursor - match[0].length, end: cursor + rest.length, query: match[1] };
             }
+            case "template": {
+              if (value === "") return { start: 0, end: 0, query: "", loose: true };
+              const before = value.slice(0, cursor);
+              const match = before.match(/\$\{([^}\s]*)$/);
+              if (match) {
+                const rest = value.slice(cursor).match(/^[^}\s]*\}?/)[0];
+                return { start: cursor - match[0].length, end: cursor + rest.length, query: match[1] };
+              }
+              // A bare word, not inside a reference that is already closed.
+              const word = before.match(/[A-Za-z0-9_.\-]{2,}$/);
+              if (!word || /\$\{[^}]*$/.test(before.slice(0, word.index))) return null;
+              const rest = value.slice(cursor).match(/^[A-Za-z0-9_.\-]*/)[0];
+              return {
+                start: cursor - word[0].length,
+                end: cursor + rest.length,
+                query: word[0],
+                loose: true
+              };
+            }
             default:
               return { start: 0, end: value.length, query: value };
           }
@@ -197,24 +304,27 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
           if (!token) return this.hide();
 
           const query = token.query.toLowerCase();
-          const prefix = [];
-          const contains = [];
+          const ranked = [];
           // A list does not offer what it already holds.
           const taken =
             this.mode === "list"
               ? new Set(this.el.value.split(",").map((item) => item.trim().toLowerCase()))
               : new Set();
 
-          for (const suggestion of this.suggestions) {
+          this.suggestions.forEach((suggestion, order) => {
             const lower = suggestion.value.toLowerCase();
-            if (lower === query && this.mode !== "variable") continue;
-            if (taken.has(lower)) continue;
-            if (lower.startsWith(query)) prefix.push(suggestion);
-            else if (lower.includes(query)) contains.push(suggestion);
-          }
+            if (lower === query && !this.reference()) return;
+            if (taken.has(lower)) return;
+            const match = fuzzy(lower, query);
+            if (match) ranked.push({ suggestion, order, ...match });
+          });
 
-          this.matches = prefix.concat(contains).slice(0, MAX_SHOWN);
-          this.selected = this.mode === "variable" && this.matches.length > 0 ? 0 : -1;
+          ranked.sort((a, b) => a.tier - b.tier || a.score - b.score || a.order - b.order);
+          this.matches = ranked.slice(0, MAX_SHOWN).map(({ suggestion, indices }) => ({
+            ...suggestion,
+            indices
+          }));
+          this.selected = this.reference() && !token.loose && this.matches.length > 0 ? 0 : -1;
           this.render();
         },
 
@@ -237,7 +347,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
               const label = document.createElement("div");
               label.className = "truncate";
-              label.textContent = suggestion.label;
+              label.append(...marked(suggestion));
               item.appendChild(label);
 
               if (suggestion.description) {
@@ -252,6 +362,11 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
           );
           this.list.classList.remove("hidden");
           this.list.children[this.selected]?.scrollIntoView({ block: "nearest" });
+        },
+
+        // A mode that completes a reference inside free text.
+        reference() {
+          return this.mode === "variable" || this.mode === "template";
         },
 
         hide() {
@@ -296,7 +411,9 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
               // means in an input like this. An empty field (or list item) shows
               // every suggestion on focus, so there Tab only moves on, unless the
               // user picked one with the arrows.
-              if (this.selected < 0 && (this.token()?.query ?? "") === "") {
+              // So does a template field's bare word, which is free text until a
+              // suggestion is picked on purpose.
+              if (this.selected < 0 && (this.token()?.loose || (this.token()?.query ?? "") === "")) {
                 this.hide();
                 break;
               }
@@ -312,7 +429,12 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
         accept(suggestion) {
           const token = this.token() || { start: 0, end: this.el.value.length };
-          const text = this.mode === "variable" ? `{{${suggestion.value}}}` : suggestion.value;
+          const text =
+            this.mode === "variable"
+              ? `{{${suggestion.value}}}`
+              : this.mode === "template"
+                ? `\${${suggestion.value}}`
+                : suggestion.value;
           const value = this.el.value;
 
           this.el.value = value.slice(0, token.start) + text + value.slice(token.end);

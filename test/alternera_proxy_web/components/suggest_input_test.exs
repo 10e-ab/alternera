@@ -84,4 +84,11 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInputTest do
              %{"value" => "HOST", "label" => "{{HOST}}", "description" => "= api"}
            ]
   end
+
+  test "template mode is passed to the hook" do
+    html =
+      render(id: "name", suggestions: [%{value: "method", label: "${method}"}], mode: "template")
+
+    assert LazyHTML.attribute(input(html), "data-suggest-mode") == ["template"]
+  end
 end

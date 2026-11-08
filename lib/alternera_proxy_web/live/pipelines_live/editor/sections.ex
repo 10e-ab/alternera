@@ -306,7 +306,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       tenant_id: assigns.tenant_id,
       read_only: assigns.read_only,
       json_paths: assigns.json_paths,
-      name_hints: assigns.name_hints,
+      # The variables as the sections stand now, not as last saved.
+      name_hints: Map.put(assigns.name_hints || %{}, :vars, Draft.var_hints(sections)),
       step_input?: assigns.step_input?,
       exchange_id: assigns.exchange_id,
       body_note_key: body_note_key(sections),

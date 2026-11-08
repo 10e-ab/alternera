@@ -60,6 +60,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   import AlterneraProxy.Plugin.Editor, only: [icon: 1]
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.RowError
   alias AlterneraProxy.Plugin.Targets
@@ -281,8 +282,13 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   names (`PipelinesLive.NameHints`), its bodies' JSON paths, and the
   parameters of the pipeline's path template (`:path`, which the pipeline
   editor adds). Names only, never values.
+
+  `"vars"` are the variables the pipeline's steps name (`:vars`).
+  `"template"` is not JSON but the `${…}` references the pipeline knows
+  (`TemplateSuggestions.base/1`), which the "Text or a template" kind
+  offers with the outputs of the steps before.
   """
-  @spec hints(map(), map()) :: %{String.t() => String.t() | nil}
+  @spec hints(map(), map()) :: %{String.t() => String.t() | list() | nil}
   def hints(name_hints, json_paths) do
     encode = fn
       [] -> nil
@@ -297,10 +303,11 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
       "response_headers" => encode.(names.(:response_headers)),
       "request_body" => encode.(Map.get(json_paths, :request, [])),
       "response_body" => encode.(Map.get(json_paths, :response, [])),
-      "vars" => nil,
+      "vars" => encode.(names.(:vars)),
       "outer" => nil,
       "context" => encode.(names.(:context)),
-      "path" => encode.(names.(:path))
+      "path" => encode.(names.(:path)),
+      "template" => TemplateSuggestions.base(name_hints)
     }
   end
 
@@ -558,6 +565,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         var_path: Map.get(location, "path", ""),
         path_label: "path inside it",
         suggestions: if(keyed? and meta, do: nonempty(Map.get(meta, :keys, []))),
+        suggest_mode: "value",
         placeholder: step_placeholder(step.output, keyed?)
       )
 
@@ -614,12 +622,20 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         named?: kind != "response_status",
         var_path?: kind in @named_values and not (kind == "context" and assigns.role == "target"),
         var_path: Map.get(location, "path", ""),
-        suggestions: Map.get(assigns.hints, kind),
+        suggestions: suggestions(kind, assigns.hints, assigns.steps_before),
+        suggest_mode: if(kind == "value", do: "template", else: "value"),
         placeholder: placeholder(kind, assigns.role)
       )
 
     render_picker(assigns)
   end
+
+  # A "Text or a template" field suggests `${…}` references; the others
+  # their kind's names or paths.
+  defp suggestions("value", hints, steps_before),
+    do: TemplateSuggestions.encode(Map.get(hints, "template"), steps_before)
+
+  defp suggestions(kind, hints, _steps_before), do: Map.get(hints, kind)
 
   defp render_picker(assigns) do
     ~H"""
@@ -668,6 +684,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         name={"#{@prefix}-loc-#{@role}-#{@address_field}"}
         value={@address}
         suggestions={@suggestions}
+        mode={@suggest_mode}
         phx-change={@event}
         phx-debounce="300"
         phx-target={@target}

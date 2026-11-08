@@ -195,6 +195,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
            ]
   end
 
+  test "an input field suggests the references this step can read", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    part = callee(tenant)
+
+    # A variable a step writes.
+    main =
+      create_pipeline(tenant, "Main", %{
+        parameters: [%{"name" => "order_id", "type" => "text", "kind" => "input"}],
+        after: [
+          %{
+            "id" => "total",
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" => "return 1",
+              "target" => %{"in" => "vars", "name" => "order_total"}
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    add_step(view, "call")
+    view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
+
+    field =
+      view
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("##{@card}-input-item_number")
+
+    assert LazyHTML.attribute(field, "data-suggest-mode") == ["template"]
+    assert [json] = LazyHTML.attribute(field, "data-suggestions")
+    values = json |> Jason.decode!() |> Enum.map(& &1["value"])
+    assert "method" in values
+    assert "input.order_id" in values
+    assert "var.order_total" in values
+  end
+
   test "a refused input shows at its field, and one with no field above the inputs",
        %{conn: conn, tenant: tenant} do
     part = callee(tenant)

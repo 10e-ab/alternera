@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   # The direction a step on `side` (`EditorTree.side_of/2`) is prepared
@@ -226,6 +227,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   def context_names(rows) do
     rows
     |> ContextDeclarations.names()
+    |> Enum.filter(&CallInputs.name?/1)
+    |> Enum.uniq()
+  end
+
+  @doc """
+  The variables the steps of `term` (a pipeline's lists, or the editor's
+  sections) write (`VarRefs.writes/1`: a `target` or To row in `vars`),
+  as `NameHints` gives names. A variable only read is left out: save
+  refuses a read of one no step of the pipeline writes.
+  """
+  def var_hints(term), do: term |> VarRefs.writes() |> Enum.map(&{&1, nil})
+
+  @doc """
+  The names of the declared parameters (`parameter_rows/1`, either form),
+  blank and repeated ones left out.
+  """
+  def input_names(parameters) do
+    parameters
+    |> parameter_rows()
+    |> Enum.map(&String.trim(&1["name"]))
     |> Enum.filter(&CallInputs.name?/1)
     |> Enum.uniq()
   end
