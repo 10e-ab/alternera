@@ -139,6 +139,11 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
     default: nil,
     doc: "phx-target for expand event (e.g., @myself)"
 
+  attr :chevron, :boolean,
+    default: true,
+    doc:
+      "false drops the expand chevron, for a table whose row click opens the row elsewhere (the Workbench) rather than expanding it; the row keeps a screen-reader-only button for the keyboard"
+
   attr :expanded_title, :string,
     default: nil,
     doc:
@@ -215,7 +220,11 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                 <%!-- The rows start with the expand chevron; the same box
                      here puts each header over its column (the LayoutTable
                      hook also measures it). --%>
-                <div class="alternera-head-chevron-spacer flex-shrink-0 pl-2 -mr-2" aria-hidden="true">
+                <div
+                  :if={@chevron}
+                  class="alternera-head-chevron-spacer flex-shrink-0 pl-2 -mr-2"
+                  aria-hidden="true"
+                >
                   <span class="block w-3.5"></span>
                 </div>
                 <div
@@ -363,6 +372,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                            palette offers the row itself, hence
                            data-palette-exclude. --%>
                       <button
+                        :if={@chevron}
                         type="button"
                         aria-expanded={to_string(is_expanded)}
                         data-palette-exclude
@@ -379,6 +389,17 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                           aria-hidden="true"
                         />
                         <span class="sr-only">Details</span>
+                      </button>
+                      <%!-- Without the chevron the row still opens from the
+                           keyboard: the same button, seen only by a screen
+                           reader and when it takes focus. --%>
+                      <button
+                        :if={!@chevron}
+                        type="button"
+                        data-palette-exclude
+                        class="sr-only focus:not-sr-only focus:px-2 text-xs"
+                      >
+                        Open
                       </button>
                       <div
                         :for={col <- @col}

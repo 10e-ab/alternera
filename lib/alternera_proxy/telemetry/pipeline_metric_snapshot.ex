@@ -86,12 +86,24 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
         allow_nil? true
       end
 
+      # One pipeline's rows only: the expanded row on /pipelines
+      # (`PerformanceMetrics.get_pipeline_activity/3`).
+      argument :pipeline_id, :uuid do
+        allow_nil? true
+      end
+
       prepare fn query, _context ->
         from_time = Ash.Query.get_argument(query, :from_time)
         to_time = Ash.Query.get_argument(query, :to_time)
+        pipeline_id = Ash.Query.get_argument(query, :pipeline_id)
 
         query =
           Ash.Query.do_filter(query, id: [greater_than_or_equal: UUIDv7.from_datetime(from_time)])
+
+        query =
+          if pipeline_id,
+            do: Ash.Query.do_filter(query, pipeline_id: pipeline_id),
+            else: query
 
         if to_time,
           do: Ash.Query.do_filter(query, id: [less_than_or_equal: UUIDv7.upper_bound(to_time)]),

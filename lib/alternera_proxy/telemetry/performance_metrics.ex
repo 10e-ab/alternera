@@ -428,6 +428,92 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     end
   end
 
+  @doc """
+  One pipeline's activity over `from` .. now, for the expanded row on
+  /pipelines (`PipelinesLive.PipelineHealth`): the `get_pipeline_metrics/2`
+  aggregate of its rows (zeroes when it did not run), plus `buckets`, its
+  `matched` and `failed` per `bucket_seconds` (default 3600), oldest
+  first and with the empty ones, `from` rounded down to a bucket; they add
+  up to `matched` and `failed`. This node's live minute is counted in the
+  newest bucket. Reads only the
+  pipeline's rows, every node's. `:disabled` when metrics are off: not
+  licensed, or collection switched off (`disable/0`).
+
+  Options: `:from` (required), `:bucket_seconds`.
+  """
+  @spec get_pipeline_activity(String.t(), String.t(), keyword()) :: map() | :disabled
+  def get_pipeline_activity(tenant_id, pipeline_id, opts) do
+    case ensure_started() do
+      :disabled ->
+        :disabled
+
+      :ok ->
+        from_time = Keyword.fetch!(opts, :from)
+        bucket = Keyword.get(opts, :bucket_seconds, 3600)
+        now = DateTime.utc_now()
+
+        case GenServer.call(@name, {:get_pipeline_window, tenant_id, pipeline_id}) do
+          {false, _window} ->
+            :disabled
+
+          {true, window} ->
+            current =
+              if window,
+                do: [Map.put(pipeline_snapshot_attrs(window), :snapshot_at, now)],
+                else: []
+
+            pipeline_activity(tenant_id, pipeline_id, from_time, bucket, now, current)
+        end
+    end
+  end
+
+  defp pipeline_activity(tenant_id, pipeline_id, from_time, bucket, now, current) do
+    rows = load_one_pipeline_snapshots(tenant_id, pipeline_id, from_time) ++ current
+    first = div(DateTime.to_unix(from_time), bucket) * bucket
+    last = div(DateTime.to_unix(now), bucket) * bucket
+    # A row is read by its id (when it was flushed), placed by
+    # `snapshot_at` (when its minute began): a minute begun before
+    # `from` and flushed after it counts in the first bucket, so the
+    # buckets add up to the totals.
+    by_bucket = Enum.group_by(rows, &max(bucket_start(&1, bucket), first))
+
+    buckets =
+      for start <- first..last//bucket do
+        in_bucket = Map.get(by_bucket, start, [])
+
+        %{
+          at: DateTime.from_unix!(start),
+          matched: sum_field(in_bucket, :matched),
+          failed: sum_field(in_bucket, :failed)
+        }
+      end
+
+    pipeline_id
+    |> aggregate_pipeline_rows(rows)
+    |> Map.put(:buckets, buckets)
+  end
+
+  defp bucket_start(%{snapshot_at: %DateTime{} = at}, bucket),
+    do: div(DateTime.to_unix(at), bucket) * bucket
+
+  defp load_one_pipeline_snapshots(tenant_id, pipeline_id, from_time) do
+    case PipelineMetricSnapshot.for_tenant_in_range(
+           %{from_time: from_time, pipeline_id: pipeline_id},
+           actor: AlterneraProxy.SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, rows} ->
+        rows
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load metric snapshots of pipeline #{pipeline_id} in tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
   defp aggregate_pipeline_rows(pipeline_id, rows) do
     %{
       pipeline_id: pipeline_id,
@@ -1032,6 +1118,11 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   def handle_call({:get_tenant_metrics, tenant_id}, _from, state) do
     state = absorb(state)
     {:reply, Map.get(state.metrics.tenants, tenant_id), state}
+  end
+
+  def handle_call({:get_pipeline_window, tenant_id, pipeline_id}, _from, state) do
+    state = absorb(state)
+    {:reply, {state.enabled, Map.get(state.metrics.pipelines, {tenant_id, pipeline_id})}, state}
   end
 
   def handle_call({:get_pipeline_windows, tenant_id}, _from, state) do

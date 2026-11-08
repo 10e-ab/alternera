@@ -593,7 +593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
     assert_patch(view)
 
     view
-    |> element(~s([phx-click="test_pipeline"][phx-value-id="#{pipeline_id}"]))
+    |> element("#pipeline-details-match-tester-#{pipeline_id}")
     |> render_click()
   end
 end

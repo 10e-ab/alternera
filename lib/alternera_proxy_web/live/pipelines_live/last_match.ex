@@ -66,6 +66,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
     end
   end
 
+  @doc """
+  The newest `limit` executions of `pipeline_id` in the last day, newest
+  first, as `user` in `tenant_id`, by the same bounded read as `fetch/3`:
+  `{:ok, executions}` (each with its `summary`, for the steps' times), or
+  `:error` (logged). The pipeline's expanded row reads them
+  (`PipelinesLive.PipelineHealth`).
+  """
+  @spec recent(String.t(), term(), String.t(), pos_integer()) :: {:ok, [struct()]} | :error
+  def recent(pipeline_id, user, tenant_id, limit) do
+    floor = UUIDv7.from_datetime(DateTime.add(UUIDv7.now(), -@window_seconds, :second))
+
+    PipelineExecution
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.limit(limit)
+    |> Ash.Query.select([
+      :id,
+      :exchange_id,
+      :inserted_at,
+      :method,
+      :original_url,
+      :success,
+      :error_message,
+      :execution_time_us,
+      :summary
+    ])
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, executions} ->
+        {:ok, executions}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the recent executions of pipeline #{pipeline_id}: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
   # How many of the callers' newest executions a last call is looked for
   # in: a caller whose Call step runs the private pipeline only now and
   # then is not scanned further back than this.

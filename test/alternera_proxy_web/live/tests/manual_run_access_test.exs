@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.Tests.ManualRunAccessTest do
 
   defp scenarios_path, do: "/tests?tests_tab=scenarios"
 
-  defp run_probe_button(probe), do: "#run-probe-#{probe.id}"
+  defp run_probe_button(probe), do: "#test-details-run-probe-#{probe.id}"
   defp run_scenario_button(scenario), do: "#run-scenario-#{scenario.id}"
 
   # Executions live in partitioned tables that refuse an unbounded read.

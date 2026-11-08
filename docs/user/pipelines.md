@@ -40,9 +40,10 @@ what the client receives.
    **Rewrite** from **Add step...**. In the step, pick **Header
    Manipulation** from **Add rewrite...** and under **Add headers** press
    **Add**, then type `X-Env` as the name and `staging` as the value.
-3. **Save**, then expand the pipeline in the
-   [list](app:/pipelines?pipelines_tab=pipelines) and check that
-   the request-side step `rewrite-1` shows the header.
+3. **Save**, then check in the
+   [list](app:/pipelines?pipelines_tab=pipelines) that the pipeline's
+   row names the step **rewrite-1 · Rewrite**; hovering it shows its
+   summary.
 4. On a tenant with a compiled version active, compile and activate a
    new version; interpreted tenants pick the pipeline up on the next
    request ([compilation status](#compilation-status)).
@@ -2486,15 +2487,15 @@ too, on down to the first level with a choice in it, and opens the
 pipeline at the bottom when it is the only one. With more
 than one key, drag a pill to change the nesting order. **Collapse
 all** folds the tree, and Alt-clicking a chevron folds or opens a whole
-branch. Each group has **Enable all**, **Disable all** and **Delete all**
-buttons; the delete asks for confirmation, and a toast reports the
+branch. Each group has, after its test buttons, **Enable all**,
+**Disable all** and **Delete all** buttons; the delete asks for confirmation, and a toast reports the
 outcome. A leaf shows the priority as `P100`, a green or grey status
 dot, the name, the host pattern, a **private** or **Continue** badge
-when it applies, and inline buttons: pause or play to toggle it, a paper
-plane to [send a request](replay.md#replaying-from-a-pipeline) (not on
-a private pipeline), a beaker to open the
-[match tester](#the-match-tester), a pencil to edit and a bin to
-delete. The tree always shows every matching pipeline.
+when it applies, and inline buttons in the order of the table's
+expanded row: a pencil to edit, a paper plane to [send a
+request](replay.md#replaying-from-a-pipeline) (not on a private
+pipeline), a beaker to open the [match tester](#the-match-tester), pause
+or play to toggle it and a bin to delete. The tree always shows every matching pipeline.
 
 Clicking a label in a pipeline's expanded details, in either view, adds a
 `key: value` chip under **Labels:** that narrows the list to pipelines
@@ -2519,38 +2520,54 @@ the table and in the tree: **Body steps fail** when its
 body goes on unchanged). Pointing at the badge says why. A pipeline
 with head steps only has none.
 
-Expanding a row shows the pipeline's **ID** with a copy button, its
-description, a **Settings:** line with priority, its pivot (Continue,
-Upstream or Own steps) and Enabled or Disabled, its [connected exchange and last
-match](#connected-exchange-and-last-match), its labels, **Match Conditions** (the host pattern
-first, then one line per condition, `NOT` in front of a negated one), one
-box per node, in walk order, headed with its section (Before,
-Implementation, After, On error), its step id and its
-plugin (**Before · rewrite-1 · Rewrite**; a container **choice-1:
-choice**), with the step's description under the heading — a Rewrite or
-Transform step lists its transformations, a Configuration step its
-overrides, a step with **On failure: Go on** or a timeout says so, a
-choice lists its branches and a try its catches — and its created and
-updated times in UTC. A header or parameter whose
-name looks like a credential — it contains `auth`, `token`, `secret`,
-`passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
-expanded row also has the **Actions** menu: **Enable**/**Disable**,
-**Match tester**, **Send a request…**, **Edit** (its
-[flow](#the-flow-view)), **Save as recipe** on a pipeline with
-[pipeline tests](pipeline-tests.md) (it opens the recipe editor filled
-in from it; see [Recipes](assistant.md#recipes)) and **Delete**.
+Expanding a row shows how the pipeline is doing; its settings and steps
+are the [flow](#the-flow-view)'s to show. At the top, **Matches** gives
+the host pattern and each condition in one line. In the table it sits
+beside the row's buttons: **Edit** (its flow; **View pipeline** for a
+member who may not edit), **Send a request…** (not on a private
+pipeline), **Match tester**, **Disable**/**Enable**, **Save as recipe…**
+on a pipeline with [pipeline tests](pipeline-tests.md) (it opens the
+recipe editor filled in from it; see [Recipes](assistant.md#recipes))
+and **Delete**. Where the row is too narrow for them, they are in an
+**Actions** menu instead. A tree row has all but **Save as recipe…** as
+its own buttons. A description cut short in the row shows in full when
+you point at it. Then:
+
+- **Labels:** each label as a chip that filters the list (above).
+- **Last 24 hours**: tiles with how many exchanges the pipeline applied
+  to and how many of them failed (with the share), its steps' p95 time
+  on the request and the response side, and the steps that ran past
+  their timeouts, from the same figures as the
+  [**Metrics**](app:/monitor?monitor_tab=metrics) tab, beside a bar per
+  hour showing the matches, the failed part in orange on top; hover a
+  bar for its hour and counts. A day without a match says "No matches
+  in the last 24 hours." Every exchange counts here, recorded or not. With
+  metrics off (not licensed, or collection switched off) it says so
+  instead.
+- **Recent executions**: the five newest recorded executions in the
+  last day, with when, the method and path, **OK** or **Failed** (with
+  the error), how long the pipeline took and **Open**, which opens the
+  flow on its **Executions** tab previewing that exchange. **All
+  executions** opens that tab.
+- **Slowest steps**: the five steps with the slowest median own time
+  per execution across the newest fifty recorded executions in the day
+  (a step in a **For each** adds up its passes), with their slowest time
+  and **Runs**, the executions it ran in.
+- Its [connected exchange and last
+  match](#connected-exchange-and-last-match), its **ID** with a copy
+  button, and its created and updated times in UTC.
 
 ### Enabling, disabling and deleting pipelines
 
 One pipeline: the pause or play button on a tree leaf, a click on the
 **Status** badge in the table, or **Enable**/**Disable** and **Delete**
-in the expanded row's **Actions** menu. Many pipelines: **Enable all**,
+in the expanded row. Many pipelines: **Enable all**,
 **Disable all** and **Delete all** on a tree group, the last after a
 confirmation. Creating, changing and deleting pipelines needs the
 `tenant_admin` role, in the application, over the JSON:API and through
 the MCP tools. Other members read: they see the list and the
-executions, **Match tester** and **Export** work, the row's **Edit**
-reads **Pipeline** and opens the pipeline read only, and **New
+executions, **Match tester** and **Export** work, the expanded row's
+**Edit** reads **View pipeline** and opens the pipeline read only, and **New
 Pipeline**, **Import** and the enable, disable and delete controls are
 not shown. Deleting a pipeline deletes its rows on the
 [Executions](app:/pipelines?pipelines_tab=executions) tab with it. A

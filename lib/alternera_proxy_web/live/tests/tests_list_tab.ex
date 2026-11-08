@@ -7,7 +7,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   use AlterneraProxyWeb, :live_component
 
   import AlterneraProxyWeb.Components.DiffComponents, only: [colorized_diff: 1]
-  import AlterneraProxyWeb.Components.AlterneraDetailsView
   require Logger
   require Ash.Query
   import AlterneraProxyWeb.NotificationHelpers
@@ -22,6 +21,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxy.Testing.Review.Assertions, as: ReviewAssertions
   alias AlterneraProxy.Testing.Scenario
   alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestActivity
   alias AlterneraProxy.Testing.TestDisplayMasking
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxy.Testing.TestMatcher
@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxy.Testing.TestsStorage
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.Components.AlterneraExpandableTree
+  alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.Components.TestExecutionDetails
   alias AlterneraProxyWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraProxyWeb.ListChanges
@@ -40,6 +41,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
+  alias AlterneraProxyWeb.Tests.ExecutionsTab
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
 
@@ -58,7 +60,15 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  import AlterneraProxyWeb.Components.DetailPanel,
+    only: [detail_actions: 1, hourly_bars: 1, stat_tile: 1]
+
   @page_size 20
+
+  # An expanded test's panel: its newest executions, and how often its day's
+  # counts are read again while executions arrive.
+  @recent_executions 5
+  @activity_refresh_ms 15_000
 
   # Recorded on a candidate that was resolved purely by ignore rules — nothing
   # was written to the mock, so it is dismissed rather than applied, and this
@@ -88,7 +98,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
      |> assign(:active_filter_count, 0)
      |> assign(:filters_collapsed, false)
      |> assign(:expanded_rows, MapSet.new())
-     |> assign(:expanded_sections, %{})
      |> assign(:test_executions, %{})
      # Opened "Dismissed changes" sections, by test id: `{:ok, candidates}`
      # or `:error`. Loaded on open, dropped on close and on row collapse.
@@ -1569,30 +1578,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
     {:noreply, socket}
   end
 
-  defp do_handle_event("toggle_section", %{"test-id" => test_id, "section" => section}, socket) do
-    expanded_sections = socket.assigns.expanded_sections
-    test_sections = Map.get(expanded_sections, test_id, %{})
-    is_expanded = Map.get(test_sections, section, false)
-    is_expanding = !is_expanded
-
-    updated_test_sections = Map.put(test_sections, section, is_expanding)
-    updated_expanded_sections = Map.put(expanded_sections, test_id, updated_test_sections)
-
-    socket = assign(socket, :expanded_sections, updated_expanded_sections)
-
-    # Load executions when expanding the executions section
-    socket =
-      if is_expanding and section == "executions" do
-        load_test_executions(socket, test_id)
-      else
-        socket
-      end
-
-    socket = force_restream_test(socket, test_id)
-
-    {:noreply, socket}
-  end
-
   defp do_handle_event("toggle_dismissed_changes", %{"test-id" => test_id}, socket) do
     socket =
       if Map.has_key?(socket.assigns.dismissed_changes, test_id) do
@@ -1640,12 +1625,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           {:noreply, socket}
       end
     end
-  end
-
-  defp do_handle_event("refresh_executions", %{"test-id" => test_id}, socket) do
-    socket = load_test_executions(socket, test_id)
-    socket = force_restream_test(socket, test_id)
-    {:noreply, socket}
   end
 
   defp do_handle_event("show_latest_execution", %{"test-id" => test_id}, socket) do
@@ -3456,6 +3435,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
            :conditions,
            :assertions,
            :status_code,
+           :response_content_type,
+           :response_body_size,
            :response_delay_ms,
            :ignored_diff_patterns,
            :labels
@@ -3632,6 +3613,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         :conditions,
         :assertions,
         :status_code,
+        :response_content_type,
+        :response_body_size,
         :response_delay_ms,
         :ignored_diff_patterns,
         :query_params,
@@ -3907,6 +3890,13 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         :labels,
         :status_code,
         :conditions,
+        # What an expanded test's panel shows (`test_details/1`).
+        :assertions,
+        :response_content_type,
+        :response_body_size,
+        :response_delay_ms,
+        :inserted_at,
+        :updated_at,
         # These records feed the node bulk DELETE, whose destroy hook reclaims
         # a file-backed body only if the path was selected — otherwise it
         # silently leaks the file.
@@ -4221,44 +4211,94 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # What an expanded test's panel shows of its runs (`test_details/1`):
+  # `recent`, its newest #{@recent_executions} executions however old as
+  # display rows (masked here, so nothing unmasked is held), or `:error`;
+  # and `activity`, the last day's counts per hour (`TestActivity.hourly/3`).
+  # Reloaded on every new execution of the test; the day's counts at most
+  # every #{@activity_refresh_ms} ms of them, as a busy mock sends many.
   defp load_test_executions(socket, test_id) do
-    tenant_id = socket.assigns.tenant_id
-    current_user = socket.assigns.current_user
+    previous = Map.get(socket.assigns.test_executions, test_id)
+    now = System.monotonic_time(:millisecond)
 
-    try do
-      # Only select fields needed for display to minimize memory usage
-      # The UI only needs: id, execution_result, triggered_by, inserted_at, failure_reason
-      executions =
-        TestExecution
-        |> TrafficQuery.all_history("last 10 executions of one test, however old")
-        |> Ash.Query.for_read(:read, %{},
-          actor: current_user,
-          tenant: tenant_id
-        )
-        |> Ash.Query.filter(test_id == ^test_id)
-        |> Ash.Query.sort(inserted_at: :desc)
-        |> Ash.Query.limit(10)
-        |> Ash.Query.select([
-          :id,
-          :execution_result,
-          :triggered_by,
-          :inserted_at,
-          :failure_reason
-        ])
-        |> Ash.read!()
+    {activity, counted_at} =
+      case previous do
+        %{activity: {:ok, _} = activity, counted_at: at} when now - at < @activity_refresh_ms ->
+          {activity, at}
 
-      test_executions = Map.put(socket.assigns.test_executions, test_id, executions)
-      assign(socket, :test_executions, test_executions)
-    rescue
-      e ->
+        _other ->
+          {TestActivity.hourly(socket.assigns.tenant_id, test_id), now}
+      end
+
+    entry = %{
+      recent: load_recent_executions(socket, test_id),
+      activity: activity,
+      counted_at: counted_at
+    }
+
+    assign(socket, :test_executions, Map.put(socket.assigns.test_executions, test_id, entry))
+  end
+
+  defp load_recent_executions(socket, test_id) do
+    %{tenant_id: tenant_id, current_user: current_user, masking_scope: scope} = socket.assigns
+
+    TestExecution
+    |> TrafficQuery.all_history("newest executions of one test, however old")
+    |> Ash.Query.for_read(:read, %{}, actor: current_user, tenant: tenant_id)
+    |> Ash.Query.filter(test_id == ^test_id)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.limit(@recent_executions)
+    |> Ash.Query.select([
+      :id,
+      :execution_result,
+      :triggered_by,
+      :inserted_at,
+      :failure_reason,
+      :assertion_results,
+      :request_snapshot,
+      :matching_duration_us,
+      :execution_duration_us
+    ])
+    |> Ash.read()
+    |> case do
+      {:ok, executions} ->
+        Enum.map(executions, &execution_row(&1, scope))
+
+      {:error, error} ->
         Logger.error(
-          "[TestsListTab] Failed to load executions for test #{test_id}: #{inspect(e)}"
+          "[TestsListTab] Failed to load executions for test #{test_id}: #{inspect(error)}"
         )
 
-        test_executions = Map.put(socket.assigns.test_executions, test_id, [])
-        assign(socket, :test_executions, test_executions)
+        :error
     end
   end
+
+  # One recent execution as the panel shows it, its request and failure
+  # reason masked for the viewer as the Executions tab masks them.
+  defp execution_row(execution, scope) do
+    request = TestDisplayMasking.snapshot(execution.request_snapshot || %{}, scope)
+
+    %{
+      id: execution.id,
+      inserted_at: execution.inserted_at,
+      result: execution.execution_result,
+      triggered_by: execution.triggered_by,
+      request: request_line(request),
+      reason: TestDisplayMasking.failure_reason(execution, scope),
+      duration_us: TestExecutionComponents.total_duration_us(execution)
+    }
+  end
+
+  # The method and path of a stored request snapshot; read back from the
+  # database its keys are strings, built in memory atoms.
+  defp request_line(snapshot) do
+    [snapshot_field(snapshot, :method), snapshot_field(snapshot, :path)]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join(" ")
+  end
+
+  defp snapshot_field(snapshot, key),
+    do: Map.get(snapshot, to_string(key), Map.get(snapshot, key))
 
   @sort_fields ~w(name priority type enabled match_count inserted_at)a
 
@@ -4394,7 +4434,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   attr :scenarios_enabled, :boolean, default: false
   attr :staleness_checking, :any, default: MapSet.new()
   attr :node_bulk_running, :any, default: MapSet.new()
-  attr :expanded_sections, :map, default: %{}
   attr :test_executions, :map, default: %{}
   attr :dismissed_changes, :map, default: %{}
   attr :timezone, :string, default: "UTC"
@@ -4411,7 +4450,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           @expanded,
           @node_bulk_running,
           @staleness_checking,
-          @expanded_sections,
           @test_executions,
           @dismissed_changes,
           @change_marks
@@ -4440,7 +4478,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
          expanded,
          node_bulk_running,
          staleness_checking,
-         expanded_sections,
          test_executions,
          dismissed_changes,
          change_marks
@@ -4455,7 +4492,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       fn test, expanded? ->
         %{
           staleness_checking?: MapSet.member?(staleness_checking, test.id),
-          expanded_sections: if(expanded?, do: Map.take(expanded_sections, [test.id]), else: %{}),
           test_executions: if(expanded?, do: Map.take(test_executions, [test.id]), else: %{}),
           dismissed: if(expanded?, do: Map.get(dismissed_changes, to_string(test.id))),
           # The live list's mark (spec 061): in the leaf's own state, not the
@@ -4669,39 +4705,14 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       </:badges>
       <:actions>
         <button
-          :if={
-            @item.type == :mock and
-              AlterneraProxy.Licensing.feature_enabled?(:test_staleness)
-          }
-          phx-click="check_staleness"
+          phx-click="edit_test"
           phx-target={@ctx.myself}
           phx-value-test-id={@item.id}
-          aria-label={"Check staleness: #{@item.name}"}
-          disabled={@state.staleness_checking?}
-          class={[
-            "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
-            @state.staleness_checking? && "cursor-default opacity-60"
-          ]}
-          title="Check staleness"
+          aria-label={"Edit test: #{@item.name}"}
+          class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+          title="Edit"
         >
-          <.icon
-            name="hero-arrow-path-rounded-square"
-            class={[
-              "h-4 w-4",
-              @state.staleness_checking? && "animate-spin"
-            ]}
-          />
-        </button>
-        <button
-          :if={@ctx.scenarios_enabled}
-          phx-click="show_add_to_scenario"
-          phx-target={@ctx.myself}
-          phx-value-test-id={@item.id}
-          aria-label={"Add to scenario: #{@item.name}"}
-          title="Add to scenario"
-          class="text-purple-600 hover:text-purple-900 dark:text-purple-400 dark:hover:text-purple-300"
-        >
-          <.icon name="hero-plus-circle" class="h-4 w-4" />
+          <.icon name="hero-pencil" class="h-4 w-4" />
         </button>
         <button
           phx-click="toggle_enabled"
@@ -4738,14 +4749,39 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           <.icon name="hero-clock" class="h-4 w-4" />
         </button>
         <button
-          phx-click="edit_test"
+          :if={
+            @item.type == :mock and
+              AlterneraProxy.Licensing.feature_enabled?(:test_staleness)
+          }
+          phx-click="check_staleness"
           phx-target={@ctx.myself}
           phx-value-test-id={@item.id}
-          aria-label={"Edit test: #{@item.name}"}
-          class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-          title="Edit"
+          aria-label={"Check staleness: #{@item.name}"}
+          disabled={@state.staleness_checking?}
+          class={[
+            "text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300",
+            @state.staleness_checking? && "cursor-default opacity-60"
+          ]}
+          title="Check staleness"
         >
-          <.icon name="hero-pencil" class="h-4 w-4" />
+          <.icon
+            name="hero-arrow-path-rounded-square"
+            class={[
+              "h-4 w-4",
+              @state.staleness_checking? && "animate-spin"
+            ]}
+          />
+        </button>
+        <button
+          :if={@ctx.scenarios_enabled}
+          phx-click="show_add_to_scenario"
+          phx-target={@ctx.myself}
+          phx-value-test-id={@item.id}
+          aria-label={"Add to scenario: #{@item.name}"}
+          title="Add to scenario"
+          class="text-purple-600 hover:text-purple-900 dark:text-purple-400 dark:hover:text-purple-300"
+        >
+          <.icon name="hero-plus-circle" class="h-4 w-4" />
         </button>
         <button
           phx-click="delete_test"
@@ -4759,106 +4795,152 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           <.icon name="hero-trash" class="h-4 w-4" />
         </button>
       </:actions>
-      <.tree_test_details
+      <.test_details
         test={@item}
         myself={@ctx.myself}
-        expanded_sections={@state.expanded_sections}
-        test_executions={@state.test_executions}
+        executions={Map.get(@state.test_executions, to_string(@item.id))}
         dismissed={@state.dismissed}
         timezone={@ctx.timezone}
         scenarios_enabled={@ctx.scenarios_enabled}
         masking_scope={Map.get(@ctx, :masking_scope)}
+        buttons={false}
       />
     </.tree_leaf_row>
     """
   end
 
-  # Tree view expanded test details component
+  # A test's expanded panel, the table's and the tree's: what it matches in
+  # one line and its actions (buttons, or a menu where the panel is narrow;
+  # none in the tree, whose row has them), what needs attention (pending
+  # updates, a failing latest run), what it does, its labels, the last
+  # day's runs per hour, its newest runs and its id. `executions` is the
+  # entry `load_test_executions/2` keeps for the test, nil while unread.
   attr :test, :any, required: true
   attr :myself, :any, required: true
-  attr :expanded_sections, :map, required: true
-  attr :test_executions, :map, required: true
+  attr :executions, :any, default: nil
   attr :timezone, :string, default: "UTC"
   attr :scenarios_enabled, :boolean, default: false
+  attr :can_create_test, :boolean, default: false
   attr :masking_scope, :any, default: nil
   attr :dismissed, :any, default: nil
+  attr :buttons, :boolean, default: true
 
-  def tree_test_details(assigns) do
+  def test_details(assigns) do
+    test = assigns.test
+
+    pending =
+      if test.update_available && Ash.Resource.loaded?(test, :update_candidates) &&
+           is_list(test.update_candidates),
+         do: dedup_pending_candidates(test.update_candidates),
+         else: []
+
+    assigns =
+      assigns
+      |> assign(:actions, if(assigns.buttons, do: test_actions(assigns), else: []))
+      |> assign(:matches, test_match_summary(test, assigns.masking_scope))
+      |> assign(:pending, pending)
+      |> assign(
+        :failing,
+        test.enabled && Map.get(test, :last_execution_result) in [:error, :failure]
+      )
+
     ~H"""
-    <%!-- Details Content --%>
-    <div class="space-y-4">
-      <%!-- Test ID --%>
-      <.details_field
-        label="ID"
-        value={@test.id}
-        id={"copy-tree-test-id-#{@test.id}"}
-        copy
-        monospace
-      />
+    <div id={"test-details-#{@test.id}"} class="@container space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div
+          id={"test-details-matches-#{@test.id}"}
+          class="text-sm text-gray-700 dark:text-gray-300 min-w-0"
+        >
+          <span class="font-medium">Matches</span>
+          <span class="font-mono text-xs">{@matches}</span>
+          <span :if={not @test.enabled} class="text-gray-500 dark:text-gray-400">
+            · disabled
+          </span>
+        </div>
+        <.detail_actions
+          id={"actions_dropdown_#{@test.id}"}
+          prefix="test"
+          item_id={@test.id}
+          palette_scope={@test.name || "Unnamed Test"}
+          actions={@actions}
+        />
+      </div>
+
+      <.callout
+        :if={@pending != [] or @failing}
+        id={"test-attention-#{@test.id}"}
+        kind={:warning}
+        size={:sm}
+      >
+        <:title>Needs attention</:title>
+        <div class="space-y-2">
+          <div
+            :if={@failing}
+            id={"test-attention-failing-#{@test.id}"}
+            class="flex items-center justify-between gap-3 text-sm"
+          >
+            <span class="text-gray-700 dark:text-gray-300">
+              {if @test.last_execution_result == :error,
+                do: "The latest run ended in an error.",
+                else: "The latest run failed."}
+            </span>
+            <button
+              type="button"
+              data-no-expand
+              phx-click="show_latest_execution"
+              phx-target={@myself}
+              phx-value-test-id={@test.id}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            >
+              Open
+            </button>
+          </div>
+          <div
+            :for={candidate <- @pending}
+            id={"test-attention-update-#{candidate.id}"}
+            class="flex items-center justify-between gap-3 text-sm"
+          >
+            <span
+              :if={drift_finding?(candidate)}
+              id={"drift-finding-#{candidate.id}"}
+              class="text-gray-700 dark:text-gray-300"
+            >
+              {drift_row_label(candidate.diff_summary)}
+            </span>
+            <span :if={!drift_finding?(candidate)} class="text-gray-700 dark:text-gray-300">
+              Update available · {candidate_change_label(candidate)}
+            </span>
+            <button
+              type="button"
+              data-no-expand
+              phx-click="view_diff"
+              phx-target={@myself}
+              phx-value-candidate-id={candidate.id}
+              phx-value-test-id={@test.id}
+              class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            >
+              Review
+            </button>
+          </div>
+        </div>
+      </.callout>
+
+      <div id={"test-details-does-#{@test.id}"} class="text-sm text-gray-700 dark:text-gray-300">
+        <span class="font-medium">{if @test.type == :mock, do: "Answers", else: "Checks"}</span>
+        <span class="font-mono text-xs">{test_does(@test)}</span>
+      </div>
 
       <.label_filter_chips labels={@test.labels} target={@myself} />
 
-      <%!-- Conditions --%>
-      <.details_kv_list
-        :if={
-          is_map(@test.conditions) && !is_struct(@test.conditions) && map_size(@test.conditions) > 0
-        }
-        items={conditions_to_kv_list(TestDisplayMasking.typed(@test.conditions, @masking_scope))}
-        id={"tree-conditions-#{@test.id}"}
-        label="Match Conditions"
-        show_filter_buttons={false}
-      />
-      <div :if={
-        !is_map(@test.conditions) || is_struct(@test.conditions) || map_size(@test.conditions) == 0
-      }>
-        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Match Conditions:</span>
-        <.details_empty message="No conditions configured" icon="hero-adjustments-horizontal" />
-      </div>
+      <.test_day id={"test-day-#{@test.id}"} executions={@executions} timezone={@timezone} />
 
-      <%!-- Pending Updates --%>
-      <%= if @test.update_available && Ash.Resource.loaded?(@test, :update_candidates) && is_list(@test.update_candidates) do %>
-        <% pending = dedup_pending_candidates(@test.update_candidates) %>
-        <%= if length(pending) > 0 do %>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
-                Updates Available:
-              </span>
-              <span class="alternera-pill alternera-pill-round alternera-pill-yellow font-semibold">
-                {length(pending)}
-              </span>
-            </div>
-            <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 space-y-2">
-              <%= for candidate <- pending do %>
-                <div class="flex items-center justify-between text-sm">
-                  <%= if drift_finding?(candidate) do %>
-                    <span
-                      id={"drift-finding-#{candidate.id}"}
-                      class="text-gray-600 dark:text-gray-300"
-                    >
-                      {drift_row_label(candidate.diff_summary)}
-                    </span>
-                  <% else %>
-                    <span class="text-gray-600 dark:text-gray-300">
-                      {candidate_change_label(candidate)}
-                    </span>
-                  <% end %>
-                  <button
-                    type="button"
-                    phx-click="view_diff"
-                    phx-target={@myself}
-                    phx-value-candidate-id={candidate.id}
-                    phx-value-test-id={@test.id}
-                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
-                  >
-                    Review
-                  </button>
-                </div>
-              <% end %>
-            </div>
-          </div>
-        <% end %>
-      <% end %>
+      <.test_recent
+        id={"test-recent-#{@test.id}"}
+        test={@test}
+        executions={@executions}
+        myself={@myself}
+        timezone={@timezone}
+      />
 
       <.dismissed_changes_section
         test={@test}
@@ -4867,89 +4949,365 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         timezone={@timezone}
       />
 
-      <%!-- Recent Executions Section --%>
-      <div>
-        <div class="flex items-center justify-between mb-2">
-          <button
-            type="button"
-            phx-click="toggle_section"
-            phx-target={@myself}
-            phx-value-test-id={@test.id}
-            phx-value-section="executions"
-            class="flex items-center gap-1 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
-          >
-            <% is_exec_expanded =
-              get_in(@expanded_sections, [@test.id, "executions"]) || false %>
-            <.disclosure_chevron open={is_exec_expanded} /> Recent Executions
-          </button>
-          <button
-            type="button"
-            phx-click="refresh_executions"
-            phx-target={@myself}
-            phx-value-test-id={@test.id}
-            aria-label="Refresh recent executions"
-            title="Refresh recent executions"
-            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-gray-200"
-          >
-            <.icon name="hero-arrow-path" class="w-4 h-4" />
-          </button>
-        </div>
-
-        <% is_exec_expanded = get_in(@expanded_sections, [@test.id, "executions"]) || false %>
-        <%= if is_exec_expanded do %>
-          <% executions = Map.get(@test_executions, @test.id, []) %>
-          <%= if length(executions) > 0 do %>
-            <div class="space-y-2">
-              <%= for execution <- executions do %>
-                <div
-                  class={[
-                    "flex items-center justify-between p-2 rounded text-sm cursor-pointer border-l-4 hover:bg-gray-50 dark:hover:bg-gray-700",
-                    execution.execution_result == :success &&
-                      "border-l-blue-500",
-                    execution.execution_result == :failure &&
-                      "border-l-orange-500",
-                    execution.execution_result == :error &&
-                      "border-l-red-500"
-                  ]}
-                  phx-click="show_execution_details"
-                  phx-target={@myself}
-                  phx-value-execution-id={execution.id}
-                >
-                  <div class="flex items-center gap-2">
-                    <%= case execution.execution_result do %>
-                      <% :success -> %>
-                        <.icon name="hero-check-circle" class="w-4 h-4 text-blue-600" />
-                      <% :failure -> %>
-                        <.icon name="hero-x-circle" class="w-4 h-4 text-orange-600" />
-                      <% :error -> %>
-                        <.icon
-                          name="hero-exclamation-triangle"
-                          class="w-4 h-4 text-red-600"
-                        />
-                      <% _ -> %>
-                        <.icon
-                          name="hero-question-mark-circle"
-                          class="w-4 h-4 text-gray-400"
-                        />
-                    <% end %>
-                    <span class="text-gray-600 dark:text-gray-300">
-                      {FormatHelpers.format_timestamp(execution.inserted_at, @timezone)}
-                    </span>
-                  </div>
-                  <span class="text-xs text-gray-500">
-                    {execution.triggered_by || "manual"}
-                  </span>
-                </div>
-              <% end %>
-            </div>
-          <% else %>
-            <.details_empty message="No executions yet" icon="hero-clock" />
-          <% end %>
-        <% end %>
+      <div class="flex flex-wrap items-center gap-x-1 text-xs text-gray-600 dark:text-gray-300">
+        <span>ID</span>
+        <span class="font-mono">{@test.id}</span>
+        <.copy_button id={"copy-test-id-#{@test.id}"} text={@test.id} size={:sm} />
+        <span :if={created = loaded(@test, :inserted_at)}>
+          · Created {FormatHelpers.format_timestamp(created, @timezone)}
+        </span>
+        <span :if={updated = loaded(@test, :updated_at)}>
+          · Updated {FormatHelpers.format_timestamp(updated, @timezone)}
+        </span>
       </div>
     </div>
     """
   end
+
+  attr :id, :string, required: true
+  attr :executions, :any, required: true
+  attr :timezone, :string, required: true
+
+  # The last day's runs: the counts in words, then one bar per hour.
+  defp test_day(assigns) do
+    ~H"""
+    <section id={@id} aria-labelledby={"#{@id}-title"}>
+      <h4 id={"#{@id}-title"} class="text-sm font-medium text-gray-700 dark:text-gray-300">
+        Last 24 hours
+      </h4>
+      <%= case @executions do %>
+        <% %{activity: {:ok, %{total: 0}}} -> %>
+          <p id={"#{@id}-none"} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            No runs in the last 24 hours.
+          </p>
+        <% %{activity: {:ok, activity}} -> %>
+          <%!-- Tiles beside the chart where the panel has room, above it
+               where it has not. --%>
+          <div class="mt-2 flex flex-col @3xl:flex-row @3xl:items-end gap-3">
+            <div class="flex flex-wrap gap-2">
+              <.stat_tile
+                id={"#{@id}-total"}
+                value={to_string(activity.total)}
+                label={if activity.total == 1, do: "run", else: "runs"}
+              />
+              <.stat_tile
+                id={"#{@id}-passed"}
+                value={to_string(activity.passed)}
+                label="passed"
+                note={"#{pass_rate(activity)}%"}
+                tone={if activity.passed > 0, do: :pass, else: :neutral}
+              />
+              <.stat_tile
+                id={"#{@id}-failed"}
+                value={to_string(activity.failed)}
+                label="failed"
+                tone={if activity.failed > 0, do: :fail, else: :neutral}
+              />
+            </div>
+            <.hourly_bars
+              id={"#{@id}-bars"}
+              buckets={test_bar_buckets(activity.buckets, @timezone)}
+              label="Runs per hour over the last 24 hours"
+              total_word="passed"
+              class="flex-1 min-w-0 max-w-xl"
+            />
+          </div>
+        <% %{activity: :error} -> %>
+          <p id={"#{@id}-error"} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            The runs could not be counted.
+          </p>
+        <% _loading -> %>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Loading…</p>
+      <% end %>
+    </section>
+    """
+  end
+
+  # Whole percent, never rounded up to 100 while anything failed.
+  defp pass_rate(%{total: total, passed: passed}) do
+    rate = passed * 100 / total
+    if passed < total, do: min(floor(rate), 99), else: 100
+  end
+
+  defp test_bar_buckets(buckets, timezone) do
+    for bucket <- buckets do
+      %{
+        total: bucket.total,
+        failed: bucket.failed,
+        title:
+          "#{FormatHelpers.format_timestamp(bucket.at, timezone)}: " <>
+            "#{bucket.total - bucket.failed} passed, #{bucket.failed} failed"
+      }
+    end
+  end
+
+  attr :id, :string, required: true
+  attr :test, :any, required: true
+  attr :executions, :any, required: true
+  attr :myself, :any, required: true
+  attr :timezone, :string, required: true
+
+  # The newest runs, however old: when, the request, the outcome in words
+  # (with the failure reason), the time it took, and Open for its details.
+  defp test_recent(assigns) do
+    ~H"""
+    <section id={@id} aria-labelledby={"#{@id}-title"}>
+      <div class="flex items-baseline justify-between gap-4">
+        <h4 id={"#{@id}-title"} class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          Recent executions
+        </h4>
+        <.link
+          id={"#{@id}-all"}
+          navigate={all_executions_path(@test)}
+          data-no-expand
+          class="text-xs text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+        >
+          All executions
+        </.link>
+      </div>
+      <%= case @executions do %>
+        <% %{recent: :error} -> %>
+          <p id={"#{@id}-error"} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            The executions could not be read.
+          </p>
+        <% %{recent: []} -> %>
+          <p id={"#{@id}-none"} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+            No executions yet.
+          </p>
+        <% %{recent: recent} -> %>
+          <table class="alternera-table alternera-table-compact text-xs mt-1">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>Request</th>
+                <th>Outcome</th>
+                <th class="text-right">Time</th>
+                <th><span class="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={execution <- recent} id={"#{@id}-execution-#{execution.id}"}>
+                <td class="whitespace-nowrap">
+                  {FormatHelpers.format_timestamp(execution.inserted_at, @timezone)}
+                </td>
+                <td class="font-mono max-w-md truncate" title={execution.request}>
+                  {execution.request}
+                </td>
+                <td>
+                  <span class="inline-flex items-center gap-2">
+                    <.alternera_badge color={outcome_colour(execution.result)}>
+                      {outcome_word(execution.result)}
+                    </.alternera_badge>
+                    <span
+                      :if={execution.result != :success and is_binary(execution.reason)}
+                      class="truncate max-w-xs text-gray-600 dark:text-gray-300"
+                      title={execution.reason}
+                    >
+                      {execution.reason}
+                    </span>
+                  </span>
+                </td>
+                <td class="text-right font-mono whitespace-nowrap">
+                  {ExecutionsTab.format_duration(execution.duration_us)}
+                </td>
+                <td class="text-right">
+                  <button
+                    type="button"
+                    id={"#{@id}-open-#{execution.id}"}
+                    data-no-expand
+                    phx-click="show_execution_details"
+                    phx-target={@myself}
+                    phx-value-execution-id={execution.id}
+                    class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
+                  >
+                    Open
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        <% _loading -> %>
+          <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Loading…</p>
+      <% end %>
+    </section>
+    """
+  end
+
+  # Pass and failure in colour-blind-safe sky and orange (with the word);
+  # an error red and a timeout grey, as the list's badges show them.
+  defp outcome_colour(:success), do: "sky"
+  defp outcome_colour(:failure), do: "orange"
+  defp outcome_colour(:error), do: "red"
+  defp outcome_colour(_other), do: "gray"
+
+  defp outcome_word(:success), do: "Passed"
+  defp outcome_word(:failure), do: "Failed"
+  defp outcome_word(:error), do: "Error"
+  defp outcome_word(:timeout), do: "Timed out"
+  defp outcome_word(_other), do: "Unknown"
+
+  # The Executions tab filtered to the test by name, over the last week.
+  defp all_executions_path(test) do
+    params =
+      [tests_tab: "executions", time_range: "week"] ++
+        if(test.name, do: [tests_exec_name: test.name], else: [])
+
+    ~p"/tests?#{params}"
+  end
+
+  # The panel's actions as `DetailPanel.detail_actions/1` takes them
+  # (`test-details-<key>-<id>` as a button, `test-menu-<key>-<id>` in the
+  # menu), each an event of this component.
+  defp test_actions(assigns) do
+    %{test: test, myself: myself} = assigns
+    on = fn event -> ["phx-click": event, "phx-target": myself, "phx-value-test-id": test.id] end
+
+    [
+      %{
+        key: "edit",
+        label: "Edit",
+        icon: "hero-pencil",
+        tone: :primary,
+        navigate: nil,
+        attrs: on.("edit_test")
+      },
+      %{
+        key: "toggle",
+        label: if(test.enabled, do: "Disable", else: "Enable"),
+        icon: if(test.enabled, do: "hero-pause-circle", else: "hero-play-circle"),
+        tone: :secondary,
+        navigate: nil,
+        attrs: on.("toggle_enabled")
+      },
+      AlterneraProxy.Licensing.feature_enabled?(:version_history) &&
+        %{
+          key: "history",
+          label: "History",
+          icon: "hero-clock",
+          tone: :secondary,
+          navigate: nil,
+          attrs: on.("show_history")
+        },
+      # A manual run spends the credentials of a matching auth profile, so it
+      # needs the role that creates tests.
+      (test.type == :probe and assigns.can_create_test) &&
+        %{
+          key: "run-probe",
+          label: "Run Probe",
+          icon: "hero-play",
+          tone: :secondary,
+          navigate: nil,
+          attrs: on.("run_probe")
+        },
+      (test.type == :mock and AlterneraProxy.Licensing.feature_enabled?(:test_staleness)) &&
+        %{
+          key: "staleness",
+          label: "Check staleness",
+          icon: "hero-arrow-path-rounded-square",
+          tone: :secondary,
+          navigate: nil,
+          attrs: on.("check_staleness")
+        },
+      assigns.scenarios_enabled &&
+        %{
+          key: "add-to-scenario",
+          label: "Add to scenario",
+          icon: "hero-plus-circle",
+          tone: :secondary,
+          navigate: nil,
+          attrs: on.("show_add_to_scenario")
+        },
+      %{
+        key: "delete",
+        label: "Delete",
+        icon: "hero-trash",
+        tone: :danger,
+        navigate: nil,
+        attrs:
+          on.("delete_test") ++ ["data-confirm": "Are you sure you want to delete this test?"]
+      }
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  # What the test matches, in one line from its masked conditions: method
+  # and path first, "any request" with none.
+  defp test_match_summary(test, scope) do
+    conditions = test.conditions
+
+    if is_map(conditions) and not is_struct(conditions) and map_size(conditions) > 0 do
+      conditions
+      |> then(&TestDisplayMasking.typed(&1, scope))
+      |> conditions_to_kv_list()
+      |> Enum.sort_by(fn {type, _value} -> {condition_rank(type), type} end)
+      |> Enum.map_join(" · ", fn {type, value} ->
+        "#{type} #{value |> List.wrap() |> Enum.join(", ")}"
+      end)
+    else
+      "any request"
+    end
+  end
+
+  @condition_order ~w(Method Protocol Port Path Query Header)
+  defp condition_rank(type),
+    do: Enum.find_index(@condition_order, &(&1 == type)) || length(@condition_order)
+
+  # What a mock answers (status, content type, body size, delay) or how
+  # many assertions a spy or probe checks.
+  # Every list read selects what this needs, but a field another read left
+  # out (`%Ash.NotLoaded{}`) is skipped rather than shown.
+  defp test_does(%{type: :mock} = test) do
+    [
+      loaded(test, :status_code),
+      loaded(test, :response_content_type),
+      case loaded(test, :response_body_size) do
+        size when is_integer(size) and size > 0 -> FormatHelpers.format_bytes(size)
+        0 -> "empty body"
+        _unknown -> nil
+      end,
+      case loaded(test, :response_delay_ms) do
+        delay when is_integer(delay) and delay > 0 -> "after #{delay} ms"
+        _none -> nil
+      end
+    ]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.join(" · ")
+  end
+
+  defp test_does(test) do
+    case assertion_count(loaded(test, :assertions)) do
+      0 -> "nothing: no assertions"
+      1 -> "1 assertion"
+      n -> "#{n} assertions"
+    end
+  end
+
+  defp loaded(test, field) do
+    case Map.get(test, field) do
+      %Ash.NotLoaded{} -> nil
+      value -> value
+    end
+  end
+
+  # The assertions a test's `assertions` map holds, wherever they sit: a
+  # spy's per side (`request`, `response`), a group tree's in each group.
+  defp assertion_count(%{} = map) do
+    Enum.reduce(map, 0, fn
+      {key, list}, acc when key in ["assertions", :assertions] and is_list(list) ->
+        acc + length(list)
+
+      {_key, %{} = nested}, acc ->
+        acc + assertion_count(nested)
+
+      {_key, list}, acc when is_list(list) ->
+        acc + (list |> Enum.map(&assertion_count/1) |> Enum.sum())
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  defp assertion_count(_other), do: 0
 
   @doc false
   # What a candidate's row says changed: the drift label for a drift finding,

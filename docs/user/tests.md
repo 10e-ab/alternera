@@ -90,20 +90,47 @@ ascending. Two badges can sit next to the name:
 
 ### A test's details and actions
 
-Each table row expands into **Test Details** with the test's **ID**
-(copy button), its labels, **Match Conditions**, **Updates Available**
-with a **Review** button per candidate, and a collapsed **Recent
-Executions** section listing the last ten. The **Actions** menu holds
-**Enable** / **Disable**, **Edit**, **History** (gated by
-`version_history`), **Delete** and, on mocks, **Check Staleness**. The
-tree's expanded panel has the same sections but no menu; it uses the
-hover icons instead.
+Each table row expands into the test's details, read when the row
+opens and kept current while it stays open:
+
+- **Matches** — what the test matches, in one line: method and path
+  first, then the other conditions, masked as the editor masks them
+  ("any request" with none).
+- The actions, in this order: **Edit**, **Enable** / **Disable**,
+  **History** (gated by `version_history`), **Run Probe** (on a probe,
+  for the [roles that create tests](#who-may-create-a-test)), **Check
+  staleness** (on a mock), **Add to scenario** (with scenarios on) and
+  **Delete**. Where the panel is narrow, an open side pane included,
+  they fold into an **Actions** menu.
+- **Needs attention**, only when something does: the latest run failed
+  or ended in an error (**Open** shows it), or an update is pending
+  (**Review** opens its diff, as under
+  [Reviewing updates and failures](#reviewing-updates-and-failures)).
+- **Answers** on a mock: its status, content type, body size and delay;
+  **Checks** on a spy: how many assertions it holds.
+- Its labels; clicking one filters the list.
+- **Last 24 hours** — tiles with how many times the test ran, passed
+  (with the pass rate) and failed, beside a bar per hour, the failed
+  part in orange on top of the passed part in sky. Each bar's tooltip
+  gives the hour's counts. A day without a run says "No runs in the
+  last 24 hours."
+- **Recent executions** — the five newest runs, however old: when, the
+  request, **Passed**, **Failed**, **Error** or **Timed out** in words
+  with the failure reason, the time matching and answering took, and
+  **Open** for the execution's details. **All executions** opens the
+  [Executions](#executions) tab filtered to the test's name over the
+  last week.
+- The test's **ID** with a copy button, and when it was created and
+  last updated.
+
+The tree's expanded panel is the same without the buttons: a tree leaf
+has them as hover icons, in the same order.
 
 ### Enabling, disabling and deleting tests
 
 One test: the **Enabled** / **Disabled** pill in the table, the enable
 or disable icon on a tree leaf, or **Enable** / **Disable** and
-**Delete** in the **Actions** menu. A whole group: the enable all,
+**Delete** in the expanded row. A whole group: the enable all,
 disable all and delete all icons on a tree group. A disabled test never
 matches. On a tenant whose active compiled version is static, a toggle
 takes effect only after a recompile, and the toggle says so. Deleting

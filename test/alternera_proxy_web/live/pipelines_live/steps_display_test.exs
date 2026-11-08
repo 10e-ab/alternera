@@ -3,15 +3,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.StepsDisplayTest do
   The pipeline list shows each pipeline's steps by step id and plugin name,
   in order, with the plugin's one-line description (and the step's own
   description) as the title; a stored step whose plugin is not licensed
-  says it is not applied. The expanded details list each step's settings,
-  under its description.
+  says it is not applied. The expanded row shows how the pipeline is doing
+  instead (`PipelineHealthTest`); the editor shows the steps' settings.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
   import AlterneraProxy.PipelineFactory
-  import Ecto.Query
 
   alias AlterneraProxy.Licensing
 
@@ -85,63 +84,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.StepsDisplayTest do
     assert "retry_policy safe, timeout_ms 3000\nSlow upstream" in titles
   end
 
-  test "the expanded details list each step's settings", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-    render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    html = render(view)
-
-    assert html =~ "Before · rewrite-1 · Rewrite"
-    assert html =~ "/v2"
-    assert html =~ "Before · configuration-1 · Configuration"
-    assert html =~ "3000"
-
-    assert view |> element("#pipeline-#{pipeline.id}-step-before-1-description") |> render() =~
-             "Slow upstream"
-
-    refute has_element?(view, "#pipeline-#{pipeline.id}-step-before-0-description")
-  end
-
-  # A list override reads as its entries; a stored pattern that no longer
-  # compiles is named, not a crash. Written past the resource, which would
-  # refuse it.
-  test "the expanded details list a Configuration step's lists and unreadable patterns",
-       %{conn: conn, tenant: tenant} do
-    pipeline =
-      insert_pipeline(%{
-        tenant_id: tenant.id,
-        name: "Redacting pipeline",
-        host_pattern: "redact.example.com",
-        priority: 20,
-        steps: [%{"plugin" => "configuration", "settings" => %{"timeout_ms" => 3000}}]
-      })
-
-    {1, _} =
-      from(p in "pipelines", where: p.id == type(^pipeline.id, :binary_id))
-      |> AlterneraProxy.Repo.update_all(
-        set: [
-          before: [
-            %{
-              "id" => "configuration-1",
-              "plugin" => "configuration",
-              "settings" => %{
-                "redact_headers" => ["x-api-key", "x-token"],
-                "redact_response_body" => ["(unclosed"]
-              }
-            }
-          ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
-        ]
-      )
-
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-    render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    html = render(view)
-
-    assert html =~ "x-api-key, x-token"
-    assert html =~ "redact_response_body"
-    assert html =~ "missing closing parenthesis"
-  end
-
   test "unlicensed: a Configuration step is named as not applied", %{conn: conn} do
     Licensing.put_test_override(:features, %{configuration_plugin: false})
 
@@ -155,9 +97,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.StepsDisplayTest do
     end
   end
 
-  test "a disabled step is grey and says so, in the row and the details",
+  test "a disabled step is grey and says so in the row",
        %{conn: conn, pipeline: pipeline} do
-    disabled =
+    _disabled =
       insert_pipeline(%{
         tenant_id: pipeline.tenant_id,
         name: "Half off",
@@ -180,46 +122,5 @@ defmodule AlterneraProxyWeb.PipelinesLive.StepsDisplayTest do
 
     assert has_element?(view, "[data-pipeline-steps]", "off · Rewrite (disabled)")
     refute has_element?(view, "[data-pipeline-steps]", "rewrite-1 · Rewrite (disabled)")
-
-    render_click(view, "toggle_expand", %{"id" => disabled.id})
-
-    assert view
-           |> element("#pipeline-#{disabled.id}-step-before-0[data-disabled='true']")
-           |> render() =~
-             "Before · off · Rewrite (disabled)"
-  end
-
-  test "the expanded details list a Map step's fields", %{conn: conn, tenant: tenant} do
-    mapped =
-      insert_pipeline(%{
-        tenant_id: tenant.id,
-        name: "Mapped pipeline",
-        host_pattern: "map.example.com",
-        priority: 20,
-        steps: [
-          %{
-            "plugin" => "map",
-            "settings" => %{
-              "direction" => "response",
-              "each" => "resultSet1",
-              "fields" => [
-                %{"to" => "company_code", "from" => "CompanyCode"},
-                %{"to" => "source", "value" => ~s("erp")},
-                %{"to" => "api_password", "value" => ~s("hunter2")}
-              ]
-            }
-          }
-        ]
-      })
-
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-    render_click(view, "toggle_expand", %{"id" => mapped.id})
-    html = render(view)
-
-    assert html =~ "After · map-1 · Map"
-    assert html =~ "Response: each of resultSet1 → 3 fields"
-    assert html =~ "company_code ← CompanyCode"
-    assert html =~ "source = &quot;erp&quot;"
-    refute html =~ "hunter2"
   end
 end

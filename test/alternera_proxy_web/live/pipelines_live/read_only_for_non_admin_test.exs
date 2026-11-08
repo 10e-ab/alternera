@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         assert has_element?(view, "#pipelines-table", "Readable A")
         assert has_element?(view, "#pipeline-status-#{id}", "Enabled")
         assert has_element?(view, "#pipeline-status-#{ctx.disabled_pipeline.id}", "Disabled")
-        assert has_element?(view, "#pipeline-menu-pipeline-#{id}", "Pipeline")
+        assert has_element?(view, "#pipeline-details-flow-#{id}", "View pipeline")
 
         for selector <- @write_controls do
           refute has_element?(view, selector), "#{selector} is offered to a #{unquote(role)}"
@@ -383,9 +383,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       assert has_element?(view, "#new-pipeline-link")
       assert has_element?(view, "#pipelines-import-link")
       assert has_element?(view, "#pipeline-status-toggle-#{id}", "Enabled")
-      assert has_element?(view, "#pipeline-menu-toggle-#{id}")
-      assert has_element?(view, "#pipeline-menu-pipeline-#{id}", "Edit")
-      assert has_element?(view, "#pipeline-menu-delete-#{id}")
+      assert has_element?(view, "#pipeline-details-toggle-#{id}")
+      assert has_element?(view, "#pipeline-details-flow-#{id}", "Edit")
+      assert has_element?(view, "#pipeline-details-delete-#{id}")
       refute has_element?(view, "#pipeline-status-#{id}")
     end
 

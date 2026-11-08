@@ -176,6 +176,37 @@ per step across rows (`PerformanceMetrics.get_pipeline_metrics/2`, with
 the total and its split). A test run or a preview the watchdog stops is
 not proxy traffic and is not counted.
 
+A pipeline's expanded row on /pipelines (`PipelinesLive.PipelineHealth`)
+reads one pipeline's day through
+`PerformanceMetrics.get_pipeline_activity/3`: the `for_tenant_in_range`
+read with its optional `pipeline_id` argument, so only that pipeline's
+rows leave the database, plus this node's live minute for it, folded as
+`get_pipeline_metrics/2` folds them and summed per hour into 24 buckets
+by `snapshot_at` (a minute begun before the window but flushed inside it,
+so read by its id, counts in the first, and the buckets add up to the
+totals). It answers `:disabled` when metrics are not licensed or
+collection is off, and the panel says so rather than showing stale
+counts. Beside it the panel reads the pipeline's newest 50 recorded
+executions in the day (`LastMatch.recent/4`, the same bounded read as
+the last match): the newest five are listed, and the step times in all
+of their `summary.steps` (an entry's `time_us` plus each later phase's,
+summed per execution, so a For each's passes count once) give each
+step's median and slowest own time. The component keeps only those rows
+and that table, not the executions and their summaries.
+
+A test's expanded row on /tests (`TestsListTab.test_details/1`) has no
+metric snapshots to read: tests are not in `PerformanceMetrics`. Its day
+comes from `Testing.TestActivity.hourly/3`, one grouped count over
+`test_executions` by `date_trunc('hour', inserted_at)` and
+`execution_result`, bounded by tenant, test and both the UUIDv7 `id` and
+`inserted_at` floor of the first hour, so it reads the day's partitions
+through the `test_id` index; anything but `:success` counts as failed.
+`TestsListTab` keeps it per expanded test in `test_executions`, beside
+the five newest executions however old, masked as display rows when they
+are read. Both reload when an execution of that test arrives
+(`refresh_executed_test/2`), the count at most every 15 seconds
+(`@activity_refresh_ms`), since a busy mock sends a batch every 400 ms.
+
 Some signals are sampled, not counted. Every 500 ms a tick reads the
 queue depths (accept-worker mailboxes, H1 checkout queues, H2 active
 streams, the database pool queue) and the runtime's CPU, load, memory and

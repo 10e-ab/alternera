@@ -386,7 +386,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
 
     {:ok, list_view, _html} = live(conn, "/pipelines?pipelines_view=table")
     render_click(list_view, "toggle_expand", %{"id" => pipeline_id})
-    link = "#pipeline-menu-save-recipe-#{pipeline_id}"
+    link = "#pipeline-details-save-recipe-#{pipeline_id}"
     assert has_element?(list_view, link)
 
     href =

@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.TreeMissingLevelsTest do
                MapSet.new(~w(0 0.0 0.0.0 0.0.0.t0))
 
       # The row's details only render once it is open.
-      assert has_element?(view, "#copy-tree-test-id-#{test_record.id}")
+      assert has_element?(view, "#copy-test-id-#{test_record.id}")
     end
 
     test "a level with real values stops the walk", %{conn: conn, tenant: tenant} do
