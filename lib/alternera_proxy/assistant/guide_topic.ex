@@ -1,4 +1,7 @@
 defmodule AlterneraProxy.Assistant.GuideTopic do
+  # Before the moduledoc, which names it.
+  @max_per_tenant 50
+
   @moduledoc """
   A guide topic a tenant adds to what the assistant may read: one row per
   topic, read through `AlterneraProxy.Assistant.MigrationGuides` (for the
@@ -20,7 +23,7 @@ defmodule AlterneraProxy.Assistant.GuideTopic do
     * `enabled` — off, the guide is neither searched nor served; the row
       stays.
 
-  At most #{50} topics a tenant. Tenant admins write the rows; every
+  At most #{@max_per_tenant} topics a tenant. Tenant admins write the rows; every
   member reads them; the assistant's conversation key may read and never
   write (`Validations.NotByAssistant` with `fields: :all`): what the model
   is told is the tenant's to decide. A write drops the tenant's cached
@@ -40,8 +43,6 @@ defmodule AlterneraProxy.Assistant.GuideTopic do
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Plugin.Recipes
-
-  @max_per_tenant 50
 
   @doc "The most topics a tenant may add."
   @spec max_per_tenant() :: pos_integer()

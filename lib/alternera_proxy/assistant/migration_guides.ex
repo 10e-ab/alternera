@@ -400,7 +400,7 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
   @doc """
   Adds a migration guide to the tenant as `actor`: `attrs` with `title`,
   `source_platform`, `text` and optionally `enabled`. Refused over the
-  budget, past #{50} topics, under a title whose slug the tenant has, and
+  budget, past `GuideTopic.max_per_tenant/0` topics, under a title whose slug the tenant has, and
   for a conversation key.
   """
   @spec create(String.t(), map(), term()) :: {:ok, GuideTopic.t()} | {:error, term()}
