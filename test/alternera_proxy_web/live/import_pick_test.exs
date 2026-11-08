@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.ImportPickTest do
   @moduledoc """
   Choosing what of a plain file to import on the Import page: its
   pipelines compared with what is saved here under the mode, a tick per
-  test, and the settings block by section and field. Tick means "leave
+  test, and the settings block by section and field (the assistant's
+  switches item by item). Tick means "leave
   out", as it does for a release.
   """
 
@@ -12,6 +13,7 @@ defmodule AlterneraProxyWeb.ImportPickTest do
   import Phoenix.LiveViewTest
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
@@ -191,5 +193,37 @@ defmodule AlterneraProxyWeb.ImportPickTest do
     tenant = Ash.get!(Tenant, ctx.tenant.id, authorize?: false)
     assert tenant.recording_mode == ctx.tenant.recording_mode
     assert tenant.mask_headers == ["x-import-secret"]
+  end
+
+  test "the assistant's switches are listed item by item, and a ticked item stays as it is",
+       %{conn: conn} = ctx do
+    {:ok, _} = ContextOverrides.disable(ctx.tenant.id, "conventions", ctx.admin)
+
+    yaml =
+      Exporter.to_yaml(%{
+        "format_version" => 10,
+        "resource_type" => "tenant_settings",
+        "assistant_switches" => %{"off" => ["tool:list_pipelines", "guide:large-bodies"]}
+      })
+
+    view = upload(conn, ctx, yaml)
+    section = "#import-settings-assistant_switches"
+    # An item's key has a colon, which a CSS id selector would read as a pseudo-class.
+    field = &"[id='import-settings-assistant_switches-#{&1}']"
+    pick = &"[id='import-settings-assistant_switches-#{&1}-pick']"
+
+    assert has_element?(view, section, "Assistant context (items turned off)")
+    assert has_element?(view, "#import-preview-settings", "3")
+    assert has_element?(view, field.("conventions"))
+    assert has_element?(view, field.("tool:list_pipelines"))
+    assert has_element?(view, field.("guide:large-bodies"))
+
+    view |> element(pick.("tool:list_pipelines")) |> render_click()
+    assert has_element?(view, pick.("tool:list_pipelines") <> "[checked]")
+    assert has_element?(view, "#import-preview-settings", "2")
+
+    apply_import(view)
+
+    assert ContextOverrides.disabled(ctx.tenant.id) == MapSet.new(["guide:large-bodies"])
   end
 end

@@ -21,7 +21,7 @@ What travels:
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
-| Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy | The tenant's name and disabled flag           |
+| Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`) and the parts turned off (`assistant_switches`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no proxy users or members, and no recorded traffic. Ids
@@ -396,6 +396,16 @@ groups land. A field gated by a feature (`rate_limiting`,
 lacks the feature, and the rest of its group lands; the drop is noted
 only in the server log, not under **Results**.
 
+The `assistant_switches` section lists every part of the assistant's
+context the source turned off, so it is the whole set: importing it
+turns those parts off here and turns back on any part that is off here
+but not in the file. The preview lists each part that changes, **on** to
+**off** or back, and a ticked one stays as it is here. A file without
+the section leaves this tenant's switches alone. A name in the list that
+is no part that can be turned off (a typo, `guide:core`) is named in the
+preview's warnings, and the import then skips the whole section and
+lists it as a failed settings group, while the rest of the file lands.
+
 ### The results
 
 **Results** shows **Created**, **Updated**, **Unchanged**, **Skipped**
@@ -441,9 +451,9 @@ value answers `400`. MCP's `import_apply` takes the same four.
 
 ## Format versions
 
-A file carries `format_version: 9`. A file without the field is read as
+A file carries `format_version: 10`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 9. Please upgrade." An older file
+N. This system supports up to version 10. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -475,6 +485,11 @@ is brought up to date as it is read, one version at a time:
 - Version 8 adds the tenant's [recipes](assistant.md#recipes) to the
   **Export all** ZIP, under `recipes/`. A file of an older version
   imports no recipe.
+- Version 9 adds the `assistant` settings section, your own texts for
+  the assistant's [context](assistant.md#context-and-notes).
+- Version 10 adds the `assistant_switches` settings section, the parts
+  of that context turned off. A file of an older version leaves them as
+  they are.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

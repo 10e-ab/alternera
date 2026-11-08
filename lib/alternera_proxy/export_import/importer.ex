@@ -630,6 +630,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # (`Assistant.ContextOverride`), by part, written through the hooks.
   @assistant_section "assistant"
 
+  # Nor this: the items the tenant turned off in what the assistant reads
+  # (`Assistant.ContextSwitch`), as `off`, the whole set, which an import
+  # makes the tenant's (format version 10).
+  @switches_section "assistant_switches"
+
   # `:leave_out_settings`: `"<section>"` leaves a section of the settings
   # block out, `"<section>.<field>"` one field of it, which then stays as
   # it is here (an update writes only the fields it is given).
@@ -643,7 +648,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
         kept? =
           Enum.any?(
-            [@assistant_section | @settings_sections],
+            [@assistant_section, @switches_section | @settings_sections],
             &section_kept?(Map.get(settings, &1))
           )
 
@@ -652,6 +657,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp drop_settings(parsed, _opts), do: parsed
+
+  # An item of the switches is not a key of its section: `off` is a list.
+  # A left-out item is noted under `:kept` (an atom, which no file can
+  # write), and the import keeps it on or off as it is here.
+  defp drop_setting(@switches_section <> "." <> item, settings) do
+    case settings do
+      %{@switches_section => %{} = section} ->
+        Map.put(settings, @switches_section, Map.update(section, :kept, [item], &[item | &1]))
+
+      _other ->
+        settings
+    end
+  end
 
   defp drop_setting(pick, settings) do
     case String.split(pick, ".", parts: 2) do
@@ -683,7 +701,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:ok, tenant} ->
         for section <- @settings_sections, %{} = fields <- [Map.get(settings, section)] do
           %{section: section, fields: changed_settings(fields, tenant)}
-        end ++ assistant_changes(Map.get(settings, @assistant_section), tenant_id)
+        end ++
+          assistant_changes(Map.get(settings, @assistant_section), tenant_id) ++
+          switch_changes(Map.get(settings, @switches_section), tenant_id)
 
       {:error, error} ->
         Logger.error(
@@ -751,6 +771,79 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp assistant_changes(_none, _tenant_id), do: []
+
+  # The file's `assistant_switches` section (format version 10): one field
+  # per item whose state differs here, `"on"` to `"off"` or back, since
+  # the file's list is the whole set. A section that is no list of items
+  # changes nothing here (its warning says why: `switch_warnings/1`).
+  defp switch_changes(section, tenant_id) do
+    case switches_off(section) do
+      {:ok, off} ->
+        here =
+          case Hooks.context_switches(tenant_id) do
+            {:ok, rows} -> MapSet.new(rows, & &1.item)
+            # Logged by the hook: every item of the file is shown as on here.
+            {:error, _error} -> MapSet.new()
+          end
+
+        [%{section: @switches_section, fields: switch_fields(here, MapSet.new(off))}]
+
+      _none_or_refused ->
+        []
+    end
+  end
+
+  defp switch_fields(here, off) do
+    here
+    |> MapSet.union(off)
+    |> Enum.sort()
+    |> Enum.flat_map(fn item ->
+      case {MapSet.member?(here, item), MapSet.member?(off, item)} do
+        {same, same} -> []
+        {true, false} -> [%{field: item, from: "off", to: "on"}]
+        {false, true} -> [%{field: item, from: "on", to: "off"}]
+      end
+    end)
+  end
+
+  # The file's list of items turned off: `{:ok, items}`, `:none` for no
+  # section (no statement: the tenant's switches stay as they are), or
+  # `{:error, message}` for a section that is no list of items, naming the
+  # first key that is no item.
+  defp switches_off(nil), do: :none
+
+  defp switches_off(%{"off" => off}) when is_list(off) do
+    case Enum.reject(off, &Hooks.context_switch_item?/1) do
+      [] ->
+        {:ok, off}
+
+      [bad | _] ->
+        {:error, "#{@switches_section}: #{item_name(bad)} #{Hooks.context_switch_refusal()}"}
+    end
+  end
+
+  # Left out item by item down to nothing but the notes of what is kept.
+  defp switches_off(%{} = section) when map_size(section) == 0, do: :none
+
+  defp switches_off(other) do
+    {:error,
+     "#{@switches_section}: expected off, a list of the items turned off, got #{describe(Map.delete(other, :kept))}"}
+  end
+
+  defp item_name(item) when is_binary(item), do: inspect(item)
+  defp item_name(item), do: describe(item)
+
+  # A switches section the import would refuse, said in the preview: the
+  # rest of the file still imports, as with a settings group the actions
+  # refuse.
+  defp switch_warnings(%{@switches_section => section}) do
+    case switches_off(section) do
+      {:error, message} -> [message <> "; the section will not be imported"]
+      _ok_or_none -> []
+    end
+  end
+
+  defp switch_warnings(_settings), do: []
 
   # One shape for a value as the tenant holds it and as the file states
   # it: string keys and strings for atoms, as the file reads.
@@ -1579,7 +1672,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
         landing_warnings(pipeline_changes) ++
-        recipe_warnings
+        recipe_warnings ++
+        switch_warnings(parsed.settings)
 
     preview = %{
       format_version: parsed.format_version,
@@ -2861,6 +2955,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
         {updated, unchanged, errors}
       )
 
+    {updated, unchanged, errors} =
+      import_switches_section(
+        Map.get(settings, @switches_section),
+        tenant.id,
+        actor,
+        {updated, unchanged, errors}
+      )
+
     errors = Enum.reverse(errors)
 
     results
@@ -2921,6 +3023,59 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp import_assistant_section(other, _tenant_id, _actor, {updated, unchanged, errors}),
     do: {updated, unchanged, ["assistant: expected an object, got #{describe(other)}" | errors]}
+
+  # The `assistant_switches` section, one group: the file's list becomes
+  # the tenant's set of items turned off (`ContextOverrides.import_switches/3`,
+  # one transaction), except the items left out (`:kept`), which stay as
+  # they are here. A key that is no item refuses the whole section.
+  defp import_switches_section(section, tenant_id, actor, {updated, unchanged, errors} = acc) do
+    case switches_off(section) do
+      :none ->
+        acc
+
+      {:error, message} ->
+        Logger.error("Import into tenant #{tenant_id}: #{message}")
+        {updated, unchanged, [message <> " (none of the section was written)" | errors]}
+
+      {:ok, off} ->
+        kept = MapSet.new(Map.get(section, :kept, []))
+        write_switches(off, kept, tenant_id, actor, acc)
+    end
+  end
+
+  defp write_switches(off, kept, tenant_id, actor, {updated, unchanged, errors}) do
+    with {:ok, rows} <- Hooks.context_switches(tenant_id),
+         here = MapSet.new(rows, & &1.item),
+         target =
+           off
+           |> MapSet.new()
+           |> MapSet.difference(kept)
+           |> MapSet.union(MapSet.intersection(here, kept)),
+         false <- MapSet.equal?(target, here),
+         {:ok, _counts} <-
+           Hooks.import_context_switches(Enum.sort(target), tenant_id, actor) do
+      {updated + 1, unchanged, errors}
+    else
+      true ->
+        {updated, unchanged + 1, errors}
+
+      # Logged by the hook.
+      {:error, error} ->
+        {updated, unchanged,
+         [
+           "#{@switches_section}: the switches here could not be read: #{one_line(error)}"
+           | errors
+         ]}
+
+      # Logged by `ContextOverrides.import_switches/3`; one transaction.
+      {:error, item, error} ->
+        {updated, unchanged,
+         [
+           "#{@switches_section} #{item}: #{one_line(error)} (none of the section was written)"
+           | errors
+         ]}
+    end
+  end
 
   # The human rendering of an Ash error spans several lines ("Value: 0" on
   # its own); the results list one line per group.

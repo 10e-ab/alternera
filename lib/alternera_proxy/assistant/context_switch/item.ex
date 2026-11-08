@@ -26,6 +26,17 @@ defmodule AlterneraProxy.Assistant.ContextSwitch.Item do
   @spec pattern() :: Regex.t()
   def pattern, do: @pattern
 
+  @doc """
+  What a key that is no item is told: the shapes an item takes. An
+  import names the key with it.
+  """
+  @spec refusal() :: String.t()
+  def refusal do
+    "is not an item that can be turned off (area:<area>, guide:<topic> other than " <>
+      "guide:core, conventions, tool:<name> other than assistant_permission and " <>
+      "propose_form_values, or recipe:<slug>)"
+  end
+
   @doc "Whether `item` is a key a switch may have."
   @spec valid?(term()) :: boolean()
   def valid?(item) when is_binary(item), do: Regex.match?(@pattern, item)

@@ -220,6 +220,7 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
   end
 
   defp section_title("assistant"), do: "Assistant context (the tenant's own texts)"
+  defp section_title("assistant_switches"), do: "Assistant context (items turned off)"
 
   defp section_title(section),
     do: section |> String.replace("_", " ") |> String.capitalize()

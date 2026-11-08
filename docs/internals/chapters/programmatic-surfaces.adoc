@@ -668,7 +668,10 @@ session must stick to one node.
   `landed_stale`, and one the action refuses (the cap, a policy) is a
   failure under `errors`. `include_recipes` (API, MCP `import_apply`, the
   page's Recipes tick, which follows the pipelines' tenant admin role)
-  leaves them out. A `routing_rule`
+  leaves them out. Versions 9 and 10 add the settings' `assistant` and
+  `assistant_switches` sections, the tenant's own texts and items turned
+  off for the assistant (<<assistant-context-overrides>>,
+  <<assistant-context-switches>>). A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. The exporter covers
   tests, pipelines, recipes and settings only; certificate material is

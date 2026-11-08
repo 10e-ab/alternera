@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Application.ExportImportHooks do
   @behaviour AlterneraProxy.ExportImport.Hooks
 
   alias AlterneraProxy.Assistant.ContextOverrides
+  alias AlterneraProxy.Assistant.ContextSwitch.Item
   alias AlterneraProxy.Mcp.RecipeCheck
 
   @impl true
@@ -16,6 +17,19 @@ defmodule AlterneraProxy.Application.ExportImportHooks do
   @impl true
   def import_context_overrides(overrides, tenant_id, actor),
     do: ContextOverrides.import(tenant_id, overrides, actor)
+
+  @impl true
+  defdelegate context_switches(tenant_id), to: ContextOverrides, as: :list_switches
+
+  @impl true
+  def import_context_switches(off, tenant_id, actor),
+    do: ContextOverrides.import_switches(tenant_id, off, actor)
+
+  @impl true
+  defdelegate context_switch_item?(item), to: Item, as: :valid?
+
+  @impl true
+  defdelegate context_switch_refusal(), to: Item, as: :refusal
 
   @impl true
   defdelegate import_recipe_create(attrs, tenant_id, actor),

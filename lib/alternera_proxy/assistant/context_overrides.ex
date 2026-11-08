@@ -50,6 +50,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   alias AlterneraProxy.Assistant.ContextOverride
   alias AlterneraProxy.Assistant.ContextOverride.Part
   alias AlterneraProxy.Assistant.ContextSwitch
+  alias AlterneraProxy.Assistant.ContextSwitch.Item
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
@@ -417,6 +418,97 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
 
       {:error, {part, error}} ->
         {:error, part, error}
+    end
+  end
+
+  @doc """
+  Every item the tenant turned off, read without authorization: for an
+  export and the import's preview. A read that fails is logged and
+  returned.
+  """
+  @spec list_switches(String.t()) :: {:ok, [ContextSwitch.t()]} | {:error, term()}
+  def list_switches(tenant_id) do
+    case read_switches(tenant_id) do
+      {:ok, rows} ->
+        {:ok, rows}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the assistant context switches of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Makes `off`, an import's list of item keys, the tenant's set of items
+  turned off, as `actor`: the items in it and not off here are turned
+  off, the items off here and not in it are turned back on. `{:ok,
+  %{off: turned_off, on: turned_on}}`, or the first refusal as `{:error,
+  item, error}` with nothing written: every key is checked first
+  (`ContextSwitch.Item`), and the rows go in one transaction, rolled back
+  on a refusal.
+  """
+  @spec import_switches(String.t(), [term()], term()) ::
+          {:ok, %{off: non_neg_integer(), on: non_neg_integer()}}
+          | {:error, String.t(), term()}
+  def import_switches(tenant_id, off, actor) do
+    case Enum.reject(off, &Item.valid?/1) do
+      [bad | _] ->
+        {:error, part_name(bad), Item.refusal()}
+
+      [] ->
+        do_import_switches(tenant_id, MapSet.new(off), actor)
+    end
+  end
+
+  defp do_import_switches(tenant_id, off, actor) do
+    AlterneraProxy.Repo.transaction(fn ->
+      rows =
+        case ContextSwitch.list(actor: actor, tenant: tenant_id) do
+          {:ok, rows} -> rows
+          {:error, error} -> AlterneraProxy.Repo.rollback({"the switches here", error})
+        end
+
+      here = MapSet.new(rows, & &1.item)
+
+      turned_off =
+        off
+        |> MapSet.difference(here)
+        |> Enum.sort()
+        |> Enum.reduce(0, fn item, count ->
+          case disable(tenant_id, item, actor) do
+            {:ok, _row} -> count + 1
+            {:error, error} -> AlterneraProxy.Repo.rollback({item, error})
+          end
+        end)
+
+      turned_on =
+        rows
+        |> Enum.reject(&MapSet.member?(off, &1.item))
+        |> Enum.reduce(0, fn row, count ->
+          case ContextSwitch.enable(row, actor: actor) do
+            :ok -> count + 1
+            {:error, error} -> AlterneraProxy.Repo.rollback({row.item, error})
+          end
+        end)
+
+      %{off: turned_off, on: turned_on}
+    end)
+    |> case do
+      {:ok, counts} ->
+        # As in `import/3`: dropped here as well as by each row's hook.
+        refresh(tenant_id)
+        {:ok, counts}
+
+      {:error, {item, error}} ->
+        Logger.error(
+          "Failed to import the assistant context switches of tenant #{tenant_id} " <>
+            "at #{item}: #{inspect(error)}"
+        )
+
+        {:error, item, error}
     end
   end
 

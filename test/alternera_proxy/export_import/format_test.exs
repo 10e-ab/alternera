@@ -4,9 +4,9 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
   alias AlterneraProxy.ExportImport.Format
 
   describe "current_version/0" do
-    # Version 8 carries the tenant's pipeline recipes.
-    test "returns 8" do
-      assert Format.current_version() == 9
+    # Version 10 carries the tenant's assistant context switches.
+    test "returns 10" do
+      assert Format.current_version() == 10
     end
   end
 
@@ -23,7 +23,9 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
       assert Format.supported?(6)
       assert Format.supported?(7)
       assert Format.supported?(8)
-      refute Format.supported?(10)
+      assert Format.supported?(9)
+      assert Format.supported?(10)
+      refute Format.supported?(11)
     end
 
     test "returns false for version 0" do
@@ -49,7 +51,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 9"
+      assert message =~ "This system supports up to version 10"
       assert message =~ "Please upgrade"
     end
 
