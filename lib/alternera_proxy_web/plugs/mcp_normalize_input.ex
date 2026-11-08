@@ -259,13 +259,11 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   defp narrow_for_key(tools, _key), do: tools
 
   # The tools the request's tenant turned off (`Assistant.ContextSwitch`,
-  # items `tool:<name>`), for every key alike, as a tool's edited
-  # description reaches every client. The assistant's own two are never
-  # taken away: the cards and the form proposals depend on them.
-  # The tools the tenant turned off, read once per request. The two the
-  # assistant asks and proposes with are never among them: a switch's key
-  # cannot name them (`Assistant.ContextSwitch.Item`), and they are taken
-  # out here too.
+  # items `tool:<name>`), read once per request and taken away from every
+  # key alike, as a tool's edited description reaches every client. The
+  # assistant's own two are never among them, since the cards and the form
+  # proposals depend on them: a switch's key cannot name them
+  # (`Assistant.ContextSwitch.Item`), and they are taken out here too.
   @never_disabled ["assistant_permission", "propose_form_values"]
 
   defp disabled_tools(tenant_id) when is_binary(tenant_id) do
