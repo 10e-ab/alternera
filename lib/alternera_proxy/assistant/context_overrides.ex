@@ -29,9 +29,16 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   enforced in the tools (`Assistant.ToolScope`, the cards), never in the
   prompt, so an edited prompt widens nothing.
 
-  The tenant's rows are one entry of the settings cache
-  (`SettingsCache.get_context_overrides/1`), a map from part to the row's
-  text and hash, filled on a miss, dropped by a write on this node and by
+  **Off.** A tenant may also turn items off (`Assistant.ContextSwitch`,
+  `disable/3`, `enable/3`): a tool, a page's area of tools, a guide topic,
+  the conventions line, a recipe. Each reader asks `disabled/1` or
+  `enabled?/2` and leaves a turned-off item out (the MCP endpoint's tool
+  allowlist, `Assistant.Turn.ToolProfile`'s area, `Mcp.PipelineGuide`,
+  the notes, and `Pipelines.RecipeIndex` through `Pipelines.Hooks`).
+
+  The tenant's rows of both kinds are one entry of the settings cache
+  (`SettingsCache.get_context_overrides/1`), the overrides by part and the
+  set of items turned off, filled on a miss, dropped by a write on this node and by
   the cache's full refresh, which is how another node of a cluster sees a
   change within `Settings.Defaults.settings_refresh_ms/0`.
   """
@@ -42,6 +49,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverride
   alias AlterneraProxy.Assistant.ContextOverride.Part
+  alias AlterneraProxy.Assistant.ContextSwitch
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
@@ -96,40 +104,73 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
 
   @doc """
   The tenant's overrides by part: from the settings cache, or read and
-  cached on a miss. A read that fails is logged and gives none, so the
-  model gets the shipped texts.
+  cached on a miss (`cached/1`). A read that fails is logged and gives
+  none, so the model gets the shipped texts.
   """
   @spec for_tenant(String.t() | nil) :: %{String.t() => override()}
-  def for_tenant(nil), do: %{}
+  def for_tenant(tenant_id), do: cached(tenant_id).overrides
 
-  def for_tenant(tenant_id) do
+  @doc """
+  The items the tenant turned off (`Assistant.ContextSwitch`), as a set of
+  keys: `area:<area>`, `guide:<topic>`, `conventions`, `tool:<name>`,
+  `recipe:<slug>`. Empty without a tenant, and when the read fails (logged):
+  every item is on then.
+  """
+  @spec disabled(String.t() | nil) :: MapSet.t(String.t())
+  def disabled(tenant_id), do: cached(tenant_id).disabled
+
+  @doc "Whether the tenant has `item` on: true unless it turned it off."
+  @spec enabled?(String.t() | nil, String.t()) :: boolean()
+  def enabled?(tenant_id, item), do: not MapSet.member?(disabled(tenant_id), item)
+
+  @doc """
+  The rest of each turned-off key that starts with `prefix`: the names of
+  the tools turned off for `"tool:"`, the recipe slugs for `"recipe:"`.
+  """
+  @spec disabled_names(String.t() | nil, String.t()) :: MapSet.t(String.t())
+  def disabled_names(tenant_id, prefix) do
+    for "" <> item <- disabled(tenant_id),
+        String.starts_with?(item, prefix),
+        into: MapSet.new(),
+        do: String.replace_prefix(item, prefix, "")
+  end
+
+  # Both kinds of row are one entry of the settings cache, filled by one
+  # read and dropped by a write of either.
+  defp cached(nil), do: %{overrides: %{}, disabled: MapSet.new()}
+
+  defp cached(tenant_id) do
     case SettingsCache.get_context_overrides(tenant_id) do
-      {:ok, overrides} ->
-        overrides
+      {:ok, cached} ->
+        cached
 
       :miss ->
         # Taken before the read, so a write that lands during it keeps
         # this read's rows out of the cache (`SettingsCache.put_context_overrides/3`).
         generation = SettingsCache.context_overrides_generation(tenant_id)
 
-        case read(tenant_id) do
-          {:ok, rows} ->
-            overrides =
-              Map.new(rows, fn row ->
-                {row.part,
-                 %{text: row.text, shipped_hash: row.shipped_hash, updated_at: row.updated_at}}
-              end)
+        case {read(tenant_id), read_switches(tenant_id)} do
+          {{:ok, rows}, {:ok, switches}} ->
+            cached = %{
+              overrides:
+                Map.new(rows, fn row ->
+                  {row.part,
+                   %{text: row.text, shipped_hash: row.shipped_hash, updated_at: row.updated_at}}
+                end),
+              disabled: MapSet.new(switches, & &1.item)
+            }
 
-            SettingsCache.put_context_overrides(tenant_id, overrides, generation)
-            overrides
+            SettingsCache.put_context_overrides(tenant_id, cached, generation)
+            cached
 
-          {:error, error} ->
+          {overrides, switches} ->
             Logger.error(
-              "Could not read the assistant context overrides of tenant #{tenant_id}; the " <>
-                "shipped texts are used: #{inspect(error)}"
+              "Could not read the assistant context overrides and switches of tenant " <>
+                "#{tenant_id}; the shipped texts are used and every item is on: " <>
+                inspect(Enum.reject([overrides, switches], &match?({:ok, _}, &1)))
             )
 
-            %{}
+            %{overrides: %{}, disabled: MapSet.new()}
         end
     end
   end
@@ -270,6 +311,28 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   end
 
   @doc """
+  Turns `item` off for the tenant (`Assistant.ContextSwitch`), acting as
+  `actor`. Refused for a key that is no item and for a conversation key.
+  """
+  @spec disable(String.t(), String.t(), term()) :: {:ok, ContextSwitch.t()} | {:error, term()}
+  def disable(tenant_id, item, actor) do
+    ContextSwitch.disable(%{tenant_id: tenant_id, item: item}, actor: actor, tenant: tenant_id)
+  end
+
+  @doc "Turns `item` back on: deletes its row. `:ok` without a row too."
+  @spec enable(String.t(), String.t(), term()) :: :ok | {:error, term()}
+  def enable(tenant_id, item, actor) do
+    ContextSwitch
+    |> Ash.Query.filter(item == ^item)
+    |> Ash.read_one(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, nil} -> :ok
+      {:ok, row} -> ContextSwitch.enable(row, actor: actor)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  @doc """
   Every override of the tenant, read without authorization: for an export
   and the import's preview. A read that fails is logged and returned.
   """
@@ -342,6 +405,12 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
     ContextOverride
     |> Ash.Query.filter(part == ^part)
     |> Ash.read_one(actor: actor, tenant: tenant_id)
+  end
+
+  defp read_switches(tenant_id) do
+    ContextSwitch
+    |> Ash.Query.sort(item: :asc)
+    |> Ash.read(tenant: tenant_id, actor: SystemActor.new(), authorize?: false)
   end
 
   defp read(tenant_id) do

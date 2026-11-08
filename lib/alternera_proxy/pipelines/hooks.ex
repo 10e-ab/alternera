@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.Hooks do
   @moduledoc """
-  What `Pipelines` asks of `Testing` and `ExportImport`, which sit above it: the
-  contract, and the calls that go to it.
+  What `Pipelines` asks of `Testing`, `ExportImport` and `Assistant`, which sit
+  above it: the contract, and the calls that go to it.
 
   Tenant variables are `Testing` resources, and pipeline steps resolve them
   from `Testing.VariableSubstitutor`'s per-node cache. `Testing` depends on
@@ -42,6 +42,15 @@ defmodule AlterneraProxy.Pipelines.Hooks do
 
   @doc "See `c:export_release_yaml/2`."
   def export_release_yaml(release, scope), do: impl().export_release_yaml(release, scope)
+
+  @doc """
+  `Assistant.ContextOverrides.disabled_names/2` for recipes: the slugs of the
+  recipes a tenant turned off, which `Pipelines.RecipeIndex` serves no more.
+  """
+  @callback disabled_recipes(tenant_id :: String.t()) :: MapSet.t(String.t())
+
+  @doc "See `c:disabled_recipes/1`."
+  def disabled_recipes(tenant_id), do: impl().disabled_recipes(tenant_id)
 
   defp impl, do: Application.fetch_env!(:alternera_proxy, :pipelines_hooks)
 end

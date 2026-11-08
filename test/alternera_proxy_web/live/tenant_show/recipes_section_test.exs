@@ -149,7 +149,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
     assert size =~ "#{bytes} bytes"
 
     # The shipped and plugin recipes are listed with their source, read-only,
-    # with Copy to this tenant; the tenant's own come first.
+    # with Edit a copy; the tenant's own come first.
     assert has_element?(view, "#recipes-table tr[data-source=shipped]", "shipped")
 
     assert has_element?(
@@ -158,7 +158,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
              "checked at build"
            )
 
-    assert has_element?(view, "#recipe-shipped-set_a_request_header-copy", "Copy to this tenant")
+    assert has_element?(view, "#recipe-shipped-set_a_request_header-copy", "Edit a copy")
     assert has_element?(view, "#recipes-table tr[data-source=plugin]", "plugin response_cache")
     refute has_element?(view, "#recipe-shipped-set_a_request_header-replaced")
 
@@ -175,7 +175,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
     assert has_element?(
              view,
              "#recipes-empty",
-             "shipped and plugin recipes below are always available"
+             "shipped and plugin recipes below are on"
            )
 
     assert has_element?(view, "#recipes-table #recipe-shipped-set_a_request_header")
@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
            )
   end
 
-  test "Copy to this tenant fills the editor from a shipped recipe, and the copy replaces it", %{
+  test "Edit a copy fills the editor from a shipped recipe, and the copy replaces it", %{
     conn: conn,
     tenant: tenant
   } do

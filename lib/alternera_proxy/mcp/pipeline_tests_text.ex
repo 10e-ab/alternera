@@ -47,6 +47,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   moved to the saved pipeline's id before they are saved.
   """
 
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.MaskToken
@@ -108,10 +109,14 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
     path = example_path(condition(conditions, "path", "pattern"))
     host = example_host(Map.get(pipeline, :host_pattern))
 
+    tenant_id = Map.get(pipeline, :tenant_id)
+
+    # Unless the tenant turned its conventions line off (Assistant.ContextSwitch).
     rule =
-      case Conventions.hint(Map.get(pipeline, :tenant_id), [:test_name]) do
-        nil -> ""
-        hint -> "# " <> hint <> "\n"
+      case ContextOverrides.enabled?(tenant_id, "conventions") &&
+             Conventions.hint(tenant_id, [:test_name]) do
+        hint when is_binary(hint) -> "# " <> hint <> "\n"
+        _none -> ""
       end
 
     rule <>

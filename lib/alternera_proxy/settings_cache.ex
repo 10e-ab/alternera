@@ -372,8 +372,9 @@ defmodule AlterneraProxy.SettingsCache do
   end
 
   @doc """
-  A tenant's assistant context overrides by part, as
-  `Assistant.ContextOverrides` cached them: `{:ok, map}`, or `:miss` when
+  A tenant's assistant context overrides by part and the items it turned
+  off, as `Assistant.ContextOverrides` cached them (`%{overrides: _,
+  disabled: _}`): `{:ok, map}`, or `:miss` when
   they are not cached on this node. An entry of its own,
   `{:context_overrides, tenant_id}`, kept like the recipes'.
   """

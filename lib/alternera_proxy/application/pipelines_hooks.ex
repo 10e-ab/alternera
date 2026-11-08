@@ -1,12 +1,13 @@
 defmodule AlterneraProxy.Application.PipelinesHooks do
   @moduledoc """
-  The implementation of `AlterneraProxy.Pipelines.Hooks`: what `Testing` and
-  `ExportImport` answer for `Pipelines`. It sits in the composition root because
+  The implementation of `AlterneraProxy.Pipelines.Hooks`: what `Testing`,
+  `ExportImport` and `Assistant` answer for `Pipelines`. It sits in the composition root because
   `Pipelines` may not name either.
   """
 
   @behaviour AlterneraProxy.Pipelines.Hooks
 
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Testing.VariableSubstitutor
 
@@ -27,4 +28,7 @@ defmodule AlterneraProxy.Application.PipelinesHooks do
       {:ok, Exporter.to_yaml(exported)}
     end
   end
+
+  @impl true
+  def disabled_recipes(tenant_id), do: ContextOverrides.disabled_names(tenant_id, "recipe:")
 end

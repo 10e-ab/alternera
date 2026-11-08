@@ -74,7 +74,7 @@
   <div id="context-every-request">
     <.alternera_section
       title="Every request"
-      description="The system prompt, the tenant's notes and the tool list: sent with each request, before your first word. Tools lists every tool with its description, which every MCP client in this tenant reads."
+      description="The system prompt, the tenant's notes and the tool list: sent with each request, before your first word. Tools lists every tool with its description, which every MCP client in this tenant reads. A tool turned off there is neither listed nor callable for any MCP client in this tenant."
     >
       <.parts_table
         id="context-every-request-table"
@@ -99,12 +99,13 @@
   <div id="context-areas">
     <.alternera_section
       title="Each page adds"
-      description="On a page, the tool list holds the tools of its area too. The size is the whole list on that page."
+      description="On a page, the tool list holds the tools of its area too. The size is the whole list on that page. An area turned off adds nothing there; its tools stay a find_tools away."
     >
       <div class="overflow-x-auto">
         <table id="context-areas-table" class="alternera-table alternera-table-plain text-sm">
           <thead>
             <tr>
+              <th class="w-12">On</th>
               <th>Page</th>
               <th class="text-right">Size</th>
               <th class="text-right">Tokens (est.)</th>
@@ -112,9 +113,28 @@
             </tr>
           </thead>
           <tbody>
-            <tr :for={part <- @report.areas} id={"context-part-#{dom_id(part.id)}"}>
+            <tr
+              :for={part <- @report.areas}
+              id={"context-part-#{dom_id(part.id)}"}
+              data-enabled={to_string(part.enabled?)}
+            >
               <td>
-                <div>{part.label}</div>
+                <.item_switch part={part} can_edit?={@can_edit?} target={@myself} />
+              </td>
+              <td>
+                <div>
+                  <span class={[not part.enabled? && "text-gray-500 dark:text-gray-400"]}>
+                    {part.label}
+                  </span>
+                  <.alternera_badge
+                    :if={not part.enabled?}
+                    id={"context-part-off-#{dom_id(part.id)}"}
+                    color="gray"
+                    class="ml-1"
+                  >
+                    Off
+                  </.alternera_badge>
+                </div>
                 <div class="text-xs text-gray-500 dark:text-gray-300 font-mono break-words">
                   {if part.text in [nil, ""], do: "no tools added", else: "adds " <> part.text}
                 </div>
@@ -130,7 +150,7 @@
   <div id="context-guide">
     <.alternera_section
       title="When read"
-      description="The pipeline guide's core, its topics and the line about the tenant's conventions reach the model only when it asks for them. The core and each topic can be edited for this tenant."
+      description="The pipeline guide's core, its topics and the line about the tenant's conventions reach the model only when it asks for them. The core and each topic can be edited for this tenant. A topic turned off is not served and leaves the core's list of topics; the core itself is always on, since it is that list."
     >
       <.parts_table
         id="context-guide-table"

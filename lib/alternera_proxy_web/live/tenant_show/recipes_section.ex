@@ -14,9 +14,13 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
       for its topic (`RecipeIndex.text/1` of the entry, JSON-encoded as
       the Context page measures it), with an estimate in tokens. A
       shipped recipe the tenant's replace (`RecipeIndex.shadowed/1`, the
-      same slug) says so. Shipped and plugin recipes are read-only; **Copy
-      to this tenant** opens the editor filled from one, and a copy saved
-      under the same title is the one a model then finds.
+      same slug) says so. Shipped and plugin recipes are read-only; **Edit
+      a copy** opens the editor filled from one, and a copy saved under the
+      same title is the one a model then finds.
+    * **On**: every recipe, whatever its source, has a switch. A recipe
+      turned off (`Assistant.ContextSwitch`, item `recipe:<slug>`) is no
+      longer found, hinted or served (`RecipeIndex.disabled/1`); a tenant
+      recipe turned off replaces its shipped twin no more.
     * **The editor**: title, description, category, labels (`name=value`,
       comma separated, as the shipped recipes write them) and the two
       texts, in the Text layouts' editor (`Components.YamlTextEditor`,
@@ -47,7 +51,9 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
   require Logger
 
   import AlterneraProxyWeb.Components.YamlTextEditor, only: [yaml_text_editor: 1]
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Mcp.ContextReport
   alias AlterneraProxy.Mcp.PipelineTextTools
@@ -134,9 +140,50 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
     {:noreply, assign(socket, :editor, nil)}
   end
 
-  # A shipped or plugin recipe as a starting point: the editor filled from
-  # its texts. Saved under the same title, the copy replaces it for this
-  # tenant's models (`RecipeIndex.shadowed/1`).
+  # A recipe's switch: off (a row of `Assistant.ContextSwitch`) or back on.
+  def handle_event("toggle_recipe", %{"slug" => slug} = params, socket) do
+    with_edit_rights(socket, "switch recipe #{slug}", fn ->
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+      item = "recipe:" <> slug
+
+      {verb, result} =
+        if ContextOverrides.enabled?(tenant_id, item),
+          do: {"off", ContextOverrides.disable(tenant_id, item, user)},
+          else: {"on", ContextOverrides.enable(tenant_id, item, user)}
+
+      case result do
+        {:error, error} ->
+          Logger.error(
+            "[TenantShow.RecipesSection] recipe #{slug} of tenant #{tenant_id} not turned " <>
+              "#{verb} for #{user.id}: #{inspect(error)}"
+          )
+
+          {:noreply,
+           notify(
+             socket,
+             {:error, "The recipe was not turned #{verb}: #{ErrorMessage.human(error)}"}
+           )}
+
+        _ok ->
+          Logger.info(
+            "[TenantShow.RecipesSection] recipe #{slug} of tenant #{tenant_id} turned #{verb} by #{user.id}"
+          )
+
+          name = Map.get(params, "title", slug)
+
+          message =
+            if verb == "off",
+              do: "#{name} turned off: a model no longer finds this recipe in this tenant.",
+              else: "#{name} turned back on."
+
+          {:noreply, socket |> load_recipes() |> notify({:success, message})}
+      end
+    end)
+  end
+
+  # A shipped or plugin recipe as a starting point (Edit a copy): the
+  # editor filled from its texts. Saved under the same title, the copy
+  # replaces it for this tenant's models (`RecipeIndex.shadowed/1`).
   def handle_event("copy", %{"slug" => slug}, socket) do
     with_edit_rights(socket, "copy recipe #{slug}", fn ->
       case RecipeIndex.fetch(slug) do
@@ -274,7 +321,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
 
         socket
         |> assign(:recipes, recipes)
-        |> assign(:rows, rows(recipes, shipped))
+        |> assign(:rows, rows(recipes, shipped, tenant_id))
         |> assign(:shipped_count, Enum.count(shipped, &(&1.source == :shipped)))
         |> assign(:plugin_count, Enum.count(shipped, &(&1.source == :plugin)))
         |> assign(:sizes, Map.new(recipes, &{&1.id, read_bytes(RecipeIndex.entry(&1))}))
@@ -288,7 +335,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
 
         socket
         |> assign(:recipes, [])
-        |> assign(:rows, rows([], RecipeIndex.entries()))
+        |> assign(:rows, rows([], RecipeIndex.entries(), tenant_id))
         |> assign(:sizes, %{})
         |> assign(
           :load_error,
@@ -301,8 +348,16 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
   # then the plugins', each with the source a model is told and the size
   # it reads. A shipped recipe a tenant's replaces (the same slug) is
   # marked; a plugin's slug carries the plugin's id, so none replaces it.
-  defp rows(recipes, shipped) do
-    shadowing = MapSet.new(recipes, & &1.slug)
+  # Each row says whether the tenant has it on; one of the tenant's that
+  # is off replaces nothing.
+  defp rows(recipes, shipped, tenant_id) do
+    off = RecipeIndex.disabled(tenant_id)
+
+    shadowing =
+      for recipe <- recipes,
+          not MapSet.member?(off, "tenant/" <> recipe.slug),
+          into: MapSet.new(),
+          do: recipe.slug
 
     own =
       for recipe <- recipes do
@@ -319,6 +374,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
           stale_reason: recipe.stale_reason,
           bytes: read_bytes(RecipeIndex.entry(recipe)),
           replaced?: false,
+          enabled?: not MapSet.member?(off, "tenant/" <> recipe.slug),
           recipe: recipe
         }
       end
@@ -338,6 +394,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
           stale_reason: nil,
           bytes: read_bytes(entry),
           replaced?: entry.source == :shipped and MapSet.member?(shadowing, entry.slug),
+          enabled?: not MapSet.member?(off, entry.slug),
           recipe: nil
         }
       end

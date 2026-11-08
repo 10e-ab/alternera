@@ -133,12 +133,14 @@ defmodule AlterneraProxy.Assistant.ContextOverridesTest do
     admin: admin
   } do
     assert ContextOverrides.for_tenant(tenant.id) == %{}
-    assert {:ok, %{}} = SettingsCache.get_context_overrides(tenant.id)
+    assert {:ok, %{overrides: %{}}} = SettingsCache.get_context_overrides(tenant.id)
 
     {:ok, _} = ContextOverrides.put(tenant.id, "guide:core", "ours", "s", admin)
     assert :miss = SettingsCache.get_context_overrides(tenant.id)
     assert %{"guide:core" => %{text: "ours"}} = ContextOverrides.for_tenant(tenant.id)
-    assert {:ok, %{"guide:core" => _}} = SettingsCache.get_context_overrides(tenant.id)
+
+    assert {:ok, %{overrides: %{"guide:core" => _}}} =
+             SettingsCache.get_context_overrides(tenant.id)
 
     :ok = ContextOverrides.restore(tenant.id, "guide:core", admin)
     assert :miss = SettingsCache.get_context_overrides(tenant.id)

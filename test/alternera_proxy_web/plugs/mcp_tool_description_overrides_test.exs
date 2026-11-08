@@ -4,7 +4,9 @@ defmodule AlterneraProxyWeb.Plugs.McpToolDescriptionOverridesTest do
   (`Assistant.ContextOverrides`, part `tool:<name>`) is what the MCP
   endpoint's `tools/list` answers, for any key of the tenant: an external
   client reads the same list as the hosted assistant. Another tenant
-  reads the shipped description, and a tool's schema is untouched.
+  reads the shipped description, and a tool's schema is untouched. A tool
+  the tenant turned off (`Assistant.ContextSwitch`) leaves the list and is
+  refused when called.
   """
   use AlterneraProxyWeb.ConnCase, async: true
 
@@ -92,5 +94,30 @@ defmodule AlterneraProxyWeb.Plugs.McpToolDescriptionOverridesTest do
 
     :ok = ContextOverrides.restore(tenant.id, "tool:list_pipelines", admin)
     assert tools(conn)["list_pipelines"]["description"] == shipped_description
+  end
+
+  test "a tool the tenant turned off is neither listed nor callable, for any key of the tenant",
+       %{conn: conn, tenant: tenant, admin: admin} do
+    assert Map.has_key?(tools(conn), "list_variables")
+
+    {:ok, _} = ContextOverrides.disable(tenant.id, "tool:list_variables", admin)
+
+    listed = tools(conn)
+    refute Map.has_key?(listed, "list_variables")
+    assert Map.has_key?(listed, "list_pipelines")
+
+    call =
+      Jason.encode!(%{
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: %{name: "list_variables", arguments: %{}}
+      })
+
+    answer = conn |> post("/mcp", call) |> Map.fetch!(:resp_body) |> decode()
+    assert %{"error" => %{"message" => "Tool not found: list_variables"}} = answer
+
+    :ok = ContextOverrides.enable(tenant.id, "tool:list_variables", admin)
+    assert Map.has_key?(tools(conn), "list_variables")
   end
 end

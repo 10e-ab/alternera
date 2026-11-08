@@ -66,11 +66,14 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   as the topic's budget (`Assistant.ContextBudget`, `recipes_topic`)
   holds; a last line says how many more there are and how to find them. A
   tenant may keep 200, and the topic is read whole, so it keeps its size
-  whatever the tenant writes.
+  whatever the tenant writes. A recipe the tenant turned off
+  (`RecipeIndex.disabled/1`) is left out, in full and from the index.
   """
   @spec recipes(String.t() | nil) :: String.t()
   def recipes(tenant_id) do
-    tenant = RecipeIndex.tenant_entries(tenant_id)
+    # The recipes the tenant turned off are left out wherever they stand.
+    off = RecipeIndex.disabled(tenant_id)
+    tenant = Enum.reject(RecipeIndex.tenant_entries(tenant_id), &MapSet.member?(off, &1.slug))
     shadowed = RecipeIndex.shadowed(tenant_id)
     # A shipped slug the tenant's replace, as the tenant's entry.
     replace = fn entry ->
@@ -82,7 +85,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     # In full: the recipes file's own, before its index line; as a line:
     # every index entry, the plugins' among them. The large-bodies recipe
     # stays in its own topic.
-    entries = RecipeIndex.entries()
+    entries = Enum.reject(RecipeIndex.entries(), &MapSet.member?(off, &1.slug))
     full = Enum.filter(entries, &(&1.topic == "recipes" and not &1.index?))
     index = Enum.filter(entries, & &1.index?)
 
@@ -93,9 +96,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
         "\n\n#### More recipes\nRead one with get_pipeline_guide topic recipe:<slug>.\n" <>
         Enum.map_join(index, "\n", &(&1 |> replace.() |> RecipeIndex.line())) <> "\n"
 
+    # A tenant recipe stands in its shipped twin's place; one whose twin is
+    # off has no place there and is listed with the tenant's others.
+    in_place = MapSet.difference(shadowed, off)
+
     case Enum.reject(
            tenant,
-           &MapSet.member?(shadowed, String.replace_prefix(&1.slug, "tenant/", ""))
+           &MapSet.member?(in_place, String.replace_prefix(&1.slug, "tenant/", ""))
          ) do
       [] -> head
       rest -> tenant_index(head <> "\n#### This tenant's recipes\n", rest)
@@ -732,12 +739,30 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   @spec guide(String.t() | nil, String.t() | nil, String.t() | nil) ::
           {:ok, String.t()} | {:error, String.t()}
   def guide(topic, query, tenant_id) when is_binary(tenant_id) do
-    case {shipped_guide(topic, query, tenant_id), part(topic, query)} do
-      {{:ok, text}, part} when is_binary(part) ->
-        {:ok, ContextOverrides.text(tenant_id, part, text)}
+    part = part(topic, query)
 
-      {answer, _not_a_part} ->
-        answer
+    cond do
+      # The core is never off: it is the guide's index.
+      is_binary(part) and part != "guide:core" and
+          not ContextOverrides.enabled?(tenant_id, part) ->
+        {:error,
+         "Topic #{inspect(topic)} is turned off in this tenant. Call get_pipeline_guide " <>
+           "without a topic for the topics there are."}
+
+      part == "guide:core" ->
+        # Without an edit of its own, the core's index leaves out the
+        # topics the tenant turned off; an edited core is served as written.
+        off = ContextOverrides.disabled_names(tenant_id, "guide:")
+        {:ok, ContextOverrides.text(tenant_id, part, core(off))}
+
+      true ->
+        case {shipped_guide(topic, query, tenant_id), part} do
+          {{:ok, text}, part} when is_binary(part) ->
+            {:ok, ContextOverrides.text(tenant_id, part, text)}
+
+          {answer, _not_a_part} ->
+            answer
+        end
     end
   end
 
@@ -849,13 +874,26 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     |> String.replace(~r/[^a-z0-9]+/, "_")
   end
 
-  defp core do
+  # The core, its index without the topics in `off` (slugs, plugin ids and
+  # `large-bodies` a tenant turned off). The shipped core, what an edit is
+  # compared against, is `core/0`: the index whole.
+  defp core(off \\ MapSet.new()) do
     [opening, sections | _rest] = String.split(format(), ~r/^(?=#### )/m)
 
     index =
-      Enum.map_join(tl(topics()), "\n", fn {slug, title, text} ->
+      topics()
+      |> tl()
+      |> Enum.reject(fn {slug, _title, _text} -> MapSet.member?(off, slug) end)
+      |> Enum.map_join("\n", fn {slug, title, text} ->
         "- #{slug}: #{title} (#{div(byte_size(text), 1024) + 1} KB)"
       end)
+
+    large_bodies =
+      if MapSet.member?(off, "large-bodies"),
+        do: "",
+        else: "- large-bodies: when a script streams a body, with a recipe\n"
+
+    plugin_ids = Enum.reject(plugin_ids(), &MapSet.member?(off, &1))
 
     opening <>
       sections <>
@@ -881,9 +919,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       This is the core of the format. Call get_pipeline_guide with topic set
       to one of these for its part; ask only for what the change needs:
       - recipes: whole pipelines with their tests, to copy, and an index of more (#{div(byte_size(recipes()), 1024) + 1} KB)
-      - large-bodies: when a script streams a body, with a recipe
-      #{index}
-      - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}
+      #{large_bodies}#{index}
+      - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids, ", ")}
         (topic "script" adds a brief of the Lua its steps run)
       """
   end

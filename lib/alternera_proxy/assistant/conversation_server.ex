@@ -994,8 +994,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       history_path: Paths.history_path(state.conversation.id, session_id),
       system_prompt: ContextOverrides.system_prompt(tenant_id, opts),
       message: message,
-      # The page's area adds its tools to the compact profile's core.
-      area: Turn.ToolProfile.area(page_context)
+      # The page's area adds its tools to the compact profile's core,
+      # unless the tenant turned that area off.
+      area: page_area(tenant_id, page_context)
     }
 
     Turn.Api.start(
@@ -1003,6 +1004,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       spec,
       Keyword.put(state.turn_opts, :label, "conversation #{state.conversation.id}")
     )
+  end
+
+  # The area of the page the user sends from, or nil when the tenant
+  # turned it off (`Assistant.ContextSwitch`, item `area:<area>`).
+  defp page_area(tenant_id, page_context) do
+    case Turn.ToolProfile.area(page_context) do
+      nil -> nil
+      area -> if ContextOverrides.enabled?(tenant_id, "area:#{area}"), do: area
+    end
   end
 
   # On every message, not the first alone: a later message often asks for
