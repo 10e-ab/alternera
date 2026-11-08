@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.TestsMaskedRenderingTest do
 
       html = expand_row(view, ctx.spy.id)
 
-      assert html =~ "Match Conditions"
+      assert html =~ "test-details-matches-#{ctx.spy.id}"
       assert html =~ @header
       assert html =~ @mask
       refute_stored_values(html)
@@ -187,11 +187,10 @@ defmodule AlterneraProxyWeb.TestsMaskedRenderingTest do
 
     test "masks the conditions of a test in the labels tree", ctx do
       html =
-        render_component(&TestsListTab.tree_test_details/1,
+        render_component(&TestsListTab.test_details/1,
           test: ctx.spy,
           myself: nil,
-          expanded_sections: %{},
-          test_executions: %{},
+          buttons: false,
           masking_scope: TestDisplayMasking.scope(ctx.editor, ctx.tenant.id)
         )
 
@@ -199,11 +198,10 @@ defmodule AlterneraProxyWeb.TestsMaskedRenderingTest do
       refute_stored_values(html)
 
       shown =
-        render_component(&TestsListTab.tree_test_details/1,
+        render_component(&TestsListTab.test_details/1,
           test: ctx.spy,
           myself: nil,
-          expanded_sections: %{},
-          test_executions: %{},
+          buttons: false,
           masking_scope: TestDisplayMasking.scope(ctx.admin, ctx.tenant.id)
         )
 

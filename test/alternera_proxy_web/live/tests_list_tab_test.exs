@@ -80,14 +80,6 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
     expand_test_row(view, test_id)
   end
 
-  defp expand_executions_section(view, test_id) do
-    view
-    |> element(
-      ~s([phx-click="toggle_section"][phx-value-test-id="#{test_id}"][phx-value-section="executions"])
-    )
-    |> render_click()
-  end
-
   describe "flat table view - expand test row" do
     test "expanding test row and executions section shows execution entries", %{
       conn: conn,
@@ -104,15 +96,13 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
 
-      html = render(view)
-
-      # Verify execution entries are rendered - check for execution ID element and icon
-      assert html =~ "Recent Executions"
-      assert html =~ execution.id
-      assert html =~ "hero-check-circle"
-      assert html =~ "manual"
+      # Shown at once, with the outcome in words.
+      assert has_element?(
+               view,
+               "#test-recent-#{test_record.id}-execution-#{execution.id}",
+               "Passed"
+             )
     end
 
     test "collapsing test row drops the expanded content from the page", %{
@@ -215,12 +205,9 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
       |> render_click()
 
-      # Expand the executions section
-      expand_executions_section(view, test_record.id)
-
-      html = render(view)
-      assert html =~ "Recent Executions"
-      assert html =~ "hero-check-circle"
+      assert has_element?(view, "#test-recent-#{test_record.id} tbody tr", "Passed")
+      # The tree's row has the actions: no button bar in its panel.
+      refute has_element?(view, "#test-details-edit-#{test_record.id}")
     end
 
     test "labels view auto-groups by available label keys", %{conn: conn, tenant: tenant} do
@@ -258,7 +245,6 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
     {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
     expand_test_row(view, test_record.id)
-    expand_executions_section(view, test_record.id)
 
     view
     |> element(~s([phx-click="show_execution_details"][phx-value-execution-id="#{execution.id}"]))
@@ -278,7 +264,6 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
 
       # Click on the execution to open modal
       view
@@ -381,7 +366,6 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
 
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
 
       view
       |> element(
@@ -405,7 +389,6 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
 
       view
       |> element(
@@ -461,28 +444,27 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
   end
 
   describe "refresh executions" do
-    test "refresh button reloads execution data", %{conn: conn, tenant: tenant} do
+    test "a new execution of an expanded test shows in its panel", %{
+      conn: conn,
+      tenant: tenant
+    } do
       test_record = create_test_record(tenant)
 
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
+      assert has_element?(view, "#test-recent-#{test_record.id}-none")
 
-      html = render(view)
-      assert html =~ "No executions yet"
-
-      # Create an execution after the section was expanded
       execution = create_test_execution(tenant, test_record, %{execution_result: :success})
 
-      # Refresh executions
-      view
-      |> element(~s([phx-click="refresh_executions"][phx-value-test-id="#{test_record.id}"]))
-      |> render_click()
+      # What the executions stream hands the page, then its batch flush.
+      send(view.pid, {:test_execution, test_record.id, :success})
+      send(view.pid, :flush_test_executions)
+      # The flush hands the batch over with a send_update: one more turn.
+      render(view)
 
-      html = render(view)
-      assert html =~ execution.id
-      refute html =~ "No executions yet"
+      assert has_element?(view, "#test-recent-#{test_record.id}-execution-#{execution.id}")
+      refute has_element?(view, "#test-recent-#{test_record.id}-none")
     end
   end
 
@@ -587,9 +569,11 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
 
       expand_test_row(view, test_record.id)
 
-      html = render(view)
-      assert html =~ "Match Conditions"
-      assert html =~ "POST"
+      assert has_element?(
+               view,
+               "#test-details-matches-#{test_record.id}",
+               "Method = POST · Path matches /api/users"
+             )
     end
 
     test "empty executions section shows empty state", %{conn: conn, tenant: tenant} do
@@ -598,10 +582,8 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
 
-      html = render(view)
-      assert html =~ "No executions yet"
+      assert has_element?(view, "#test-recent-#{test_record.id}-none", "No executions yet")
     end
   end
 
@@ -732,7 +714,6 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
       expand_test_row(view, test_record.id)
-      expand_executions_section(view, test_record.id)
 
       view
       |> element(
@@ -843,8 +824,13 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
 
       expand_test_row(view, test_record.id)
 
-      html = render(view)
-      assert html =~ "Updates Available:"
+      assert has_element?(view, "#test-attention-#{test_record.id}", "Needs attention")
+
+      assert has_element?(
+               view,
+               "#test-attention-#{test_record.id} [phx-click='view_diff']",
+               "Review"
+             )
     end
   end
 

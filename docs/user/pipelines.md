@@ -2534,13 +2534,14 @@ its own buttons. A description cut short in the row shows in full when
 you point at it. Then:
 
 - **Labels:** each label as a chip that filters the list (above).
-- **Last 24 hours**: how many exchanges the pipeline applied to and how
-  many of them failed (with the share), its steps' p95 time on the
-  request and the response side, and the steps that ran past their
-  timeouts, from the same figures as the
-  [**Metrics**](app:/monitor?monitor_tab=metrics) tab. When it matched,
-  a bar per hour shows the matches, the failed part in orange on top; hover a bar for
-  its hour and counts. Every exchange counts here, recorded or not. With
+- **Last 24 hours**: tiles with how many exchanges the pipeline applied
+  to and how many of them failed (with the share), its steps' p95 time
+  on the request and the response side, and the steps that ran past
+  their timeouts, from the same figures as the
+  [**Metrics**](app:/monitor?monitor_tab=metrics) tab, beside a bar per
+  hour showing the matches, the failed part in orange on top; hover a
+  bar for its hour and counts. A day without a match says "No matches
+  in the last 24 hours." Every exchange counts here, recorded or not. With
   metrics off (not licensed, or collection switched off) it says so
   instead.
 - **Recent executions**: the five newest recorded executions in the

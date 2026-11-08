@@ -204,12 +204,6 @@ defmodule AlterneraProxyWeb.WorkbenchViewerOpenersTest do
 
       view
       |> element(
-        ~s([phx-click="toggle_section"][phx-value-test-id="#{ctx.test_record.id}"][phx-value-section="executions"])
-      )
-      |> render_click()
-
-      view
-      |> element(
         ~s([phx-click="show_execution_details"][phx-value-execution-id="#{ctx.execution.id}"])
       )
       |> render_click()
@@ -222,6 +216,8 @@ defmodule AlterneraProxyWeb.WorkbenchViewerOpenersTest do
     test "a row of the Executions tab opens there instead of expanding", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, "/tests?tests_tab=executions")
       assert_row_rendered(view, ctx.execution.id)
+      # It opens elsewhere, so no chevron says it expands.
+      refute has_element?(view, "#test-executions-table .expand-chevron")
 
       view
       |> element(~s([data-row-id="#{ctx.execution.id}"] div.main-row-content))

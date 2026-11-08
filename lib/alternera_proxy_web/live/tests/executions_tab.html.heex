@@ -168,6 +168,8 @@
 
   <%!-- Executions Table --%>
   <div data-palette-section="Executions">
+    <%!-- With the Workbench on a row click opens the execution there
+         (`toggle_expand`), so no chevron promises it expands. --%>
     <.alternera_expandable_table
       id="test-executions-table"
       rows={@streams.executions}
@@ -177,6 +179,7 @@
       expanded_ids={@expanded_rows}
       expand_event="toggle_expand"
       expand_target={@myself}
+      chevron={!Workbench.enabled?()}
     >
       <:col label="Time" class="w-56" type="datetime" field={:inserted_at}></:col>
       <:col :let={execution} label="Test">

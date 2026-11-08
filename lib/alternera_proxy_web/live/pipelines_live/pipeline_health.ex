@@ -27,6 +27,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
 
   use AlterneraProxyWeb, :live_component
 
+  import AlterneraProxyWeb.Components.DetailPanel, only: [hourly_bars: 1, stat_tile: 1]
+
   alias AlterneraProxy.Telemetry.PerformanceMetrics
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowTimings
@@ -133,9 +135,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
             <p id={"#{@id}-metrics-off"} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
               Metrics are off, so match counts and step times are not collected.
             </p>
+          <% @activity.matched == 0 -> %>
+            <p id={"#{@id}-none"} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+              No matches in the last 24 hours.
+            </p>
           <% true -> %>
-            <.day_figures id={@id} activity={@activity} />
-            <.day_bars id={@id} buckets={@activity.buckets} current_user={@current_user} />
+            <%!-- Tiles beside the chart where the panel has room, above it
+                 where it has not (the panel root is the container). --%>
+            <div class="mt-2 flex flex-col @3xl:flex-row @3xl:items-end gap-3">
+              <.day_figures id={@id} activity={@activity} />
+              <.hourly_bars
+                id={"#{@id}-bars"}
+                buckets={bar_buckets(@activity.buckets, @current_user)}
+                label="Matches per hour over the last 24 hours"
+                class="flex-1 min-w-0 max-w-xl"
+              />
+            </div>
         <% end %>
       </section>
 
@@ -275,121 +290,58 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
 
   defp day_figures(assigns) do
     ~H"""
-    <div id={"#{@id}-figures"} class="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-sm">
-      <span id={"#{@id}-matched"}>
-        <span class="font-semibold text-gray-900 dark:text-gray-100">{count(@activity.matched)}</span>
-        <span class="text-gray-600 dark:text-gray-300">matched</span>
-      </span>
-      <span id={"#{@id}-failed"}>
-        <span class={[
-          "font-semibold",
-          if(@activity.failed > 0,
-            do: "text-orange-700 dark:text-orange-400",
-            else: "text-gray-900 dark:text-gray-100"
-          )
-        ]}>
-          {count(@activity.failed)}
-        </span>
-        <span class="text-gray-600 dark:text-gray-300">
-          failed{failure_rate(@activity)}
-        </span>
-      </span>
-      <span :if={@activity.request_p95 > 0} id={"#{@id}-request-p95"}>
-        <span class="font-semibold font-mono text-gray-900 dark:text-gray-100">
-          {duration(@activity.request_p95)}
-        </span>
-        <span class="text-gray-600 dark:text-gray-300">request steps p95</span>
-      </span>
-      <span :if={@activity.response_p95 > 0} id={"#{@id}-response-p95"}>
-        <span class="font-semibold font-mono text-gray-900 dark:text-gray-100">
-          {duration(@activity.response_p95)}
-        </span>
-        <span class="text-gray-600 dark:text-gray-300">response steps p95</span>
-      </span>
-      <span :if={@activity.timeouts > 0} id={"#{@id}-timeouts"}>
-        <span class="font-semibold text-orange-700 dark:text-orange-400">
-          {count(@activity.timeouts)}
-        </span>
-        <span class="text-gray-600 dark:text-gray-300">
-          step {if @activity.timeouts == 1, do: "timeout", else: "timeouts"}
-        </span>
-      </span>
+    <div id={"#{@id}-figures"} class="flex flex-wrap gap-2">
+      <.stat_tile id={"#{@id}-matched"} value={count(@activity.matched)} label="matched" />
+      <.stat_tile
+        id={"#{@id}-failed"}
+        value={count(@activity.failed)}
+        label="failed"
+        note={failure_rate(@activity)}
+        tone={if @activity.failed > 0, do: :fail, else: :neutral}
+      />
+      <.stat_tile
+        :if={@activity.request_p95 > 0}
+        id={"#{@id}-request-p95"}
+        value={duration(@activity.request_p95)}
+        label="request steps p95"
+        mono
+      />
+      <.stat_tile
+        :if={@activity.response_p95 > 0}
+        id={"#{@id}-response-p95"}
+        value={duration(@activity.response_p95)}
+        label="response steps p95"
+        mono
+      />
+      <.stat_tile
+        :if={@activity.timeouts > 0}
+        id={"#{@id}-timeouts"}
+        value={count(@activity.timeouts)}
+        label={if @activity.timeouts == 1, do: "step timeout", else: "step timeouts"}
+        tone={:fail}
+      />
     </div>
     """
   end
 
-  attr :id, :string, required: true
-  attr :buckets, :list, required: true
-  attr :current_user, :any, required: true
-
-  # One bar per hour, its height the hour's matches against the busiest
-  # hour's; the failed part on top in orange. The words are in each bar's
-  # title and the chart's label, as the figures above give the totals. No
-  # chart for a day without a match: the figures say 0.
-  defp day_bars(assigns) do
-    assigns =
-      assign(assigns, :peak, assigns.buckets |> Enum.map(& &1.matched) |> Enum.max(fn -> 0 end))
-
-    ~H"""
-    <div :if={@peak > 0} class="mt-2 max-w-xl">
-      <div
-        id={"#{@id}-bars"}
-        role="img"
-        aria-label={"Matches per hour over the last 24 hours, the busiest hour #{@peak}"}
-        class="flex items-end gap-px h-12 border-b border-gray-200 dark:border-gray-700"
-      >
-        <div
-          :for={bucket <- @buckets}
-          class="flex-1 h-full flex flex-col justify-end"
-          title={bar_title(bucket, @current_user)}
-        >
-          <%!-- The bar's height is the hour's matches; inside it the
-               failed share on top, so the parts never pass the bar. --%>
-          <div
-            :if={bucket.matched > 0}
-            class="flex flex-col"
-            style={"height: #{bar_height(bucket.matched, @peak)}%"}
-          >
-            <div
-              :if={bucket.failed > 0}
-              class="bg-orange-500 dark:bg-orange-400"
-              style={"height: #{share(bucket.failed, bucket.matched)}%"}
-            />
-            <div class="flex-1 bg-sky-500/70 dark:bg-sky-400/70" />
-          </div>
-        </div>
-      </div>
-      <div class="flex justify-between text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
-        <span>24 h ago</span>
-        <span class="inline-flex items-center gap-3">
-          <span class="inline-flex items-center gap-1">
-            <span class="inline-block w-2 h-2 bg-sky-500/70 dark:bg-sky-400/70" /> matched
-          </span>
-          <span class="inline-flex items-center gap-1">
-            <span class="inline-block w-2 h-2 bg-orange-500 dark:bg-orange-400" /> failed
-          </span>
-        </span>
-        <span>now</span>
-      </div>
-    </div>
-    """
-  end
-
-  defp bar_height(_value, 0), do: 0
-  # A non-empty hour stays visible however small it is next to the peak.
-  defp bar_height(value, peak), do: max(Float.round(value * 100 / peak, 1), 4)
-
-  # The failed part of a bar, at most all of it.
-  defp share(part, whole), do: min(Float.round(part * 100 / whole, 1), 100)
-
-  defp bar_title(bucket, current_user) do
-    "#{LastMatch.absolute_time(bucket.at, current_user)}: #{bucket.matched} matched, #{bucket.failed} failed"
+  # The hours as `DetailPanel.hourly_bars/1` draws them, each with its
+  # counts in words.
+  defp bar_buckets(buckets, current_user) do
+    for bucket <- buckets do
+      %{
+        total: bucket.matched,
+        failed: bucket.failed,
+        title:
+          "#{LastMatch.absolute_time(bucket.at, current_user)}: " <>
+            "#{bucket.matched} matched, #{bucket.failed} failed"
+      }
+    end
   end
 
   defp failure_rate(%{matched: matched, failed: failed}) when matched > 0 and failed > 0,
-    do: " (#{Float.round(failed * 100 / matched, 1)}%)"
+    do: "#{Float.round(failed * 100 / matched, 1)}%"
 
-  defp failure_rate(_activity), do: ""
+  defp failure_rate(_activity), do: nil
 
   defp count(n) when is_integer(n) and n >= 10_000, do: "#{Float.round(n / 1000, 1)}k"
   defp count(n), do: to_string(n)

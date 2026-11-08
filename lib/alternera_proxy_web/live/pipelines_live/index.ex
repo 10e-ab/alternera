@@ -90,6 +90,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   import AlterneraProxyWeb.Components.AlterneraExpandableTree
   import AlterneraProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
+  import AlterneraProxyWeb.Components.DetailPanel, only: [detail_actions: 1]
 
   import AlterneraProxyWeb.Components.ListView,
     only: [
@@ -3425,7 +3426,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     doc: "Save as recipe: a writer with the assistant licensed, on a pipeline with tests"
 
   defp pipeline_details(assigns) do
-    assigns = assign(assigns, :actions, detail_actions(assigns))
+    assigns = assign(assigns, :actions, pipeline_actions(assigns))
 
     ~H"""
     <div class="@container space-y-4">
@@ -3440,30 +3441,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             · disabled
           </span>
         </div>
-        <%!-- The same actions twice: buttons the size of the page header's
-             where the panel has room (`@4xl`, its own width, so an open side
-             pane counts), else an Actions menu. --%>
-        <div
-          :if={@actions != []}
-          class="hidden @4xl:flex flex-wrap items-center justify-end gap-2"
-        >
-          <.detail_action :for={action <- @actions} action={action} pipeline_id={@pipeline.id} />
-        </div>
-        <.actions_menu
-          :if={@actions != []}
+        <.detail_actions
           id={"pipeline_actions_dropdown_#{@pipeline.id}"}
+          prefix="pipeline"
+          item_id={@pipeline.id}
           palette_scope={@pipeline.name}
-          class="relative ml-auto @4xl:hidden"
-        >
-          <:group>
-            <.detail_action
-              :for={action <- @actions}
-              action={action}
-              pipeline_id={@pipeline.id}
-              menu_item
-            />
-          </:group>
-        </.actions_menu>
+          actions={@actions}
+        />
       </div>
 
       <.label_filter_chips labels={@pipeline.labels} />
@@ -3506,13 +3490,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     """
   end
 
-  # The expanded row's actions, in order: `key` names their DOM ids
-  # (`pipeline-details-<key>-<id>` as a button, `pipeline-menu-<key>-<id>`
-  # in the menu), `navigate` makes one a link, `attrs` are its event or
-  # Workbench attributes. Edit opens the flow (a Workbench tab with the
+  # The expanded row's actions, in order, as `DetailPanel.detail_actions/1`
+  # takes them (`pipeline-details-<key>-<id>` as a button,
+  # `pipeline-menu-<key>-<id>` in the menu). Edit opens the flow (a Workbench tab with the
   # Workbench on); Save as recipe opens the tenant page's Recipes sub-tab
   # with its editor filled from the pipeline and its stored tests.
-  defp detail_actions(assigns) do
+  defp pipeline_actions(assigns) do
     %{pipeline: pipeline, buttons: buttons, can_write: can_write} = assigns
     id = pipeline.id
 
@@ -3579,70 +3562,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     ]
     |> Enum.filter(& &1)
   end
-
-  # One of `detail_actions/1`: a button of the bar (`<.alternera_button>`,
-  # or a link with its classes) or, with `menu_item`, a row of the Actions
-  # menu.
-  attr :action, :map, required: true
-  attr :pipeline_id, :string, required: true
-  attr :menu_item, :boolean, default: false
-
-  defp detail_action(%{menu_item: true} = assigns) do
-    ~H"""
-    <.link
-      :if={@action.navigate}
-      id={"pipeline-menu-#{@action.key}-#{@pipeline_id}"}
-      navigate={@action.navigate}
-      data-no-expand
-      class={["alternera-menu-item", @action.tone == :danger && "alternera-menu-item-danger"]}
-      {@action.attrs}
-    >
-      <.icon name={@action.icon} class="w-4 h-4 mr-2" />
-      <span>{@action.label}</span>
-    </.link>
-    <button
-      :if={!@action.navigate}
-      id={"pipeline-menu-#{@action.key}-#{@pipeline_id}"}
-      type="button"
-      data-no-expand
-      class={["alternera-menu-item", @action.tone == :danger && "alternera-menu-item-danger"]}
-      {@action.attrs}
-    >
-      <.icon name={@action.icon} class="w-4 h-4 mr-2" />
-      <span>{@action.label}</span>
-    </button>
-    """
-  end
-
-  defp detail_action(assigns) do
-    ~H"""
-    <%!-- `<.alternera_button>` renders a button only: a link keeps its classes. --%>
-    <.link
-      :if={@action.navigate}
-      id={"pipeline-details-#{@action.key}-#{@pipeline_id}"}
-      navigate={@action.navigate}
-      data-no-expand
-      class={["alternera-btn alternera-btn-sm", "alternera-btn-#{button_variant(@action.tone)}"]}
-      {@action.attrs}
-    >
-      <.icon name={@action.icon} class="w-3.5 h-3.5 mr-1" /> {@action.label}
-    </.link>
-    <.alternera_button
-      :if={!@action.navigate}
-      id={"pipeline-details-#{@action.key}-#{@pipeline_id}"}
-      variant={button_variant(@action.tone)}
-      size="sm"
-      data-no-expand
-      {@action.attrs}
-    >
-      <.icon name={@action.icon} class="w-3.5 h-3.5 mr-1" /> {@action.label}
-    </.alternera_button>
-    """
-  end
-
-  defp button_variant(:primary), do: "primary"
-  defp button_variant(:secondary), do: "secondary"
-  defp button_variant(:danger), do: "danger-outline"
 
   # What the pipeline matches, in one line: the host (`*` for any), then
   # each condition with its label.
