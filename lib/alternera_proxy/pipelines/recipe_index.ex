@@ -152,10 +152,14 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
     do: Enum.find(enabled_tenant_entries(tenant_id), &(&1.slug == slug))
 
   def fetch(slug, tenant_id) do
-    (tenant_id && fetch("tenant/" <> slug, tenant_id)) ||
-      if(not MapSet.member?(disabled(tenant_id), slug),
-        do: Enum.find(entries(), &(&1.slug == slug))
-      )
+    (tenant_id && fetch("tenant/" <> slug, tenant_id)) || shipped_entry(slug, tenant_id)
+  end
+
+  # A shipped or plugin recipe, unless the tenant turned it off.
+  defp shipped_entry(slug, tenant_id) do
+    if MapSet.member?(disabled(tenant_id), slug),
+      do: nil,
+      else: Enum.find(entries(), &(&1.slug == slug))
   end
 
   @doc """
