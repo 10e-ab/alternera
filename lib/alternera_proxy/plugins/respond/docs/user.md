@@ -28,13 +28,17 @@ to an error in a catch or On error. Add one to a pipeline from
 - **Headers** (`headers`): name and value rows whose values are
   templates. `Content-Length` and `Transfer-Encoding` are the proxy's
   and refused on save, a value that resolves to a line break fails the
-  step, and a `Connection` header is replaced by the proxy's own.
+  step, and a `Connection` header is replaced by the proxy's own. A name
+  field suggests the common response headers and a value field the
+  typical values of the header its row names, such as `no-store` for
+  `Cache-Control`.
 - **Body** (`body`): a template of at most 1 MiB. **Body from**
   (`body_from`) reads a
   [location](pipelines.md#sources-targets-and-variables) instead: a value
   that is not text is sent as its JSON, a missing one as an empty body.
 - **Content type** (`content_type`): a template too
-  (`${error.answer.content_type}`). It adds a `Content-Type` header when
+  (`${error.answer.content_type}`), with the common media types
+  suggested. It adds a `Content-Type` header when
   the headers have none, or none when it resolves to empty; a value that
   is not one header value (over 256 bytes, a line break) fails the step
   with `invalid_result`. On a new step it starts as the content type of

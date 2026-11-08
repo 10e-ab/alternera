@@ -70,6 +70,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
 
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.Components.ProxyUserCondition
 
@@ -650,13 +651,23 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   defp fields(%{condition: %{"type" => type}} = assigns)
        when type in ["header", "headers", "query"] do
     name_key = assigns.opts.name_key
-    names = Map.get(assigns.opts.name_suggestions, type, [])
+    recorded = Map.get(assigns.opts.name_suggestions, type, [])
     operator = selected_operator(assigns.condition, operators(type))
+
+    # A header condition offers the recorded names, then the common
+    # request headers, and the typical values of the header it names.
+    {names, values} =
+      if type == "query",
+        do: {recorded, nil},
+        else:
+          {HeaderSuggestions.names(:request, recorded),
+           HeaderSuggestions.values(:request, to_text(Map.get(assigns.condition, name_key)))}
 
     assigns =
       assign(assigns,
         name_key: name_key,
         names: names,
+        values: values,
         noun: if(type == "query", do: "Parameter name", else: "Header name"),
         exists?: operator == "exists",
         value_state: value_state(assigns.opts, assigns.key)
@@ -694,6 +705,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
           condition={@condition}
           opts={@opts}
           aria_label="Value"
+          suggestions={@values}
           placeholder={
             if(@value_state == :open and not @opts.masking.permitted,
               do: "Enter a new value (stored value hidden)",
@@ -1104,7 +1116,12 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   end
 
   defp fields(%{condition: %{"type" => "response_header"}} = assigns) do
-    assigns = assign(assigns, :operators, @var_operators)
+    assigns =
+      assign(assigns,
+        operators: @var_operators,
+        names: HeaderSuggestions.names(:response),
+        values: HeaderSuggestions.values(:response, to_text(Map.get(assigns.condition, "name")))
+      )
 
     ~H"""
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -1115,6 +1132,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         opts={@opts}
         label="Header name"
         placeholder="e.g. content-type"
+        suggestions={@names}
       />
       <.field_select
         key={@key}
@@ -1132,6 +1150,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         label="Value"
+        suggestions={@values}
         placeholder="value"
       />
     </div>

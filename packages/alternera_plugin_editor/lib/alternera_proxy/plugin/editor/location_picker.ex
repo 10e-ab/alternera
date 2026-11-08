@@ -60,6 +60,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   import AlterneraProxy.Plugin.Editor, only: [icon: 1]
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.RowError
@@ -281,7 +282,9 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   them (JSON, or nil without any): the source exchange's header and query
   names (`PipelinesLive.NameHints`), its bodies' JSON paths, and the
   parameters of the pipeline's path template (`:path`, which the pipeline
-  editor adds). Names only, never values.
+  editor adds). Names only, never values. A header kind offers the
+  recorded names first, then the common ones
+  (`Editor.HeaderSuggestions`), so it suggests something with no exchange.
 
   `"vars"` are the variables the pipeline's steps name (`:vars`).
   `"template"` is not JSON but the `${…}` references the pipeline knows
@@ -299,8 +302,8 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
 
     %{
       "query" => encode.(names.(:query)),
-      "request_headers" => encode.(names.(:request_headers)),
-      "response_headers" => encode.(names.(:response_headers)),
+      "request_headers" => HeaderSuggestions.names_json(:request, names.(:request_headers)),
+      "response_headers" => HeaderSuggestions.names_json(:response, names.(:response_headers)),
       "request_body" => encode.(Map.get(json_paths, :request, [])),
       "response_body" => encode.(Map.get(json_paths, :response, [])),
       "vars" => encode.(names.(:vars)),

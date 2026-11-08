@@ -141,9 +141,10 @@ reserved; the runner treats a halt as an invalid result.
 `AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
 `Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
 rule and the failed-call body cap, which `Runner.Error` delegates to),
-`Input`, `ValueType`, `JsonPath`, `Template` and
+`Input`, `ValueType`, `JsonPath`, `Template`,
 `Variables`, the template language `HttpUtils.resolve_variables/2`
-delegates to, and `Test` with `Test.Contract`, the kit a plugin's own
+delegates to, `HeaderCatalogue`, the common request and response headers
+an editor suggests (<<plugin-sdk-header-suggestions>>), and `Test` with `Test.Contract`, the kit a plugin's own
 suite checks the contract with (a context, `run/5` the way the runner
 calls a phase, the result shapes as predicates, and `plugin_contract/2`,
 the `describe` block of tests the proxy's
@@ -403,6 +404,31 @@ settings as lists and names each by a key of its own. Without a host the
 picker and the rows draw a note, `types/1` answers `[]` and
 `default_condition/1` a bare condition. The Response cache editor draws
 its two lists through it.
+
+[[plugin-sdk-header-suggestions]]
+Header fields suggest from `Plugin.HeaderCatalogue`, data compiled into
+the SDK with no LiveView in it: per side (`:request`, `:response`) the
+common header names, spelled as documentation spells them
+(`Content-Type`) and sorted ignoring case, each with a description and
+its typical values, each value with a description too. The framing
+headers (`Content-Length`, `Transfer-Encoding`, `Connection`, `TE`,
+`Upgrade`, `Keep-Alive`) are left out. `values/2` finds a header's
+values by a name in any case and with blanks around it, `[]` for one
+it does not know. The editor package's `Editor.HeaderSuggestions` turns
+it into the entries `SuggestInput` reads: `names/2` puts the recorded
+names first (a list of names, or the `{name, value}` pairs of
+`PipelinesLive.NameHints`), described as `In the source exchange`, then
+the catalogue's, leaving out a name already there in another case
+(`merge/1`, where the first spelling wins); `values/2` gives nil for a
+header without values, so the input renders plain. A value field does
+not watch its name field in the browser: the editor computes its list
+from the name the row holds on the server, so it follows the name's
+`phx-change` on the next render, and the hook mounts when an input that
+had no suggestions gets some. `LocationPicker.hints/2` gives its header
+kinds `names/2`; the Rewrite, Request and Respond editors, the
+condition editor's header conditions, the Replay screen and a probe
+test's request headers use it directly. Nothing lets a plugin add
+headers to the catalogue yet.
 
 Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart

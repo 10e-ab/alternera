@@ -10,7 +10,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     * **Headers**, name and value rows (values are templates), added with
       `add_header` and removed with `remove_header`. A row without a name
       is kept as typed and refused by name on save, as in the Respond
-      editor.
+      editor. A name suggests the common request headers and a value the
+      typical values of its row's header (`Editor.HeaderSuggestions`).
     * **Send a body** and **From** (`source`, optional: without it the call
       has no body), the `LocationPicker` the Transform editor uses, bounded
       by the side of the step's section, and stored explicitly: the
@@ -56,8 +57,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   with `PipelinesLive.Editor.notify_step_settings_changed/2`.
   """
   use AlterneraProxyWeb, :live_component
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Request
@@ -480,6 +483,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         outputs: Request.outputs(),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        header_names: HeaderSuggestions.names_json(:request),
         input_class: @input_class,
         select_class: @select_class
       )
@@ -554,31 +558,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
             id={"#{@prefix}-header-#{row}"}
             class="mt-1 flex items-center gap-2"
           >
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-header-#{row}-name"}
               name={"#{@prefix}-header-#{row}-name"}
               value={text(header["name"])}
+              suggestions={@header_names}
               placeholder="Name"
               aria-label={"Header #{row + 1} name"}
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
-              class={[@input_class, "flex-1 min-w-0 font-mono"]}
+              class={[@input_class, "font-mono"]}
+              wrapper_class="flex-1 min-w-0"
             />
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-header-#{row}-value"}
               name={"#{@prefix}-header-#{row}-value"}
               value={text(header["value"])}
+              suggestions={HeaderSuggestions.values(:request, text(header["name"]))}
               placeholder="Value"
               aria-label={"Header #{row + 1} value"}
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
-              class={[@input_class, "flex-1 min-w-0 font-mono"]}
+              class={[@input_class, "font-mono"]}
+              wrapper_class="flex-1 min-w-0"
             />
             <button
               type="button"
