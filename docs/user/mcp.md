@@ -417,8 +417,10 @@ A tenant administrator may replace a tool's description, and the pipeline
 guide's core and topics, for their tenant on the Assistant group's
 [Context](assistant.md#context-and-notes) page. The list a client
 gets from `tools/list` in that tenant carries those descriptions, and
-`get_pipeline_guide` those texts, for every client alike; a tool's input
-schema and what it does are never changed.
+`get_pipeline_guide` those texts, for every client alike, so the agents
+other members connect with their own keys read the edited texts too. A
+tool's input schema and what it does are never changed: a description
+can steer what an agent tries, never what the tool allows it.
 
 ### Working in a shared draft
 

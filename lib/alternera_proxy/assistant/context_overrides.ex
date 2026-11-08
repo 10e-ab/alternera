@@ -108,6 +108,10 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
         overrides
 
       :miss ->
+        # Taken before the read, so a write that lands during it keeps
+        # this read's rows out of the cache (`SettingsCache.put_context_overrides/3`).
+        generation = SettingsCache.context_overrides_generation(tenant_id)
+
         case read(tenant_id) do
           {:ok, rows} ->
             overrides =
@@ -116,7 +120,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
                  %{text: row.text, shipped_hash: row.shipped_hash, updated_at: row.updated_at}}
               end)
 
-            SettingsCache.put_context_overrides(tenant_id, overrides)
+            SettingsCache.put_context_overrides(tenant_id, overrides, generation)
             overrides
 
           {:error, error} ->

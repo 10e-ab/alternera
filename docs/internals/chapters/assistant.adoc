@@ -675,7 +675,12 @@ is a per-tenant constant, so a provider's prefix cache holds from turn to
 turn. The rows are one entry of the settings cache
 (`SettingsCache.get_context_overrides/1`, `{:context_overrides,
 tenant_id}`), filled on a miss, dropped by a write's after-transaction
-hook and by the full refresh as the recipes' entry is. Nothing here is
+hook and by the full refresh as the recipes' entry is. A drop first
+raises the tenant's `{:context_overrides_generation, tenant_id}` counter;
+the reader takes the counter before it reads the rows and, after caching
+them, removes the entry again when the counter moved
+(`SettingsCache.put_context_overrides/3`), so rows read before a write
+that committed during the read never stay cached. Nothing here is
 safety: what the assistant may do is enforced in the tools
 (`ToolScope`, the cards), never in the prompt, and the conversation key
 may read the rows and never write them (`Validations.NotByAssistant`,

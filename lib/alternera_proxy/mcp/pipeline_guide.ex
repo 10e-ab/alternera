@@ -759,6 +759,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       "recipes" -> nil
       "recipe:" <> _slug -> nil
       "large_bodies" -> "guide:large-bodies"
+      # Any other topic, including one that `topic_or_recipe/2` serves as a
+      # recipe by its slug (`tenant/x`, `throttle/y`). Such a key fails
+      # `ContextOverride.Part`, so no override row can carry it and the
+      # lookup finds none: the recipe is served as it is.
       slug -> "guide:" <> slug
     end
   end

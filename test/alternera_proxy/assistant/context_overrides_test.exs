@@ -145,6 +145,20 @@ defmodule AlterneraProxy.Assistant.ContextOverridesTest do
     assert ContextOverrides.for_tenant(tenant.id) == %{}
   end
 
+  test "rows read before a drop are not left in the cache", %{tenant: tenant} do
+    # A reader took the generation, then a write committed and dropped the
+    # entry before the reader cached what it had read.
+    generation = SettingsCache.context_overrides_generation(tenant.id)
+    :ok = SettingsCache.drop_context_overrides(tenant.id)
+
+    :ok = SettingsCache.put_context_overrides(tenant.id, %{"guide:core" => :old}, generation)
+    assert :miss = SettingsCache.get_context_overrides(tenant.id)
+
+    current = SettingsCache.context_overrides_generation(tenant.id)
+    :ok = SettingsCache.put_context_overrides(tenant.id, %{}, current)
+    assert {:ok, %{}} = SettingsCache.get_context_overrides(tenant.id)
+  end
+
   describe "the system prompt" do
     test "is a template with placeholders, filled per conversation", %{
       tenant: tenant,

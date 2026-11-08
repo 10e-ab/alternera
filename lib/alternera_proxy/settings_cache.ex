@@ -387,10 +387,42 @@ defmodule AlterneraProxy.SettingsCache do
     ArgumentError -> :miss
   end
 
-  @doc "Caches a tenant's assistant context overrides (`get_context_overrides/1`)."
-  @spec put_context_overrides(String.t(), map()) :: :ok
-  def put_context_overrides(tenant_id, overrides) when is_map(overrides) do
-    :ets.insert(table_name(), {{:context_overrides, normalize_tenant_id(tenant_id)}, overrides})
+  @doc """
+  The tenant's context-override generation: a counter every drop of its
+  cached overrides raises. A reader takes it before reading the rows and
+  hands it to `put_context_overrides/3`, which then caches nothing when a
+  write dropped the entry in between.
+  """
+  @spec context_overrides_generation(String.t()) :: non_neg_integer()
+  def context_overrides_generation(tenant_id) do
+    case :ets.lookup(
+           table_name(),
+           {:context_overrides_generation, normalize_tenant_id(tenant_id)}
+         ) do
+      [{_, generation}] -> generation
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc """
+  Caches a tenant's assistant context overrides (`get_context_overrides/1`)
+  as read at `generation` (`context_overrides_generation/1`). When a drop
+  raised the generation since, the rows read may be older than the write
+  behind that drop, so the entry is removed again and the next read loads
+  them afresh. The drop raises the counter before it deletes, so whichever
+  of the two runs last, no stale map stays cached.
+  """
+  @spec put_context_overrides(String.t(), map(), non_neg_integer()) :: :ok
+  def put_context_overrides(tenant_id, overrides, generation) when is_map(overrides) do
+    key = {:context_overrides, normalize_tenant_id(tenant_id)}
+    :ets.insert(table_name(), {key, overrides})
+
+    if context_overrides_generation(tenant_id) != generation do
+      :ets.delete(table_name(), key)
+    end
+
     :ok
   rescue
     ArgumentError ->
@@ -398,13 +430,23 @@ defmodule AlterneraProxy.SettingsCache do
       :ok
   end
 
-  @doc "Drops a tenant's cached context overrides, so the next read loads them again."
+  @doc """
+  Drops a tenant's cached context overrides, so the next read loads them
+  again, and raises the tenant's generation first
+  (`context_overrides_generation/1`).
+  """
   @spec drop_context_overrides(String.t()) :: :ok
   def drop_context_overrides(tenant_id) do
-    :ets.delete(table_name(), {:context_overrides, normalize_tenant_id(tenant_id)})
-    :ok
+    drop_context_overrides_entry(table_name(), normalize_tenant_id(tenant_id))
   rescue
     ArgumentError -> :ok
+  end
+
+  defp drop_context_overrides_entry(table, normalized_id) do
+    generation = {:context_overrides_generation, normalized_id}
+    :ets.update_counter(table, generation, 1, {generation, 0})
+    :ets.delete(table, {:context_overrides, normalized_id})
+    :ok
   end
 
   @doc """
@@ -690,7 +732,7 @@ defmodule AlterneraProxy.SettingsCache do
     :ets.delete(table, {:body_matching_enabled, normalized_id})
     :ets.delete(table, {:conventions, normalized_id})
     :ets.delete(table, {:recipes, normalized_id})
-    :ets.delete(table, {:context_overrides, normalized_id})
+    drop_context_overrides_entry(table, normalized_id)
     :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
