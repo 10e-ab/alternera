@@ -1,16 +1,24 @@
 defmodule AlterneraProxy.Pipelines.RecipeIndex do
   @moduledoc """
-  The pipeline recipes as an index a model searches, one entry per
-  `#####` section of the guide's recipe files
-  (`lib/alternera_proxy/mcp/docs/pipeline_recipes.md` and
-  `pipeline_large_bodies.md`), built at compile time.
+  The pipeline recipes as an index a model searches, from three sources:
+
+    * **shipped**: one entry per `#####` section of the guide's recipe
+      files (`lib/alternera_proxy/mcp/docs/pipeline_recipes.md` and
+      `pipeline_large_bodies.md`), built at compile time;
+    * **plugin**: the recipes an installed plugin declares with `use
+      AlterneraProxy.Plugin, recipes: "…"` (`RecipeIndex.Source.plugin/1`),
+      slugged `<plugin id>/<slug>`, read from the plugin's module;
+    * **tenant**: a tenant's own recipes (`Pipelines.Recipe`, the ones that
+      are not stale, through the per-node cache of
+      `Pipelines.Recipes.for_tenant/1`), slugged `tenant/<slug>`, wherever
+      a function takes `tenant_id`.
 
   A section is a heading, a description paragraph, then its YAML blocks
   (a pipeline and its tests). The description paragraph may hold
   `category: <word>` and `labels: key=value, key=value` lines; they feed
   the search and are stripped from the text served (`text/1`). The slug
   comes from the heading as the guide's topics' do: lowercase, every run
-  of other characters an underscore.
+  of other characters an underscore (`AlterneraProxy.Plugin.Recipes`).
 
   Searching (`search/2`) scores with `AlterneraProxy.TextSearch`: title
   12, description 6, category and label words 6, the section's text 1
@@ -21,14 +29,14 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   MCP tools because the assistant's conversation reads it too, and the
   MCP tools depend on the assistant.
 
-  A tenant's own recipes (`Pipelines.Recipe`, the ones that are not
-  stale, through the per-node cache of `Pipelines.Recipes.for_tenant/1`)
-  join the shipped ones wherever a function takes `tenant_id`: their
-  slugs are `tenant/<slug>`, they come after the shipped ones in a list,
-  and a search or a hint ranks them first on a tie, so a tenant's own
-  way of doing a thing wins over the shipped one that scores the same.
+  **The tenant's wins.** A tenant recipe is the house way: in a search or
+  a hint it comes first on a tie, and one saved under a shipped or plugin
+  recipe's slug replaces it (`shadowed/1`): `fetch/2` of the bare slug
+  serves the tenant's, and the shipped one leaves the search and the
+  hints while the tenant's stands.
   """
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex.Source
   alias AlterneraProxy.Pipelines.Recipes
@@ -67,18 +75,44 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
 
   @entries Enum.flat_map(@files, fn {topic, path} -> Source.parse(File.read!(path), topic) end)
 
-  @doc "Every shipped recipe, in file order."
-  @spec entries() :: [entry()]
-  def entries, do: @entries
+  @doc "The recipes of the guide's own files, in file order."
+  @spec shipped() :: [entry()]
+  def shipped, do: @entries
 
-  @doc "Every shipped recipe, then the tenant's own that are not stale, by title."
+  @doc """
+  The recipes the installed plugins declare (`PluginRegistry.all/0`,
+  `Source.plugin/1`), in the registry's order. Read from the modules on
+  each call: a few small files, parsed in well under a millisecond.
+  """
+  @spec plugin_entries() :: [entry()]
+  def plugin_entries, do: Enum.flat_map(PluginRegistry.all(), &Source.plugin/1)
+
+  @doc "Every shipped recipe: the guide's files, then the plugins', in that order."
+  @spec entries() :: [entry()]
+  def entries, do: @entries ++ plugin_entries()
+
+  @doc "Every shipped and plugin recipe, then the tenant's own that are not stale, by title."
   @spec entries(String.t() | nil) :: [entry()]
-  def entries(tenant_id), do: @entries ++ tenant_entries(tenant_id)
+  def entries(tenant_id), do: entries() ++ tenant_entries(tenant_id)
 
   @doc "The tenant's own recipes that are not stale, by title, as entries."
   @spec tenant_entries(String.t() | nil) :: [entry()]
   def tenant_entries(nil), do: []
   def tenant_entries(tenant_id), do: tenant_id |> Recipes.for_tenant() |> Enum.map(&entry/1)
+
+  @doc """
+  The slugs of the shipped and plugin recipes the tenant's own replace: a
+  tenant recipe of the same bare slug (`tenant/<slug>` against `<slug>`;
+  a plugin's `<id>/<slug>` has no bare twin and is never replaced).
+  """
+  @spec shadowed(String.t() | nil) :: MapSet.t(String.t())
+  def shadowed(tenant_id) do
+    tenant_id
+    |> tenant_entries()
+    |> Enum.map(fn entry -> String.replace_prefix(entry.slug, "tenant/", "") end)
+    |> MapSet.new()
+    |> MapSet.intersection(MapSet.new(@entries, & &1.slug))
+  end
 
   @doc """
   A tenant's recipe as an index entry: slug `tenant/<slug>`, and a text
@@ -94,6 +128,8 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
       labels: Map.new(recipe.labels || %{}, fn {key, value} -> {to_string(key), value} end),
       topic: "tenant",
       index?: true,
+      source: :tenant,
+      plugin: nil,
       text:
         "##### #{recipe.title}\n\n#{recipe.description}\n\n" <>
           "```yaml\n#{String.trim_trailing(recipe.pipeline_text)}\n```\n\n" <>
@@ -102,8 +138,10 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   end
 
   @doc """
-  The recipe `slug`, shipped or (`tenant/<slug>`) the tenant's own, or
-  nil. A bare slug no shipped recipe has is looked up among the tenant's.
+  The recipe `slug`, or nil: the tenant's own first (`tenant/<slug>`, or
+  a bare slug the tenant has a recipe of, which a model asks for without
+  its `tenant/` and which replaces a shipped one of the same slug), then
+  the shipped and the plugins' (`<plugin id>/<slug>`).
   """
   @spec fetch(String.t(), String.t() | nil) :: entry() | nil
   def fetch(slug, tenant_id \\ nil)
@@ -111,11 +149,9 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   def fetch("tenant/" <> _rest = slug, tenant_id),
     do: Enum.find(tenant_entries(tenant_id), &(&1.slug == slug))
 
-  # A shipped slug first; then the tenant's of that slug, which a model
-  # asks for without its `tenant/` (each local eval run did so first).
   def fetch(slug, tenant_id) do
-    Enum.find(@entries, &(&1.slug == slug)) ||
-      if tenant_id, do: fetch("tenant/" <> slug, tenant_id)
+    (tenant_id && fetch("tenant/" <> slug, tenant_id)) ||
+      Enum.find(entries(), &(&1.slug == slug))
   end
 
   @doc """
@@ -135,9 +171,11 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
 
   @doc """
   The recipes that fit `query` best, best first, at most `limit` (default
-  3), each scoring at least `min_score` (default 1). Ties keep file order.
+  3), each scoring at least `min_score` (default 1). Ties keep the
+  candidates' order: the tenant's own, then the shipped, then the plugins'.
   `text?: false` leaves the section's text out of the score. With
-  `tenant_id`, the tenant's own recipes are searched too, first on a tie.
+  `tenant_id`, the tenant's own recipes are searched too, first on a tie,
+  and a shipped recipe the tenant's replace is left out.
   """
   @spec search(String.t(), keyword()) :: [entry()]
   def search(query, opts \\ []) do
@@ -161,8 +199,18 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
     end
   end
 
-  # The tenant's own first, so a tie in the score goes to them.
-  defp candidates(tenant_id), do: tenant_entries(tenant_id) ++ @entries
+  @doc """
+  The entries a search or a hint ranks, in tie order: the tenant's own
+  first, then the shipped and the plugins' without those the tenant's
+  replace (`shadowed/1`).
+  """
+  @spec candidates(String.t() | nil) :: [entry()]
+  def candidates(nil), do: entries()
+
+  def candidates(tenant_id) do
+    shadowed = shadowed(tenant_id)
+    tenant_entries(tenant_id) ++ Enum.reject(entries(), &MapSet.member?(shadowed, &1.slug))
+  end
 
   # A plural finds its singular too: "answers" is no prefix of "Answer".
   defp tokens(query) do

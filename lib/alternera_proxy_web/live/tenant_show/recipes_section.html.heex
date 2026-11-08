@@ -17,15 +17,16 @@
       </div>
     </:action>
     <p class="text-sm text-gray-500 dark:text-gray-300">
-      The tenant's own pipeline recipes: a pipeline and the tests that prove it, which a model finds beside the shipped recipes when it searches the guide. A recipe is kept only while its tests pass; one that fails the nightly check is stale and leaves the search.
+      Every recipe a model finds in this tenant when it searches the guide: a pipeline and the tests that prove it. The shipped recipes and the plugins' are always there; this tenant's own come first, and one saved under a shipped recipe's title replaces it here. A tenant recipe is kept only while its tests pass; one that fails the nightly check is stale and leaves the search.
     </p>
   </.alternera_section>
 
   <.callout :if={@load_error} id="recipes-load-error" kind={:error}>{@load_error}</.callout>
 
-  <%!-- The editor: a new recipe, one being edited, or one filled from a
-        pipeline (Save as recipe). The two texts are the Text layouts'
-        editors, whose textareas are this form's fields. --%>
+  <%!-- The editor: a new recipe, one being edited, one filled from a
+        pipeline (Save as recipe) or from a shipped recipe (Copy to this
+        tenant). The two texts are the Text layouts' editors, whose
+        textareas are this form's fields. --%>
   <div :if={@editor} id="recipe-editor">
     <.alternera_section
       title={if @editor.recipe, do: "Edit recipe", else: "New recipe"}
@@ -163,81 +164,101 @@
 
   <div id="recipes-list">
     <.alternera_section
-      title="This tenant's recipes"
-      description={"#{length(@recipes)} of at most #{@max_per_tenant}. Size is what a model reads when it opens one; tokens are an estimate at four bytes each."}
+      title="Recipes a model finds here"
+      description={"#{length(@recipes)} of this tenant's own (at most #{@max_per_tenant}), #{@shipped_count} shipped and #{@plugin_count} from plugins. Size is what a model reads when it opens one; tokens are an estimate at four bytes each."}
     >
-      <%= if @recipes == [] do %>
-        <p id="recipes-empty" class="text-sm text-gray-500 dark:text-gray-300">
-          No recipes yet. Save one here, or from a pipeline with tests: its menu on the Pipelines page has Save as recipe.
-        </p>
-      <% else %>
-        <div class="overflow-x-auto">
-          <table id="recipes-table" class="alternera-table alternera-table-plain text-sm">
-            <thead>
-              <tr>
-                <th>Recipe</th>
-                <th>Category</th>
-                <th>Labels</th>
-                <th>Status</th>
-                <th class="text-right">Size</th>
-                <th><span class="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr :for={recipe <- @recipes} id={"recipe-#{recipe.id}"}>
-                <td class="max-w-md">
-                  <div class="font-medium text-gray-900 dark:text-white">{recipe.title}</div>
-                  <div class="text-xs text-gray-500 dark:text-gray-300">{recipe.description}</div>
-                  <div class="text-xs font-mono text-gray-500 dark:text-gray-300 break-all">
-                    tenant/{recipe.slug}
-                  </div>
-                </td>
-                <td class="whitespace-nowrap">{label(recipe.category)}</td>
-                <td>
-                  <div class="flex flex-wrap gap-1">
-                    <.alternera_badge
-                      :for={
-                        {name, value} <-
-                          Enum.sort_by(recipe.labels || %{}, &to_string(elem(&1, 0)))
-                      }
-                      color="gray"
-                    >
-                      {name}={value}
-                    </.alternera_badge>
-                  </div>
-                </td>
-                <td id={"recipe-status-#{recipe.id}"}>
-                  <%= if recipe.stale do %>
+      <p
+        :if={@recipes == []}
+        id="recipes-empty"
+        class="mb-3 text-sm text-gray-500 dark:text-gray-300"
+      >
+        This tenant has no recipes of its own yet; the shipped and plugin recipes below are always available to a model. Save one here, copy one of them to this tenant, or save a pipeline with tests from its menu on the Pipelines page (Save as recipe).
+      </p>
+      <div class="overflow-x-auto">
+        <table id="recipes-table" class="alternera-table alternera-table-plain text-sm">
+          <thead>
+            <tr>
+              <th>Recipe</th>
+              <th>Source</th>
+              <th>Category</th>
+              <th>Labels</th>
+              <th>Status</th>
+              <th class="text-right">Size</th>
+              <th><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- @rows} id={row.id} data-source={row.source}>
+              <td class="max-w-md">
+                <div class="font-medium text-gray-900 dark:text-white">{row.title}</div>
+                <div class="text-xs text-gray-500 dark:text-gray-300">{row.description}</div>
+                <div class="text-xs font-mono text-gray-500 dark:text-gray-300 break-all">
+                  recipe:{row.slug}
+                </div>
+              </td>
+              <td class="whitespace-nowrap">
+                <%= case row.source do %>
+                  <% :tenant -> %>
+                    <.alternera_badge color="blue">this tenant</.alternera_badge>
+                  <% :plugin -> %>
+                    <.alternera_badge color="purple">plugin {row.plugin}</.alternera_badge>
+                  <% :shipped -> %>
+                    <.alternera_badge color="gray">shipped</.alternera_badge>
+                <% end %>
+                <div :if={row.replaced?} class="mt-1">
+                  <.alternera_badge id={"#{row.id}-replaced"} color="amber">
+                    replaced by this tenant's
+                  </.alternera_badge>
+                </div>
+              </td>
+              <td class="whitespace-nowrap">{row.category}</td>
+              <td>
+                <div class="flex flex-wrap gap-1">
+                  <.alternera_badge
+                    :for={{name, value} <- Enum.sort_by(row.labels, &to_string(elem(&1, 0)))}
+                    color="gray"
+                  >
+                    {name}={value}
+                  </.alternera_badge>
+                </div>
+              </td>
+              <td id={"#{row.id}-status"}>
+                <%= cond do %>
+                  <% row.source != :tenant -> %>
+                    <span class="text-xs text-gray-500 dark:text-gray-300">checked at build</span>
+                  <% row.stale -> %>
                     <.alternera_badge color="orange">stale</.alternera_badge>
                     <div class="mt-1 text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap">
-                      stale: {recipe.stale_reason || "its tests failed at the last check"}
+                      stale: {row.stale_reason || "its tests failed at the last check"}
                     </div>
-                  <% else %>
+                  <% true -> %>
                     <.alternera_badge color="sky">passes</.alternera_badge>
-                  <% end %>
-                </td>
-                <td
-                  id={"recipe-size-#{recipe.id}"}
-                  class="text-right whitespace-nowrap tabular-nums"
-                >
-                  <div>{delimit(@sizes[recipe.id])} bytes</div>
-                  <div class="text-xs text-gray-500 dark:text-gray-300">
-                    ~{delimit(tokens(@sizes[recipe.id]))} tokens
-                  </div>
-                </td>
-                <td class="text-right whitespace-nowrap">
+                <% end %>
+              </td>
+              <td
+                id={"#{row.id}-size"}
+                class="text-right whitespace-nowrap tabular-nums"
+                title={"#{delimit(row.bytes)} bytes"}
+              >
+                <div>{ContextSection.size(row.bytes)}</div>
+                <div class="text-xs text-gray-500 dark:text-gray-300">
+                  ~{delimit(tokens(row.bytes))} tokens
+                </div>
+              </td>
+              <td class="text-right whitespace-nowrap">
+                <%= if row.source == :tenant do %>
                   <.actions_menu
                     :if={@can_edit? or @history?}
-                    id={"recipe-actions-#{recipe.id}"}
-                    palette_scope={recipe.title}
+                    id={"recipe-actions-#{row.recipe.id}"}
+                    palette_scope={row.title}
                   >
                     <:group :if={@can_edit? or @history?}>
                       <button
                         :if={@can_edit?}
-                        id={"recipe-edit-#{recipe.id}"}
+                        id={"recipe-edit-#{row.recipe.id}"}
                         type="button"
                         phx-click="edit"
-                        phx-value-id={recipe.id}
+                        phx-value-id={row.recipe.id}
                         phx-target={@myself}
                         class="alternera-menu-item"
                       >
@@ -246,10 +267,10 @@
                       </button>
                       <button
                         :if={@history?}
-                        id={"recipe-history-#{recipe.id}"}
+                        id={"recipe-history-#{row.recipe.id}"}
                         type="button"
                         phx-click="history"
-                        phx-value-id={recipe.id}
+                        phx-value-id={row.recipe.id}
                         phx-target={@myself}
                         class="alternera-menu-item"
                       >
@@ -259,12 +280,12 @@
                     </:group>
                     <:group :if={@can_edit?}>
                       <button
-                        id={"recipe-delete-#{recipe.id}"}
+                        id={"recipe-delete-#{row.recipe.id}"}
                         type="button"
                         phx-click="delete"
-                        phx-value-id={recipe.id}
+                        phx-value-id={row.recipe.id}
                         phx-target={@myself}
-                        data-confirm={"Delete the recipe #{recipe.title}? A model no longer finds it."}
+                        data-confirm={"Delete the recipe #{row.title}? A model no longer finds it."}
                         class="alternera-menu-item alternera-menu-item-danger"
                       >
                         <.icon name="hero-trash" class="w-4 h-4 mr-2" />
@@ -272,12 +293,24 @@
                       </button>
                     </:group>
                   </.actions_menu>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      <% end %>
+                <% else %>
+                  <.alternera_button
+                    :if={@can_edit?}
+                    id={"#{row.id}-copy"}
+                    variant="secondary"
+                    size="xs"
+                    phx-click="copy"
+                    phx-value-slug={row.slug}
+                    phx-target={@myself}
+                  >
+                    Copy to this tenant
+                  </.alternera_button>
+                <% end %>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </.alternera_section>
   </div>
 
@@ -312,7 +345,7 @@
   <div id="recipe-search">
     <.alternera_section
       title="Try a search"
-      description="The three recipes a model finds for these words in this tenant, best first: this tenant's own (stale ones left out) and the shipped ones."
+      description="The three recipes a model finds for these words in this tenant, best first: this tenant's own (stale ones left out), then the shipped ones and the plugins'."
     >
       <.form
         for={@search_form}
@@ -366,10 +399,13 @@
                   </td>
                   <td class="font-mono text-xs break-all">recipe:{entry.slug}</td>
                   <td class="whitespace-nowrap">
-                    <%= if entry.topic == "tenant" do %>
-                      <.alternera_badge color="blue">this tenant</.alternera_badge>
-                    <% else %>
-                      <.alternera_badge color="gray">shipped</.alternera_badge>
+                    <%= case entry.source do %>
+                      <% :tenant -> %>
+                        <.alternera_badge color="blue">this tenant</.alternera_badge>
+                      <% :plugin -> %>
+                        <.alternera_badge color="purple">plugin {entry.plugin}</.alternera_badge>
+                      <% _shipped -> %>
+                        <.alternera_badge color="gray">shipped</.alternera_badge>
                     <% end %>
                   </td>
                 </tr>

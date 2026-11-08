@@ -41,8 +41,10 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     guide_topic: 12_500,
     # The recipes topic: the first recipes in full and one index line for
     # each of the rest (`Pipelines.RecipeIndex`), so it keeps its size as
-    # recipes are added; a recipe:<slug> topic is any one topic.
-    recipes_topic: 6_000,
+    # recipes are added; a recipe:<slug> topic is any one topic. Raised
+    # from 6,000 on 2026-11-08 for the four plugin packages' recipes, one
+    # index line each (about 100 bytes a line; 6,017 bytes measured).
+    recipes_topic: 6_400,
     # describe_pipelines with one plugin set.
     plugin_entry: 9_500
   }

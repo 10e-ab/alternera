@@ -441,9 +441,9 @@ value answers `400`. MCP's `import_apply` takes the same four.
 
 ## Format versions
 
-A file carries `format_version: 8`. A file without the field is read as
+A file carries `format_version: 9`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 8. Please upgrade." An older file
+N. This system supports up to version 9. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts

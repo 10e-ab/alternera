@@ -33,10 +33,25 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
   end
 
-  test "every shipped recipe is indexed, with a description and a category" do
+  test "every shipped and plugin recipe is indexed, with a description and a category" do
+    shipped = RecipeIndex.shipped()
+    assert length(shipped) == 10
+    assert length(Enum.filter(shipped, & &1.index?)) == 5
+    assert Enum.all?(shipped, &(&1.source == :shipped and is_nil(&1.plugin)))
+
+    # One recipe per extracted plugin package, slugged under its id.
+    plugin = RecipeIndex.plugin_entries()
+    assert Enum.map(plugin, & &1.plugin) == ~w(throttle circuit_breaker response_cache validate)
+
+    assert Enum.all?(
+             plugin,
+             &(&1.source == :plugin and &1.index? and &1.topic == "plugin:" <> &1.plugin)
+           )
+
+    assert Enum.all?(plugin, &String.starts_with?(&1.slug, &1.plugin <> "/"))
+
     entries = RecipeIndex.entries()
-    assert length(entries) == 10
-    assert length(Enum.filter(entries, & &1.index?)) == 5
+    assert entries == shipped ++ plugin
 
     for entry <- entries do
       assert entry.description != "", entry.slug
@@ -45,7 +60,7 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
       assert RecipeIndex.Source.strip(entry.text) == entry.text, entry.slug
     end
 
-    assert entries |> Enum.map(& &1.slug) |> Enum.uniq() |> length() == 10
+    assert entries |> Enum.map(& &1.slug) |> Enum.uniq() |> length() == length(entries)
   end
 
   test "a recipe's category and labels lines go, and a YAML key of the same name stays" do
@@ -70,7 +85,7 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
     refute recipes =~ "category: "
     refute recipes =~ "<!-- index -->"
 
-    for entry <- RecipeIndex.entries(), entry.topic == "recipes" do
+    for entry <- RecipeIndex.entries(), entry.topic == "recipes" or entry.source == :plugin do
       if entry.index?,
         do: assert(recipes =~ "- recipe:#{entry.slug}: #{entry.title}."),
         else: assert(recipes =~ "##### #{entry.title}\n")

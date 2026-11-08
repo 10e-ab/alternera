@@ -577,9 +577,13 @@ kind ran. A worker process runs the loop:
   30 KB at the masked level against some 170 KB for every tool.
 . The history is loaded, the user's message appended, and the model asked
   (`Agent.Api.answer/3`), streaming. The system prompt is
-  `PageContext.api_system_prompt/1`, the guidance the CLI gets, which
-  depends only on the user, the tenant's data-access level and the
-  tenant's notes. The notes (`TenantSettings.notes`, at most 2048 bytes)
+  `ContextOverrides.system_prompt/2`: `PageContext.api_system_prompt/1`,
+  the guidance the CLI gets, which depends only on the user, the
+  tenant's data-access level and the tenant's notes, or, where the tenant
+  edited it (<<assistant-context-overrides>>), the tenant's template with
+  its placeholders filled (`PageContext.fill_template/2`: `{{user_name}}`,
+  `{{data_access}}` the level's line, `{{files}}` the files line) and the
+  notes after it. The notes (`TenantSettings.notes`, at most 2048 bytes)
   end it as "Notes from the tenant's administrators:" and their text
   (`PageContext.notes_block/1`): last, so the guidance before them is the
   same prefix in every tenant, and inside the system prompt, so the
@@ -632,7 +636,76 @@ kind ran. A worker process runs the loop:
   `Turn.Api.flatten_tools/1` and offered by `ToolProfile.offer/3`. It
   lives in `Mcp` because it reads the guide there and `Mcp` depends on
   `Assistant`, not the other way. `ContextBudgetTest` asserts that its
-  sizes equal those of the first request a conversation sends.
+  sizes equal those of the first request a conversation sends. Every
+  part is measured as the tenant reads it, and a part the tenant may edit
+  carries its key, the shipped text and its status; the tools are listed
+  one by one (`tools`), each the bytes of its whole definition against
+  the one-tool budget. The page shows a size as kilobytes of 1,024
+  bytes with one decimal (bytes under one), the exact bytes on hover, a
+  token as an estimate at four bytes and a budget in the same unit.
++
+[[assistant-context-overrides]]
+*Overrides.* A tenant replaces any of those texts with its own:
+`Assistant.ContextOverride` (table `assistant_context_overrides`, one row
+per overridden `part` per tenant, identity `unique_part`) holds the
+tenant's `text` and `shipped_hash`, the SHA-256 of the shipped text the
+override was written against. The parts are `system_prompt` (the
+template `PageContext.api_system_prompt_template/0`, the shipped prompt
+with the per-user and per-tenant lines as placeholders; the template's
+link forms are the traffic levels', the two exchange links included),
+`guide:core`, `guide:<topic>` (a topic of `PipelineGuide.topics/0`, a
+plugin's id or `large-bodies`; `PipelineGuide.part/2` says which topic is
+which part, and nil for a query, the recipes and the whole format) and
+`tool:<name>`. No row means the shipped text; Restore deletes the row and
+nothing else, so no copy of a shipped text is ever stored. An override
+counts against the budget of the part it replaces
+(`ContextOverrides.max_bytes/1`: `system_prompt`, `guide_core`,
+`guide_topic`, `largest_tool`), enforced by the resource at save, so the
+ratchet's worst case holds. `Assistant.ContextOverrides` is the one
+place a shipped text is swapped: `text/3` takes the shipped text and
+answers the override's when one exists, stale or not; `status/3` answers
+`:shipped`, `:modified`, or `:stale` when the hashes differ because a
+release changed the shipped text, in which case the Context page
+shows the part with a notice and the comparison, and the admin restores
+or keeps (`keep/4`, the new hash). The readers: `ContextOverrides.system_prompt/2`
+on both API backends and the CLI; `PipelineGuide.guide/3`, which serves
+the core and each topic through `text/3` for the call's tenant and
+leaves `guide/1` shipped; and the MCP endpoint, where
+`McpNormalizeInput.rewrite_tool_descriptions/2`, a `before_send` on a
+`tools/list` request, rewrites each listed tool's description for the
+request's tenant (`apply_to_tools/2`; the JSON or the SSE frame alike),
+so the hosted assistant, an external client and a local model read the
+same list, and `Mcp.ContextReport.tools/4` measures the same. An override
+is a per-tenant constant, so a provider's prefix cache holds from turn to
+turn. The rows are one entry of the settings cache
+(`SettingsCache.get_context_overrides/1`, `{:context_overrides,
+tenant_id}`), filled on a miss, dropped by a write's after-transaction
+hook and by the full refresh as the recipes' entry is. A drop first
+raises the tenant's `{:context_overrides_generation, tenant_id}` counter;
+the reader takes the counter before it reads the rows and, after caching
+them, removes the entry again when the counter moved
+(`SettingsCache.put_context_overrides/3`), so rows read before a write
+that committed during the read never stay cached. The full refresh
+drops each tenant's entry the same way, and a tenant it no longer finds
+loses its counter with its other entries. Nothing here is
+safety: what the assistant may do is enforced in the tools
+(`ToolScope`, the cards), never in the prompt, and the conversation key
+may read the rows and never write them (`Validations.NotByAssistant`,
+`fields: :all`, on every write action). Tenant admins write them; the
+page (`TenantShow.ContextSection`) has Edit with the live size against
+the budget, Compare (`DiffHelper.numbered_diff/2` drawn by
+`Components.VersionDiff.diff_lines/1`, the Release compare's), Restore
+and Restore all, each save and restore confirmed with the size change in
+the flash. The rows travel in the tenant settings export as its
+`assistant` section (format version 9, `Exporter.export_settings/1`
+through `ExportImport.Hooks.context_overrides/1`, since `Assistant`
+depends on `ExportImport`): the import's preview lists each part whose
+text differs here as a field of that section with a text diff, a part
+can be left out like a setting, an entry without its text or hash is
+reported by name, and the rest are written in one transaction with the
+hash each travelled with (`Hooks.import_context_overrides/3`,
+`ContextOverrides.import/3`; a refusal writes none of them), so a part
+whose shipped text differs on the importing installation shows as stale.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

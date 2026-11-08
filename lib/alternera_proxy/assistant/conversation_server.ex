@@ -91,6 +91,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.Agent.Claude
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ContextWindow
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.ConversationKey
@@ -984,7 +985,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       session_id: session_id,
       resume?: resume?,
       history_path: Paths.history_path(state.conversation.id, session_id),
-      system_prompt: PageContext.api_system_prompt(opts),
+      system_prompt: ContextOverrides.system_prompt(tenant_id, opts),
       message: message,
       # The page's area adds its tools to the compact profile's core.
       area: Turn.ToolProfile.area(page_context)
@@ -1042,7 +1043,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       stderr_path: Paths.stderr_path(state.conversation.id),
       working_dir: working_dir,
       extra_dirs: extra_dirs,
-      system_prompt: PageContext.api_system_prompt(opts),
+      system_prompt: ContextOverrides.system_prompt(tenant_id, opts),
       model: Backends.effective_model("claude_code", state.conversation.model),
       permission_mode:
         Backends.effective_permission_mode("claude_code", state.conversation.permission_mode)

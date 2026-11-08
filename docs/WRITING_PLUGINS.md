@@ -56,6 +56,34 @@ written against, and the proxy refuses to boot on another one.
 `AlterneraProxy.Plugin` documents the callbacks, and
 `AlterneraProxy.Plugin.Editor` the step editor. An editor is a LiveComponent.
 
+Three optional files go beside the module, each a path relative to the
+plugin's file, read at compile time and embedded in it:
+
+```elixir
+  use AlterneraProxy.Plugin,
+    ...,
+    docs: "docs/my_plugin.md",
+    guide: "docs/guide.md",
+    recipes: "docs/recipes.md"
+```
+
+- `docs:` is the plugin's page of the user guide (`section: Pipeline
+  plugins`, served as `plugin-<id>`; `docs/user/README.md` has the rules).
+- `guide:` is what a model reads about the plugin's steps: the proxy's
+  `get_pipeline_guide` serves it under the plugin's id after the
+  catalogue's entry (sides, settings keys). A few lines on what the
+  settings mean and how the step is paired or placed; the Validate and
+  Throttle packages under `packages/` have one each.
+- `recipes:` is whole pipelines with their tests, in the format of
+  `lib/alternera_proxy/mcp/docs/pipeline_recipes.md`: a `#####` heading,
+  a one-line description with `category:` and `labels:` lines, a pipeline
+  in a `yaml` block and its tests in another. The proxy indexes them as
+  `recipe:<plugin id>/<slug>`, finds them by a query beside its own, and
+  runs each through its save check in CI; the Assistant tab's Recipes
+  sub-tab lists them with the plugin's id. `AlterneraProxy.Plugin.Recipes`
+  reads the file, and a file it cannot index fails the build naming the
+  recipe. The SDK's contract test checks both files.
+
 ## Processes of its own
 
 A plugin that needs processes (a pool, a cache owner, OS processes behind

@@ -1810,6 +1810,54 @@ read them: they are not in the system prompt or the tool list. The
 The assistant gains one tool, `save_recipe`, behind a card; the
 Configuration-only count budget went from 167 to 168 for it.
 
+## 29. Overrides, plugin recipes, and a tenant recipe over a shipped slug (2026-11-08)
+
+The add-only rule of `docs/ASSISTANT_CONTEXT_ANALYSIS.md` §4 was reversed:
+every part a model reads (the system prompt, the guide's core and
+topics, each tool's description) can be replaced per tenant
+(`Assistant.ContextOverride`), a plugin brings a guide topic and
+recipes (`use AlterneraProxy.Plugin, guide:, recipes:`; the four
+extracted packages each carry one), and a tenant recipe saved under a
+shipped recipe's slug now wins (`RecipeIndex.fetch/2` tenant-first,
+shadowed shipped entries left out of a search).
+
+**The task.** `tenant_recipe_over_shipped` seeds the tenant's own "Set
+a request header": the shipped title, so the same slug, whose pipeline
+sets the asked-for header and a second standard one, `X-Request-Source:
+proxy`, which the description says every such pipeline sends. The prompt
+asks for X-Team on 'orders api' "the way we set request headers here";
+the check needs both headers. Three runs, compact tools, the local model
+with thinking off, beside `tenant_recipe_used` as the control:
+
+| | Passed | Model s/run | Calls/run | Recipes read/run | Input tokens/run |
+|---|---|---|---|---|---|
+| `tenant_recipe_over_shipped` | 1/3 | 24 | 7.7 | 1.3 | 60,700 |
+| `tenant_recipe_used` | 2/3 | 23 | 8.7 | 0.7 | 71,500 |
+
+**The lookup does what it should; the copy is the model's.** In all
+three runs the message's hint named `tenant/set_a_request_header` first,
+the model asked for `recipe:set_a_request_header` (the bare slug), and
+the answer was the tenant's text with both headers. In the run that
+passed it copied the recipe whole; in the two that failed it kept the
+header the user named and dropped the second row, then checked and
+saved a pipeline that passed its own test. The retrieval, which is what
+the change is for, held 3/3; whether a model copies a house recipe's
+extra rows is the same question §28 left open for the shipped ones.
+
+**One failure of the control was a slug again.** `tenant_recipe_used`
+failed once because the model asked `get_pipeline_guide` for topic
+`tenant/add_the_standard_tracing_header`, without the `recipe:`, was
+told there is no such topic, and wrote the pipeline from the guide with
+a header of its own. `PipelineGuide.guide/3` now serves a recipe for a
+topic that is no topic but a recipe's slug, bare or with its `tenant/`
+or `<plugin id>/`; the two runs after the change passed at 4–6 calls.
+
+**What the change costs a request.** Nothing: an override is a
+per-tenant constant, so the prompt prefix a provider caches holds, and
+a tenant that edits nothing reads the shipped texts. The `recipes` topic
+grew by the four plugin recipes' index lines, 6,017 bytes measured, and
+its budget went from 6,000 to 6,400 for them.
+
 ## Sources
 
 **Tool and agent design**

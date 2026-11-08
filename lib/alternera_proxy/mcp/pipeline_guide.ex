@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   """
 
   alias AlterneraProxy.Assistant.ContextBudget
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -42,45 +43,62 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   # Whole pipelines with a test each, for a model to copy rather than
   # assemble from the topics; `test/unit/mcp/pipeline_recipes_test.exs`
   # checks each and runs its test. The topic holds the sections before the
-  # file's `<!-- index -->` line in full and one line for each after it, so
-  # it keeps its size as recipes are added (`RecipeIndex`).
+  # file's `<!-- index -->` line in full and one line for each after it
+  # (the plugins' recipes among them), so it keeps its size as recipes are
+  # added (`RecipeIndex`).
   @recipes_path Path.join(__DIR__, "docs/pipeline_recipes.md")
   @external_resource @recipes_path
-  @recipes (fn ->
-              [head | _tail] =
-                @recipes_path |> File.read!() |> String.split("<!-- index -->", parts: 2)
-
-              RecipeIndex.strip(head)
-            end).()
+  @recipes_intro @recipes_path |> File.read!() |> RecipeIndex.Source.intro()
 
   @doc """
   The recipes topic: whole pipelines for common changes, each with a
-  passing test, then an index of the others (`recipe:<slug>` serves one).
+  passing test, then an index of the others, the plugins' included
+  (`recipe:<slug>` serves one).
   """
   @spec recipes() :: String.t()
-  def recipes do
-    index =
-      RecipeIndex.entries()
-      |> Enum.filter(& &1.index?)
-      |> Enum.map_join("\n", &RecipeIndex.line/1)
-
-    String.trim_trailing(@recipes) <>
-      "\n\n#### More recipes\nRead one with get_pipeline_guide topic recipe:<slug>.\n" <>
-      index <> "\n"
-  end
+  def recipes, do: recipes(nil)
 
   @doc """
-  `recipes/0` with the tenant's own recipes (`RecipeIndex.tenant_entries/1`)
-  after it, one index line each, as many as the topic's budget
-  (`Assistant.ContextBudget`, `recipes_topic`) holds; a last line says how
-  many more there are and how to find them. A tenant may keep 200, and the
-  topic is read whole, so it keeps its size whatever the tenant writes.
+  `recipes/0` in a tenant: a shipped recipe the tenant's own replaces
+  (`RecipeIndex.shadowed/1`) is served as the tenant's, in full or as its
+  index line, and the tenant's other recipes
+  (`RecipeIndex.tenant_entries/1`) follow, one index line each, as many
+  as the topic's budget (`Assistant.ContextBudget`, `recipes_topic`)
+  holds; a last line says how many more there are and how to find them. A
+  tenant may keep 200, and the topic is read whole, so it keeps its size
+  whatever the tenant writes.
   """
   @spec recipes(String.t() | nil) :: String.t()
   def recipes(tenant_id) do
-    case RecipeIndex.tenant_entries(tenant_id) do
-      [] -> recipes()
-      entries -> tenant_index(recipes() <> "\n#### This tenant's recipes\n", entries)
+    tenant = RecipeIndex.tenant_entries(tenant_id)
+    shadowed = RecipeIndex.shadowed(tenant_id)
+    # A shipped slug the tenant's replace, as the tenant's entry.
+    replace = fn entry ->
+      if MapSet.member?(shadowed, entry.slug),
+        do: Enum.find(tenant, entry, &(&1.slug == "tenant/" <> entry.slug)),
+        else: entry
+    end
+
+    # In full: the recipes file's own, before its index line; as a line:
+    # every index entry, the plugins' among them. The large-bodies recipe
+    # stays in its own topic.
+    entries = RecipeIndex.entries()
+    full = Enum.filter(entries, &(&1.topic == "recipes" and not &1.index?))
+    index = Enum.filter(entries, & &1.index?)
+
+    head =
+      String.trim_trailing(@recipes_intro) <>
+        "\n\n" <>
+        Enum.map_join(full, "\n\n", &(&1 |> replace.() |> Map.fetch!(:text))) <>
+        "\n\n#### More recipes\nRead one with get_pipeline_guide topic recipe:<slug>.\n" <>
+        Enum.map_join(index, "\n", &(&1 |> replace.() |> RecipeIndex.line())) <> "\n"
+
+    case Enum.reject(
+           tenant,
+           &MapSet.member?(shadowed, String.replace_prefix(&1.slug, "tenant/", ""))
+         ) do
+      [] -> head
+      rest -> tenant_index(head <> "\n#### This tenant's recipes\n", rest)
     end
   end
 
@@ -707,11 +725,49 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   @doc """
   `guide/2` in a tenant: the recipes topic, topic `recipe:<slug>` and a
   query take the tenant's own recipes too (`RecipeIndex`, slugs
-  `tenant/<slug>`). What `get_pipeline_guide` answers.
+  `tenant/<slug>`), and the core and every topic are served as the tenant
+  edited them (`Assistant.ContextOverrides`, parts `guide:core` and
+  `guide:<topic>`, `part/1`). What `get_pipeline_guide` answers.
   """
   @spec guide(String.t() | nil, String.t() | nil, String.t() | nil) ::
           {:ok, String.t()} | {:error, String.t()}
-  def guide("recipe:" <> slug, _query, tenant_id) do
+  def guide(topic, query, tenant_id) when is_binary(tenant_id) do
+    case {shipped_guide(topic, query, tenant_id), part(topic, query)} do
+      {{:ok, text}, part} when is_binary(part) ->
+        {:ok, ContextOverrides.text(tenant_id, part, text)}
+
+      {answer, _not_a_part} ->
+        answer
+    end
+  end
+
+  def guide(topic, query, tenant_id), do: shipped_guide(topic, query, tenant_id)
+
+  @doc """
+  The part (`Assistant.ContextOverrides`) a tenant may edit `topic` as:
+  `guide:core` for none, `guide:<slug>` for a topic, a plugin's id or
+  `large-bodies`; nil for a query, the recipes (edited on the Recipes
+  sub-tab) and the whole format.
+  """
+  @spec part(String.t() | nil, String.t() | nil) :: String.t() | nil
+  def part(topic, query) when query not in [nil, ""] and topic in [nil, "", "recipes"], do: nil
+  def part(topic, _query) when topic in [nil, ""], do: "guide:core"
+
+  def part(topic, _query) do
+    case topic |> String.trim() |> String.downcase() do
+      "all" -> nil
+      "recipes" -> nil
+      "recipe:" <> _slug -> nil
+      "large_bodies" -> "guide:large-bodies"
+      # Any other topic, including one that `topic_or_recipe/2` serves as a
+      # recipe by its slug (`tenant/x`, `throttle/y`). Such a key fails
+      # `ContextOverride.Part`, so no override row can carry it and the
+      # lookup finds none: the recipe is served as it is.
+      slug -> "guide:" <> slug
+    end
+  end
+
+  defp shipped_guide("recipe:" <> slug, _query, tenant_id) do
     case RecipeIndex.fetch(slug |> String.trim() |> String.downcase(), tenant_id) do
       nil ->
         {:error,
@@ -724,13 +780,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     end
   end
 
-  def guide(topic, query, tenant_id) when query in [nil, ""] do
+  defp shipped_guide(topic, query, tenant_id) when query in [nil, ""] do
     if topic |> to_string() |> String.trim() |> String.downcase() == "recipes",
       do: {:ok, recipes(tenant_id)},
-      else: guide(topic)
+      else: topic_or_recipe(topic, tenant_id)
   end
 
-  def guide(topic, query, tenant_id) when topic in [nil, "", "recipes"] do
+  defp shipped_guide(topic, query, tenant_id) when topic in [nil, "", "recipes"] do
     case RecipeIndex.search(query, tenant_id: tenant_id) do
       [] ->
         {:ok,
@@ -744,7 +800,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     end
   end
 
-  def guide(topic, _query, _tenant_id), do: guide(topic)
+  defp shipped_guide(topic, _query, tenant_id), do: topic_or_recipe(topic, tenant_id)
+
+  # A topic that is no topic but a recipe's slug, bare or with its
+  # `tenant/` or `<plugin id>/`, serves that recipe: a model asked for
+  # `tenant/<slug>` without the `recipe:` and, told there was no such
+  # topic, wrote the pipeline from the guide instead (eval, 2026-11-08).
+  defp topic_or_recipe(topic, tenant_id) do
+    with {:error, message} <- guide(topic),
+         nil <- RecipeIndex.fetch(topic |> String.trim() |> String.downcase(), tenant_id) do
+      {:error, message}
+    else
+      {:ok, text} -> {:ok, text}
+      entry -> {:ok, RecipeIndex.text(entry)}
+    end
+  end
 
   # The tenant's slugs are not listed in an error: a tenant may keep 200.
   defp tenant_named(tenant_id) do
@@ -832,13 +902,18 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   end
 
   # A plugin may carry a brief for a model writing its steps (`brief/0`,
-  # optional): the Script plugin's is the Lua it runs.
+  # optional): the Script plugin's is the Lua it runs. One from another
+  # package carries its notes as its guide (`guide/0`, from `use
+  # AlterneraProxy.Plugin, guide: "…"`), served after the catalogue's entry.
   defp plugin_topic(plugin, _id) do
     Code.ensure_loaded(plugin)
 
-    if function_exported?(plugin, :brief, 0),
-      do: plugin(plugin) <> "\n" <> plugin.brief(),
-      else: plugin(plugin)
+    brief = if function_exported?(plugin, :brief, 0), do: plugin.brief()
+    guide = if function_exported?(plugin, :guide, 0), do: plugin.guide()
+
+    [plugin(plugin), brief, guide]
+    |> Enum.reject(&(&1 in [nil, ""]))
+    |> Enum.map_join("\n", &String.trim_trailing/1)
   end
 
   @doc "The pipeline format, as the MCP tool `get_pipeline_guide` returns it."

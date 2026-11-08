@@ -34,7 +34,9 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
     description:
       "Caches the response of the rest of the exchange: a hit answers here and skips to After below its Close; a miss runs on and its Close in After keeps the response. Before only.",
     feature: nil,
-    docs: "../../../docs/response_cache.md"
+    docs: "../../../docs/response_cache.md",
+    guide: "../../../docs/guide.md",
+    recipes: "../../../docs/recipes.md"
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Checks

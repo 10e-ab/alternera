@@ -26,14 +26,17 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
   end
 
   @doc "The contract tests for `plugin`; `settings:` adds settings to try."
-  # The branches credo counts are the bodies of the tests the macro writes,
-  # one `describe` of nine; splitting the quote would scatter them.
+  # The branches and the length credo counts are the bodies of the tests
+  # the macro writes, one `describe` of ten; splitting the quote would
+  # scatter them.
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defmacro plugin_contract(plugin, opts \\ []) do
     settings = Keyword.get(opts, :settings, [])
 
+    # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
     quote bind_quoted: [plugin: plugin, extra_settings: settings] do
       alias AlterneraProxy.Plugin.Error, as: PluginError
+      alias AlterneraProxy.Plugin.Recipes, as: PluginRecipes
       alias AlterneraProxy.Plugin.Test, as: PluginTest
 
       @contract_plugin plugin
@@ -171,6 +174,16 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
               for type <- raises,
                   do: assert(type == :others or PluginError.valid_type?(type))
             end
+          end
+        end
+
+        test "a guide topic and a recipes file, when declared, are text the proxy can serve" do
+          guide = PluginTest.call(@contract_plugin, :guide, [])
+          assert is_nil(guide) or (is_binary(guide) and String.trim(guide) != "")
+
+          case PluginTest.call(@contract_plugin, :recipes, []) do
+            nil -> :ok
+            recipes -> assert PluginRecipes.problems(recipes) == []
           end
         end
 

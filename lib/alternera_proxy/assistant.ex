@@ -6,9 +6,11 @@ defmodule AlterneraProxy.Assistant do
 
   This domain holds what is persisted: `Assistant.Conversation` (one per chat,
   personal to its user), `Assistant.Message` (one row per transcript event)
-  and `Assistant.TenantSettings` (a tenant's switch, who may use it, and its
+  `Assistant.TenantSettings` (a tenant's switch, who may use it, and its
   own API backends and notes; every save is kept as a
-  `TenantSettings.Version`). Detection of the agent and the licensing gate are
+  `TenantSettings.Version`) and `Assistant.ContextOverride` (a tenant's own
+  text for a part of what the model reads, resolved by
+  `Assistant.ContextOverrides`). Detection of the agent and the licensing gate are
   `Assistant.Availability`; who may use it where, on which backend, is
   `Assistant.Access`; the conversation's API key is
   `Assistant.ConversationKey`.
@@ -34,5 +36,6 @@ defmodule AlterneraProxy.Assistant do
     resource AlterneraProxy.Assistant.Conversation
     resource AlterneraProxy.Assistant.Message
     resource AlterneraProxy.Assistant.TenantSettings
+    resource AlterneraProxy.Assistant.ContextOverride
   end
 end

@@ -6,7 +6,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
   describe "current_version/0" do
     # Version 8 carries the tenant's pipeline recipes.
     test "returns 8" do
-      assert Format.current_version() == 8
+      assert Format.current_version() == 9
     end
   end
 
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
       assert Format.supported?(6)
       assert Format.supported?(7)
       assert Format.supported?(8)
-      refute Format.supported?(9)
+      refute Format.supported?(10)
     end
 
     test "returns false for version 0" do
@@ -49,7 +49,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 8"
+      assert message =~ "This system supports up to version 9"
       assert message =~ "Please upgrade"
     end
 

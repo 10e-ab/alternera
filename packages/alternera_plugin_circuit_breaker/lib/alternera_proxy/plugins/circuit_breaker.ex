@@ -32,7 +32,9 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
     description:
       "Guards the rest of the exchange: refuses while the breaker is open, and its Close in After counts the response's status. Before only.",
     feature: nil,
-    docs: "../../../docs/circuit_breaker.md"
+    docs: "../../../docs/circuit_breaker.md",
+    guide: "../../../docs/guide.md",
+    recipes: "../../../docs/recipes.md"
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing

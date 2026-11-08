@@ -31,7 +31,9 @@ defmodule AlterneraProxy.Plugins.Throttle do
     description:
       "Throttles the rest of the exchange: waits for a turn here and holds it until its Close in After. Before only.",
     feature: nil,
-    docs: "../../../docs/throttle.md"
+    docs: "../../../docs/throttle.md",
+    guide: "../../../docs/guide.md",
+    recipes: "../../../docs/recipes.md"
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing

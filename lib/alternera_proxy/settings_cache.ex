@@ -372,6 +372,84 @@ defmodule AlterneraProxy.SettingsCache do
   end
 
   @doc """
+  A tenant's assistant context overrides by part, as
+  `Assistant.ContextOverrides` cached them: `{:ok, map}`, or `:miss` when
+  they are not cached on this node. An entry of its own,
+  `{:context_overrides, tenant_id}`, kept like the recipes'.
+  """
+  @spec get_context_overrides(String.t()) :: {:ok, map()} | :miss
+  def get_context_overrides(tenant_id) do
+    case :ets.lookup(table_name(), {:context_overrides, normalize_tenant_id(tenant_id)}) do
+      [{_, overrides}] -> {:ok, overrides}
+      [] -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  @doc """
+  The tenant's context-override generation: a counter every drop of its
+  cached overrides raises. A reader takes it before reading the rows and
+  hands it to `put_context_overrides/3`, which then caches nothing when a
+  write dropped the entry in between.
+  """
+  @spec context_overrides_generation(String.t()) :: non_neg_integer()
+  def context_overrides_generation(tenant_id) do
+    case :ets.lookup(
+           table_name(),
+           {:context_overrides_generation, normalize_tenant_id(tenant_id)}
+         ) do
+      [{_, generation}] -> generation
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc """
+  Caches a tenant's assistant context overrides (`get_context_overrides/1`)
+  as read at `generation` (`context_overrides_generation/1`). When a drop
+  raised the generation since, the rows read may be older than the write
+  behind that drop, so the entry is removed again and the next read loads
+  them afresh. The drop raises the counter before it deletes, so whichever
+  of the two runs last, no stale map stays cached.
+  """
+  @spec put_context_overrides(String.t(), map(), non_neg_integer()) :: :ok
+  def put_context_overrides(tenant_id, overrides, generation) when is_map(overrides) do
+    key = {:context_overrides, normalize_tenant_id(tenant_id)}
+    :ets.insert(table_name(), {key, overrides})
+
+    if context_overrides_generation(tenant_id) != generation do
+      :ets.delete(table_name(), key)
+    end
+
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.warning("Settings cache table missing; context overrides of #{tenant_id} not cached")
+      :ok
+  end
+
+  @doc """
+  Drops a tenant's cached context overrides, so the next read loads them
+  again, and raises the tenant's generation first
+  (`context_overrides_generation/1`).
+  """
+  @spec drop_context_overrides(String.t()) :: :ok
+  def drop_context_overrides(tenant_id) do
+    drop_context_overrides_entry(table_name(), normalize_tenant_id(tenant_id))
+  rescue
+    ArgumentError -> :ok
+  end
+
+  defp drop_context_overrides_entry(table, normalized_id) do
+    generation = {:context_overrides_generation, normalized_id}
+    :ets.update_counter(table, generation, 1, {generation, 0})
+    :ets.delete(table, {:context_overrides, normalized_id})
+    :ok
+  end
+
+  @doc """
   Refresh the cache from database. Called when settings are updated.
   """
   def refresh do
@@ -654,6 +732,7 @@ defmodule AlterneraProxy.SettingsCache do
     :ets.delete(table, {:body_matching_enabled, normalized_id})
     :ets.delete(table, {:conventions, normalized_id})
     :ets.delete(table, {:recipes, normalized_id})
+    drop_context_overrides_entry(table, normalized_id)
     :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
@@ -694,12 +773,21 @@ defmodule AlterneraProxy.SettingsCache do
     # (This happens AFTER inserts, so there's no empty window)
     stale_keys = MapSet.difference(current_keys, new_keys)
 
-    Enum.each(stale_keys, &delete_settings(table, &1))
+    # A tenant that is gone needs no override generation either: no reader
+    # of its rows is left to compare against it.
+    Enum.each(stale_keys, fn tenant_id ->
+      delete_settings(table, tenant_id)
+      :ets.delete(table, {:context_overrides_generation, tenant_id})
+    end)
 
-    # Each tenant's conventions and recipes are read again at their next
-    # use, so a change another node wrote is seen here within one refresh.
+    # Each tenant's conventions, recipes and context overrides are read
+    # again at their next use, so a change another node wrote is seen here
+    # within one refresh. The overrides are dropped through their
+    # generation (`put_context_overrides/3`), so a read that began before
+    # this refresh cannot cache rows older than another node's write.
     :ets.match_delete(table, {{:conventions, :_}, :_})
     :ets.match_delete(table, {{:recipes, :_}, :_})
+    Enum.each(new_keys, &drop_context_overrides_entry(table, &1))
   end
 
   # Private Functions

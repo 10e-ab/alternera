@@ -19,6 +19,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
   alias AlterneraProxy.Mcp.RecipeCheck
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex
+  alias AlterneraProxyWeb.TenantShow.ContextSection
   alias AlterneraProxyWeb.TenantShow.RecipesSection
 
   @pipeline """
@@ -135,15 +136,97 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
     assert has_element?(view, "#recipes-table #recipe-#{passing.id}", passing.title)
     assert has_element?(view, "#recipe-#{passing.id}", "tenant/add_the_standard_tracing_header")
     assert has_element?(view, "#recipe-#{passing.id}", "plugin=set")
-    assert has_element?(view, "#recipe-status-#{passing.id}", "passes")
-    refute has_element?(view, "#recipe-status-#{passing.id}", "stale")
-    assert has_element?(view, "#recipe-status-#{stale.id}", "stale: sends the trace origin")
+    assert has_element?(view, "#recipe-#{passing.id}-status", "passes")
+    refute has_element?(view, "#recipe-#{passing.id}-status", "stale")
+    assert has_element?(view, "#recipe-#{stale.id}-status", "stale: sends the trace origin")
+    assert has_element?(view, "#recipe-#{passing.id}", "this tenant")
 
     bytes =
       passing |> RecipeIndex.entry() |> RecipeIndex.text() |> Jason.encode!() |> byte_size()
 
-    size = view |> element("#recipe-size-#{passing.id}") |> render()
-    assert size =~ bytes |> Integer.to_string() |> String.replace(~r/(\d)(?=(\d{3})+$)/, "\\1,")
+    size = view |> element("#recipe-#{passing.id}-size") |> render()
+    assert size =~ ContextSection.size(bytes)
+    assert size =~ "#{bytes} bytes"
+
+    # The shipped and plugin recipes are listed with their source, read-only,
+    # with Copy to this tenant; the tenant's own come first.
+    assert has_element?(view, "#recipes-table tr[data-source=shipped]", "shipped")
+
+    assert has_element?(
+             view,
+             "#recipes-table #recipe-shipped-set_a_request_header",
+             "checked at build"
+           )
+
+    assert has_element?(view, "#recipe-shipped-set_a_request_header-copy", "Copy to this tenant")
+    assert has_element?(view, "#recipes-table tr[data-source=plugin]", "plugin response_cache")
+    refute has_element?(view, "#recipe-shipped-set_a_request_header-replaced")
+
+    first = view |> element("#recipes-table tbody tr:first-child") |> render()
+    assert first =~ "recipe-#{passing.id}"
+  end
+
+  test "with no recipe of its own, the tenant is told the shipped ones are there", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    view = open(conn, tenant)
+
+    assert has_element?(
+             view,
+             "#recipes-empty",
+             "shipped and plugin recipes below are always available"
+           )
+
+    assert has_element?(view, "#recipes-table #recipe-shipped-set_a_request_header")
+
+    assert has_element?(
+             view,
+             "#recipes-table #recipe-shipped-validate-refuse_a_request_whose_json_body_does_not_match_a_schema"
+           )
+  end
+
+  test "Copy to this tenant fills the editor from a shipped recipe, and the copy replaces it", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    view = open(conn, tenant)
+
+    view |> element("#recipe-shipped-set_a_request_header-copy") |> render_click()
+    assert has_element?(view, "#recipe-editor", "New recipe")
+
+    assert has_element?(
+             view,
+             "#{@form} input[name='recipe[title]'][value='Set a request header']"
+           )
+
+    assert has_element?(
+             view,
+             "#{@form} input[name='recipe[labels]'][value='part=request_headers, plugin=set, side=before']"
+           )
+
+    assert view |> element("#{@form} textarea[name='recipe[pipeline_text]']") |> render() =~
+             "X-Team"
+
+    assert view |> element("#{@form} textarea[name='recipe[tests_text]']") |> render() =~
+             "sends X-Team shop upstream"
+
+    # Saved under the shipped title: the same slug, so the tenant's wins.
+    submit(view, "save", form_data(%{title: "Set a request header", description: "Our way."}))
+    refute has_element?(view, @form)
+    assert [copied] = list(tenant)
+    assert copied.slug == "set_a_request_header"
+
+    assert has_element?(
+             view,
+             "#recipe-shipped-set_a_request_header-replaced",
+             "replaced by this tenant's"
+           )
+
+    assert %{slug: "tenant/set_a_request_header"} =
+             RecipeIndex.fetch("set_a_request_header", tenant.id)
+
+    assert %{slug: "set_a_request_header"} = RecipeIndex.fetch("set_a_request_header")
   end
 
   test "New, Check and Save keep a recipe whose tests pass", %{conn: conn, tenant: tenant} do
@@ -167,7 +250,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
     assert recipe.category == :headers
     assert recipe.labels == %{"plugin" => "set", "side" => "before"}
     refute recipe.stale
-    assert has_element?(view, "#recipe-status-#{recipe.id}", "passes")
+    assert has_element?(view, "#recipe-#{recipe.id}-status", "passes")
   end
 
   test "a failing check is shown with its message and the save refused", %{
@@ -281,6 +364,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
 
     refute Enum.empty?(LazyHTML.query(document, "#recipe-#{recipe.id}"))
     assert Enum.empty?(LazyHTML.query(document, "#recipe-new"))
+    assert Enum.empty?(LazyHTML.query(document, "#recipe-shipped-set_a_request_header-copy"))
     assert Enum.empty?(LazyHTML.query(document, "#recipe-edit-#{recipe.id}"))
     assert Enum.empty?(LazyHTML.query(document, "#recipe-delete-#{recipe.id}"))
     refute Enum.empty?(LazyHTML.query(document, "#recipe-history-#{recipe.id}"))

@@ -223,6 +223,51 @@ defmodule AlterneraProxy.Assistant.PageContext do
       notes_block(opts[:notes])
   end
 
+  @placeholders ~w({{user_name}} {{data_access}} {{files}})
+
+  @doc """
+  The placeholders a tenant's own system prompt (`Assistant.ContextOverrides`)
+  may hold, filled per conversation by `fill_template/2`: the user's name,
+  the line about the tenant's data-access level, and the line about files
+  and commands.
+  """
+  @spec placeholders() :: [String.t()]
+  def placeholders, do: @placeholders
+
+  @doc """
+  `api_system_prompt/1` as a template: the shipped text with the parts
+  that change per user or tenant as `placeholders/0`, without notes. What
+  a tenant edits in place of the shipped prompt, and what the edit is
+  compared against.
+  """
+  @spec api_system_prompt_template() :: String.t()
+  def api_system_prompt_template,
+    do: api_system_prompt(user_name: :template, data_access: :template, working_dir: :template)
+
+  @doc """
+  `template` (a tenant's system prompt) with each of `placeholders/0`
+  filled from `opts` as `api_system_prompt/1` fills the shipped text:
+  `{{user_name}}` with `:user_name` ("a user" without one),
+  `{{data_access}}` with the level's line (the line goes with no level)
+  and `{{files}}` with the files line. A template without a placeholder
+  is served as written. The shipped template's link forms are the traffic
+  levels' (the two exchange links included), whatever the level.
+  """
+  @spec fill_template(String.t(), keyword()) :: String.t()
+  def fill_template(template, opts) do
+    template
+    |> String.replace("{{user_name}}", opts[:user_name] || "a user")
+    |> fill_line("{{data_access}}", data_access_line(opts[:data_access]))
+    |> fill_line("{{files}}", files_line(opts[:working_dir]))
+  end
+
+  # A placeholder whose line is nil goes with its line break, so no blank
+  # line is left where the shipped text has none.
+  defp fill_line(text, placeholder, nil),
+    do: text |> String.replace(placeholder <> "\n", "") |> String.replace(placeholder, "")
+
+  defp fill_line(text, placeholder, line), do: String.replace(text, placeholder, line)
+
   @doc """
   The tenant's notes (`Assistant.TenantSettings`) as the block that ends
   the system prompt, or "" without any. Last, so the guidance before them
@@ -498,36 +543,48 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
   defp modal_hint(_context, _data_access), do: nil
 
+  @doc "The system prompt's line about the tenant's data-access `level`, or nil for none."
+  @spec data_access_line(atom() | nil) :: String.t() | nil
+  def data_access_line(:config_only),
+    do:
+      "This tenant lets you read configuration only (pipelines, tests, settings, variables): " <>
+        "the tools that read recorded traffic are not offered to you. If the user asks about " <>
+        "traffic, say that a tenant administrator can allow it in the tenant's Masking settings."
+
+  def data_access_line(:masked),
+    do: "You may read this tenant's recorded traffic; masked values stay masked for you."
+
+  def data_access_line(:unmasked),
+    do:
+      "You may read this tenant's recorded traffic as the user may see it: values the " <>
+        "tenant's masking rules cover reach you in plain text on purpose at this level, so " <>
+        "do not call that a masking failure."
+
+  def data_access_line(:template), do: "{{data_access}}"
+  def data_access_line(_level), do: nil
+
+  @doc "The system prompt's line about files and commands, for `working_dir` (nil: none)."
+  @spec files_line(String.t() | atom() | nil) :: String.t()
+  def files_line(:template), do: "{{files}}"
+
+  def files_line(working_dir) when is_binary(working_dir),
+    do:
+      "You work in #{working_dir}. You may read there without asking; every write and command waits " <>
+        "for the user's answer in the sidebar."
+
+  def files_line(_none), do: "You have no file or command tools here, only the proxy's tools."
+
   defp guidance(opts) do
-    data_access =
-      case opts[:data_access] do
-        :config_only ->
-          "This tenant lets you read configuration only (pipelines, tests, settings, variables): " <>
-            "the tools that read recorded traffic are not offered to you. If the user asks about " <>
-            "traffic, say that a tenant administrator can allow it in the tenant's Masking settings."
-
-        :masked ->
-          "You may read this tenant's recorded traffic; masked values stay masked for you."
-
-        :unmasked ->
-          "You may read this tenant's recorded traffic as the user may see it: values the " <>
-            "tenant's masking rules cover reach you in plain text on purpose at this level, so " <>
-            "do not call that a masking failure."
-
-        _ ->
-          nil
-      end
-
-    files =
-      if opts[:working_dir],
-        do:
-          "You work in #{opts[:working_dir]}. You may read there without asking; every write and command waits " <>
-            "for the user's answer in the sidebar.",
-        else: "You have no file or command tools here, only the proxy's tools."
+    data_access = data_access_line(opts[:data_access])
+    files = files_line(opts[:working_dir])
 
     [
       "You are the assistant in the sidebar of Alternera Proxy's web UI" <>
-        if(opts[:user_name], do: ", working with #{opts[:user_name]}.", else: "."),
+        case opts[:user_name] do
+          nil -> "."
+          :template -> ", working with {{user_name}}."
+          name -> ", working with #{name}."
+        end,
       "The proxy's tools are the mcp__alternera_proxy__* tools; they act at the user's role in the user's tenant.",
       "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
         "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
@@ -583,9 +640,12 @@ defmodule AlterneraProxy.Assistant.PageContext do
   # monitor and a filtered list are offered at every level: the agent builds
   # them from what the user asks for, reads nothing, and the user opens the
   # results with their own access.
+  # The template (`api_system_prompt_template/0`) carries the traffic
+  # levels' forms: a tenant's own prompt names the exchange links at every
+  # level, and a model at the configuration-only level has no ids for them.
   defp links(data_access) do
     exchange =
-      if data_access in [:masked, :unmasked],
+      if data_access in [:masked, :unmasked, :template],
         do: [
           "an exchange [text](app:/search?search_type=http&exchange_id=<id>&search_expanded=<id>)",
           "the trace of an exchange, open on the monitor " <>

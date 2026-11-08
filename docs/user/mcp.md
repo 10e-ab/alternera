@@ -267,9 +267,12 @@ passes a save:
    words of the change ("remove the Server header") and no topic, and the
    result names the three that fit best; `topic` `recipe:<slug>` returns
    one to copy, and topic `recipes` the first few in full with an index
-   of the rest. A tenant's own [recipes](assistant.md#recipes) are found
-   the same way, named `tenant/<slug>`, and come first where one fits as
-   well as a shipped one. `list_recipes` lists them with the shipped
+   of the rest. A pipeline plugin's own recipes are found the same way,
+   named `<plugin id>/<slug>`, and so are a tenant's own
+   [recipes](assistant.md#recipes), named `tenant/<slug>`, which come
+   first where one fits as well as a shipped one; a tenant recipe saved
+   under a shipped recipe's slug is the one `recipe:<slug>` and a query
+   answer with. `list_recipes` lists them with the shipped
    ones; `save_recipe` saves one from `pipeline_text` and `tests_text`,
    or with `pipeline_id` from a stored pipeline and its tests, and keeps
    it only when every test passes; `delete_recipe` deletes one. `describe_pipelines` returns
@@ -409,6 +412,15 @@ step's plugin, a small part of the whole. `get_pipeline_text`'s `note`
 names the recipes that do what the pipeline's steps do (a pipeline that
 removes a response header gets the response-header recipe), or, read
 from an exchange, those that fit its answer.
+
+A tenant administrator may replace a tool's description, and the pipeline
+guide's core and topics, for their tenant on the Assistant group's
+[Context](assistant.md#context-and-notes) page. The list a client
+gets from `tools/list` in that tenant carries those descriptions, and
+`get_pipeline_guide` those texts, for every client alike, so the agents
+other members connect with their own keys read the edited texts too. A
+tool's input schema and what it does are never changed: a description
+can steer what an agent tries, never what the tool allows it.
 
 ### Working in a shared draft
 
