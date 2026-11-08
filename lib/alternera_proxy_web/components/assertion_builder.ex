@@ -56,6 +56,10 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :results, :map, default: %{}, doc: "a run's results by assertion id, shown in words"
   attr :compact, :boolean, default: false, doc: "each row one line that opens, for a sidebar"
 
+  attr :opened, :list,
+    default: [],
+    doc: "ids of rows a compact list starts open, such as one just added"
+
   def assertion_builder(assigns) do
     # Ensure all attributes are properly set with defaults
     assigns =
@@ -79,6 +83,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         dom_prefix={@dom_prefix}
         results={@results}
         compact={@compact}
+        opened={@opened}
       />
     </div>
     """
@@ -97,6 +102,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
   attr :results, :map, default: %{}
   attr :compact, :boolean, default: false
+  attr :opened, :list, default: []
 
   def assertion_group(assigns) do
     assertions = Map.get(assigns.assertions, "assertions", [])
@@ -212,6 +218,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           dom_prefix={@dom_prefix}
           results={@results}
           compact={@compact}
+          opened={@opened}
         />
       </div>
 
@@ -229,6 +236,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           dom_prefix={@dom_prefix}
           results={@results}
           compact={@compact}
+          opened={@opened}
         />
       </div>
 
@@ -271,6 +279,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
   attr :results, :map, default: %{}
   attr :compact, :boolean, default: false
+  attr :opened, :list, default: []
 
   def assertion_row(%{compact: true} = assigns) do
     assertion = assigns.assertion
@@ -282,7 +291,13 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       assign(assigns,
         label: row_label(type, types),
         run_result: result,
-        fold_id: "#{assigns.dom_prefix}assertion-fold-#{assigns.path}-#{assigns.index}",
+        # Keyed by the assertion's id, not its place: `open` counts only when
+        # the fold is first drawn, so a fold that a row at another place had
+        # drawn would keep that row's state, and a row just added (`opened`)
+        # at a place drawn before would stay shut.
+        fold_id:
+          "#{assigns.dom_prefix}assertion-fold-" <>
+            (assertion["id"] || "#{assigns.path}-#{assigns.index}"),
         masked?:
           value_state(
             assigns.masking,
@@ -294,7 +309,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
     ~H"""
     <.fold_row
       id={@fold_id}
-      open={fold_open?(@assertion, @run_result)}
+      open={fold_open?(@assertion, @run_result) or @assertion["id"] in @opened}
       label={@label}
       detail={row_summary(@assertion, @masked?)}
     >
@@ -322,7 +337,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
 
   @doc """
   Whether a row of a compact list starts open: one that failed, or that still
-  waits for its value.
+  waits for its value. A row the list is told to open (`opened`, one just
+  added) starts open too.
   """
   @spec fold_open?(map(), map() | nil) :: boolean()
   def fold_open?(assertion, result) do

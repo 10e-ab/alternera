@@ -1316,7 +1316,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   @doc """
   The flow's Edit, and in its place while editing the draft's Save (Create
   for a new pipeline) and Discard (`FlowEditing`); in Tests, an Edit of
-  the picked test instead, never the pipeline's. For a bottom bar
+  the picked test instead, never the pipeline's, and while that test is
+  edited its Save, Discard and Done (`FlowTestSidebar.footer/1`). For a bottom bar
   that is `flex-row-reverse`, as the Workbench footer and the page's are:
   the first is drawn rightmost. Nothing for a flow that cannot be edited.
   """
@@ -1330,10 +1331,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   def edit_actions(assigns) do
     cond do
-      FlowTestEditing.open?(assigns.state) -> ~H""
+      FlowTestEditing.open?(assigns.state) -> test_editing_actions(assigns)
       assigns.state.details_tab == :tests -> test_actions(assigns)
       true -> pipeline_actions(assigns)
     end
+  end
+
+  # A test being edited: its Save, Discard and Done (`FlowTestSidebar.footer/1`).
+  defp test_editing_actions(assigns) do
+    ~H"""
+    <FlowTestSidebar.footer id={@id} flow={@state} target={@target} dom_prefix={@dom_prefix} />
+    """
   end
 
   # Tests edits a test and nothing else: one Edit, on the picked test
@@ -1506,13 +1514,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   @doc """
   Whether `edit_actions/1` draws anything: nothing in History or Executions,
-  which edit nothing, nor while a test is being edited, whose own buttons
-  (its bar) touch the test alone. In Tests only the picked test's Edit.
+  which edit nothing. While a test is being edited, its Save, Discard and
+  Done, which touch the test alone; else in Tests only the picked test's
+  Edit.
   """
   @spec edit_actions?(map()) :: boolean()
   def edit_actions?(state) do
-    not FlowTestEditing.open?(state) and
-      if(state.details_tab == :tests, do: test_actions?(state), else: pipeline_actions?(state))
+    cond do
+      FlowTestEditing.open?(state) -> true
+      state.details_tab == :tests -> test_actions?(state)
+      true -> pipeline_actions?(state)
+    end
   end
 
   defp pipeline_actions?(%{layout: layout}) when layout in [:parallel, :text], do: true
@@ -2010,7 +2022,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
         editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
     >
       <.editing_badges node={@node} ctx={@ctx} />
@@ -2064,7 +2077,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
         editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || "Calls " <> @callee}
@@ -2139,7 +2153,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
         editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
     >
       <.editing_badges node={@node} ctx={@ctx} />
@@ -2188,7 +2203,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
         editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || summary(@node, @ctx.called, @ctx.script_called)}
@@ -2250,7 +2266,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
         editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || @node.summary}
@@ -2314,7 +2331,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.disabled? && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
         editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
       data-diff={diff_mark(@node, @ctx)}
     >
@@ -2691,10 +2709,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     ~H"""
     <span :if={@facts != []} id={"#{@ctx.id}-facts-#{@path}"} class="alternera-flow-facts">
-      <span :for={fact <- @facts} class="alternera-flow-fact" data-tone={fact.tone}>{fact.text}</span>
+      <span
+        :for={fact <- @facts}
+        class={["alternera-pill alternera-flow-fact", fact_colour(fact)]}
+        data-tone={fact.tone}
+        data-kind={fact.kind}
+      >
+        <.icon name={fact_icon(fact)} class="h-3 w-3 flex-none" />
+        <span class="truncate">{fact.text}</span>
+      </span>
     </span>
     """
   end
+
+  # A mock is purple, the colour of the band on a node the test touches
+  # (`alternera-flow-node-tested`); an assertion's outcome is the
+  # colour-blind-safe pair, sky passed and orange failed, grey before a run.
+  defp fact_colour(%{kind: :mock}), do: "alternera-pill-purple"
+  defp fact_colour(%{tone: :pass}), do: "alternera-pill-sky"
+  defp fact_colour(%{tone: :fail}), do: "alternera-pill-orange"
+  defp fact_colour(_fact), do: "alternera-pill-gray"
+
+  defp fact_icon(%{kind: :mock}), do: "hero-beaker"
+  defp fact_icon(%{tone: :pass}), do: "hero-check-circle"
+  defp fact_icon(%{tone: :fail}), do: "hero-x-circle"
+  defp fact_icon(%{kind: :spy}), do: "hero-eye"
+  defp fact_icon(_fact), do: "hero-clipboard-document-check"
+
+  # The band on a node the test picked mocks or asserts on (the outline on
+  # the Response end, which holds the test's own assertions).
+  defp tested?(node, ctx), do: Map.has_key?(ctx.test_facts, node.path)
 
   # The flow's Request and Response ends: a click shows what the preview
   # exchange received and sent.
@@ -2707,7 +2751,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-#{@side}"}
       data-flow-node={@side}
-      class="alternera-flow-terminal"
+      class={[
+        "alternera-flow-terminal",
+        tested?(%{path: @side}, @ctx) && "alternera-flow-terminal-tested"
+      ]}
       title={
         if @side == "request",
           do: "What the client sent, on the preview exchange",
@@ -2818,6 +2865,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         >
           {FlowTimings.format(@ctx.timings.pipeline_us)}
         </span>
+      </span>
+      <%!-- Tests: the test's own assertions, as pills under the end. --%>
+      <span :if={@side == "response"} class="alternera-flow-terminal-facts">
+        <.test_facts path="response" ctx={@ctx} />
       </span>
     </button>
     """

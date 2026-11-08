@@ -647,6 +647,15 @@ defmodule AlterneraProxy.Testing.AssertionSuggestions do
     end
   end
 
+  # Body equals starts as the whole body recorded, as the Tests editor does
+  # (`TestsLive.Editor`'s defaults for a body row): as it was, byte for byte,
+  # since equals compares it so unless Normalize JSON is ticked.
+  defp recorded(%{"type" => "response_body", "operator" => "equals"}, %{response: %{} = answer}),
+    do: whole_body(answer.body)
+
+  defp recorded(%{"type" => "request_body", "operator" => "equals"}, %{request: %{} = request}),
+    do: whole_body(request.body)
+
   defp recorded(%{"type" => "step_called"} = assertion, %{observed: %{} = observed}),
     do: StepRuns.calls(assertion, observed)
 
@@ -662,6 +671,9 @@ defmodule AlterneraProxy.Testing.AssertionSuggestions do
   defp recorded(_assertion, _data), do: nil
 
   defp safe(value), do: if(usable?(value), do: value)
+
+  defp whole_body(body) when is_binary(body) and byte_size(body) <= @most_body, do: safe(body)
+  defp whole_body(_body), do: nil
 
   defp header(_headers, name) when name in [nil, ""], do: nil
 

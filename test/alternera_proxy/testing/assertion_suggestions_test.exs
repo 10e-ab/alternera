@@ -256,6 +256,31 @@ defmodule AlterneraProxy.Testing.AssertionSuggestionsTest do
       assert %{"value" => 1} = fill.(called)
     end
 
+    test "body equals is filled with the whole body recorded, as it was" do
+      body = ~s({"id":7,"name":"x"})
+      run = put_in(@run, [:response, :body], body)
+      equals = %{"type" => "response_body", "operator" => "equals", "value" => ""}
+
+      assert %{"value" => ^body} = Suggestions.prefill(equals, data(run))
+
+      contains = %{equals | "operator" => "contains"}
+      assert Suggestions.prefill(contains, data(run)) == contains
+
+      # A body with a redacted part is not offered.
+      assert Suggestions.prefill(equals, data()) == equals
+
+      sent = put_in(@run, [:upstream_request, :body], "a=1")
+
+      assert %{"value" => "a=1"} =
+               Suggestions.prefill(%{equals | "type" => "request_body"}, data(sent))
+
+      tree = &%{"assertions" => [&1], "groups" => []}
+      status = %{"id" => "a", "type" => "status_code", "operator" => "equals", "value" => "201"}
+
+      assert %{"assertions" => [%{"value" => ^body}]} =
+               Suggestions.refill(tree.(Map.merge(status, equals)), tree.(status), data(run))
+    end
+
     test "a changed field fills again unless the value was edited" do
       row = %{
         "id" => "a",

@@ -4,12 +4,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
   holds what the node picked has of the test, drawn by the test editor the
   Workbench's tab draws (`PipelineTestEditor`, with a `section`), read-only
   until the footer's Edit (`FlowTestEditing`); and while it is being edited
-  the bar under the flow's toolbar (`bar/1`: the test's name, Run, Take
-  result as expectations, Discard, Save, Done, and the question about
-  unsaved changes).
+  the bar under the flow's toolbar (`bar/1`: the test's name, Unsaved
+  changes, Run and Take result as expectations) and, in the footer the
+  pipeline's Save and Discard use (`footer/1`, through
+  `FlowComponents.edit_actions/1`), Save, Discard and Done, or the question
+  about unsaved changes.
 
-  The bar is outside the component: its buttons name the component's root
-  as their target, and it reads the state the component reports.
+  Both are outside the component: their buttons name the component's root
+  as their target, and they read the state the component reports.
 
   The component's messages go to the flow's host as
   `{:flow_test_editor, session, message}`, through
@@ -22,6 +24,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
 
   use AlterneraProxyWeb, :html
 
+  alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.FlowTestsPanel
@@ -69,44 +72,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
             target={"##{root_id(@id)}"}
             dom_prefix={@prefix}
             class=""
+            save_buttons={false}
           />
         </div>
-        <.alternera_button
-          :if={not @editing.close_warning}
-          id={"#{@id}-test-bar-done"}
-          variant="secondary"
-          size="sm"
-          phx-click="flow_test_edit_close"
-          phx-target={@target}
-        >
-          Done
-        </.alternera_button>
-      </div>
-      <div
-        :if={@editing.close_warning}
-        id={"#{@id}-test-bar-warning"}
-        role="alertdialog"
-        class="flex flex-wrap items-center gap-2 border-t border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 dark:border-gray-700 dark:bg-gray-900/60"
-      >
-        <span class="text-sm text-gray-700 dark:text-gray-200">This test has unsaved changes.</span>
-        <button
-          type="button"
-          id={"#{@id}-test-bar-stay"}
-          phx-click="flow_test_edit_stay"
-          phx-target={@target}
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-        >
-          Keep editing
-        </button>
-        <button
-          type="button"
-          id={"#{@id}-test-bar-discard"}
-          phx-click="flow_test_edit_discard"
-          phx-target={@target}
-          class="alternera-btn alternera-btn-danger alternera-btn-xs"
-        >
-          Discard and close
-        </button>
       </div>
       <div
         :if={@dirty?}
@@ -117,6 +85,104 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
       >
       </div>
     </div>
+    """
+  end
+
+  @doc """
+  The test's Save, Discard and Done, in the footer beside the Workbench's
+  Close (or the page's bottom bar), where the pipeline's Save and Discard
+  are; while closing on unsaved changes, the question in their place. For
+  a `flex-row-reverse` bar: the first is drawn rightmost, and the note
+  saying why Save cannot save yet, last, leftmost beside it. A test only
+  looked at has Done alone.
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :dom_prefix, :string, default: "", doc: "the Workbench pane's prefix"
+
+  def footer(assigns) do
+    editing = FlowTestEditing.editing(assigns.flow)
+
+    assigns =
+      assign(assigns,
+        editing: editing,
+        dirty?: Item.dirty?(editing),
+        expectations?: PipelineTestDraft.expectations?(editing.draft),
+        prefix: prefix(assigns),
+        root: "#" <> root_id(assigns.id)
+      )
+
+    ~H"""
+    <%= if @editing.close_warning do %>
+      <div
+        id={"#{@id}-test-bar-warning"}
+        role="alertdialog"
+        class="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2"
+      >
+        <p class="flex items-center gap-2 text-sm text-gray-800 dark:text-gray-200">
+          <.icon name="hero-exclamation-triangle" class="size-5 shrink-0 text-amber-500" />
+          This test has unsaved changes.
+        </p>
+        <.alternera_button
+          id={"#{@id}-test-bar-stay"}
+          variant="secondary"
+          phx-click="flow_test_edit_stay"
+          phx-target={@target}
+          class="shrink-0"
+        >
+          Keep editing
+        </.alternera_button>
+        <.alternera_button
+          id={"#{@id}-test-bar-discard"}
+          variant="danger-outline"
+          phx-click="flow_test_edit_discard"
+          phx-target={@target}
+          class="shrink-0"
+        >
+          Discard and close
+        </.alternera_button>
+      </div>
+    <% else %>
+      <.alternera_button
+        :if={not @editing.read_only}
+        id={@prefix <> "pte-save"}
+        phx-click="save"
+        phx-target={@root}
+        aria-describedby={if(not @expectations?, do: @prefix <> "pte-save-note")}
+        class="w-full sm:w-auto"
+      >
+        Save
+      </.alternera_button>
+      <.alternera_button
+        :if={not @editing.read_only}
+        id={@prefix <> "pte-discard"}
+        variant="danger-outline"
+        phx-click="discard"
+        phx-target={@root}
+        disabled={not @dirty?}
+        class="w-full sm:w-auto"
+      >
+        Discard
+      </.alternera_button>
+      <.alternera_button
+        id={"#{@id}-test-bar-done"}
+        variant="secondary"
+        phx-click="flow_test_edit_close"
+        phx-target={@target}
+        class="w-full sm:w-auto"
+      >
+        Done
+      </.alternera_button>
+      <%!-- Last, so drawn leftmost: why Save cannot save yet, beside it. --%>
+      <p
+        :if={not @editing.read_only and not @expectations?}
+        id={@prefix <> "pte-save-note"}
+        class="text-xs text-gray-500 dark:text-gray-300 sm:text-right"
+      >
+        Save needs expectations: run the test, then take its result as expectations.
+      </p>
+    <% end %>
     """
   end
 

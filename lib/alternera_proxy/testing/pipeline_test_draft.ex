@@ -255,8 +255,13 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   @doc "The whole-test assertions on the request as it went upstream."
   @spec upstream_assertions(t()) :: [map()]
   def upstream_assertions(draft) do
-    draft["expectations"] |> top_assertions() |> Enum.filter(&(&1["type"] in @upstream_types))
+    draft["expectations"] |> top_assertions() |> Enum.filter(&upstream_assertion?/1)
   end
+
+  @doc "Whether `assertion` checks the request as it went upstream."
+  @spec upstream_assertion?(map()) :: boolean()
+  def upstream_assertion?(%{"type" => type}), do: type in @upstream_types
+  def upstream_assertion?(_assertion), do: false
 
   @doc "The assertions at the top of the expectations."
   @spec top_assertions(map()) :: [map()]

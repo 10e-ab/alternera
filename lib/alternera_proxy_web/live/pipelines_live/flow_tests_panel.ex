@@ -242,7 +242,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   end
 
   # What stays under a test's row, for a member who may write tests: Accept
-  # new result (a failed run here) and Delete. The rest is the test's panel's.
+  # new result (a failed run here). The rest, Delete included, is the test's
+  # panel's (`test_summary/1`).
   attr :id, :string, required: true
   attr :test, :map, required: true
   attr :tests, :map, required: true
@@ -254,9 +255,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     assigns = assign(assigns, :failed?, is_map(result) and result.outcome == :failed)
 
     ~H"""
-    <div :if={@can_write?} class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs">
+    <div
+      :if={@can_write? and @failed?}
+      class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-xs"
+    >
       <button
-        :if={@failed?}
         type="button"
         id={"#{@id}-accept"}
         phx-click="flow_test_accept"
@@ -267,24 +270,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
       >
         Accept new result
       </button>
-      <button
-        type="button"
-        id={"#{@id}-delete"}
-        phx-click="flow_test_delete"
-        phx-value-id={@test.id}
-        phx-target={@target}
-        data-confirm={"Delete the test #{@test.name}?"}
-        class="ml-auto text-red-600 hover:underline dark:text-red-400"
-      >
-        Delete
-      </button>
     </div>
     """
   end
 
   @doc """
   The test picked, under its fields in the details column: how its run
-  here ended and why, its stored result, its History and Check staleness.
+  here ended and why, its stored result, its History, Check staleness and
+  Delete.
   """
   attr :id, :string, required: true, doc: "the flow's DOM id"
   attr :flow, :map, required: true
@@ -362,6 +355,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             <.alternera_badge :if={@updates > 0} id={"#{@row_id}-updates"} color="amber">
               {@updates} {if @updates == 1, do: "update", else: "updates"}
             </.alternera_badge>
+            <.alternera_button
+              :if={@can_write?}
+              id={"#{@row_id}-delete"}
+              variant="danger-outline"
+              size="xs"
+              phx-click="flow_test_delete"
+              phx-value-id={@test.id}
+              phx-target={@target}
+              data-confirm={"Delete the test #{@test.name}?"}
+              class="ml-auto"
+            >
+              <.icon name="hero-trash" class="h-3.5 w-3.5" /> Delete
+            </.alternera_button>
           </div>
           <.history :if={@rows} id={@row_id} rows={@rows} timezone={@timezone} />
         </section>

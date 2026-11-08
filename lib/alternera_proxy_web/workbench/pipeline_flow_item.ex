@@ -24,8 +24,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   takes no tab from the page. A list's page is not kept there: it is this
   tab's state.
 
-  The footer holds Save and Discard while editing
-  (`FlowComponents.edit_actions/1`), beside the Workbench's Close.
+  The footer holds Save and Discard while editing, and a test's Save,
+  Discard and Done while it is edited (`FlowComponents.edit_actions/1`),
+  beside the Workbench's Close.
 
   What the flow offers to send opens as a Replay tab (`Workbench.ReplayItem`),
   naming the pipeline; its Show on the flow comes back as an open of this tab
@@ -473,7 +474,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     |> FlowTestEditing.stay()
   end
 
-  # A test with unsaved changes asks first, in its bar; a pipeline being
+  # A test with unsaved changes asks first, in the footer; a pipeline being
   # edited with unsaved changes in the footer, as the editor's tab does.
   @impl AlterneraProxyWeb.Workbench.Item
   def request_close(%{state: state}) do

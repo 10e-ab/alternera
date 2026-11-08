@@ -827,19 +827,13 @@
     @apply hidden;
   }
 
-  /* What the test picked says of a node (`FlowTestFacts`), at its bottom:
-   * sky for what held, orange for what did not, the words say which. */
+  /* What the picked test says of a node (`FlowComponents.test_facts/1`):
+   * one pill a fact, its colour from `fact_colour/1`, its outcome in words. */
   .alternera-flow-facts {
-    @apply mt-1 block w-full max-w-[13rem] space-y-0.5;
+    @apply mt-1 flex w-full max-w-[13rem] flex-col items-start gap-0.5;
   }
   .alternera-flow-fact {
-    @apply block w-full max-w-[13rem] truncate text-left text-[11px] font-medium text-gray-600 dark:text-gray-300;
-  }
-  .alternera-flow-fact[data-tone="pass"] {
-    @apply text-sky-700 dark:text-sky-300;
-  }
-  .alternera-flow-fact[data-tone="fail"] {
-    @apply text-orange-700 dark:text-orange-300;
+    @apply max-w-full gap-1 px-1.5 text-[11px];
   }
   /* Tests (`FlowTestsPanel`): the tests left of the diagram. */
   .alternera-flow-tests-list {
@@ -978,6 +972,17 @@
   .alternera-flow-terminal-caption {
     @apply absolute bottom-full left-1/2 mb-1 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap text-[11px] font-normal text-gray-500 dark:text-gray-400;
   }
+  /* The Response end holding the picked test's own assertions: outlined
+   * in the purple of a tested node's band, its pills under it. */
+  .alternera-flow-terminal-tested {
+    @apply border-2 border-purple-500 dark:border-purple-400;
+  }
+  .alternera-flow-terminal-facts {
+    @apply absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap;
+  }
+  .alternera-flow-terminal-facts .alternera-flow-facts {
+    @apply mt-0 w-auto items-center;
+  }
   .alternera-flow-terminal[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
@@ -1002,6 +1007,14 @@
   }
   .alternera-flow-node-inactive {
     @apply border-dashed opacity-60;
+  }
+  /* A node the picked test mocks or asserts on: a band along its top that
+   * shows at any zoom. After `.alternera-flow-node`, whose border would
+   * win otherwise. */
+  .alternera-flow-node-tested,
+  .alternera-flow-container.alternera-flow-node-tested {
+    border-top-width: 4px;
+    @apply border-t-purple-500 dark:border-t-purple-400;
   }
   /* Edit mode: a step a refused save names (`FlowEditing.save_errors/2`),
    * until it is fixed; its "Fix to save" pill says so in words. */

@@ -82,6 +82,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         |> assign(Map.take(state, [:test, :owner, :new_id, :draft, :loaded, :read_only]))
         |> assign(Map.take(state, [:masked, :active_tab, :last_run, :owner_draft, :error, :rev]))
         |> assign_new(:running, fn -> false end)
+        |> assign_new(:opened, fn -> [] end)
         |> assign_new(:text_unreadable, fn -> false end)
         |> assign(:new_label, nil)
       end
@@ -185,6 +186,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
             target={@myself}
             dom_prefix={@dom_prefix}
             compact
+            opened={@opened}
           />
         </section>
         <section id={@dom_prefix <> "pte-steps"}>
@@ -296,6 +298,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
               target={@myself}
               dom_prefix={@dom_prefix}
               compact
+              opened={@opened}
             />
           <% :step -> %>
             <Step.step
@@ -892,12 +895,24 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
            socket.assigns.draft["expectations"] || Tree.new_group()
          ) do
       {:ok, tree} ->
-        {:noreply, edit(socket, &Map.put(&1, "expectations", filled(socket, &1, tree)))}
+        {:noreply,
+         socket
+         |> assign(:opened, added(event, socket.assigns.draft["expectations"], tree))
+         |> edit(&Map.put(&1, "expectations", filled(socket, &1, tree)))}
 
       _unhandled ->
         {:noreply, unknown(socket, event, params)}
     end
   end
+
+  # The rows Add assertion just made, which start open so the new row shows
+  # what it checks; any other change opens none.
+  defp added("add_assertion", old, new) do
+    before = old |> Compare.all_assertions() |> MapSet.new(& &1["id"])
+    for %{"id" => id} <- Compare.all_assertions(new), id not in before, do: id
+  end
+
+  defp added(_event, _old, _new), do: []
 
   # What the step recorded in the latest run, to choose from. Nil with no
   # run, and for a masked viewer, whose run holds recorded values.

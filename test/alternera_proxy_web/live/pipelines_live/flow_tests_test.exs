@@ -350,13 +350,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
     end
 
-    test "History is in the sidebar, the row keeps Delete and not the rest",
+    test "History and Delete are in the sidebar, not on the row",
          %{conn: conn, pipeline: pipeline, saved: saved} do
       view = open_tests(conn, pipeline)
       row = "#pipeline-flow-test-#{saved.id}"
 
       refute has_element?(view, "#{row} #{row}-history-toggle")
-      assert has_element?(view, "#{row} #{row}-delete")
+      refute has_element?(view, "#{row} #{row}-delete")
+      assert has_element?(view, "#pipeline-flow-test-panel #{row}-delete")
       assert has_element?(view, "#pipeline-flow-test-panel #{row}-history-toggle")
       refute has_element?(view, "#{row}-edit")
 

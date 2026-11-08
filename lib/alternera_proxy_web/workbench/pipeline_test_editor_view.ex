@@ -20,8 +20,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   alias AlterneraProxy.Testing.PipelineTestDraft
+  alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.AssertionBuilder
+  alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
+  alias AlterneraProxyWeb.XmlFormatter
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
 
@@ -229,6 +232,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :dom_prefix, :string, required: true
   attr :class, :string, default: "mt-3"
 
+  attr :save_buttons, :boolean,
+    default: true,
+    doc:
+      "false where Discard and Save, and the note on why Save cannot save yet, are the " <>
+        "footer's (`FlowTestSidebar.footer/1`)"
+
   def draft_line(assigns) do
     assigns = assign(assigns, :expectations?, PipelineTestDraft.expectations?(assigns.draft))
 
@@ -272,6 +281,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           Take result as expectations
         </button>
         <button
+          :if={@save_buttons}
           type="button"
           id={@dom_prefix <> "pte-discard"}
           phx-click="discard"
@@ -282,6 +292,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           Discard
         </button>
         <button
+          :if={@save_buttons}
           type="button"
           id={@dom_prefix <> "pte-save"}
           phx-click="save"
@@ -292,7 +303,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         </button>
       </div>
       <p
-        :if={not @expectations?}
+        :if={@save_buttons and not @expectations?}
         id={@dom_prefix <> "pte-save-note"}
         class="basis-full text-right text-xs text-gray-500 dark:text-gray-300"
       >
@@ -376,21 +387,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             add_label="+ Add header"
           />
         </div>
-        <div>
-          <label
-            for={@dom_prefix <> "pte-input-body"}
-            class="mb-1 block text-xs font-semibold text-gray-700 dark:text-gray-200"
-          >
-            Body
-          </label>
-          <textarea
-            name="input[body]"
-            id={@dom_prefix <> "pte-input-body"}
-            rows="6"
-            phx-debounce="300"
-            class="alternera-input-sm w-full font-mono"
-          >{@input["body"]}</textarea>
-        </div>
+        <.body_field
+          id={@dom_prefix <> "pte-input-body"}
+          name="input[body]"
+          value={@input["body"]}
+          headers={@input["headers"]}
+          read_only={@read_only}
+          rows="6"
+        />
       </fieldset>
     </.form>
     """
@@ -548,24 +552,22 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           add_label="+ Add header"
         />
       </div>
-      <div class="mt-2">
-        <p
-          :if={@stub["binary"] in [true, "true"]}
-          id={@id <> "-binary"}
-          class="text-xs italic text-gray-600 dark:text-gray-300"
-        >
+      <div :if={@stub["binary"] in [true, "true"]} class="mt-2">
+        <h6 class="mb-1 text-xs font-semibold text-gray-700 dark:text-gray-200">Body</h6>
+        <p id={@id <> "-binary"} class="text-xs italic text-gray-600 dark:text-gray-300">
           binary answer, kept as recorded
         </p>
-        <textarea
-          :if={@stub["binary"] not in [true, "true"]}
-          name={"stubs[#{@key}][response_text_body]"}
-          id={@id <> "-body"}
-          aria-label="Body"
-          rows="5"
-          phx-debounce="300"
-          class="alternera-input-sm w-full font-mono"
-        >{@stub["response_text_body"]}</textarea>
       </div>
+      <.body_field
+        :if={@stub["binary"] not in [true, "true"]}
+        id={@id <> "-body"}
+        name={"stubs[#{@key}][response_text_body]"}
+        value={@stub["response_text_body"]}
+        headers={@stub["response_headers"]}
+        read_only={@read_only}
+        rows="5"
+        class="mt-2"
+      />
     </div>
     """
   end
@@ -721,6 +723,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :results, :map, default: %{}, doc: "`Compare.results/1`: each assertion's by its id"
   attr :completions, :map, default: %{}, doc: "`AssertionSuggestions.completions/1`"
   attr :compact, :boolean, default: false, doc: "each row one line that opens, for a sidebar"
+  attr :opened, :list, default: [], doc: "ids of rows that start open: one just added"
 
   def expectations_tab(assigns) do
     ~H"""
@@ -755,6 +758,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             exchange_data={@completions}
             dom_prefix={@dom_prefix <> "pte-"}
             compact={@compact}
+            opened={@opened}
           />
         </fieldset>
       </.form>
@@ -1029,6 +1033,119 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
 
   # ---- Pieces ----------------------------------------------------------------
 
+  # A request's or an answer's body under its own "Body" label. Read-only it
+  # is the monitor's body viewer (`body_text_display`, JSON and XML formatted
+  # and coloured, without the buttons that reread a recorded body); editable
+  # it is a textarea with the Tests editor's Format button (`PrettifyJson`).
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :value, :string, default: nil
+  attr :headers, :list, default: nil, doc: "the message's headers, for its content type"
+  attr :read_only, :boolean, required: true
+  attr :rows, :string, required: true
+  attr :class, :string, default: nil
+
+  defp body_field(assigns) do
+    content = to_string(assigns.value || "")
+    assigns = assign(assigns, :content, content)
+
+    # Only the viewer shows it formatted: a textarea shows what is typed, so
+    # an edit does not parse the body again for nothing.
+    assigns =
+      if assigns.read_only and content != "" do
+        content_type = content_type(assigns.headers)
+        json? = JsonFormatter.json_content?(content_type, content)
+        xml? = not json? and XmlFormatter.xml_content?(content_type, content)
+        assign(assigns, shown: formatted(content, json?, xml?), json?: json?, xml?: xml?)
+      else
+        assigns
+      end
+
+    ~H"""
+    <div class={@class}>
+      <div class="mb-1 flex items-center justify-between gap-2">
+        <%!-- A label only for the textarea: read-only there is no control. --%>
+        <h6
+          :if={@read_only}
+          id={@id <> "-label"}
+          class="text-xs font-semibold text-gray-700 dark:text-gray-200"
+        >
+          Body
+        </h6>
+        <label
+          :if={not @read_only}
+          id={@id <> "-label"}
+          for={@id}
+          class="block text-xs font-semibold text-gray-700 dark:text-gray-200"
+        >
+          Body
+        </label>
+        <.alternera_button
+          :if={not @read_only}
+          id={@id <> "-format"}
+          variant="secondary"
+          size="xs"
+          phx-click={JS.dispatch("prettify-json", to: "#" <> @id)}
+          title="Format JSON, XML, or HTML"
+        >
+          <.icon name="hero-sparkles" class="w-3 h-3 mr-1" /> Format
+        </.alternera_button>
+      </div>
+      <%= cond do %>
+        <% not @read_only -> %>
+          <textarea
+            name={@name}
+            id={@id}
+            rows={@rows}
+            spellcheck="false"
+            phx-debounce="300"
+            phx-hook="PrettifyJson"
+            class="alternera-input-sm w-full font-mono text-xs"
+          >{@content}</textarea>
+        <% @content == "" -> %>
+          <p id={@id} class="text-xs italic text-gray-600 dark:text-gray-300">Empty.</p>
+        <% true -> %>
+          <AlterneraDetailsView.body_text_display
+            content={@shown}
+            body_id={@id}
+            record_id={@id}
+            record_type="pipeline_test"
+            is_json={@json?}
+            is_xml={@xml?}
+            is_prettified={@shown != @content}
+            format_controls={false}
+          />
+      <% end %>
+    </div>
+    """
+  end
+
+  defp content_type(headers) when is_list(headers) do
+    Enum.find_value(headers, "", fn row ->
+      case pair(row) do
+        [key, value] -> if String.downcase(key) == "content-type", do: value
+      end
+    end)
+  end
+
+  defp content_type(_headers), do: ""
+
+  defp formatted(content, true = _json?, _xml?) do
+    case JsonFormatter.prettify_json(content) do
+      {:ok, pretty} -> pretty
+      :error -> content
+    end
+  end
+
+  defp formatted(content, _json?, true = _xml?) do
+    case XmlFormatter.prettify_xml(content) do
+      {:ok, pretty} -> pretty
+      :error -> content
+    end
+  end
+
+  defp formatted(content, _json?, _xml?), do: content
+
   attr :id, :string, required: true
   attr :name, :string, required: true, doc: "the field name the rows go under"
   attr :pairs, :list, required: true
@@ -1043,6 +1160,13 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
 
     ~H"""
     <div id={@id} class="space-y-1.5">
+      <p
+        :if={@read_only and @rows == []}
+        id={"#{@id}-none"}
+        class="text-xs italic text-gray-600 dark:text-gray-300"
+      >
+        None.
+      </p>
       <div
         :for={{[key, value], index} <- Enum.with_index(@rows)}
         id={"#{@id}-#{index}"}

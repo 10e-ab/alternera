@@ -169,6 +169,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
     view |> element("[id='pipeline-flow-facts-#{path}']") |> render()
   end
 
+  defp fact_texts(view, path) do
+    view
+    |> facts(path)
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(".alternera-flow-fact")
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+  end
+
   defp stored(ctx, test) do
     Ash.get!(PipelineTest, test.id, authorize?: false, tenant: ctx.tenant.id, load: [:stubs])
   end
@@ -196,7 +204,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
 
       render_async(view, 10_000)
       assert has_element?(view, "#pipeline-flow-test-outcome", "Passed")
-      refute has_element?(view, "[id='pipeline-flow-facts-response']")
+      # The test's own assertions sit under the Response end, outlined.
+      assert facts(view, "response") =~ "passed"
+      assert has_element?(view, "#pipeline-flow-node-response.alternera-flow-terminal-tested")
+
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-#{@step_path}'].alternera-flow-node-tested"
+             )
+    end
+
+    test "the request sent is counted on the Upstream; a switched-off one nowhere", ctx do
+      row = fn type, fields ->
+        Map.merge(%{"id" => Ecto.UUID.generate(), "type" => type, "enabled" => true}, fields)
+      end
+
+      status = row.("status_code", %{"operator" => "equals", "value" => "200"})
+      off = row.("status_code", %{"operator" => "equals", "value" => "500", "enabled" => false})
+      sent = row.("request_method", %{"operator" => "equals", "value" => "GET"})
+
+      expectations = %{
+        "combinator" => "and",
+        "enabled" => true,
+        "assertions" => [status, off, sent],
+        "groups" => [
+          %{
+            "combinator" => "and",
+            "enabled" => false,
+            "assertions" => [row.("status_code", %{"operator" => "equals", "value" => "404"})],
+            "groups" => []
+          }
+        ]
+      }
+
+      ctx.saved
+      |> Ash.Changeset.for_update(:update, %{expectations: expectations})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      view = open_tests(ctx.conn, ctx.pipeline)
+      pick(view, ctx.saved)
+
+      # One on each, the switched-off two not counted, not even as waiting.
+      assert fact_texts(view, "response") == ["1 assertion passed"]
+      assert fact_texts(view, @step_path) == ["Mocked 200", "1 assertion passed"]
     end
 
     test "Request shows one method, the test's, over a previewed exchange", ctx do

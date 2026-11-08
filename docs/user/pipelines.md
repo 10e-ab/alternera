@@ -3866,11 +3866,15 @@ show the saved pipeline until you open **Configuration**.
 While there are tests, one is picked: the last you picked, else the
 first on the page. Its run is drawn on the flow: steps marked or faded,
 **Request** with the test's method, **Response** with how it ended, and
-on each step the test's facts (`Mocked 200` on the **Upstream**, a
-Request step's mocked statuses, `Called 1 of 1 times`, how many other
-assertions passed), each in words. Its details on the right show the
+each step the test mocks or asserts on with a purple band along its top
+and its facts as pills (`Mocked 200` on the **Upstream**, with how many
+of the assertions on the request sent there passed, a Request step's
+mocked statuses, `Spy: 1 passed`, how many other assertions passed), each
+in words; **Response** is outlined in the same purple when the test
+asserts on what the client gets, with how many of those assertions passed
+under it. A switched-off assertion is not counted. Its details on the right show the
 request, the outcome, the failed expectations (masked for a member who
-sees values masked), **History**, **Check staleness** and **Edit**
+sees values masked), **History**, **Check staleness**, **Delete** and **Edit**
 (**View** if you may not change tests); a clicked step gets a tab beside
 **Test**. In Parallel and Text the details sit under the list.
 
@@ -3890,9 +3894,11 @@ own settings stay on **Configuration**:
   **Expected and actual** (JSON or XML formatted, with a copy button).
 
 **Edit** (only for members who may change tests) puts a bar under the
-toolbar with the test's name and **Run**, **Take result as
-expectations**, **Discard**, **Save** and **Done**, and makes the
-column's fields editable. The pipeline cannot be edited meanwhile: its
+toolbar with the test's name, **Run** and **Take result as
+expectations**, puts **Save**, **Discard** and **Done** in the footer
+where the pipeline's **Save** and **Discard** go (with a note beside
+**Save** while the test has no expectations to save), and makes the column's
+fields editable. **Add Assertion** opens the row it adds. The pipeline cannot be edited meanwhile: its
 draft stays drawn and the tests run on it, and in Parallel and Text its
 editor is read-only. **Save** keeps the test, updates the list and runs
 the tests again. With unsaved changes, **Done**, another test, tab or
@@ -3943,7 +3949,8 @@ While editing, **Suggested** offers assertions for the step or the
 Response (Output and Input first, changed values before unchanged ones),
 filled from the test's latest run, else its recording, else the previewed
 exchange (the tooltip says which), leaving out ones the test has. A new
-row starts with the recorded value, so it passes on the next **Run**.
+row starts with the recorded value, so it passes on the next **Run**; a
+body **equals** starts with the whole body, as it was.
 Header names, JSON paths and values complete from the same data. Masked
 or `[REDACTED]` values and credential headers' values are never
 suggested; nothing is for a member who sees values masked.
@@ -3962,8 +3969,8 @@ goes back to the diagram.
 The tab also does what the editor's **Tests** panel does: **Run and
 save** (runs on the saved pipeline and stores the results), **Save as
 test** (from the previewed exchange, not a copy) and **New test** (by
-hand, edited on the flow), **Accept new result** on a failed test,
-**Delete**, **Schedule**, and **Check staleness** (where licensing
+hand, edited on the flow), **Accept new result** under a failed test,
+**Delete** in the picked test's details, **Schedule**, and **Check staleness** (where licensing
 includes it), whose **Review updates**, like **Review failures**, opens
 the review on the Pipelines page. Everything but the runs and History
 needs a member who may write tests.
