@@ -6831,8 +6831,8 @@ saved pipeline with no link still lists the linked option, disabled
 ("Linked exchange · none"), and `Editor.PreviewRuntime`'s
 `chosen_option/2` never picks it. The
 last match is `PipelinesLive.LastMatch.fetch/3`: the newest
-`pipeline_executions` row of the pipeline whose UUIDv7 `id` is at most an
-hour old, read as the viewer in the tenant. The editor reads it once,
+`pipeline_executions` row of the pipeline whose UUIDv7 `id` is at most a
+day old, read as the viewer in the tenant. The editor reads it once,
 when it connects, and keeps it until Refresh with the last match selected
 or the header's refresh button (`refresh_last_match`, which re-runs the
 preview only when it is on the last match), so the preview does not move

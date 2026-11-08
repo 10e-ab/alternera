@@ -503,9 +503,12 @@
                     </button>
                   </span>
                 </div>
+                <%!-- Cut to one line; the whole text is its tooltip, as the
+                     expanded row no longer repeats it. --%>
                 <div
                   :if={pipeline.description}
                   class="text-xs text-gray-500 dark:text-gray-300 mt-1 truncate"
+                  title={pipeline.description}
                 >
                   {pipeline.description}
                 </div>
@@ -653,135 +656,16 @@
                 </.link>
               </:row_action>
               <:expanded :let={pipeline}>
-                <%!-- Actions Menu - top-right inside the expanded panel --%>
-                <div class="flex justify-end mb-2">
-                  <.actions_menu
-                    id={"pipeline_actions_dropdown_#{pipeline.id}"}
-                    palette_scope={pipeline.name}
-                  >
-                    <:group>
-                      <button
-                        :if={@can_write_pipelines}
-                        id={"pipeline-menu-toggle-#{pipeline.id}"}
-                        type="button"
-                        data-no-expand
-                        phx-click="toggle_enabled"
-                        phx-value-pipeline_id={pipeline.id}
-                        class="alternera-menu-item"
-                      >
-                        <.icon
-                          name={
-                            if pipeline.enabled,
-                              do: "hero-pause-circle",
-                              else: "hero-play-circle"
-                          }
-                          class={[
-                            "w-4 h-4 mr-2",
-                            pipeline.enabled && "text-yellow-600 dark:text-yellow-400",
-                            !pipeline.enabled && "text-green-600 dark:text-green-400"
-                          ]}
-                        />
-                        <span>{if pipeline.enabled, do: "Disable", else: "Enable"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        data-no-expand
-                        phx-click="test_pipeline"
-                        phx-value-id={pipeline.id}
-                        class="alternera-menu-item"
-                      >
-                        <.icon
-                          name="hero-beaker"
-                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
-                        />
-                        <span>Match tester</span>
-                      </button>
-                      <button
-                        :if={
-                          @pipelines_tree_ctx[:can_write_tests?] and
-                            not Private.private?(pipeline)
-                        }
-                        id={"pipeline-menu-replay-#{pipeline.id}"}
-                        type="button"
-                        data-no-expand
-                        phx-click="replay_picker_open"
-                        phx-value-id={pipeline.id}
-                        class="alternera-menu-item"
-                      >
-                        <.icon
-                          name="hero-paper-airplane"
-                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
-                        />
-                        <span>Send a request…</span>
-                      </button>
-                      <%!-- The pipeline: its flow, in edit mode for a member who
-                           may edit it; with the Workbench on, a tab there instead. --%>
-                      <.link
-                        id={"pipeline-menu-pipeline-#{pipeline.id}"}
-                        navigate={
-                          FlowComponents.flow_path(pipeline.id, nil, edit: @can_write_pipelines)
-                        }
-                        data-workbench-open={
-                          FlowComponents.workbench_key(pipeline.id, nil,
-                            edit: @can_write_pipelines
-                          )
-                        }
-                        data-no-expand
-                        class="alternera-menu-item"
-                      >
-                        <.icon
-                          name={
-                            if @can_write_pipelines,
-                              do: "hero-pencil",
-                              else: "hero-rectangle-group"
-                          }
-                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
-                        />
-                        <span>{if @can_write_pipelines, do: "Edit", else: "Pipeline"}</span>
-                      </.link>
-                      <%!-- A recipe from the pipeline and its stored tests: the
-                           tenant page's Recipes sub-tab opens its editor filled,
-                           to check and save there. --%>
-                      <.link
-                        :if={
-                          @can_save_recipes and
-                            Map.has_key?(@pipeline_test_status, to_string(pipeline.id))
-                        }
-                        id={"pipeline-menu-save-recipe-#{pipeline.id}"}
-                        navigate={
-                          ~p"/tenants/#{@tenant_id}?#{[tenants_tab: "assistant_recipes", recipe_from: pipeline.id]}"
-                        }
-                        data-no-expand
-                        class="alternera-menu-item"
-                      >
-                        <.icon
-                          name="hero-book-open"
-                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
-                        />
-                        <span>Save as recipe…</span>
-                      </.link>
-                      <button
-                        :if={@can_write_pipelines}
-                        id={"pipeline-menu-delete-#{pipeline.id}"}
-                        type="button"
-                        data-no-expand
-                        phx-click="delete"
-                        phx-value-id={pipeline.id}
-                        data-confirm="Are you sure you want to delete this pipeline?"
-                        class="alternera-menu-item alternera-menu-item-danger"
-                      >
-                        <.icon name="hero-trash" class="w-4 h-4 mr-2" />
-                        <span>Delete</span>
-                      </button>
-                    </:group>
-                  </.actions_menu>
-                </div>
-
-                <%!-- Details Content --%>
                 <.pipeline_details
                   pipeline={pipeline}
                   tenant_id={@tenant_id}
                   current_user={@current_user}
+                  can_write={@can_write_pipelines}
+                  can_write_tests={@pipelines_tree_ctx[:can_write_tests?] == true}
+                  can_save_recipe={
+                    @can_save_recipes and
+                      Map.has_key?(@pipeline_test_status, to_string(pipeline.id))
+                  }
                 />
               </:expanded>
             </.alternera_expandable_table>

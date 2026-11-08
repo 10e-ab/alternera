@@ -483,37 +483,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     end
   end
 
-  test "the pipeline detail panel names the body transformations", %{conn: conn, tenant: tenant} do
-    pipeline =
-      create_pipeline(tenant, %{
-        "request" => [
-          @append,
-          %{
-            "action" => "json_set",
-            "field" => "user.name",
-            "value" => ~s("Ada")
-          }
-        ],
-        "response" => [
-          %{
-            "action" => "regex_replace",
-            "pattern" => "a+",
-            "replacement" => "b"
-          },
-          %{"action" => "json_remove", "field" => "user.password"}
-        ]
-      })
-
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-    render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    html = render(view)
-
-    assert html =~ "append &quot;!&quot;"
-    assert html =~ "json_set user.name = &quot;Ada&quot;"
-    assert html =~ "regex_replace /a+/ → b"
-    assert html =~ "json_remove user.password"
-  end
-
   describe "the streaming cue on a step card" do
     test "marks a streaming step, and a holding one with its reason", %{
       conn: conn,

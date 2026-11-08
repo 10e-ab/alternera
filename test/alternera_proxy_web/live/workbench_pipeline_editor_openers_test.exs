@@ -157,12 +157,12 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert has_element?(view, "#new-pipeline-link[href^='/pipelines/new/flow']")
       refute has_element?(view, "#new-pipeline-flow-link")
 
-      # The row's Pipeline is in its expanded part.
+      # The row's Edit is in its expanded part.
       render_click(view, "toggle_expand", %{"id" => ctx.pipeline.id})
 
       assert has_element?(
                view,
-               "#pipeline-menu-pipeline-#{ctx.pipeline.id}" <>
+               "#pipeline-details-flow-#{ctx.pipeline.id}" <>
                  "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?edit=true']"
              )
     end

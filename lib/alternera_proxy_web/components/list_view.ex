@@ -210,6 +210,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
           <div
             :if={@description && @description != ""}
             class="text-xs text-gray-500 dark:text-gray-300 truncate"
+            title={@description}
           >
             {@description}
           </div>

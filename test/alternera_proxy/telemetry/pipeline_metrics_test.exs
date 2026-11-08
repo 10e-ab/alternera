@@ -427,4 +427,52 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricsTest do
     assert_in_delta agg.pipeline_match_avg, 19.0, 0.01
     assert agg.pipeline_match_p95_worst == 200.0
   end
+
+  # The expanded row on /pipelines: one pipeline's last day, per hour.
+  describe "one pipeline's activity" do
+    test "sums its flushed and live minutes into hourly buckets, and only its own", ctx do
+      exchange(ctx.tenant.id, {1, 100, 1_000}, [cost(ctx.a, 50, 500), cost(ctx.b, 10, 10)])
+      exchange(ctx.tenant.id, {1, 100, 1_000}, [cost(ctx.a, 70, 900, true)])
+      flush!()
+
+      # A live minute, not yet flushed.
+      exchange(ctx.tenant.id, {1, 100, 1_000}, [cost(ctx.a, 20, 200)])
+
+      from = DateTime.add(DateTime.utc_now(), -23 * 3_600)
+      activity = PerformanceMetrics.get_pipeline_activity(ctx.tenant.id, ctx.a, from: from)
+
+      assert %{matched: 3, failed: 1} = activity
+      assert activity.request_p95 > 0
+      assert length(activity.buckets) == 24
+      assert Enum.sum(Enum.map(activity.buckets, & &1.matched)) == 3
+      assert Enum.sum(Enum.map(activity.buckets, & &1.failed)) == 1
+      # The flush backdates its minute (`flush!/0`), so the flushed two may
+      # land an hour earlier; the live one is in the newest bucket.
+      assert List.last(activity.buckets).matched >= 1
+
+      assert %{matched: 1, failed: 0} =
+               PerformanceMetrics.get_pipeline_activity(ctx.tenant.id, ctx.b, from: from)
+    end
+
+    test "counts a minute begun before the window in the first bucket", ctx do
+      exchange(ctx.tenant.id, {1, 100, 1_000}, [cost(ctx.a, 50, 500)])
+      # `flush!/0` backdates the minute's start by about 18 minutes.
+      flush!()
+
+      from = DateTime.add(DateTime.utc_now(), -60)
+      activity = PerformanceMetrics.get_pipeline_activity(ctx.tenant.id, ctx.a, from: from)
+
+      assert activity.matched == 1
+      assert Enum.sum(Enum.map(activity.buckets, & &1.matched)) == 1
+    end
+
+    test "is :disabled while collection is off", ctx do
+      PerformanceMetrics.disable()
+
+      assert :disabled ==
+               PerformanceMetrics.get_pipeline_activity(ctx.tenant.id, ctx.a,
+                 from: DateTime.add(DateTime.utc_now(), -3_600)
+               )
+    end
+  end
 end

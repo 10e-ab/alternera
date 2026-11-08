@@ -1,7 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Index do
   use AlterneraProxyWeb, :live_view
 
-  import AlterneraProxyWeb.Components.AlterneraDetailsView
   use AlterneraProxyWeb.PaletteAction
   import AlterneraProxyWeb.NotificationHelpers
   require Logger
@@ -61,9 +60,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Step
-  alias AlterneraProxy.Pipelines.Store.CacheKey
-  alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxy.Settings
   alias AlterneraProxy.StreamTypes
   alias AlterneraProxy.Testing.PipelineTests
@@ -81,7 +77,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
-  alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.TestReview
@@ -3054,51 +3049,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   @doc false
   def tree_node_actions(assigns) do
     ~H"""
-    <.group_action_button
-      :if={@ctx.can_write?}
-      event="node_enable_pipelines"
-      path={@node.group.path}
-      icon="hero-play-circle"
-      running={"enable" in @node.running}
-      disabled={@node.busy? or all_enabled?(@node)}
-      dimmed={@node.busy? or all_enabled?(@node)}
-      aria_label={"Enable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title={
-        if all_enabled?(@node),
-          do: "All pipelines already enabled",
-          else: "Enable all pipelines in this group"
-      }
-      class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-    />
-    <.group_action_button
-      :if={@ctx.can_write?}
-      event="node_disable_pipelines"
-      path={@node.group.path}
-      icon="hero-pause-circle"
-      running={"disable" in @node.running}
-      disabled={@node.busy? or @node.enabled_count == 0}
-      dimmed={@node.busy? or @node.enabled_count == 0}
-      aria_label={"Disable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title={
-        if @node.enabled_count == 0,
-          do: "All pipelines already disabled",
-          else: "Disable all pipelines in this group"
-      }
-      class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
-    />
-    <.group_action_button
-      :if={@ctx.can_write?}
-      event="node_delete_pipelines"
-      path={@node.group.path}
-      icon="hero-trash"
-      running={"delete" in @node.running}
-      disabled={@node.busy?}
-      dimmed={@node.busy?}
-      data-confirm={"Delete all #{@node.group.count} pipelines under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
-      aria_label={"Delete all pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title="Delete all pipelines in this group"
-      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-    />
+    <%!-- In the order of a pipeline row's buttons: the tests first, then
+         Enable all and Disable all, Delete all last. --%>
     <%!-- Not gated on the write role: whoever may open the editor may run
          the tests, which stores results and changes nothing else. --%>
     <.group_action_button
@@ -3151,6 +3103,51 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       aria_label={"Review the updates to the saved answers of the tests in group #{@node.group.key}: #{@node.group.value}"}
       title="Review updates"
       class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
+    />
+    <.group_action_button
+      :if={@ctx.can_write?}
+      event="node_enable_pipelines"
+      path={@node.group.path}
+      icon="hero-play-circle"
+      running={"enable" in @node.running}
+      disabled={@node.busy? or all_enabled?(@node)}
+      dimmed={@node.busy? or all_enabled?(@node)}
+      aria_label={"Enable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title={
+        if all_enabled?(@node),
+          do: "All pipelines already enabled",
+          else: "Enable all pipelines in this group"
+      }
+      class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
+    />
+    <.group_action_button
+      :if={@ctx.can_write?}
+      event="node_disable_pipelines"
+      path={@node.group.path}
+      icon="hero-pause-circle"
+      running={"disable" in @node.running}
+      disabled={@node.busy? or @node.enabled_count == 0}
+      dimmed={@node.busy? or @node.enabled_count == 0}
+      aria_label={"Disable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title={
+        if @node.enabled_count == 0,
+          do: "All pipelines already disabled",
+          else: "Disable all pipelines in this group"
+      }
+      class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
+    />
+    <.group_action_button
+      :if={@ctx.can_write?}
+      event="node_delete_pipelines"
+      path={@node.group.path}
+      icon="hero-trash"
+      running={"delete" in @node.running}
+      disabled={@node.busy?}
+      dimmed={@node.busy?}
+      data-confirm={"Delete all #{@node.group.count} pipelines under #{@node.group.key}: #{@node.group.value}? This cannot be undone."}
+      aria_label={"Delete all pipelines in group #{@node.group.key}: #{@node.group.value}"}
+      title="Delete all pipelines in this group"
+      class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
     />
     """
   end
@@ -3308,30 +3305,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         </span>
       </:badges>
       <:actions>
-        <button
-          :if={@ctx.can_write?}
-          id={"pipeline-tree-toggle-#{@item.id}"}
-          phx-click="toggle_enabled"
-          phx-value-pipeline_id={@item.id}
-          aria-label={
-            if @item.enabled,
-              do: "Disable pipeline: #{@item.name}",
-              else: "Enable pipeline: #{@item.name}"
-          }
-          class={[
-            "inline-flex items-center cursor-pointer",
-            @item.enabled &&
-              "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
-            !@item.enabled &&
-              "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-          ]}
-          title={if @item.enabled, do: "Disable", else: "Enable"}
+        <%!-- The order of the expanded row's buttons: Edit, Send a request,
+             Match tester, Disable/Enable, Delete. --%>
+        <%!-- The pipeline: its flow, in edit mode for a member who may edit
+             it; with the Workbench on, a tab there instead
+             (`Workbench.PipelineFlowItem`). --%>
+        <.link
+          id={"pipeline-tree-pipeline-#{@item.id}"}
+          navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
+          data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
+          class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+          title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
+          aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
         >
           <.icon
-            name={if @item.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
+            name={if @ctx.can_write?, do: "hero-pencil", else: "hero-rectangle-group"}
             class="h-4 w-4"
           />
-        </button>
+        </.link>
         <%!-- What can be sent, read on the click (`ReplayPicker`). --%>
         <span
           :if={@ctx[:can_write_tests?] and not Private.private?(@item)}
@@ -3363,29 +3354,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
-        <%!-- The pipeline: its flow, in edit mode for a member who may edit
-             it; with the Workbench on, a tab there instead
-             (`Workbench.PipelineFlowItem`). --%>
-        <.link
-          id={"pipeline-tree-pipeline-#{@item.id}"}
-          navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
-          data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
-          class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
-          title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
-          aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
+        <button
+          :if={@ctx.can_write?}
+          id={"pipeline-tree-toggle-#{@item.id}"}
+          phx-click="toggle_enabled"
+          phx-value-pipeline_id={@item.id}
+          aria-label={
+            if @item.enabled,
+              do: "Disable pipeline: #{@item.name}",
+              else: "Enable pipeline: #{@item.name}"
+          }
+          class={[
+            "alternera-icon-btn",
+            @item.enabled &&
+              "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300 hover:bg-yellow-50 dark:hover:bg-yellow-900/20",
+            !@item.enabled &&
+              "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20"
+          ]}
+          title={if @item.enabled, do: "Disable", else: "Enable"}
         >
           <.icon
-            name={if @ctx.can_write?, do: "hero-pencil", else: "hero-rectangle-group"}
+            name={if @item.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
             class="h-4 w-4"
           />
-        </.link>
+        </button>
         <button
           :if={@ctx.can_write?}
           id={"pipeline-tree-delete-#{@item.id}"}
           phx-click="delete"
           phx-value-id={@item.id}
           data-confirm="Are you sure you want to delete this pipeline?"
-          class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+          class="alternera-icon-btn text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300 hover:bg-red-50 dark:hover:bg-red-900/20"
+          title="Delete"
           aria-label={"Delete pipeline: #{@item.name}"}
         >
           <.icon name="hero-trash" class="h-4 w-4" />
@@ -3395,44 +3395,87 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         pipeline={@item}
         tenant_id={@ctx.tenant_id}
         current_user={@ctx.current_user}
+        can_write={@ctx.can_write?}
+        can_write_tests={@ctx[:can_write_tests?] == true}
+        buttons={false}
       />
     </.tree_leaf_row>
     """
   end
 
-  # Shared expanded-details panel used by BOTH the table :expanded slot and the
-  # tree expanded pipeline row. Read-only summary; no Recent Executions. The
-  # source-exchange and last-match links (`ActivityLinks`) are read by the
-  # component itself when the panel renders, so only for an expanded row.
+  # Shared expanded panel used by BOTH the table :expanded slot and the tree
+  # expanded pipeline row: what it matches in one line, the actions, its
+  # labels (each one filters the list), how it is doing (`PipelineHealth`: the last day's counts, recent executions,
+  # slowest steps), the connected exchange (`ActivityLinks`) and its id. Its
+  # settings and steps are the editor's to show. The live components read
+  # when the panel renders, so only for an expanded row.
   attr :pipeline, :any, required: true
   attr :tenant_id, :string, required: true
   attr :current_user, :any, required: true
+  attr :can_write, :boolean, default: false
+  attr :can_write_tests, :boolean, default: false
+
+  attr :buttons, :boolean,
+    default: true,
+    doc:
+      "Edit, Send a request, Match tester, Enable/Disable and Delete; false in the tree, whose row has them"
+
+  attr :can_save_recipe, :boolean,
+    default: false,
+    doc: "Save as recipe: a writer with the assistant licensed, on a pipeline with tests"
 
   defp pipeline_details(assigns) do
+    assigns = assign(assigns, :actions, detail_actions(assigns))
+
     ~H"""
-    <div class="space-y-4">
-      <.details_field
-        label="ID"
-        value={@pipeline.id}
-        id={"copy-pipeline-id-#{@pipeline.id}"}
-        copy
-        monospace
-      />
-
-      <.details_field
-        :if={@pipeline.description && @pipeline.description != ""}
-        label="Description"
-        value={@pipeline.description}
-      />
-
-      <div>
-        <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Settings:</span>
-        <div class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Priority {@pipeline.priority} · {pivot_label(Map.get(@pipeline, :implementation))} · {if @pipeline.enabled,
-            do: "Enabled",
-            else: "Disabled"}
+    <div class="@container space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div
+          id={"pipeline-details-matches-#{@pipeline.id}"}
+          class="text-sm text-gray-700 dark:text-gray-300 min-w-0"
+        >
+          <span class="font-medium">Matches</span>
+          <span class="font-mono text-xs">{match_summary(@pipeline)}</span>
+          <span :if={not @pipeline.enabled} class="text-gray-500 dark:text-gray-400">
+            · disabled
+          </span>
         </div>
+        <%!-- The same actions twice: buttons the size of the page header's
+             where the panel has room (`@4xl`, its own width, so an open side
+             pane counts), else an Actions menu. --%>
+        <div
+          :if={@actions != []}
+          class="hidden @4xl:flex flex-wrap items-center justify-end gap-2"
+        >
+          <.detail_action :for={action <- @actions} action={action} pipeline_id={@pipeline.id} />
+        </div>
+        <.actions_menu
+          :if={@actions != []}
+          id={"pipeline_actions_dropdown_#{@pipeline.id}"}
+          palette_scope={@pipeline.name}
+          class="relative ml-auto @4xl:hidden"
+        >
+          <:group>
+            <.detail_action
+              :for={action <- @actions}
+              action={action}
+              pipeline_id={@pipeline.id}
+              menu_item
+            />
+          </:group>
+        </.actions_menu>
       </div>
+
+      <.label_filter_chips labels={@pipeline.labels} />
+
+      <.live_component
+        module={AlterneraProxyWeb.PipelinesLive.PipelineHealth}
+        id={"pipeline-health-#{@pipeline.id}"}
+        pipeline_id={@pipeline.id}
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        step_labels={step_labels(@pipeline)}
+      />
 
       <.live_component
         module={AlterneraProxyWeb.PipelinesLive.ActivityLinks}
@@ -3445,87 +3488,181 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         current_user={@current_user}
       />
 
-      <.label_filter_chips labels={@pipeline.labels} />
-
-      <.pipeline_detail_box label="Match Conditions" lines={condition_lines(@pipeline)} />
-      <%!-- The pipeline, where it is edited: a Workbench tab with the
-           Workbench on (`Workbench.PipelineFlowItem`), the flow page without. --%>
-      <div>
-        <.link
-          id={"pipeline-details-flow-#{@pipeline.id}"}
-          navigate={~p"/pipelines/#{@pipeline.id}/flow"}
-          data-workbench-open={"pipeline-flow:#{@pipeline.id}"}
-          data-no-expand
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-        >
-          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> View pipeline
-        </.link>
-      </div>
-      <p
-        :if={section_nodes(@pipeline) == []}
-        class="text-sm text-gray-600 dark:text-gray-300"
-      >
-        No steps.
-      </p>
-      <.pipeline_detail_box
-        :for={{node, path, side} <- section_nodes(@pipeline)}
-        id={"pipeline-#{@pipeline.id}-step-#{dom_path(path)}"}
-        label={"#{side_title(side)} · #{node_label(node)}#{if Step.enabled?(node), do: "", else: " (disabled)"}"}
-        description={Step.description(node)}
-        lines={node_lines(node, side)}
-        muted={not Step.enabled?(node)}
-      />
-
-      <div class="text-xs text-gray-600 dark:text-gray-300">
-        Created {format_pipeline_datetime(@pipeline.inserted_at)} · Updated {format_pipeline_datetime(
-          @pipeline.updated_at
-        )}
+      <div class="flex flex-wrap items-center gap-x-1 text-xs text-gray-600 dark:text-gray-300">
+        <span>ID</span>
+        <span class="font-mono">{@pipeline.id}</span>
+        <.copy_button
+          id={"copy-pipeline-id-#{@pipeline.id}"}
+          text={@pipeline.id}
+          size={:sm}
+        />
+        <span>
+          · Created {format_pipeline_datetime(@pipeline.inserted_at)} · Updated {format_pipeline_datetime(
+            @pipeline.updated_at
+          )}
+        </span>
       </div>
     </div>
     """
   end
 
-  # Bordered key/value box in the style of the Tests details "Match Conditions"
-  # panel, but taking an ORDERED list of {label, text} lines (maps can't
-  # guarantee the "Host first" ordering).
-  attr :id, :string, default: nil
-  attr :label, :string, required: true
-  attr :description, :string, default: nil, doc: "a muted line under the label"
-  attr :lines, :list, required: true
-  attr :muted, :boolean, default: false, doc: "greyed out: a disabled step"
+  # The expanded row's actions, in order: `key` names their DOM ids
+  # (`pipeline-details-<key>-<id>` as a button, `pipeline-menu-<key>-<id>`
+  # in the menu), `navigate` makes one a link, `attrs` are its event or
+  # Workbench attributes. Edit opens the flow (a Workbench tab with the
+  # Workbench on); Save as recipe opens the tenant page's Recipes sub-tab
+  # with its editor filled from the pipeline and its stored tests.
+  defp detail_actions(assigns) do
+    %{pipeline: pipeline, buttons: buttons, can_write: can_write} = assigns
+    id = pipeline.id
 
-  defp pipeline_detail_box(assigns) do
+    [
+      buttons &&
+        %{
+          key: "flow",
+          label: if(can_write, do: "Edit", else: "View pipeline"),
+          icon: if(can_write, do: "hero-pencil", else: "hero-rectangle-group"),
+          tone: :primary,
+          navigate: FlowComponents.flow_path(id, nil, edit: can_write),
+          attrs: ["data-workbench-open": FlowComponents.workbench_key(id, nil, edit: can_write)]
+        },
+      (buttons and assigns.can_write_tests and not Private.private?(pipeline)) &&
+        %{
+          key: "replay",
+          label: "Send a request…",
+          icon: "hero-paper-airplane",
+          tone: :secondary,
+          navigate: nil,
+          attrs: ["phx-click": "replay_picker_open", "phx-value-id": id]
+        },
+      buttons &&
+        %{
+          key: "match-tester",
+          label: "Match tester",
+          icon: "hero-beaker",
+          tone: :secondary,
+          navigate: nil,
+          attrs: ["phx-click": "test_pipeline", "phx-value-id": id]
+        },
+      (buttons and can_write) &&
+        %{
+          key: "toggle",
+          label: if(pipeline.enabled, do: "Disable", else: "Enable"),
+          icon: if(pipeline.enabled, do: "hero-pause-circle", else: "hero-play-circle"),
+          tone: :secondary,
+          navigate: nil,
+          attrs: ["phx-click": "toggle_enabled", "phx-value-pipeline_id": id]
+        },
+      assigns.can_save_recipe &&
+        %{
+          key: "save-recipe",
+          label: "Save as recipe…",
+          icon: "hero-book-open",
+          tone: :secondary,
+          navigate:
+            ~p"/tenants/#{assigns.tenant_id}?#{[tenants_tab: "assistant_recipes", recipe_from: id]}",
+          attrs: []
+        },
+      (buttons and can_write) &&
+        %{
+          key: "delete",
+          label: "Delete",
+          icon: "hero-trash",
+          tone: :danger,
+          navigate: nil,
+          attrs: [
+            "phx-click": "delete",
+            "phx-value-id": id,
+            "data-confirm": "Are you sure you want to delete this pipeline?"
+          ]
+        }
+    ]
+    |> Enum.filter(& &1)
+  end
+
+  # One of `detail_actions/1`: a button of the bar (`<.alternera_button>`,
+  # or a link with its classes) or, with `menu_item`, a row of the Actions
+  # menu.
+  attr :action, :map, required: true
+  attr :pipeline_id, :string, required: true
+  attr :menu_item, :boolean, default: false
+
+  defp detail_action(%{menu_item: true} = assigns) do
     ~H"""
-    <div :if={@lines != []} id={@id} data-disabled={@muted && "true"} class={@muted && "opacity-60"}>
-      <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}:</span>
-      <p
-        :if={@description}
-        id={@id && "#{@id}-description"}
-        class="text-xs text-gray-500 dark:text-gray-400 whitespace-pre-line break-words"
-      >
-        {@description}
-      </p>
-      <div class="mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto max-h-48">
-        <dl class="text-xs space-y-1">
-          <div :for={{key, value} <- @lines} class="flex items-start gap-2">
-            <dt class="font-medium text-gray-700 dark:text-gray-300 mr-2 whitespace-nowrap">
-              {key}:
-            </dt>
-            <dd class="break-all flex-1 text-gray-600 dark:text-gray-300" title={value}>
-              {truncate_display(value)}
-            </dd>
-          </div>
-        </dl>
-      </div>
-    </div>
+    <.link
+      :if={@action.navigate}
+      id={"pipeline-menu-#{@action.key}-#{@pipeline_id}"}
+      navigate={@action.navigate}
+      data-no-expand
+      class={["alternera-menu-item", @action.tone == :danger && "alternera-menu-item-danger"]}
+      {@action.attrs}
+    >
+      <.icon name={@action.icon} class="w-4 h-4 mr-2" />
+      <span>{@action.label}</span>
+    </.link>
+    <button
+      :if={!@action.navigate}
+      id={"pipeline-menu-#{@action.key}-#{@pipeline_id}"}
+      type="button"
+      data-no-expand
+      class={["alternera-menu-item", @action.tone == :danger && "alternera-menu-item-danger"]}
+      {@action.attrs}
+    >
+      <.icon name={@action.icon} class="w-4 h-4 mr-2" />
+      <span>{@action.label}</span>
+    </button>
     """
   end
 
-  defp truncate_display(value) when is_binary(value) do
-    if String.length(value) > 120, do: String.slice(value, 0, 120) <> "…", else: value
+  defp detail_action(assigns) do
+    ~H"""
+    <%!-- `<.alternera_button>` renders a button only: a link keeps its classes. --%>
+    <.link
+      :if={@action.navigate}
+      id={"pipeline-details-#{@action.key}-#{@pipeline_id}"}
+      navigate={@action.navigate}
+      data-no-expand
+      class={["alternera-btn alternera-btn-sm", "alternera-btn-#{button_variant(@action.tone)}"]}
+      {@action.attrs}
+    >
+      <.icon name={@action.icon} class="w-3.5 h-3.5 mr-1" /> {@action.label}
+    </.link>
+    <.alternera_button
+      :if={!@action.navigate}
+      id={"pipeline-details-#{@action.key}-#{@pipeline_id}"}
+      variant={button_variant(@action.tone)}
+      size="sm"
+      data-no-expand
+      {@action.attrs}
+    >
+      <.icon name={@action.icon} class="w-3.5 h-3.5 mr-1" /> {@action.label}
+    </.alternera_button>
+    """
   end
 
-  defp truncate_display(value), do: truncate_display(to_string(value))
+  defp button_variant(:primary), do: "primary"
+  defp button_variant(:secondary), do: "secondary"
+  defp button_variant(:danger), do: "danger-outline"
+
+  # What the pipeline matches, in one line: the host (`*` for any), then
+  # each condition with its label.
+  defp match_summary(pipeline) do
+    pipeline
+    |> condition_lines()
+    |> Enum.map_join(" · ", fn
+      {"Host", text} -> text
+      {label, text} -> "#{label} #{text}"
+    end)
+  end
+
+  # Each node's label by its id, for `PipelineHealth`'s slowest steps.
+  defp step_labels(pipeline) do
+    for {node, _path, _side} <- section_nodes(pipeline),
+        id = AlterneraProxy.Pipelines.Node.id(node),
+        is_binary(id),
+        into: %{},
+        do: {id, node_label(node)}
+  end
 
   # Values whose associated name looks credential-like are never shown in full.
   @sensitive_name_pattern ~r/auth|token|secret|passw|api[-_]?key|cookie/i
@@ -3673,268 +3810,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # The detail lines of one step. A Rewrite step lists its rewrites and a
-  # Transform step its body actions, under its direction; a Configuration
-  # step its overrides; a Map step its fields after its one-line
-  # description; any other plugin its one-line description. A gated
-  # step without its licence says so.
-  defp step_lines(step) do
-    settings = step_settings(step)
-
-    case PluginRegistry.fetch(step_plugin_id(step)) do
-      {:ok, Plugins.Rewrite} ->
-        rewrite_lines(settings)
-
-      {:ok, Plugins.Transform} ->
-        transform_lines(settings)
-
-      {:ok, Plugins.Configuration = plugin} ->
-        configuration_lines(settings) ++ licence_lines(plugin)
-
-      {:ok, Plugins.Map = plugin} ->
-        map_lines(settings) ++ licence_lines(plugin)
-
-      {:ok, plugin} ->
-        [{"Settings", plugin.describe(settings)}] ++ licence_lines(plugin)
-
-      :error ->
-        [{"Plugin", "#{inspect(step_plugin_id(step))} is not installed; the step is not applied"}]
-    end
-  end
-
-  defp rewrite_lines(settings) do
-    case side_lines(direction_label(settings), settings["rewrites"]) do
-      [] -> [{"Rewrites", "none"}]
-      lines -> lines
-    end
-  end
-
-  # A Transform step's actions are body actions without a `type`.
-  defp transform_lines(settings) do
-    actions =
-      case settings["actions"] do
-        list when is_list(list) -> Enum.map(list, &body_action_entry/1)
-        _ -> []
-      end
-
-    case side_lines(direction_label(settings), actions) do
-      [] -> [{"Actions", "none"}]
-      lines -> lines
-    end
-  end
-
-  # A Map step: its one-line description, then one line per field under its
-  # direction (`company_code ← CompanyCode`, `source = "erp"`). A value is
-  # masked when its `to` names a credential, as a json_set value is.
-  defp map_lines(settings) do
-    side = direction_label(settings)
-
-    fields =
-      case settings["fields"] do
-        list when is_list(list) -> Enum.map(list, &map_field_line(side, &1))
-        _ -> []
-      end
-
-    [{"Map", Plugins.Map.describe(settings)} | fields]
-  end
-
-  defp map_field_line(side, %{} = field) do
-    to = to_string(field["to"] || "")
-
-    text =
-      case {field["from"], field["value"]} do
-        {from, _value} when from not in [nil, ""] ->
-          default =
-            if field["default"] in [nil, ""],
-              do: "",
-              else: " (default #{literal_text(field["default"])})"
-
-          "#{to} ← #{literal_text(from)}#{default}"
-
-        {_from, value} ->
-          "#{to} = #{mask_sensitive(last_field_segment(to), literal_text(value))}"
-      end
-
-    {"#{side} field", text}
-  end
-
-  defp map_field_line(side, other), do: {"#{side} field", compact_map(other)}
-
-  # A setting is JSON text; one stored through the API as JSON itself is
-  # shown encoded.
-  defp literal_text(nil), do: ""
-  defp literal_text(text) when is_binary(text), do: text
-
-  defp literal_text(value) do
-    case Jason.encode(value) do
-      {:ok, json} ->
-        json
-
-      {:error, reason} ->
-        Logger.warning("Map step setting #{inspect(value)} is not JSON: #{inspect(reason)}")
-        inspect(value)
-    end
-  end
-
-  defp configuration_lines(settings) do
-    {overrides, invalid} = Overrides.parse(settings)
-
-    lines =
-      Enum.flat_map(Overrides.keys(), fn key ->
-        case Map.fetch(overrides, String.to_existing_atom(key)) do
-          {:ok, value} -> [{Phoenix.Naming.humanize(key), configuration_value(value)}]
-          :error -> []
-        end
-      end) ++
-        Enum.map(invalid, fn invalid ->
-          {invalid |> elem(0) |> to_string(),
-           "#{Overrides.describe_invalid(invalid)} (unreadable, ignored)"}
-        end)
-
-    if lines == [], do: [{"Overrides", "none"}], else: lines
-  end
-
-  # A redaction list reads as its entries.
-  defp configuration_value(values) when is_list(values), do: Enum.join(values, ", ")
-  defp configuration_value(value), do: to_string(value)
-
-  defp direction_label(%{"direction" => "response"}), do: "Response"
-  defp direction_label(_settings), do: "Request"
-
-  defp body_action_entry(%{} = action), do: Map.put(action, "type", "body")
-  defp body_action_entry(other), do: other
-
-  defp side_lines(side, list) do
-    list
-    |> transformation_lines()
-    |> Enum.map(fn {label, text} -> {"#{side} #{label}", text} end)
-  end
-
-  defp licence_lines(plugin) do
-    if PluginRegistry.licensed?(plugin),
-      do: [],
-      else: [{"Licence", "not included; the step is not applied"}]
-  end
-
   # -- Transformation rendering --
-
-  # request/response_transformations are {:array, :map} on the resource
-  defp transformation_lines(config) when is_list(config) do
-    Enum.flat_map(config, &format_transformation/1)
-  end
-
-  defp transformation_lines(_), do: []
-
-  defp format_transformation(%{"type" => "protocol"} = t),
-    do: [{"Protocol", "→ #{t["target_protocol"] || t["value"]}"}]
-
-  defp format_transformation(%{"type" => "rewrite_host"} = t),
-    do: [{"Rewrite host", to_string(t["target_host"] || t["value"] || "")}]
-
-  defp format_transformation(%{"type" => type} = t) when type in ["url", "rewrite_url"],
-    do: [{"Rewrite URL", to_string(t["target_url"] || t["value"] || "")}]
-
-  defp format_transformation(%{"type" => "rewrite"} = t),
-    do: [{"Rewrite path", to_string(t["new_path"] || t["value"] || "")}]
-
-  defp format_transformation(%{"type" => "headers"} = t), do: kv_group_lines(t, "header")
-  defp format_transformation(%{"type" => "query"} = t), do: kv_group_lines(t, "query param")
-
-  defp format_transformation(%{"type" => "header"} = t),
-    do: [named_action_line("Header", t["field"] || t["name"], t)]
-
-  defp format_transformation(%{"type" => "query_param"} = t),
-    do: [named_action_line("Query param", t["field"] || t["name"], t)]
-
-  defp format_transformation(%{"type" => "path"} = t), do: [action_value_line("Path", t)]
-  defp format_transformation(%{"type" => "host"} = t), do: [action_value_line("Host", t)]
-  defp format_transformation(%{"type" => "scheme"} = t), do: [action_value_line("Scheme", t)]
-  defp format_transformation(%{"type" => "port"} = t), do: [action_value_line("Port", t)]
-  defp format_transformation(%{"type" => "method"} = t), do: [action_value_line("Method", t)]
-
-  defp format_transformation(%{"type" => "body"} = t), do: [{"Body", body_transformation_text(t)}]
-
-  defp format_transformation(%{"type" => type} = t) when is_binary(type),
-    do: [{humanize_type(type), compact_map(t)}]
-
-  defp format_transformation(other), do: [{"Transformation", compact_map(other)}]
-
-  # One line per body transformation (`Plugins.Transform.Body`): the
-  # action, then what it reads. A json_set value is shown as stored (JSON
-  # text), masked when the field names a credential.
-  defp body_transformation_text(%{"action" => "regex_replace"} = t),
-    do: "regex_replace /#{t["pattern"]}/ → #{t["replacement"]}"
-
-  defp body_transformation_text(%{"action" => "json_set"} = t),
-    do:
-      "json_set #{t["field"]} = #{mask_sensitive(last_field_segment(t["field"]), to_string(t["value"] || ""))}"
-
-  defp body_transformation_text(%{"action" => "json_remove"} = t),
-    do: "json_remove #{t["field"]}"
-
-  defp body_transformation_text(%{"action" => "json_rename"} = t),
-    do: "json_rename #{t["field"]} → #{t["to"]}"
-
-  defp body_transformation_text(%{"action" => "json_merge"} = t),
-    do: "json_merge #{t["value"]}"
-
-  defp body_transformation_text(t),
-    do: "#{t["action"] || "replace"} #{inspect(to_string(t["value"] || ""))}"
-
-  defp last_field_segment(field) when is_binary(field),
-    do: field |> String.split(".") |> List.last()
-
-  defp last_field_segment(_field), do: nil
-
-  # Editor-shaped headers/query transformations: %{"add" => %{}, "modify" => %{}, "remove" => []}
-  defp kv_group_lines(t, noun) do
-    adds =
-      for {key, value} <- sorted_map_entries(t["add"]) do
-        {"Add #{noun}", "#{key} = #{mask_sensitive(key, to_string(value))}"}
-      end
-
-    mods =
-      for {key, value} <- sorted_map_entries(t["modify"]) do
-        {"Set #{noun}", "#{key} = #{mask_sensitive(key, to_string(value))}"}
-      end
-
-    removes =
-      for key <- List.wrap(if(is_list(t["remove"]), do: t["remove"], else: [])) do
-        {"Remove #{noun}", to_string(key)}
-      end
-
-    adds ++ mods ++ removes
-  end
-
-  defp sorted_map_entries(map) when is_map(map) and not is_struct(map),
-    do: Enum.sort_by(map, fn {key, _} -> to_string(key) end)
-
-  defp sorted_map_entries(_), do: []
-
-  # Transformer-shaped single header/query_param transformation with field+action
-  defp named_action_line(label, name, t) do
-    case t["action"] do
-      "remove" ->
-        {label, "remove #{name}"}
-
-      "regex_replace" ->
-        {label, "#{name}: replace ~r/#{t["pattern"]}/ with #{t["replacement"]}"}
-
-      action ->
-        {label,
-         "#{action || "set"} #{name} = #{mask_sensitive(name, to_string(t["value"] || ""))}"}
-    end
-  end
-
-  defp action_value_line(label, t) do
-    case t["action"] do
-      "regex_replace" ->
-        {label, "replace ~r/#{t["pattern"]}/ with #{t["replacement"]}"}
-
-      action ->
-        {label, "#{action || "replace"} #{to_string(t["value"] || "")}"}
-    end
-  end
 
   # Unknown types: compact key/value listing of the map, skipping "type",
   # masking credential-like keys.
@@ -4303,15 +4179,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         ^vars
       )
     )
-  end
-
-  # How the list names an Implementation's pivot.
-  defp pivot_label(implementation) do
-    case Flow.pivot_kind(implementation) do
-      :continue -> "Continue"
-      :upstream -> "Upstream"
-      nil -> "Own steps"
-    end
   end
 
   # Handle tenant change from URL parameter (per-tab tenant support)
@@ -5413,14 +5280,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # Every node of the sections and On error with its path and side, depth first.
   defp section_nodes(pipeline), do: Flow.flatten_sided(pipeline)
 
-  defp dom_path(path), do: String.replace(path, ~r/[^a-z0-9_-]+/i, "-")
-
-  defp side_title(:request), do: "Before"
-  defp side_title(:pivot), do: "Implementation"
-  defp side_title(:implementation), do: "Implementation"
-  defp side_title(:response), do: "After"
-  defp side_title(:on_error), do: "On error"
-
   defp node_label(node) do
     case AlterneraProxy.Pipelines.Node.type(node) do
       :step -> step_label(node)
@@ -5430,78 +5289,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       :throttle -> "#{AlterneraProxy.Pipelines.Node.id(node)}: throttle"
       :circuit_breaker -> "#{AlterneraProxy.Pipelines.Node.id(node)}: circuit breaker"
     end
-  end
-
-  # A node's detail lines, `{label, text}`: a step's (with its section's
-  # side) and its error policy and timeout; a choice's branches; a try's
-  # catches; a cache's key, TTL and store; a throttle's or breaker's
-  # settings in a line.
-  defp node_lines(node, side) do
-    case AlterneraProxy.Pipelines.Node.type(node) do
-      :step ->
-        step_lines(with_side(node, side)) ++ policy_lines(node)
-
-      :choice ->
-        branches = Map.get(node, "branches") || []
-
-        [
-          {"Branches",
-           "#{length(branches)}#{if Map.get(node, "otherwise"), do: ", then Otherwise", else: ""}"}
-        ]
-
-      :try ->
-        catch_lines(node)
-
-      :cache ->
-        cache_lines(node)
-
-      guard when guard in [:throttle, :circuit_breaker] ->
-        guard_lines(guard, node)
-    end
-  end
-
-  defp catch_lines(node) do
-    node
-    |> Map.get("catches")
-    |> List.wrap()
-    |> Enum.with_index(1)
-    |> Enum.map(fn {handler, index} ->
-      errors =
-        case Map.get(handler, "errors") do
-          [_ | _] = errors -> Enum.join(errors, ", ")
-          _ -> "any error"
-        end
-
-      {"Catch #{index}", "#{errors} → #{Map.get(handler, "then", "continue")}"}
-    end)
-  end
-
-  defp guard_lines(guard, node) do
-    case GuardText.summary(guard, node) do
-      nil -> []
-      summary -> [{"Settings", summary}]
-    end
-  end
-
-  # A cache's settings, each at its default when not set.
-  defp cache_lines(node) do
-    [
-      {"Key", Map.get(node, "key") || "#{CacheKey.default()} (default)"},
-      {"TTL", cache_ttl(Map.get(node, "ttl"))},
-      {"Store", Map.get(node, "store") || "its own entries"}
-    ]
-  end
-
-  defp cache_ttl(nil), do: "the store's default"
-  defp cache_ttl(0), do: "never expires"
-  defp cache_ttl(seconds), do: "#{seconds} s"
-
-  defp policy_lines(step) do
-    [
-      if(Step.policy(step) == "continue", do: {"On failure", "Go on"}),
-      if(is_integer(Map.get(step, "timeout_ms")), do: {"Timeout", "#{step["timeout_ms"]} ms"})
-    ]
-    |> Enum.reject(&is_nil/1)
   end
 
   # A badge's title: what the step does, why it is not applied, then the

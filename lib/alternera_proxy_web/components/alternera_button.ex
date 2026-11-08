@@ -50,7 +50,8 @@ defmodule AlterneraProxyWeb.AlterneraButton do
 
   attr :variant, :string,
     default: "primary",
-    doc: "Button variant: primary, secondary, success, danger, warning, outline"
+    doc:
+      "Button variant: primary, secondary, success, danger, warning, outline, danger-outline (a destructive action that is not the row's main one)"
 
   attr :size, :string,
     default: "medium",
@@ -89,7 +90,7 @@ defmodule AlterneraProxyWeb.AlterneraButton do
   defp size_class(_medium), do: nil
 
   defp variant_class(variant)
-       when variant in ~w(secondary danger success warning outline),
+       when variant in ~w(secondary danger success warning outline danger-outline),
        do: "alternera-btn-#{variant}"
 
   defp variant_class(_primary), do: "alternera-btn-primary"

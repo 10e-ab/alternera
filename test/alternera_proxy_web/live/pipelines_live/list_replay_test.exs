@@ -294,7 +294,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ListReplayTest do
     render(view)
 
     render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    view |> element("#pipeline-menu-replay-#{pipeline.id}") |> render_click()
+    view |> element("#pipeline-details-replay-#{pipeline.id}") |> render_click()
 
     assert has_element?(view, "#replay-picker-dialog #replay-picker-row-#{run.id}")
   end
