@@ -116,9 +116,13 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
     do:
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, ConversationServer.topic(conversation_id))
 
-  @doc "The page context for a message sent from this LiveView; see the moduledoc."
-  @spec page_context(Phoenix.LiveView.Socket.t()) :: PageContext.t()
-  def page_context(socket) do
+  @doc """
+  The page context for a message sent from this LiveView; see the moduledoc.
+  `place` is where in an editor the user was, as the browser sent it with
+  the message (`PageContext.place/1` checks it).
+  """
+  @spec page_context(Phoenix.LiveView.Socket.t(), map() | nil) :: PageContext.t()
+  def page_context(socket, place \\ nil) do
     base = socket.assigns[:assistant_page_context] || default_context(socket)
 
     selected =
@@ -145,8 +149,28 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
     |> Map.merge(modal)
     |> Map.merge(selected)
     |> Map.merge(workbench)
+    |> Map.put(:place, place)
     |> PageContext.new()
   end
+
+  # The form's `assistant[place]`: JSON the AssistantPlace hook wrote, or
+  # empty without a place.
+  defp place(json) when is_binary(json) and json != "" and byte_size(json) <= 4_000 do
+    case Jason.decode(json) do
+      {:ok, %{} = place} ->
+        place
+
+      {:ok, other} ->
+        Logger.warning("[Assistant] place that is not an object dropped: #{inspect(other)}")
+        nil
+
+      {:error, error} ->
+        Logger.warning("[Assistant] place that is not JSON dropped: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp place(_json), do: nil
 
   defp default_context(socket),
     do: PageContext.new(tenant_id: tenant_id(socket), page: page(socket.view))
@@ -223,11 +247,11 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
     {:halt, toggle_tools(socket)}
   end
 
-  defp handle_event("assistant_send", %{"assistant" => %{"text" => text}}, socket)
+  defp handle_event("assistant_send", %{"assistant" => %{"text" => text} = form}, socket)
        when is_binary(text) do
     Phoenix.LiveView.send_update(AssistantSidebar,
       id: @component_id,
-      action: {:send, text, page_context(socket)}
+      action: {:send, text, page_context(socket, place(form["place"]))}
     )
 
     {:halt, socket}

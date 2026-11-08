@@ -650,5 +650,57 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert message =~ ~r/\]\n\nwhy did this one not match\?\z/
       await_turn()
     end
+
+    test "the place in an editor reaches the agent and shows under the message", ctx do
+      put_env(:assistant_argv_sink, self())
+      conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      # What the AssistantPlace hook writes into the form on submit.
+      place =
+        Jason.encode!(%{
+          key: nil,
+          crumbs: [%{t: "Flow · orders", p: false}, %{t: "Script", p: false}],
+          field: %{t: "Source", p: false},
+          ids: ["step:respond"],
+          lines: %{from: 3, to: 5}
+        })
+
+      # Hidden, so given at submit as the hook's value is.
+      view
+      |> form("#assistant-form", %{"assistant" => %{"text" => "what does this do?"}})
+      |> render_submit(%{"assistant" => %{"place" => place}})
+
+      assert_receive {:assistant_message, message}, 5_000
+
+      assert message =~
+               ~s(The user was last at: "Flow · orders" > "Script", field "Source", ) <>
+                 ~s(lines 3-5 \(step:respond\).)
+
+      await_turn()
+
+      eventually(
+        view,
+        "#assistant-transcript [data-kind='user'] [id$='-place']",
+        "Flow · orders › Script › Source · lines 3–5"
+      )
+    end
+
+    test "a place that is not what the browser writes is dropped", ctx do
+      put_env(:assistant_argv_sink, self())
+      conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      view
+      |> form("#assistant-form", %{"assistant" => %{"text" => "hi"}})
+      |> render_submit(%{"assistant" => %{"place" => ~s({"crumbs": "x", "ids": ["a b"]})}})
+
+      assert_receive {:assistant_message, message}, 5_000
+      refute message =~ "was last at"
+      await_turn()
+      refute has_element?(view, "#assistant-transcript [data-kind='user'] [id$='-place']")
+    end
   end
 end

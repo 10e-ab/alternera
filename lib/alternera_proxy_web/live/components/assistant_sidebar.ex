@@ -950,6 +950,30 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           </.callout>
 
           <.form for={@form} id="assistant-form" phx-submit="assistant_send" class="space-y-2">
+            <%!-- Where the user was in an editor, which the message carries:
+                 the AssistantPlace hook owns the chip and the hidden field
+                 (phx-update="ignore"), so moving around an editor costs no
+                 round trip. Not a <.alternera_badge>: the hook shows and
+                 hides it and writes its text. --%>
+            <div id="assistant-place" phx-hook="AssistantPlace" phx-update="ignore">
+              <input type="hidden" name="assistant[place]" value="" />
+              <span
+                data-place-chip
+                hidden
+                class="alternera-pill alternera-pill-indigo inline-flex max-w-full items-center gap-1"
+              >
+                <.icon name="hero-map-pin" class="w-3.5 h-3.5 shrink-0" />
+                <span data-place-label class="truncate font-mono"></span>
+                <button
+                  type="button"
+                  data-place-dismiss
+                  class="shrink-0 rounded hover:text-gray-900 dark:hover:text-white"
+                  aria-label="Do not tell the assistant where you are"
+                >
+                  <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+                </button>
+              </span>
+            </div>
             <%!-- A plain textarea rather than <.input>: the input component's
                  textarea has no padding and takes no class of its own.
                  phx-update="ignore": the form has no phx-change, so the server
@@ -1196,7 +1220,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
   defp transcript_row(%{row: %{kind: :user}} = assigns) do
     ~H"""
-    <div id={"assistant-msg-#{@row.id}"} data-kind="user" class="flex justify-end">
+    <div id={"assistant-msg-#{@row.id}"} data-kind="user" class="flex flex-col items-end gap-1">
       <%!-- The text touches both tags: pre-wrap would show the template's
            line breaks and indentation as a gap around it. phx-no-format
            keeps the formatter from moving it back onto its own line. --%>
@@ -1204,6 +1228,16 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         class="max-w-[85%] rounded-lg px-3 py-2 bg-blue-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 whitespace-pre-wrap"
         phx-no-format
       >{@row.text}</div>
+      <%!-- Where in an editor the user was, as the message told the agent. --%>
+      <.alternera_badge
+        :if={Map.get(@row, :place)}
+        id={"assistant-msg-#{@row.id}-place"}
+        color="indigo"
+        class="max-w-[85%] truncate font-mono"
+        title="The assistant was told you were here"
+      >
+        <.icon name="hero-map-pin" class="w-3 h-3 mr-0.5" />{@row.place}
+      </.alternera_badge>
     </div>
     """
   end

@@ -76,7 +76,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
       )
 
     ~H"""
-    <div id={@id} class="alternera-flow-exchange text-sm" data-side={@side}>
+    <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
+    <div id={@id} class="alternera-flow-exchange text-sm" data-side={@side} data-place-private>
       <p :if={@error} class="text-xs text-gray-500 dark:text-gray-400">{@error}</p>
       <.http_exchange_details
         :if={@exchange}

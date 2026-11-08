@@ -58,7 +58,8 @@ defmodule AlterneraProxy.Assistant.Message do
         :result_size,
         :is_error,
         :outcome,
-        :stats
+        :stats,
+        :place
       ]
 
       change AlterneraProxy.Assistant.Changes.AssignSeq
@@ -205,6 +206,14 @@ defmodule AlterneraProxy.Assistant.Message do
       allow_nil? true
       public? true
       description "A result row's duration, turn count, cost and token usage."
+    end
+
+    attribute :place, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 300
+
+      description "A user message's place: where in an editor the user was when they sent it, as the chip above the message box named it (`PageContext.place_label/1`)."
     end
 
     create_timestamp :inserted_at

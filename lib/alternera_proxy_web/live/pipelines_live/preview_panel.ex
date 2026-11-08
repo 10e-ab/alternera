@@ -359,8 +359,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
       })
 
     ~H"""
+    <%!-- data-place-private: a recorded exchange and what the pipeline makes
+         of it (assets/js/assistant_place.js). --%>
     <section
       id={@dom_prefix <> "pipeline-preview"}
+      data-place-private
       class="min-w-0 overflow-x-auto p-4 rounded-md border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40"
     >
       <div class="flex flex-wrap items-center justify-between gap-2">

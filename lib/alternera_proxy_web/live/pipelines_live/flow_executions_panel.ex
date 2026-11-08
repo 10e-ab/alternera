@@ -50,7 +50,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-executions-list"} class="alternera-flow-history-list" aria-label="Executions">
+    <%!-- data-place-private: the rows name recorded requests
+         (assets/js/assistant_place.js). --%>
+    <aside
+      id={"#{@id}-executions-list"}
+      class="alternera-flow-history-list"
+      aria-label="Executions"
+      data-place-private
+    >
       <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
@@ -241,6 +248,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
       id={"#{@id}-executions"}
       class="alternera-flow-details sm:w-[var(--flow-details-width,20rem)]"
       aria-label="Execution"
+      data-place-private
     >
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
