@@ -505,7 +505,7 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
         {:error, error} -> AlterneraProxy.Repo.rollback({"assistant_guides", error})
       end
 
-    max = GuideTopic.max_per_tenant()
+    cap = GuideTopic.max_per_tenant()
 
     new =
       for %{"slug" => slug} when is_binary(slug) <- topics,
@@ -513,12 +513,14 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
           uniq: true,
           do: slug
 
-    case Enum.drop(new, max - MapSet.size(existing)) do
+    # A tenant over the cap already (a cap lowered since) has room for none:
+    # a negative count would drop from the end of the list.
+    case Enum.drop(new, max(cap - MapSet.size(existing), 0)) do
       [] ->
         :ok
 
       [over | _] ->
-        AlterneraProxy.Repo.rollback({over, "a tenant has at most #{max} guide topics"})
+        AlterneraProxy.Repo.rollback({over, "a tenant has at most #{cap} guide topics"})
     end
   end
 

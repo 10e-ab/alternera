@@ -203,5 +203,18 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
     # Slugs it has already are replaced at the cap.
     assert {:ok, %{settings: %{failed: 0, updated: 1}}} = import.([1, 2], "z")
     assert %{"t1" => %{text: "z"}, "t2" => %{text: "z"}} = topics(target)
+
+    # A tenant over the cap already (a cap lowered since) has room for none.
+    {:ok, _} =
+      GuideTopic.put(
+        %{tenant_id: target.id, slug: "extra", title: "Extra", source_platform: "P", text: "x"},
+        actor: AlterneraProxy.SystemActor.new(),
+        tenant: target.id
+      )
+
+    # One new slug: without the clamp, a negative drop let exactly this one in.
+    assert {:ok, %{settings: %{failed: 1, errors: [error]}}} = import.([max + 1], "y")
+
+    assert error =~ "assistant_guides t#{max + 1}: a tenant has at most #{max} guide topics"
   end
 end
