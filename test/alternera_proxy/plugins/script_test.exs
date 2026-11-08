@@ -714,16 +714,24 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   end
 
   describe "sandbox" do
-    test "the removed globals are nil" do
-      for path <- Lua.removed_globals() do
+    test "the removed globals are nil, and os holds only its date functions" do
+      for path <- Lua.removed_globals(), path != ["os"] do
         expression = Enum.join(path, ".")
 
         assert result("return tostring(#{expression} == nil)") == "true",
                "#{expression} is not nil"
       end
 
+      assert result(
+               "local ks = {} for k in pairs(os) do ks[#ks + 1] = k end table.sort(ks) return table.concat(ks, \",\")"
+             ) == "clock,date,difftime,time"
+
+      for name <- ~w(execute exit getenv remove rename tmpname) do
+        assert result("return tostring(os.#{name} == nil)") == "true", "os.#{name} is not nil"
+      end
+
       assert result(~s{return tostring(("x").dump == nil)}) == "true"
-      assert result("return tostring(_G.os == nil and rawget(_G, 'print') == nil)") == "true"
+      assert result("return tostring(rawget(_G, 'print') == nil)") == "true"
       # Luerl's eprint writes to the node's standard output.
       assert result("return tostring(rawget(_G, 'eprint') == nil)") == "true"
     end
