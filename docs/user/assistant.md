@@ -291,6 +291,30 @@ text that every member's client, and every model they use, reads as the
 tool's own words; the same trust the tenant's settings already carry.
 The tool's input schema and what it does stay as shipped.
 
+**Turning a part off.** The rows that can be left out carry a switch in
+the **On** column: each tool in the Tools table, each page area under
+**Each page adds**, each guide topic and the conventions line under
+**When read**, and each recipe on the [Recipes](#recipes) page. A part
+turned off carries an **Off** badge and is no longer given to the model:
+
+- a tool leaves the tool list and its calls are refused, for every MCP
+  client in the tenant, as an edited description reaches them all (the
+  two the assistant asks you and proposes form values with have no
+  switch);
+- a page area adds no tools on its pages; they stay a `find_tools` away;
+- a guide topic is not served, and leaves the guide core's list of
+  topics (unless you edited the core, which is served as you wrote it);
+  the core itself is always on, since it is that list;
+- the conventions line no longer follows a pipeline's text or its tests;
+- a recipe is no longer found, suggested or served, and a recipe of the
+  tenant's own that is off no longer replaces the shipped one of the
+  same title.
+
+The tool list and the totals at the top count only what is on; a part
+that is off still shows its size, so turning it back on shows what it
+adds. Only tenant administrators turn parts off and on, and the
+assistant may not.
+
 When a release changes a shipped text you edited, the part says **shipped
 text changed** and the tab shows a notice. Your text still stands; open
 **Compare** to see the change and choose **Keep my text** or **Restore
@@ -326,9 +350,12 @@ page lists every recipe a model finds in this tenant, in one table
 with a **Source** column: the recipes the proxy ships with for the common
 changes, the ones a pipeline plugin brings with it (**plugin** and the
 plugin's id), and this tenant's own (**this tenant**), which come first.
-The shipped and plugin recipes are always there, checked when the proxy
-is built, and cannot be edited; **Copy to this tenant** opens the editor
-filled in from one, to adapt it. A tenant adds its own with **New**, or
+The shipped and plugin recipes are on as they are, checked when the
+proxy is built, and cannot be edited; **Edit a copy** opens the editor
+filled in from one, to adapt it, and leaves the shipped one as it is.
+Each row's switch in the **On** column turns a recipe off for this
+tenant, whatever its source: a model no longer finds, is suggested or
+reads it (see [Turning a part off](#context-and-notes)). A tenant adds its own with **New**, or
 from a pipeline with tests with **Save as recipe** in its row's
 **Actions** menu on the [**Pipelines**](app:/pipelines) page, which opens
 the editor filled in from it. A tenant recipe saved under a shipped

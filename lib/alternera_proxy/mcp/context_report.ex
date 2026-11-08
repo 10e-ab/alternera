@@ -23,6 +23,13 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   carry nil. The tools are listed one by one (`tools`), each the bytes of
   its whole definition against the one-tool budget.
 
+  A part the tenant may turn off (`Assistant.ContextSwitch`: each tool,
+  each page area, each guide topic but the core, the conventions line)
+  carries its `item` and `enabled?`; the others carry nil and true. The
+  tool list and the totals count only the tools that are on; a part that
+  is off is still measured as it reads when on, so turning it back on
+  shows what it adds.
+
   The tool definitions come from `AshAi.exposed_tools/1` over the
   application's domains for the user and tenant, as the MCP endpoint's
   `tools/list` builds them, narrowed as a conversation key is
@@ -37,6 +44,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverrides
+  alias AlterneraProxy.Assistant.ContextSwitch
   alias AlterneraProxy.Assistant.ConversationKey
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.ToolScope
@@ -62,7 +70,9 @@ defmodule AlterneraProxy.Mcp.ContextReport do
           part: String.t() | nil,
           shipped: String.t() | nil,
           edited: String.t() | nil,
-          status: ContextOverrides.status() | nil
+          status: ContextOverrides.status() | nil,
+          item: String.t() | nil,
+          enabled?: boolean()
         }
 
   @type t :: %{
@@ -126,7 +136,10 @@ defmodule AlterneraProxy.Mcp.ContextReport do
     notes = PageContext.notes_block(opts[:notes])
 
     shipped_tools = shipped_tools(tenant_id, actor, level, Keyword.get(opts, :available, & &1))
-    tools = with_overrides(tenant_id, shipped_tools)
+    # The tools the tenant turned off leave the list the model reads (the
+    # MCP endpoint's allowlist); the Tools table still lists them.
+    off = ContextOverrides.disabled_names(tenant_id, "tool:")
+    tools = with_overrides(tenant_id, Enum.reject(shipped_tools, &MapSet.member?(off, &1.name)))
     {core, _callable} = ToolProfile.offer(tools, "compact")
     core_json = encode(core)
 
@@ -167,9 +180,9 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
     %{
       every_request: every_request,
-      tools: tool_parts(tenant_id, shipped_tools, tools),
+      tools: tool_parts(tenant_id, shipped_tools, with_overrides(tenant_id, shipped_tools)),
       notes: notes_part,
-      areas: area_parts(tools, core),
+      areas: area_parts(tools, core, tenant_id),
       guide: guide,
       recipes: recipes,
       totals: %{
@@ -293,10 +306,12 @@ defmodule AlterneraProxy.Mcp.ContextReport do
         ContextOverrides.tool_part(tool.name),
         Map.fetch!(shipped, tool.name)
       )
+      |> switchable(tenant_id, switch_item("tool:#{tool.name}"))
     end
   end
 
-  defp area_parts(tools, core) do
+  # An area the tenant turned off is measured as it would be when on.
+  defp area_parts(tools, core, tenant_id) do
     core_names = MapSet.new(core, & &1.name)
 
     for {area, label} <- @areas do
@@ -305,7 +320,9 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       json = encode(offered)
       names = Enum.map_join(added, ", ", & &1.name)
 
-      part("area:#{area}", label, byte_size(json), :compact_page, names)
+      "area:#{area}"
+      |> part(label, byte_size(json), :compact_page, names)
+      |> switchable(tenant_id, "area:#{area}")
     end
   end
 
@@ -324,13 +341,9 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
         line ->
           [
-            part(
-              "conventions",
-              "Conventions (get_pipeline_text's note)",
-              byte_size(line),
-              nil,
-              line
-            )
+            "conventions"
+            |> part("Conventions (get_pipeline_text's note)", byte_size(line), nil, line)
+            |> switchable(tenant_id, "conventions")
           ]
       end
 
@@ -354,18 +367,24 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   # The answer as `get_pipeline_guide` returns it in the tenant, measured
   # as JSON as the tool result carries it (`context_budget_test` measures
   # the same); the shipped answer beside it where the tenant may edit it.
+  # A topic the tenant turned off is measured as it would read when on:
+  # its text, the tenant's where it edited one. The shipped text (what an
+  # edit is compared against) is the guide's without the tenant, so the
+  # core's whole index, whatever is off.
   defp guide_part(topic, label, budget, tenant_id) do
-    {:ok, text} = PipelineGuide.guide(topic, nil, tenant_id)
-    row = part("guide:#{topic || "core"}", label, byte_size(Jason.encode!(text)), budget, text)
+    key = PipelineGuide.part(topic, nil)
+    {:ok, shipped} = PipelineGuide.guide(topic, nil, nil)
 
-    case PipelineGuide.part(topic, nil) do
-      nil ->
-        row
+    text =
+      case PipelineGuide.guide(topic, nil, tenant_id) do
+        {:ok, text} -> text
+        {:error, _off} -> ContextOverrides.text(tenant_id, key, shipped)
+      end
 
-      key ->
-        {:ok, shipped} = PipelineGuide.guide(topic, nil, nil)
-        editable(row, tenant_id, key, shipped)
-    end
+    "guide:#{topic || "core"}"
+    |> part(label, byte_size(Jason.encode!(text)), budget, text)
+    |> editable(tenant_id, key, shipped)
+    |> switchable(tenant_id, if(topic, do: key))
   end
 
   defp largest_recipe(tenant_id) do
@@ -385,9 +404,20 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       part: nil,
       shipped: nil,
       edited: nil,
-      status: nil
+      status: nil,
+      item: nil,
+      enabled?: true
     }
   end
+
+  # A part the tenant may turn off carries its `item` and whether it is on.
+  # A tool that is always on (`ContextSwitch.Item`) has no switch.
+  defp switch_item(item), do: if(ContextSwitch.Item.valid?(item), do: item)
+
+  defp switchable(row, _tenant_id, nil), do: row
+
+  defp switchable(row, tenant_id, item),
+    do: %{row | item: item, enabled?: ContextOverrides.enabled?(tenant_id, item)}
 
   defp editable(row, tenant_id, key, shipped) do
     override = ContextOverrides.get(tenant_id, key)

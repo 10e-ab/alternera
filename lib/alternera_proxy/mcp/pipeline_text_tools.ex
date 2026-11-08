@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   @recipes_hint "For a common change, get_pipeline_guide with query (a few words of the " <>
                   "change) names whole pipelines with passing tests to copy."
 
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.ErrorLog
@@ -250,9 +251,11 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         do: @rule_kinds[which] -- [:test_name],
         else: @rule_kinds[which]
 
-    case Conventions.hint(tenant_id, kinds) do
-      nil -> result
-      hint -> Map.update!(result, :note, &(&1 <> " " <> hint))
+    # Unless the tenant turned its conventions line off (Assistant.ContextSwitch).
+    case ContextOverrides.enabled?(tenant_id, "conventions") &&
+           Conventions.hint(tenant_id, kinds) do
+      hint when is_binary(hint) -> Map.update!(result, :note, &(&1 <> " " <> hint))
+      _none -> result
     end
   end
 

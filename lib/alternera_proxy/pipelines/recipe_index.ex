@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   hints while the tenant's stands.
   """
 
+  alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex.Source
@@ -103,12 +104,13 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   @doc """
   The slugs of the shipped and plugin recipes the tenant's own replace: a
   tenant recipe of the same bare slug (`tenant/<slug>` against `<slug>`;
-  a plugin's `<id>/<slug>` has no bare twin and is never replaced).
+  a plugin's `<id>/<slug>` has no bare twin and is never replaced). A
+  tenant recipe the tenant turned off replaces nothing.
   """
   @spec shadowed(String.t() | nil) :: MapSet.t(String.t())
   def shadowed(tenant_id) do
     tenant_id
-    |> tenant_entries()
+    |> enabled_tenant_entries()
     |> Enum.map(fn entry -> String.replace_prefix(entry.slug, "tenant/", "") end)
     |> MapSet.new()
     |> MapSet.intersection(MapSet.new(@entries, & &1.slug))
@@ -147,11 +149,32 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   def fetch(slug, tenant_id \\ nil)
 
   def fetch("tenant/" <> _rest = slug, tenant_id),
-    do: Enum.find(tenant_entries(tenant_id), &(&1.slug == slug))
+    do: Enum.find(enabled_tenant_entries(tenant_id), &(&1.slug == slug))
 
   def fetch(slug, tenant_id) do
-    (tenant_id && fetch("tenant/" <> slug, tenant_id)) ||
-      Enum.find(entries(), &(&1.slug == slug))
+    (tenant_id && fetch("tenant/" <> slug, tenant_id)) || shipped_entry(slug, tenant_id)
+  end
+
+  # A shipped or plugin recipe, unless the tenant turned it off.
+  defp shipped_entry(slug, tenant_id) do
+    if MapSet.member?(disabled(tenant_id), slug),
+      do: nil,
+      else: Enum.find(entries(), &(&1.slug == slug))
+  end
+
+  @doc """
+  The slugs of the recipes the tenant turned off on its Assistant context
+  page (`Pipelines.Hooks.disabled_recipes/1`): `fetch/2`, `candidates/1`
+  and `shadowed/1` leave them out, and so does the recipes topic. Empty
+  without a tenant.
+  """
+  @spec disabled(String.t() | nil) :: MapSet.t(String.t())
+  def disabled(nil), do: MapSet.new()
+  def disabled(tenant_id), do: Hooks.disabled_recipes(tenant_id)
+
+  defp enabled_tenant_entries(tenant_id) do
+    off = disabled(tenant_id)
+    Enum.reject(tenant_entries(tenant_id), &MapSet.member?(off, &1.slug))
   end
 
   @doc """
@@ -202,14 +225,16 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   @doc """
   The entries a search or a hint ranks, in tie order: the tenant's own
   first, then the shipped and the plugins' without those the tenant's
-  replace (`shadowed/1`).
+  replace (`shadowed/1`), and none the tenant turned off (`disabled/1`).
   """
   @spec candidates(String.t() | nil) :: [entry()]
   def candidates(nil), do: entries()
 
   def candidates(tenant_id) do
-    shadowed = shadowed(tenant_id)
-    tenant_entries(tenant_id) ++ Enum.reject(entries(), &MapSet.member?(shadowed, &1.slug))
+    left_out = MapSet.union(shadowed(tenant_id), disabled(tenant_id))
+
+    enabled_tenant_entries(tenant_id) ++
+      Enum.reject(entries(), &MapSet.member?(left_out, &1.slug))
   end
 
   # A plural finds its singular too: "answers" is no prefix of "Answer".

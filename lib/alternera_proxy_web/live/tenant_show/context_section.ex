@@ -55,6 +55,8 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.Plugs.McpNormalizeInput
 
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
+
   @impl true
   def mount(socket) do
     {:ok,
@@ -191,6 +193,24 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
                |> assign(:editor, %{editor | error: other})
                |> assign_editor_form(text, field_errors)}
           end
+      end
+    end)
+  end
+
+  # A switch: turns an item off (a row of `Assistant.ContextSwitch`) or
+  # back on (the row goes). The tools table stays open after a tool's.
+  def handle_event("toggle_item", %{"item" => item}, socket) do
+    with_edit_rights(socket, "switch #{item}", fn ->
+      case Enum.find(switchable_parts(socket.assigns.report), &(&1.item == item)) do
+        nil ->
+          Logger.warning(
+            "[TenantShow.ContextSection] switch of an item that is none: #{inspect(item)}"
+          )
+
+          {:noreply, socket}
+
+        part ->
+          switch_item(socket, part)
       end
     end)
   end
@@ -389,6 +409,55 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
 
   defp all_parts(report), do: report.every_request ++ report.tools ++ report.guide
 
+  defp switchable_parts(report),
+    do: Enum.filter(report.tools ++ report.areas ++ report.guide, &is_binary(&1.item))
+
+  defp switch_item(socket, part) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    {verb, result} = flip(tenant_id, part, user)
+
+    case result do
+      {:error, error} ->
+        Logger.error(
+          "[TenantShow.ContextSection] #{part.item} of tenant #{tenant_id} not turned #{verb} " <>
+            "for #{user.id}: #{inspect(error)}"
+        )
+
+        {:noreply,
+         notify(
+           socket,
+           {:error, "#{part.label} was not turned #{verb}: #{ErrorMessage.human(error)}"}
+         )}
+
+      _ok ->
+        Logger.info(
+          "[TenantShow.ContextSection] #{part.item} of tenant #{tenant_id} turned #{verb} by #{user.id}"
+        )
+
+        socket =
+          socket
+          |> assign(
+            :open,
+            if(tool?(part), do: {"compact_tools", :tools}, else: socket.assigns.open)
+          )
+          |> assign(:editor, nil)
+          |> build_report()
+
+        {:noreply, notify(socket, {:success, switched_message(part, verb)})}
+    end
+  end
+
+  defp flip(tenant_id, %{enabled?: true, item: item}, user),
+    do: {"off", ContextOverrides.disable(tenant_id, item, user)}
+
+  defp flip(tenant_id, %{enabled?: false, item: item}, user),
+    do: {"on", ContextOverrides.enable(tenant_id, item, user)}
+
+  defp switched_message(part, "off"),
+    do: "#{part.label} turned off: the assistant no longer gets it in this tenant."
+
+  defp switched_message(part, "on"), do: "#{part.label} turned back on."
+
   defp tool?(%{id: "tool:" <> _name}), do: true
   defp tool?(_part), do: false
 
@@ -515,6 +584,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
       <table id={@id} class="alternera-table alternera-table-plain text-sm">
         <thead>
           <tr>
+            <th class="w-12">On</th>
             <th>Part</th>
             <th class="text-right">Size</th>
             <th class="text-right">Tokens (est.)</th>
@@ -524,9 +594,26 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         </thead>
         <tbody>
           <%= for part <- @parts do %>
-            <tr id={"context-part-#{dom_id(part.id)}"} data-status={part.status}>
+            <tr
+              id={"context-part-#{dom_id(part.id)}"}
+              data-status={part.status}
+              data-enabled={to_string(part.enabled?)}
+            >
               <td>
-                <span>{part.label}</span>
+                <.item_switch part={part} can_edit?={@can_edit?} target={@target} />
+              </td>
+              <td>
+                <span class={[not part.enabled? && "text-gray-500 dark:text-gray-400"]}>
+                  {part.label}
+                </span>
+                <.alternera_badge
+                  :if={not part.enabled?}
+                  id={"context-part-off-#{dom_id(part.id)}"}
+                  color="gray"
+                  class="ml-1"
+                >
+                  Off
+                </.alternera_badge>
                 <.alternera_badge
                   :if={part.status == :modified}
                   id={"context-part-modified-#{dom_id(part.id)}"}
@@ -558,7 +645,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
             <tr :if={open_kind(@open, part.id)} id={"context-part-open-#{dom_id(part.id)}"}>
               <%!-- max-w-0 keeps a long line inside the table's width, and
                     the box scrolls instead of growing the page. --%>
-              <td colspan="5" class="pb-3 max-w-0">
+              <td colspan="6" class="pb-3 max-w-0">
                 <%= case open_kind(@open, part.id) do %>
                   <% :text -> %>
                     <div class="max-h-96 overflow-y-auto">
@@ -815,6 +902,33 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         <VersionDiff.diff_lines :if={@lines != []} lines={@lines} />
       </div>
     </div>
+    """
+  end
+
+  # The on/off switch of a part the tenant may turn off; nothing for the
+  # others. Only a tenant admin may flip it.
+  attr :part, :map, required: true
+  attr :can_edit?, :boolean, required: true
+  attr :target, :any, required: true
+
+  defp item_switch(assigns) do
+    ~H"""
+    <.switch_button
+      :if={is_binary(@part.item)}
+      id={"context-switch-#{dom_id(@part.id)}"}
+      checked={@part.enabled?}
+      phx-click="toggle_item"
+      phx-value-item={@part.item}
+      phx-target={@target}
+      disabled={not @can_edit?}
+      aria-label={"#{@part.label}: " <> if(@part.enabled?, do: "on", else: "off")}
+      title={
+        if(@part.enabled?,
+          do: "On: the assistant gets this. Click to turn it off in this tenant.",
+          else: "Off: the assistant does not get this. Click to turn it back on."
+        )
+      }
+    />
     """
   end
 

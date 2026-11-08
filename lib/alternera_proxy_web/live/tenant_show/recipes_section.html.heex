@@ -172,12 +172,13 @@
         id="recipes-empty"
         class="mb-3 text-sm text-gray-500 dark:text-gray-300"
       >
-        This tenant has no recipes of its own yet; the shipped and plugin recipes below are always available to a model. Save one here, copy one of them to this tenant, or save a pipeline with tests from its menu on the Pipelines page (Save as recipe).
+        This tenant has no recipes of its own yet; the shipped and plugin recipes below are on, and a model finds them as they are. Save one here, edit a copy of one of them, or save a pipeline with tests from its menu on the Pipelines page (Save as recipe).
       </p>
       <div class="overflow-x-auto">
         <table id="recipes-table" class="alternera-table alternera-table-plain text-sm">
           <thead>
             <tr>
+              <th class="w-12">On</th>
               <th>Recipe</th>
               <th>Source</th>
               <th>Category</th>
@@ -188,9 +189,48 @@
             </tr>
           </thead>
           <tbody>
-            <tr :for={row <- @rows} id={row.id} data-source={row.source}>
+            <tr
+              :for={row <- @rows}
+              id={row.id}
+              data-source={row.source}
+              data-enabled={to_string(row.enabled?)}
+            >
+              <td>
+                <.switch_button
+                  id={"#{row.id}-switch"}
+                  checked={row.enabled?}
+                  phx-click="toggle_recipe"
+                  phx-value-slug={row.slug}
+                  phx-value-title={row.title}
+                  phx-target={@myself}
+                  disabled={not @can_edit?}
+                  aria-label={"#{row.title}: " <> if(row.enabled?, do: "on", else: "off")}
+                  title={
+                    if(row.enabled?,
+                      do: "On: a model finds this recipe. Click to turn it off in this tenant.",
+                      else: "Off: a model does not find this recipe. Click to turn it back on."
+                    )
+                  }
+                />
+              </td>
               <td class="max-w-md">
-                <div class="font-medium text-gray-900 dark:text-white">{row.title}</div>
+                <div class={[
+                  "font-medium",
+                  if(row.enabled?,
+                    do: "text-gray-900 dark:text-white",
+                    else: "text-gray-500 dark:text-gray-400"
+                  )
+                ]}>
+                  {row.title}
+                  <.alternera_badge
+                    :if={not row.enabled?}
+                    id={"#{row.id}-off"}
+                    color="gray"
+                    class="ml-1"
+                  >
+                    Off
+                  </.alternera_badge>
+                </div>
                 <div class="text-xs text-gray-500 dark:text-gray-300">{row.description}</div>
                 <div class="text-xs font-mono text-gray-500 dark:text-gray-300 break-all">
                   recipe:{row.slug}
@@ -302,8 +342,9 @@
                     phx-click="copy"
                     phx-value-slug={row.slug}
                     phx-target={@myself}
+                    title="Opens the editor filled from this recipe. Saved under the same title, your copy replaces this one in this tenant; this one stays as shipped."
                   >
-                    Copy to this tenant
+                    Edit a copy
                   </.alternera_button>
                 <% end %>
               </td>

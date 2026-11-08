@@ -706,6 +706,37 @@ reported by name, and the rest are written in one transaction with the
 hash each travelled with (`Hooks.import_context_overrides/3`,
 `ContextOverrides.import/3`; a refusal writes none of them), so a part
 whose shipped text differs on the importing installation shows as stale.
++
+[[assistant-context-switches]]
+*Switches.* A tenant also turns items off: `Assistant.ContextSwitch`
+(table `assistant_context_switches`, one row per `item` per tenant,
+identity `unique_item`; no row means on, turning an item back on deletes
+the row). The item keys (`ContextSwitch.Item`) are `area:<area>`,
+`guide:<topic>` (never `guide:core`, the guide's index), `conventions`,
+`tool:<name>` and `recipe:<slug>`. The rows share the overrides' cache
+entry, which holds `%{overrides: _, disabled: _}`, its generation and
+its drops, so one read fills both and a write of either drops both;
+`ContextOverrides.disabled/1`, `enabled?/2` and `disabled_names/2` read
+the set, and `disable/3` and `enable/3` write it, with the overrides'
+policies and `NotByAssistant`. The readers: `McpNormalizeInput` drops a
+tenant's turned-off tools from the router's `:tools` allowlist after the
+feature gates and `ToolScope`, so AshAi neither lists nor runs them for
+any key (`assistant_permission` and `propose_form_values` are never
+dropped, and `ContextSwitch.Item` refuses a key naming them, so the
+Tools table shows them no switch); `ConversationServer` passes no area to the API turn when the
+page's area is off; `PipelineGuide.guide/3` answers an error for a
+turned-off topic and, for a core the tenant did not edit, builds the
+core's index without the turned-off topics (the shipped core, the hash
+an override is compared against, keeps the whole index); the notes of
+`get_pipeline_text` and the tests' template leave the conventions line
+out; and `Pipelines.RecipeIndex` asks `Pipelines.Hooks.disabled_recipes/1`
+(`Pipelines` may not name `Assistant`), so `fetch/2`, `candidates/1`
+(search, hint, match) and `shadowed/1` skip a turned-off recipe, a
+turned-off tenant recipe replaces no shipped one, and the recipes topic
+leaves them out. `ContextReport` gives each switchable part its `item`
+and `enabled?`, counts only the tools that are on in the tool list and
+the totals, and measures a part that is off as it reads when on. The
+switches do not travel in the tenant settings export.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

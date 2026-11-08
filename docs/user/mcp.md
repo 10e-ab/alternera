@@ -422,6 +422,11 @@ other members connect with their own keys read the edited texts too. A
 tool's input schema and what it does are never changed: a description
 can steer what an agent tries, never what the tool allows it.
 
+The same page can turn a tool off for the tenant: it leaves the
+`tools/list` answer and a call to it is refused, for every client, as a
+tool outside your role is. A guide topic or a recipe turned off there is
+no longer served by `get_pipeline_guide` either.
+
 ### Working in a shared draft
 
 A pipeline or test open in its editor has one shared draft. An
