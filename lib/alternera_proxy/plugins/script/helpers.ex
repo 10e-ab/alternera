@@ -17,6 +17,11 @@ defmodule AlterneraProxy.Plugins.Script.Helpers do
                               -- from v, so the same v gives the same
                               -- values: random but stable per input
 
+  The date functions of `os` (`os.date`, `os.time`, `os.difftime`,
+  `os.clock`) come back too, written in `Script.LuaOs`, which
+  `install/1` puts in the state alongside these: `os.date("%F", t)` turns
+  Unix seconds into `YYYY-MM-DD`.
+
   The random helpers draw from the call process's generator, or from the
   seeded one after `random.seed`; the seed lasts one call (`put_call/1`).
   Nothing here is cryptographically meant: `uuid()` is unique, not secret.
@@ -27,6 +32,8 @@ defmodule AlterneraProxy.Plugins.Script.Helpers do
   string, decimal or hex, or any text read with a base, now comes back as
   an integer when it fits.
   """
+
+  alias AlterneraProxy.Plugins.Script.LuaOs
 
   @random :script_random
 
@@ -60,7 +67,10 @@ defmodule AlterneraProxy.Plugins.Script.Helpers do
   end
   """
 
-  @doc "Adds `now`, `time`, `uuid` and `random`, and the `tonumber` fix, to a prepared state."
+  @doc """
+  Adds `now`, `time`, `uuid` and `random`, the `os` date functions
+  (`Script.LuaOs`), and the `tonumber` fix, to a prepared state.
+  """
   @spec install(tuple()) :: tuple()
   def install(st) do
     {now, st} = :luerl.encode(&__MODULE__.lua_now/2, st)
@@ -82,6 +92,7 @@ defmodule AlterneraProxy.Plugins.Script.Helpers do
           st
       end)
 
+    st = LuaOs.install(st)
     {:ok, _result, st} = :luerl.do(@lua, st)
     put_call(st)
   end

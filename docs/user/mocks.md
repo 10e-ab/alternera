@@ -181,7 +181,8 @@ The script reads:
 - `store` and `tenant.var`, as in a pipeline.
 
 It also has the helpers a pipeline's Script step has, among them
-`now()` (`"2026-10-23T18:50:03Z"`), `time.add(now(), 3600)`, `uuid()`,
+`now()` (`"2026-10-23T18:50:03Z"`), `time.add(now(), 3600)`,
+`os.date("%Y-%m-%d", seconds)`, `uuid()`,
 `random.int(1, 100)`, `random.pick({...})`, `random.string(8)` and
 `random.seed(v)`, which makes the random ones repeat per value
 (`random.seed(req.path_params.id)` answers the same order the same way

@@ -126,6 +126,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # print to the node's console, inspect or change the VM, or serialize a
   # function. `string.dump` goes with the `string` table every string's
   # metatable points at, so `("x"):dump()` is gone too.
+  # `os` goes whole, and `Script.LuaOs` (through `Helpers.install/1`) sets
+  # a new one holding only `date`, `time`, `difftime` and `clock`.
   @removed_globals [
     ["io"],
     ["file"],

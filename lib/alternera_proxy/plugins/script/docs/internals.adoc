@@ -303,7 +303,8 @@ globals `io`, `file`, `os`, `package`, `require`, `load`, `loadfile`,
 own, which writes to the node's standard output), `debug`,
 `collectgarbage` and `string.dump` set to nil (`Script.Lua.removed_globals/0`;
 `string.dump` goes with the `string` table every string's metatable
-points at); `string.rep`, `string.format`, `string.gsub` and
+points at; `os` goes whole, and `Script.LuaOs.install/1` sets a new
+`os` later, see below); `string.rep`, `string.format`, `string.gsub` and
 `table.concat` replaced by `Script.Limits`; `string.gmatch` replaced by
 `Script.Lua.lua_gmatch/2` (Luerl 1.5.1's raises "bad argument" for every
 call; this one iterates over `:luerl_lib_string.find/3`, keeping its
@@ -333,7 +334,16 @@ by `env_state/4`, which makes `uuid()` repeatable too), with
 (Luerl's `tonumber` returns a float for every number, so integer text,
 decimal or hex, or anything read with a base, comes back as
 `math.tointeger` of it; the wrapper never passes Luerl an explicit nil
-base, which it fails on); and the chunk loaded. The chunk is
+base, which it fails on); a new `os` table holding only `date`, `time`,
+`difftime` and `clock` (`Script.LuaOs.install/1`, called from
+`Helpers.install/1`), written in Elixir rather than taken from Luerl
+1.5.1, whose `os.date` uses the node's local time, keeps a leading `!`
+in its text and numbers `%W` as the ISO week, and whose `os.time`
+returns a float: here both are UTC, `os.date` writes C99's `strftime`
+conversions in the C locale and refuses any other, rounding a fractional
+time down, `os.time` reads a date table with Lua's defaults and
+roll-over, and `os.clock` is the wall time since the node started; and
+the chunk loaded. The chunk is
 compiled by `compile/1`, not `:luerl.load/2`: Luerl 1.5.1's normaliser
 turns `local function f() … end` into `local f = nil; local f =
 function() … end`, whose body sees the first, nil `f`, so a recursive

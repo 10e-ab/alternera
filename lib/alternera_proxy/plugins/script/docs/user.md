@@ -389,6 +389,9 @@ gets helpers:
 | `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](plugin-fail.md) step does: see [Failing on purpose](#failing-on-purpose) |
 | `now()`, `now("ms")`, `now("unix")` | The time now: ISO 8601 text in UTC to the second (`"2026-10-23T18:50:03Z"`), or Unix milliseconds or seconds as integers |
 | `time.add(t, seconds)` | `t` moved by `seconds` (negative goes back): ISO 8601 text gives ISO text back, a Unix number a number. `time.add(now(), 3600)` is an hour from now |
+| `os.date(format, t)` | Unix seconds `t` (now when left out) as text by a `strftime` format, in UTC: `os.date("%Y-%m-%d", t)` (or `"%F"`) is `"2026-11-08"`, `os.date("%H:%M")` the time now. `os.date("*t", t)` gives a table instead: `year`, `month`, `day`, `hour`, `min`, `sec`, `wday` (1 is Sunday), `yday`. A leading `!` changes nothing, names are English, and a fraction of a second is dropped, so `os.date("%F", now("ms") / 1000)` works |
+| `os.time()`, `os.time({year=…, month=…, day=…})` | Unix seconds now, or of a date read as UTC (`hour` 12, `min` and `sec` 0 when left out; numbers or digits, so fields matched out of text work; a field past its range rolls over, so `day = 0` is the last day of the month before) |
+| `os.difftime(t2, t1)`, `os.clock()` | `t2 - t1` in seconds, and seconds as a float for timing a part of a script: subtract two readings |
 | `uuid()` | A random UUID (version 4) |
 | `random.int(min, max)`, `random.pick(list)`, `random.string(n, alphabet)` | A random integer in `min..max` (both included), a random element of a non-empty array, and `n` random characters (at most 10,000; letters and digits unless `alphabet` is given) |
 | `random.seed(v)` | Seeds the random helpers, `uuid()` included, from `v` (text or a number) for the rest of the run: the same `v` gives the same values, so `random.seed(req.path)` is random but stable per path |
@@ -679,9 +682,10 @@ gets.
 
 ## Limits and failures
 
-A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
+A script runs without `io`, `file`, `package`, `require`, `load`,
 `loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
-`collectgarbage` and `string.dump`. It sees the globals of
+`collectgarbage` and `string.dump`, and its `os` holds only `date`,
+`time`, `difftime` and `clock`. It sees the globals of
 [What a script reads](#what-a-script-reads), `outputs`, `err` in a catch
 or On error, the helpers, `json`, `xml`, `pipeline` and Lua's own
 `string`, `table`, `math` and `utf8`, and nothing else; it writes its

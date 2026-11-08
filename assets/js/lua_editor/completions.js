@@ -6,9 +6,10 @@
 // completion result and skips strings and comments before calling it.
 //
 // The names are what the sandboxed Luerl state has
-// (AlterneraProxy.Plugins.Script.Lua): `io`, `os`, `print`, `load*`,
+// (AlterneraProxy.Plugins.Script.Lua): `io`, `print`, `load*`,
 // `require`, `debug`, `collectgarbage` and `string.dump` are removed, so
-// they are not offered.
+// they are not offered, and `os` has only its date functions
+// (AlterneraProxy.Plugins.Script.LuaOs).
 
 const fn = (label, detail, info) => ({ label, type: "function", detail, info });
 const val = (label, detail, info) => ({ label, type: "variable", detail, info });
@@ -38,6 +39,12 @@ const MEMBERS = {
   res: MESSAGE,
   time: [
     fn("add", "(t, seconds)", "t moved by seconds: ISO 8601 text gives ISO text back, a Unix number a number."),
+  ],
+  os: [
+    fn("date", "(format, t)", "Unix seconds t (default now) as text by a strftime format, in UTC: os.date(\"%Y-%m-%d\", t) is \"2026-11-08\"; \"*t\" gives a table of year, month, day, hour, min, sec, wday, yday."),
+    fn("time", "(table)", "Unix seconds now, or of a table of year, month, day (hour 12, min and sec 0 by default), read as UTC."),
+    fn("difftime", "(t2, t1)", "t2 - t1 in seconds, a float."),
+    fn("clock", "()", "Seconds as a float, for timing: subtract two readings."),
   ],
   random: [
     fn("int", "(min, max)", "A random integer in min..max, both included."),
@@ -127,6 +134,7 @@ const GLOBALS = [
   fn("uuid", "()", "A random UUID (version 4)."),
   ns("time", "add"),
   ns("random", "int, pick, string, seed"),
+  ns("os", "date, time, difftime, clock (UTC)"),
   fn("stream", "{ from = \"$.rows\", as = \"rows\", omit_nulls = \"none\", omit_empty = false }", "Streams the array at from (a Stream script); read before the body arrives. omit_nulls: none, objects, arrays, all."),
   ns("json", "decode, encode, null"),
   ns("xml", "decode, encode, element, find, findall, text, attr, totable"),

@@ -70,6 +70,123 @@ defmodule AlterneraProxy.Plugins.Script.HelpersTest do
     end
   end
 
+  describe "os date functions" do
+    # 2026-11-08T13:05:09Z, a Sunday: day 312, ISO week 45.
+    @t 1_794_143_109
+
+    test "os.date formats Unix seconds in UTC, with or without the leading !" do
+      assert value(~s|return os.date("%Y-%m-%d", #{@t})|) == "2026-11-08"
+      assert value(~s|return os.date("!%F %T", #{@t})|) == "2026-11-08 13:05:09"
+      assert value(~s|return os.date("%c", #{@t})|) == "Sun Nov  8 13:05:09 2026"
+      assert value(~s|return os.date("!%c", #{@t})|) == "Sun Nov  8 13:05:09 2026"
+      assert value(~s|return os.date("%a %A %b %B %h", #{@t})|) == "Sun Sunday Nov November Nov"
+
+      assert value(~s|return os.date("%j %u %w %U %W %V %G %g", #{@t})|) ==
+               "312 7 0 45 44 45 2026 26"
+
+      assert value(~s[return os.date("%I:%M %p|%r|%R|%D|%x|%X", #{@t})]) ==
+               "01:05 PM|01:05:09 PM|13:05|11/08/26|11/08/26|13:05:09"
+
+      assert value(~s|return os.date("%C %y %e %z %Z %% %Ey %Od", #{@t})|) ==
+               "20 26  8 +0000 UTC % 26 08"
+    end
+
+    test "os.date defaults to now and %c, and rounds a fractional time down" do
+      assert value(~s|return os.date("%F")|) == Date.to_iso8601(Date.utc_today())
+      assert value("return os.date()") =~ ~r/^\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/
+      assert value(~s|return os.date("%T", #{@t}.999)|) == "13:05:09"
+
+      assert value(~s|return os.date("%F", now("ms") / 1000)|) ==
+               Date.to_iso8601(Date.utc_today())
+
+      assert value(~s|return os.date("%F", 0)|) == "1970-01-01"
+    end
+
+    test "os.date(\"*t\") is a table of the fields" do
+      assert value(~s|return os.date("!*t", #{@t})|) == %{
+               "year" => 2026,
+               "month" => 11,
+               "day" => 8,
+               "hour" => 13,
+               "min" => 5,
+               "sec" => 9,
+               "wday" => 1,
+               "yday" => 312,
+               "isdst" => false
+             }
+    end
+
+    test "os.date refuses an unknown conversion and a time that is not a number" do
+      for {source, message} <- [
+            {~s|os.date("%Q", 0)|, "invalid conversion specifier '%Q'"},
+            {~s|os.date("%Ez", 0)|, "invalid conversion specifier '%Ez'"},
+            {~s|os.date("%", 0)|, "invalid conversion specifier '%'"},
+            {~s|os.date("%F", "today")|, "the time must be a number of Unix seconds"},
+            {~s|os.date({})|, "the format must be text"},
+            {~s|os.date("%F", 1e15)|, "1000000000000000 is out of range for a date"}
+          ] do
+        assert {500, body} = run("return " <> source)
+        assert body =~ "os.date: " <> message
+      end
+    end
+
+    test "os.time is Unix seconds now, or of a date table read as UTC" do
+      assert_in_delta value("return os.time()"), System.system_time(:second), 5
+      assert is_integer(value("return os.time()"))
+
+      assert value(
+               "return os.time({year = 2026, month = 11, day = 8, hour = 13, min = 5, sec = 9})"
+             ) ==
+               @t
+
+      # hour defaults to 12, as in Lua.
+      assert value("return os.time({year = 1970, month = 1, day = 1})") == 43_200
+      # Integer text is read, as Lua reads it.
+      assert value(~s|return os.time({year = "2026", month = "11", day = "8", hour = 0})|) ==
+               1_794_096_000
+
+      # Out-of-range fields roll over: month 13, day 0, hour 24.
+      assert value("return os.date('%F', os.time({year = 2026, month = 13, day = 1}))") ==
+               "2027-01-01"
+
+      assert value("return os.date('%F', os.time({year = 2026, month = 3, day = 0}))") ==
+               "2026-02-28"
+
+      assert value(
+               "return os.date('%F %T', os.time({year = 2026, month = 12, day = 31, hour = 24}))"
+             ) ==
+               "2027-01-01 00:00:00"
+
+      # A date read from text and back.
+      assert value(~s"""
+             local y, m, d = string.match("2026-11-08", "(%d+)-(%d+)-(%d+)")
+             return os.date("%d/%m/%Y", os.time({year = y, month = m, day = d}))
+             """) == "08/11/2026"
+    end
+
+    test "os.time refuses a table without its date fields or with a non-integer one" do
+      for {source, message} <- [
+            {"os.time({year = 2026, month = 1})", "field 'day' missing in date table"},
+            {"os.time({year = 2026, month = 1, day = 1.5})", "field 'day' is not an integer"},
+            {~s|os.time({year = 2026, month = "x", day = 1})|, "field 'month' is not an integer"},
+            {"os.time({year = 10000, month = 1, day = 1})", "the year must be within 0..9999"},
+            {~s|os.time("2026-11-08")|, "expects nothing or a date table"}
+          ] do
+        assert {500, body} = run("return " <> source)
+        assert body =~ "os.time: " <> message
+      end
+    end
+
+    test "os.difftime and os.clock" do
+      assert value("return os.difftime(#{@t + 90}, #{@t})") == 90.0
+      assert value("return os.difftime(30)") == 30.0
+      assert {500, body} = run(~s|return os.difftime("a", 1)|)
+      assert body =~ "os.difftime: expects two numbers of seconds"
+
+      assert value("local a = os.clock() local b = os.clock() return b >= a and a > 0") == true
+    end
+  end
+
   describe "uuid and random" do
     test "uuid() is a version 4 UUID, different each call" do
       {200, body} = run("return json.encode(arr(uuid(), uuid()))")

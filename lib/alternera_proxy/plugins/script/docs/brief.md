@@ -26,7 +26,10 @@ A step, as create_pipeline, update_pipeline and apply_editing_ops take it:
   with `json.encode(t)`.
 - A body is a string. JSON is the script's own job: `json.decode`, change
   the table, `json.encode`. Setting a field to `nil` removes it.
-- There is no `print`, `os`, `io` or `require`. Errors name the line: a
+- There is no `print`, `io` or `require`, and `os` has only `os.date`,
+  `os.time`, `os.difftime` and `os.clock`, always in UTC: write a date
+  with `os.date("%Y-%m-%d", seconds)` (`now("unix")` is the time now),
+  never a hand-written calendar conversion. Errors name the line: a
   save refused with "does not compile: line 2: …" points at line 2 of
   `source`.
 
