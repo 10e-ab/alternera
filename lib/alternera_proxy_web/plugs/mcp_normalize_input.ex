@@ -115,7 +115,7 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
         String.starts_with?(body, ["{", "["]) ->
           case Jason.decode(body) do
             {:ok, decoded} -> reencode(decoded, describe(decoded, tenant_id), body)
-            {:error, _error} -> body
+            {:error, error} -> undecoded(body, tenant_id, error)
           end
 
         true ->
@@ -127,8 +127,8 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
                 {:ok, decoded} ->
                   "data: " <> reencode(decoded, describe(decoded, tenant_id), json)
 
-                {:error, _error} ->
-                  line
+                {:error, error} ->
+                  undecoded(line, tenant_id, error)
               end
 
             line ->
@@ -137,6 +137,17 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
       end
 
     Plug.Conn.resp(conn, conn.status, rewritten)
+  end
+
+  # An answer that does not decode goes out as it was, logged: the
+  # tenant's descriptions did not apply to it.
+  defp undecoded(text, tenant_id, error) do
+    Logger.warning(
+      "[McpNormalizeInput] tools/list for tenant #{tenant_id} did not decode as JSON, sent " <>
+        "as it was without the tenant's tool descriptions: #{inspect(error)}"
+    )
+
+    text
   end
 
   # The body as it was when no description changed: nothing to re-encode.

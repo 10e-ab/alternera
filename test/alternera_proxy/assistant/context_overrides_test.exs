@@ -309,5 +309,19 @@ defmodule AlterneraProxy.Assistant.ContextOverridesTest do
              )
 
     refute Map.has_key?(ContextOverrides.for_tenant(tenant.id), "guide:script")
+
+    # A part key that is no text is named in the refusal, never raised on.
+    assert {:error, "%{\"x\" => 1}", _error} =
+             ContextOverrides.import(
+               tenant.id,
+               [
+                 %{
+                   "part" => %{"x" => 1},
+                   "text" => "a",
+                   "shipped_hash" => ContextOverrides.hash("x")
+                 }
+               ],
+               admin
+             )
   end
 end
