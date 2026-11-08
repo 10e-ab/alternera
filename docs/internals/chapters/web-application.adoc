@@ -2085,6 +2085,20 @@ on `"proxy_users:<tenant_id>"` (`ProxyUserForm.broadcast_changed/1`),
 and `TenantShowLive` reloads the Proxy Users and Access Certificates
 sections of its Proxy users page on it.
 
+A reverse site's editor (`Workbench.ReverseSiteItem`) follows the same
+pattern under `reverse-site:<tenant id>:<site id>` and
+`reverse-site:<tenant id>:new`, opened by the Sites page's New Site and
+Edit with `tenant: :key`. Its form, writes and errors are
+`TenantShow.ReverseSiteForm`'s, shared with the Sites page's dialog for a
+Workbench switched off. The form is one HEEx form whose checkboxes each
+post a hidden `"false"` first, so a `change` event merges what it posts
+into the state's form, normalised as above. Save writes the form through
+`ReverseSiteForm.attrs/2`; the Served switch and Delete act at once.
+Every write broadcasts `{:reverse_sites_changed, tenant_id}` on
+`"reverse_sites:<tenant_id>"` (`ReverseSiteForm.broadcast_changed/1`), and
+`TenantShowLive` reloads the site list when its Sites page is the one
+shown.
+
 The counts, lanes and cards are function components
 (`PipelinesLive.ReleaseCompareView`), also drawn by the import page for a
 file's pipelines (`ImportLive.PipelinePick`): there the sides come from

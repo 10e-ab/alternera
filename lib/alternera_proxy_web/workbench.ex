@@ -34,7 +34,9 @@ defmodule AlterneraProxyWeb.Workbench do
   and a comparison of two sets of pipelines, `"release-compare:<from>..<to>"`,
   each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`),
   and a proxy user's editor, `"proxy-user:<tenant id>:<user id>"` or
-  `"proxy-user:<tenant id>:new"` (`Workbench.ProxyUserItem`).
+  `"proxy-user:<tenant id>:new"` (`Workbench.ProxyUserItem`), and a reverse
+  site's editor, `"reverse-site:<tenant id>:<site id>"` or
+  `"reverse-site:<tenant id>:new"` (`Workbench.ReverseSiteItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -64,6 +66,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.ProxyUserItem
   alias AlterneraProxyWeb.Workbench.ReleaseCompareItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
+  alias AlterneraProxyWeb.Workbench.ReverseSiteItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.Workbench.TestExecutionItem
   alias AlterneraProxyWeb.Workbench.TraceItem
@@ -158,7 +161,8 @@ defmodule AlterneraProxyWeb.Workbench do
   Workbench cannot open is its to log.
 
   With `tenant: :key` the Workbench keeps its tenant: for an item whose key
-  names its own tenant (`Workbench.ProxyUserItem`), opened from a page that
+  names its own tenant (`Workbench.ProxyUserItem`,
+  `Workbench.ReverseSiteItem`), opened from a page that
   shows a tenant other than the Workbench's (the tenant admin pages).
   """
   @spec open(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: :ok | {:error, :not_running}
@@ -272,7 +276,8 @@ defmodule AlterneraProxyWeb.Workbench do
           PipelineTestEditorItem,
           ReplayItem,
           ReleaseCompareItem,
-          ProxyUserItem
+          ProxyUserItem,
+          ReverseSiteItem
         ],
         &{&1.type(), &1}
       )
