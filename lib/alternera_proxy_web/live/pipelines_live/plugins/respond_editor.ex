@@ -21,14 +21,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   pipeline editor passes every step editor). Every field reports as it is
   typed (`change`, its own `phx-change` inside the pipeline form, `_target`
   naming it); header rows are added and removed with `add_header` and
-  `remove_header`. Text is kept as typed: a status that is neither a number
+  `remove_header`. The content type, a header's name and its value
+  suggest the common response headers and their typical values
+  (`Editor.HeaderSuggestions`). Text is kept as typed: a status that is neither a number
   nor a template, or a header without a name, is refused by name on save.
   The new settings go to the pipeline editor with
   `PipelinesLive.Editor.notify_step_settings_changed/2`, blank keys left out.
   """
   use AlterneraProxyWeb, :live_component
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -227,6 +231,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   defp address_placeholder("query"), do: "Parameter name"
   defp address_placeholder(_headers), do: "Header name"
 
+  # A header kind suggests the common header names of its side.
+  defp address_suggestions("request_headers"), do: HeaderSuggestions.names_json(:request)
+  defp address_suggestions("response_headers"), do: HeaderSuggestions.names_json(:response)
+  defp address_suggestions(_kind), do: nil
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -240,6 +249,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
         kind: kind,
         address: address(body_from),
         kinds: @body_kinds,
+        header_names: HeaderSuggestions.names_json(:response),
+        content_types: HeaderSuggestions.values(:response, "Content-Type"),
         input_class: @input_class
       )
 
@@ -270,13 +281,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
           </div>
           <div>
             <label for={"#{@prefix}-content-type"} class={label_class()}>Content type</label>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-content-type"}
               name={"#{@prefix}-content-type"}
               value={text(@values["content_type"])}
+              suggestions={@content_types}
               placeholder="application/json"
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -304,31 +314,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
             id={"#{@prefix}-header-#{row}"}
             class="mt-1 flex items-center gap-2"
           >
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-header-#{row}-name"}
               name={"#{@prefix}-header-#{row}-name"}
               value={text(header["name"])}
+              suggestions={@header_names}
               placeholder="Name"
               aria-label={"Header #{row + 1} name"}
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
               class={[@input_class, "font-mono"]}
+              wrapper_class="flex-1 min-w-0"
             />
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-header-#{row}-value"}
               name={"#{@prefix}-header-#{row}-value"}
               value={text(header["value"])}
+              suggestions={HeaderSuggestions.values(:response, text(header["name"]))}
               placeholder="Value"
               aria-label={"Header #{row + 1} value"}
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
               class={[@input_class, "font-mono"]}
+              wrapper_class="flex-1 min-w-0"
             />
             <button
               type="button"
@@ -359,15 +369,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               </option>
             </select>
           </div>
-          <input
+          <.suggest_input
             :if={@kind not in ["", "response_status"]}
-            type="text"
             id={"#{@prefix}-body-from-address"}
             name={"#{@prefix}-body-from-address"}
             value={@address}
+            suggestions={address_suggestions(@kind)}
             placeholder={address_placeholder(@kind)}
             aria-label="Body from: name or path"
-            autocomplete="off"
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}

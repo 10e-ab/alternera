@@ -78,6 +78,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Matching.PathTemplate
   alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.PathParams
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.RewrittenBodies
   alias AlterneraProxy.Settings
@@ -8554,7 +8555,11 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   def probe_request_headers(assigns) do
-    assigns = assign_masking_default(assigns)
+    # The linked exchange's names first, then the common request headers.
+    assigns =
+      assigns
+      |> assign_masking_default()
+      |> assign(:header_names, HeaderSuggestions.names(:request, assigns.name_suggestions))
 
     ~H"""
     <div>
@@ -8597,7 +8602,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           <.suggest_input
             id={"#{@dom_prefix}header-name-#{name_id(name)}"}
             value={name}
-            suggestions={@name_suggestions}
+            suggestions={@header_names}
             wrapper_class="flex-1"
             phx-blur="update_request_header_name"
             phx-value-old-name={name}
@@ -8614,9 +8619,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             class="flex-1"
           />
           <div :if={row.state != :masked} class="flex-1 relative">
-            <input
+            <.suggest_input
               type={if sensitive?, do: "password", else: "text"}
               value={row.value}
+              suggestions={HeaderSuggestions.values(:request, name)}
               phx-blur="update_request_header_value"
               phx-value-name={name}
               phx-target={@myself}

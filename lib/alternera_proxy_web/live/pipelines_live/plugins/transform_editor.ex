@@ -71,6 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugins.Rewrite
   alias AlterneraProxyWeb.PipelinesLive.Editor
@@ -663,8 +664,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign(:rows, display_rows(assigns.plugin, transformations(assigns)))
       |> assign(:paths_json, if(paths != [], do: Jason.encode!(paths)))
       |> assign(:name_hints_by_type, %{
-        "headers" => name_hint(header_hints, :ignore_case),
-        "query" => name_hint(query_hints, :exact)
+        "headers" => name_hint(header_hints, :ignore_case, String.to_existing_atom(side)),
+        "query" => name_hint(query_hints, :exact, nil)
       })
       |> assign(:input_class, @input_class)
       |> assign(:location_hints, LocationPicker.hints(hints, assigns.json_paths || %{}))
@@ -1019,7 +1020,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
       assign(assigns,
         lists: lists,
         thing: if(type == "headers", do: "header", else: "parameter"),
-        hint: assigns.name_hint || name_hint([], :exact)
+        hint: assigns.name_hint || name_hint([], :exact, nil)
       )
 
     ~H"""
@@ -1128,15 +1129,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # `suggestions` the names as the hook reads them (nil without any), and
   # `values` the masked value by name (header names are matched ignoring
   # case, query parameter names exactly; only the lookup key is folded).
-  defp name_hint(entries, match) do
+  # A headers row of `side` offers the recorded names, then the common
+  # ones (`HeaderSuggestions`), and the typical values of the header a
+  # value's row names (`value_suggestions/2`); a query row, the recorded
+  # names only.
+  defp name_hint(entries, match, side) do
     names = Enum.map(entries, &elem(&1, 0))
 
+    suggestions =
+      cond do
+        side != nil -> HeaderSuggestions.names_json(side, names)
+        names != [] -> Jason.encode!(names)
+        true -> nil
+      end
+
     %{
-      suggestions: if(names != [], do: Jason.encode!(names)),
+      suggestions: suggestions,
       values: Map.new(entries, fn {name, value} -> {hint_key(name, match), value} end),
-      match: match
+      match: match,
+      side: side
     }
   end
+
+  defp value_suggestions(%{side: nil}, _name), do: nil
+  defp value_suggestions(%{side: side}, name), do: HeaderSuggestions.values(side, name)
 
   defp hint_key(name, :ignore_case), do: String.downcase(name)
   defp hint_key(name, :exact), do: name
@@ -1151,8 +1167,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   # One entry list of a headers or query row: an input row per entry (a
   # name, a value unless it is `remove`, a bin) and an Add button. Every
   # id is `<id_prefix>-<list>-<entry>-…`. A name offers the source
-  # exchange's names (`<.suggest_input>`); a value whose name was recorded
-  # shows the recorded value, masked, as its placeholder.
+  # exchange's names (`<.suggest_input>`), and a header's the common ones
+  # too; a value whose name was recorded shows the recorded value, masked,
+  # as its placeholder, and a header's value offers the typical values of
+  # its name.
   attr :list, :string, required: true
   attr :label, :string, required: true
   attr :entries, :list, required: true
@@ -1186,18 +1204,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
               aria-label={"#{String.capitalize(@thing)} name"}
               placeholder={"#{String.capitalize(@thing)} name"}
             />
-            <div :if={@list != "remove"} class="flex-1 min-w-0">
-              <.text_field
-                id_prefix={"#{@list_prefix}-#{at}"}
-                suffix="value"
-                value={elem(entry, 1)}
-                target={@target}
-                class={[@input_class, "font-mono"]}
-                autocomplete="off"
-                aria-label="Value"
-                placeholder={recorded_value(@hint, elem(entry, 0)) || "Value"}
-              />
-            </div>
+            <.suggest_input
+              :if={@list != "remove"}
+              id={"#{@list_prefix}-#{at}-value"}
+              name={"#{@list_prefix}-#{at}-value"}
+              value={elem(entry, 1)}
+              suggestions={value_suggestions(@hint, elem(entry, 0))}
+              phx-change="change"
+              phx-debounce="300"
+              phx-target={@target}
+              class={[@input_class, "font-mono"]}
+              wrapper_class="flex-1 min-w-0"
+              aria-label="Value"
+              placeholder={recorded_value(@hint, elem(entry, 0)) || "Value"}
+            />
             <button
               type="button"
               id={"#{@list_prefix}-#{at}-remove"}

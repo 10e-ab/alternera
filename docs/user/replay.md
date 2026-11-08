@@ -117,9 +117,10 @@ are filled in. What the pipeline did shows as for a replay, without
   tenant's recording decides.
 - Query parameters, headers and the body, on three tabs. Each parameter
   and header row can be disabled or removed; **Add query param** and
-  **Add header** append a row. A header's name field suggests common
-  request headers and the proxy's own `alternera-proxy-test-*` headers,
-  such as `alternera-proxy-test-id` to address a mock or spy.
+  **Add header** append a row. A header's name field suggests the
+  proxy's own `alternera-proxy-test-*` headers, such as
+  `alternera-proxy-test-id` to address a mock or spy, then the common
+  request headers, each with a line saying what it is.
 - When an [auth profile](variables-and-auth-profiles.md#auth-profiles)
   matches the host (gated by `auth_profiles`), the screen names it and
   offers **Re-authorize before sending (replaces recorded Authorization

@@ -144,6 +144,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ReplayRun
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxy.Testing.AuthHostMatcher
@@ -175,12 +176,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # is for, and stays checked.
   @control_headers ~w(alternera-proxy-test-create alternera-proxy-test-update alternera-proxy-test-delete alternera-proxy-scenario-execution-id)
 
-  # Header names offered in the name inputs' datalist: the proxy's own
-  # request-side ALTERNERA-PROXY-TEST-* headers (read by `TestExecutor`,
-  # `AutoMockCreator` and `TestFromExchange`) first, then common request
-  # headers. Framing headers in @excluded_headers are left out — the
-  # transport sets them.
-  @header_name_suggestions ~w(
+  # Header names offered in the name inputs: the proxy's own request-side
+  # ALTERNERA-PROXY-TEST-* headers (read by `TestExecutor`,
+  # `AutoMockCreator` and `TestFromExchange`) first, then the common request
+  # headers (`HeaderSuggestions`, which leaves out the framing headers in
+  # @excluded_headers: the transport sets them).
+  @test_header_names ~w(
     alternera-proxy-test-id alternera-proxy-test-seq alternera-proxy-test-labels
     alternera-proxy-test-create alternera-proxy-test-update alternera-proxy-test-delete
     alternera-proxy-test-create-include-url alternera-proxy-test-create-exclude-url
@@ -188,10 +189,6 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     alternera-proxy-test-mock-url alternera-proxy-test-spy-seq
     alternera-proxy-test-count-exclude-path alternera-proxy-test-delay
     alternera-proxy-test-assert-request-body alternera-proxy-test-assert-request-body-skip
-    accept accept-encoding accept-language authorization cache-control content-type
-    cookie host if-match if-modified-since if-none-match origin pragma range referer
-    user-agent x-api-key x-correlation-id x-forwarded-for x-forwarded-host
-    x-forwarded-proto x-request-id x-requested-with
   )
 
   # Bodies larger than this are replayed as-is but not offered for editing.
@@ -737,7 +734,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   defp mask_token, do: DataMasker.mask_value()
 
-  defp header_name_suggestions, do: @header_name_suggestions
+  defp header_name_suggestions do
+    HeaderSuggestions.merge([
+      Enum.map(@test_header_names, &%{value: &1, description: "Read by the proxy's tests"}),
+      HeaderSuggestions.catalogue(:request)
+    ])
+  end
 
   # The Authorization tab lives on the tenant settings page, whose mount admits
   # licensed super admins and (non-disabled) tenant admins only — mirror that

@@ -1296,7 +1296,9 @@ A condition with an empty value, or with the operator `exists`, asks
 only that the header or parameter is there, even when a value is filled
 in. A Request Headers condition reads the request, in every section; in
 a [branch](#choice-and-try) a **Response Header** condition reads the
-response.
+response. Their name fields suggest the common request or response
+headers and their value fields the typical values of the named header,
+as a Rewrite step's header rows do.
 
 The JSON:API, the MCP tools and an import accept `negate: true` on any
 condition, which inverts it; the pipelines list prefixes such a
@@ -1710,13 +1712,20 @@ case you type; when a name repeats in **Add**, **Set** or **Modify** the
 last row wins and the earlier one says so.
 
 The fields take effect as you type (the preview follows a moment after
-you stop). For a pipeline made from an exchange, fields suggest from the
-recorded exchange in a list under the field (arrow keys and Enter, or a
-click): a header name field the headers of that side, a query parameter
-name field the request's parameters, and a JSON action's field the
-paths of that side's recorded body, such as `$.user.name`. Where a name
-matches a recorded one, the value field shows the recorded value as a
-hint, redacted and masked as the preview shows it to you. Through the
+you stop). Fields suggest in a list under the field (arrow keys and
+Enter, or a click). A header name field suggests the common headers of
+its side, each with a line saying what it is, and, for a pipeline made
+from an exchange, the headers recorded on that side first, marked **In
+the source exchange**. A header's value field suggests the typical
+values of the header its row names: `application/json`,
+`application/x-www-form-urlencoded` or `multipart/form-data` for
+`Content-Type`, `Bearer ` for `Authorization`, `no-cache` or
+`max-age=3600` for `Cache-Control`. For a pipeline made from an
+exchange, a query parameter name field suggests the request's
+parameters, and a JSON action's field the paths of that side's
+recorded body, such as `$.user.name`. Where a name matches a recorded
+one, the value field shows the recorded value as a hint, redacted and
+masked as the preview shows it to you. Through the
 API, an MCP tool or an import a request Rewrite step can also carry a
 `path` rewrite with action `prefix`, `strip_prefix` or `rewrite`.
 [Plugins](reference-plugins.md) lists every field each kind of rewrite
