@@ -299,10 +299,13 @@ line. Hooks, status lines, rate-limit notices, `input_json_delta` and a
 subagent's lines (`parent_tool_use_id` set) are skipped. Text deltas are
 joined and sent at most every 150 ms; pending text is sent before the next
 event, so the order holds. The server writes an `:assistant` row per
-message, a `:tool_call` row per tool use (finished with a preview of at
+message, a `:tool_call` row per tool use (its `input_preview` the input the
+agent sent, indented JSON without the `{"input": …}` wrapper around a proxy
+tool's arguments, cut at 2048 characters; finished with a preview of at
 most 2048 characters and the full size; a JSON result is indented before it
-is cut, and the sidebar shows it in the body viewer's
-`body_text_display`, coloured, without its buttons), a `:result` row at the
+is cut, and the sidebar shows input and result in the body viewer's
+`body_text_display`, coloured, without its buttons, each folded), a
+`:result` row at the
 end (its `stats` carry `context_tokens`, the last model call's usage as
 `Assistant.ContextWindow.tokens/1` sums it, and `context_window`, the
 model's window: the backend's `context_window` setting when it has one

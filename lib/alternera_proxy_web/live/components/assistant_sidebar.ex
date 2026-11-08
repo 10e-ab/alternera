@@ -1281,10 +1281,39 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         <span class="font-mono">{tool_label(@row.tool_name)}</span>
         <span :if={@row.is_error} class="text-red-600 dark:text-red-400">failed</span>
       </div>
-      <div :if={@row.input_summary} class="mt-0.5 font-mono text-gray-600 dark:text-gray-400 truncate">
+      <div
+        :if={@row.input_summary}
+        class="mt-0.5 font-mono text-gray-600 dark:text-gray-400 truncate"
+      >
         {@row.input_summary}
       </div>
-      <details :if={@row.result_preview} class="mt-1">
+      <%!-- What the agent sent: rows written before the input was kept
+           have only the summary above. --%>
+      <details
+        :if={Map.get(@row, :input_preview)}
+        id={"assistant-input-#{@row.id}"}
+        data-part="input"
+        class="mt-1"
+      >
+        <summary class="cursor-pointer text-gray-500 dark:text-gray-400">Input</summary>
+        <div class="mt-1">
+          <AlterneraDetailsView.body_text_display
+            content={@row.input_preview}
+            body_id={"assistant-input-body-#{@row.id}"}
+            record_id={@row.id}
+            record_type="assistant_tool_input"
+            is_json={json_preview?(@row.input_preview)}
+            is_prettified={json_preview?(@row.input_preview)}
+            format_controls={false}
+          />
+        </div>
+      </details>
+      <details
+        :if={@row.result_preview}
+        id={"assistant-result-#{@row.id}"}
+        data-part="result"
+        class="mt-1"
+      >
         <summary class="cursor-pointer text-gray-500 dark:text-gray-400">
           Result{if @row.result_size,
             do: " (#{FormatHelpers.format_bytes(@row.result_size)})",
@@ -1296,7 +1325,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                JSON. --%>
           <AlterneraDetailsView.body_text_display
             content={@row.result_preview}
-            body_id={"assistant-result-#{@row.id}"}
+            body_id={"assistant-result-body-#{@row.id}"}
             record_id={@row.id}
             record_type="assistant_tool_result"
             is_json={json_preview?(@row.result_preview)}

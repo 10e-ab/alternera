@@ -729,6 +729,12 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     kinds = Enum.map(rows(ctx.conversation), & &1.kind)
     assert :permission in kinds
     assert [%{outcome: :allowed}] = Enum.filter(rows(ctx.conversation), &(&1.kind == :permission))
+
+    # The tool call keeps the input the agent sent.
+    tools = Enum.filter(rows(ctx.conversation), &(&1.kind == :tool_call))
+    assert %{input_preview: input} = Enum.find(tools, &(&1.tool_name == "Write"))
+    assert input =~ ~s("content": "hello\\n")
+    assert input =~ ~s("file_path": "/fake/cwd/note.txt")
   end
 
   test "a form proposal end to end: the agent proposes, the server keeps it for its user, once",
@@ -744,6 +750,10 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     assert tool.is_error == false, tool.result_preview
     assert tool.result_preview =~ "rate_limit_http_per_second"
     assert tool.result_preview =~ "assistant_data_access"
+    # The input the agent sent, indented, without the wrapper around it.
+    assert tool.input_preview =~ ~r/^\{\n  "/
+    assert tool.input_preview =~ ~s("form": "tenant_settings.rate_limits")
+    refute tool.input_preview =~ ~s("input")
 
     assert [proposal] = Enum.filter(rows, &(&1.kind == :proposal))
     assert proposal.tool_name == "tenant_settings.rate_limits"

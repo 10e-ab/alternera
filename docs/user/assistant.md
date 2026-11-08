@@ -611,10 +611,11 @@ answer still do.
 Most of the proxy's own tools ask nothing first: at your role, the agent
 may read anything its level allows, edit a pipeline's shared draft and
 suggest verdicts in the [test review](tests.md#reviewing-together). Each
-call shows as a card once it has run, with the start of its result (a
-JSON result formatted and coloured, as a body in the monitor); untick
-**Show tool calls** in the conversation's heading to hide these cards.
-Your choice is kept, and cards that ask for your answer always show.
+call shows as a card once it has run, with the input the agent sent and
+the start of its result, each folded under **Input** and **Result** (JSON
+formatted and coloured, as a body in the monitor); untick **Show tool
+calls** in the conversation's heading to hide these cards. Your choice
+is kept, and cards that ask for your answer always show.
 
 These tools wait for your answer on a card first, like a file write,
 because recorded traffic the agent reads is written by others and could
