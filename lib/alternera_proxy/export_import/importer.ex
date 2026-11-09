@@ -895,11 +895,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp assistant_guides_changes(_none, _tenant_id), do: []
 
-  # A topic as the preview compares and shows it: one text.
+  # A topic as the preview compares and shows it: one text. A topic with no
+  # platform (which the import refuses for a migration guide) shows none,
+  # not an empty `From:` line.
   defp guide_text(topic) do
     off = if topic["enabled"] == false, do: " (off)", else: ""
 
-    "#{topic["title"]}#{off}\nFrom: #{topic["source_platform"]}\n\n#{topic["text"]}"
+    from =
+      case topic["source_platform"] do
+        platform when is_binary(platform) and platform != "" -> "\nFrom: #{platform}"
+        _none -> ""
+      end
+
+    "#{topic["title"]}#{off}#{from}\n\n#{topic["text"]}"
   end
 
   # One shape for a value as the tenant holds it and as the file states

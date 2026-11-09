@@ -138,6 +138,12 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
         }
       })
 
+    # The preview shows the topic as written: no empty `From:` line.
+    assert {:ok, preview} = Importer.validate(yaml, target.id, actor: admin)
+
+    assert %{"assistant_guides" => [_, %{field: "no_platform", to: "No platform\n\nx"}]} =
+             Map.new(preview.settings_changes, &{&1.section, &1.fields})
+
     assert {:ok, %{settings: %{failed: 1, errors: ["assistant_guides no_platform: " <> rest]}}} =
              Importer.apply_import(yaml, target.id, :update_existing, actor: admin)
 
