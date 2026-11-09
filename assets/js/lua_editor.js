@@ -1133,7 +1133,14 @@ const formatPending = new Map();
 
 function formatLua(workerSrc, source) {
   if (!formatWorker) {
-    formatWorker = new Worker(workerSrc);
+    // The constructor throws when the page may not start it (a CSP
+    // worker-src, a bad URL): that is a formatter that could not run.
+    try {
+      formatWorker = new Worker(workerSrc);
+    } catch (err) {
+      console.error("LuaEditor: could not start the format worker", err);
+      return Promise.resolve({ error: "failed" });
+    }
     formatWorker.onmessage = ({ data }) => {
       const resolve = formatPending.get(data.id);
       formatPending.delete(data.id);
