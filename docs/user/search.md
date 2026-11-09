@@ -39,9 +39,11 @@ The strip between the heading and the timeline picks what is searched:
 [**WebSocket Messages**](app:/search?search_type=websocket_messages),
 [**Inbound Connections**](app:/search?search_type=inbound_connections),
 [**Outbound Connections**](app:/search?search_type=outbound_connections)
-or [**SSL Errors**](app:/search?search_type=ssl_errors), in the order of
-the monitor's tabs. `G 1` to `G 6` switch from the keyboard, and the
-command palette lists all six. Switching keeps the **Time Range**, the
+[**SSL Errors**](app:/search?search_type=ssl_errors), in the order of
+the monitor's tabs, then
+[**Pipeline Executions**](app:/search?search_type=pipeline_executions),
+which the monitor has no tab for. `G 1` to `G 7` switch from the
+keyboard, and the command palette lists all seven. Switching keeps the **Time Range**, the
 tenant and the collapsed state of the chart and the panel. A type you
 have not searched yet starts empty over the same range, and nothing runs
 until you press **Search**. A type you searched earlier comes back as
@@ -298,6 +300,60 @@ Type** sort the table, newest first by default; the tree's levels are
 a range finds the errors that happened in it. A link with an `error_id`
 opens this type with the id filled in and a custom range of one hour
 either side of the error.
+
+### Pipeline executions
+
+[**Pipeline Executions**](app:/search?search_type=pipeline_executions)
+searches the record each pipeline leaves on an exchange it ran on, the
+rows the [**Executions**](app:/pipelines?pipelines_tab=executions) tab of the
+Pipelines page shows the latest of, over the whole history the tenant
+keeps, and charts them per pipeline. A row shows the **Pipeline** (with
+the revision that ran; a pipeline deleted since shows its last name and
+**(deleted)**), the **Outcome**, **Processing** (the time spent in that
+pipeline's own steps, every phase, including the pipelines its steps
+called), **Response** (the response time of the exchange it ran on),
+the exchange's **Status** and **Method**, and the **URL**. A row expands
+into the Executions tab's details: every step's outcome and **View Exchange**
+and **View pipeline**. Table
+layouts add **Engine Time** (the whole cascade's time, the same on
+every pipeline that ran on one exchange), **Reductions**, **Error
+Message** and the ids.
+
+Response and Status are recorded from this version on: older rows show
+`-` there and are left out of the response time graph. A terminated
+exchange (a client that hung up, an upstream that broke off) has no
+response time either, as on the HTTP type.
+
+The simple form has **Pipeline** (text anywhere in the pipeline's
+current name, `|` for alternatives), **Outcome** (**Succeeded** or
+**Failed**), **Host** and **URL** (text in the URL before its query,
+as on the HTTP type), **Method**,
+**Status** (codes or classes such as `200|5xx`), **Processing ≥ (ms)**
+(fractions allowed, such as `0.5`), **Revision**, **Error** (text in the
+error message), **Pipeline ID**, **Exchange ID** and **Execution ID**
+(one full id each) and **Time Range**. **Open in Search** on the
+Executions tab fills them in from its own filters.
+
+Advanced search offers **URL** and **Transformed URL** (contains and
+does not contain read the path; equals and not equals the whole URL
+with masked query values blanked), **Method**, **Status Code**,
+**Revision**, **Processing Time (ms)**, **Engine Time (ms)**, **Response
+Time (ms)**, **Reductions**, **Succeeded**, **Conditions Matched**,
+**Error Message** and **Execution ID**, **Pipeline ID** and **HTTP
+Exchange ID**. A new condition starts on **URL**.
+
+The timeline plots **Executions** (succeeded and failed stacked per
+bucket), **Processing Time** or **Response Time** (average, p95 and
+maximum per bucket; a bucket with nothing timed is a gap). Narrow the
+search to one pipeline to chart that pipeline alone. **Timestamp**,
+**Pipeline** (by revision), **Processing**, **Response** and **Status**
+sort the table, newest first by default; the tree's levels are
+**pipeline** and **outcome** (the default grouping), **revision**,
+**host**, **method** and **status**, and its rows sort by **Time**,
+**Pipeline**, **Processing Time** or **Response Time**. Grouping by
+pipeline, then revision, shows how a new revision changed the times and
+the failures. A link with an `execution_id` opens this type with the id
+filled in and a custom range of one hour either side of it.
 
 ## Simple search
 
@@ -703,12 +759,12 @@ address bar reproduces it for another member of the tenant:
 
 | In the URL                          | What it carries                                           |
 |-------------------------------------|-----------------------------------------------------------|
-| `search_type`                       | `websocket_sessions`, `websocket_messages`, `inbound_connections`, `outbound_connections` or `ssl_errors`; omitted for HTTP |
+| `search_type`                       | `websocket_sessions`, `websocket_messages`, `inbound_connections`, `outbound_connections`, `ssl_errors` or `pipeline_executions`; omitted for HTTP |
 | `search_tab`                        | `simple` or `advanced`                                    |
 | the simple filters                  | Each field as its own parameter, e.g. `url=`, `status=`, `methods[]=` |
 | `advanced_query`                    | The whole condition tree, encoded as Base64 JSON          |
 | `time_range`, `date_from`, `date_to`| The range, including a range set by zooming the timeline  |
-| `exchange_id`, `session_id`, `message_id`, `connection_id`, `error_id` | One exchange, WebSocket session, WebSocket message, connection or SSL error, with its derived one-hour range; `exchange_id` also selects the HTTP type |
+| `exchange_id`, `session_id`, `message_id`, `connection_id`, `error_id`, `execution_id` | One exchange, WebSocket session, WebSocket message, connection, SSL error or pipeline execution, with its derived one-hour range; `exchange_id` also selects the HTTP type |
 | `tenant_id`                         | The tenant; a member who opens the link is switched to it |
 | `search_view`, `search_group_by`, `search_tree_sort`, `search_tree_dir` | Table or tree, the grouping keys (`none` for a flat list) and the sort |
 | `search_expanded`, `search_tree_expanded`, `search_tree_exchanges` | Which rows and groups are open: the first fifty of each, as the last twelve characters of their ids |

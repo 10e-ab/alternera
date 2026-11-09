@@ -126,6 +126,26 @@ defmodule AlterneraProxyWeb.SearchResultCacheLiveTest do
     assert_row_rendered(back_view, ex.id)
   end
 
+  test "a link to another graph of the cached search draws that graph", ctx do
+    ex = ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://graph.example.test/one"})
+
+    conn = in_tab(ctx)
+    {:ok, view, _html} = live(conn, "/search?url=graph.example.test&time_range=1440")
+    assert_row_rendered(view, ex.id)
+    wait_until(view, &settled?/1)
+
+    # The snapshot was on Requests; the restore draws it, and the URL's graph
+    # must then replace it rather than leave Requests' bars under its tab.
+    {:ok, back_view, _html} =
+      live(conn, "/search?url=graph.example.test&time_range=1440&timeline_graph=response_time")
+
+    assert_push_event(back_view, "timeline:init", %{graph_type: "response_time"})
+    back = wait_until(back_view, &settled?/1)
+    assert back.timeline_graph == "response_time"
+    assert back.search_ref == nil
+    assert back.timeline_buckets["response_time"].complete
+  end
+
   test "every searched type comes back: the last one on screen, the others in the strip", ctx do
     ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://multi.example.test/one"})
 

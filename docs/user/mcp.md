@@ -198,7 +198,7 @@ written as JSON:
 
 `describe_search_fields` names, for one traffic type (`http`,
 `websocket_sessions`, `websocket_messages`, `inbound_connections`,
-`outbound_connections`, `ssl_errors`), every field, the operators it takes,
+`outbound_connections`, `ssl_errors`, `pipeline_executions`), every field, the operators it takes,
 the values an enum field allows and the shape its value has.
 `create_saved_search` and `update_saved_search` refuse a tree that names an
 unknown field, an operator the field does not take, a value outside the

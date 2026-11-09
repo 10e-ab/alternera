@@ -4,7 +4,10 @@ defmodule AlterneraProxy.Search.TimelineResponseTime do
 
   Queries one time bucket at a time. Each call to load_timeline_batch/2 runs
   a single query scoped to one bucket window, returning avg, p95, and max
-  response times plus the total exchange count.
+  response times plus the total exchange count. The times are in
+  microseconds, as `response_time_us` stores them, and are nil for a bucket
+  with no completed exchange: nothing was timed, and the chart draws that as
+  a gap rather than a 0.
   """
 
   import Ecto.Query
@@ -16,9 +19,9 @@ defmodule AlterneraProxy.Search.TimelineResponseTime do
   @type response_time_bucket :: %{
           bucket_start: DateTime.t(),
           count: non_neg_integer(),
-          avg_response_time: float(),
-          p95_response_time: float(),
-          max_response_time: float()
+          avg_response_time: float() | nil,
+          p95_response_time: float() | nil,
+          max_response_time: float() | nil
         }
 
   @doc """
@@ -89,9 +92,9 @@ defmodule AlterneraProxy.Search.TimelineResponseTime do
     %{
       bucket_start: bucket_start,
       count: result.count,
-      avg_response_time: parse_decimal(result.avg_response_time) || 0.0,
-      p95_response_time: parse_decimal(result.p95_response_time) || 0.0,
-      max_response_time: parse_decimal(result.max_response_time) || 0.0
+      avg_response_time: parse_decimal(result.avg_response_time),
+      p95_response_time: parse_decimal(result.p95_response_time),
+      max_response_time: parse_decimal(result.max_response_time)
     }
   end
 

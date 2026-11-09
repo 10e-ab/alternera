@@ -424,8 +424,8 @@ defmodule AlterneraProxyWeb.SearchLive do
         |> assign(:current_uri, build_uri_with_all_params("/search", params, filters))
         |> assign(:search_mode, changes.new_search_mode)
         |> assign(:query_structure, changes.new_query_structure)
-        |> assign(:timeline_graph, changes.new_timeline_graph)
         |> assign(:search_filters_collapsed, search_filters_collapsed)
+        |> skipped_search_graph(changes)
 
       {:noreply, socket}
     else
@@ -580,6 +580,21 @@ defmodule AlterneraProxyWeb.SearchLive do
 
     {:noreply, socket}
   end
+
+  # A pass that runs no search still honours the URL's graph. A restore from
+  # the result cache drew the graph the snapshot was on, so a link naming
+  # another graph of the same search would otherwise show that graph's tab
+  # over the snapshot's chart. A page with no search yet (no buckets held)
+  # only records the graph: nothing is queried before Search is pressed.
+  defp skipped_search_graph(socket, %{timeline_graph_changed: true} = changes)
+       when map_size(socket.assigns.timeline_buckets) > 0 do
+    socket
+    |> assign(:timeline_graph, changes.new_timeline_graph)
+    |> maybe_load_timeline_for_graph(changes.new_timeline_graph)
+  end
+
+  defp skipped_search_graph(socket, changes),
+    do: assign(socket, :timeline_graph, changes.new_timeline_graph)
 
   # Load timeline data for a specific graph, unless its buckets are held for
   # the current search, in which case the chart is redrawn from them.

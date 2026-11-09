@@ -77,12 +77,13 @@ defmodule AlterneraProxy.Search.TimelineSatellitesTest do
       {buckets, _} = exhaust_batches(request, &TimelineResponseTime.load_timeline_batch/2)
 
       total = Enum.sum(Enum.map(buckets, & &1.count))
-      max = Enum.max(Enum.map(buckets, & &1.max_response_time))
+      max = buckets |> Enum.map(& &1.max_response_time) |> Enum.reject(&is_nil/1) |> Enum.max()
 
       # Weighted average across buckets: sum(avg * count) / sum(count)
       # Needed because exchanges may fall in different hour-aligned buckets
       avg =
         buckets
+        |> Enum.filter(& &1.avg_response_time)
         |> Enum.reduce({0.0, 0}, fn b, {ws, cs} ->
           {ws + b.avg_response_time * b.count, cs + b.count}
         end)
@@ -107,13 +108,13 @@ defmodule AlterneraProxy.Search.TimelineSatellitesTest do
       {buckets, _} = exhaust_batches(request, &TimelineResponseTime.load_timeline_batch/2)
 
       total = Enum.sum(Enum.map(buckets, & &1.count))
-      avg = Enum.sum(Enum.map(buckets, & &1.avg_response_time))
+      avg = buckets |> Enum.map(& &1.avg_response_time) |> Enum.reject(&is_nil/1) |> Enum.sum()
 
       assert total == 2
       assert_in_delta avg, 500.0, 10.0
     end
 
-    test "returns zero floats for empty bucket", %{tenant: tenant} do
+    test "an empty bucket has no times rather than zero", %{tenant: tenant} do
       now = DateTime.utc_now()
       from = DateTime.add(now, -1, :hour)
 
@@ -122,7 +123,7 @@ defmodule AlterneraProxy.Search.TimelineSatellitesTest do
       {buckets, _} = exhaust_batches(request, &TimelineResponseTime.load_timeline_batch/2)
 
       assert Enum.sum(Enum.map(buckets, & &1.count)) == 0
-      assert Enum.all?(buckets, &(&1.avg_response_time == 0.0))
+      assert Enum.all?(buckets, &(&1.avg_response_time == nil and &1.max_response_time == nil))
     end
   end
 

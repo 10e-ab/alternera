@@ -27,6 +27,10 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
   - connections: Connections opened per bucket (bar chart)
   - transfer_bytes: Bytes sent and received by those connections, as for sessions
 
+  Search timeline, Pipeline Executions type:
+  - executions: Executions per bucket, succeeded and failed (stacked bar)
+  - processing_time, response_time: avg/p95/max, drawn like HTTP's response_time
+
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
   - response_time: latency avg/p95/max
@@ -324,7 +328,11 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
                 <.legend_button series="1" color="bg-blue-500" label="3xx" chart_id={@id} />
                 <.legend_button series="2" color="bg-amber-500" label="4xx" chart_id={@id} />
                 <.legend_button series="3" color="bg-red-500" label="5xx" chart_id={@id} />
-              <% "response_time" -> %>
+              <% "executions" -> %>
+                <%!-- Sky and orange, the colour-blind-safe pass/fail pair. --%>
+                <.legend_button series="0" color="bg-[#56B4E9]" label="Succeeded" chart_id={@id} />
+                <.legend_button series="1" color="bg-[#E69F00]" label="Failed" chart_id={@id} />
+              <% graph when graph in ["response_time", "processing_time"] -> %>
                 <.legend_button
                   series="0"
                   color="border-[#0072B2]"

@@ -304,6 +304,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                 phx-click="refresh"
                 phx-target={@target}
               />
+              <.link
+                id="pipeline-executions-open-in-search"
+                navigate={executions_search_path(assigns)}
+                title="Search and chart these executions over the whole history"
+                class="alternera-btn alternera-filter-btn alternera-btn-neutral"
+              >
+                <.icon name="hero-chart-bar" class="w-4 h-4 mr-1.5" /> Open in Search
+              </.link>
             </div>
           </div>
         </form>
@@ -1546,6 +1554,43 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       true ->
         "Unknown Pipeline"
     end
+  end
+
+  @doc """
+  The Search page's Pipeline Executions type with the Executions tab's
+  filters and time range: Pipeline Name, Host, Path, Exchange ID and Status
+  map onto Pipeline, Host, URL, Exchange ID and Outcome, and the range (its
+  ‹ › anchor or custom dates) comes along. Search runs it on arrival.
+  """
+  @spec executions_search_path(map()) :: String.t()
+  def executions_search_path(assigns) do
+    filters = Map.get(assigns, :pipelines_filters) || %{}
+    time_range = Map.get(assigns, :time_range)
+    custom? = time_range in [:custom, "custom"]
+
+    outcome =
+      case filters["status"] do
+        "success" -> "succeeded"
+        "error" -> "failed"
+        _ -> nil
+      end
+
+    params =
+      [
+        search_type: "pipeline_executions",
+        pipeline: filters["pipeline_name"],
+        host: filters["host"],
+        url: filters["path"],
+        exchange: filters["exchange_id"],
+        outcome: outcome,
+        time_range: time_range && to_string(time_range),
+        time_at: AlterneraProxyWeb.Periods.to_param(Map.get(assigns, :time_anchor)),
+        date_from: if(custom?, do: Map.get(assigns, :date_from)),
+        date_to: if(custom?, do: Map.get(assigns, :date_to))
+      ]
+      |> Enum.reject(fn {_key, value} -> value in [nil, ""] end)
+
+    "/search?" <> URI.encode_query(params)
   end
 
   defp get_host_from_url(url) when is_binary(url) do

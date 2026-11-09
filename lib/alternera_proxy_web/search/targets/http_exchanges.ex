@@ -506,13 +506,14 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   end
 
   def format_timeline_buckets("response_time", buckets) do
-    # Convert from milliseconds (DB) to microseconds (JS formatMicroseconds expects µs)
+    # Microseconds, as stored and as the chart's formatMicroseconds reads
+    # them; nil (no completed exchange) is a gap in the chart.
     Enum.map(buckets, fn b ->
       %{
         t: DateTime.to_iso8601(b.bucket_start),
-        avg: Map.get(b, :avg_response_time, 0) * 1000,
-        p95: Map.get(b, :p95_response_time, 0) * 1000,
-        max: Map.get(b, :max_response_time, 0) * 1000
+        avg: b.avg_response_time,
+        p95: b.p95_response_time,
+        max: b.max_response_time
       }
     end)
   end

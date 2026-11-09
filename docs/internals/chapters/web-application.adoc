@@ -16,7 +16,7 @@ about the patterns the pages share, not a tour of each page.
 | Page | Module
 
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
-| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
+| Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`, `Search.Targets.PipelineExecutions`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The old ids `user` and `security` open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
@@ -2581,7 +2581,9 @@ latter from `Search.TimelineTransferBytes`, for WebSocket sessions;
 connections and the same bytes graph for inbound and outbound
 connections; errors
 and errors by direction, the latter from `Search.TimelineErrorDirections`,
-for SSL errors) and the Metrics tab
+for SSL errors; succeeded and failed executions, processing time
+(`step_time_us`) and response time (`response_time_us`), all three from
+`Search.TimelinePipelineExecutions`, for pipeline executions) and the Metrics tab
 graphs. `Search.Timeline` fills the search chart one bucket at a time, a
 single count query per window, batched several buckets per task to
 amortise the message round-trip; total fill time scales with the number

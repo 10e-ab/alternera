@@ -6,7 +6,9 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
   pipeline-level timings and mode plus, under `steps`, each step's plugin,
   outcome, own time and reductions and the plugin's own summary;
   `reductions` is the steps' reductions in all; `success` is false and
-  `error_message` set when a step failed.
+  `error_message` set when a step failed. `step_time_us` is
+  this pipeline's own steps' time; `response_time_us` and `status_code` are
+  the exchange's, copied onto the row when it is written.
 
   The table is partitioned (list by tenant, range by UUIDv7 id) and has no
   foreign keys: rows are written by a raw `TrafficRepo` insert in
@@ -58,7 +60,10 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
         :execution_time_us,
         :reductions,
         :success,
-        :error_message
+        :error_message,
+        :step_time_us,
+        :response_time_us,
+        :status_code
       ]
     end
 
@@ -228,6 +233,27 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
     end
 
     attribute :error_message, :string do
+      public? true
+    end
+
+    # This pipeline's own steps' time in µs, every phase's, called
+    # pipelines' included (`Pipelines.StepOutcomes.costs/1`), unlike
+    # `execution_time_us`, the cascade's engine window that every pipeline of
+    # one exchange carries alike. Nil on a row written before it was kept.
+    attribute :step_time_us, :integer do
+      public? true
+    end
+
+    # The exchange's own outcome, copied when the row is written (the
+    # exchange row is complete by then, `ExchangeBuffer.handle_post_insert/3`),
+    # so Search can chart response time and split by status per pipeline
+    # without joining two partitioned tables. Nil on a row written before
+    # they were copied, and on an exchange that never got a response.
+    attribute :response_time_us, :integer do
+      public? true
+    end
+
+    attribute :status_code, :integer do
       public? true
     end
 

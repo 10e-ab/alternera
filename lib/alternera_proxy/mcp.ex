@@ -1684,7 +1684,7 @@ defmodule AlterneraProxy.Mcp do
       type with its label, type, operators, allowed values (for enums) and the shape of the value
       each operator takes, plus the default field and the shape of the tree. Without search_type it
       lists the search types (http, websocket_sessions, websocket_messages, inbound_connections,
-      outbound_connections, ssl_errors).
+      outbound_connections, ssl_errors, pipeline_executions).
       """
     end
 

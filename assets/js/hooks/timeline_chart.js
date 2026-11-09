@@ -107,7 +107,23 @@ const TimelineChart = {
     // the bytes each way, client → upstream cool and upstream → client warm.
     sessions: ["#3B82F6"],
     connections: ["#3B82F6"],
-    transfer_bytes: ["#0072B2", "#E69F00"]
+    transfer_bytes: ["#0072B2", "#E69F00"],
+    // Pipeline Executions search type, stacked: the Observatory's pass/fail
+    // pair (ObservatoryLive.StatusColours), sky for a pass and orange for a
+    // failure, which red-green colour blindness keeps apart.
+    executions: ["#56B4E9", "#E69F00"]
+  },
+
+  // A graph id a search type names that draws exactly like another graph:
+  // the Pipeline Executions type's processing time is avg / p95 / max in
+  // microseconds, the response-time chart. The server keeps the id; the
+  // chart reads the kind.
+  GRAPH_ALIASES: {
+    processing_time: "response_time"
+  },
+
+  chartKind(graphType) {
+    return this.GRAPH_ALIASES[graphType] || graphType;
   },
 
   // No dot per bucket, on any series, at any width. A minute is a point on a
@@ -338,7 +354,8 @@ const TimelineChart = {
       "connections",
       "status_codes",
       "error_directions",
-      "errors_refusals"
+      "errors_refusals",
+      "executions"
     ].includes(graphType);
   },
 
@@ -375,6 +392,7 @@ const TimelineChart = {
       case "messages":
       case "errors":
       case "error_directions":
+      case "executions":
       case "sessions":
       case "connections":
         return "bar";
@@ -464,6 +482,11 @@ const TimelineChart = {
         return [
           { name: "Upstream", data: [] },
           { name: "Client", data: [] }
+        ];
+      case "executions":
+        return [
+          { name: "Succeeded", data: [] },
+          { name: "Failed", data: [] }
         ];
       case "requests_per_sec":
         return [
@@ -610,6 +633,11 @@ const TimelineChart = {
         return (val, { seriesIndex }) => {
           const legs = ["upstream", "client"];
           return `${val} ${legs[seriesIndex]} errors`;
+        };
+      case "executions":
+        return (val, { seriesIndex }) => {
+          const outcomes = ["succeeded", "failed"];
+          return `${val} ${outcomes[seriesIndex]}`;
         };
       case "requests_per_sec":
         return (val, { seriesIndex }) => {
@@ -936,7 +964,8 @@ const TimelineChart = {
     const self = this;
     this.graphType = graphType;
     const chartType = this.getChartType(graphType);
-    const isStackedBar = graphType === "status_codes" || graphType === "error_directions";
+    const isStackedBar =
+      graphType === "status_codes" || graphType === "error_directions" || graphType === "executions";
 
     // Chart options with built-in zoom
     const options = {
@@ -1145,7 +1174,7 @@ const TimelineChart = {
 
   handleInit(config) {
     this.config = config;
-    const graphType = config.graph_type || "requests";
+    const graphType = this.chartKind(config.graph_type || "requests");
 
     // The span is captured once per window and then held: sliding the view
     // keeps this width, so a zoom or a range change is the only thing that
@@ -1200,7 +1229,7 @@ const TimelineChart = {
   },
 
   handleData(data) {
-    const graphType = data.graph_type || this.graphType || "requests";
+    const graphType = this.chartKind(data.graph_type || this.graphType || "requests");
 
     // A window the server calls empty is drawn by its overlay, not by us.
     if (this.serverSaysEmpty()) {
@@ -1391,7 +1420,7 @@ const TimelineChart = {
 
   // Used by metrics_tab for real-time streaming updates (not used by search)
   handleAppend(data) {
-    const graphType = data.graph_type || this.graphType || "requests";
+    const graphType = this.chartKind(data.graph_type || this.graphType || "requests");
     const bucket = data.bucket;
 
     if (!this.config || !bucket) {
@@ -1467,6 +1496,14 @@ const TimelineChart = {
           mode,
           ["upstream", "client_handshake"],
           ["Upstream", "Client"],
+          graphType
+        );
+      case "executions":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["succeeded", "failed"],
+          ["Succeeded", "Failed"],
           graphType
         );
       case "requests_per_sec":
@@ -1667,7 +1704,7 @@ const TimelineChart = {
   transformResponseTimeData(buckets, mode) {
     const s0 = [], s1 = [], s2 = [];
     const gap = this.gapValueFor("response_time");
-    // Server sends response times in microseconds (search_live multiplies ms → µs for formatMicroseconds)
+    // Server sends response times in microseconds, as response_time_us stores them
     buckets.forEach(b => {
       const t = this.snapToBucket(new Date(b.t).getTime());
       // `?? gap`, not `|| 0`: the server sends null for a minute it never

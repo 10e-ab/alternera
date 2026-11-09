@@ -4209,6 +4209,12 @@ scan is capped to the most recent rows and a notice names the cap and
 points to [Search](app:/search) for older history; a query over five
 seconds is abandoned with a message.
 
+**Open in Search** takes the filters and the range to the Search page's
+[**Pipeline Executions**](search.md#pipeline-executions) type, which
+searches the whole history and charts the executions per pipeline:
+succeeded and failed per bucket, the time in each pipeline's own steps,
+and the response time of the exchanges they ran on.
+
 An expanded row shows one execution. On the left: **Steps** with their
 outcomes, the match **Status** (**Conditions Matched** or **No
 Match**), **Result**, time, method, the **Evaluation Mode** badge,

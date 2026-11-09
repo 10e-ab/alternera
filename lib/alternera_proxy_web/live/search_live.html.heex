@@ -36,6 +36,10 @@
           topic={:search_outbound_connections}
         />
         <.help_link :if={@search_type == "ssl_errors"} topic={:search_ssl_errors} />
+        <.help_link
+          :if={@search_type == "pipeline_executions"}
+          topic={:search_pipeline_executions}
+        />
       </p>
     </div>
 
@@ -59,6 +63,7 @@
         <:tab id="inbound_connections" label="Inbound Connections" />
         <:tab id="outbound_connections" label="Outbound Connections" />
         <:tab id="ssl_errors" label="SSL Errors" />
+        <:tab id="pipeline_executions" label="Pipeline Executions" />
       </.alternera_tabs>
     </div>
 

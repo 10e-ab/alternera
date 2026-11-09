@@ -31,6 +31,7 @@ defmodule AlterneraProxy.Mcp.SavedSearchTools do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.ObservabilityTools
+  alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Mcp.ProxyTools
   alias AlterneraProxy.Mcp.QueryGuards
   alias AlterneraProxy.Search.QueryBuilder
@@ -50,8 +51,7 @@ defmodule AlterneraProxy.Mcp.SavedSearchTools do
       """
 
       argument :search_type, :string do
-        description "http, websocket_sessions, websocket_messages, inbound_connections, " <>
-                      "outbound_connections or ssl_errors. Omit to list the types."
+        description "A search type, such as http or ssl_errors. Omit to list the types."
       end
 
       run fn input, _context -> describe_search_fields(input.arguments[:search_type]) end
@@ -94,8 +94,7 @@ defmodule AlterneraProxy.Mcp.SavedSearchTools do
       end
 
       argument :search_type, :string do
-        description "http, websocket_sessions, websocket_messages, inbound_connections, " <>
-                      "outbound_connections or ssl_errors"
+        description "A search type, as describe_search_fields lists them"
 
         allow_nil? false
       end
@@ -568,6 +567,9 @@ defmodule AlterneraProxy.Mcp.SavedSearchTools do
 
   defp format_rows(rows, "ssl_errors", _scope),
     do: %{certificate_errors: Enum.map(rows, &ObservabilityTools.format_certificate_error/1)}
+
+  defp format_rows(rows, "pipeline_executions", _scope),
+    do: %{executions: Enum.map(rows, &PipelinesTools.format_execution/1)}
 
   # -- shared --
 

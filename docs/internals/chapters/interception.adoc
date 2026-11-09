@@ -4875,8 +4875,19 @@ or a failure that ended the cascade, makes the row `success: false` and
 puts it in `error_message`. The later phases' outcomes are folded in by
 `StepOutcomes.record/3`, matched to the request phase's entries by path.
 When the record is built, its `reductions` column takes the steps'
-reductions in all, every phase's (`StepOutcomes.total_reductions/1`), nil
-for a row without steps. Everything but the pipeline's own fields is the same
+reductions in all, every phase's (`StepOutcomes.total_reductions/1`), and
+`step_time_us` their own time in all (`StepOutcomes.step_time/1`, the four
+phases summed, called pipelines' steps included), both nil for a row
+without steps. `step_time_us` is the pipeline's own; `execution_time_us`
+is the cascade's engine window, alike on every row of a request. The
+writer puts the exchange's `response_time_us` (nil for a terminated
+exchange) and `status_code` on every record
+(`Proxy.Interceptors.PipelineHook.exchange_outcome/1`): the exchange
+buffer once it has built the records of its batch, and
+`save_pipeline_executions/4` from its `outcome` option on the other paths.
+The exchange row is complete by then, and the copy lets the Search page
+chart an exchange's figures per pipeline without joining two partitioned
+tables. Everything but the pipeline's own fields is the same
 for every row of a request, both URLs included, so it is built once per
 request, and not at all when no pipeline fired. The recorder hands on
 only each applied pipeline's `id` and `execution_data`

@@ -2127,10 +2127,18 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
     }
   end
 
-  defp format_execution(execution) do
+  @doc """
+  An execution as the pipeline tools return it, and the saved-search tools
+  for a `pipeline_executions` search. `step_time_us` is the pipeline's own
+  steps' time, `execution_time_us` the whole cascade's engine window;
+  `response_time_us` and `status_code` are the exchange's.
+  """
+  @spec format_execution(map()) :: map()
+  def format_execution(execution) do
     %{
       id: execution.id,
       pipeline_id: execution.pipeline_id,
+      pipeline_revision: Map.get(execution, :pipeline_revision),
       exchange_id: execution.exchange_id,
       request_id: execution.request_id,
       method: execution.method,
@@ -2139,6 +2147,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       conditions_matched: execution.conditions_matched,
       summary: execution.summary,
       execution_time_us: execution.execution_time_us,
+      step_time_us: Map.get(execution, :step_time_us),
+      response_time_us: Map.get(execution, :response_time_us),
+      status_code: Map.get(execution, :status_code),
       reductions: execution.reductions,
       success: execution.success,
       error_message: execution.error_message,

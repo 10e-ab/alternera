@@ -67,7 +67,7 @@ defmodule AlterneraProxy.Mcp.SavedSearchToolsTest do
       assert {:ok, %{search_types: types}} = run(:describe_search_fields, %{}, owner, tenant)
 
       assert Enum.map(types, & &1.search_type) ==
-               ~w(http websocket_sessions websocket_messages inbound_connections outbound_connections ssl_errors)
+               ~w(http websocket_sessions websocket_messages inbound_connections outbound_connections ssl_errors pipeline_executions)
     end
 
     test "lists a type's fields with operators, values and value shapes", %{
