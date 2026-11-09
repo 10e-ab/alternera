@@ -989,31 +989,32 @@ function create({
     // The source formatted in place, as an edit of the user's (it reaches
     // the textarea and the server, and undo takes it back): a JSON body
     // template pretty-printed here, Lua by StyLua in a worker (the result
-    // is then a promise). false, and nothing changed, when it does not
-    // parse (a template once its placeholders are set aside), the editor
-    // is read only, or, for Lua, the text changed while the worker ran. A
-    // blank source has nothing to format: true, and nothing changed.
+    // is then a promise). The outcome: "done" (a blank source included,
+    // which has nothing to format), "invalid" (it does not parse: a
+    // template once its placeholders are set aside), "failed" (the
+    // formatter could not run) or "skipped" (read only, or, for Lua, the
+    // text changed while the worker ran); nothing changes unless "done".
     format() {
-      if (view.state.readOnly) return false;
+      if (view.state.readOnly) return "skipped";
       const current = view.state.doc.toString();
-      if (current.trim() === "") return true;
+      if (current.trim() === "") return "done";
       if (!language || language === "lua" || language === "lua_mock") {
-        if (!formatWorkerSrc) return false;
+        if (!formatWorkerSrc) return "failed";
         return formatLua(formatWorkerSrc, current).then(({ source, error }) => {
-          if (error !== undefined) return false;
-          if (view.state.readOnly || view.state.doc.toString() !== current) return false;
+          if (error !== undefined) return error;
+          if (view.state.readOnly || view.state.doc.toString() !== current) return "skipped";
           if (source !== current) {
             view.dispatch({ changes: { from: 0, to: current.length, insert: source } });
           }
-          return true;
+          return "done";
         });
       }
       const formatted = formatJsonTemplate(current);
-      if (formatted === null) return false;
+      if (formatted === null) return "invalid";
       if (formatted !== current) {
         view.dispatch({ changes: { from: 0, to: current.length, insert: formatted } });
       }
-      return true;
+      return "done";
     },
     setDark(flag) {
       view.dispatch({ effects: themeConf.reconfigure(themeExtension(flag)) });
@@ -1124,7 +1125,8 @@ function completionRowTitles(event) {
 document.addEventListener("mouseover", completionRowTitles);
 
 // One StyLua worker (assets/js/lua_format_worker.js) per page, started the
-// first time Lua is formatted. Resolves to {source} or {error}.
+// first time Lua is formatted. Resolves to {source}, or {error} with
+// "invalid" (StyLua could not parse it) or "failed" (it could not run).
 let formatWorker = null;
 let formatSeq = 0;
 const formatPending = new Map();
@@ -1139,8 +1141,9 @@ function formatLua(workerSrc, source) {
     };
     formatWorker.onerror = (event) => {
       console.error("LuaEditor: the format worker failed", event.message || event);
-      for (const resolve of formatPending.values()) resolve({ error: "The formatter failed." });
+      for (const resolve of formatPending.values()) resolve({ error: "failed" });
       formatPending.clear();
+      formatWorker.terminate();
       formatWorker = null;
     };
   }

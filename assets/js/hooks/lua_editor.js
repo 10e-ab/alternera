@@ -98,23 +98,31 @@ export default {
     // "code-editor:format" (a Format button's JS.dispatch to the textarea):
     // the source formatted in the editor, a JSON body template at once,
     // Lua by StyLua in a worker (data-format-worker-src). The textarea's
-    // data-format-error names the element that says it could not be; the
-    // next edit hides it again.
+    // data-format-error names the element that says it does not parse,
+    // data-format-failed the one that says the formatter could not run;
+    // the next edit hides them again.
     this.onFormat = () => {
       if (!this.editor || !this.editor.format) return;
       Promise.resolve(this.editor.format()).then(
-        (ok) => this.showFormatError(!ok),
+        (outcome) => this.showFormatNote(outcome),
         (err) => {
           console.error("LuaEditor: format failed", err);
-          this.showFormatError(true);
+          this.showFormatNote("failed");
         },
       );
     };
     this.el.addEventListener("code-editor:format", this.onFormat);
   },
 
-  showFormatError(shown) {
-    const note = this.el.dataset.formatError && document.getElementById(this.el.dataset.formatError);
+  // One note at most: "invalid" or "failed" shows its own, anything else
+  // hides both.
+  showFormatNote(outcome) {
+    this.toggleNote(this.el.dataset.formatError, outcome === "invalid");
+    this.toggleNote(this.el.dataset.formatFailed, outcome === "failed");
+  },
+
+  toggleNote(id, shown) {
+    const note = id && document.getElementById(id);
     if (!note) return;
     // The template renders the note `hidden`; a patch arriving after the
     // format (the edit's own debounced change) must not hide it again.
@@ -138,7 +146,7 @@ export default {
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;
-        this.showFormatError(false);
+        this.showFormatNote(null);
         this.el.dispatchEvent(new Event("input", { bubbles: true }));
       },
       onCaret: (offset) => {

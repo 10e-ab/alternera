@@ -80,8 +80,9 @@ highlighted completion; otherwise **Tab** indents, and **Esc** then
 spaces of indent, a space around operators, one statement per line, a
 long call broken over lines. An `obj(...)` keeps each key and its value
 on one line. Undo takes it back. A source that is not valid Lua is left
-as it is, and a line under it says so. The formatter is loaded the first
-time you press it.
+as it is, and a line under it says so; another says when the formatter
+itself could not run. The formatter is loaded the first time you press
+it.
 
 ## What a script reads
 

@@ -100,6 +100,7 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
            )
 
     assert has_element?(view, "#test_response_script-format-error[hidden]")
+    assert has_element?(view, "#test_response_script-format-failed[hidden]")
     assert script =~ "return {"
     assert script =~ "status = 200"
     assert script =~ "obj("

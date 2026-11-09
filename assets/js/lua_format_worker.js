@@ -12,8 +12,9 @@
 // (config :esbuild, :lua_format_worker) and fetched the first time a
 // message arrives. StyLua spreads a long call one argument per line;
 // `obj(...)`'s keys and values are then put back in pairs
-// (lua_editor/lua_pairs.js). Messages: {id, source} in; {id, source} or {id, error}
-// out, where error is StyLua's parse error message.
+// (lua_editor/lua_pairs.js). Messages: {id, source} in; {id, source} or
+// {id, error} out, where error is "invalid" when StyLua cannot parse the
+// source and "failed" when it could not load or run (logged here).
 
 import init, {
   Config,
@@ -52,7 +53,7 @@ self.onmessage = async ({ data }) => {
     await load();
   } catch (err) {
     console.error("LuaFormatWorker: could not load StyLua", err);
-    self.postMessage({ id, error: "The formatter could not be loaded." });
+    self.postMessage({ id, error: "failed" });
     return;
   }
 
@@ -60,6 +61,12 @@ self.onmessage = async ({ data }) => {
     const formatted = formatCode(source, config(), undefined, OutputVerification.Full);
     self.postMessage({ id, source: pairObjArgs(formatted) });
   } catch (err) {
-    self.postMessage({ id, error: String(err && err.message ? err.message : err) });
+    const message = String(err && err.message ? err.message : err);
+    if (message.startsWith("error parsing")) {
+      self.postMessage({ id, error: "invalid" });
+    } else {
+      console.error("LuaFormatWorker: StyLua failed", message);
+      self.postMessage({ id, error: "failed" });
+    }
   }
 };

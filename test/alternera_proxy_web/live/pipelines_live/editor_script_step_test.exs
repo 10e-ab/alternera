@@ -166,6 +166,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
 
     assert attr(node, "data-format-error") == "pipeline-step-before-0-source-format-error"
     assert has_element?(view, "#pipeline-step-before-0-source-format-error[hidden]")
+    assert attr(node, "data-format-failed") == "pipeline-step-before-0-source-format-failed"
+    assert has_element?(view, "#pipeline-step-before-0-source-format-failed[hidden]")
   end
 
   test "the help is closed under a Help toggle, remembered per browser", %{

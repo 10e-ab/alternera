@@ -2733,11 +2733,14 @@ joins each string key of an `obj(...)` with its value's first line
 again, reading StyLua's layout rather than Lua, and leaves a source
 with a long bracket (`[[`, `[==[`) alone. The result replaces the text
 as an edit of the user's (undo takes it back), only when the text has
-not changed while the worker ran. A source StyLua cannot parse is left
-as it is and the textarea's `data-format-error` names the line that
-says so; the hook keeps that line's `hidden` out of patches with
-`ignoreAttributes`, since the edit's own debounced change re-renders
-the component, and the next edit hides it.
+not changed while the worker ran (otherwise nothing is said). A source
+StyLua cannot parse is left as it is and the textarea's
+`data-format-error` names the line that says so; a formatter that could
+not load or run (the worker answers `"failed"` and logs why) shows the
+line `data-format-failed` names instead. The hook keeps those lines'
+`hidden` out of patches with `ignoreAttributes`, since the edit's own
+debounced change re-renders the component, and the next edit hides
+them.
 
 [[web-editor-columns]]
 ==== The pipeline editor's collapsible columns

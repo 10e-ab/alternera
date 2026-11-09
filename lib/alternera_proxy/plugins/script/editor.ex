@@ -1063,6 +1063,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               data-editor-src={@editor_src}
               data-format-worker-src={@format_worker_src}
               data-format-error={"#{@prefix}-source-format-error"}
+              data-format-failed={"#{@prefix}-source-format-failed"}
               data-labelled-by={"#{@prefix}-source-label"}
               data-read-only={to_string(@read_only)}
               data-fields={@fields_json}
@@ -1079,6 +1080,13 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               class="mt-1 text-xs text-amber-700 dark:text-amber-300"
             >
               Not valid Lua, so it was left as it is.
+            </p>
+            <p
+              id={"#{@prefix}-source-format-failed"}
+              hidden
+              class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+            >
+              The formatter could not run, so the script was left as it is.
             </p>
             <ul
               :if={@errors == [] and @source_messages != []}

@@ -7168,6 +7168,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           data-editor-src={~p"/assets/js/lua_editor.js"}
           data-format-worker-src={~p"/assets/js/lua_format_worker.js"}
           data-format-error={@dom_prefix <> "test_response_script-format-error"}
+          data-format-failed={@dom_prefix <> "test_response_script-format-failed"}
           data-labelled-by={@dom_prefix <> "test_response_script_label"}
           data-read-only={to_string(@read_only)}
           data-fields="[]"
@@ -7182,6 +7183,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           class="mt-1 text-xs text-amber-700 dark:text-amber-300"
         >
           Not valid Lua, so it was left as it is.
+        </p>
+        <p
+          id={@dom_prefix <> "test_response_script-format-failed"}
+          hidden
+          class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+        >
+          The formatter could not run, so the script was left as it is.
         </p>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           Runs on every serve; what it returns is the response, and a field it leaves out keeps the stored one.
