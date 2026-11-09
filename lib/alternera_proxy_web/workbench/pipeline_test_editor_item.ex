@@ -141,13 +141,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
   @doc """
   `test`, already read with its stubs, as the flow's details column shows
-  it without editing: read-only, whatever the user may do, and masked under
-  `scope`.
+  it without editing: read-only, whatever the user may do, and masked by
+  the tenant's lists for every viewer (this view has no eye); `scope` says
+  only whether the viewer may see unmasked values elsewhere.
   """
   @spec view(PipelineTest.t(), map(), String.t(), term()) :: map()
   def view(%PipelineTest{} = test, owner, tenant_id, scope) do
     masked = scope != :unmasked
-    shown = if masked, do: shown_test(test, tenant_id, scope), else: test
+    shown = shown_test(test, tenant_id, if(masked, do: scope, else: tenant_id))
 
     test
     |> state(owner, nil, PipelineTestDraft.from_test(shown), %{can_write: false, masked: masked})

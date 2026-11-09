@@ -13,6 +13,10 @@ defmodule AlterneraProxy.Plugin.Provisional.Inputs do
       [%{"name" => "item_number", "value" => "${path.id}"},
        %{"name" => "who", "from" => %{"in" => "request_headers", "name" => "X-User"}}]
 
+  A `value` is text. A JSON boolean or number is taken as its text
+  (`value_text/1`): a parameter of type boolean or number converts that
+  text when the call runs, as it converts any other.
+
   A row may carry `"omit_empty": true`: a value that resolves or reads as `""`
   is then not passed. Without it an empty text is a value. A `from` location
   that reads nothing is always left out.
@@ -91,11 +95,16 @@ defmodule AlterneraProxy.Plugin.Provisional.Inputs do
       not is_boolean(Map.get(input, "omit_empty", false)) ->
         {:error, "omit_empty of #{name} is true or false"}
 
-      is_binary(Map.get(input, "value")) ->
-        {:ok, %{name: name, value: Map.get(input, "value"), omit_empty: omit_empty?(input)}}
-
       Map.has_key?(input, "value") ->
-        {:error, "the value of #{name} is text (a template)"}
+        case value_text(Map.get(input, "value")) do
+          {:ok, text} ->
+            {:ok, %{name: name, value: text, omit_empty: omit_empty?(input)}}
+
+          :error ->
+            {:error,
+             "the value of #{name} must be text (a template): write a boolean as true or " <>
+               "false and a number as 3, which a parameter of that type converts"}
+        end
 
       Map.has_key?(input, "from") ->
         with {:ok, location} <- Location.parse(Map.get(input, "from")),
@@ -113,6 +122,19 @@ defmodule AlterneraProxy.Plugin.Provisional.Inputs do
   defp parse_one(_other, _direction), do: {:error, "an input is an object with a name"}
 
   defp omit_empty?(input), do: Map.get(input, "omit_empty") == true
+
+  @doc """
+  A stored `value` as the text it stands for: `{:ok, text}` for a text, and
+  for a JSON boolean or number its text (`false` is `"false"`, `3` is
+  `"3"`), which the called pipeline converts to its parameter's type as it
+  does any text; `:error` for anything else.
+  """
+  @spec value_text(term()) :: {:ok, String.t()} | :error
+  def value_text(value) when is_binary(value), do: {:ok, value}
+  def value_text(value) when is_boolean(value), do: {:ok, Atom.to_string(value)}
+  def value_text(value) when is_integer(value), do: {:ok, Integer.to_string(value)}
+  def value_text(value) when is_float(value), do: {:ok, Jason.encode!(value)}
+  def value_text(_value), do: :error
 
   defp trimmed(text) when is_binary(text), do: String.trim(text)
   defp trimmed(other), do: other

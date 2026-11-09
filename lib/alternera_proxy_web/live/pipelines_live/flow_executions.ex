@@ -430,14 +430,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   """
   @spec connect(FlowState.t(), String.t(), term()) :: FlowState.t()
   def connect(%{executions: %{}, can_write?: true} = state, id, user) do
-    cond do
-      not offered?(state, id) -> ignored("connect", id, state)
-      draft?(state) -> connect_in_draft(state, id, user)
-      true -> connect_now(state, id, user)
-    end
+    if offered?(state, id),
+      do: connect_exchange(state, id, user),
+      else: ignored("connect", id, state)
   end
 
   def connect(state, id, _user), do: ignored("connect", id, state)
+
+  @doc """
+  Connects the pipeline to the exchange `id` the flow names itself (its
+  last match, the exchange it was opened with) outside edit mode, as
+  `connect/3` does a row: in the draft when one is open, else now.
+  """
+  @spec connect_exchange(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def connect_exchange(%{can_write?: true} = state, id, user) when is_binary(id) do
+    if draft?(state),
+      do: connect_in_draft(state, id, user),
+      else: connect_now(state, id, user)
+  end
+
+  def connect_exchange(state, id, _user), do: ignored("connect", id, state)
 
   # A draft the flow draws, one it does not (left on Configuration before
   # this tab stopped edit mode), and the editor's in Parallel or Text, whose session
@@ -493,13 +505,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
          id,
          _user
        ),
-       do: put_in(state.executions.picked, id)
+       do: pick(state, id)
 
   defp preview_connected(state, id, user) do
     state
     |> FlowState.set_preview_source("source", user)
-    |> then(&put_in(&1.executions.picked, id))
+    |> pick(id)
   end
+
+  # The Executions list's pick follows a connect made there; outside that
+  # tab (Configuration's Connect) the list is not read, so nothing to pick.
+  defp pick(%{executions: %{} = executions} = state, id),
+    do: %{state | executions: %{executions | picked: id}}
+
+  defp pick(state, _id), do: state
 
   @doc "Whether the flow offers a replay at all: the viewer's role, a pipeline requests reach."
   @spec replay_offered?(FlowState.t()) :: boolean()

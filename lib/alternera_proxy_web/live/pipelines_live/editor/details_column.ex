@@ -416,7 +416,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 {{key, value}, index} <-
                   Enum.with_index(Enum.sort(Map.get(@pipeline, :labels, %{})))
               }
-              class="relative flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
+              class="alternera-field-group relative flex items-center gap-2"
             >
               <label
                 for={"#{@dom_prefix}pipeline-label-value-#{index}"}

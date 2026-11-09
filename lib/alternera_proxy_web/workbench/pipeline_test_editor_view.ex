@@ -877,6 +877,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
     """
   end
 
+  # The draft in the shape `TestsPanel.result_detail/1` reads a test in,
+  # for the values it hides from a failure.
+  defp draft_test(draft) do
+    %{
+      input: draft["input"],
+      stubs: draft["stubs"] || [],
+      store_seed: draft["store_seed"],
+      expectations: draft["expectations"]
+    }
+  end
+
   # ---- Last run --------------------------------------------------------------
 
   @doc """
@@ -953,6 +964,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           result={@result}
           masked={@masked}
           tenant_id={@tenant_id}
+          test={draft_test(@draft)}
         >
           <:failure_actions :let={failure}>
             <div :if={not @read_only and not @masked} class="flex flex-col items-start gap-1">

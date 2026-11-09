@@ -998,9 +998,28 @@ The request typed over the recorded one is the flow's alone
 (`FlowRequest`, the edit's `request`, read off the exchange once as the
 preview's `request_base`). It reaches the run as `Preview`'s `:inputs`
 `request`, which puts the head where `Proxy.OriginalRequest` keeps the
-client's and a given body in place of the stored one. Posted text is
-compared with what the viewer was shown, so a masked value left alone
-runs as recorded and the raw value never reaches the page.
+client's and a given body in place of the stored one. The form is built
+masked by the tenant's lists for every viewer, one `MaskingAccess` lets
+see unmasked values too: a masked header is drawn as the token
+(`Components.MaskedValue`), its eye (`reveal_masked_value`, checked
+against `MaskingAccess.unmasked?/2` again) opening it to the recorded
+value for a permitted viewer and its pencil (`override_masked_value`) to
+an empty override for anyone else; the request keeps the open rows by
+name (`open`). Posted text is compared with what was shown: the token, an
+empty override, and for a permitted viewer only the recorded text keep
+the recorded value (`recorded?/5`; for anyone else a guess equal to it
+would read as no change and give it away). The URL and the body are one
+field each: an edit that keeps a token gets the recorded span it stands
+for back, the spans found by the text between the tokens (`unmask/3`,
+the recorded URL and body kept in `request_base`'s `raw`), and runs as
+typed when they no longer line up. The raw values never reach the page.
+The preview's Context rows show a masked value as its token too
+(`PreviewSetup.recorded_context/3`), and `unmask_context/2` puts the
+recorded value back for the run (`raw_context/2`). The Response end
+shows the status the client gets, `Preview.final/1`: after the way out
+through the wrappers (`way_out`) when one ran, with the error that
+stopped it as **failed on the way out**, else this pipeline's own
+`response.after`; the preview APIs return the same as `final`.
 The Tests mode's
 actions (`FlowTestActions`, on `FlowState`'s `tests`) call what the
 editor's `TestsPanel` calls: `PipelineTests.accept_result/3`,

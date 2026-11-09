@@ -22,6 +22,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
   all stays as recorded. Masked text typed over deliberately is the viewer's
   own text.
 
+  The URL and the body are shown masked to every viewer, a permitted one
+  too: each is one field, with no eye of its own.
+
+  A header the tenant masks (`mask_headers`) is never drawn as its value,
+  not even for a viewer who may see it unmasked: the form shows the mask
+  token (`Components.MaskedValue`), with an eye that reveals the recorded
+  value to a viewer `MaskingAccess` allows and a pencil that lets anyone
+  else type a value over it. The rows are built masked for everyone
+  (`shown`), the request keeps which rows are open (`open`, by lower-case
+  name), and the token, an empty override or the recorded value posted
+  back all keep the recorded value.
+
   `Preview.run/3` takes the result as `inputs: %{request: …}`.
   """
 
@@ -32,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.RecordedBody
+  alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields
 
   # The largest body the form edits. A textarea holds its whole text in
@@ -43,25 +56,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
   @type row :: %{String.t() => String.t()}
 
   @type base :: %{
-          raw: %{method: String.t() | nil, headers: map()},
+          raw: %{
+            method: String.t() | nil,
+            headers: map(),
+            url: String.t() | nil,
+            body: String.t() | nil
+          },
           shown: %{
             url: String.t(),
             headers: [row()],
             body: String.t() | nil
           },
-          body_note: String.t() | nil
+          body_note: String.t() | nil,
+          masking: MaskedValue.t()
         }
 
   @type t :: %{
           method: String.t() | nil,
           url: String.t() | nil,
           headers: [row()] | nil,
-          body: String.t() | nil
+          body: String.t() | nil,
+          open: MapSet.t(String.t())
         }
 
   @doc "Nothing changed: every field as recorded."
   @spec new() :: t()
-  def new, do: %{method: nil, url: nil, headers: nil, body: nil}
+  def new, do: %{method: nil, url: nil, headers: nil, body: nil, open: MapSet.new()}
 
   @doc """
   What the form works from for the preview's exchange (`PreviewSetup`'s
@@ -73,16 +93,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
     scope = MaskingAccess.scope(user, tenant_id)
     head = OriginalRequest.head_of_exchange(exchange)
     headers = if is_map(head.headers), do: head.headers, else: %{}
-    {body, note} = shown_body(exchange, tenant_id, scope)
+    # The URL and the body are masked for every viewer: one field each, with
+    # no eye of their own (Open exchange has it).
+    {raw_body, body, note} = shown_body(exchange, tenant_id, tenant_id)
 
     %{
-      raw: %{method: head.method, headers: headers},
+      raw: %{method: head.method, headers: headers, url: head.url, body: raw_body},
       shown: %{
-        url: to_string(DataMasker.shown_url(head.url, tenant_id, scope)),
-        headers: shown_rows(headers, tenant_id, scope),
+        url: to_string(DataMasker.shown_url(head.url, tenant_id, tenant_id)),
+        # Masked for every viewer: a permitted one reveals a row by name.
+        headers: shown_rows(headers, tenant_id, tenant_id),
         body: body
       },
-      body_note: note
+      body_note: note,
+      masking: MaskedValue.new(scope == :unmasked, tenant_id)
     }
   end
 
@@ -109,9 +133,85 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
     %{
       method: request.method || String.upcase(to_string(base.raw.method)),
       url: request.url || base.shown.url,
-      headers: rows(base, request),
+      headers: Enum.map(rows(base, request), &field_row(base, request, &1)),
       body: request.body || base.shown.body
     }
+  end
+
+  # A row as the form draws it: `"masked"` (`MaskedValue.state/5`) says
+  # whether it shows the token, an input over the tenant's mask (`"open"`),
+  # or an ordinary input; an open row of a permitted viewer still holding
+  # the token shows the recorded value, of anyone else an empty override.
+  defp field_row(base, request, row) do
+    name = header_name(row)
+    ref = header_ref(name)
+    masking = masking(base, request)
+    state = MaskedValue.state(masking, :header, name, row["value"], ref)
+
+    value =
+      cond do
+        state != :open or not MaskedValue.token?(row["value"]) -> row["value"]
+        masking.permitted -> raw_text(base, name) || ""
+        true -> ""
+      end
+
+    row
+    |> Map.put("value", value)
+    |> Map.put("masked", Atom.to_string(state))
+    |> Map.put("ref", ref)
+  end
+
+  @doc "The `MaskedValue` row ref of header `name`."
+  @spec header_ref(term()) :: String.t()
+  def header_ref(name), do: "request_header:" <> header_name(name)
+
+  @doc """
+  The masking state of the form (`MaskedValue`), with the rows `request`
+  holds open.
+  """
+  @spec masking(base(), t()) :: MaskedValue.t()
+  def masking(%{masking: masking} = base, request) do
+    stored =
+      for row <- base.shown.headers, MaskedValue.token?(row["value"]), into: MapSet.new() do
+        header_ref(row)
+      end
+
+    %{masking | open: MapSet.new(open(request), &header_ref/1), stored: stored}
+  end
+
+  defp open(request), do: Map.get(request, :open) || MapSet.new()
+
+  @doc """
+  `request` with header `ref` (`header_ref/1`) open (`true`: revealed or
+  overridden) or masked again (`false`), the row back on the token so the
+  recorded value runs; :error for a ref the form does not mask.
+  """
+  @spec set_open(base(), t(), term(), boolean()) :: {:ok, t()} | :error
+  def set_open(base, request, "request_header:" <> name, open?) do
+    rows = rows(base, request)
+
+    if Enum.any?(rows, &(header_name(&1) == name)) and
+         MaskedValue.masked_key?(base.masking, :header, name) do
+      opened =
+        if open?, do: MapSet.put(open(request), name), else: MapSet.delete(open(request), name)
+
+      rows =
+        Enum.map(rows, fn row ->
+          if header_name(row) == name, do: Map.put(row, "value", MaskedValue.token()), else: row
+        end)
+
+      {:ok, request |> Map.put(:open, opened) |> Map.put(:headers, rows)}
+    else
+      :error
+    end
+  end
+
+  def set_open(_base, _request, _ref, _open?), do: :error
+
+  defp raw_text(base, name) do
+    Enum.find_value(base.raw.headers, fn {raw_name, value} ->
+      if header_name(raw_name) == name, do: header_text(value)
+    end)
   end
 
   @doc "The form as posted (`request[…]`): what it leaves out stays."
@@ -121,7 +221,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
       method: posted(params, "method", request.method),
       url: posted(params, "url", request.url),
       headers: posted_headers(params, request.headers),
-      body: posted(params, "body", request.body)
+      body: posted(params, "body", request.body),
+      open: open(request)
     }
   end
 
@@ -199,18 +300,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
 
   # The body as the viewer may see it and nil, or nil and why the form does
   # not offer it. A body that was not recorded is an empty one to type into.
+  # And the recorded body, kept server-side to put back what an edit
+  # leaves masked (`unmask/3`).
   defp shown_body(exchange, tenant_id, scope) do
     case RecordedBody.read(exchange, :request) do
       {:ok, body} when byte_size(body) > @body_limit ->
-        {nil, "The body is over #{div(@body_limit, 1024)} KiB, too large to edit here."}
+        {nil, nil, "The body is over #{div(@body_limit, 1024)} KiB, too large to edit here."}
 
       {:ok, body} ->
         if String.printable?(body),
-          do: {DataMasker.shown_body(body, tenant_id, scope), nil},
-          else: {nil, "The body is not text."}
+          do: {body, DataMasker.shown_body(body, tenant_id, scope), nil},
+          else: {nil, nil, "The body is not text."}
 
       {:error, :none} ->
-        {"", nil}
+        {"", "", nil}
 
       {:error, reason} ->
         Logger.warning(
@@ -218,7 +321,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
             "not offered for editing: #{inspect(reason)}"
         )
 
-        {nil, "The body " <> RecordedBody.describe(reason) <> "."}
+        {nil, nil, "The body " <> RecordedBody.describe(reason) <> "."}
     end
   end
 
@@ -252,7 +355,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
 
   defp put_url(values, base, typed) do
     if not same_text?(typed, base.shown.url) and full_url?(typed),
-      do: Map.put(values, :url, String.trim(typed)),
+      do:
+        Map.put(values, :url, typed |> String.trim() |> unmask(base.shown.url, raw(base, :url))),
       else: values
   end
 
@@ -274,26 +378,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
     typed = for row <- rows, name = header_name(row), name != "", into: %{}, do: {name, row}
     raw = Map.new(base.raw.headers, fn {name, value} -> {header_name(name), value} end)
 
-    if same_headers?(typed, shown) do
+    permitted? = get_in(base, [:masking, :permitted]) == true
+
+    if same_headers?(typed, shown, raw, permitted?) do
       values
     else
       # What the viewer is not shown stays, for it could not be meant to go.
       hidden = Map.drop(raw, Map.keys(shown))
-      Map.put(values, :headers, Map.merge(hidden, run_headers(typed, shown, raw)))
+      Map.put(values, :headers, Map.merge(hidden, run_headers(typed, shown, raw, permitted?)))
     end
   end
 
-  defp same_headers?(typed, shown) do
+  defp same_headers?(typed, shown, raw, permitted?) do
     Map.keys(typed) == Map.keys(shown) and
-      Enum.all?(typed, fn {name, row} -> same_text?(row["value"], Map.fetch!(shown, name)) end)
+      Enum.all?(typed, fn {name, row} -> recorded?(row["value"], name, shown, raw, permitted?) end)
   end
 
-  defp run_headers(typed, shown, raw) do
+  defp run_headers(typed, shown, raw, permitted?) do
     Map.new(typed, fn {name, row} ->
-      if Map.has_key?(shown, name) and same_text?(row["value"], Map.fetch!(shown, name)),
+      if Map.has_key?(shown, name) and recorded?(row["value"], name, shown, raw, permitted?),
         do: {name, Map.get(raw, name, row["value"])},
         else: {name, row["value"]}
     end)
+  end
+
+  # Whether `typed` keeps the recorded value of header `name`: the text
+  # shown, or, over a masked value, an override still empty; and for a
+  # viewer who may see it, the recorded text (a revealed row left as it
+  # was). Never for anyone else: a guess that matched would then read as
+  # no change, and say what the masked value is.
+  defp recorded?(typed, name, shown, raw, permitted?) do
+    case Map.fetch(shown, name) do
+      {:ok, shown_text} ->
+        same_text?(typed, shown_text) or
+          (permitted? and Map.has_key?(raw, name) and
+             same_text?(typed, header_text(Map.fetch!(raw, name)))) or
+          (MaskedValue.token?(shown_text) and String.trim(typed) == "")
+
+      :error ->
+        false
+    end
   end
 
   defp header_name(%{"name" => name}), do: header_name(name)
@@ -305,7 +429,60 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequest do
   defp put_body(values, base, typed) do
     if lines(typed) == lines(base.shown.body),
       do: values,
-      else: Map.put(values, :body, typed)
+      else: Map.put(values, :body, unmask(typed, base.shown.body, raw(base, :body)))
+  end
+
+  defp raw(base, key), do: base |> Map.get(:raw, %{}) |> Map.get(key)
+
+  # `typed` with each mask token put back to the recorded text it stands
+  # for: the shown text is the recorded one with spans replaced by the
+  # token, so the parts between the tokens find those spans in `raw`, in
+  # order. An edit that keeps a masked query value or body field runs
+  # with the recorded value, as a masked header left alone does; when the
+  # tokens no longer line up (one removed, one typed), the text runs as
+  # typed.
+  defp unmask(typed, shown, raw) when is_binary(typed) and is_binary(shown) and is_binary(raw) do
+    token = MaskedValue.token()
+
+    with true <- String.contains?(typed, token),
+         {:ok, spans} <- hidden_spans(String.split(shown, token), raw),
+         [first | rest] = String.split(typed, token),
+         true <- length(rest) == length(spans) do
+      Enum.zip_reduce(spans, rest, first, fn span, part, acc -> acc <> span <> part end)
+    else
+      _no -> typed
+    end
+  end
+
+  defp unmask(typed, _shown, _raw), do: typed
+
+  # The recorded spans the tokens of the shown text replaced, or :error.
+  defp hidden_spans([_only], _raw), do: {:ok, []}
+
+  defp hidden_spans([first | parts], raw) do
+    if String.starts_with?(raw, first),
+      do: spans(parts, binary_part(raw, byte_size(first), byte_size(raw) - byte_size(first)), []),
+      else: :error
+  end
+
+  defp spans([last], rest, acc) do
+    if String.ends_with?(rest, last),
+      do: {:ok, Enum.reverse([binary_part(rest, 0, byte_size(rest) - byte_size(last)) | acc])},
+      else: :error
+  end
+
+  # Two tokens side by side split nowhere: which span is which is unknown.
+  defp spans(["" | _parts], _rest, _acc), do: :error
+
+  defp spans([part | parts], rest, acc) do
+    case :binary.match(rest, part) do
+      {at, len} ->
+        span = binary_part(rest, 0, at)
+        spans(parts, binary_part(rest, at + len, byte_size(rest) - at - len), [span | acc])
+
+      :nomatch ->
+        :error
+    end
   end
 
   # A textarea gives its lines back with a bare LF, whatever the recording

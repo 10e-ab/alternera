@@ -138,6 +138,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           can_write?: boolean(),
           can_replay?: boolean(),
           show_wrappers?: boolean(),
+          hidden_wrappers: MapSet.t(String.t()),
           ignore_cache?: boolean(),
           draft:
             %{
@@ -152,7 +153,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           editing?: boolean(),
           close_warning: boolean(),
           own_client: String.t() | nil,
-          edit_notice: {:info | :error, String.t()} | nil,
+          edit_notice: {:info | :warning | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
           save_tried?: boolean(),
           rename_wizard: AlterneraProxyWeb.PipelinesLive.RenameWizard.t() | nil,
@@ -471,6 +472,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       can_replay?:
         not historical? and TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)),
       show_wrappers?: false,
+      hidden_wrappers: MapSet.new(),
       # The Preview's "Ignore cached entries" (`toggle_ignore_cache/1`).
       ignore_cache?: false,
       selected: nil,
@@ -848,6 +850,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           %{
             fresh
             | show_wrappers?: state.show_wrappers?,
+              hidden_wrappers: hidden_wrappers(state),
               ignore_cache?: ignore_cache?(state),
               show_calls?: state.show_calls?,
               call_overrides: state.call_overrides,
@@ -2550,8 +2553,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   defp keep_starter_due(state, _path), do: %{state | starter_due: nil}
 
   @doc """
-  Draws the wrappers around the pipeline, or not. Hiding them closes the
-  details of a wrapper's step.
+  Draws every wrapper around the pipeline, or, when any is drawn, none.
+  Hiding them closes the details of a wrapper's step.
   """
   @spec toggle_wrappers(t()) :: t()
   def toggle_wrappers(%{show_wrappers?: true} = state) do
@@ -2561,10 +2564,74 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         _other -> state.selected
       end
 
-    %{state | show_wrappers?: false, selected: selected}
+    %{state | show_wrappers?: false, hidden_wrappers: MapSet.new(), selected: selected}
   end
 
-  def toggle_wrappers(state), do: %{state | show_wrappers?: true}
+  def toggle_wrappers(state),
+    do: %{state | show_wrappers?: true, hidden_wrappers: MapSet.new()}
+
+  @doc """
+  Draws one wrapper (`id`, its pipeline's) around the pipeline, beside those
+  already drawn; with none drawn yet, only it.
+  """
+  @spec show_wrapper(t(), String.t()) :: t()
+  def show_wrapper(%{show_wrappers?: true} = state, id),
+    do: %{state | hidden_wrappers: MapSet.delete(hidden_wrappers(state), id)}
+
+  def show_wrapper(state, id) do
+    others =
+      for w <- state.wrappers,
+          wid = to_string(w.pipeline.id),
+          wid != id,
+          into: MapSet.new(),
+          do: wid
+
+    %{state | show_wrappers?: true, hidden_wrappers: others}
+  end
+
+  @doc """
+  Stops drawing one wrapper (`id`); the last one hidden turns them all off.
+  A step of it shown in the details closes.
+  """
+  @spec hide_wrapper(t(), String.t()) :: t()
+  def hide_wrapper(state, id) do
+    case wrapper_scope(state, id) do
+      nil ->
+        Logger.warning(
+          "Pipeline flow: hide_wrapper for #{inspect(id)}, not a wrapper of this flow"
+        )
+
+        state
+
+      scope ->
+        hide_known_wrapper(state, id, scope)
+    end
+  end
+
+  defp hide_known_wrapper(state, id, scope) do
+    hidden = MapSet.put(hidden_wrappers(state), id)
+
+    selected =
+      case state.selected && split_scope(state.selected.path) do
+        {^scope, _local} -> nil
+        _other -> state.selected
+      end
+
+    if Enum.all?(state.wrappers, &MapSet.member?(hidden, to_string(&1.pipeline.id))),
+      do: %{state | show_wrappers?: false, hidden_wrappers: MapSet.new(), selected: selected},
+      else: %{state | hidden_wrappers: hidden, selected: selected}
+  end
+
+  @doc "Whether the wrapper `id` is drawn around the pipeline."
+  @spec wrapper_shown?(t(), String.t()) :: boolean()
+  def wrapper_shown?(state, id),
+    do: state.show_wrappers? and not MapSet.member?(hidden_wrappers(state), to_string(id))
+
+  defp hidden_wrappers(state), do: Map.get(state, :hidden_wrappers) || MapSet.new()
+
+  defp wrapper_scope(state, id) do
+    Enum.find_value(state.wrappers, fn w -> to_string(w.pipeline.id) == id && w.scope end)
+  end
 
   @doc """
   Draws every called pipeline inside its Call step, or, when all of them

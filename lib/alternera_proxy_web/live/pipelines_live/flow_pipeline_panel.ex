@@ -510,6 +510,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
           No exchange connected.
         </p>
       <% end %>
+      <%!-- Outside edit mode a writer still connects the last match or the
+           exchange the flow was opened with, as Executions' Connect does. --%>
+      <div
+        :if={not @editing? and @flow.can_write? and ((@last && @last != @linked) || @opened)}
+        id={"#{@id}-linked-exchange-connect"}
+        class="mt-2 flex flex-wrap gap-2"
+      >
+        <button
+          :if={@last && @last != @linked}
+          type="button"
+          id={"#{@id}-linked-exchange-last-match"}
+          phx-click="flow_link_last_match"
+          phx-target={@target}
+          title="Connect the exchange this pipeline last matched: a copy of it is kept, so previews still work after the traffic is deleted"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          <.icon name="hero-link" class="w-3.5 h-3.5 mr-1" /> Connect last match
+        </button>
+        <button
+          :if={@opened}
+          type="button"
+          id={"#{@id}-link-opened-exchange"}
+          phx-click="flow_link_opened"
+          phx-target={@target}
+          title="Connect this pipeline to the exchange the flow was opened with"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs"
+        >
+          <.icon name="hero-link" class="w-3.5 h-3.5 mr-1" /> Connect the opened exchange
+        </button>
+      </div>
       <div :if={@editing?} class="mt-2 space-y-2">
         <form
           id={"#{@id}-linked-exchange-form"}

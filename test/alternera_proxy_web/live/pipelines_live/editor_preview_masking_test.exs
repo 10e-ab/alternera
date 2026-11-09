@@ -3,9 +3,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
   The editor's preview and its value hints go through the shared masking
   code (`DataMasker.shown_*`): a masked header, query param and JSON body
   field are masked before and after, a value a step writes under a masked
-  name too, and a masked value a step replaced still reads as changed. A
-  viewer `MaskingAccess` lets see unmasked values sees them in clear, as on
-  the tests pages (`MaskingAccess.scope/2`).
+  name too, and a masked value a step replaced still reads as changed. The
+  preview, the step editors' hints and the Inputs are masked for a viewer
+  `MaskingAccess` lets see unmasked values too.
   """
 
   # async: false — the LiveView process reads the application-wide settings
@@ -188,36 +188,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
   end
 
   describe "a viewer who may see unmasked values" do
-    test "sees the values the pipeline ran on", ctx do
+    test "sees the preview, the hints and the inputs masked too", ctx do
       {user, view} = open(ctx.conn, ctx.tenant, "tenant_admin", ctx.pipeline)
       assert MaskingAccess.unmasked?(user, ctx.tenant.id)
+
+      preview = render(element(view, "#pipeline-preview"))
+
+      for secret <- @recorded ++ @written do
+        refute preview =~ secret, "#{secret} is shown in the preview"
+      end
 
       assert has_element?(
                view,
                "#pipeline-preview-request-headers [data-header='client-secret'][data-status='changed']",
-               "step-secret"
+               @mask
              )
 
-      # The value before is struck through; the value after is the copied one.
-      assert has_element?(
-               view,
-               "#pipeline-preview-request-headers [data-header='client-secret'] .line-through",
-               "recorded-secret"
-             )
+      assert has_element?(view, "#pipeline-preview-request-url", "token=#{@mask}")
 
       assert has_element?(
                view,
-               "#pipeline-preview-request-headers [data-header='client-secret'] [data-kv-value]",
-               "step-secret"
+               "#pipeline-step-before-0-request-0-modify-0-value[placeholder='#{@mask}']"
              )
 
-      assert has_element?(view, "#pipeline-preview-request-url", "token=client-tok")
-      assert has_element?(view, "#pipeline-preview-request-url", "token=step-tok")
+      page = render(view)
 
-      assert has_element?(
-               view,
-               "#pipeline-step-before-0-request-0-modify-0-value[placeholder='recorded-secret']"
-             )
+      for secret <- @recorded do
+        refute page =~ secret, "#{secret} is on the page"
+      end
     end
   end
 end

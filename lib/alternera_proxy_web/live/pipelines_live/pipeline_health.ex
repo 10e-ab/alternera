@@ -30,6 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
   import AlterneraProxyWeb.Components.DetailPanel, only: [hourly_bars: 1, stat_tile: 1]
 
   alias AlterneraProxy.Telemetry.PerformanceMetrics
+  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
@@ -48,6 +49,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
     :inserted_at,
     :method,
     :original_url,
+    # For masking the URL by its tenant's lists.
+    :tenant_id,
     :success,
     :error_message,
     :execution_time_us
@@ -202,8 +205,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
                   >
                     {LastMatch.relative_time(execution.inserted_at)}
                   </td>
-                  <td class="font-mono max-w-md truncate" title={execution.original_url}>
-                    {execution.method} {request_path(execution.original_url)}
+                  <td
+                    class="font-mono max-w-md truncate"
+                    title={PipelineExecutionComponents.shown_url(execution, :original_url)}
+                  >
+                    {execution.method} {request_path(
+                      PipelineExecutionComponents.shown_url(execution, :original_url)
+                    )}
                   </td>
                   <td>
                     <.alternera_badge :if={execution.success != false} color="sky">

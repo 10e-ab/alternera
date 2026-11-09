@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxyWeb.Components.HostPatternField
@@ -760,12 +761,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
           >
             <div class="alternera-flow-world" data-flow-world>
-              <.pipeline_box
-                pipeline={@state.drawn_from}
-                linked={FlowState.linked_exchange_id(@state)}
-                ctx={@ctx}
-              />
-              <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
+              <%!-- The pipeline's card, and under it what is around it:
+                   Called by (a private pipeline) or Wrapped by, then Calls. --%>
+              <div class="alternera-flow-sheets">
+                <.pipeline_box
+                  pipeline={@state.drawn_from}
+                  linked={FlowState.linked_exchange_id(@state)}
+                  ctx={@ctx}
+                />
+                <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
+                <.wrapped_by
+                  :if={wrappers_offered?(@state)}
+                  id={@id}
+                  wrappers={@state.wrappers}
+                  flow={@state}
+                  target={@target}
+                />
+                <.calls_box
+                  :if={calls_offered?(@state)}
+                  id={@id}
+                  calls={top_calls(@state)}
+                  flow={@state}
+                  target={@target}
+                />
+              </div>
               <%= if @frames == [] do %>
                 <div class="alternera-flow-seq alternera-flow-main" style={pair_room(@pair_lines)}>
                   <.terminal side="request" ctx={@ctx} />
@@ -1242,6 +1261,135 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
+  # The pipelines that wrap this one, under its card as a private
+  # pipeline's callers are: each a link to its flow, previewing the same
+  # exchange, with the inner parameters it takes (what an Outer pipeline
+  # parameter target here may write), and the switch's action to draw them
+  # around the flow.
+  attr :id, :string, required: true
+  attr :wrappers, :list, required: true
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+
+  defp wrapped_by(assigns) do
+    ~H"""
+    <div id={"#{@id}-wrapped-by"} class="alternera-flow-called-by">
+      <span class="alternera-flow-sheet-label">Wrapped by</span>
+      <div :for={wrapper <- @wrappers} id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}>
+        <div class="flex items-center gap-2">
+          <.link
+            navigate={flow_path(wrapper.pipeline.id, FlowState.link_exchange(@flow))}
+            data-workbench-open={workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow))}
+            class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
+          >
+            ↰ {wrapper.pipeline.name}
+          </.link>
+          <span
+            :if={FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
+            class="shrink-0 text-gray-500 dark:text-gray-400"
+          >
+            on the canvas
+          </span>
+          <button
+            :if={not FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
+            type="button"
+            id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}-show"}
+            phx-click="show_wrapper"
+            phx-value-id={wrapper.pipeline.id}
+            phx-target={@target}
+            title="Draw this pipeline around the flow (its name opens its own flow)"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+          >
+            Show around
+          </button>
+        </div>
+        <span
+          :if={inner_names(wrapper) != []}
+          class="block truncate pl-4 text-gray-500 dark:text-gray-400"
+        >
+          takes <span class="font-mono">{Enum.join(inner_names(wrapper), ", ")}</span>
+        </span>
+      </div>
+    </div>
+    """
+  end
+
+  # The pipelines this one's own steps call (not those a callee calls in
+  # turn): a Call step's, and each `pipeline.call` of a Script, in the
+  # flow's order, each a link to its flow and Show inline, which draws it inside
+  # its step (`FlowState.toggle_call/2`), as Wrapped by
+  # does for the wrappers.
+  attr :id, :string, required: true
+  attr :calls, :list, required: true
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+
+  defp calls_box(assigns) do
+    ~H"""
+    <div id={"#{@id}-calls-box"} class="alternera-flow-called-by">
+      <span class="alternera-flow-sheet-label">Calls</span>
+      <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
+        <.link
+          navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow))}
+          data-workbench-open={workbench_key(call.pipeline.id, FlowState.link_exchange(@flow))}
+          class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
+          title={"Called from step #{call.step}"}
+        >
+          ↳ {call.pipeline.name}
+        </.link>
+        <span :if={call.open?} class="shrink-0 text-gray-500 dark:text-gray-400">
+          on the canvas
+        </span>
+        <button
+          :if={not call.open?}
+          type="button"
+          id={"#{@id}-calls-box-#{call.dom}-show"}
+          phx-click="toggle_call"
+          phx-value-path={call.owner}
+          phx-target={@target}
+          title="Draw this pipeline inline, inside the step that calls it"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+        >
+          Show inline
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  # Whether the Calls box has a call to offer: one not drawn yet.
+  defp calls_offered?(state), do: Enum.any?(top_calls(state), &(not &1.open?))
+
+  # Whether Wrapped by has a wrapper to offer: one not drawn yet.
+  defp wrappers_offered?(state),
+    do:
+      Enum.any?(state.wrappers, &(not FlowState.wrapper_shown?(state, to_string(&1.pipeline.id))))
+
+  # One row per step of the pipeline itself that calls (a Script calling
+  # several pipelines is one row each), in path order.
+  defp top_calls(state) do
+    for {key, frame} <- Enum.sort_by(state.calls, &elem(&1, 0)),
+        owner = FlowGraph.callee_owner(key),
+        match?({nil, _local}, FlowState.split_scope(owner)) do
+      %{
+        pipeline: frame.pipeline,
+        owner: owner,
+        step: step_name(state.flow, owner),
+        dom: String.replace(key, ~r/[^A-Za-z0-9_-]/, "-"),
+        open?: FlowState.call_open?(state, key)
+      }
+    end
+  end
+
+  defp step_name(flow, path) do
+    Enum.find_value(FlowGraph.all_nodes(flow), path, fn node ->
+      if Map.get(node, :path) == path, do: Map.get(node, :id) || path
+    end)
+  end
+
+  defp inner_names(%{pipeline: pipeline}),
+    do: pipeline |> Nesting.inner_parameters() |> Declarations.names()
+
   # While editing, an empty host field is a host still to be typed, which
   # the save check refuses; it is any host only in a pipeline already stored.
   defp match_host(host, true) when host in [nil, ""], do: "no host yet"
@@ -1642,6 +1790,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       >
         To fix before saving: {Enum.join(@problems, "; ")}
       </span>
+      <%!-- What the last action said, on this line beside the revision it
+           concerns: an Info (Saved., Connected.) or a Warning (a save the
+           checks warned about, each warning a line of the tooltip). An
+           error keeps a row of its own below. --%>
+      <span
+        :if={inline_notice?(@state.edit_notice)}
+        id={"#{@id}-edit-inline-notice"}
+        role="status"
+        title={elem(@state.edit_notice, 1)}
+        class="inline-flex min-w-0 max-w-full items-center gap-1.5 text-gray-700 dark:text-gray-200"
+      >
+        <span class={[
+          "alternera-pill inline-flex shrink-0 items-center gap-1",
+          if(elem(@state.edit_notice, 0) == :warning,
+            do: "alternera-pill-amber",
+            else: "alternera-pill-sky"
+          )
+        ]}>
+          <.icon
+            name={
+              if(elem(@state.edit_notice, 0) == :warning,
+                do: "hero-exclamation-triangle",
+                else: "hero-information-circle"
+              )
+            }
+            class="h-3.5 w-3.5"
+          />
+          {if elem(@state.edit_notice, 0) == :warning, do: "Warning", else: "Info"}
+        </span>
+        <span class="truncate">{notice_text(@state.edit_notice)}</span>
+        <button
+          type="button"
+          id={"#{@id}-edit-inline-notice-dismiss"}
+          phx-click="flow_dismiss_notice"
+          phx-target={@target}
+          class="alternera-icon-btn shrink-0"
+          aria-label="Dismiss"
+        >
+          <.icon name="hero-x-mark" class="h-3 w-3" />
+        </button>
+      </span>
     </div>
     <%!-- The pipeline was saved elsewhere while the draft held unsaved
          changes (`Editing.Session`'s divergence): the editor asks whether
@@ -1670,18 +1859,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       </button>
     </div>
     <div
-      :if={@state.edit_notice}
+      :if={
+        @state.edit_notice &&
+          not (inline_notice?(@state.edit_notice) and (@state.editing? or @saved != nil))
+      }
       id={"#{@id}-edit-notice"}
       role={if elem(@state.edit_notice, 0) == :error, do: "alert", else: "status"}
       class={[
         "flex items-start gap-2 border-b border-gray-200 border-l-4 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900/60",
-        if(elem(@state.edit_notice, 0) == :error,
-          do: "border-l-orange-500 text-gray-800 dark:text-gray-100",
-          else: "border-l-sky-500 text-gray-700 dark:text-gray-200"
-        )
+        case elem(@state.edit_notice, 0) do
+          :error -> "border-l-orange-500 text-gray-800 dark:text-gray-100"
+          :warning -> "border-l-amber-500 text-gray-800 dark:text-gray-100"
+          _info -> "border-l-sky-500 text-gray-700 dark:text-gray-200"
+        end
       ]}
     >
-      <span class="flex-1">{elem(@state.edit_notice, 1)}</span>
+      <.icon
+        :if={elem(@state.edit_notice, 0) == :warning}
+        name="hero-exclamation-triangle"
+        class="mt-px h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+      />
+      <span class="flex-1">{notice_text(@state.edit_notice)}</span>
       <button
         type="button"
         phx-click="flow_dismiss_notice"
@@ -1694,6 +1892,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     </div>
     """
   end
+
+  # An Info or a Warning goes on the edit bar's line; an error keeps a row.
+  defp inline_notice?({kind, _text}) when kind in [:info, :warning], do: true
+  defp inline_notice?(_notice), do: false
+
+  # A save's warnings in one line: how many, then each, joined.
+  defp notice_text({:warning, text}) do
+    case String.split(text, "\n", trim: true) do
+      [one] -> "Saved with a warning: #{one}"
+      many -> "Saved with #{length(many)} warnings: #{Enum.join(many, "; ")}"
+    end
+  end
+
+  defp notice_text({_kind, text}), do: text
 
   # Who saved, at the start of a sentence: the session says "someone" when
   # it does not know.
@@ -1737,6 +1949,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </span>
         <% end %>
         <span :if={@frame.class != :call} class="alternera-flow-node-id">P{@frame.pipeline.priority}</span>
+        <%!-- A wrapper drawn around the flow takes itself off the canvas. --%>
+        <button
+          :if={not @frame.target? and @frame.class != :call}
+          type="button"
+          id={"#{@ctx.id}-frame-#{@frame.scope}-hide"}
+          phx-click="hide_wrapper"
+          phx-value-id={@frame.pipeline.id}
+          phx-target={@ctx.target}
+          title="Stop drawing this pipeline around the flow"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs ml-auto"
+        >
+          <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1" /> Hide
+        </button>
       </header>
       <div class="alternera-flow-seq" style={pair_room(FlowGraph.pair_lines(@frame.flow))}>
         <%= for {section, index} <- Enum.with_index(@frame.flow.sections) do %>
@@ -2699,7 +2924,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # step.
   defp call_toggle(assigns) do
     ~H"""
+    <%!-- Open: a labelled Hide, as a drawn wrapper's frame has. --%>
     <button
+      :if={@open}
+      type="button"
+      id={"#{@ctx.id}-call-toggle-#{@node.path}"}
+      class={["alternera-btn alternera-btn-outline alternera-btn-xs m-1 self-center", @class]}
+      data-flow-call-toggle
+      phx-click="toggle_call"
+      phx-value-path={@node.path}
+      phx-target={@ctx.target}
+      aria-expanded="true"
+      title="Hide the called pipeline"
+    >
+      <.icon name="hero-eye-slash" class="w-3.5 h-3.5 mr-1" /> Hide
+    </button>
+    <button
+      :if={not @open}
       type="button"
       id={"#{@ctx.id}-call-toggle-#{@node.path}"}
       class={["alternera-icon-btn p-0.5", @class]}
@@ -2707,14 +2948,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       phx-click="toggle_call"
       phx-value-path={@node.path}
       phx-target={@ctx.target}
-      aria-expanded={to_string(@open)}
-      aria-label={if(@open, do: "Hide the called pipeline", else: "Show the called pipeline here")}
-      title={if(@open, do: "Hide the called pipeline", else: "Show the called pipeline here")}
+      aria-expanded="false"
+      aria-label="Show the called pipeline inline"
+      title="Show the called pipeline inline"
     >
-      <.icon
-        name={if(@open, do: "hero-arrows-pointing-in", else: "hero-arrows-pointing-out")}
-        class="w-3.5 h-3.5"
-      />
+      <.icon name="hero-arrows-pointing-out" class="w-3.5 h-3.5" />
     </button>
     """
   end
@@ -2806,6 +3044,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@ctx.id}-response-status"}
         status_code={@ctx.timings.status}
       />
+      <%!-- The way out through the pipelines around this one failed: the
+           status is the error's answer, and the badge says why. --%>
+      <.alternera_badge
+        :if={(@side == "response" and @ctx.timings) && @ctx.timings.way_out_error}
+        id={"#{@ctx.id}-response-way-out-error"}
+        color="orange"
+        variant="small"
+        title={@ctx.timings.way_out_error}
+      >
+        failed on the way out
+      </.alternera_badge>
       <.alternera_badge
         :if={(@side == "response" and @ctx.timings) && @ctx.timings.recorded_answer?}
         id={"#{@ctx.id}-response-recorded"}
@@ -2927,7 +3176,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
         <%= case @flow.preview do %>
           <% %{} = preview -> %>
-            <.preview_exchange_line id={@id} preview={preview} />
+            <.preview_exchange_line
+              id={@id}
+              preview={preview}
+              flow={@flow}
+              target={@target || "##{@id}"}
+            />
             <FlowRequestForm.section
               :if={@flow.selected.side == :request and is_map(Map.get(preview, :request_base))}
               id={@id}
@@ -2985,6 +3239,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     </aside>
     """
   end
+
+  # Whether the ends' exchange line offers Connect on it: a writer, and
+  # the exchange previewed (on any tab: the last match, the one opened, an
+  # execution picked) not the connected one already. The click connects
+  # the previewed exchange, read on the server (`flow_connect_previewed`).
+  defp connectable?(%{can_write?: true, preview: %{exchange_id: previewed}} = flow, id)
+       when is_binary(id),
+       do: id == previewed and id != FlowState.linked_exchange_id(flow)
+
+  defp connectable?(_flow, _id), do: false
 
   # The Request end: what goes into the pipeline on the preview exchange
   # besides the request, as the dry run takes it: the editor's Inputs
@@ -3057,9 +3321,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  # Which exchange the Preview and the Request and Response ends show.
+  # Which exchange the Preview and the Request and Response ends show, and
+  # (given the flow and its target) Connect on it (`connectable?/2`).
   attr :id, :string, required: true
   attr :preview, :map, required: true
+  attr :flow, :map, default: nil
+  attr :target, :any, default: nil
 
   defp preview_exchange_line(assigns) do
     ~H"""
@@ -3072,13 +3339,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         {exchange_label(@preview.exchange)}
       </span>
       <span :if={@preview.at}>{LastMatch.relative_time(@preview.at)}</span>
-      <.link
-        navigate={"/search?" <> URI.encode_query(%{"exchange_id" => @preview.exchange_id})}
-        data-workbench-open={"exchange:#{@preview.exchange_id}"}
-        class="ml-auto text-blue-600 hover:underline dark:text-blue-400"
-      >
-        Open exchange
-      </.link>
+      <span class="ml-auto flex items-center gap-3">
+        <button
+          :if={@flow && @target && connectable?(@flow, @preview.exchange_id)}
+          type="button"
+          id={"#{@id}-preview-connect"}
+          phx-click="flow_connect_previewed"
+          phx-target={@target}
+          title="Connect the pipeline to this exchange: a copy of it and its executions is kept, so previews still work after the traffic is deleted"
+          class="text-blue-600 hover:underline dark:text-blue-400"
+        >
+          Connect
+        </button>
+        <.link
+          navigate={"/search?" <> URI.encode_query(%{"exchange_id" => @preview.exchange_id})}
+          data-workbench-open={"exchange:#{@preview.exchange_id}"}
+          class="text-blue-600 hover:underline dark:text-blue-400"
+        >
+          Open exchange
+        </.link>
+      </span>
     </div>
     """
   end
@@ -3558,7 +3838,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # no selection, so no tabs there.
   # The wrappers drawn around the flow, the pipeline itself last.
   defp wrapper_frames(%{show_wrappers?: true, wrappers: [_ | _] = wrappers} = state) do
-    Enum.map(wrappers, &Map.put(&1, :target?, false)) ++
+    shown = Enum.filter(wrappers, &FlowState.wrapper_shown?(state, to_string(&1.pipeline.id)))
+
+    Enum.map(shown, &Map.put(&1, :target?, false)) ++
       [%{pipeline: state.pipeline, class: nil, scope: nil, flow: state.flow, target?: true}]
   end
 

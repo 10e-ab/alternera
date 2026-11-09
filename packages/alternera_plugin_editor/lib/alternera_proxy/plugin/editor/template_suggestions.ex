@@ -53,12 +53,26 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestions do
   end
 
   @doc """
-  `base` and the steps' entries as the JSON `SuggestInput` reads, or nil
-  when there are none.
+  The constants a field of a parameter of `type` suggests before the
+  references, each written as it is (`literal: true`): `true` and `false`
+  for a boolean, none for another type.
   """
-  @spec encode([entry()] | nil, [map()] | nil) :: String.t() | nil
-  def encode(base, steps_before) do
-    case (base || []) ++ steps(steps_before) do
+  @spec literals(String.t() | nil) :: [map()]
+  def literals("boolean"),
+    do: [
+      %{value: "true", label: "true", description: "Boolean true", literal: true},
+      %{value: "false", label: "false", description: "Boolean false", literal: true}
+    ]
+
+  def literals(_type), do: []
+
+  @doc """
+  `base` and the steps' entries as the JSON `SuggestInput` reads, or nil
+  when there are none; `literals` (`literals/1`) come first.
+  """
+  @spec encode([entry()] | nil, [map()] | nil, [map()]) :: String.t() | nil
+  def encode(base, steps_before, literals \\ []) do
+    case literals ++ (base || []) ++ steps(steps_before) do
       [] -> nil
       entries -> Jason.encode!(entries)
     end

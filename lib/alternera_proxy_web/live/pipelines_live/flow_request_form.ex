@@ -10,6 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestForm do
   use AlterneraProxyWeb, :html
 
   alias AlterneraProxyWeb.Components.InputField
+  alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowRequest
 
@@ -28,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestForm do
             as: :request
           ),
         rows: fields.headers,
+        masking: FlowRequest.masking(base, request),
         methods: FlowRequest.methods(base),
         body_note: base.body_note,
         url_note: FlowRequest.url_note(base, request),
@@ -130,18 +132,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestForm do
                 phx-debounce="300"
                 class="alternera-input-xs w-40 min-w-0 font-mono"
               />
-              <input
-                type="text"
-                id={"#{@id}-request-header-#{index}-value"}
-                name={"request[headers][#{index}][value]"}
-                value={row["value"]}
-                placeholder="value"
-                aria-label={"Value of header #{row["name"]}"}
-                autocomplete="off"
-                spellcheck="false"
-                phx-debounce="300"
-                class="alternera-input-xs min-w-0 flex-1 font-mono"
-              />
+              <%!-- A header the tenant masks shows the token (MaskedValue):
+                   the eye reveals it to a viewer who may see it, the pencil
+                   types over it; the token posted keeps the recorded value. --%>
+              <%= if row["masked"] == "masked" do %>
+                <input type="hidden" name={"request[headers][#{index}][value]"} value={row["value"]} />
+                <MaskedValue.masked_value
+                  id={"#{@id}-request-header-#{index}-value"}
+                  ref={row["ref"]}
+                  masking={@masking}
+                  target={@target}
+                  class="flex-1"
+                />
+              <% else %>
+                <input
+                  type="text"
+                  id={"#{@id}-request-header-#{index}-value"}
+                  name={"request[headers][#{index}][value]"}
+                  value={row["value"]}
+                  placeholder="value"
+                  aria-label={"Value of header #{row["name"]}"}
+                  autocomplete="off"
+                  spellcheck="false"
+                  phx-debounce="300"
+                  class="alternera-input-xs min-w-0 flex-1 font-mono"
+                />
+                <MaskedValue.open_control
+                  :if={row["masked"] == "open"}
+                  id={"#{@id}-request-header-#{index}-value"}
+                  ref={row["ref"]}
+                  masking={@masking}
+                  target={@target}
+                />
+              <% end %>
               <button
                 type="button"
                 id={"#{@id}-request-header-#{index}-remove"}

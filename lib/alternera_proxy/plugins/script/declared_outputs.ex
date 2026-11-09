@@ -125,10 +125,43 @@ defmodule AlterneraProxy.Plugins.Script.DeclaredOutputs do
   Where the declaration and the source disagree, each a sentence: the
   names the source assigns that are not declared, then the declared names
   it assigns nowhere. A step that declares nothing gets one nudge, when
-  its source assigns any name.
+  its source assigns any name. Then each Copy row (a To row of `outputs`
+  with a name, `copied_unknown/1`) whose name the script neither declares
+  nor assigns: it would copy nothing.
   """
   @spec warnings(map()) :: [String.t()]
   def warnings(settings) when is_map(settings) do
+    declaration_warnings(settings) ++
+      for name <- copied_unknown(settings),
+          do: "copies output #{name}, which the script neither declares nor assigns"
+  end
+
+  def warnings(_settings), do: []
+
+  @doc """
+  The names Copy rows copy (`targets` rows of output `outputs` with a
+  `key`) that the step neither declares nor assigns as `outputs.<name> =`,
+  each once, in order. None while the step names no output at all: a
+  script that sets its names another way (`outputs["x-y"]`, a loop) is not
+  read, and nothing is known to compare with.
+  """
+  @spec copied_unknown(map()) :: [String.t()]
+  def copied_unknown(settings) when is_map(settings) do
+    known = Enum.uniq(names(settings) ++ Reads.output_names(source(settings)))
+
+    copied =
+      for %{"output" => "outputs", "key" => key} <- List.wrap(field(settings, "targets")),
+          is_binary(key),
+          key = String.trim(key),
+          key != "",
+          do: key
+
+    if known == [], do: [], else: copied |> Enum.reject(&(&1 in known)) |> Enum.uniq()
+  end
+
+  def copied_unknown(_settings), do: []
+
+  defp declaration_warnings(settings) do
     assigned = Reads.output_names(source(settings))
 
     if declared?(settings) do
@@ -148,8 +181,6 @@ defmodule AlterneraProxy.Plugins.Script.DeclaredOutputs do
         else: ["declares no outputs; declare them to list and rename them"]
     end
   end
-
-  def warnings(_settings), do: []
 
   @doc """
   The one rename the two warnings point at: `{declared, assigned}` when

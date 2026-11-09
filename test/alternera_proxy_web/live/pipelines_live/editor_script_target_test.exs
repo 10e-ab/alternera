@@ -160,6 +160,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
     refute Map.has_key?(settings, "targets")
   end
 
+  test "Copy a value to a variable is always offered; its name field suggests the named values",
+       ctx do
+    pipeline = pipeline(ctx, %{})
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+    # A name the editor cannot read from the text still needs a row.
+    type_source(view, ~s(outputs["x-y"] = 1\nreturn res.body))
+    assert has_element?(view, "##{@card}-to-add-named")
+
+    type_source(view, "outputs.order_id = 1\nreturn res.body")
+    view |> element("##{@card}-to-add-named") |> render_click()
+
+    suggestions =
+      view
+      |> element("##{@card}-to-1-key")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("data-suggestions")
+      |> hd()
+
+    assert suggestions =~ "order_id"
+
+    # A name the script neither declares nor assigns is flagged at the row.
+    key = "#{@card}-to-1-key"
+    view |> element("##{key}") |> render_change(%{"_target" => [key], key => "order_idd"})
+    assert view |> element("##{@card}-to-1-unknown") |> render() =~ "order_idd"
+
+    view |> element("##{key}") |> render_change(%{"_target" => [key], key => "order_id"})
+    refute has_element?(view, "##{@card}-to-1-unknown")
+  end
+
   test "a copied named value's name is suggested from the source; the returned value stays",
        ctx do
     pipeline = pipeline(ctx, %{})
@@ -174,10 +205,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     assert has_element?(view, "##{@card}-to-1[data-output='outputs']")
-    assert has_element?(view, "##{@card}-to-1-key[value='order_id']")
+
+    # Nothing is filled in: the name and the variable are picked from
+    # their suggestions.
+    refute has_element?(view, "##{@card}-to-1-key[value]:not([value=''])")
+    refute has_element?(view, "##{@card}-to-1-loc-target-address[value]:not([value=''])")
     assert has_element?(view, ~s(##{@card}-to-1-key[data-suggestions*='"order_id"']))
     assert has_element?(view, ~s(##{@card}-to-1-key[data-suggestions*='"total"']))
-    assert has_element?(view, "##{@card}-to-1-loc-target-address[value='order_id']")
+
+    key = "#{@card}-to-1-key"
+    view |> element("##{key}") |> render_change(%{"_target" => [key], key => "order_id"})
+    address = "#{@card}-to-1-loc-target-address"
+
+    view
+    |> element("##{address}")
+    |> render_change(%{"_target" => [address], address => "order_id"})
 
     save(view, pipeline)
     settings = stored(ctx, pipeline)

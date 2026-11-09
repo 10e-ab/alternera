@@ -200,6 +200,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{script.id}/flow")
 
+    # The Calls box lists the script's callee too, with Show inline.
+    assert has_element?(view, "#pipeline-flow-calls-box", private.name)
+    assert has_element?(view, "#pipeline-flow-calls-box button", "Show inline")
+
     # Only the callee that exists is drawn: one called pipeline.
     assert has_element?(view, "#pipeline-flow", "Called pipelines (1)")
     refute has_element?(view, "[id='pipeline-flow-call-body-implementation/0']")

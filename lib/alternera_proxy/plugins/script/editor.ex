@@ -48,7 +48,8 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   the script** for the names the source assigns that the list lacks, and
   a note on an entry the source assigns nowhere; a refused entry's
   message stands under it, checked as it is typed. Then one
-  row per **Copy a value to a variable**, its name suggested from the
+  row per **Copy a value to a variable** (always offered: a script may set
+  a name its text does not show), its name suggested from the
   declared names (the assigned ones without a declaration), offered a variable, an outer
   pipeline parameter, context or the response status; a row stored with
   another place keeps it and is marked as writing into the message. The
@@ -378,13 +379,13 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
       else: put_settings(socket, put_rows(settings, [default_row(settings["direction"]) | rows]))
   end
 
-  # A named value copied to a variable: an `outputs` row, starting with a
-  # name the script sets that no row copies yet.
+  # A named value copied to a variable: an `outputs` row with nothing
+  # filled in, the name and the variable picked from their suggestions (an
+  # empty name copies them all; the variable's name is checked like any).
   defp target_event("add_named", _params, socket) do
     settings = settings(socket.assigns.settings)
-    named = Enum.filter(Script.outputs(), &(&1.name == "outputs"))
-    rows = TargetList.add(rows(settings), named, key_suggestions(settings))
-    put_settings(socket, put_rows(settings, rows))
+    row = %{"output" => "outputs", "to" => %{"in" => "vars", "name" => ""}}
+    put_settings(socket, put_rows(settings, rows(settings) ++ [row]))
   end
 
   defp target_event("remove_target", %{"row" => row}, socket) do
@@ -820,6 +821,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
         source_messages: source_messages,
         outputs: Script.outputs(),
         key_suggestions: key_suggestions(settings),
+        copied_unknown: DeclaredOutputs.copied_unknown(settings),
         max_kib: div(Script.Settings.max_source_bytes(), 1024),
         fields_json: fields_json(assigns.json_paths, settings["direction"]),
         settings: settings,
@@ -979,6 +981,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               max_declared={@max_declared}
               suggested_rename={@suggested_rename}
               key_suggestions={@key_suggestions["outputs"]}
+              copied_unknown={@copied_unknown}
               select_class={@select_class}
               messages={@to_messages}
               row_errors={@row_errors}
@@ -1142,6 +1145,11 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     doc: "`{declared, assigned}` when the script assigns one name in place of one declared"
 
   attr :key_suggestions, :list, default: [], doc: "the names a Copy row is offered"
+
+  attr :copied_unknown, :list,
+    default: [],
+    doc: "the names Copy rows copy that the script neither declares nor assigns"
+
   attr :select_class, :string, default: "alternera-input-sm"
   attr :messages, :list, required: true
 
@@ -1182,7 +1190,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
             phx-click="remove_target"
             phx-value-row={@result_at}
             phx-target={@myself}
-            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-white underline"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             Don't write it
           </button>
@@ -1209,22 +1217,20 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
             />
           </LocationPicker.grid>
         </div>
-        <p
-          :if={is_nil(@result_at)}
-          id={"#{@prefix}-returned-none"}
-          class="text-xs text-gray-700 dark:text-gray-200"
-        >
-          Not written: later steps can read it as <code class="font-mono">{@ref}.body</code>.
+        <div :if={is_nil(@result_at)} class="flex flex-wrap items-center gap-2">
+          <p id={"#{@prefix}-returned-none"} class="text-xs text-gray-700 dark:text-gray-200">
+            Not written: later steps can read it as <code class="font-mono">{@ref}.body</code>.
+          </p>
           <button
             type="button"
             id={"#{@prefix}-returned-on"}
             phx-click="add_result"
             phx-target={@myself}
-            class="ml-1 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 underline"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
           >
-            Write it
+            <.icon name="hero-plus" class="w-3 h-3" /> Write it
           </button>
-        </p>
+        </div>
       </div>
 
       <div id={"#{@prefix}-named"} class="space-y-1.5">
@@ -1261,16 +1267,17 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
           </ul>
           <p id={"#{@prefix}-declare-note"} class="text-xs text-gray-500 dark:text-gray-300">
             Declare them to offer their names to the steps after this one, and to rename them with the steps that read them.
-            <button
-              type="button"
-              id={"#{@prefix}-declare"}
-              phx-click="fill_declared"
-              phx-target={@myself}
-              class="ml-1 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 underline"
-            >
-              {if @output_names == [], do: "Declare a named value", else: "Declare these"}
-            </button>
           </p>
+          <button
+            type="button"
+            id={"#{@prefix}-declare"}
+            phx-click="fill_declared"
+            phx-target={@myself}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+          >
+            <.icon name="hero-plus" class="w-3 h-3" />
+            {if @output_names == [], do: "Declare a named value", else: "Declare these"}
+          </button>
         <% else %>
           <p id={"#{@prefix}-named-help"} class="text-xs text-gray-500 dark:text-gray-300">
             Declared: the script sets them, and the steps after it read <code class="font-mono">{"#{@ref}.outputs.<name>"}</code>.
@@ -1285,21 +1292,23 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               class="px-2 py-1.5 space-y-1"
             >
               <div class="flex items-center gap-2">
-                <input
-                  type="text"
+                <%!-- Suggests the names the script sets that the list does
+                     not declare yet. --%>
+                <.suggest_input
                   id={"#{@prefix}-declared-#{at}-name"}
                   name={"#{@prefix}-declared-#{at}-name"}
                   value={entry["name"] || ""}
+                  suggestions={@undeclared}
                   placeholder="name"
                   aria-label={"Named value #{at + 1}: name"}
                   aria-invalid={@declared_errors[at] && "true"}
                   phx-change="declared"
                   phx-debounce="blur"
                   phx-target={@myself}
-                  autocomplete="off"
                   spellcheck="false"
+                  wrapper_class="w-36 shrink-0"
                   class={[
-                    "alternera-input-sm w-36 font-mono",
+                    "alternera-input-sm w-full font-mono",
                     @declared_errors[at] && "alternera-input-error"
                   ]}
                 />
@@ -1429,7 +1438,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               name={"#{@prefix}-to-#{at}-key"}
               value={row["key"] || ""}
               suggestions={@key_suggestions}
-              placeholder="name (empty: all, as one object)"
+              placeholder="pick a named value (empty: all, as one object)"
               aria-label={"Named value #{at + 1}: name"}
               phx-change="targets"
               phx-debounce="300"
@@ -1466,6 +1475,13 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
             />
           </LocationPicker.grid>
           <p
+            :if={String.trim(row["key"] || "") in @copied_unknown}
+            id={"#{@prefix}-to-#{at}-unknown"}
+            class="text-xs text-amber-700 dark:text-amber-300"
+          >
+            The script neither declares nor assigns {String.trim(row["key"])}: this copies nothing.
+          </p>
+          <p
             :if={not handed_on?(row)}
             id={"#{@prefix}-to-#{at}-into-message"}
             class="text-xs text-amber-700 dark:text-amber-300"
@@ -1473,6 +1489,8 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
             This writes into the message. Changing the message is usually the returned value's job.
           </p>
         </div>
+        <%!-- Always offered: a script may set a name the editor does not
+             read from its text (`outputs["x-y"]`, a loop), declared or not. --%>
         <button
           type="button"
           id={"#{@prefix}-to-add-named"}

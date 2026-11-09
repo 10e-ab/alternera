@@ -13,13 +13,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.NameHints do
   sorted by name, ignoring case. The values go through the shared masking
   code the preview uses (`DataMasker.shown_headers/3`,
   `shown_query_params/3`): redacted as the tenant's recording redacts them
-  and masked under `MaskingAccess.scope/2`, so a value the preview would
-  not show never reaches the page as a placeholder either.
+  and masked by the tenant's lists for every viewer, one who may see
+  unmasked values too, so a masked value never reaches the page as a
+  placeholder.
   """
   require Logger
 
   alias AlterneraProxy.DataMasker
-  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Proxy.OriginalRequest
 
   @type entries :: [{String.t(), String.t()}]
@@ -34,8 +34,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.NameHints do
   for `user` in `tenant_id`; `none/0` for an exchange that could not be read.
   """
   @spec of_exchange(term(), term(), String.t() | nil) :: t()
-  def of_exchange({:ok, exchange}, user, tenant_id) do
-    scope = MaskingAccess.scope(user, tenant_id)
+  def of_exchange({:ok, exchange}, _user, tenant_id) do
+    # Masked for every viewer: a hint is no place to reveal a value.
+    scope = tenant_id
     original = OriginalRequest.of_exchange(exchange)
 
     request_headers =

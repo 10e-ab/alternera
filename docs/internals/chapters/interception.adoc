@@ -2351,7 +2351,11 @@ outer stays what `PreviewInputs` read off the recording. The Workbench
 is the only caller (<<workbench-called-drafts>>).
 
 A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
-each a `value` template or a `from` location the caller's side may read)
+each a `value` template or a `from` location the caller's side may read;
+a JSON boolean or number `value` is taken as its text, `value_text/1`,
+and the save stores it so, `ValidateSections.text_call_values/1`, after
+`check_call_values/5` refused one the callee's parameter type does not
+take and a constant text that type cannot convert)
 are resolved before the walk, against the caller's view, before the
 callee's frame drops the caller's path values, so `${path.id}` and
 `{"in": "path"}` read the caller's (`callee_inputs/3`; an unreadable

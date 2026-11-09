@@ -753,6 +753,11 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       the exchange: their variables, the values written to its inner
       parameters and the context; outer_values and context_values
       replace a recorded value of the same name.
+      final is what the client gets: {status, from, error}, from
+      "way_out" when the pipelines around it answered on the way out
+      (a wrapper's required inner parameter left unfilled fails its
+      Continue there), else "pipeline". response.after is this
+      pipeline's own result only: read final for the answer.
       The same as POST /tenants/:tenant_id/pipelines/preview.
       """
 

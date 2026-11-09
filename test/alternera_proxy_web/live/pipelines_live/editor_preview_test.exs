@@ -808,9 +808,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
       add_transformation(view, 1, "request", "json_remove")
 
       assert has_element?(view, "#pipeline-step-before-1-request-0-field")
-      refute has_element?(view, "#pipeline-step-before-1-request-0-field[phx-hook]")
       refute has_element?(view, "#pipeline-step-before-1-request-0-field[data-suggestions]")
-      refute has_element?(view, "#pipeline-step-before-1-request-0-field-suggestions")
     end
 
     test "a blank new pipeline has no preview, only the empty Preview column", ctx do

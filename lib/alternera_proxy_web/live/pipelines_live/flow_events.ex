@@ -70,6 +70,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   require Logger
 
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.HostPatternField
@@ -104,6 +105,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              preview_inputs_change preview_inputs_reset preview_context_add
              preview_context_remove preview_request_change preview_request_header_add
              preview_request_header_remove preview_open_inputs preview_sampling preview_full_body
+             reveal_masked_value hide_masked_value override_masked_value discard_masked_override
+             flow_connect_previewed
              flow_ignore_cache flow_clear_caches
              flow_test_accept flow_test_delete flow_test_history flow_test_staleness
              flow_tests_run_saved flow_tests_save_preview flow_tests_dismiss
@@ -479,6 +482,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     end
   end
 
+  # A masked header of the Request form (`Components.MaskedValue`): the eye
+  # reveals it, asking `MaskingAccess` again; the pencil opens an override
+  # for a viewer who may not; hiding or discarding puts the token back, so
+  # the recorded value runs.
+  def handle("reveal_masked_value", %{"row" => ref} = params, state, user) do
+    if MaskingAccess.unmasked?(user, state.tenant_id),
+      do: masked_header(state, ref, true, params, "reveal_masked_value"),
+      else: odd("reveal_masked_value", params, state)
+  end
+
+  def handle("override_masked_value", %{"row" => ref} = params, state, _user),
+    do: masked_header(state, ref, true, params, "override_masked_value")
+
+  def handle(event, %{"row" => ref} = params, state, _user)
+      when event in ["hide_masked_value", "discard_masked_override"],
+      do: masked_header(state, ref, false, params, event)
+
   def handle("preview_open_inputs", _params, state, user),
     do: FlowState.select(state, "request", user)
 
@@ -648,10 +668,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_link_exchange", %{"exchange_id" => typed}, state, user) when is_binary(typed),
     do: FlowEditing.link_exchange(state, typed, user)
 
+  # Connect on the Request and Response ends: the exchange the preview
+  # shows, as the server holds it (`FlowExecutions.connect_exchange/3`).
+  def handle("flow_connect_previewed", params, state, user) do
+    case state.preview do
+      %{exchange_id: id} when is_binary(id) -> FlowExecutions.connect_exchange(state, id, user)
+      _none -> odd("flow_connect_previewed", params, state)
+    end
+  end
+
   def handle("flow_link_last_match", _params, state, user) do
     case state.last_match do
       {:ok, %{exchange_id: id}} when is_binary(id) ->
-        FlowEditing.link_exchange(state, id, user)
+        link(state, id, user)
 
       other ->
         Logger.warning("Pipeline flow: no last match to link (#{inspect(other)})")
@@ -661,7 +690,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_link_opened", _params, %{opened_exchange_id: id} = state, user)
       when is_binary(id),
-      do: FlowEditing.link_exchange(state, id, user)
+      do: link(state, id, user)
 
   def handle("flow_clear_link", _params, state, user),
     do: FlowEditing.link_exchange(state, nil, user)
@@ -773,6 +802,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     Logger.warning("Pipeline flow: #{event} with #{inspect(params)} not understood")
     state
   end
+
+  defp masked_header(state, ref, open?, params, event) do
+    case FlowInputs.set_request_header_open(state, ref, open?) do
+      {:ok, state} -> FlowState.dry_run_again(state)
+      :error -> odd(event, params, state)
+    end
+  end
+
+  # Connects an exchange the flow names: through the draft in edit mode,
+  # as the Pipeline panel's Update does; outside it as the Executions
+  # tab's Connect does (`FlowExecutions.connect_exchange/3`).
+  defp link(%{editing?: true} = state, id, user), do: FlowEditing.link_exchange(state, id, user)
+  defp link(state, id, user), do: FlowExecutions.connect_exchange(state, id, user)
 
   defp integer(value) when is_integer(value) and value >= 0, do: {:ok, value}
 

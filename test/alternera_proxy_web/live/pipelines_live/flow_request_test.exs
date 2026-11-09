@@ -20,6 +20,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestTest do
       %{
         raw: %{
           method: "GET",
+          url: "https://a.example.com/p?key=k-secret",
+          body: "{\"password\":\"pw-secret\"}",
           headers: %{
             "authorization" => @raw_token,
             "accept" => "text/plain",
@@ -35,7 +37,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestTest do
           ],
           body: "{\"password\":\"#{@masked}\"}"
         },
-        body_note: nil
+        body_note: nil,
+        masking: %{
+          permitted: false,
+          scope: nil,
+          tenant_id: nil,
+          open: MapSet.new(),
+          stored: MapSet.new(),
+          headers: ["authorization"],
+          query: []
+        }
       },
       overrides
     )
@@ -219,7 +230,78 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestTest do
     test "fields/2 draws the shown values, never the raw ones" do
       fields = FlowRequest.fields(base(), FlowRequest.new())
       refute inspect(fields) =~ "raw-secret"
-      assert %{"name" => "authorization", "value" => @masked} in fields.headers
+
+      assert %{"name" => "authorization", "value" => @masked, "masked" => "masked"} =
+               Enum.find(fields.headers, &(&1["name"] == "authorization"))
+    end
+  end
+
+  # The form as posted with header `name`'s value typed over.
+  defp header_typed(base, name, value) do
+    rows =
+      for {row, at} <- Enum.with_index(base.shown.headers), into: %{} do
+        {"#{at}", if(row["name"] == name, do: %{row | "value" => value}, else: row)}
+      end
+
+    posted(base, %{"headers" => rows})
+  end
+
+  describe "a masked header typed over" do
+    test "for a viewer who may not see it, the recorded value counts as a change" do
+      # Typing the secret itself must not read as \"no change\": that would
+      # confirm a guess.
+      base = base()
+      values = FlowRequest.values(base, header_typed(base, "authorization", @raw_token))
+      assert values.headers["authorization"] == @raw_token
+
+      assert FlowRequest.values(base, header_typed(base, "authorization", "a guess")).headers[
+               "authorization"
+             ] == "a guess"
+    end
+
+    test "for a viewer who may see it, the recorded value left as revealed is no change" do
+      base = put_in(base().masking.permitted, true)
+      assert FlowRequest.values(base, header_typed(base, "authorization", @raw_token)) == %{}
+    end
+  end
+
+  describe "an edited URL or body that keeps a masked part" do
+    # The shown text as `base/3` masks it, with the real token.
+    defp masked_base do
+      token = AlterneraProxy.DataMasker.mask_value()
+
+      base(%{
+        shown: %{
+          base().shown
+          | url: "https://a.example.com/p?key=#{token}",
+            body: "{\"password\":\"#{token}\"}"
+        }
+      })
+    end
+
+    test "runs with the recorded value where the token stood" do
+      base = masked_base()
+      token = AlterneraProxy.DataMasker.mask_value()
+
+      url =
+        FlowRequest.values(base, posted(base, %{"url" => "https://a.example.com/q?key=#{token}"})).url
+
+      assert url == "https://a.example.com/q?key=k-secret"
+
+      body =
+        FlowRequest.values(
+          base,
+          posted(base, %{"body" => "{\"password\":\"#{token}\",\"qty\":2}"})
+        ).body
+
+      assert body == "{\"password\":\"pw-secret\",\"qty\":2}"
+    end
+
+    test "runs as typed when the tokens no longer line up" do
+      base = masked_base()
+      token = AlterneraProxy.DataMasker.mask_value()
+      typed = "https://a.example.com/q?key=#{token}&other=#{token}"
+      assert FlowRequest.values(base, posted(base, %{"url" => typed})).url == typed
     end
   end
 

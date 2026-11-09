@@ -154,9 +154,14 @@ after it read them as
 with nothing to set up; in a picker they are the step's **Named value**,
 whose name field suggests the names the script sets, or the ones it
 [declares](#declaring-named-values). Under **Named values** the editor lists the
-names the script sets; **Copy a value to a variable** also writes one to
-a variable (or an outer pipeline parameter, context, or on the response
-side the status), for something that needs a `${var.…}`:
+names the script sets; **Copy a value to a variable**, declared or not,
+also writes one to a variable (or an outer pipeline parameter,
+context, or on the response side the status), for something that needs a
+`${var.…}`. A new row starts empty: its **Copy** field suggests the
+names (left empty it copies them all as one object), and the variable's
+name is yours to pick. A name the script neither declares nor sets as
+`outputs.<name> =` is flagged under its row and warned about on save: it
+would copy nothing:
 
 ```
 local order = json.decode(res.body)

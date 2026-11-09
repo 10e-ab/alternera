@@ -594,6 +594,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       refute has_element?(view, "#pipeline-flow-frame-c0")
     end
 
+    test "the Calls box shows a called pipeline in its step; Hide takes it off", %{
+      conn: conn,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      assert has_element?(view, "#pipeline-flow-calls-box", callee.name)
+
+      show =
+        view
+        |> render()
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("button[id^='pipeline-flow-calls-box-'][id$='-show']")
+        |> LazyHTML.attribute("id")
+
+      assert [show] = show
+      view |> element("##{show}") |> render_click()
+
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'] #pipeline-flow-frame-c0")
+      # Every call is drawn: nothing left to show.
+      refute has_element?(view, "#pipeline-flow-calls-box")
+
+      hide = "[id='pipeline-flow-call-toggle-after/0']"
+      assert view |> element(hide) |> render() =~ "Hide"
+      view |> element(hide) |> render_click()
+
+      refute has_element?(view, "#pipeline-flow-frame-c0")
+      assert has_element?(view, "#pipeline-flow-calls-box", callee.name)
+    end
+
     test "a Call step's Preview shows the inputs it gave its callee", %{
       conn: conn,
       tenant: tenant,

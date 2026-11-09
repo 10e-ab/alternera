@@ -39,7 +39,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.StepEditing
@@ -438,7 +440,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   # step changes, not on every render: it walks the whole pipeline.
   defp assign_steps_before(%{assigns: %{flow: flow, node: node}} = socket) do
     pipeline = node_pipeline(flow, Map.get(node, :pipeline_id))
-    of = {Map.get(node, :step_id), pipeline}
+    outer = outer_hints(flow, node)
+    # The wrappers' inner parameters too: a refresh that changes them
+    # (saved elsewhere) changes the suggestions.
+    of = {Map.get(node, :step_id), pipeline, outer}
 
     if socket.assigns.steps_before_of == of,
       do: socket,
@@ -446,7 +451,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         assign(socket,
           steps_before_of: of,
           steps_before: steps_before(pipeline, node),
-          name_hints: Editor.with_path_hints(NameHints.none(), pipeline)
+          name_hints: Editor.with_path_hints(NameHints.none(), pipeline, outer)
         )
   end
 
@@ -467,6 +472,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   end
 
   defp template_values_json(_flow, _node), do: nil
+
+  # The inner parameters of the wrappers around the flow's own pipeline
+  # (`flow.wrappers`, worked out on the stored pipeline: a draft document
+  # is not what `Nesting` matches), the names an Outer pipeline parameter
+  # target suggests; none for a step of a wrapper or a callee drawn beside it.
+  defp outer_hints(flow, node) do
+    if to_string(flow.pipeline.id) == to_string(Map.get(node, :pipeline_id)) do
+      (Map.get(flow, :wrappers) || [])
+      |> Enum.flat_map(&Declarations.names(Nesting.inner_parameters(&1.pipeline)))
+      |> Enum.uniq()
+    else
+      []
+    end
+  end
 
   defp node_pipeline(flow, pipeline_id) do
     if to_string(flow.pipeline.id) == to_string(pipeline_id) do

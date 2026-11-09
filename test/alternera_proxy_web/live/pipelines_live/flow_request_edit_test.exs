@@ -18,14 +18,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestEditTest do
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.PipelinesLive.FlowRequest
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.WorkbenchLive
 
   @secret "s3cr3t-value"
 
   setup do
-    tenant = create_tenant(%{mask_headers: ["x-secret"]})
+    tenant =
+      create_tenant(%{
+        mask_headers: ["x-secret"],
+        mask_query_params: ["token"],
+        mask_body_patterns: [~S("password"\s*:\s*"[^"]*")]
+      })
+
     SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
     host = "edit-#{tenant.id}.example.com"
 
@@ -211,6 +219,160 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestEditTest do
 
       assert headers["x-secret"] == @secret
       assert headers["accept"] == "text/html"
+    end
+  end
+
+  describe "a viewer who may see masked values" do
+    setup %{tenant: tenant} do
+      {:ok, admin: MaskingFixtures.member(tenant, "tenant_admin")}
+    end
+
+    test "sees the masked header as the token, reveals it with the eye and hides it again",
+         %{conn: conn, admin: admin} = ctx do
+      view = open(conn, admin, ctx.pipeline, ctx.exchange)
+      at = row_index(view, "x-secret")
+      value = "#pipeline-flow-request-header-#{at}-value"
+
+      refute render(view) =~ @secret
+      assert has_element?(view, "#{value}-masked")
+
+      view |> element("#{value}-reveal") |> render_click()
+      assert has_element?(view, "#{value}[value='#{@secret}']")
+
+      view |> element("#{value}-hide") |> render_click()
+      refute render(view) =~ @secret
+      refute has_element?(view, "#pipeline-flow-inputs-edited")
+    end
+
+    test "a revealed value left as recorded is no change; one typed over runs",
+         %{conn: conn, admin: admin} = ctx do
+      view = open(conn, admin, ctx.pipeline, ctx.exchange)
+      at = row_index(view, "x-secret")
+      view |> element("#pipeline-flow-request-header-#{at}-value-reveal") |> render_click()
+
+      change(view, %{headers: %{at => %{value: @secret}}})
+      refute has_element?(view, "#pipeline-flow-inputs-edited")
+
+      change(view, %{headers: %{at => %{value: "typed"}}})
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+      headers = FlowRequest.values(flow.preview.request_base, flow.preview.edit.request).headers
+      assert headers["x-secret"] == "typed"
+    end
+  end
+
+  test "Connect on the Request end connects the previewed exchange on Configuration",
+       %{conn: conn, tenant: tenant} = ctx do
+    admin = MaskingFixtures.member(tenant, "tenant_admin")
+    view = open(conn, admin, ctx.pipeline, ctx.exchange)
+
+    # Configuration: no Executions list is read, and Connect still works.
+    assert is_nil(:sys.get_state(view.pid).socket.assigns.flow.executions)
+    view |> element("#pipeline-flow-preview-connect") |> render_click()
+
+    flow = :sys.get_state(view.pid).socket.assigns.flow
+    assert FlowState.linked_exchange_id(flow) == ctx.exchange.id
+    refute has_element?(view, "#pipeline-flow-preview-connect")
+  end
+
+  describe "a viewer who may see masked values, in the rest of the flow" do
+    setup %{tenant: tenant} do
+      {:ok, admin: MaskingFixtures.member(tenant, "tenant_admin")}
+    end
+
+    test "sees the URL's masked query parameter and the body's masked text as the mask",
+         %{conn: conn, admin: admin, tenant: tenant} = ctx do
+      body = ~s({"password":"pw-secret","qty":1})
+
+      exchange =
+        create_http_exchange(tenant, %{
+          url: "https://edit-#{tenant.id}.example.com/a?page=2&token=tok-secret",
+          method: "POST",
+          request_headers: %{"content-type" => "application/json"},
+          request_storage_type: :inline_text,
+          request_text_body: body,
+          request_body_size: byte_size(body),
+          status_code: 200,
+          response_headers: %{"content-type" => "text/plain"}
+        })
+
+      view = open(conn, admin, ctx.pipeline, exchange)
+      page = render(view)
+
+      refute page =~ "tok-secret"
+      refute page =~ "pw-secret"
+      assert has_element?(view, "#pipeline-flow-request-url[value*='page=2']")
+      assert has_element?(view, "#pipeline-flow-request-url[value*='token=']")
+      assert has_element?(view, "#pipeline-flow-request-body", "qty")
+      assert has_element?(view, "#pipeline-flow-request-body", "password")
+
+      render_hook(view, "select_node", %{"path" => "response"})
+      render_async(view)
+      page = render(view)
+      refute page =~ "tok-secret"
+      refute page =~ "pw-secret"
+    end
+
+    test "sees a saved test's masked header as the mask",
+         %{conn: conn, admin: admin, tenant: tenant} = ctx do
+      exchange =
+        create_http_exchange(tenant, %{
+          url: "https://edit-#{tenant.id}.example.com/a",
+          method: "GET",
+          direction: :reverse,
+          request_headers: %{"x-secret" => @secret, "accept" => "text/plain"},
+          status_code: 200,
+          upstream: "called",
+          applied_pipeline_ids: [ctx.pipeline.id],
+          response_headers: %{"content-type" => "text/plain"}
+        })
+
+      {:ok, test} =
+        PipelineTests.save_from_exchange(
+          exchange.id,
+          ctx.pipeline.id,
+          admin,
+          tenant.id
+        )
+
+      {:ok, view, _html} =
+        live(log_in_user(conn, admin), ~p"/pipelines/#{ctx.pipeline}/flow?pipeline_tab=tests")
+
+      render_async(view, 10_000)
+      view |> element("#pipeline-flow-test-#{test.id}-pick") |> render_click()
+      render_async(view, 10_000)
+
+      # What the canvas draws of the picked test (`FlowTestFacts`) comes
+      # from its read-only view: masked by the tenant's lists.
+      draft = :sys.get_state(view.pid).socket.assigns.flow.tests.viewing.draft
+      assert inspect(draft) =~ "x-secret"
+      refute inspect(draft) =~ @secret
+      refute render(view) =~ @secret
+    end
+  end
+
+  describe "a viewer who is not shown masked values, overriding one" do
+    setup %{tenant: tenant} do
+      {:ok, viewer: MaskingFixtures.member(tenant, "log_viewer")}
+    end
+
+    test "gets a pencil, not an eye; an empty override keeps the recorded value",
+         %{conn: conn, viewer: viewer} = ctx do
+      view = open(conn, viewer, ctx.pipeline, ctx.exchange)
+      at = row_index(view, "x-secret")
+      value = "#pipeline-flow-request-header-#{at}-value"
+
+      refute has_element?(view, "#{value}-reveal")
+      view |> element("#{value}-override") |> render_click()
+      assert has_element?(view, "#{value}[value='']")
+      refute has_element?(view, "#pipeline-flow-inputs-edited")
+
+      flow = :sys.get_state(view.pid).socket.assigns.flow
+      headers = FlowRequest.values(flow.preview.request_base, flow.preview.edit.request)
+      assert headers == %{}
+
+      view |> element("#{value}-discard") |> render_click()
+      assert has_element?(view, "#{value}-masked")
+      refute render(view) =~ @secret
     end
   end
 

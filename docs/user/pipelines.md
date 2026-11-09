@@ -2214,7 +2214,8 @@ parameters:
 
 Only a pipeline whose Implementation is a Continue has inner
 parameters. The pipeline inside writes one with a To row to the target
-**Outer pipeline parameter**:
+**Outer pipeline parameter**, whose name field suggests the inner
+parameters the wrappers around it declare:
 
 ```yaml
 targets:
@@ -3261,9 +3262,12 @@ is available, a Configuration step in Before with **Large bodies** set to
 Values are redacted and masked by the tenant's settings in the query,
 headers, bodies and step summaries; a header or query parameter a step
 writes under a masked name is masked too, and a masked value a step
-replaced still shows as changed. Members who may see unmasked values
-(tenant admins and members granted it) see them in clear; redacted
-values stay redacted for everyone. Members who may only read a pipeline
+replaced still shows as changed. The preview is masked for everyone,
+members who may see unmasked values (tenant admins and members granted
+it) included, and so are the Inputs, the hints in the step fields, the
+URLs of the executions and a test as the flow shows it: such a member
+reveals a value with the eye where the exchange is shown (**View
+Exchange**). Redacted values stay redacted for everyone. Members who may only read a pipeline
 can preview it and switch exchanges. When retention removed the
 exchange and the pipeline has no copy of it (the last match, or a
 connection changed and not yet saved), the panel says it is no longer
@@ -3786,11 +3790,20 @@ changes are for the preview only and go when you switch exchange
 (connecting the current one keeps them). **Inputs**, in the bar, opens
 the **Request** end anywhere in the flow, with the request itself
 editable: method, URL, headers, body. A value left as shown keeps the
-recorded one, so a masked value runs as recorded until you type over
-it; a body too large or not text runs as recorded and says so. Nothing
+recorded one. The URL and the body show what the tenant masks as the
+mask, for everyone. A header the tenant masks shows as the mask and runs as
+recorded: a member who may see it unmasked reveals it with the eye (and
+hides it again), anyone else types a value over it with the pencil; a body too large or not text runs as recorded and says so. Nothing
 is sent and the response stays the recorded one. While anything differs,
 **Inputs** and the **Request** end say *edited*, and **Back to
-recorded** undoes it all. **Response** first lists what the dry run
+recorded** undoes it all. The **Response** end shows the status the
+client gets: after the pipelines around this one ran their way out, so a
+wrapper that fails there (an inner parameter this pipeline left
+unfilled) shows its error status and **failed on the way out**, with the
+reason on hover. What the last action said (**Saved.**, **Connected.**)
+stands on the **Editing** line as an **Info**, a save the checks warned
+about as a **Warning**; an error keeps a row of its own. **Response**
+first lists what the dry run
 wrote **out of the pipeline** (its variables); its **What the pipeline
 changed** has the editor's sampling of a large body and **Run on the
 full body**.
@@ -3887,8 +3900,9 @@ mocked statuses, `Spy: 1 passed`, how many other assertions passed), each
 in words; **Response** is outlined in the same purple when the test
 asserts on what the client gets, with how many of those assertions passed
 under it. A switched-off assertion is not counted. Its details on the right show the
-request, the outcome, the failed expectations (masked for a member who
-sees values masked), **History**, **Check staleness**, **Delete** and **Edit**
+request, the outcome, the failed expectations (shown as the mask for a
+member who sees values masked; for anyone else, each value the tenant's
+lists hide reads as its token, in review too), **History**, **Check staleness**, **Delete** and **Edit**
 (**View** if you may not change tests); a clicked step gets a tab beside
 **Test**. In Parallel and Text the details sit under the list.
 
@@ -4000,7 +4014,11 @@ outlined in blue. A wrapper marked **wraps** takes every request this
 pipeline takes; **may wrap** takes some, depending on a header, query
 parameter or pattern, decided per request. A wrapper's name opens its
 flow. With no wrappers the toolbar says so instead of offering the
-switch.
+switch. **Wrapped by** under the pipeline's card lists them, each a link
+to its flow with the inner parameters it takes (what an **Outer pipeline
+parameter** here may write) and **Show around**, which draws that one around
+the flow; **Hide** on a drawn wrapper's frame takes it off again. The
+switch draws or hides them all.
 
 ### Called pipelines
 
@@ -4016,8 +4034,12 @@ its flow, and the switch draws them inside it too, one below the other
 in the order the script names them; on the preview each shows the last
 call the script made to it. A name no pipeline has stays plain text and
 draws nothing. The outward arrows on one step open just its callees,
-the inward arrows close them with all they hold; the switch opens all
-when some are closed and closes all when all are open.
+**Hide** on an open one closes them with all they hold; the switch opens
+all when some are closed and closes all when all are open. While some
+are closed, **Calls** under the pipeline's card lists the pipelines its
+own steps call (a Call step's, and each `pipeline.call` of a Script),
+each a link to its flow with **Show inline**, which draws that one inside its
+step.
 
 A Call step's details list the **Inputs** it gave, each as
 `input.<name>` with the value it resolved to on the exchange, masked as

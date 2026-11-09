@@ -287,6 +287,8 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   (`Editor.HeaderSuggestions`), so it suggests something with no exchange.
 
   `"vars"` are the variables the pipeline's steps name (`:vars`).
+  `"outer"` are the inner parameters the wrappers around the pipeline
+  declare (`:outer`), the names an Outer pipeline parameter may write.
   `"template"` is not JSON but the `${…}` references the pipeline knows
   (`TemplateSuggestions.base/1`), which the "Text or a template" kind
   offers with the outputs of the steps before.
@@ -307,7 +309,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
       "request_body" => encode.(Map.get(json_paths, :request, [])),
       "response_body" => encode.(Map.get(json_paths, :response, [])),
       "vars" => encode.(names.(:vars)),
-      "outer" => nil,
+      "outer" => encode.(names.(:outer)),
       "context" => encode.(names.(:context)),
       "path" => encode.(names.(:path)),
       "template" => TemplateSuggestions.base(name_hints)

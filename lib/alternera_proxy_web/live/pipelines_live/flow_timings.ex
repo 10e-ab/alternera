@@ -18,6 +18,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   pipeline as drawn would answer), else the one recorded.
   """
 
+  alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
 
@@ -43,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
           steps: %{String.t() => step_run()},
           rows: [{String.t(), non_neg_integer(), String.t()}],
           status: pos_integer() | nil,
+          way_out_error: String.t() | nil,
           recorded_answer?: boolean(),
           method: String.t() | nil,
           requested_at: DateTime.t() | nil,
@@ -67,6 +69,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
       steps: steps,
       rows: rows(exchange),
       status: status(preview, exchange),
+      way_out_error: way_out_error(preview),
       recorded_answer?: recorded_answer?(preview),
       method: method(preview, exchange),
       requested_at: exchange && Map.get(exchange, :requested_at),
@@ -84,12 +87,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   def format(us) when us < 1_000_000, do: "#{round(us / 1000)} ms"
   def format(us), do: "#{Float.round(us / 1_000_000, 2)} s"
 
-  defp status(%{dry: {:ok, %{response: %{after: %{status: status}}}}}, _exchange)
-       when is_integer(status),
-       do: status
+  # The status the client gets (`Preview.final/1`): after the pipelines
+  # around this one ran their way out, which may answer otherwise (a
+  # wrapper's inner parameter left unfilled fails its Continue), else after
+  # this pipeline's own steps.
+  defp status(%{dry: {:ok, result}}, exchange) do
+    case Preview.final(result) do
+      %{status: status} when is_integer(status) -> status
+      _none -> status(nil, exchange)
+    end
+  end
 
   defp status(_preview, %{} = exchange), do: int(Map.get(exchange, :status_code))
   defp status(_preview, _none), do: nil
+
+  # Why the way out ended in an error, when it did: the error's type and
+  # message, and the step of which pipeline failed.
+  defp way_out_error(%{dry: {:ok, result}}) do
+    case Preview.final(result) do
+      %{from: "way_out", error: %{} = error} ->
+        where = [error.pipeline_name, error.step_id] |> Enum.reject(&is_nil/1)
+
+        "#{error.type}: #{error.message}" <>
+          if(where == [], do: "", else: " (#{Enum.join(where, " / ")})")
+
+      _none ->
+        nil
+    end
+  end
+
+  defp way_out_error(_preview), do: nil
 
   # Whether the dry run went on to the upstream: not when a step answered
   # or the exchange stopped on an error before it (`PreviewUpstream`'s

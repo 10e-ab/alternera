@@ -152,6 +152,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
     refute has_element?(view, "##{@card}-undeclared")
   end
 
+  test "a declared name field suggests the names the script sets and the list lacks", ctx do
+    pipeline =
+      pipeline(ctx, %{
+        "source" => "outputs.total = 1\noutputs.count = 2\nreturn nil",
+        "outputs" => [%{"name" => "total"}]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+    name = "##{@card}-declared-0-name"
+    assert has_element?(view, ~s(#{name}[data-suggestions*='"count"']))
+    refute has_element?(view, ~s(#{name}[data-suggestions*='"total"']))
+  end
+
   test "renaming an entry takes the readers and the script along; saved so", ctx do
     pipeline =
       Pipeline

@@ -370,8 +370,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           <.method_badge method={execution.method || "GET"} />
         </:col>
         <:col :let={execution} label="Path" class="hidden lg:block">
-          <div class="truncate font-mono" title={get_path_from_url(execution.original_url)}>
-            {get_path_from_url(execution.original_url)}
+          <div
+            class="truncate font-mono"
+            title={get_path_from_url(shown_url(execution, :original_url))}
+          >
+            {get_path_from_url(shown_url(execution, :original_url))}
           </div>
         </:col>
         <:col :let={execution} label="Status" class="w-32">
@@ -524,7 +527,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         <.details_section :if={@url_transformation} title="URL Transformation">
           <.details_field
             label="Original URL"
-            value={@execution.original_url}
+            value={shown_url(@execution, :original_url)}
             id={"copy-original-url-#{@execution.id}"}
             monospace
             break_all
@@ -537,7 +540,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             monospace
             break_all
             copy
-            copy_value={@execution.transformed_url}
+            copy_value={shown_url(@execution, :transformed_url)}
           >
             <code class={[
               "text-sm break-all",
@@ -547,7 +550,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               )
             ]}>
               {if @execution.transformed_url != @execution.original_url,
-                do: @execution.transformed_url,
+                do: shown_url(@execution, :transformed_url),
                 else: "No URL transformation"}
             </code>
           </.details_field>
@@ -1561,6 +1564,25 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   defp get_path_from_url(_), do: "/"
+
+  @doc """
+  An execution's URL (`field`: `:original_url` or `:transformed_url`) as
+  shown: redacted and masked by its tenant's lists for every viewer, one
+  `MaskingAccess` lets see unmasked values too (the exchange view has the
+  eye that reveals a value).
+  """
+  @spec shown_url(map(), :original_url | :transformed_url) :: String.t() | nil
+  def shown_url(execution, field) do
+    tenant_id = Map.get(execution, :tenant_id)
+
+    case Map.get(execution, field) do
+      url when is_binary(url) and is_binary(tenant_id) ->
+        to_string(DataMasker.shown_url(url, tenant_id, tenant_id))
+
+      other ->
+        other
+    end
+  end
 
   # What a pipeline's body transformations did on each side
   # (`Streaming.BodyRewrite.record_outcome/3`): applied, unchanged or skipped,

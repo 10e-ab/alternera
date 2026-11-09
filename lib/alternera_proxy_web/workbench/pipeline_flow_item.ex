@@ -768,6 +768,20 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
      |> push_event("flow-refit", %{})}
   end
 
+  def handle_event("show_wrapper", %{"id" => id}, socket) when is_binary(id) do
+    {:noreply,
+     socket
+     |> put_state(FlowState.show_wrapper(socket.assigns.state, id))
+     |> push_event("flow-refit", %{})}
+  end
+
+  def handle_event("hide_wrapper", %{"id" => id}, socket) when is_binary(id) do
+    {:noreply,
+     socket
+     |> put_state(FlowState.hide_wrapper(socket.assigns.state, id))
+     |> push_event("flow-refit", %{})}
+  end
+
   # Discard and close, asked by the tab's closing: it closes.
   def handle_event("flow_test_edit_discard", params, socket) do
     if FlowTestEditing.closing_tab?(socket.assigns.state) do

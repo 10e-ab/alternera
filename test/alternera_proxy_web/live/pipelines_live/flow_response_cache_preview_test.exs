@@ -169,12 +169,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowResponseCachePreviewTest do
 
     assert has_element?(
              view,
-             "#pipeline-flow-edit-notice",
+             "#pipeline-flow-edit-inline-notice",
              "Cleared 1 cached response on this instance."
            )
 
     view |> element("#pipeline-flow-clear-caches") |> render_click()
-    assert has_element?(view, "#pipeline-flow-edit-notice", "No cached responses to clear")
+    assert has_element?(view, "#pipeline-flow-edit-inline-notice", "No cached responses to clear")
   end
 
   test "a pipeline without a response cache shows neither", %{conn: conn, tenant: tenant} do

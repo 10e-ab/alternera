@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     restored = Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false)
     assert restored.priority == 50
     assert restored.revision == 3
-    assert has_element?(view, "#pipeline-flow-edit-notice", "Revision 1 restored")
+    assert has_element?(view, "#pipeline-flow-edit-inline-notice", "Revision 1 restored")
     assert has_element?(view, "#pipeline-flow-history-list [data-revision='3']", "current")
   end
 

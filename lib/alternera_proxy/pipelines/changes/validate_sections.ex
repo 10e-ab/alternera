@@ -278,7 +278,11 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         changeset =
           normalized
           |> Enum.reduce(changeset, fn {name, nodes}, acc ->
-            Ash.Changeset.force_change_attribute(acc, String.to_existing_atom(name), nodes)
+            Ash.Changeset.force_change_attribute(
+              acc,
+              String.to_existing_atom(name),
+              text_call_values(nodes)
+            )
           end)
           |> Ash.Changeset.put_context(@warnings_key, warnings)
 
@@ -498,14 +502,17 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
-  defp check_call_parameters(changeset, _section, _step, _target, %{parameters: []}),
-    do: changeset
+  defp check_call_parameters(changeset, section, step, target, %{parameters: parameters} = callee)
+       when parameters in [nil, []] do
+    check_call_values(changeset, section, step, "#{callee.name} (#{target})", [])
+  end
 
   defp check_call_parameters(changeset, section, step, target, callee) do
     calls = Declarations.input_parameters(callee.parameters)
     declared = Declarations.names(calls)
     wrapper = Declarations.names(Declarations.inner_parameters(callee.parameters))
     callee_label = "#{callee.name} (#{target})"
+    changeset = check_call_values(changeset, section, step, callee_label, calls)
 
     passes =
       for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
@@ -549,6 +556,85 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         )
     end
   end
+
+  # Each value a call passes fits the type of the parameter it fills, as
+  # far as the save can tell. A JSON boolean or number is taken only by a
+  # parameter of that type (or json), and is stored as its text
+  # (`text_call_values/1`). A text with no `${…}` or `{{…}}` is a constant:
+  # one a boolean, number or json parameter cannot convert would fail the
+  # call with input_error when it runs, so it is refused here. A template
+  # is only known when the call runs, and is converted then.
+  defp check_call_values(changeset, section, step, callee_label, parameters) do
+    types = Map.new(parameters, &{String.trim(&1["name"] || ""), &1["type"] || "text"})
+
+    for %{"name" => name, "value" => value} <- List.wrap(get_in(step, ["settings", "inputs"])),
+        is_binary(name),
+        name = String.trim(name),
+        # A name the callee does not declare is refused on its own.
+        types == %{} or Map.has_key?(types, name),
+        message = value_error(value, Map.get(types, name), name),
+        reduce: changeset do
+      acc ->
+        Ash.Changeset.add_error(acc,
+          field: String.to_existing_atom(section),
+          message: "#{section} step #{step["id"]}: #{message} (#{callee_label})"
+        )
+    end
+  end
+
+  # nil when `value` fits a parameter of `type` (nil when not declared).
+  defp value_error(value, type, name) when is_boolean(value) or is_number(value) do
+    cond do
+      type == "json" -> nil
+      is_boolean(value) and type == "boolean" -> nil
+      is_number(value) and type == "number" -> nil
+      true -> "#{name} is #{type_label(type)}: write the value as text"
+    end
+  end
+
+  defp value_error(value, type, name) when is_binary(value) and type in ~w(boolean number json) do
+    cond do
+      String.contains?(value, ["${", "{{"]) -> nil
+      Declarations.convert(value, type) != :error -> nil
+      true -> "#{name} is #{type_label(type)}: #{inspect(value)} #{type_hint(type)}"
+    end
+  end
+
+  defp value_error(_value, _type, _name), do: nil
+
+  defp type_label(nil), do: "an input the called pipeline does not declare a type for"
+  defp type_label("text"), do: "a text parameter"
+  defp type_label(type), do: "a #{type} parameter"
+
+  defp type_hint("boolean"), do: "is not a boolean: write true or false, without quotes"
+  defp type_hint("number"), do: "is not a number: write a number such as 3 or 1.5, without quotes"
+  defp type_hint("json"), do: "is not JSON"
+
+  # The values a Call or For each step passes, stored as text: a JSON
+  # boolean or number becomes its text (`CallInputs.value_text/1`), which
+  # the called pipeline converts as it converts any text.
+  defp text_call_values(nodes) when is_list(nodes) do
+    Node.map_tree(nodes, "", fn node, _path ->
+      with true <- Node.type(node) == :step,
+           true <- node["plugin"] in ["call", "for_each"],
+           inputs when is_list(inputs) <- get_in(node, ["settings", "inputs"]) do
+        put_in(node, ["settings", "inputs"], Enum.map(inputs, &text_call_value/1))
+      else
+        _other -> node
+      end
+    end)
+  end
+
+  defp text_call_values(other), do: other
+
+  defp text_call_value(%{"value" => value} = input) when not is_binary(value) do
+    case CallInputs.value_text(value) do
+      {:ok, text} -> Map.put(input, "value", text)
+      :error -> input
+    end
+  end
+
+  defp text_call_value(input), do: input
 
   # Every Request step names a granted proxy user of the tenant. An import
   # comes from another installation or tenant, whose users are not these:

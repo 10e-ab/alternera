@@ -37,13 +37,15 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInputTest do
     assert LazyHTML.attribute(input(html), "data-suggestions") == [~s(["$.a"])]
   end
 
-  test "without suggestions the input is plain" do
+  test "without suggestions the hook is still there, with nothing to suggest" do
+    # LiveView starts a hook only on an element it adds: an input whose
+    # suggestions arrive in a later patch needs it from the start.
     for none <- [nil, []] do
       html = render(id: "name", suggestions: none)
 
-      assert LazyHTML.attribute(input(html), "phx-hook") == []
+      assert LazyHTML.attribute(input(html), "phx-hook") != []
       assert LazyHTML.attribute(input(html), "data-suggestions") == []
-      refute html =~ "name-suggestions"
+      assert html =~ "name-suggestions"
     end
   end
 

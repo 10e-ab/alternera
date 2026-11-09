@@ -15,9 +15,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
 
   No socket: the editor reads the exchange and the executions, keeps what
   the user types, and passes its assigns in. What these functions read
-  themselves is what the rows may show: the viewer's masking access
-  (`MaskingAccess.scope/2`, which reads the viewer's membership) and the
-  tenant's redaction settings (`DataRedactor`). The draft's stored form
+  themselves is what the rows may show: the tenant's masking lists, for
+  every viewer (one `MaskingAccess` lets see unmasked values too), and its
+  redaction settings (`DataRedactor`). The draft's stored form
   (`stored_sections/1`, `stored_parameters/1`, `context_names/1`,
   `node_info/2`, `nesting_subject/3`) they read from `Editor.Draft`.
 
@@ -36,7 +36,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
 
   require Logger
 
-  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.ContextRefs
@@ -259,10 +258,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
         |> preview_context_wrappers(stored)
         |> Enum.flat_map(&(Map.get(&1.pipeline, :context) || []))
 
+      # A row still holding a masked value's token runs as recorded.
+      raw = PreviewSetup.raw_context(assigns.preview_inputs, assigns.tenant_id)
+
       for %{"name" => name, "value" => value} <- rows,
           name = String.trim(name),
           CallInputs.name?(name),
           value != "",
+          value = Map.get(PreviewSetup.unmask_context(%{name => value}, raw), name),
           into: %{},
           do: {name, preview_context_value(value, ContextDeclarations.type_of(declared, name))}
     end
@@ -299,7 +302,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   """
   def preview_input_rows(assigns) do
     %{preview_inputs: inputs, preview_input_edits: edits} = assigns
-    scope = MaskingAccess.scope(assigns.current_user, assigns.tenant_id)
+    # Masked for every viewer, one who may see unmasked values too.
+    scope = assigns.tenant_id
 
     inputs
     |> input_group_rows(edits, assigns.tenant_id, scope)

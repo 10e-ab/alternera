@@ -881,9 +881,9 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           <div
             :if={@conversation == nil and @backend}
             id="assistant-new-heading"
-            class="flex items-center gap-3 text-xs text-gray-600 dark:text-gray-300"
+            class="flex flex-wrap items-center gap-x-2 gap-y-1.5 min-w-0 text-xs text-gray-600 dark:text-gray-300"
           >
-            <span class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800">
+            <span class="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800">
               {Backends.label(@backend)}
             </span>
             <.model_picker

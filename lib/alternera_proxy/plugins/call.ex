@@ -182,7 +182,8 @@ defmodule AlterneraProxy.Plugins.Call do
               key: "value",
               type: :string,
               required: false,
-              description: "A template resolved in this pipeline, instead of `from`."
+              description:
+                "A template resolved in this pipeline, instead of `from`. Text: a boolean parameter takes true or false and a number one 3 or 1.5, written without quotes and converted when the call runs (a JSON true, false or number is stored as that text; a constant the parameter's type cannot convert is refused)."
             },
             Location.schema_field(
               "from",
@@ -194,7 +195,7 @@ defmodule AlterneraProxy.Plugins.Call do
               type: :boolean,
               required: false,
               description:
-                "Leave out when empty: true passes nothing when the value is empty text, so the called pipeline's default applies (default false: an empty text is a value)."
+                "Don't pass when empty: true passes nothing when the value is empty text, so the called pipeline's default applies (default false: an empty text is a value)."
             }
           ]
         }

@@ -10,7 +10,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
 
   The recorded values (header values, the body diff) are masked for a
   viewer who sees recorded values masked (`MaskingAccess`), as the Tests
-  panel masks a failing expectation's values.
+  panel masks a failing expectation's values; one who sees values still
+  sees what the tenant's lists hide masked.
 
   `load/3` reads the candidate's exchange and what **Ignore this field**
   offers for the item (`PipelineTests.update_ignorable/4`), numbered for
@@ -29,6 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxy.Testing.TestDisplayMasking
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
@@ -103,7 +105,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   attr :target, :any, required: true
 
   def details(assigns) do
-    candidate = assigns.entry.candidate
+    candidate = shown_candidate(assigns.entry.candidate, assigns.masked)
 
     assigns =
       assign(assigns,
@@ -298,6 +300,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
     do: Map.get(change, key) || Map.get(change, to_string(key))
 
   defp field(_change, _key), do: nil
+
+  # A viewer who sees values (`masked` false) still sees what the tenant's
+  # lists hide masked, as the MCP review tools show a candidate: a masked
+  # header's values and the body diff's masked text. A masked viewer sees
+  # no values at all (`value/2`).
+  defp shown_candidate(%{tenant_id: tenant_id} = candidate, false) when is_binary(tenant_id) do
+    %{
+      candidate
+      | headers_diff: TestDisplayMasking.headers_diff(candidate.headers_diff || %{}, tenant_id),
+        response_diff: TestDisplayMasking.body_diff(candidate.response_diff, tenant_id)
+    }
+  end
+
+  defp shown_candidate(candidate, _masked), do: candidate
 
   defp value(nil, _masked), do: "none"
   defp value(_value, true), do: DataMasker.mask_value()

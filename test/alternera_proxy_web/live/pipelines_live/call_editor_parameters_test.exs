@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
   The Call step editor and a callee's declared parameters (spec 059
   FR-003, FR-010, scenario 1): a declaring callee's parameters are listed
   required first, each with its default as the placeholder and its
-  description as the hint; a stored input row has "Leave out when empty",
+  description as the hint; a stored input row has "Don't pass when empty",
   stored as `"omit_empty": true`; an undeclared callee keeps the inferred
   list (056 S4); an inner parameter (spec 059 Q10) is no field.
   """
@@ -210,7 +210,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     refute has_element?(view, "##{@card}-input-health-row")
   end
 
-  test "Leave out when empty stores omit_empty on the row", %{conn: conn, tenant: tenant} do
+  test "Don't pass when empty stores omit_empty on the row", %{conn: conn, tenant: tenant} do
     callee = greeting(tenant)
 
     main =
@@ -240,7 +240,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
            ]
   end
 
-  test "unchecking Leave out when empty removes the key", %{conn: conn, tenant: tenant} do
+  test "Don't pass when empty says what follows: the default, or the call failing", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    callee = greeting(tenant)
+
+    main =
+      create_pipeline(tenant, "Main", %{
+        before: [
+          call_step(callee, [
+            %{"name" => "name", "value" => "${path}"},
+            %{"name" => "lang", "value" => "${path}"}
+          ])
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+
+    assert view
+           |> element("label:has(##{@card}-input-lang-omit)")
+           |> render() =~ "Don&#39;t pass when empty (use the default, en)"
+
+    assert view
+           |> element("label:has(##{@card}-input-name-omit)")
+           |> render() =~ "the call then fails with input_error"
+  end
+
+  test "unchecking Don't pass when empty removes the key", %{conn: conn, tenant: tenant} do
     callee = greeting(tenant)
 
     main =

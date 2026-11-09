@@ -187,6 +187,15 @@ value is converted to it before the pipeline runs:
 | boolean | `true`, `false` or their text | anything else |
 | json | any value; a text is parsed | a text that does not parse |
 
+A Call step's input is text, so write a boolean as `true` or `false`
+and a number as `3` or `1.5`, **without quotes**: the field's value is
+what you type, so `"true"` with its quotes is not a boolean. A field of
+a boolean parameter suggests `true` and `false`. Saving the calling
+pipeline refuses a constant (a value with no `${…}` or `{{…}}`) that the
+parameter's type cannot convert; a template is converted when the call
+runs. Through the API a JSON `true`, `false` or number is taken too and
+stored as its text, but only for a parameter of that type (or `json`).
+
 A pipeline declares at most 32 parameters, each name once whatever its
 kind. A required one has no default (a default makes it optional), and
 a default must convert to its type and hold at most what a variable may
@@ -206,7 +215,7 @@ When a pipeline declares its parameters:
   in a script.
 - **Only an omitted input is missing.** An empty text is a value and
   replaces the default. To give a default its turn when the value is
-  empty, as with `?lang=`, tick **Leave out when empty** on the Call's
+  empty, as with `?lang=`, tick **Don't pass when empty** on the Call's
   input (`"omit_empty": true`): an empty value then passes nothing. A
   `from` source that reads nothing is always left out.
 - **Its save** refuses a step that reads an input it does not declare,

@@ -29,7 +29,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   (`FlowState.dry_run_again/1`).
   """
 
-  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.ContextRefs
@@ -85,7 +84,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   """
   @spec panel_inputs(map(), map(), term()) :: map()
   def panel_inputs(%{preview: %{setup: setup, edit: edit}} = state, pipeline, user) do
-    scope = MaskingAccess.scope(user, state.tenant_id)
+    # Masked for every viewer, one who may see unmasked values too.
+    scope = state.tenant_id
 
     setup.inputs
     |> PreviewFields.input_group_rows(edit.inputs, state.tenant_id, scope)
@@ -203,6 +203,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   end
 
   def remove_request_header(_state, _index), do: :error
+
+  @doc """
+  The Request form with masked header `ref` open (revealed or overridden)
+  or masked again (`FlowRequest.set_open/4`); :error for a ref it does not
+  mask.
+  """
+  @spec set_request_header_open(map(), term(), boolean()) :: {:ok, map()} | :error
+  def set_request_header_open(
+        %{preview: %{request_base: %{} = base, edit: edit}} = state,
+        ref,
+        open?
+      ) do
+    with {:ok, request} <- FlowRequest.set_open(base, edit.request, ref, open?),
+         do: {:ok, update(state, &%{&1 | request: request})}
+  end
+
+  def set_request_header_open(_state, _ref, _open?), do: :error
 
   @doc "Back to the recorded values; the sampling stays."
   @spec reset(map()) :: map()
@@ -363,6 +380,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       value != "",
       into: %{},
       do: {name, value}
+    )
+    |> PreviewSetup.unmask_context(
+      PreviewSetup.raw_context(state.preview.setup.inputs, state.tenant_id)
     )
     |> PreviewSetup.context_values(declared)
   end

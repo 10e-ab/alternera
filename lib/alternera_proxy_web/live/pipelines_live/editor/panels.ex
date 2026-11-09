@@ -214,6 +214,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   def parameters_panel(assigns) do
     assigns =
       assign(assigns,
+        caption_class: "truncate text-xs text-gray-600 dark:text-gray-300",
         types: Declarations.types(),
         full?: length(assigns.parameters) >= Declarations.max()
       )
@@ -270,53 +271,76 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
         <div
           :for={{row, index} <- Enum.with_index(@parameters)}
           id={"#{@dom_prefix}pipeline-parameter-#{index}-row"}
-          class="p-2 space-y-1.5 bg-gray-50 dark:bg-gray-800 rounded"
+          class="alternera-field-group relative space-y-1.5"
         >
+          <%!-- Remove, in the row's top right corner, beside the Name caption. --%>
+          <button
+            :if={not @read_only}
+            type="button"
+            id={"#{@dom_prefix}pipeline-parameter-#{index}-remove"}
+            phx-click="remove_parameter"
+            phx-value-index={index}
+            phx-target={@myself}
+            class="absolute top-1.5 right-2 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            aria-label={"Remove parameter #{row["name"]}"}
+            title="Remove parameter"
+          >
+            <.icon name="hero-trash" class="h-3.5 w-3.5" />
+          </button>
           <%!-- One line while the column has room; the kind, type, Required
                and remove wrap to a second line together before the name
                shrinks below ~8rem (basis-32 / basis-[26rem]). The kind takes
                what the type leaves; the type needs 6rem for its longest
                option. --%>
-          <div class="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              id={"#{@dom_prefix}pipeline-parameter-#{index}-name"}
-              name={"parameters[#{index}][name]"}
-              value={row["name"]}
-              placeholder="name"
-              aria-label="Parameter name"
-              autocomplete="off"
-              spellcheck="false"
-              phx-change="parameter_change"
-              phx-debounce="blur"
-              phx-target={@myself}
-              class="alternera-input-sm grow basis-32 min-w-0 font-mono"
-            />
-            <div class="flex grow basis-[26rem] items-center gap-2 min-w-0">
-              <select
-                id={"#{@dom_prefix}pipeline-parameter-#{index}-kind"}
-                name={"parameters[#{index}][kind]"}
-                aria-label="Parameter kind"
+          <div class="flex flex-wrap items-end gap-2">
+            <label class="flex flex-col gap-0.5 grow basis-32 min-w-0">
+              <span class={@caption_class}>Name</span>
+              <input
+                type="text"
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-name"}
+                name={"parameters[#{index}][name]"}
+                value={row["name"]}
+                placeholder="name"
+                aria-label="Parameter name"
+                autocomplete="off"
+                spellcheck="false"
                 phx-change="parameter_change"
+                phx-debounce="blur"
                 phx-target={@myself}
-                class="alternera-input-sm flex-1 min-w-0"
-              >
-                {Phoenix.HTML.Form.options_for_select(
-                  kind_options(@continue?, row["kind"]),
-                  row["kind"] || "input"
-                )}
-              </select>
-              <select
-                id={"#{@dom_prefix}pipeline-parameter-#{index}-type"}
-                name={"parameters[#{index}][type]"}
-                aria-label="Parameter type"
-                phx-change="parameter_change"
-                phx-target={@myself}
-                class="alternera-input-sm w-24 shrink-0"
-              >
-                {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
-              </select>
-              <label class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300">
+                class="alternera-input-sm w-full min-w-0 font-mono"
+              />
+            </label>
+            <div class="flex flex-wrap grow basis-[26rem] items-end gap-2 min-w-0">
+              <label class="flex flex-col gap-0.5 flex-1 min-w-[8rem]">
+                <span class={@caption_class}>Comes from</span>
+                <select
+                  id={"#{@dom_prefix}pipeline-parameter-#{index}-kind"}
+                  name={"parameters[#{index}][kind]"}
+                  aria-label="Parameter kind"
+                  phx-change="parameter_change"
+                  phx-target={@myself}
+                  class="alternera-input-sm w-full min-w-0"
+                >
+                  {Phoenix.HTML.Form.options_for_select(
+                    kind_options(@continue?, row["kind"]),
+                    row["kind"] || "input"
+                  )}
+                </select>
+              </label>
+              <label class="flex flex-col gap-0.5 w-24 shrink-0">
+                <span class={@caption_class}>Type</span>
+                <select
+                  id={"#{@dom_prefix}pipeline-parameter-#{index}-type"}
+                  name={"parameters[#{index}][type]"}
+                  aria-label="Parameter type"
+                  phx-change="parameter_change"
+                  phx-target={@myself}
+                  class="alternera-input-sm w-full"
+                >
+                  {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
+                </select>
+              </label>
+              <label class="inline-flex items-center gap-1 pb-1.5 text-xs text-gray-700 dark:text-gray-300">
                 <input type="hidden" name={"parameters[#{index}][required]"} value="false" />
                 <input
                   type="checkbox"
@@ -329,54 +353,50 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                   class="alternera-check"
                 /> Required
               </label>
-              <button
-                :if={not @read_only}
-                type="button"
-                id={"#{@dom_prefix}pipeline-parameter-#{index}-remove"}
-                phx-click="remove_parameter"
-                phx-value-index={index}
-                phx-target={@myself}
-                class="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300 flex-shrink-0"
-                aria-label={"Remove parameter #{row["name"]}"}
-              >
-                <.icon name="hero-trash" class="h-3 w-3" />
-              </button>
             </div>
           </div>
-          <div class="flex items-center gap-2">
-            <input
+          <div class="flex items-end gap-2">
+            <label
               :if={row["required"] != true}
-              type="text"
-              id={"#{@dom_prefix}pipeline-parameter-#{index}-default"}
-              name={"parameters[#{index}][default]"}
-              value={default_text(row)}
-              placeholder="Default (none)"
-              aria-label="Parameter default"
-              autocomplete="off"
-              spellcheck="false"
-              phx-change="parameter_change"
-              phx-debounce="300"
-              phx-target={@myself}
-              class="alternera-input-sm w-1/3 min-w-0 font-mono"
-            />
-            <input
-              type="text"
-              id={"#{@dom_prefix}pipeline-parameter-#{index}-description"}
-              name={"parameters[#{index}][description]"}
-              value={row["description"]}
-              placeholder={
-                if(row["kind"] == "inner",
-                  do: "Description, shown to the pipelines inside",
-                  else: "Description, shown to callers"
-                )
-              }
-              aria-label="Parameter description"
-              autocomplete="off"
-              phx-change="parameter_change"
-              phx-debounce="300"
-              phx-target={@myself}
-              class="alternera-input-sm flex-1 min-w-0"
-            />
+              class="flex flex-col gap-0.5 w-1/3 min-w-[5rem]"
+            >
+              <span class={@caption_class}>Default</span>
+              <input
+                type="text"
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-default"}
+                name={"parameters[#{index}][default]"}
+                value={default_text(row)}
+                placeholder={default_placeholder(row)}
+                aria-label="Parameter default"
+                autocomplete="off"
+                spellcheck="false"
+                phx-change="parameter_change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class="alternera-input-sm w-full min-w-0 font-mono"
+              />
+            </label>
+            <label class="flex flex-col gap-0.5 flex-1 min-w-0">
+              <span class={@caption_class}>Description</span>
+              <input
+                type="text"
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-description"}
+                name={"parameters[#{index}][description]"}
+                value={row["description"]}
+                placeholder={
+                  if(row["kind"] == "inner",
+                    do: "Description, shown to the pipelines inside",
+                    else: "Description, shown to callers"
+                  )
+                }
+                aria-label="Parameter description"
+                autocomplete="off"
+                phx-change="parameter_change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class="alternera-input-sm w-full min-w-0"
+              />
+            </label>
           </div>
         </div>
       </div>
@@ -465,7 +485,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
         <div
           :for={{row, index} <- Enum.with_index(@context)}
           id={"#{@dom_prefix}pipeline-context-#{index}-row"}
-          class="p-2 flex flex-wrap items-center gap-2 bg-gray-50 dark:bg-gray-800 rounded"
+          class="alternera-field-group flex flex-wrap items-center gap-2"
         >
           <input
             type="text"
@@ -949,6 +969,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   end
 
   defp default_text(_row), do: ""
+
+  # What an empty Default says: none, so an omitted parameter reads as
+  # missing; a boolean or number names what it takes.
+  defp default_placeholder(%{"type" => "boolean"}), do: "none (true or false)"
+  defp default_placeholder(%{"type" => "number"}), do: "none (a number)"
+  defp default_placeholder(_row), do: "none"
 
   # The inner parameters' names that can be one (a row still being
   # typed may not), once each, in order.

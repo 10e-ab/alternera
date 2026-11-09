@@ -1484,10 +1484,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   defp save_done(state, info, user) do
     saved = "Saved." <> Releases.save_note(state.tenant_id)
 
+    # A save the checks warned about says so as a warning, on the edit
+    # bar's line (`FlowComponents.edit_bar/1`), one sentence per warning.
     notice =
       case Map.get(info, :warnings, []) do
         [] -> {:info, saved}
-        warnings -> {:info, saved <> " " <> Enum.join(warnings, " ")}
+        warnings -> {:warning, Enum.join(warnings, "\n")}
       end
 
     AlterneraProxy.Pipelines.clear_cache(state.tenant_id)

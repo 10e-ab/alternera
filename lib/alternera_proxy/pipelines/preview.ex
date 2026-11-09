@@ -1330,6 +1330,45 @@ defmodule AlterneraProxy.Pipelines.Preview do
   defp not_found?(_error), do: false
 
   @doc """
+  What the client gets, in one place: `%{status, from, error}`. `from` is
+  `"way_out"` when the pipelines around this one ran their response side
+  after it (`way_out`), whose answer may differ from this pipeline's own
+  (a wrapper's required inner parameter left unfilled fails its Continue),
+  else `"pipeline"`; `error` is what stopped the way out (or this
+  pipeline's request side), `%{type, message, pipeline_name, step_id}`, or
+  nil. `response.after` alone is this pipeline's own result: reading it as
+  the client's is the mistake this guards against.
+  """
+  @spec final(result() | map()) :: %{
+          status: integer() | nil,
+          from: String.t(),
+          error: map() | nil
+        }
+  def final(%{way_out: %{response: %{after: %{status: status}}} = way_out}),
+    do: %{status: status, from: "way_out", error: final_error(Map.get(way_out, :stop))}
+
+  def final(result) when is_map(result) do
+    %{
+      status: get_in(result, [:response, :after, :status]),
+      from: "pipeline",
+      error: final_error(Map.get(result, :request_stop))
+    }
+  end
+
+  defp final_error(%{error: %{} = error}) do
+    step = Map.get(error, :step) || %{}
+
+    %{
+      type: Map.get(error, :type),
+      message: Map.get(error, :message),
+      pipeline_name: Map.get(step, "pipeline_name") || Map.get(step, :pipeline_name),
+      step_id: Map.get(error, :step_id)
+    }
+  end
+
+  defp final_error(_stop), do: nil
+
+  @doc """
   A (masked) result as plain JSON-ready data, for the APIs: structs become
   maps (a `Runner.Error` its summary, a date its ISO 8601 text), tuples
   lists, a skipped body `%{skipped: reason}`, and a binary that is not

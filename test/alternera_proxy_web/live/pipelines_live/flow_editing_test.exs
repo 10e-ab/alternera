@@ -118,7 +118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     view |> element("#pipeline-flow-edit-save") |> render_click()
 
     assert stored(tenant, pipeline).name == "Saved from the flow"
-    assert has_element?(view, "#pipeline-flow-edit-notice", "Saved.")
+    assert has_element?(view, "#pipeline-flow-edit-inline-notice", "Saved.")
     assert has_element?(view, "#pipeline-flow-edit-bar", "No unsaved changes")
   end
 
@@ -348,7 +348,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       save_elsewhere(ctx, "Saved by an agent")
       settle(view)
 
-      assert has_element?(view, "#{flow}-edit-notice", "saved this pipeline: this is the saved")
+      assert has_element?(
+               view,
+               "#{flow}-edit-inline-notice",
+               "saved this pipeline: this is the saved"
+             )
+
       assert has_element?(view, "#{flow}-edit-changes", "No unsaved changes")
       refute has_element?(view, "#{flow}-edit-diverged")
       assert draft_document(ctx.key)["description"] == "Saved by an agent"
@@ -1571,6 +1576,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       view |> element("#pipeline-flow-link-opened-exchange") |> render_click()
 
       assert draft_document(key)["source_exchange_id"] == exchange.id
+      refute has_element?(view, "#pipeline-flow-link-opened-exchange")
+    end
+
+    test "outside edit mode a writer connects the opened exchange, written at once",
+         %{conn: conn, pipeline: pipeline, tenant: tenant, exchange: exchange} do
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions&exchange=#{exchange.id}"
+        )
+
+      view = settings(view)
+      refute has_element?(view, "#pipeline-flow-linked-exchange-form")
+
+      view |> element("#pipeline-flow-link-opened-exchange") |> render_click()
+
+      assert stored(tenant, pipeline).source_exchange_id == exchange.id
       refute has_element?(view, "#pipeline-flow-link-opened-exchange")
     end
   end

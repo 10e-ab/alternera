@@ -68,12 +68,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   require Logger
 
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.TestRun.Compare
   alias AlterneraProxy.Review.Session, as: ReviewSession
   alias AlterneraProxy.Review.Sessions, as: ReviewSessions
   alias AlterneraProxy.Testing.AssertionSuggestions, as: Suggestions
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.Review
   alias AlterneraProxyWeb.Components.AssertionDiff
@@ -473,6 +475,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
       })
 
     expectations = Compare.all_assertions(test.expectations)
+    hiding = hiding(test, assigns)
 
     {rows, _next} =
       result.detail
@@ -485,8 +488,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         acceptable? = Compare.retake_row(test.expectations, failure[:id], observed(result)) != nil
 
         row = %{
-          failure: failure,
-          spy: spy,
+          failure: hidden_failure(failure, hiding),
+          spy: hidden_spy(spy, hiding),
           options: options,
           acceptable?: acceptable?,
           name: header_name(test, failure[:id]),
@@ -1791,6 +1794,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
       nil -> []
     end
   end
+
+  # A viewer who sees values (`masked` false) still sees each value the
+  # tenant's lists hide in the test as its token, as the API and the Tests
+  # panel show a failure (`PipelineTestApi.hide_failure/2`); the actions on a
+  # row work on the failure as stored. A masked viewer sees no values at all.
+  defp hiding(test, %{masked: false, tenant_id: tenant_id}) when is_binary(tenant_id),
+    do: PipelineTestApi.failure_hiding(test, tenant_id)
+
+  defp hiding(_test, _assigns), do: nil
+
+  defp hidden_failure(failure, nil), do: failure
+
+  defp hidden_failure(failure, hiding) do
+    hidden = PipelineTestApi.hide_failure(failure, hiding)
+    Map.merge(failure, Map.take(hidden, [:reason, :expected, :actual]))
+  end
+
+  defp hidden_spy(%{} = spy, {:tokens, _tenant_id, dictionary, _expectations}) do
+    spy
+    |> Map.update(:expected, nil, &MaskToken.hide(&1, dictionary))
+    |> Map.update(:actual, nil, &MaskToken.hide(&1, dictionary))
+  end
+
+  defp hidden_spy(spy, _hiding), do: spy
 
   defp text(value) when is_binary(value), do: value
   defp text(value) when value in [nil, :missing], do: nil

@@ -47,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextRefs
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
@@ -175,10 +176,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   its declared context names (`:context`) and its declared parameters
   (`:input`, `${input.<name>}`, `TemplateSuggestions`), and the
   variables its steps write (`:vars`, `Draft.var_hints/1`, which
-  `Sections` works out again from the sections being edited). The flow's
-  step editor adds them the same way, for the pipeline the step is in.
+  `Sections` works out again from the sections being edited), and the
+  inner parameters of the wrappers around it (`:outer`, the names
+  `outer_names/2` gave, worked out once by the caller), the names an
+  Outer pipeline parameter target may write. The flow's step editor adds
+  them the same way, for the pipeline the step is in.
   """
-  def with_path_hints(name_hints, pipeline) do
+  def with_path_hints(name_hints, pipeline, outer \\ []) do
     names =
       pipeline
       |> Map.get(:conditions)
@@ -197,6 +201,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     # leaves the place out of the To pickers (`LocationPicker`).
     |> Map.put(:context, Enum.map(context, &{&1, nil}))
     |> Map.put(:vars, pipeline |> Map.take(@step_lists) |> Draft.var_hints())
+    |> Map.put(:outer, Enum.map(outer, &{&1, nil}))
+  end
+
+  @doc """
+  The inner parameters the pipelines among `others` that can wrap
+  `pipeline` declare (`Nesting.wrappers/2`), once each: a walk over every
+  pipeline, so a caller works it out when they are read, not per render.
+  """
+  @spec outer_names(map() | nil, [map()]) :: [String.t()]
+  def outer_names(nil, _others), do: []
+  def outer_names(_pipeline, []), do: []
+
+  def outer_names(pipeline, others) do
+    pipeline
+    |> Nesting.wrappers(others)
+    |> Enum.flat_map(&Declarations.names(&1.parameters))
+    |> Enum.uniq()
   end
 
   # A message of the editing session, forwarded by the host (the Pipelines
@@ -453,6 +474,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign(:step_outputs, PreviewRuntime.read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
       |> assign_new(:nesting_pipelines, fn -> [] end)
+      |> assign_new(:outer_names, fn -> [] end)
       |> PreviewRuntime.assign_last_match()
       |> PreviewRuntime.assign_opened_exchange()
       |> PreviewRuntime.assign_preview_target()
@@ -714,13 +736,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         socket
         |> assign(:call_targets, [])
         |> assign(:nesting_pipelines, [])
+        |> assign(:outer_names, [])
 
       true ->
         pipelines = read_tenant_pipelines(socket.assigns)
+        nesting = Enum.map(pipelines, &nesting_entry/1)
 
         socket
         |> assign(:call_targets, Enum.map(pipelines, &call_target/1))
-        |> assign(:nesting_pipelines, Enum.map(pipelines, &nesting_entry/1))
+        |> assign(:nesting_pipelines, nesting)
+        # The Outer pipeline parameter suggestions, worked out once here.
+        |> assign(:outer_names, outer_names(socket.assigns[:pipeline], nesting))
     end
   end
 
@@ -1288,7 +1314,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       tenant_id={@tenant_id}
                       read_only={@read_only}
                       json_paths={@json_paths}
-                      name_hints={with_path_hints(@name_hints, @pipeline)}
+                      name_hints={with_path_hints(@name_hints, @pipeline, @outer_names)}
                       step_input?={not is_nil(@preview_exchange_id)}
                       exchange_id={@preview_exchange_id}
                       proxy_user_options={@proxy_user_options}

@@ -103,6 +103,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
@@ -1439,6 +1440,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
         result={@result}
         masked={@masked}
         tenant_id={@test.tenant_id}
+        test={@test}
       />
 
       <.history
@@ -1569,9 +1571,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   attr :masked, :boolean, default: true
   attr :tenant_id, :string, default: nil, doc: "for a masked value's token"
 
+  attr :test, :map,
+    default: nil,
+    doc:
+      "the test that failed (its `input`, `stubs`, `expectations`): for a viewer who sees values, each value the tenant's lists hide in it is shown as its token"
+
   slot :failure_actions, doc: "a last cell per failing row, given the failure (`:let`)"
 
   def result_detail(%{result: %{outcome: :failed}} = assigns) do
+    assigns = assign(assigns, :failures, shown_failures(assigns))
+
     ~H"""
     <table id={"#{@dom_id}-failures"} class="alternera-table alternera-table-compact text-xs mt-2">
       <thead>
@@ -1583,7 +1592,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
       </thead>
       <tbody>
         <tr
-          :for={{failure, index} <- Enum.with_index(List.wrap(@result.detail[:failed]))}
+          :for={{failure, index} <- Enum.with_index(@failures)}
           id={"#{@dom_id}-failure-#{index}"}
         >
           <td>{humanize(failure[:type])}</td>
@@ -1691,6 +1700,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     </.alternera_detail_list>
     """
   end
+
+  # The failures as shown. A viewer who sees values (`masked` false) still
+  # sees each value the tenant's lists hide as its token, as the API shows
+  # it (`PipelineTestApi.hide_failure/2`): the reason, the expected and the
+  # actual value, both sides of an assertion on a masked header. The stubs
+  # are not read here: a test without them hides what its input and
+  # expectations hold.
+  defp shown_failures(%{result: result, masked: false, test: %{} = test, tenant_id: tenant_id})
+       when is_binary(tenant_id) do
+    test = if is_list(Map.get(test, :stubs)), do: test, else: Map.put(test, :stubs, [])
+    hiding = PipelineTestApi.failure_hiding(test, tenant_id)
+
+    for failure <- List.wrap(result.detail[:failed]) do
+      hidden = PipelineTestApi.hide_failure(failure, hiding)
+      Map.merge(failure, Map.take(hidden, [:reason, :expected, :actual]))
+    end
+  end
+
+  defp shown_failures(%{result: result}), do: List.wrap(result.detail[:failed])
 
   # A masked value whole as its token, which says whether two values are
   # the same one; nothing seen reads as such.

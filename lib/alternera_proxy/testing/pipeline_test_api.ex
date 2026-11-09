@@ -612,14 +612,34 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
         :unmasked
 
       scope ->
-        tokens = DataMasker.tokenized(scope, tenant_id)
-        test = with_stubs(test, tenant_id)
-
-        {:tokens, tenant_id,
-         MaskToken.dictionary(tenant_id, PipelineTests.hidden_values(test, tokens)),
-         test.expectations}
+        failure_hiding(test, scope, tenant_id)
     end
   end
+
+  @doc """
+  How the failures of `test` are hidden under `scope` (the tenant id when
+  omitted: the tenant's lists, for a viewer who may see unmasked values
+  too): the dictionary of the values the test holds that the lists hide,
+  each to its token (`MaskToken`), built once per test, for
+  `hide_failure/2`.
+  """
+  @spec failure_hiding(map(), String.t() | {:tokens, String.t()}, String.t()) :: term()
+  def failure_hiding(test, scope \\ nil, tenant_id) do
+    tokens = DataMasker.tokenized(scope || tenant_id, tenant_id)
+    test = with_stubs(test, tenant_id)
+
+    {:tokens, tenant_id,
+     MaskToken.dictionary(tenant_id, PipelineTests.hidden_values(test, tokens)),
+     test.expectations}
+  end
+
+  @doc """
+  A failure as `failure_hiding/3` hides it: `type`, `reason`, `expected`,
+  `actual` (and `paths`), each value the test holds masked as its token,
+  and both sides of an assertion on a header the tenant masks.
+  """
+  @spec hide_failure(map(), term()) :: map()
+  def hide_failure(failure, hiding), do: shown_failure(failure, hiding)
 
   defp with_stubs(%PipelineTest{stubs: stubs} = test, _tenant_id) when is_list(stubs), do: test
   defp with_stubs(%PipelineTest{} = test, tenant_id), do: load_stubs(test, tenant_id)

@@ -942,7 +942,7 @@
                   <% field_patterns = Map.get(body_rules, "ignored_field_patterns", []) %>
                   <%= if field_patterns != [] do %>
                     <%= for pattern <- field_patterns do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                      <div class="alternera-field-group flex items-center justify-between">
                         <div>
                           <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
                             {pattern["path"]}
@@ -969,7 +969,7 @@
                   <% xml_patterns = Map.get(body_rules, "ignored_xml_element_patterns", []) %>
                   <%= if xml_patterns != [] do %>
                     <%= for pattern <- xml_patterns do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                      <div class="alternera-field-group flex items-center justify-between">
                         <div>
                           <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
                             {pattern["path"]}
@@ -996,7 +996,7 @@
                   <% text_patterns = Map.get(body_rules, "ignored_text_line_patterns", []) %>
                   <%= if text_patterns != [] do %>
                     <%= for pattern <- text_patterns do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                      <div class="alternera-field-group flex items-center justify-between">
                         <div>
                           <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
                             <%= cond do %>
@@ -1105,7 +1105,7 @@
                   <%!-- Individual header ignore rules --%>
                   <%= if ignored_headers != [] do %>
                     <%= for header <- ignored_headers do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                      <div class="alternera-field-group flex items-center justify-between">
                         <div>
                           <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
                             {header["name"]}
@@ -1130,7 +1130,7 @@
 
                   <%= if ignored_patterns != [] do %>
                     <%= for pattern <- ignored_patterns do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                      <div class="alternera-field-group flex items-center justify-between">
                         <div>
                           <code class="text-xs font-mono text-gray-700 dark:text-gray-300">
                             {pattern["pattern"]}
@@ -1237,7 +1237,7 @@
                   <%!-- Ignored Transitions --%>
                   <%= if transitions != [] do %>
                     <%= for transition <- transitions do %>
-                      <div class="flex items-center justify-between p-2 bg-gray-50 dark:bg-gray-800 rounded">
+                      <div class="alternera-field-group flex items-center justify-between">
                         <div>
                           <span class="text-xs font-mono text-gray-700 dark:text-gray-300">
                             {transition["from"]} → {transition["to"]}

@@ -26,14 +26,17 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   field also shows the whole list while it is empty, so the references
   can be found without knowing to type `${`.
 
-  Without suggestions (`nil` or `[]`) the input renders plain, with no
-  hook. The wrapper is rendered either way, so layout classes belong on
-  `wrapper_class`, and the input usually takes `w-full`.
+  Without suggestions (`nil` or `[]`) the hook is still attached and
+  shows nothing: LiveView starts a hook only on an element it adds, so an
+  input whose suggestions arrive later (a To picker switched to another
+  kind) would otherwise never get its dropdown. The wrapper is rendered
+  either way, so layout classes belong on `wrapper_class`, and the input
+  usually takes `w-full`.
   """
   use Phoenix.Component
 
   # A colocated hook's name, which the compiler writes for a literal `.SuggestInput`
-  # only: this one is an expression, because an input without suggestions has none.
+  # only: this one is an expression.
   @hook "#{inspect(__MODULE__)}.SuggestInput"
 
   @doc """
@@ -43,7 +46,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   (for a caller that encodes once and shares it between many inputs). An
   entry may also be a map `%{value: ..., label: ..., description: ...}`:
   the label (default: the value) is shown, with the description on a line
-  under it.
+  under it. In `"template"` mode an entry with `literal: true` is written
+  as its value, not as a `${value}` reference.
   The inner block renders inside the wrapper, after the input.
 
   ## Examples
@@ -106,7 +110,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        *     An empty field offers the whole list too, and so does a bare word of
        *     two letters or more before the cursor (`ste`), which a pick replaces
        *     with the reference; in both nothing starts highlighted, so Tab moves
-       *     on and Enter keeps the typed text.
+       *     on and Enter keeps the typed text. An entry with `literal: true` (a
+       *     constant such as `true`) is written as it is, not as `${…}`.
        *
        * Filtering is fuzzy and case-insensitive: a suggestion matches when the
        * typed letters appear in its value in order, not necessarily together
@@ -313,7 +318,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
           this.suggestions.forEach((suggestion, order) => {
             const lower = suggestion.value.toLowerCase();
-            if (lower === query && !this.reference()) return;
+            if (lower === query && (!this.reference() || suggestion.literal)) return;
             if (taken.has(lower)) return;
             const match = fuzzy(lower, query);
             if (match) ranked.push({ suggestion, order, ...match });
@@ -429,8 +434,9 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
         accept(suggestion) {
           const token = this.token() || { start: 0, end: this.el.value.length };
-          const text =
-            this.mode === "variable"
+          const text = suggestion.literal
+            ? suggestion.value
+            : this.mode === "variable"
               ? `{{${suggestion.value}}}`
               : this.mode === "template"
                 ? `\${${suggestion.value}}`
@@ -458,15 +464,14 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
         type={@type}
         id={@id}
         value={@value}
-        phx-hook={@json && @hook}
+        phx-hook={@hook}
         data-suggestions={@json}
-        data-suggest-mode={@json && @mode != "value" && @mode}
+        data-suggest-mode={@mode != "value" && @mode}
         autocomplete="off"
         class={@class}
         {@rest}
       />
       <div
-        :if={@json}
         id={"#{@id}-suggestions"}
         phx-update="ignore"
         class="absolute left-0 top-full z-30 mt-1 min-w-full w-max max-w-[max(100%,24rem)]"

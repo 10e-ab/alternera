@@ -234,6 +234,100 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
     end
   end
 
+  describe "a value against its parameter's type" do
+    @typed [
+      %{"name" => "flag", "type" => "boolean"},
+      %{"name" => "count", "type" => "number"},
+      %{"name" => "label"}
+    ]
+
+    defp typed(t) do
+      insert_pipeline(%{
+        tenant_id: t,
+        name: "example · typed",
+        host_pattern: "callee.example.com",
+        parameters: @typed,
+        before: reads(["flag", "count", "label"]),
+        implementation: [@continue],
+        after: []
+      })
+    end
+
+    defp passing(callee, inputs),
+      do: %{
+        name: "example · typed caller",
+        host_pattern: "api.example.com",
+        before: [
+          %{
+            "id" => "greet",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => callee.id,
+              "inputs" =>
+                Enum.map(inputs, fn {name, value} ->
+                  %{"name" => to_string(name), "value" => value}
+                end),
+              "targets" => []
+            }
+          }
+        ],
+        implementation: [@continue]
+      }
+
+    test "takes a JSON boolean and number for parameters of those types, stored as text", %{
+      tenant_id: t
+    } do
+      callee = typed(t)
+
+      caller = insert_pipeline(Map.put(passing(callee, flag: false, count: 3), :tenant_id, t))
+
+      assert [%{"settings" => %{"inputs" => inputs}}] = caller.before
+
+      assert [%{"name" => "flag", "value" => "false"}, %{"name" => "count", "value" => "3"}] =
+               inputs
+    end
+
+    test "takes the text true, false and a number, and any template", %{tenant_id: t} do
+      callee = typed(t)
+
+      for inputs <- [
+            [flag: "true", count: "1.5"],
+            [flag: "${input.on}", count: "{{LIMIT}}"]
+          ] do
+        result = Validation.validate(passing(callee, inputs), tenant_id: t)
+        assert result.valid, inspect({inputs, result.errors})
+      end
+    end
+
+    test "refuses a constant the type cannot convert, saying what to write", %{tenant_id: t} do
+      callee = typed(t)
+
+      result =
+        Validation.validate(passing(callee, flag: ~s("true"), count: "three"), tenant_id: t)
+
+      refute result.valid
+      messages = Enum.map(result.errors, & &1.message)
+
+      assert Enum.any?(
+               messages,
+               &(&1 =~ ~s(flag is a boolean parameter: "\\"true\\"" is not a boolean) and
+                   &1 =~ "write true or false, without quotes")
+             )
+
+      assert Enum.any?(messages, &(&1 =~ "count is a number parameter"))
+    end
+
+    test "refuses a JSON boolean for a text parameter", %{tenant_id: t} do
+      callee = typed(t)
+
+      result = Validation.validate(passing(callee, label: true), tenant_id: t)
+
+      refute result.valid
+      assert [error] = result.errors
+      assert error.message =~ "label is a text parameter: write the value as text"
+    end
+  end
+
   describe "the callee's save (FR-005)" do
     test "warns about a declared parameter no step reads", %{tenant_id: t} do
       callee = greeting(t)

@@ -418,6 +418,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert has_element?(view, "#pipeline-flow-execution-connected")
     end
 
+    test "the Request and Response ends offer Connect until the exchange is connected",
+         %{conn: conn, pipeline: pipeline, execution: execution} do
+      view = conn |> executions(pipeline) |> pick(execution)
+
+      button = "#pipeline-flow-preview-connect"
+
+      render_hook(view, "select_node", %{"path" => "request"})
+      render_async(view)
+      assert has_element?(view, button)
+
+      render_hook(view, "select_node", %{"path" => "response"})
+      render_async(view)
+      assert has_element?(view, button)
+
+      view |> element(button) |> render_click()
+      render_async(view)
+
+      assert FlowState.linked_exchange_id(flow(view)) == execution.exchange_id
+      refute has_element?(view, button)
+    end
+
     test "Connect keeps what was typed over the same exchange; another exchange drops it",
          %{conn: conn, tenant: tenant, pipeline: pipeline, execution: execution} do
       other = record(tenant, pipeline, exchange(tenant, "/other"))
@@ -1040,7 +1061,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert [%{"id" => id}] = saved.linked_exchange_snapshot["executions"]
       assert id == execution.id
 
-      assert has_element?(view, "#pipeline-flow-edit-notice", "Connected.")
+      assert has_element?(view, "#pipeline-flow-edit-inline-notice", "Connected.")
       assert has_element?(view, "#pipeline-flow-execution-connected", "Connected")
       assert has_element?(view, "#pipeline-flow-execution-#{execution.id}", "connected")
       refute has_element?(view, "#pipeline-flow-execution-connect")
@@ -1122,7 +1143,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       pick(view, execution)
       connect(view)
 
-      assert has_element?(view, "#pipeline-flow-edit-notice", "Connected in your draft")
+      assert has_element?(view, "#pipeline-flow-edit-inline-notice", "Connected in your draft")
       assert has_element?(view, "#pipeline-flow-execution-connected", "Connected")
       refute has_element?(view, "#pipeline-flow-edit-bar")
 

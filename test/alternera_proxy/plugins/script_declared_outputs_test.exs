@@ -89,6 +89,38 @@ defmodule AlterneraProxy.Plugins.ScriptDeclaredOutputsTest do
       assert DeclaredOutputs.warnings(settings(nil, "return 1")) == []
     end
 
+    test "a Copy row's name the script neither declares nor assigns, once each" do
+      copy = fn key ->
+        %{"output" => "outputs", "key" => key, "to" => %{"in" => "vars", "name" => "x"}}
+      end
+
+      declared =
+        settings([entry("sum")])
+        |> Map.put("targets", [
+          copy.("sum"),
+          copy.("summ"),
+          copy.("summ"),
+          %{"output" => "outputs", "to" => %{"in" => "vars", "name" => "all"}}
+        ])
+
+      assert DeclaredOutputs.copied_unknown(declared) == ["summ"]
+
+      assert "copies output summ, which the script neither declares nor assigns" in DeclaredOutputs.warnings(
+               declared
+             )
+
+      # An assigned name is known without a declaration.
+      assigned = settings(nil) |> Map.put("targets", [copy.("sum"), copy.("other")])
+      assert DeclaredOutputs.copied_unknown(assigned) == ["other"]
+
+      # A script naming nothing it can be compared with is left alone: it
+      # may set its names another way.
+      unread =
+        settings(nil, ~s(outputs["x-y"] = 1\nreturn nil)) |> Map.put("targets", [copy.("x-y")])
+
+      assert DeclaredOutputs.copied_unknown(unread) == []
+    end
+
     test "the rename they point at: exactly one of each" do
       assert DeclaredOutputs.suggested_rename(settings([entry("total")], "outputs.sum = 1")) ==
                {"total", "sum"}

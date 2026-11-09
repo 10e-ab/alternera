@@ -75,4 +75,25 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
     json = TemplateSuggestions.encode(TemplateSuggestions.base(nil), @steps)
     assert json |> Jason.decode!() |> Enum.map(& &1["value"]) |> Enum.member?("steps.lookup.body")
   end
+
+  describe "literals/1" do
+    test "a boolean field offers true and false first, written as they are" do
+      json =
+        TemplateSuggestions.encode(
+          TemplateSuggestions.base(@hints),
+          [],
+          TemplateSuggestions.literals("boolean")
+        )
+
+      assert [
+               %{"value" => "true", "literal" => true},
+               %{"value" => "false", "literal" => true} | rest
+             ] =
+               Jason.decode!(json)
+
+      refute Enum.any?(rest, &Map.get(&1, "literal"))
+      assert TemplateSuggestions.literals("number") == []
+      assert TemplateSuggestions.literals(nil) == []
+    end
+  end
 end

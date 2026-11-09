@@ -443,7 +443,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         data-editing-node={@editing_field && condition["_eid"]}
         data-editing-field={@editing_field && condition["_eid"] && @editing_field}
         class={[
-          "relative p-2 bg-gray-50 dark:bg-gray-800 rounded",
+          "alternera-field-group relative",
           (@enabled_toggle and not enabled?(condition)) && "opacity-50"
         ]}
       >

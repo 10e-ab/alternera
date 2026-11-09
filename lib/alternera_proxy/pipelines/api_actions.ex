@@ -745,9 +745,13 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
       {:error, "Playing the step failed: #{Exception.message(error)}"}
   end
 
+  # `final` first: what the client gets, after the way out, so a reader
+  # does not take this pipeline's own `response.after` for it.
   defp shown(result, source, actor, tenant_id, marks \\ %{}) do
-    result
-    |> Preview.mask(MaskingAccess.scope(actor, tenant_id), marks)
+    masked = Preview.mask(result, MaskingAccess.scope(actor, tenant_id), marks)
+
+    masked
+    |> Map.put(:final, Preview.final(masked))
     |> Map.put(:exchange, source)
     |> Preview.external()
   end

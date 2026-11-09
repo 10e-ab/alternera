@@ -1354,7 +1354,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     or an inner parameter is refused at its save, one omitting a required
     one is warned about; at run time defaults are filled and values
     converted before any step runs, and a missing required one fails the
-    Call with input_error. An inner parameter (only on a pipeline whose
+    Call with input_error. A caller writes a value as text, without
+    quotes: true or false for a boolean, 3 or 1.5 for a number (a JSON
+    true, false or number is stored as that text); a constant (no ${…}
+    or {{…}}) the type cannot convert, such as "true" with its quotes, is
+    refused at the caller's save. An inner parameter (only on a pipeline whose
     Implementation is a Continue) is filled by the pipelines inside it
     with a To row to {"in": "outer", "name": ...} and read only once the
     pipelines inside have answered (in After, On error, or a catch around

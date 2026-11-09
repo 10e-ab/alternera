@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   inside it, never by a caller, and a callee that declares only wrapper
   parameters takes no input.
 
-  A stored input has **Leave out when empty** (`<prefix>-input-<name>-omit`,
+  A stored input has **Don't pass when empty** (`<prefix>-input-<name>-omit`,
   spec 059 FR-010): checked, the row carries `"omit_empty" => true` and a
   value that resolves or reads as `""` is not passed, so the callee's
   default applies; unchecked, the key is removed.
@@ -280,7 +280,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     end
   end
 
-  # A stored input's "Leave out when empty".
+  # A stored input's "Don't pass when empty".
   def handle_event("omit", params, socket) do
     %{prefix: prefix, settings: raw} = socket.assigns
     settings = settings(raw)
@@ -644,6 +644,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   defp param_name(parameter), do: parameter |> param("name") |> to_string() |> String.trim()
 
+  # What "Don't pass when empty" leads to: the callee's default, a
+  # missing required parameter, or (no default, or no declaration) an
+  # input the called pipeline reads as missing.
+  defp omit_label(nil), do: "Don't pass when empty"
+
+  defp omit_label(parameter) do
+    cond do
+      param(parameter, "required") == true ->
+        "Don't pass when empty (the call then fails with input_error)"
+
+      default = default_placeholder(parameter) ->
+        "Don't pass when empty (use the default, #{default})"
+
+      true ->
+        "Don't pass when empty"
+    end
+  end
+
   # A default as a placeholder: text as it is, any other value as JSON.
   defp default_placeholder(parameter) do
     case param(parameter, "default") do
@@ -715,7 +733,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   # A field's text and placeholder. A `from` input has no text: its
   # place shows in a picker instead (`from_of/1`).
-  defp field(%{"value" => value}) when is_binary(value), do: {value, "(not passed)"}
+  # A JSON boolean or number (from the API, before a save stores it as
+  # text) shows as its text.
+  defp field(%{"value" => value}) do
+    case CallInputs.value_text(value) do
+      {:ok, text} -> {text, "(not passed)"}
+      :error -> {"", "(not passed)"}
+    end
+  end
+
   defp field(_input), do: {"", "(not passed)"}
 
   defp from_of(%{"from" => %{} = from}), do: from
@@ -739,9 +765,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
       placeholder: placeholder,
       read?: read?,
       required?: parameter != nil and param(parameter, "required") == true,
+      type: parameter && param(parameter, "type"),
       hint: parameter && blank_to_nil(param(parameter, "description")),
       stored?: input != nil,
-      omit?: is_map(input) and Map.get(input, "omit_empty") == true
+      omit?: is_map(input) and Map.get(input, "omit_empty") == true,
+      omit_label: omit_label(parameter)
     }
   end
 
@@ -799,6 +827,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         most_items: ForEach.max_items(),
         location_hints: hints,
         template_suggestions: TemplateSuggestions.encode(hints["template"], assigns.steps_before),
+        # A boolean parameter's field offers true and false first.
+        boolean_suggestions:
+          TemplateSuggestions.encode(
+            hints["template"],
+            assigns.steps_before,
+            TemplateSuggestions.literals("boolean")
+          ),
         input_class: @input_class,
         select_class: @select_class
       )
@@ -1116,7 +1151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             <.icon name="hero-arrow-up-on-square" class="w-3.5 h-3.5" /> Make it a pipeline
           </button>
         </div>
-        <div :if={@selected} id={"#{@prefix}-inputs"} class="space-y-1.5">
+        <div :if={@selected} id={"#{@prefix}-inputs"} class="space-y-2">
           <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Inputs</span>
           <.unplaced_input_errors prefix={@prefix} messages={@input_errors.others} />
           <p
@@ -1129,7 +1164,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
           <div
             :for={field <- @fields}
             id={"#{@prefix}-input-#{field.name}-row"}
-            class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-2 items-center"
+            class="alternera-field-group space-y-1"
           >
             <label
               for={
@@ -1138,9 +1173,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                   else: "#{@prefix}-input-#{field.name}"
                 )
               }
-              class="flex items-center gap-1 min-w-0 text-xs font-mono text-gray-700 dark:text-gray-300"
+              class="flex items-center gap-1.5 min-w-0 text-xs font-mono text-gray-700 dark:text-gray-300"
             >
               <span class="truncate">{field.name}</span>
+              <span
+                :if={field.type}
+                id={"#{@prefix}-input-#{field.name}-type"}
+                class="shrink-0 font-sans text-gray-500 dark:text-gray-400"
+              >
+                {field.type}
+              </span>
               <span
                 :if={field.required?}
                 id={"#{@prefix}-input-#{field.name}-required"}
@@ -1177,7 +1219,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                 id={"#{@prefix}-input-#{field.name}"}
                 name={"#{@prefix}-input-#{field.name}"}
                 value={field.value}
-                suggestions={@template_suggestions}
+                suggestions={
+                  if field.type == "boolean",
+                    do: @boolean_suggestions,
+                    else: @template_suggestions
+                }
                 mode="template"
                 placeholder={field.placeholder}
                 spellcheck="false"
@@ -1221,6 +1267,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               <label
                 :if={field.stored?}
                 class="mt-0.5 inline-flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300"
+                title="When the value comes out empty (such as a query parameter sent as ?lang=), pass nothing instead of empty text, so the called pipeline treats it as not passed."
               >
                 <input type="hidden" name={"#{@prefix}-omit-#{field.name}"} value="false" />
                 <input
@@ -1232,12 +1279,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                   phx-change="omit"
                   phx-target={@myself}
                   class="alternera-check"
-                /> Leave out when empty
+                /> {field.omit_label}
               </label>
             </div>
           </div>
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Values are templates resolved in this exchange, such as <code class="font-mono">{template_example()}</code>; the called pipeline reads them as <code class="font-mono">{input_example()}</code>. A field left empty passes nothing; a value that turns out empty is passed as empty text unless Leave out when empty is ticked.
+            Values are templates resolved in this exchange, such as <code class="font-mono">{template_example()}</code>; the called pipeline reads them as <code class="font-mono">{input_example()}</code>. A field left empty passes nothing; a value that turns out empty is passed as empty text unless Don't pass when empty is ticked.
           </p>
         </div>
 

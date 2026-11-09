@@ -16,9 +16,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   real values, prepares the result for display with the shared masking code
   (`Preview.mask/2`): the URL's query, the headers and the bodies of both
   sides, before and after, redacted as the tenant's recording stores them
-  and masked under the viewer's scope (`MaskingAccess.scope/2`: the
-  tenant's lists, or none for a viewer who may see unmasked values, as on
-  the tests pages). A masked value a step replaced still reads as changed.
+  and masked by the tenant's lists for every viewer, one who may see
+  unmasked values too: the preview has no eye of its own, and such a viewer
+  reveals a value where the exchange is shown (View Exchange,
+  `Components.MaskedValue.peek_button/1`). A masked value a step replaced
+  still reads as changed.
   Nothing is sent or written, which is why a member who may only read the
   pipeline can run it too. The exception is a step that reaches outside the
   proxy (the Request step), run from its card in the editor: under its
@@ -75,7 +77,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   alias AlterneraProxyWeb.CoreComponents
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.BodySample
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Preview
@@ -122,13 +123,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
 
   # A preview that raises must not take the editor, and its unsaved work,
   # down with it.
-  defp preview(pipeline, exchange, user, tenant_id, opts) do
+  defp preview(pipeline, exchange, _user, tenant_id, opts) do
     {marks, opts} = Keyword.pop(opts, :marks, %{})
 
     result =
       pipeline
       |> Preview.run(exchange, opts)
-      |> Preview.mask(MaskingAccess.scope(user, tenant_id), marks)
+      # Masked for every viewer (the moduledoc says why).
+      |> Preview.mask(tenant_id, marks)
 
     {:ok, Map.put(result, :host_pattern, Map.get(pipeline, :host_pattern))}
   rescue

@@ -445,6 +445,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> push_event("flow-refit", %{})}
   end
 
+  def handle_event("show_wrapper", %{"id" => id}, socket) when is_binary(id) do
+    {:noreply,
+     socket
+     |> update(:flow, &FlowState.show_wrapper(&1, id))
+     |> push_event("flow-refit", %{})}
+  end
+
+  def handle_event("hide_wrapper", %{"id" => id}, socket) when is_binary(id) do
+    {:noreply,
+     socket
+     |> update(:flow, &FlowState.hide_wrapper(&1, id))
+     |> push_event("flow-refit", %{})}
+  end
+
   # Edit mode, the draft and the pipeline's settings (`FlowEvents`).
   def handle_event(event, params, socket) do
     user = socket.assigns.current_user

@@ -84,6 +84,19 @@ defmodule AlterneraProxy.Plugins.CallTest do
                })
     end
 
+    test "takes a JSON boolean or number value as its text, and refuses an object" do
+      assert {:ok, %{inputs: [%{name: "a", value: "false"}, %{name: "b", value: "3"}]}} =
+               Call.init(%{
+                 "pipeline_id" => "p",
+                 "inputs" => [%{"name" => "a", "value" => false}, %{"name" => "b", "value" => 3}]
+               })
+
+      assert {:error, ["Call: input 1: the value of a must be text (a template): " <> hint]} =
+               Call.init(%{"pipeline_id" => "p", "inputs" => [%{"name" => "a", "value" => %{}}]})
+
+      assert hint =~ "write a boolean as true or false"
+    end
+
     test "trims the id, and a blank one names nothing" do
       assert {:ok, %{pipeline_id: "p"}} = Call.init(%{"pipeline_id" => " p "})
       assert {:error, [_]} = Call.init(%{"pipeline_id" => "  "})

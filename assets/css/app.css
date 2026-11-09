@@ -539,6 +539,13 @@
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
+  /* One item of a list of fields inside a card: a declared parameter, a
+   * Call step's input. The border keeps it apart in the dark theme too,
+   * where a gray-800 fill would be the card's own. */
+  .alternera-field-group {
+    @apply rounded border border-gray-200 bg-gray-50 p-2 dark:border-gray-700 dark:bg-gray-900/40;
+  }
+
   /* The pipeline flow view (PipelinesLive.Flow, hook FlowCanvas). Nested
    * flexbox lays the steps out; `data-orientation="vertical"` on `.alternera-flow`
    * turns every sequence into a column and every container's lanes into a
@@ -1160,7 +1167,12 @@
     @apply flex flex-wrap items-center gap-2 border-b border-l-4 border-gray-200 border-l-indigo-500 bg-white px-3 py-1.5 text-xs text-gray-700 dark:border-gray-700 dark:border-l-indigo-400 dark:bg-gray-900/60 dark:text-gray-200;
   }
   .alternera-flow-called-by {
-    @apply -mt-2 mb-4 w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
+    @apply w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
+  }
+  /* The pipeline's card and the boxes under it (Called by or Wrapped by,
+   * then Calls): one column, evenly apart. */
+  .alternera-flow-sheets {
+    @apply flex flex-col items-start gap-2;
   }
   .alternera-flow-params {
     @apply w-48 border-indigo-300 dark:border-indigo-700;

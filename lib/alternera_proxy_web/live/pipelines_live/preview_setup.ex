@@ -26,7 +26,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   require Ash.Query
   require Logger
 
-  alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.StepVars
 
@@ -38,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
 
   @typedoc "What `load/5` read for one exchange (`copy_at`: the time of the linked exchange's copy it runs on)."
@@ -272,6 +272,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
     values =
       case setup.inputs
            |> recorded_context(user, tenant_id)
+           |> unmask_context(raw_context(setup.inputs, tenant_id))
            |> context_values(declared_context) do
         context when map_size(context) == 0 -> values
         context -> Map.put(values, :context, context)
@@ -328,30 +329,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   flow view's dry run passes it (`context_values/2`).
   """
   @spec recorded_context(PreviewInputs.t(), term(), String.t()) :: %{String.t() => String.t()}
-  def recorded_context(inputs, user, tenant_id) do
-    written =
-      for pipeline <- Map.get(inputs, :way_in, []),
-          step <- Map.get(pipeline, :steps, []),
-          is_map(step),
-          context = Map.get(step, :context) || Map.get(step, "context"),
-          is_map(context),
-          {name, value} <- context,
-          into: %{},
-          do: {to_string(name), value}
+  def recorded_context(inputs, _user, tenant_id) do
+    raw = raw_context(inputs, tenant_id)
 
-    if written == %{} do
+    if raw == %{} do
       %{}
     else
-      shown = StepVars.shown(written, tenant_id, MaskingAccess.scope(user, tenant_id))
-
-      for {name, value} <- written,
-          not match?(%{"$cut" => true}, value),
-          not redacted_name?(name, tenant_id),
-          text = PreviewInputs.text(value),
-          Map.get(shown, name) == text,
-          into: %{},
-          do: {name, text}
+      # Masked for every viewer: a masked value shows as its token, which
+      # the run turns back into the recorded value (`unmask_context/2`).
+      shown = StepVars.shown(raw, tenant_id, tenant_id)
+      Map.new(raw, fn {name, text} -> {name, shown_text(Map.get(shown, name), text)} end)
     end
+  end
+
+  defp shown_text(shown, _text) when is_binary(shown), do: shown
+  defp shown_text(_shown, text), do: text
+
+  @doc """
+  The context the outer pipelines wrote, as recorded (name => text): the
+  values a run takes where the page shows a token. Never drawn: a cut
+  value or one under a redacted name is left out.
+  """
+  @spec raw_context(PreviewInputs.t(), String.t()) :: %{String.t() => String.t()}
+  def raw_context(inputs, tenant_id) do
+    for pipeline <- Map.get(inputs, :way_in, []),
+        step <- Map.get(pipeline, :steps, []),
+        is_map(step),
+        context = Map.get(step, :context) || Map.get(step, "context"),
+        is_map(context),
+        {name, value} <- context,
+        name = to_string(name),
+        not match?(%{"$cut" => true}, value),
+        not redacted_name?(name, tenant_id),
+        into: %{},
+        do: {name, PreviewInputs.text(value)}
+  end
+
+  @doc """
+  `values` (name => text, as a Context row holds it) with each value still
+  the mask token put back to the recorded one (`raw_context/2`): a masked
+  value left alone runs as recorded, as a masked header does.
+  """
+  @spec unmask_context(%{String.t() => term()}, %{String.t() => String.t()}) :: map()
+  def unmask_context(values, raw) do
+    Map.new(values, fn {name, value} ->
+      if MaskedValue.token?(value) and Map.has_key?(raw, name),
+        do: {name, Map.fetch!(raw, name)},
+        else: {name, value}
+    end)
   end
 
   defp redacted_name?(name, tenant_id) do
@@ -392,8 +417,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   Read-only: the flow view lists them on its Request end.
   """
   @spec input_rows(PreviewInputs.t(), term(), String.t()) :: [map()]
-  def input_rows(inputs, user, tenant_id) do
-    scope = MaskingAccess.scope(user, tenant_id)
+  def input_rows(inputs, _user, tenant_id) do
+    # Masked for every viewer, one who may see unmasked values too.
+    scope = tenant_id
     marks = Map.get(inputs, :marks, %{})
 
     for group <- [:start, :inner], input <- Map.get(inputs, group, []) do

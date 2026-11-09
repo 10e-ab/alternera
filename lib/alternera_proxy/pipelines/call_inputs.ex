@@ -59,6 +59,10 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   @spec parse(term(), :request | :response | :answer) :: {:ok, [input()]} | {:error, String.t()}
   defdelegate parse(inputs, direction), to: Inputs
 
+  @doc "A stored value as its text (`Plugin.Provisional.Inputs.value_text/1`)."
+  @spec value_text(term()) :: {:ok, String.t()} | :error
+  defdelegate value_text(value), to: Inputs
+
   @doc "The value templates of stored `inputs` (`Plugin.Provisional.Inputs.exchange_templates/1`)."
   @spec exchange_templates(term()) :: [{String.t(), String.t()}]
   defdelegate exchange_templates(inputs), to: Inputs

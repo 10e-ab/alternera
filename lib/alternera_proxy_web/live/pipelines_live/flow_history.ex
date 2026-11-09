@@ -469,6 +469,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
          %{
            fresh
            | show_wrappers?: state.show_wrappers?,
+             hidden_wrappers: Map.get(state, :hidden_wrappers) || MapSet.new(),
              show_calls?: state.show_calls?,
              show_result?: state.show_result?,
              layout: state.layout,
