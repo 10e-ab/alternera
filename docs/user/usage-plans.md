@@ -90,3 +90,9 @@ today's and this month's quota at each site and at the forward proxy port,
 named by `proxy_user_id` or by its caller key. `reset_caller_usage` starts
 the caller again everywhere: a full burst on every node and nothing used
 of today's or this month's quota. It changes no plan, and needs no licence.
+
+Each recorded exchange keeps the caller and the plan it was counted
+against, refused ones included, so [Search](app:/search) shows a
+caller's traffic over any time range: the **Caller** filter, and the
+**caller** and **plan** levels of the tree (see [per-caller
+usage](search.md#per-caller-usage)).

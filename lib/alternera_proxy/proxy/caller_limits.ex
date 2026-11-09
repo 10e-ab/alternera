@@ -66,16 +66,36 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   """
   @spec check(String.t() | nil, scope(), map() | nil, String.t() | tuple() | nil, keyword()) ::
           :unlimited | {:ok, fields()} | {:refuse, reason(), pos_integer(), fields()}
-  def check(tenant_id, scope, auth_info, client_ip, opts \\ []) do
+  def check(tenant_id, scope, auth_info, client_ip, opts \\ []),
+    do: tenant_id |> check_with_plan(scope, auth_info, client_ip, opts) |> elem(0)
+
+  @doc """
+  `check/5`, with the id of the plan the request was counted against (nil
+  when it was not counted): the codecs record it on the exchange
+  (`Proxy.RecordedCaller`), the refused ones as well.
+  """
+  @spec check_with_plan(
+          String.t() | nil,
+          scope(),
+          map() | nil,
+          String.t() | tuple() | nil,
+          keyword()
+        ) ::
+          {:unlimited | {:ok, fields()} | {:refuse, reason(), pos_integer(), fields()},
+           String.t() | nil}
+  def check_with_plan(tenant_id, scope, auth_info, client_ip, opts \\ []) do
     plans = Keyword.get(opts, :plans, Plans.table())
 
     with caller_key when is_binary(caller_key) <- Variables.caller_key(auth_info, client_ip),
          %{} = plan <- Plans.plan_for(plans, tenant_id, scope, auth_info) do
-      plan
-      |> count({tenant_id, bucket(scope), caller_key}, opts)
-      |> tap(&refused(&1, plan, tenant_id, scope))
+      result =
+        plan
+        |> count({tenant_id, bucket(scope), caller_key}, opts)
+        |> tap(&refused(&1, plan, tenant_id, scope))
+
+      {result, plan.id}
     else
-      _ -> :unlimited
+      _ -> {:unlimited, nil}
     end
   end
 

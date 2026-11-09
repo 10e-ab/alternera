@@ -28,6 +28,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   alias AlterneraProxy.Proxy.ExchangeBuffer
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Proxy.Response
@@ -59,6 +60,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
 
     # Get tenant_id from auth_info for tenant-specific redaction
     tenant_id = Map.get(auth_info, :tenant_id)
+    caller = RecordedCaller.fields(auth_info)
 
     # Measure header redaction
     header_redact_start = System.monotonic_time(:microsecond)
@@ -149,6 +151,10 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       tenant_id: Map.get(auth_info, :tenant_id),
       auth_method: Map.get(auth_info, :method),
       auth_ip: Map.get(auth_info, :ip),
+      # Who the caller was (`Proxy.RecordedCaller`).
+      caller_key: caller.caller_key,
+      caller_name: caller.caller_name,
+      usage_plan_id: caller.usage_plan_id,
       # Client protocol - defaults to HTTP/1.1, can be overridden by request_data
       client_protocol: Map.get(request_data, :client_protocol, "HTTP/1.1"),
       # Spy test info (if this request matched an spy test)
@@ -416,6 +422,9 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       direction: Map.get(prepared_request, :direction, :forward),
       reverse_site_id: Map.get(prepared_request, :reverse_site_id),
       proxy_user_id: prepared_request.proxy_user_id,
+      caller_key: Map.get(prepared_request, :caller_key),
+      caller_name: Map.get(prepared_request, :caller_name),
+      usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       request_text_body: request_text,
       request_binary_body: request_binary,
       request_body_file_path: nil,
@@ -1447,6 +1456,9 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       responded_at: DateTime.utc_now(),
       # Common
       proxy_user_id: prepared_request.proxy_user_id,
+      caller_key: Map.get(prepared_request, :caller_key),
+      caller_name: Map.get(prepared_request, :caller_name),
+      usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       tenant_id: prepared_request.tenant_id,
       # Pipelines tracking
       pipelines_applied: Map.get(prepared_request, :pipelines_applied, false),
@@ -1530,6 +1542,9 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       responded_at: DateTime.utc_now(),
       # Common
       proxy_user_id: prepared_request.proxy_user_id,
+      caller_key: Map.get(prepared_request, :caller_key),
+      caller_name: Map.get(prepared_request, :caller_name),
+      usage_plan_id: Map.get(prepared_request, :usage_plan_id),
       tenant_id: prepared_request.tenant_id,
       # Pipelines tracking
       pipelines_applied: Map.get(prepared_request, :pipelines_applied, false),
@@ -2114,6 +2129,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
     # 'forward'); builders that predate the field omit it.
     |> Map.update(:direction, "forward", &direction_to_string/1)
     |> Map.update(:reverse_site_id, nil, &dump_uuid/1)
+    |> Map.update(:usage_plan_id, nil, &dump_uuid/1)
     # Feature 038: nullable text columns; atoms from the streaming ctx.
     |> Map.update(:termination, nil, &atom_to_string/1)
     |> Map.update(:termination_phase, nil, &atom_to_string/1)

@@ -77,6 +77,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
     |> Ash.update!(authorize?: false)
   end
 
+  @caller_columns "caller_key, caller_name, usage_plan_id::text"
+
   defp get(ctx, path, headers \\ []),
     do: h1_request(ctx.http_port, "GET", path, [{"Host", ctx.host} | headers])
 
@@ -108,6 +110,20 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
                  "status_code, termination, termination_reason, upstream"
                )
     end)
+
+    # Who the caller was and the plan it was counted against
+    # (`Proxy.RecordedCaller`), on the passing and the refused request alike.
+    caller = [
+      "user:" <> ctx.user.id,
+      ctx.user.display_name,
+      plan.id
+    ]
+
+    for path <- ["/rate-1", "/rate-3"] do
+      assert_eventually(fn ->
+        assert [^caller] = exchange_rows(ctx.tenant.id, path, @caller_columns)
+      end)
+    end
   end
 
   test "an answer the proxy writes itself carries the fields too", ctx do
@@ -169,6 +185,20 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
     assert {:ok, %{status: 429}} = get(ctx, "/anon-2")
     # The signed-in caller is on no plan.
     assert {:ok, %{status: 200}} = get(ctx, "/anon-signed-in", signed_in(ctx))
+
+    # The anonymous caller is recorded with its plan and no caller (its
+    # address is `client_ip`); the signed-in one with no plan.
+    assert_eventually(fn ->
+      assert [[nil, nil, plan_id]] = exchange_rows(ctx.tenant.id, "/anon-2", @caller_columns)
+      assert plan_id == plan.id
+    end)
+
+    user_key = "user:" <> ctx.user.id
+
+    assert_eventually(fn ->
+      assert [[^user_key, _name, nil]] =
+               exchange_rows(ctx.tenant.id, "/anon-signed-in", @caller_columns)
+    end)
 
     # An open site is never counted, even with a default plan for callers
     # that sign in: it signs no one in.

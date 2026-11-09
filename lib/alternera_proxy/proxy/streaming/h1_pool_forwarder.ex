@@ -66,6 +66,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.ReverseSignIn
@@ -717,7 +718,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp limited_request(state, parsed, client_ip) do
     scope = Map.get(state, :reverse) || :forward
 
-    case CallerLimits.check(state.tenant_id, scope, state.auth_info, client_ip) do
+    {result, plan_id} =
+      CallerLimits.check_with_plan(state.tenant_id, scope, state.auth_info, client_ip)
+
+    # The plan goes on the recording, a refused request's too
+    # (`Proxy.RecordedCaller`).
+    state = %{state | auth_info: RecordedCaller.put_plan(state.auth_info, plan_id)}
+
+    case result do
       :unlimited ->
         admitted_request(state, parsed)
 
@@ -1711,6 +1719,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       outbound_connection_id: conn && conn.outbound_record_id,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      caller: RecordedCaller.fields(state.auth_info),
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -3402,6 +3411,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       upstream_called: false,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      caller: RecordedCaller.fields(state.auth_info),
       # T103: a mock match carries the matched test's id (stamped on
       # `parsed` by the serve path). Thread it so the recording records
       # `test_executed: true` + `executed_test_id` — mocks have no
@@ -7992,6 +8002,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      caller: RecordedCaller.fields(state.auth_info),
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -11424,6 +11435,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       outbound_connection_id: nil,
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      caller: RecordedCaller.fields(state.auth_info),
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state),
@@ -11579,6 +11591,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # for streaming exchanges with parity to the legacy path.
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
+      caller: RecordedCaller.fields(state.auth_info),
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)

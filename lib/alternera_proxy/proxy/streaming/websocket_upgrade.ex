@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
@@ -1956,6 +1957,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
         # `traceparent`, read by the HTTP/1.1 door (`Proxy.TraceContext`).
         trace_id: Map.get(parsed, :trace_id)
       }
+      |> Map.merge(RecordedCaller.fields(Map.get(state, :auth_info)))
       |> put_reverse_exchange_fields(state)
       |> put_pipeline_fields(parsed)
       |> put_spy_test_info(parsed, status, response_headers_list, response_time_us, body)

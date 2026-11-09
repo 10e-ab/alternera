@@ -1018,6 +1018,21 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
                    "status_code, termination, termination_reason, upstream"
                  )
       end)
+
+      # Who the stream's caller was and its plan (`Proxy.RecordedCaller`),
+      # on the passing and the refused stream alike.
+      caller = ["user:" <> ctx.user.id, ctx.user.display_name, plan.id]
+
+      for path <- ["/h2-limited-ok", "/h2-limited-refused"] do
+        assert_eventually(fn ->
+          assert [^caller] =
+                   exchange_rows(
+                     ctx.tenant.id,
+                     path,
+                     "caller_key, caller_name, usage_plan_id::text"
+                   )
+        end)
+      end
     end
 
     test "a pipeline matches the groups of the stream's caller", ctx do
