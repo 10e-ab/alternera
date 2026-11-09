@@ -14,7 +14,12 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   New conversations start on it (`Access.for_user/2`); a conversation keeps
   the backend it started on. The card also holds the user's own switch for
   the pipeline editor's Suggest (`pipeline_suggestions`,
-  `Assistant.Completion`), which the tenant's switch overrides.
+  `Assistant.Completion`), which the tenant's switch overrides, and the
+  groups of card tools that run without a permission card for them
+  (`assistant_auto_approve`, `Assistant.AutoApprove`). Only the groups the
+  current tenant allows are offered; a group chosen in another tenant and
+  not offered here is kept on save, since the choice is one list across
+  tenants.
 
   Both pages save on change, as the theme does: every change writes the
   card's fields at once and shows **Saved** in its header (an error is a
@@ -30,8 +35,13 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   require Logger
   import AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxy.Assistant.Access
+  alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.Backends
-  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1, setting_check: 1]
+  alias AlterneraProxy.Assistant.TenantConfig
+
+  import AlterneraProxyWeb.Components.SettingRow,
+    only: [setting_row: 1, setting_check: 1, chip_group: 1]
+
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   @editor_layout_options [
@@ -91,8 +101,25 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   defp assistant_params(user) do
     %{
       "backend" => user.assistant_backend || "",
-      "pipeline_suggestions" => to_string(user.pipeline_suggestions != false)
+      "pipeline_suggestions" => to_string(user.pipeline_suggestions != false),
+      "auto_approve" => Enum.map(AutoApprove.clean(user.assistant_auto_approve), &to_string/1)
     }
+  end
+
+  # The groups the current tenant lets members run without a card.
+  defp auto_approve_offered(user) do
+    case user.current_tenant_id do
+      nil -> []
+      tenant_id -> TenantConfig.get(tenant_id).auto_approve
+    end
+  end
+
+  # What the chips post, plus the stored groups that are not offered here.
+  defp auto_approve_value(params, user) do
+    offered = auto_approve_offered(user)
+    picked = Enum.filter(AutoApprove.clean(params["auto_approve"]), &(&1 in offered))
+    kept = Enum.reject(AutoApprove.clean(user.assistant_auto_approve), &(&1 in offered))
+    AutoApprove.clean(picked ++ kept)
   end
 
   # "" = the default, then the backends offered in the current tenant, plus
@@ -112,6 +139,11 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
       Enum.map(usable, &{Backends.label(&1), &1}) ++ stale
   end
 
+  defp auto_approve_options(user) do
+    offered = auto_approve_offered(user)
+    for {group, label} <- AutoApprove.labels(), group in offered, do: {to_string(group), label}
+  end
+
   defp blank_to_nil(value) when value in [nil, ""], do: nil
   defp blank_to_nil(value), do: value
 
@@ -120,6 +152,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
     |> assign(:assistant_form, to_form(params, as: :assistant))
     |> assign(:assistant_errors, errors)
     |> assign(:assistant_backend_options, backend_options(socket.assigns.current_user))
+    |> assign(:auto_approve_options, auto_approve_options(socket.assigns.current_user))
   end
 
   # The backend validation names the field.
@@ -142,7 +175,8 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
     if assistant_card?(current_user) do
       attrs = %{
         assistant_backend: blank_to_nil(params["backend"]),
-        pipeline_suggestions: params["pipeline_suggestions"] == "true"
+        pipeline_suggestions: params["pipeline_suggestions"] == "true",
+        assistant_auto_approve: auto_approve_value(params, current_user)
       }
 
       case Ash.update(current_user, attrs,

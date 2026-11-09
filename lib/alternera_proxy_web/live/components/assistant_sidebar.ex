@@ -1350,7 +1350,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       <span>
         <span class="font-mono">{tool_label(@row.tool_name)}</span>
         <span :if={@row.input_summary} class="font-mono">{@row.input_summary}</span>
-        — {permission_outcome(@row.outcome)}
+        — {permission_note(@row)}
       </span>
     </div>
     """
@@ -1606,6 +1606,15 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   defp tool_label(nil), do: "tool"
   defp tool_label(@proxy_tool_prefix <> name), do: name
   defp tool_label(name), do: name
+
+  # A call that ran with no card says why: allowed for this session, or by
+  # the user's settings (`Assistant.AutoApprove`). A card's own note
+  # ("allowed in the sidebar") stays the plain outcome.
+  defp permission_note(%{outcome: :allowed, result_preview: "allowed " <> rest = note})
+       when binary_part(rest, 0, 3) in ["for", "by "],
+       do: note
+
+  defp permission_note(row), do: permission_outcome(row.outcome)
 
   defp permission_outcome(:pending), do: "waiting for an answer"
   defp permission_outcome(:allowed), do: "allowed"

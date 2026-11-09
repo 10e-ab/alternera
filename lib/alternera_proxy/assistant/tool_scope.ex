@@ -353,125 +353,142 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :search_user_docs
   ]
 
-  # Offered, but asked first through the permission card. An explicit list,
-  # not a name match: tool_scope_test.exs fails for a new delete-like or
-  # settings tool that is not on it.
-  @needs_card [
-    :create_pipeline_release,
-    :activate_pipeline_release,
-    :discard_pipeline_release,
-    :revoke_release_preview_token,
-    # Deletes
-    :delete_pipeline,
-    :delete_test,
-    :delete_scenario,
-    :delete_variable,
-    :delete_auth_profile,
-    :delete_proxy_user,
-    :update_proxy_user_api_key,
-    :delete_proxy_user_api_key,
-    :update_trusted_issuer,
-    :delete_trusted_issuer,
-    :update_usage_plan,
-    :delete_usage_plan,
-    :reset_caller_usage,
-    :delete_proxy_user_jwt_subject,
-    :rotate_caller_signing_key,
-    :delete_tenant_certificate,
-    :delete_proxy_client_cert,
-    :delete_upstream_ca_cert,
-    :delete_upstream_client_cert,
-    :delete_reverse_site,
-    :delete_server_certificate,
-    :delete_saved_search,
-    :delete_store_entry,
-    :clear_store,
+  # Offered, but asked first through the permission card, in the groups a
+  # tenant admin and a member may let run without one (`card_groups/0`,
+  # `AlterneraProxy.Assistant.AutoApprove`). An explicit list, not a name
+  # match: tool_scope_test.exs fails for a new delete-like or settings tool
+  # that is not on it, and for a card tool in no group or in two.
+  @card_groups [
+    # Saves that take effect on live traffic, or that later conversations
+    # copy.
+    writes: [
+      # Pipeline saves: while the tenant runs interpreted (the default) a
+      # saved pipeline serves traffic at once. Edits inside a draft
+      # (apply_editing_ops) stay pre-approved; only the save goes live.
+      :create_pipeline,
+      :update_pipeline,
+      :save_pipeline_text,
+      :commit_editing_session,
+      :create_pipeline_release,
+      :activate_pipeline_release,
+      # A tenant recipe is what the assistant copies in every conversation
+      # of the tenant after it: the user sees it before it is kept.
+      :save_recipe,
+      # Live at once as well: an enabled mock or spy answers real clients, and
+      # a variable is read by live pipelines and auth profiles.
+      :create_test,
+      :update_test,
+      # A review verdict is the save: no draft, and a dismissal hides the
+      # change from later checks. Restoring one writes at once too.
+      :apply_review_verdict,
+      :restore_dismissed_change,
+      :create_variable,
+      :update_variable,
+      # The same, made from a recorded exchange: both create enabled records.
+      :create_test_from_exchange,
+      :create_pipeline_from_exchange,
+      # Pipeline test writes (spec 067): a test, its verdicts, its saved
+      # answers and its schedules. A run only stores its result: no card.
+      :create_pipeline_test,
+      :update_pipeline_test,
+      :accept_pipeline_test_result,
+      :ignore_pipeline_test_field,
+      :update_pipeline_test_answer,
+      :ignore_pipeline_test_update_field,
+      :dismiss_pipeline_test_update,
+      :set_pipeline_test_schedule,
+      :update_pipeline_test_schedule
+    ],
+    # Deletes: none can be taken back.
+    deletes: [
+      :discard_pipeline_release,
+      :delete_pipeline,
+      :delete_test,
+      :delete_scenario,
+      :delete_variable,
+      :delete_auth_profile,
+      :delete_proxy_user,
+      :delete_proxy_user_api_key,
+      :delete_trusted_issuer,
+      :delete_usage_plan,
+      :delete_proxy_user_jwt_subject,
+      :delete_tenant_certificate,
+      :delete_proxy_client_cert,
+      :delete_upstream_ca_cert,
+      :delete_upstream_client_cert,
+      :delete_reverse_site,
+      :delete_server_certificate,
+      :delete_saved_search,
+      :delete_store_entry,
+      :clear_store,
+      :delete_pipeline_test,
+      :delete_pipeline_test_schedule
+    ],
     # Tenant settings
-    :update_store_config,
-    :update_tenant_basic,
-    :update_tenant_connection_quota,
-    :update_tenant_monitor,
-    :update_tenant_store,
-    :update_tenant_pool,
-    :update_tenant_protocol,
-    :update_tenant_rate_limits,
-    :update_tenant_recording,
-    :update_tenant_retention,
-    :update_tenant_reverse_proxy,
-    :update_tenant_storage,
-    :update_tenant_testing,
-    :update_tenant_tree_views,
-    # Trust and routing: which certificates and CAs are trusted or presented,
-    # which hostnames the proxy answers, which compiled version serves
-    # traffic, which token an auth profile sends upstream
-    :create_upstream_ca_cert,
-    :create_upstream_client_cert,
-    # Turning a root back on, unblocking, or letting removed roots be
-    # trusted again widens what the tenant trusts
-    :set_tenant_root_trusted,
-    :set_tenant_trust_options,
-    :unblock_certificate_for_tenant,
-    # A client certificate that may then authenticate to the proxy
-    :create_proxy_client_cert,
-    :upload_server_certificate,
-    :generate_server_certificate,
-    :activate_tenant_certificate,
-    :deactivate_tenant_certificate,
-    :activate_proxy_client_cert,
-    :deactivate_proxy_client_cert,
-    :activate_upstream_client_cert,
-    :deactivate_upstream_client_cert,
-    :create_reverse_site,
-    :update_reverse_site,
-    :activate_compiled_pipelines,
-    :deactivate_compiled_pipelines,
-    :set_auth_profile_token,
-    # These set the same token, and also the hosts it is sent to and where
-    # it is fetched from: pre-approving them would bypass the card above.
-    :create_auth_profile,
-    :update_auth_profile,
-    # Pipeline saves: while the tenant runs interpreted (the default) a
-    # saved pipeline serves traffic at once. Edits inside a draft
-    # (apply_editing_ops) stay pre-approved; only the save goes live.
-    :create_pipeline,
-    :update_pipeline,
-    :save_pipeline_text,
-    :commit_editing_session,
-    # A tenant recipe is what the assistant copies in every conversation
-    # of the tenant after it: the user sees it before it is kept.
-    :save_recipe,
+    settings: [
+      :update_store_config,
+      :update_tenant_basic,
+      :update_tenant_connection_quota,
+      :update_tenant_monitor,
+      :update_tenant_store,
+      :update_tenant_pool,
+      :update_tenant_protocol,
+      :update_tenant_rate_limits,
+      :update_tenant_recording,
+      :update_tenant_retention,
+      :update_tenant_reverse_proxy,
+      :update_tenant_storage,
+      :update_tenant_testing,
+      :update_tenant_tree_views
+    ],
+    # Trust, access and routing: which certificates and CAs are trusted or
+    # presented, which callers get in and how far, which hostnames the
+    # proxy answers, which compiled version serves traffic, which token an
+    # auth profile sends upstream.
+    trust: [
+      :revoke_release_preview_token,
+      :update_proxy_user_api_key,
+      :update_trusted_issuer,
+      :update_usage_plan,
+      :reset_caller_usage,
+      :rotate_caller_signing_key,
+      :create_upstream_ca_cert,
+      :create_upstream_client_cert,
+      # Turning a root back on, unblocking, or letting removed roots be
+      # trusted again widens what the tenant trusts
+      :set_tenant_root_trusted,
+      :set_tenant_trust_options,
+      :unblock_certificate_for_tenant,
+      # A client certificate that may then authenticate to the proxy
+      :create_proxy_client_cert,
+      :upload_server_certificate,
+      :generate_server_certificate,
+      :activate_tenant_certificate,
+      :deactivate_tenant_certificate,
+      :activate_proxy_client_cert,
+      :deactivate_proxy_client_cert,
+      :activate_upstream_client_cert,
+      :deactivate_upstream_client_cert,
+      :create_reverse_site,
+      :update_reverse_site,
+      :activate_compiled_pipelines,
+      :deactivate_compiled_pipelines,
+      :set_auth_profile_token,
+      # These set the same token, and also the hosts it is sent to and where
+      # it is fetched from: pre-approving them would bypass the card above.
+      :create_auth_profile,
+      :update_auth_profile
+    ],
     # Real outbound calls from the proxy's position on the network, whose
     # answer goes back to the agent: the agent can set their target without
     # a card, so these ask before anything is sent.
-    :run_scenario,
-    :run_pipeline_step,
-    # Live at once as well: an enabled mock or spy answers real clients, and
-    # a variable is read by live pipelines and auth profiles.
-    :create_test,
-    :update_test,
-    # A review verdict is the save: no draft, and a dismissal hides the
-    # change from later checks. Restoring one writes at once too.
-    :apply_review_verdict,
-    :restore_dismissed_change,
-    :create_variable,
-    :update_variable,
-    # The same, made from a recorded exchange: both create enabled records.
-    :create_test_from_exchange,
-    :create_pipeline_from_exchange,
-    # Pipeline test writes (spec 067): a test, its verdicts, its saved
-    # answers and its schedules. A run only stores its result: no card.
-    :create_pipeline_test,
-    :update_pipeline_test,
-    :delete_pipeline_test,
-    :accept_pipeline_test_result,
-    :ignore_pipeline_test_field,
-    :update_pipeline_test_answer,
-    :ignore_pipeline_test_update_field,
-    :dismiss_pipeline_test_update,
-    :set_pipeline_test_schedule,
-    :update_pipeline_test_schedule,
-    :delete_pipeline_test_schedule
+    outbound: [
+      :run_scenario,
+      :run_pipeline_step
+    ]
   ]
+
+  @needs_card Enum.flat_map(@card_groups, &elem(&1, 1))
 
   @pre_approved (@offered ++ @traffic_tools) -- @needs_card
 
@@ -498,6 +515,24 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   """
   @spec needs_card() :: [atom()]
   def needs_card, do: @needs_card
+
+  @doc """
+  `needs_card/0` in its groups, in order: `:writes` (saves that go live),
+  `:deletes`, `:settings` (the tenant's settings), `:trust` (trust, access
+  and routing) and `:outbound` (requests sent from the proxy). Each card
+  tool is in exactly one. `AlterneraProxy.Assistant.AutoApprove` lets a
+  group run without a card.
+  """
+  @spec card_groups() :: [{atom(), [atom()]}]
+  def card_groups, do: @card_groups
+
+  @doc "The group of a card tool, or nil for a tool that needs no card."
+  @spec card_group(atom()) :: atom() | nil
+  for {group, tools} <- @card_groups, tool <- tools do
+    def card_group(unquote(tool)), do: unquote(group)
+  end
+
+  def card_group(_tool), do: nil
 
   @doc "The offered and traffic tools that run without a card."
   @spec pre_approved() :: [atom()]

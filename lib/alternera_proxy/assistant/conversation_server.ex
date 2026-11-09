@@ -89,6 +89,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Agent.Claude
+  alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.ContextOverrides
@@ -597,14 +598,28 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
-  # Allowed for this session comes first: the agent's parallel calls arrive
-  # while a card is open, and a granted one needs no card of its own.
+  # Allowed for this session, then the user's auto-approval settings
+  # (`AutoApprove`), come first: the agent's parallel calls arrive while a
+  # card is open, and a granted one needs no card of its own.
   def handle_call({:ask_permission, request}, from, state) do
     {title, target, _change} = details = card_details(state, request.tool_name, request.input)
 
+    auto =
+      AutoApprove.allowed?(
+        request.tool_name,
+        state.conversation.user_id,
+        state.conversation.tenant_id
+      )
+
     cond do
       MapSet.member?(state.session_grants, session_grant(request.tool_name, target)) ->
-        record_session_allowed(state, request, title, target)
+        record_allowed(state, request, title, target, "allowed for this session")
+        {:reply, {:ok, :allowed}, state}
+
+      match?({:ok, _group}, auto) ->
+        {:ok, group} = auto
+        reason = "allowed by your settings (#{AutoApprove.label(group)})"
+        record_allowed(state, request, title, target, reason)
         {:reply, {:ok, :allowed}, state}
 
       state.pending ->
@@ -1389,7 +1404,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     do: %{state | session_grants: MapSet.put(state.session_grants, grant)}
 
   # No card, but the transcript still says what ran and why.
-  defp record_session_allowed(state, request, title, target) do
+  defp record_allowed(state, request, title, target, reason) do
     turn_id = state.turn && state.turn.id
 
     row =
@@ -1399,12 +1414,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         tool_name: request.tool_name,
         tool_use_id: request[:tool_use_id],
         input_summary: truncate(row_summary(request, title, target)),
-        outcome: :allowed
+        outcome: :allowed,
+        result_preview: reason
       })
 
-    Logger.info(
-      "Assistant conversation #{state.conversation.id}: #{request.tool_name} allowed for this session"
-    )
+    Logger.info("Assistant conversation #{state.conversation.id}: #{request.tool_name} #{reason}")
 
     broadcast(state, {:message, turn_id, row})
   end

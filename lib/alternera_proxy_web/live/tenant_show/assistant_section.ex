@@ -8,7 +8,9 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   `RecipesSection`.
 
   It holds the tenant's switch, whether the Text layouts (pipelines and tests)
-  offer Suggest (`pipeline_suggestions`, `Assistant.Completion`), who may
+  offer Suggest (`pipeline_suggestions`, `Assistant.Completion`), which
+  groups of card tools members may let run without a permission card
+  (`auto_approve`, `Assistant.AutoApprove`), who may
   use it (the `users` rule, shown
   only with the `:multi_user` gate: without it there is one user), the
   backends the installation shares with tenants (`Backends.usable/0` and
@@ -70,12 +72,15 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1, settings_section: 1]
+  import AlterneraProxyWeb.Components.SettingRow,
+    only: [setting_row: 1, settings_section: 1, chip_group: 1]
+
   import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
   require Logger
 
   alias AlterneraProxy.Assistant.Access
+  alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.ErrorMessage
@@ -303,6 +308,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       Map.new(TenantConfig.api_backends(), &{&1, Access.tenant_problem(tenant_id, &1)})
     )
     |> assign(:default_options, default_options(tenant_id, user, multi_user?))
+    |> assign(:auto_approve_options, auto_approve_options())
     |> assign(:saved_params, form_params(config, socket.assigns.tenant))
     |> assign(:typed_api_keys, fn -> %{} end)
     |> then(&assign_form(&1, &1.assigns.saved_params, %{}))
@@ -353,11 +359,18 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   # does not post (the users rule and the backends without `:multi_user`) is
   # not on screen and not compared.
   defp changed_fields(params, saved) do
-    for {key, stored} <- saved,
-        value = params[key],
-        is_binary(value) and String.trim(value) != String.trim(stored),
-        do: key
+    for {key, stored} <- saved, value = params[key], differs?(value, stored), do: key
   end
+
+  # A chip group posts a list (with a hidden "" first); its order is not a
+  # change.
+  defp differs?(value, stored) when is_list(value) and is_list(stored),
+    do: AutoApprove.clean(value) != AutoApprove.clean(stored)
+
+  defp differs?(value, stored) when is_binary(value) and is_binary(stored),
+    do: String.trim(value) != String.trim(stored)
+
+  defp differs?(_value, _stored), do: false
 
   # What one of the tenant's own backends is, under its name.
   defp own_backend_description("anthropic_api"),
@@ -398,6 +411,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     %{
       "enabled" => to_string(config.enabled),
       "pipeline_suggestions" => to_string(config.pipeline_suggestions),
+      "auto_approve" => Enum.map(config.auto_approve, &Atom.to_string/1),
       "users" => to_string(config.users),
       "default_backend" => config.default_backend || "",
       "anthropic_api_enabled" => to_string(anthropic["enabled"] == true),
@@ -564,7 +578,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   defp put_params(params, %{assigns: %{multi_user?: false}}),
     do: %{
       enabled: params["enabled"] == "true",
-      pipeline_suggestions: params["pipeline_suggestions"] == "true"
+      pipeline_suggestions: params["pipeline_suggestions"] == "true",
+      auto_approve: AutoApprove.clean(params["auto_approve"])
     }
 
   defp put_params(params, socket) do
@@ -598,6 +613,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     base = %{
       enabled: params["enabled"] == "true",
       pipeline_suggestions: params["pipeline_suggestions"] == "true",
+      auto_approve: AutoApprove.clean(params["auto_approve"]),
       backends: backends,
       default_backend: params["default_backend"] || "",
       anthropic_api_key: params["anthropic_api_key"] || "",
@@ -669,6 +685,14 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   defp notify_parent(msg), do: send(self(), {:settings_tab_notify, msg})
 
   ## Template helpers
+
+  defp auto_approve_options,
+    do: Enum.map(AutoApprove.labels(), fn {group, label} -> {Atom.to_string(group), label} end)
+
+  defp auto_approve_label([]), do: "Nothing: every card asks"
+
+  defp auto_approve_label(groups),
+    do: Enum.map_join(groups, ", ", &AutoApprove.label/1)
 
   defp users_label(users) do
     value = to_string(users)

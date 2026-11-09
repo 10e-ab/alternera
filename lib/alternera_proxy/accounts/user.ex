@@ -979,10 +979,16 @@ defmodule AlterneraProxy.Accounts.User do
         :assistant_sidebar_open,
         :assistant_show_tools,
         :assistant_backend,
-        :pipeline_suggestions
+        :pipeline_suggestions,
+        :assistant_auto_approve
       ]
 
       require_atomic? false
+
+      # Which card tools run without asking: the assistant may not widen
+      # what it may do unasked (`Assistant.AutoApprove`).
+      validate {AlterneraProxy.Assistant.Validations.NotByAssistant,
+                fields: [:assistant_auto_approve]}
 
       validate one_of(:assistant_backend, ["claude_code", "anthropic_api", "openai_api"]) do
         where present(:assistant_backend)
@@ -1521,6 +1527,14 @@ defmodule AlterneraProxy.Accounts.User do
       default true
       allow_nil? false
       public? true
+    end
+
+    attribute :assistant_auto_approve, {:array, :atom} do
+      description "The groups of the assistant's card tools this user lets run without a permission card, where the tenant allows them (`Assistant.AutoApprove`): writes, deletes, settings, trust, outbound."
+      default []
+      allow_nil? false
+      public? true
+      constraints items: [one_of: [:writes, :deletes, :settings, :trust, :outbound]]
     end
 
     attribute :assistant_sidebar_open, :boolean do

@@ -159,6 +159,9 @@ with `scripts/assistant_spike.sh`:
   card (spike, 2.1.316). An `ask` rule holds in every mode, so these tools
   reach the permission tool whatever the conversation's mode. In `auto` the
   classifier still decides built-in tools and the user's other MCP servers.
+  Which of these a user lets run without a card is the proxy's decision,
+  made when the permission tool is called (see "The permission card"),
+  so the rules never change with that setting.
 * `--permission-prompt-tool mcp__alternera_proxy__assistant_permission`
   and `--allowedTools` listing, comma-separated, the permission tool and
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
@@ -1142,6 +1145,27 @@ tool's grant is the tool, as each call names another pipeline or setting; any
 other tool's is `{tool, target}`, so that allowing one command or file does
 not allow the tool. The grants live in the server process only and a tenant switch clears
 them.
+
+After the session grants, `ask_permission` asks `Assistant.AutoApprove.allowed?/3`
+whether the user's settings let the call run without a card. The card
+tools fall into five groups, `ToolScope.card_groups/0` (`:writes`,
+`:deletes`, `:settings`, `:trust`, `:outbound`; `needs_card/0` is their
+concatenation and `tool_scope_test.exs` fails for a tool in no group or
+two). A group runs without a card when it is in both the tenant's
+ceiling, `TenantSettings.auto_approve` (every group by default, and the
+migration gives existing rows every group too), and the user's own
+`assistant_auto_approve` (empty by default, one list across tenants). The
+user row is read afresh on each ask, so a change on the Settings page
+counts from the agent's next call, mid-turn included. Such a call is
+allowed at once with a `:permission` row whose `result_preview` names the
+group, and the sidebar shows that reason. This is the one point both
+kinds of backend reach: the coding agent keeps its `ask` rules (the CLI
+calls `assistant_permission` in every mode, `auto` included), and
+`Turn.Api` asks `Permissions.ask/2` for every tool outside
+`pre_approved/0`. Built-in tools and the user's other MCP servers are not
+covered. `Validations.NotByAssistant` refuses both settings to a
+conversation key, on `update_assistant_preferences` and on the tenant's
+`put`.
 
 === Links and proposals
 
