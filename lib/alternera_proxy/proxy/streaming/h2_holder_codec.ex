@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.ForwardedTarget
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.ReverseSignIn
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
@@ -1396,7 +1397,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp limited_stream(state, sid, decoded, end_stream?, arrival, client_ip) do
     auth_info = Map.get(arrival, :auth_info) || state.auth_info
 
-    case CallerLimits.check(state.tenant_id, state.reverse || :forward, auth_info, client_ip) do
+    {result, plan_id} =
+      CallerLimits.check_with_plan(
+        state.tenant_id,
+        state.reverse || :forward,
+        auth_info,
+        client_ip
+      )
+
+    # The plan goes on the stream's recording, a refused stream's too
+    # (`Proxy.RecordedCaller`); the connection's `auth_info` is left alone.
+    arrival =
+      if plan_id || Map.has_key?(arrival, :auth_info),
+        do: Map.put(arrival, :auth_info, RecordedCaller.put_plan(auth_info, plan_id)),
+        else: arrival
+
+    case result do
       :unlimited ->
         dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
 
@@ -10518,6 +10534,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           redact_credentials: redact_credentials?(state),
           auth_method: auth_info_field(state, inbound_sid, :method),
           proxy_user_id: auth_info_field(state, inbound_sid, :proxy_user_id),
+          caller: RecordedCaller.fields(stream_auth_info(state, inbound_sid)),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -13462,7 +13479,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       # `:reverse_site` and no user, or `:api_key` and the user the stream
       # signed in as (`stream_auth_info/2`).
       auth_method: auth_info_field(state, sid, :method),
-      proxy_user_id: auth_info_field(state, sid, :proxy_user_id)
+      proxy_user_id: auth_info_field(state, sid, :proxy_user_id),
+      caller: RecordedCaller.fields(stream_auth_info(state, sid))
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction

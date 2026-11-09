@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
 
   alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Search.{QueryBuilder, Timeline}
   alias AlterneraProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
@@ -73,6 +74,11 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
     :http2_multiplexed,
     :client_ip,
     :proxy_user_id,
+    # Who the caller was (`Proxy.RecordedCaller`): the Caller column and the
+    # tree's caller and plan levels.
+    :caller_key,
+    :caller_name,
+    :usage_plan_id,
     :direction,
     # Feature 038
     :termination,
@@ -121,6 +127,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
     "request_body_size" => "",
     "response_body_size" => "",
     "connection_id" => "",
+    "caller" => "",
     "row_limit" => "100",
     "time_range" => "60",
     "date_from" => "",
@@ -133,7 +140,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   # from drifting.
   @filter_keys ~w[id status protocol client_protocol url query_params headers
                   body response_time_min response_time_max request_body_size
-                  response_body_size connection_id]
+                  response_body_size connection_id caller]
 
   @timeline_graphs [
     {"requests", "Requests", "hero-chart-bar"},
@@ -212,6 +219,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
     |> QueryBuilder.apply_query_params_filter(filters["query_params"])
     |> QueryBuilder.apply_body_filter(filters["body"])
     |> QueryBuilder.apply_connection_id_filter(filters["connection_id"])
+    |> QueryBuilder.apply_caller_filter(filters["caller"])
   end
 
   # The timeline's simple-mode counts are hand-written Ecto on the
@@ -272,10 +280,14 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   end
 
   @impl true
-  def prepare_rows(exchanges, _tenant_id) do
+  def prepare_rows(exchanges, tenant_id) do
+    plan_names =
+      RecordedCaller.plan_names(tenant_id, Enum.map(exchanges, &Map.get(&1, :usage_plan_id)))
+
     Enum.map(exchanges, fn exchange ->
       exchange
       |> Map.put(:proxy_user_name, proxy_user_name(exchange))
+      |> Map.put(:usage_plan_name, Map.get(plan_names, Map.get(exchange, :usage_plan_id)))
       |> Map.put(:expanded, false)
     end)
   end
@@ -391,7 +403,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   # -- tree --
 
   @impl true
-  def tree_dimensions, do: ~w(host path url method status)
+  def tree_dimensions, do: ~w(host path url method status caller plan)
   @impl true
   def default_tree_group_keys, do: ~w(host path)
 
@@ -441,6 +453,25 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
     case exchange.status_code do
       nil -> "Pending"
       code -> Integer.to_string(code)
+    end
+  end
+
+  # The caller by the name it had then (`Proxy.RecordedCaller`), else its
+  # key; a request that did not sign in has neither.
+  def tree_group_value("caller", exchange) do
+    case {Map.get(exchange, :caller_name), Map.get(exchange, :caller_key)} do
+      {name, _key} when is_binary(name) and name != "" -> name
+      {_name, key} when is_binary(key) -> key
+      _ -> "(not signed in)"
+    end
+  end
+
+  # The usage plan the request was counted against, by its current name.
+  def tree_group_value("plan", exchange) do
+    case {Map.get(exchange, :usage_plan_name), Map.get(exchange, :usage_plan_id)} do
+      {name, _id} when is_binary(name) -> name
+      {nil, id} when is_binary(id) -> "(deleted plan)"
+      _ -> "(no plan)"
     end
   end
 
@@ -627,6 +658,12 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
       error={Map.get(@filter_errors, :id)}
     />
     <.alternera_filter_text_input
+      label="Caller"
+      name="filters[caller]"
+      value={@filters["caller"] || ""}
+      placeholder="name|key"
+    />
+    <.alternera_filter_text_input
       label="Connection ID"
       name="filters[connection_id]"
       value={@filters["connection_id"] || ""}
@@ -717,6 +754,8 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Responded", :responded_at, :datetime, "w-48"),
       ExtraColumns.column("Client IP", :client_ip, :mono, "w-36"),
       ExtraColumns.column("Proxy User", &proxy_user_column/1, :text, "w-40"),
+      ExtraColumns.column("Caller", &caller_column/1, :text, "w-40"),
+      ExtraColumns.column("Usage Plan", &usage_plan_column/1, :text, "w-40"),
       ExtraColumns.column("Auth Method", :auth_method, :text, "w-32"),
       ExtraColumns.column("Auth IP", :auth_ip, :mono, "w-36"),
       ExtraColumns.column("Forwarded Host", :forwarded_host, :text, "w-48"),
@@ -757,6 +796,16 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Outbound Connection", :outbound_connection_id, :mono, "w-80")
     ]
     |> Enum.filter(&(&1.key != "dir" or SiteCache.installation_enabled?()))
+  end
+
+  # The Caller and Usage Plan columns read as the tree's levels do; an empty
+  # cell for a request that did not sign in or was counted against no plan.
+  defp caller_column(row) do
+    if Map.get(row, :caller_key), do: tree_group_value("caller", row)
+  end
+
+  defp usage_plan_column(row) do
+    if Map.get(row, :usage_plan_id), do: tree_group_value("plan", row)
   end
 
   attr :row, :map, required: true
@@ -924,6 +973,26 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
     |> apply_if(filters["response_time_max"], &apply_response_time_max_filter/2)
     |> apply_if(filters["request_body_size"], &apply_request_body_size_filter/2)
     |> apply_if(filters["response_body_size"], &apply_response_body_size_filter/2)
+    |> apply_if(filters["caller"], &apply_caller_filter/2)
+  end
+
+  # As `QueryBuilder.apply_caller_filter/2` matches it for the results.
+  defp apply_caller_filter(query, value) do
+    import Ecto.Query
+
+    case QueryBuilder.parse_or_terms(value) do
+      [] ->
+        query
+
+      terms ->
+        dyn =
+          Enum.reduce(terms, dynamic([e], false), fn term, acc ->
+            pattern = "%#{QueryBuilder.escape_like_pattern(term)}%"
+            dynamic([e], ^acc or ilike(e.caller_name, ^pattern) or ilike(e.caller_key, ^pattern))
+          end)
+
+        where(query, ^dyn)
+    end
   end
 
   defp apply_headers_filter(query, headers, masked) do

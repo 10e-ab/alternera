@@ -149,6 +149,9 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
         :requested_at,
         :auth_method,
         :auth_ip,
+        :caller_key,
+        :caller_name,
+        :usage_plan_id,
         # Response fields
         :status_code,
         :answered_by,
@@ -969,6 +972,29 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
     attribute :auth_ip, :string do
       allow_nil? true
       description "IP address used for authentication if IP auth was used"
+    end
+
+    # Who the caller was, as the usage plans count it (`Proxy.RecordedCaller`):
+    # kept on the row so per-caller usage needs no join and survives the
+    # proxy user's rename or delete.
+    attribute :caller_key, :string do
+      allow_nil? true
+      public? true
+
+      description "The signed-in caller's key, as usage plans count it: user:<proxy user id>, or subject:<issuer id>:<subject> for a token caller with no proxy user. Null for an anonymous caller"
+    end
+
+    attribute :caller_name, :string do
+      allow_nil? true
+      public? true
+
+      description "The caller's name when the request was made: the proxy user's display name, or the token subject of a caller with no proxy user"
+    end
+
+    attribute :usage_plan_id, :uuid do
+      allow_nil? true
+      public? true
+      description "The usage plan the caller's rate and quota were counted against, if any"
     end
 
     # Client protocol attribute (browser/client to proxy)

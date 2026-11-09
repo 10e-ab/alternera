@@ -149,6 +149,35 @@ defmodule AlterneraProxy.Proxy.CallerLimits.PlansTest do
     assert {:ok, _} = CallerLimits.check(tenant.id, at, auth, "10.0.0.1", opts)
   end
 
+  test "check_with_plan names the plan counted against, a refusal's too", ctx do
+    %{tenant: tenant, site: site, tables: tables} = ctx
+    plan = plan!(tenant, %{rate_requests: 1, rate_per_seconds: 60})
+
+    user =
+      TestHelpers.create_proxy_user(tenant, %{auth_methods: []})
+      |> set!(tenant, %{usage_plan_id: plan.id})
+
+    :ok = Plans.load(tables[:plans], tenant.id)
+    opts = Keyword.merge(tables, now_us: 0, now: ~U[2026-11-04 12:00:00Z])
+    at = scope(site, :required)
+    auth = %{proxy_user_id: user.id}
+
+    assert {{:ok, _fields}, plan_id} =
+             CallerLimits.check_with_plan(tenant.id, at, auth, "10.0.0.1", opts)
+
+    assert plan_id == plan.id
+
+    assert {{:refuse, :rate_limited, _ms, _fields}, ^plan_id} =
+             CallerLimits.check_with_plan(tenant.id, at, auth, "10.0.0.1", opts)
+
+    # No plan, or an internal replay: not counted, no plan.
+    other = %{proxy_user_id: Ecto.UUID.generate()}
+    assert {:unlimited, nil} = CallerLimits.check_with_plan(tenant.id, at, other, nil, opts)
+
+    assert {:unlimited, nil} =
+             CallerLimits.check_with_plan(tenant.id, at, %{method: "internal"}, nil, opts)
+  end
+
   test "a quota refusal takes nothing of the rate", ctx do
     %{tenant: tenant, site: site, tables: tables} = ctx
 

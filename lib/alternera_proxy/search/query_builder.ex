@@ -1056,6 +1056,34 @@ defmodule AlterneraProxy.Search.QueryBuilder do
   defdelegate apply_uuid_filter(query, field, value), to: QueryFilters
 
   @doc """
+  Filter by caller (`Proxy.RecordedCaller`): each `|`-separated term
+  matches the caller's recorded name or its key (`user:<id>`,
+  `subject:<issuer>:<subject>`), case-insensitively, anywhere in it.
+  """
+  def apply_caller_filter(query, nil), do: query
+  def apply_caller_filter(query, ""), do: query
+
+  def apply_caller_filter(query, value) do
+    case parse_or_terms(value) do
+      [] ->
+        query
+
+      [first | rest] ->
+        combined =
+          Enum.reduce(rest, caller_term(first), fn term, acc ->
+            expr(^acc or ^caller_term(term))
+          end)
+
+        filter(query, ^combined)
+    end
+  end
+
+  defp caller_term(term) do
+    pattern = "%#{escape_like_pattern(term)}%"
+    expr(ilike(caller_name, ^pattern) or ilike(caller_key, ^pattern))
+  end
+
+  @doc """
   Filter by connection ID — matches either inbound or outbound connection ID (UUID).
 
   ## Examples

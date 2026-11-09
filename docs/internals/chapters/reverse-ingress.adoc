@@ -1073,7 +1073,8 @@ read the caller through the request fact `:caller`
 caller, the same test as the access block's). On the response side a
 Rewrite reads it from the request as forwarded, with `client_cert`
 (`Transform.Head`'s response facts); the mock and test matchers see it; and the
-recording carries `auth_method` and the user. The headers the credentials
+recording carries `auth_method`, the user and who the caller was
+(<<recorded-caller>>). The headers the credentials
 were in are removed from the head first, so no step, recording or upstream
 sees them, except `Authorization` at a site with `pass_token_upstream`
 when a JWT signed in: it goes on, for an upstream that checks the same
@@ -1209,6 +1210,45 @@ names, and they are recorded with the headers the proxy sent. The holder
 codec adds them to a local answer's head in `send_local_answer/5` and to its
 own `404` in `refuse_no_upstream/4`. Each refusal emits `[:alternera_proxy, :caller_limits,
 :refused]`.
+
+The codecs call it as `CallerLimits.check_with_plan/5`, which answers the
+same with the id of the plan it counted against (nil when it counted
+nothing), and put that id in the request's `auth_info` as `usage_plan_id`
+before they act on the answer, so a refused request is recorded with its
+plan too: `H1PoolForwarder.limited_request/3` sets it on the request's
+`auth_info` (nil included, so a forward connection's `auth_info` never
+keeps an earlier request's plan), and `H2HolderCodec.limited_stream/6` on
+the stream's, leaving the connection's alone.
+
+[[recorded-caller]]
+==== Who an exchange's caller was
+
+Every exchange row records its caller in three columns of
+`http_exchanges`, which `Proxy.RecordedCaller.fields/1` reads from the
+request's `auth_info` and every recording path copies onto the row: the
+HTTP/1.1 door's ctx maps (`caller:`), the holder codec's for each stream
+(`stream_auth_info/2`), the WebSocket upgrade's row, and
+`HttpExchangeRecorder.broadcast_request/5`, which the `CONNECT` paths
+record through.
+
+* `caller_key`: the <<caller-key,caller key>> the plans count by,
+  `user:<proxy_user_id>` or `subject:<trusted_issuer_id>:<subject>`. An
+  anonymous caller and an internal replay have none: an anonymous one's
+  address is `client_ip` already.
+* `caller_name`: the name at request time, the identity's `display_name`
+  or else the JWT `subject`, at most 255 characters. `http_exchanges` has
+  no foreign key to `proxy_users` and proxy users keep no versions, so a
+  row keeps the name after the user is renamed or deleted.
+* `usage_plan_id`: the plan the request was counted against, an anonymous
+  caller's included; nil when it was counted against none.
+
+The columns are nullable with no default and no index (a search reads them
+inside a tenant and time range), and rows recorded before them read NULL.
+Search filters on them (`caller` matches the name or the key, `usage_plan`
+the plan's current name through an `EXISTS` on `usage_plans`,
+`usage_plan_id` the id) and groups the tree by `caller` and `plan`, the
+plan named by `RecordedCaller.plan_names/2`; a plan deleted since groups as
+`(deleted plan)`. Pipeline executions do not carry them yet.
 
 `CallerLimits.Fields` writes what a check found in the shape of the IETF
 draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a
