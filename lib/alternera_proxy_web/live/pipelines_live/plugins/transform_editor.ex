@@ -1073,14 +1073,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
         aria-label="JSON field"
         placeholder="Field (e.g., $.user.name or $.items.0.price)"
       />
-      <.text_field
+      <.suggest_input
         :if={"to" in @fields}
-        id_prefix={@id_prefix}
-        suffix="to"
+        id={"#{@id_prefix}-to"}
+        name={"#{@id_prefix}-to"}
         value={Map.get(@transformation, "to", "")}
-        target={@target}
+        suggestions={@paths_json}
+        phx-change="change"
+        phx-debounce="300"
+        phx-target={@target}
         class={[@input_class, "font-mono"]}
-        autocomplete="off"
         aria-label="New JSON field"
         placeholder="New field (e.g., $.user.full_name)"
       />

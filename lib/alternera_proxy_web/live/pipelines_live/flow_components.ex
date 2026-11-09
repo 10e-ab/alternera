@@ -37,7 +37,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
-  alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
@@ -3620,13 +3619,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           errors={Enum.reject(@save_errors, &String.starts_with?(&1, ["id ", "description "]))}
         />
         <%!-- Edit mode: a choice's branches, a try's catches, a cache's
-               settings (`FlowContainerPanel`). --%>
-        <FlowContainerPanel.panel
+               settings (`FlowContainerPanel`, inside `FlowContainerEditor`,
+               which reads the names its fields suggest). --%>
+        <.live_component
           :if={
             @node.kind in [:choice, :try, :cache, :throttle, :circuit_breaker] and
               FlowEditing.node_fields?(@flow, @node)
           }
-          id={@id}
+          module={AlterneraProxyWeb.PipelinesLive.FlowContainerEditor}
+          id={"#{@id}-container-editor"}
+          flow_id={@id}
           node={@node}
           flow={@flow}
           target={@target}

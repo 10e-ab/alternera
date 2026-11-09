@@ -580,7 +580,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         else: socket
 
     if is_nil(assigns.shared_names) and StepAnalysis.shares_names?(assigns.node.plugin),
-      do: assign(socket, :shared_names, other_shared_names(assigns)),
+      do:
+        assign(
+          socket,
+          :shared_names,
+          FlowEditing.other_shared_names(
+            assigns.flow.tenant_id,
+            assigns.current_user,
+            assigns.node.pipeline_id
+          )
+        ),
       else: socket
   end
 
@@ -596,25 +605,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
       end
 
     SharedNames.for_plugin(elsewhere, node.plugin, here)
-  end
-
-  defp other_shared_names(%{flow: flow, current_user: user, node: node}) do
-    Pipeline
-    |> other_than(node.pipeline_id)
-    |> Ash.Query.select([:id, :name] ++ Flow.keys())
-    |> Ash.read(actor: user, tenant: flow.tenant_id)
-    |> case do
-      {:ok, pipelines} ->
-        SharedNames.by_plugin(pipelines)
-
-      {:error, error} ->
-        Logger.error(
-          "PipelinesLive.FlowStepEditor: the names other pipelines share were not read: " <>
-            inspect(error)
-        )
-
-        %{}
-    end
   end
 
   defp load_plugin_lists(socket) do

@@ -20,7 +20,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -142,6 +145,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
         mode: mode(settings),
         modes: @modes,
         value: text(settings["value"]),
+        template_suggestions: TemplateSuggestions.for_step(assigns),
         picker_settings: %{"source" => settings["from"]},
         side: side(settings),
         location_hints:
@@ -173,13 +177,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
         </div>
         <div :if={@mode == "value"}>
           <label for={"#{@prefix}-value"} class={label_class()}>Value</label>
-          <input
-            type="text"
+          <.suggest_input
             id={"#{@prefix}-value"}
             name={"#{@prefix}-value"}
             value={@value}
+            mode="template"
+            suggestions={@template_suggestions}
             placeholder={value_placeholder()}
-            autocomplete="off"
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

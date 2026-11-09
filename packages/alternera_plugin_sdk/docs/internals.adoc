@@ -513,3 +513,22 @@ with `node --test`). The Map step's **Each** suggests the arrays of the
 previewed body and **From** the paths inside one element
 (`Plugins.Map.PathSuggestions`). Its value mode takes a JSON literal, not
 a template, so it suggests nothing.
+
+`SuggestInput` mode `list` completes the item of a comma-separated list
+the cursor is in, and mode `lines` the line it is in, for a textarea of
+one entry per line; neither offers an entry the field already holds.
+`Editor.StatusSuggestions` gives a status field its entries: `codes/0`
+the common statuses with their reason phrases, `with_classes/0` the five
+classes (`2xx` …) first, for a field that also takes a class or a range
+(a Request step's success statuses). A catch's **Errors** and a Fail
+step's type list `Runner.Error.types/0`, the catch with `*` first
+(`Draft.catch_error_suggestions/0`).
+
+The flow view's container panel (`FlowContainerPanel`, a function
+component) is rendered by `PipelinesLive.FlowContainerEditor`, a
+LiveComponent that reads what the panel suggests from the database once,
+the first time a container that needs it is shown: the store names for
+a cache, the names the other pipelines share for a Throttle or Circuit
+breaker (`FlowEditing.other_shared_names/3`, which the flow's step
+editor reads them with too). The panel's events still go to the flow's
+own component.

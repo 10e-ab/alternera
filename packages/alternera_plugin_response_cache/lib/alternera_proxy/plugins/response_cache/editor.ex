@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugin.Editor.Conditions
+  alias AlterneraProxy.Plugin.Editor.StatusSuggestions
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.Provisional.ResponseCache, as: Cache
   alias AlterneraProxy.Plugins.ResponseCache
@@ -457,6 +458,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
               field="statuses"
               label="Statuses"
               value={text(@response["statuses"])}
+              mode="list"
+              suggestions={StatusSuggestions.codes()}
               placeholder={Enum.join(ResponseCache.default_statuses(), ", ")}
               read_only={@read_only}
               myself={@myself}

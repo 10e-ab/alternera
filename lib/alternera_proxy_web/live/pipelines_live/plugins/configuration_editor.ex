@@ -33,6 +33,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
@@ -71,6 +74,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
       |> assign_new(:errors, fn -> [] end)
       |> assign_new(:read_only, fn -> false end)
       |> assign_new(:editing_in, fn -> nil end)
+      |> assign_new(:name_hints, fn -> %{} end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
     {:ok, socket}
@@ -145,7 +149,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         timeout_min: timeout_min,
         timeout_max: timeout_max,
         spool_min: spool_min,
-        spool_max: spool_max
+        spool_max: spool_max,
+        header_suggestions: header_suggestions(assigns.name_hints || %{}),
+        query_suggestions:
+          HeaderSuggestions.recorded(Map.get(assigns.name_hints || %{}, :query, []))
       )
 
     ~H"""
@@ -371,6 +378,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
               suffix="redact-headers"
               label="Redact headers"
               value={as_lines(@settings, "redact_headers")}
+              suggestions={@header_suggestions}
               myself={@myself}
             >
               Header names whose values are stored as [REDACTED], added to the tenant's list. Applied even when the tenant's redaction is off.
@@ -381,6 +389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
               suffix="redact-query-params"
               label="Redact query parameters"
               value={as_lines(@settings, "redact_query_params")}
+              suggestions={@query_suggestions}
               myself={@myself}
             >
               Query parameter names whose values are stored as [REDACTED], added to the tenant's list. Applied even when the tenant's redaction is off.
@@ -488,6 +497,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   attr :label, :string, required: true
   attr :value, :string, required: true, doc: "the stored entries, one per line"
   attr :myself, :any, required: true
+  attr :suggestions, :list, default: [], doc: "the entries a line suggests"
   slot :inner_block, required: true, doc: "the help line"
 
   # A list override, one entry per line; an empty textarea leaves the key out.
@@ -500,22 +510,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
       >
         {@label}
       </label>
-      <textarea
+      <.suggest_input
+        type="textarea"
         id={"#{@prefix}-#{@suffix}"}
         name={"#{@prefix}-#{@suffix}"}
+        value={@value}
+        mode="lines"
+        suggestions={@suggestions}
         phx-change="change"
         phx-debounce="300"
         phx-target={@myself}
         rows="3"
         placeholder="One per line"
+        spellcheck="false"
         aria-describedby={"#{@prefix}-#{@suffix}-help"}
         class="alternera-input-sm w-full font-mono"
-      >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
+      />
       <p id={"#{@prefix}-#{@suffix}-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
         {render_slot(@inner_block)}
       </p>
     </div>
     """
+  end
+
+  # The header names a Redact headers line suggests: the source exchange's
+  # request and response headers, then the catalogue's of both sides, each
+  # name once whatever its case.
+  defp header_suggestions(hints) do
+    (HeaderSuggestions.names(:request, Map.get(hints, :request_headers, [])) ++
+       HeaderSuggestions.names(:response, Map.get(hints, :response_headers, [])))
+    |> Enum.uniq_by(&String.downcase(&1.value))
   end
 
   # A stored list as the textarea shows it, one entry per line. It is read

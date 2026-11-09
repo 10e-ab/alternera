@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   who may not write pipelines, there is no edit mode.
   """
 
+  require Ash.Query
   require Logger
 
   alias AlterneraProxy.Editing.Document
@@ -46,9 +47,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
@@ -848,6 +851,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   def steps_before(_pipeline, _step_id), do: []
+
+  @doc """
+  The names steps share state under in the tenant's pipelines other than
+  `pipeline_id` (`SharedNames.by_plugin/1`, as `user` may read them), for
+  the flow's step editor and container panel to suggest; `%{}`, logged,
+  when they cannot be read.
+  """
+  @spec other_shared_names(String.t(), term(), String.t() | nil) :: map()
+  def other_shared_names(tenant_id, user, pipeline_id) do
+    Pipeline
+    |> other_pipelines(pipeline_id)
+    |> Ash.Query.select([:id, :name] ++ Flow.keys())
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        SharedNames.by_plugin(pipelines)
+
+      {:error, error} ->
+        Logger.error(
+          "PipelinesLive.FlowEditing: the names other pipelines share were not read: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
+
+  defp other_pipelines(query, "new:" <> _uuid), do: query
+  defp other_pipelines(query, nil), do: query
+  defp other_pipelines(query, id), do: Ash.Query.filter(query, id != ^id)
 
   @doc """
   `name_hints` with the handled error's fields (`:error`,

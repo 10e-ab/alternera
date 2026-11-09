@@ -23,6 +23,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Pipelines.Runner.Error, as: RunnerError
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
@@ -123,7 +124,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
       assign(assigns,
         values: settings(assigns.settings),
         input_class: @input_class,
-        template_suggestions: TemplateSuggestions.for_step(assigns)
+        template_suggestions: TemplateSuggestions.for_step(assigns),
+        type_suggestions: type_suggestions()
       )
 
     ~H"""
@@ -138,13 +140,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
         <div class="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
           <div>
             <label for={"#{@prefix}-type"} class={label_class()}>Error type</label>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-type"}
               name={"#{@prefix}-type"}
               value={text(@values["type"])}
+              suggestions={@type_suggestions}
               placeholder="failed"
-              autocomplete="off"
               spellcheck="false"
               phx-change="change"
               phx-debounce="300"
@@ -206,6 +207,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
   end
 
   defp message_placeholder, do: "failed on purpose (a template: ${path}, ${var.name})"
+
+  # The proxy's own error types, which a catch already matches by name; a
+  # type of the step's own is typed as it is.
+  defp type_suggestions do
+    Enum.map(RunnerError.types(), &%{value: &1.type, description: &1.description})
+  end
 
   defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"
 end
