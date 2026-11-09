@@ -45,6 +45,9 @@ to a pipeline from [**Pipelines**](app:/pipelines).
 - **If missing** (`default`), on a **From** row only: written when there
   is nothing to read, in the same forms as a value.
 
+A **Text** value and **If missing** suggest the references they can read
+as you type ([What a field suggests](pipelines.md#what-a-field-suggests)).
+
 Rows run in order, and each sees what the rows before it wrote. A row
 with nothing to read and no **If missing** fails the step with the error
 type `missing_value`, which names what was missing, and one whose source

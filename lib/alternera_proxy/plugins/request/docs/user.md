@@ -48,7 +48,9 @@ response. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 - **Headers** (`headers`): name and value rows; a value takes the same
   templates and variables. A name field suggests the common request
   headers and a value field the typical values of the header its row
-  names, such as `Bearer ` for `Authorization`.
+  names, such as `Bearer ` for `Authorization`, then the template
+  references it can read, as the URL field does
+  ([What a field suggests](pipelines.md#what-a-field-suggests)).
 - **Send a body** with **From** (`source`): the body sent, chosen like a
   Transform step's [From](pipelines.md#from-and-to). A value that is not
   text, a JSON object in a variable say, is sent as JSON. Without it the

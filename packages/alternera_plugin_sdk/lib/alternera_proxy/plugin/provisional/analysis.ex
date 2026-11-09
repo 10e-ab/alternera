@@ -144,7 +144,19 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   """
   @callback exchange_opener() :: opener() | nil
 
+  @doc """
+  The names under which a step with these settings shares its state with
+  other steps across the tenant's pipelines, `[]` for none: two steps of
+  the plugin that give the same name share one state (a Throttle's turns,
+  a Circuit breaker's circuit), so a misspelt name silently splits it. The
+  pipeline editor gathers the names in use and hands a step editor those
+  of its own plugin (`shared_names` in `AlterneraProxy.Plugin.Editor`'s
+  props) to suggest. A plugin without this callback shares nothing by name.
+  """
+  @callback shared_names(settings :: map()) :: [String.t()]
+
   @optional_callbacks produces_response?: 1,
+                      shared_names: 1,
                       exchange_opener: 0,
                       writes: 2,
                       step_reads: 1,

@@ -487,7 +487,9 @@ A **circuit breaker** stops calling a system that keeps failing:
 Containers with the same **name** share their count and their state
 across the tenant's pipelines, so every pipeline that calls a partner
 can sit inside a throttle named for it and the partner sees one limit.
-A container without a name counts its own calls. The count is kept in
+A container without a name counts its own calls; the **Name** field
+suggests the names in use ([What a field suggests](#what-a-field-suggests)).
+The count is kept in
 memory on each proxy instance: with two instances, each allows the full
 limit (set half of it on each), and a restart starts it again. When a
 circuit opens, half-opens or closes, the proxy logs it, a warning when
@@ -1121,6 +1123,31 @@ variable, or a Script that reads it runs after the step that wrote it,
 on a request with no body too. A variable written on the head changes
 nothing: its reader stays on the head. A step that cannot follow, such as a Rewrite, still
 runs on the head and reads the variable unset.
+
+### What a field suggests
+
+A step's fields suggest in a list under the field (arrow keys and Enter,
+or a click), in the pipeline editor and in the flow view's step details
+alike. A field that takes a template (a Respond body or header value, a
+Fail message, a Request URL, a Set value, a Rate limit or cache key)
+lists the references it can read, as a
+[Call input](plugin-call.md) does: the request's facts, the pipeline's
+inputs, variables, path parameters and context names, the signed-in
+caller's fields (`${caller.subject}`, `${caller.groups}`; empty where no
+one signed in, see [Reverse proxy](reverse-proxy.md)) and the outputs of
+the steps before. A step inside On error or a Try's catch also lists
+the [error's fields](#the-errors-details) (`${error.message}`,
+`${error.status}`); elsewhere there is no error to read, so they are not
+offered. A field for a header value, such as Respond's content type,
+lists the header's typical values first; picking one replaces what the
+field holds. In a JSON body the list opens as you type `${`.
+
+Name fields list the names already in use: a Store or cache's store
+lists the tenant's stores, and a Throttle's or Circuit breaker's name
+lists the names its kind uses in this pipeline and in the tenant's
+other pipelines, each saying where. Two steps with one name share one
+throttle or breaker, so picking a name joins it and a new name starts
+its own.
 
 ### Tenant variables and secrets [pro]
 
@@ -1781,8 +1808,9 @@ A Transform step whose actions change the body's format (a **Replace**
 that puts JSON in place of XML) names the new `Content-Type` in
 **Content type** (`content_type`): one header value, checked as the
 [Script's second return value](plugin-script.md) is, written where the
-header stood or added when the message had none. Left empty, the header
-stays as it was. It goes with a write of the step's own body; a step
+header stood or added when the message had none. The field suggests the
+common media types (`application/json`, `application/xml`, …). Left
+empty, the header stays as it was. It goes with a write of the step's own body; a step
 pointed at a header, a query parameter or a variable ignores it. A new
 Transform step's field starts with the content type the step would see
 at its place on the exchange the

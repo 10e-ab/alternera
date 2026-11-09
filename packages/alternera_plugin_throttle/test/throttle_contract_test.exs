@@ -66,4 +66,10 @@ defmodule AlterneraProxy.Plugins.ThrottleContractTest do
       assert {:hold, [], %{held: 0}} = PluginTest.run(Throttle, :request, @request, opts, context)
     end
   end
+
+  test "shared_names/1 is the name its gate is shared under, none when blank" do
+    assert Throttle.shared_names(%{"name" => "erp"}) == ["erp"]
+    assert Throttle.shared_names(%{"name" => ""}) == []
+    assert Throttle.shared_names(%{}) == []
+  end
 end

@@ -37,7 +37,9 @@ and keeps the two together the same way.
   **TTL**, **Store**, **Wait**,
   **Skip the lookup when**, **Keep only when** (which reads the response
   as it reaches the Close), the **Response rules** and the limits. The
-  Close has no settings of its own.
+  Close has no settings of its own. The Key suggests the references it
+  can read and the Store the tenant's stores
+  ([What a field suggests](pipelines.md#what-a-field-suggests)).
 * **On miss** says what a miss does. **Run on**, the default, goes to
   the Implementation. **Fail** fails `cache_miss` at once, without
   waiting for a request that is filling the entry: a try around the step

@@ -17,13 +17,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `read_only` and `notify` (it ignores the others the
-  pipeline editor passes every step editor). Every field reports as it is
+  `settings`, `errors`, `read_only`, `notify`, and `name_hints` and
+  `steps_before`, from which every template field suggests the `${…}`
+  references (`Editor.TemplateSuggestions.for_step/1`): Status, Content
+  type and a header's value as a `SuggestInput`, the Body in the code
+  editor's own completion (`data-fields`); it ignores the others the
+  pipeline editor passes every step editor. Every field reports as it is
   typed (`change`, its own `phx-change` inside the pipeline form, `_target`
   naming it); header rows are added and removed with `add_header` and
   `remove_header`. The content type, a header's name and its value
   suggest the common response headers and their typical values
-  (`Editor.HeaderSuggestions`). Text is kept as typed: a status that is neither a number
+  (`Editor.HeaderSuggestions`), a value as a whole one beside the
+  references. Text is kept as typed: a status that is neither a number
   nor a template, or a header without a name, is refused by name on save.
   The new settings go to the pipeline editor with
   `PipelinesLive.Editor.notify_step_settings_changed/2`, blank keys left out.
@@ -33,6 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   require Logger
 
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -242,6 +248,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
     body_from = Map.get(settings, "body_from")
     kind = if is_map(body_from), do: Map.get(body_from, "in", ""), else: ""
 
+    template_entries = TemplateSuggestions.step_entries(assigns)
+
     assigns =
       assign(assigns,
         values: settings,
@@ -250,7 +258,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
         address: address(body_from),
         kinds: @body_kinds,
         header_names: HeaderSuggestions.names_json(:response),
-        content_types: HeaderSuggestions.values(:response, "Content-Type"),
+        content_types:
+          TemplateSuggestions.json(
+            HeaderSuggestions.values(:response, "Content-Type"),
+            template_entries
+          ),
+        template_entries: template_entries,
+        template_suggestions: TemplateSuggestions.json([], template_entries),
         input_class: @input_class
       )
 
@@ -266,13 +280,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label for={"#{@prefix}-status"} class={label_class()}>Status</label>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-status"}
               name={"#{@prefix}-status"}
               value={text(@values["status"])}
+              mode="template"
+              suggestions={@template_suggestions}
               placeholder="200"
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -285,6 +299,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               id={"#{@prefix}-content-type"}
               name={"#{@prefix}-content-type"}
               value={text(@values["content_type"])}
+              mode="template"
               suggestions={@content_types}
               placeholder="application/json"
               phx-change="change"
@@ -331,7 +346,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               id={"#{@prefix}-header-#{row}-value"}
               name={"#{@prefix}-header-#{row}-value"}
               value={text(header["value"])}
-              suggestions={HeaderSuggestions.values(:response, text(header["name"]))}
+              mode="template"
+              suggestions={
+                TemplateSuggestions.json(
+                  HeaderSuggestions.values(:response, text(header["name"])),
+                  @template_entries
+                )
+              }
               placeholder="Value"
               aria-label={"Header #{row + 1} value"}
               phx-change="change"
@@ -416,6 +437,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
             phx-target={@myself}
             phx-hook="LuaEditor"
             data-language="json_template"
+            data-fields={@template_suggestions}
             data-editor-parent={"#{@prefix}-body-cm"}
             data-editor-src={~p"/assets/js/lua_editor.js"}
             data-labelled-by={"#{@prefix}-body-label"}

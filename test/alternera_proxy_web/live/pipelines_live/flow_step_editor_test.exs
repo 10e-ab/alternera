@@ -293,6 +293,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     refute view |> element(@editor) |> render() =~ "Step output"
   end
 
+  test "a step that handles an error is offered its fields, as the pipeline editor does", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    handler = %{"id" => "handler", "plugin" => "fail", "settings" => %{"type" => "handled"}}
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{on_error: [handler]},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.update!(tenant: tenant.id)
+
+    message = fn view ->
+      [json] =
+        view
+        |> element("#{@editor} [id$='-message']")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-suggestions")
+
+      json |> Jason.decode!() |> Enum.map(& &1["value"])
+    end
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    render_hook(view, "select_node", %{"path" => "on_error/0"})
+    assert "error.message" in message.(view)
+    assert "caller.subject" in message.(view)
+
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    refute "error.message" in message.(view)
+    assert "caller.subject" in message.(view)
+  end
+
   describe "a redraw while typing" do
     # The flow's draw of the last change is held back, as it is for the
     # moment after a change that the dry run's result can land in.

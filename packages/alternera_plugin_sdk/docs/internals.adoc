@@ -222,6 +222,15 @@ callback `Plugin.Host` declares.
   of a higher rank (xref:index.adoc#guard-containers[Throttle and circuit
   breaker]); an answer that is not such a map is logged and read as none.
   The Throttle, Circuit breaker and Response cache steps export it.
+  `shared_names/1`, optional, gives the names under which a step shares
+  its state with other steps of its plugin across the tenant's pipelines.
+  The Throttle and Circuit breaker steps answer their `name`, `[]` when it
+  is blank. `Pipelines.StepAnalysis.shared_names/1` keeps only non-empty
+  strings and logs an answer that is not a list.
+  `Pipelines.SharedNames` collects them for the editors, counting a guard
+  container's `name` under the step plugin of its kind, since a container
+  and a step of one kind with one name enter the same gate. Only names
+  are collected, never the gates' state.
 * `Provisional.Checks` is a step's settings checked where the step
   stands, on a save. A plugin that exports `flow_errors/2` is called by
   the proxy's `FlowCheck` with the stored step (string keys) and its place
@@ -433,7 +442,7 @@ headers to the catalogue yet.
 Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 26 assigns `StepBodies` passes every step editor,
+`props/0` names the 28 assigns `StepBodies` passes every step editor,
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
 `put_text/3` and `put_number/3` put a field as typed into the settings (blank
 left out, a number kept as an integer when it is one and as typed otherwise,
@@ -448,3 +457,46 @@ draws the same markup. `callout_accent/1` is the title colour of a kind,
 class in `assets/css/app.css`. The editor package's `lib` is always among the
 Tailwind sources `mix alternera.plugin_assets` writes, so a class named only
 there is generated.
+
+[[plugin-editor-suggestions]]
+Two of those props are lists to suggest from. `store_names` is the
+tenant's store names (`Pipelines.StoreRefs.tenant_names/1`: the stores
+held on this instance and the configured ones, sorted). `shared_names`
+is `[%{name, used_in}]` for the step's plugin, from
+`SharedNames.for_plugin/4`, with the pipeline being edited first as `this
+pipeline`. `Plugin.Editor.shared_name_suggestions/1` turns that list into
+the entries `SuggestInput` reads, each described as `Used in …` with at
+most three pipelines and a count of the rest. The pipeline editor reads
+both lists once on connect (`assign_call_targets`). The flow view's step
+editor reads the store names once, and the shared names only for a
+plugin that exports `shared_names/1` (`StepAnalysis.shares_names?/1`).
+An editor mounted outside them falls back to `[]` through `assign_new`.
+
+A template field suggests from `Editor.TemplateSuggestions`.
+`step_entries/1` takes `name_hints` and `steps_before` from the editor's
+assigns and gives the request's facts, `${input.…}`, `${var.…}`,
+`${path.…}` and `${context.…}` by name, then the error's fields, then the
+caller's (`${caller.key}` to `${caller.scopes}`, always offered, empty
+without a signed-in caller), then the outputs of the steps before.
+`json/2` puts whole values first (a header's typical values), marked
+`literal: true`, and encodes the list; `for_step/2` does both. The
+error's fields come only when `name_hints` carries `:error`. Both
+editors set it, from `TemplateSuggestions.error_hints/0`, for a node that
+runs while an error is handled. The pipeline editor finds those nodes
+with `EditorTree.error_handling_keys/1`, the flow view with
+`FlowEditing.with_error_hints/3`. They are every node of On error and of
+a Try's catches, a Try's body inside one too, and never the steps of an
+inline For each. `outputs` is left out, since it takes a name after it.
+The test checks that every entry passes `Plugin.Template.check/1`.
+
+`SuggestInput` (mode `template`) offers a literal only while the field
+holds no `${`, and a pick replaces the whole value. Its `type="textarea"`
+renders a textarea, which is what Set's **Text** value uses. There ArrowDown
+opens nothing while the list is closed, so it still moves the cursor. The
+Respond body is a CodeMirror editor, not an input: it gets the same
+entries as `data-fields`, and the `json_template` language completes a
+`${` from them (`assets/js/lua_editor/template_completions.js`, tested
+with `node --test`). The Map step's **Each** suggests the arrays of the
+previewed body and **From** the paths inside one element
+(`Plugins.Map.PathSuggestions`). Its value mode takes a JSON literal, not
+a template, so it suggests nothing.

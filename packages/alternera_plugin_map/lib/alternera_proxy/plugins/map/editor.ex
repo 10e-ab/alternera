@@ -19,8 +19,9 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
   others without an `=` reported.
 
   Of the props (`AlterneraProxy.Plugin.Editor`) it reads `id`, `prefix`, which
-  every DOM id and input name here starts with, `settings`, `read_only` and,
-  through the notify, `node_key` and `notify`. Every field reports through its
+  every DOM id and input name here starts with, `settings`, `read_only`,
+  `json_paths` (Each suggests the body's arrays and a From the paths inside
+  one element, `Map.PathSuggestions`) and, through the notify, `node_key` and `notify`. Every field reports through its
   own `phx-change` (`change`, text debounced 300 ms) inside the pipeline
   editor's form, whose payload names the changed input in `_target`. Text is
   stored as typed; the new settings go to the pipeline editor with
@@ -31,7 +32,9 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
   require Logger
 
   import AlterneraProxy.Plugin.Editor, only: [icon: 1, notify_step_settings_changed: 2]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugins.Map.PathSuggestions
   alias AlterneraProxy.Plugins.Map.Settings
 
   @setting_keys ~w(direction each output missing fields)
@@ -320,13 +323,25 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-xs"
 
+  # The JSON paths of the body on the step's side (`json_paths`, of the
+  # exchange the editor previews), which Each and a From suggest.
+  defp body_paths(assigns, %{"direction" => "response"}),
+    do: assigns |> Map.get(:json_paths, %{}) |> Kernel.||(%{}) |> Map.get(:response, [])
+
+  defp body_paths(assigns, _request),
+    do: assigns |> Map.get(:json_paths, %{}) |> Kernel.||(%{}) |> Map.get(:request, [])
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
     each = Map.get(settings, "each")
+    paths = body_paths(assigns, settings)
+    field_paths = PathSuggestions.fields(paths, if(is_binary(each), do: each))
 
     assigns =
       assign(assigns,
+        array_paths: PathSuggestions.arrays(paths),
+        field_paths: if(field_paths != [], do: Jason.encode!(field_paths)),
         each: if(is_binary(each), do: each, else: ""),
         each?: is_binary(each) and String.trim(each) != "",
         output: Map.get(settings, "output", "array"),
@@ -371,15 +386,14 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
           >
             Each (array path)
           </label>
-          <input
-            type="text"
+          <.suggest_input
             id={"#{@prefix}-each"}
             name={"#{@prefix}-each"}
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
             value={@each}
-            autocomplete="off"
+            suggestions={@array_paths}
             placeholder="e.g. resultSet1, or $ for a root array"
             class={[@input_class, "font-mono"]}
           />
@@ -476,15 +490,14 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
               <option value="from" selected={mode(field) == "from"}>from</option>
               <option value="value" selected={mode(field) == "value"}>value</option>
             </select>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-field-#{row}-source"}
               name={"#{@prefix}-field-#{row}-source"}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
               value={source_text(field)}
-              autocomplete="off"
+              suggestions={if(mode(field) == "from", do: @field_paths)}
               aria-label={
                 if mode(field) == "value",
                   do: "Field #{row + 1} JSON value",

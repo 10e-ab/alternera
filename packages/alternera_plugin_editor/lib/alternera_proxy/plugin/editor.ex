@@ -89,8 +89,13 @@ defmodule AlterneraProxy.Plugin.Editor do
       Paths, never values.
     * `name_hints`: names to suggest, a map from `:request_headers`,
       `:response_headers` and `:query` to `[{name, masked_value}]`, and from
-      `:path` (the parameters of the pipeline's path template) and `:context`
-      (its declared context names) to `[{name, nil}]`.
+      `:path` (the parameters of the pipeline's path template), `:context`
+      (its declared context names), `:input` (its declared parameters) and
+      `:vars` (the variables its steps write) to `[{name, nil}]`. For a step
+      inside a Try's catch or On error, where `${error.<field>}` is set,
+      `:error` holds the error's fields the same way. A template field
+      passes the editor's assigns to `Editor.TemplateSuggestions.for_step/2`
+      for the `${…}` references it suggests.
     * `played_header_names`: the response header names of this step's own
       played call or saved output, a list of strings, `[]` without one. The
       Request editor suggests them for a To row. Names, never values.
@@ -110,6 +115,18 @@ defmodule AlterneraProxy.Plugin.Editor do
       the pipeline editor mounts. The Request editor's picker.
     * `cache_ids`: the ids of the pipeline's caches, as they are or will be on
       save, a list of strings. The Store editor's Invalidate picker.
+    * `store_names`: the tenant's store names, a sorted list of strings, `[]`
+      until they are read: the stores the instance holds and those
+      configured. The Store and Response cache editors suggest them.
+    * `shared_names`: the names steps of this step's plugin share state
+      under across the tenant's pipelines
+      (`c:AlterneraProxy.Plugin.Provisional.Analysis.shared_names/1`, and a
+      Throttle or Circuit breaker container's name for the plugin of its
+      kind), as `%{name, used_in}`, `used_in` the names of the pipelines
+      that give it (this one as `"this pipeline"`), sorted by name; `[]`
+      for a plugin that shares nothing by name. The Throttle and Circuit
+      breaker editors suggest them, so a step joins a gate by its exact
+      name.
     * `pair`: for a step that opens the rest of the exchange in Before, or
       its Close in After, the pair it belongs to: a map with at least `role`
       (`:opener` or `:close`), `id` (the opener's id), `kind` (the opener's
@@ -173,7 +190,8 @@ defmodule AlterneraProxy.Plugin.Editor do
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
             starter pipelines pipeline_id calls_back exchange_id granted_proxy_users
-            editing_in steps_before step_id cache_ids pair notify)a
+            editing_in steps_before step_id cache_ids store_names shared_names pair
+            notify)a
 
   @doc "The assigns every step editor gets, in the order the pipeline editor passes them."
   @spec props() :: [atom()]
@@ -226,6 +244,31 @@ defmodule AlterneraProxy.Plugin.Editor do
           {number, ""} -> Map.put(settings, field, number)
           _not_a_number -> Map.put(settings, field, typed)
         end
+    end
+  end
+
+  @doc """
+  The `shared_names` prop as a `SuggestInput`'s entries: each name, with the
+  pipelines that use it on the line under it (the first three, then how
+  many more). nil without any, so the input renders plain.
+
+      shared_name_suggestions([%{name: "erp", used_in: ["this pipeline", "Orders"]}])
+      #=> [%{value: "erp", description: "Used in this pipeline, Orders"}]
+  """
+  @spec shared_name_suggestions([%{name: String.t(), used_in: [String.t()]}] | nil) ::
+          [map()] | nil
+  def shared_name_suggestions(names) when is_list(names) and names != [] do
+    Enum.map(names, fn %{name: name, used_in: used_in} ->
+      %{value: name, description: "Used in " <> used_in_text(used_in)}
+    end)
+  end
+
+  def shared_name_suggestions(_names), do: nil
+
+  defp used_in_text(pipelines) do
+    case Enum.split(pipelines, 3) do
+      {shown, []} -> Enum.join(shown, ", ")
+      {shown, rest} -> Enum.join(shown, ", ") <> " and #{length(rest)} more"
     end
   end
 

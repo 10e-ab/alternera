@@ -24,7 +24,15 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   or a `${ref` reference before the cursor, written out as `${ref}`
   (`"template"`, the references `TemplateSuggestions` lists). A template
   field also shows the whole list while it is empty, so the references
-  can be found without knowing to type `${`.
+  can be found without knowing to type `${`; an entry with `literal: true`
+  there is a whole value (a header's typical value, a constant such as
+  `true`), offered while the
+  field holds no `${` and written out as it is.
+
+  `type="textarea"` renders a textarea in the input's place, for a value
+  that may run over lines (the hook reads its `value` and `selectionStart`
+  as an input's); there Enter with nothing highlighted is a new line and
+  the arrow keys move between lines until the list is open.
 
   Without suggestions (`nil` or `[]`) the hook is still attached and
   shows nothing: LiveView starts a hook only on an element it adds, so an
@@ -63,7 +71,10 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   """
   attr :id, :string, required: true
   attr :value, :any, default: nil
-  attr :type, :string, default: "text"
+
+  attr :type, :string,
+    default: "text",
+    doc: ~s(the input's type, or "textarea" for a textarea in its place)
 
   attr :suggestions, :any,
     default: nil,
@@ -75,7 +86,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   attr :wrapper_class, :any, default: nil, doc: "classes beside `relative` on the wrapper"
 
   attr :rest, :global,
-    include: ~w(name placeholder disabled readonly required form spellcheck maxlength autofocus)
+    include:
+      ~w(name placeholder disabled readonly required form spellcheck maxlength autofocus rows)
 
   slot :inner_block
 
@@ -110,8 +122,11 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        *     An empty field offers the whole list too, and so does a bare word of
        *     two letters or more before the cursor (`ste`), which a pick replaces
        *     with the reference; in both nothing starts highlighted, so Tab moves
-       *     on and Enter keeps the typed text. An entry with `literal: true` (a
-       *     constant such as `true`) is written as it is, not as `${…}`.
+       *     on and Enter keeps the typed text. An entry marked `literal: true`
+       *     is a whole value instead (a header's typical value, a constant such
+       *     as `true`): it is matched against the whole field, offered only
+       *     while the field holds no `${`, and a pick replaces the field with
+       *     it, without braces.
        *
        * Filtering is fuzzy and case-insensitive: a suggestion matches when the
        * typed letters appear in its value in order, not necessarily together
@@ -306,9 +321,14 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
         show() {
           const token = this.token();
-          if (!token) return this.hide();
+          // A template field's whole values, matched against all of it.
+          const whole =
+            this.mode === "template" && !this.el.value.includes("${")
+              ? this.el.value.toLowerCase()
+              : null;
+          if (!token && whole === null) return this.hide();
 
-          const query = token.query.toLowerCase();
+          const query = token ? token.query.toLowerCase() : null;
           const ranked = [];
           // A list does not offer what it already holds.
           const taken =
@@ -318,7 +338,14 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
           this.suggestions.forEach((suggestion, order) => {
             const lower = suggestion.value.toLowerCase();
-            if (lower === query && (!this.reference() || suggestion.literal)) return;
+            if (suggestion.literal) {
+              if (whole === null || lower === whole) return;
+              const match = fuzzy(lower, whole);
+              if (match) ranked.push({ suggestion, order, ...match });
+              return;
+            }
+            if (query === null) return;
+            if (lower === query && !this.reference()) return;
             if (taken.has(lower)) return;
             const match = fuzzy(lower, query);
             if (match) ranked.push({ suggestion, order, ...match });
@@ -329,7 +356,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
             ...suggestion,
             indices
           }));
-          this.selected = this.reference() && !token.loose && this.matches.length > 0 ? 0 : -1;
+          this.selected =
+            this.reference() && token && !token.loose && this.matches.length > 0 ? 0 : -1;
           this.render();
         },
 
@@ -385,7 +413,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
         keydown(e) {
           if (!this.visible()) {
-            if (e.key === "ArrowDown") {
+            // In a textarea the arrow moves between lines.
+            if (e.key === "ArrowDown" && this.el.tagName !== "TEXTAREA") {
               e.preventDefault();
               this.show();
             }
@@ -433,7 +462,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
         },
 
         accept(suggestion) {
-          const token = this.token() || { start: 0, end: this.el.value.length };
+          const token =
+            (!suggestion.literal && this.token()) || { start: 0, end: this.el.value.length };
           const text = suggestion.literal
             ? suggestion.value
             : this.mode === "variable"
@@ -461,6 +491,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
     </script>
     <div class={["relative", @wrapper_class]}>
       <input
+        :if={@type != "textarea"}
         type={@type}
         id={@id}
         value={@value}
@@ -471,6 +502,16 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
         class={@class}
         {@rest}
       />
+      <textarea
+        :if={@type == "textarea"}
+        id={@id}
+        phx-hook={@hook}
+        data-suggestions={@json}
+        data-suggest-mode={@mode != "value" && @mode}
+        autocomplete="off"
+        class={@class}
+        {@rest}
+      >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
       <div
         id={"#{@id}-suggestions"}
         phx-update="ignore"

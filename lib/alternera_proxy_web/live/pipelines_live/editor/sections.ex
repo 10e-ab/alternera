@@ -151,6 +151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.PipelinesLive.EditingInside
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -246,6 +247,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   attr :proxy_user_options, :list, default: []
   attr :call_targets, :list, default: []
   attr :granted_proxy_users, :list, default: []
+
+  attr :store_names, :list,
+    default: [],
+    doc: "the tenant's store names (`StoreRefs.tenant_names/1`), a step editor's `store_names`"
+
+  attr :shared_names, :map,
+    default: %{},
+    doc:
+      "the names the tenant's other pipelines share state under (`SharedNames.by_plugin/1`), for a step editor's `shared_names`"
+
   attr :pipeline_id, :string, default: nil
 
   attr :over_limit, :string,
@@ -308,6 +319,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       json_paths: assigns.json_paths,
       # The variables as the sections stand now, not as last saved.
       name_hints: Map.put(assigns.name_hints || %{}, :vars, Draft.var_hints(sections)),
+      error_keys: EditorTree.error_handling_keys(sections),
+      store_names: assigns.store_names,
+      shared_names: assigns.shared_names,
+      shared_names_here: SharedNames.in_lists(Draft.stored_sections(sections)),
       step_input?: assigns.step_input?,
       exchange_id: assigns.exchange_id,
       body_note_key: body_note_key(sections),

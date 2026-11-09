@@ -46,8 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
-  alias AlterneraProxy.Pipelines.Store
-  alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Store, as: StorePlugin
@@ -101,11 +100,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
       |> assign_new(:cache_ids, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
-    {:ok, assign_new(socket, :store_names, fn -> store_names(socket.assigns.tenant_id) end)}
+    # `store_names` is a prop; an editor mounted without it reads them.
+    {:ok,
+     assign_new(socket, :store_names, fn -> StoreRefs.tenant_names(socket.assigns.tenant_id) end)}
   end
 
-  # The names a Store field suggests: the stores this instance holds and
-  # the ones with settings.
   # The step editors style their own controls (`@input_class`): the
   # application's `<.input>` keeps its own classes and drops a `class`
   # passed to it, which leaves a text field with no border. So the fields
@@ -171,27 +170,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   end
 
   defp label_class, do: "block text-xs font-medium text-gray-700 dark:text-gray-300"
-
-  defp store_names(nil), do: []
-
-  defp store_names(tenant_id) do
-    held = for %{ref: {:named, name}} <- Store.list_stores(tenant_id), do: name
-
-    configured =
-      case StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
-        {:ok, rows} ->
-          Enum.map(rows, & &1.name)
-
-        {:error, error} ->
-          Logger.error(
-            "StoreEditor could not read the store names of tenant #{tenant_id}: #{inspect(error)}"
-          )
-
-          []
-      end
-
-    Enum.sort(Enum.uniq(held ++ configured))
-  end
 
   @impl true
   def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do

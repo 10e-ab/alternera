@@ -546,6 +546,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp content_type(%{"content_type" => value}) when is_binary(value), do: value
   defp content_type(_settings), do: ""
 
+  # The side whose `Content-Type` values the field suggests.
+  defp content_type_side(%{"direction" => "request"}), do: :request
+  defp content_type_side(_settings), do: :response
+
   # Whether a row is one the step's side does not take: a Rewrite on the
   # response changes headers only (`Plugins.Rewrite.types/1`). A type
   # neither side takes is left to the save's own message. Every Transform
@@ -748,13 +752,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
             >
               Content type
             </label>
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-content-type"}
               name={"#{@prefix}-content-type"}
               value={content_type(@settings)}
+              suggestions={HeaderSuggestions.values(content_type_side(@settings), "Content-Type")}
               placeholder="unchanged"
-              autocomplete="off"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}

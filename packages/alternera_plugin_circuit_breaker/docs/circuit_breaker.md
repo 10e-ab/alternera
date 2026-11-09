@@ -31,6 +31,8 @@ It takes the container's settings:
   that fails opens it again.
 - **Name** (`name`): steps and containers with the same name share one
   circuit across the tenant's pipelines. A step without a name has its own.
+  The field suggests the names circuit breakers already use, in this
+  pipeline and the tenant's others, each saying where.
 
 The state is kept in memory on each proxy instance, and a restart closes the
 circuit. When a circuit opens, half-opens or closes, the proxy logs it, a

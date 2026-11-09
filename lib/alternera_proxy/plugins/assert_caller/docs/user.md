@@ -39,7 +39,8 @@ The settings:
   empty. A header the request needs as it is cannot be picked: its
   credentials and framing (`Authorization`, `Host`, `Content-Length`,
   `Cookie`, …), the hop-by-hop ones (`Connection`, `Upgrade`, …) and those
-  the proxy writes itself (`Forwarded`, `X-Forwarded-*`).
+  the proxy writes itself (`Forwarded`, `X-Forwarded-*`). The field
+  suggests the common request headers, less those.
 - **Anonymous caller**: what a request with no signed-in caller gets.
   **Fail** (the default) fails the step with `unauthenticated` and
   `${error.status}` 401; **Skip** sends the request on without the

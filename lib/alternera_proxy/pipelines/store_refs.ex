@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
   alias AlterneraProxy.Pipelines.Refs.Ref
   alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
 
   @doc "`{reads, writes}`: the store names the steps of `lists` read and write, as sets."
@@ -87,6 +88,35 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
         for(name <- reads, do: {name, :lua, :read}) ++
           for(name <- writes, do: {name, :lua, :write})
     end
+  end
+
+  @doc """
+  The tenant's store names an editor suggests for a field that names a
+  store (a Store step's, a response cache's): the named stores this
+  instance holds entries or counters of, and those with a `StoreConfig`
+  row, sorted. A database error is logged and leaves the configured ones
+  out.
+  """
+  @spec tenant_names(String.t() | nil) :: [String.t()]
+  def tenant_names(nil), do: []
+
+  def tenant_names(tenant_id) do
+    held = for %{ref: {:named, name}} <- Store.list_stores(tenant_id), do: name
+
+    configured =
+      case StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
+        {:ok, rows} ->
+          Enum.map(rows, & &1.name)
+
+        {:error, error} ->
+          Logger.error(
+            "StoreRefs could not read the store names of tenant #{tenant_id}: #{inspect(error)}"
+          )
+
+          []
+      end
+
+    Enum.sort(Enum.uniq(held ++ configured))
   end
 
   @doc """

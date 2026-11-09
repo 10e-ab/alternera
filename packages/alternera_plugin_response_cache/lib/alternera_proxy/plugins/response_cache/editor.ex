@@ -15,7 +15,9 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
 
   Of the props (`AlterneraProxy.Plugin.Editor.props/0`) it reads `id`,
   `prefix` (the step's DOM id), `settings`, `errors`, `steps_before`,
-  `editing_in`, `read_only` and, through the notify, `node_key` and
+  `name_hints` (with `steps_before`, the `${…}` references Key suggests,
+  `Plugin.Editor.TemplateSuggestions.for_step/1`), `store_names` (which
+  Store suggests), `editing_in`, `read_only` and, through the notify, `node_key` and
   `notify`. A number is kept as an integer when it is one, as
   typed otherwise, so the save refuses it by name; a blank field is left
   out. A condition is named in the condition editor's events by its list
@@ -28,7 +30,10 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   import AlterneraProxy.Plugin.Editor,
     only: [notify_step_settings_changed: 2, put_number: 3, put_text: 3, section_toggle: 1]
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
   alias AlterneraProxy.Plugin.Editor.Conditions
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.Provisional.ResponseCache, as: Cache
   alias AlterneraProxy.Plugins.ResponseCache
 
@@ -56,6 +61,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:steps_before, fn -> [] end)
+     |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:store_names, fn -> [] end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
@@ -341,6 +348,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
         request_types: types("skip_lookup_when"),
         response_types: types("store_when"),
         on_miss: on_miss(settings),
+        key_suggestions: TemplateSuggestions.for_step(assigns),
         problems: Enum.uniq(on_miss_errors(settings) ++ List.wrap(assigns.errors))
       )
 
@@ -362,6 +370,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
             placeholder={Cache.default_key()}
             read_only={@read_only}
             myself={@myself}
+            mode="template"
+            suggestions={@key_suggestions}
             wide
             mono
           />
@@ -373,6 +383,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
             placeholder="its own entries"
             read_only={@read_only}
             myself={@myself}
+            suggestions={@store_names}
             mono
           />
           <.field
@@ -542,6 +553,12 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   attr :mono, :boolean, default: false
   attr :read_only, :boolean, default: false
   attr :myself, :any, required: true
+
+  attr :suggestions, :any,
+    default: nil,
+    doc: "what a text field suggests (`SuggestInput`), nil for none"
+
+  attr :mode, :string, default: "value", doc: "the `SuggestInput` mode"
   attr :rest, :global, include: ~w(min max placeholder)
 
   defp field(assigns) do
@@ -553,7 +570,24 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
       >
         {@label}
       </label>
+      <.suggest_input
+        :if={@suggestions}
+        id={"#{@prefix}-cache-#{@field}"}
+        name={"#{@prefix}-cache-#{@field}"}
+        value={@value}
+        mode={@mode}
+        suggestions={@suggestions}
+        spellcheck="false"
+        phx-change="change"
+        phx-target={@myself}
+        phx-debounce="300"
+        disabled={@read_only}
+        class={["alternera-input-sm w-full", @mono && "font-mono"]}
+        wrapper_class="mt-1"
+        {@rest}
+      />
       <input
+        :if={!@suggestions}
         type={@type}
         id={"#{@prefix}-cache-#{@field}"}
         name={"#{@prefix}-cache-#{@field}"}
