@@ -604,29 +604,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   def handle_call({:ask_permission, request}, from, state) do
     {title, target, _change} = details = card_details(state, request.tool_name, request.input)
 
-    auto =
-      AutoApprove.allowed?(
-        request.tool_name,
-        state.conversation.user_id,
-        state.conversation.tenant_id
-      )
-
-    cond do
-      MapSet.member?(state.session_grants, session_grant(request.tool_name, target)) ->
-        record_allowed(state, request, title, target, "allowed for this session")
-        {:reply, {:ok, :allowed}, state}
-
-      match?({:ok, _group}, auto) ->
-        {:ok, group} = auto
-        reason = "allowed by your settings (#{AutoApprove.label(group)})"
-        record_allowed(state, request, title, target, reason)
-        {:reply, {:ok, :allowed}, state}
-
-      state.pending ->
-        {:reply, {:error, :pending}, state}
-
-      true ->
-        {:noreply, open_card(state, request, details, from)}
+    if MapSet.member?(state.session_grants, session_grant(request.tool_name, target)) do
+      record_allowed(state, request, title, target, "allowed for this session")
+      {:reply, {:ok, :allowed}, state}
+    else
+      settings_or_card(state, request, details, from)
     end
   end
 
@@ -1402,6 +1384,27 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   defp grant_session(%{pending: %{grant: grant}} = state),
     do: %{state | session_grants: MapSet.put(state.session_grants, grant)}
+
+  # The user's settings are read only when no session grant matched: the
+  # read costs a user row and the tenant's cached config.
+  defp settings_or_card(state, request, {title, target, _change} = details, from) do
+    case AutoApprove.allowed?(
+           request.tool_name,
+           state.conversation.user_id,
+           state.conversation.tenant_id
+         ) do
+      {:ok, group} ->
+        reason = "allowed by your settings (#{AutoApprove.label(group)})"
+        record_allowed(state, request, title, target, reason)
+        {:reply, {:ok, :allowed}, state}
+
+      :card when state.pending != nil ->
+        {:reply, {:error, :pending}, state}
+
+      :card ->
+        {:noreply, open_card(state, request, details, from)}
+    end
+  end
 
   # No card, but the transcript still says what ran and why.
   defp record_allowed(state, request, title, target, reason) do
