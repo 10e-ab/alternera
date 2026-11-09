@@ -23,8 +23,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.AssertionBuilder
   alias AlterneraProxyWeb.JsonFormatter
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.XmlFormatter
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
