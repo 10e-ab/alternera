@@ -232,6 +232,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   end
 
   @doc """
+  What a catch's Errors field suggests, as `SuggestInput` takes a list in
+  `"list"` mode: `*` (any error) and the error types the proxy raises
+  (`Runner.Error.types/0`), each with what it means. A Fail step or a
+  plugin may raise any other slug, which the field still takes typed.
+  """
+  def catch_error_suggestions do
+    [%{value: "*", description: "Any error"}] ++
+      Enum.map(Runner.Error.types(), &%{value: &1.type, description: &1.description})
+  end
+
+  @doc """
   The variables the steps of `term` (a pipeline's lists, or the editor's
   sections) write (`VarRefs.writes/1`: a `target` or To row in `vars`),
   as `NameHints` gives names. A variable only read is left out: save

@@ -466,15 +466,16 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
             data-field-mode={mode(field)}
             class="grid grid-cols-1 sm:grid-cols-[1fr_5.5rem_1fr_1fr_4.5rem] gap-2 items-center p-2 sm:p-0 bg-gray-50 sm:bg-transparent dark:bg-gray-900/40 sm:dark:bg-transparent rounded"
           >
-            <input
-              type="text"
+            <%!-- A field often keeps its source name, so To offers the
+                 source paths too. --%>
+            <.suggest_input
               id={"#{@prefix}-field-#{row}-to"}
               name={"#{@prefix}-field-#{row}-to"}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
               value={text(field["to"])}
-              autocomplete="off"
+              suggestions={@field_paths}
               aria-label={"Field #{row + 1} to"}
               placeholder="to (e.g. price.list)"
               class={[@input_class, "font-mono"]}

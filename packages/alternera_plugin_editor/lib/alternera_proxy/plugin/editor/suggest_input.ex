@@ -19,7 +19,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   A `phx-blur` input reports when it loses focus, as with typed text.
 
   `mode` says what a pick completes: the whole value (`"value"`), the item
-  of a comma-separated list the cursor is in (`"list"`), a `{{NAME`
+  of a comma-separated list the cursor is in (`"list"`), the line the
+  cursor is in, for a textarea of one item per line (`"lines"`), a `{{NAME`
   reference before the cursor, written out as `{{NAME}}` (`"variable"`),
   or a `${ref` reference before the cursor, written out as `${ref}`
   (`"template"`, the references `TemplateSuggestions` lists). A template
@@ -80,7 +81,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
     default: nil,
     doc: "a list of strings or option maps, the same list as JSON, or nil/[] for none"
 
-  attr :mode, :string, default: "value", values: ~w(value list variable template)
+  attr :mode, :string, default: "value", values: ~w(value list lines variable template)
 
   attr :class, :any, default: nil, doc: "the input's classes"
   attr :wrapper_class, :any, default: nil, doc: "classes beside `relative` on the wrapper"
@@ -114,6 +115,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        *
        *   * `value` (default): the whole value;
        *   * `list`: the item of a comma-separated list the cursor is in;
+       *   * `lines`: the same for a list of one item per line (a textarea);
        *   * `variable`: a `{{NAME` reference just before the cursor, which a pick
        *     completes to `{{NAME}}` (replacing the rest of the name and its `}}`
        *     when the cursor is inside one). Nothing is offered outside one, and the top
@@ -279,9 +281,11 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
           const cursor = this.el.selectionStart ?? value.length;
 
           switch (this.mode) {
-            case "list": {
-              const before = cursor === 0 ? 0 : value.lastIndexOf(",", cursor - 1) + 1;
-              const after = value.indexOf(",", cursor);
+            case "list":
+            case "lines": {
+              const sep = this.separator();
+              const before = cursor === 0 ? 0 : value.lastIndexOf(sep, cursor - 1) + 1;
+              const after = value.indexOf(sep, cursor);
               const end = after === -1 ? value.length : after;
               const item = value.slice(before, end);
               const start = before + item.length - item.trimStart().length;
@@ -332,8 +336,10 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
           const ranked = [];
           // A list does not offer what it already holds.
           const taken =
-            this.mode === "list"
-              ? new Set(this.el.value.split(",").map((item) => item.trim().toLowerCase()))
+            this.mode === "list" || this.mode === "lines"
+              ? new Set(
+                  this.el.value.split(this.separator()).map((item) => item.trim().toLowerCase())
+                )
               : new Set();
 
           this.suggestions.forEach((suggestion, order) => {
@@ -395,6 +401,11 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
           );
           this.list.classList.remove("hidden");
           this.list.children[this.selected]?.scrollIntoView({ block: "nearest" });
+        },
+
+        // What separates the items of a list mode.
+        separator() {
+          return this.mode === "lines" ? "\n" : ",";
         },
 
         // A mode that completes a reference inside free text.

@@ -1129,7 +1129,8 @@ runs on the head and reads the variable unset.
 A step's fields suggest in a list under the field (arrow keys and Enter,
 or a click), in the pipeline editor and in the flow view's step details
 alike. A field that takes a template (a Respond body or header value, a
-Fail message, a Request URL, a Set value, a Rate limit or cache key)
+Fail message, a Request URL, a Set value, a Rate limit or cache key, a
+Store key, prefix, default or text value, a Return value)
 lists the references it can read, as a
 [Call input](plugin-call.md) does: the request's facts, the pipeline's
 inputs, variables, path parameters and context names, the signed-in
@@ -1141,6 +1142,17 @@ the [error's fields](#the-errors-details) (`${error.message}`,
 offered. A field for a header value, such as Respond's content type,
 lists the header's typical values first; picking one replaces what the
 field holds. In a JSON body the list opens as you type `${`.
+
+A list field suggests each entry where the cursor is: a catch's Errors
+the proxy's [error types](#when-a-step-fails) (and `*` for any), a Request's
+success statuses the status classes (`2xx` …) and the common statuses,
+a response cache's Statuses the common statuses; a Fail step's type
+offers the error types too. The Configuration step's Redact headers and
+Redact query parameters take one name per line, and each line suggests
+the source exchange's header or query names and the usual header names.
+A Transform's or Map's new field name suggests the source body's paths,
+since a field often keeps its name. A field whose value is free text, a
+regular expression or a JSON document suggests nothing.
 
 Name fields list the names already in use: a Store or cache's store
 lists the tenant's stores, and a Throttle's or Circuit breaker's name

@@ -204,6 +204,91 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
     end
   end
 
+  describe "the remaining step fields" do
+    test "Store's key, prefix, default, value and inputs are templates", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = open(conn, pipeline)
+      add_step(view, "store")
+      card = "pipeline-step-before-0"
+
+      assert "method" in suggested(view, "#{card}-key")
+      assert mode(view, "#{card}-key") == ["template"]
+
+      type_into(view, "#{card}-operation", "get")
+      assert "path" in suggested(view, "#{card}-default")
+
+      type_into(view, "#{card}-operation", "list")
+      assert "method" in suggested(view, "#{card}-prefix")
+
+      type_into(view, "#{card}-operation", "put")
+      assert "method" in suggested(view, "#{card}-value")
+      assert has_element?(view, "textarea##{card}-value[data-suggest-mode='template']")
+      # A JSON value is a literal, not a template.
+      type_into(view, "#{card}-value-as", "json")
+      assert suggested(view, "#{card}-value") == nil
+
+      type_into(view, "#{card}-operation", "invalidate")
+      assert "method" in suggested(view, "#{card}-inputs")
+    end
+
+    test "Return's value is a template", %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      add_step(view, "return")
+      assert "method" in suggested(view, "pipeline-step-before-0-value")
+      assert mode(view, "pipeline-step-before-0-value") == ["template"]
+    end
+
+    test "Fail's type suggests the proxy's error types", %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      add_step(view, "fail")
+      assert "timeout" in suggested(view, "pipeline-step-before-0-type")
+    end
+
+    test "Request's success statuses and Response cache's statuses", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = open(conn, pipeline)
+      add_step(view, "request")
+      add_step(view, "response_cache")
+
+      success = suggested(view, "pipeline-step-before-0-success")
+      assert ["2xx" | _] = success
+      assert "201" in success
+      assert mode(view, "pipeline-step-before-0-success") == ["list"]
+
+      statuses = suggested(view, "pipeline-step-before-1-cache-statuses")
+      assert "200" in statuses
+      refute "2xx" in statuses
+      assert mode(view, "pipeline-step-before-1-cache-statuses") == ["list"]
+    end
+
+    test "Configuration's redacted headers, one per line", %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      add_step(view, "configuration")
+      id = "pipeline-step-before-0-redact-headers"
+
+      names = suggested(view, id)
+      assert "Authorization" in names
+      assert "Set-Cookie" in names
+      assert names == Enum.uniq_by(names, &String.downcase/1)
+      assert has_element?(view, "textarea##{id}[data-suggest-mode='lines']")
+    end
+
+    test "a catch's Errors suggest the error types", %{conn: conn, pipeline: pipeline} do
+      view = open(conn, pipeline)
+      add_step(view, "container:try")
+      id = "pipeline-step-before-0-catch-0-errors"
+
+      values = suggested(view, id)
+      assert "*" in values
+      assert "timeout" in values
+      assert mode(view, id) == ["list"]
+    end
+  end
+
   describe "names and paths" do
     test "Transform's content type suggests Content-Type values", %{
       conn: conn,

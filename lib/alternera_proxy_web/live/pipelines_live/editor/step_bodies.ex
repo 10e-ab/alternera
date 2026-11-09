@@ -501,6 +501,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       assigns
       |> assign(:types, ConditionEditor.node_types(assigns.section))
       |> assign(:last_catch, length(assigns.node.catches) - 1)
+      |> assign(:error_suggestions, Draft.catch_error_suggestions())
 
     ~H"""
     <div class="space-y-3">
@@ -560,20 +561,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             >
               Errors
             </label>
-            <input
-              type="text"
+            <%!-- The error types, as a comma-separated list. --%>
+            <.suggest_input
               id={"#{@dom}-catch-#{i}-errors"}
               name={"catch_errors[#{handler.key}]"}
               value={handler.errors}
+              suggestions={@error_suggestions}
+              mode="list"
               data-editing-node={Map.get(handler, :eid)}
               data-editing-field="errors"
               placeholder="Any error (or e.g. timeout, not_found)"
-              autocomplete="off"
               spellcheck="false"
               phx-change="set_catch_errors"
               phx-target={@ctx.myself}
               phx-debounce="300"
-              class="alternera-input-sm mt-1 w-full font-mono"
+              class="alternera-input-sm w-full font-mono"
+              wrapper_class="mt-1"
             />
             <EditingPresence.in_field
               collab={@ctx.collab}

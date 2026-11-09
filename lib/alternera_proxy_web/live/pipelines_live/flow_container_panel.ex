@@ -13,6 +13,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     * a throttle's or circuit breaker's settings (`set_guard`), each blank
       at its default, shown as the placeholder.
 
+  Its fields suggest what the pipeline editor's do: a catch's Errors the
+  error types (`Draft.catch_error_suggestions/0`), a cache's Key the
+  `${…}` references (`TemplateSuggestions`, with the pipeline's names and
+  the steps before), its Store the tenant's stores (`store_names`), and a
+  guard's Name the names steps of its kind share state under
+  (`shared_names`, the other pipelines', and this pipeline's as drawn).
+  `FlowContainerEditor` reads the tenant's names once and renders this.
+
   Read from the draft document (`FlowEditing.doc_container/2`, the parts'
   editing ids on them); every change is an operation on the draft
   (`FlowEditing.change_container/4`, the conditions'
@@ -23,10 +31,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
 
   use AlterneraProxyWeb, :html
 
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Pipelines.SharedNames
+  alias AlterneraProxy.Plugin.Editor, as: PluginEditor
+  alias AlterneraProxy.Plugin.Editor.StatusSuggestions
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.ProxyUserCondition
+  alias AlterneraProxyWeb.PipelinesLive.Editor
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.GuardText
+  alias AlterneraProxyWeb.PipelinesLive.NameHints
 
   @rules [
     {"cache_authorized", "Cache authorized requests"},
@@ -39,6 +56,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :flow, :map, required: true
   attr :target, :any, default: nil
   attr :current_user, :any, required: true
+  attr :store_names, :list, default: [], doc: "the tenant's store names (`StoreRefs`)"
+
+  attr :shared_names, :map,
+    default: %{},
+    doc: "the names the tenant's other pipelines share state under (`SharedNames.by_plugin/1`)"
 
   def panel(assigns) do
     stored = FlowEditing.doc_container(assigns.flow, assigns.node.path)
@@ -87,9 +109,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             proxy_users={@proxy_users}
             steps_before={@steps_before}
             gen={@flow.edit_gen}
+            key_suggestions={key_suggestions(@flow, @node, @steps_before)}
+            store_names={@store_names}
           />
         <% guard when guard in [:throttle, :circuit_breaker] -> %>
-          <.guard dom={@dom} node={@node} stored={@stored} target={@target} gen={@flow.edit_gen} />
+          <.guard
+            dom={@dom}
+            node={@node}
+            stored={@stored}
+            target={@target}
+            gen={@flow.edit_gen}
+            name_suggestions={name_suggestions(@flow, @node, @shared_names)}
+          />
         <% _other -> %>
       <% end %>
     </section>
@@ -217,7 +248,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :gen, :integer, required: true
 
   defp try_parts(assigns) do
-    assigns = assign(assigns, :catches, List.wrap(assigns.stored["catches"]))
+    assigns =
+      assign(assigns,
+        catches: List.wrap(assigns.stored["catches"]),
+        error_suggestions: Draft.catch_error_suggestions()
+      )
 
     ~H"""
     <h3 class="alternera-flow-details-heading">Catches</h3>
@@ -257,15 +292,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       >
         <input type="hidden" name="path" value={@node.path} />
         <input type="hidden" name="part" value={handler["_eid"]} />
-        <.input
+        <.suggest_field
           id={"#{@dom}-catch-#{i}-errors"}
           name="errors"
           label="Errors"
           value={Enum.join(List.wrap(handler["errors"]), ", ")}
+          suggestions={@error_suggestions}
+          mode="list"
           placeholder="any error (or e.g. timeout, not_found)"
-          phx-debounce="blur"
-          control_size="xs"
-          class="mt-1 block w-full font-mono"
         />
         <.input
           id={"#{@dom}-catch-#{i}-then"}
@@ -314,6 +348,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :proxy_users, :list, required: true
   attr :steps_before, :list, required: true
   attr :gen, :integer, required: true
+  attr :key_suggestions, :any, default: nil
+  attr :store_names, :list, default: []
 
   defp cache(assigns) do
     stored = assigns.stored
@@ -339,25 +375,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       class="grid grid-cols-2 gap-2"
     >
       <input type="hidden" name="path" value={@node.path} />
-      <.input
+      <.suggest_field
         id={"#{@dom}-cache-key"}
         name="key"
         label="Key"
         value={@stored["key"]}
+        suggestions={@key_suggestions}
+        mode="template"
         placeholder="method, scheme, host, port, path and query"
-        phx-debounce="blur"
-        control_size="xs"
-        class="mt-1 block w-full font-mono"
       />
-      <.input
+      <.suggest_field
         id={"#{@dom}-cache-store"}
         name="store"
         label="Store"
         value={@stored["store"]}
+        suggestions={@store_names}
         placeholder="its own entries"
-        phx-debounce="blur"
-        control_size="xs"
-        class="mt-1 block w-full font-mono"
       />
       <.input
         id={"#{@dom}-cache-ttl"}
@@ -438,15 +471,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     >
       <input type="hidden" name="path" value={@node.path} />
       <h3 class="alternera-flow-details-heading">Response rules</h3>
-      <.input
+      <.suggest_field
         id={"#{@dom}-cache-statuses"}
         name="statuses"
         label="Statuses"
         value={@statuses}
+        mode="list"
+        suggestions={StatusSuggestions.codes()}
         placeholder="200, 203, 204, 301, 404, 410"
-        phx-debounce="blur"
-        control_size="xs"
-        class="mt-1 block w-full font-mono"
       />
       <div class="flex flex-wrap items-center gap-4">
         <label
@@ -473,6 +505,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :stored, :map, required: true
   attr :target, :any, required: true
   attr :gen, :integer, required: true
+  attr :name_suggestions, :any, default: nil
 
   defp guard(assigns) do
     kind = assigns.node.kind
@@ -497,15 +530,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       <%= for {field, label, input} <- @fields do %>
         <%= case input do %>
           <% :text -> %>
-            <.input
+            <.suggest_field
               id={"#{@dom}-guard-#{field}"}
               name={field}
               label={label}
               value={@stored[field]}
+              suggestions={if(field == "name", do: @name_suggestions)}
               placeholder={GuardText.placeholder(@kind, field)}
-              phx-debounce="blur"
-              control_size="xs"
-              class="mt-1 block w-full font-mono"
             />
           <% :number -> %>
             <.input
@@ -549,6 +580,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     <p class="text-xs text-gray-500 dark:text-gray-400">{GuardText.help(@kind)}</p>
     """
   end
+
+  # A text field with a label, as `<.input control_size="xs">` draws one,
+  # whose suggestions (`SuggestInput`) drop down as it is typed in; it
+  # sends its value on blur, as the panel's other fields do.
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, default: nil
+  attr :suggestions, :any, default: nil
+  attr :mode, :string, default: "value"
+  attr :placeholder, :string, default: nil
+
+  defp suggest_field(assigns) do
+    ~H"""
+    <div>
+      <label for={@id} class="block text-xs font-medium text-gray-700 dark:text-gray-300">
+        {@label}
+      </label>
+      <.suggest_input
+        id={@id}
+        name={@name}
+        value={@value}
+        suggestions={@suggestions}
+        mode={@mode}
+        placeholder={@placeholder}
+        spellcheck="false"
+        phx-debounce="blur"
+        class="alternera-input-xs w-full font-mono"
+        wrapper_class="mt-1"
+      />
+    </div>
+    """
+  end
+
+  # The cache Key's `${…}` references: the pipeline's names, the handled
+  # error's fields inside a catch or On error, and the steps before, as the
+  # pipeline editor gives them (`FlowEditing.with_error_hints/3`).
+  defp key_suggestions(flow, node, steps_before) do
+    pipeline = drawn(flow)
+
+    hints =
+      NameHints.none()
+      |> Editor.with_path_hints(pipeline)
+      |> FlowEditing.with_error_hints(pipeline, node.step_id)
+
+    TemplateSuggestions.for_step(%{name_hints: hints, steps_before: steps_before})
+  end
+
+  # A guard container's Name: the names steps and containers of its kind
+  # share a gate under, elsewhere and in this pipeline as drawn.
+  defp name_suggestions(flow, node, elsewhere) do
+    elsewhere
+    |> SharedNames.for_plugin(Atom.to_string(node.kind), SharedNames.in_lists(drawn(flow)))
+    |> PluginEditor.shared_name_suggestions()
+  end
+
+  defp drawn(flow), do: Map.get(flow, :drawn_from) || flow.pipeline
 
   # A part's condition list: the picker (its owner names the container's
   # path and the part) and the condition editor's rows, in a form, as
@@ -603,7 +691,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   defp steps_before(nil, _flow, _node), do: []
 
   defp steps_before(_stored, flow, node),
-    do: FlowEditing.steps_before(Map.get(flow, :drawn_from) || flow.pipeline, node.step_id)
+    do: FlowEditing.steps_before(drawn(flow), node.step_id)
 
   # A branch's or catch's conditions by their editing ids, in order.
   defp keyed(conditions) do

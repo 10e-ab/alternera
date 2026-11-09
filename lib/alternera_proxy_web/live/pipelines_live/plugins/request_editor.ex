@@ -64,6 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.StatusSuggestions
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins.Request
@@ -672,17 +673,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         <div>
           <label for={"#{@prefix}-success"} class={label_class()}>Success statuses</label>
           <div class="flex items-center gap-3">
-            <input
-              type="text"
+            <.suggest_input
               id={"#{@prefix}-success"}
               name={"#{@prefix}-success"}
               value={@statuses}
+              mode="list"
+              suggestions={StatusSuggestions.with_classes()}
               placeholder="2xx"
-              autocomplete="off"
+              spellcheck="false"
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
-              class={[@input_class, "flex-1 min-w-0 font-mono"]}
+              class={[@input_class, "w-full font-mono"]}
+              wrapper_class="flex-1 min-w-0"
             />
             <.check
               id={"#{@prefix}-follow-redirects"}

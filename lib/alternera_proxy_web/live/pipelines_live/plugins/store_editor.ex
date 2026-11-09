@@ -49,6 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
+  alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins.Store, as: StorePlugin
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
@@ -119,6 +120,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   attr :checked, :boolean, default: false
   attr :class, :any, default: nil
 
+  attr :suggestions, :any,
+    default: nil,
+    doc: "the `${…}` references a template field suggests (JSON); nil for a plain field"
+
   attr :rest, :global,
     include: ~w(placeholder autocomplete spellcheck min rows disabled phx-debounce)
 
@@ -129,6 +134,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
       <select id={@id} name={@name} class={["block w-full", @class]} {@rest}>
         {Phoenix.HTML.Form.options_for_select(@options, @value)}
       </select>
+    </div>
+    """
+  end
+
+  # A template field: the same label over a `SuggestInput` in template
+  # mode, a textarea one for a textarea.
+  defp store_field(%{suggestions: suggestions} = assigns) when not is_nil(suggestions) do
+    ~H"""
+    <div>
+      <label for={@id} class={label_class()}>{@label}</label>
+      <.suggest_input
+        type={@type}
+        id={@id}
+        name={@name}
+        value={@value}
+        mode="template"
+        suggestions={@suggestions}
+        class={@class}
+        {Map.delete(@rest, :autocomplete)}
+      />
     </div>
     """
   end
@@ -590,6 +615,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
         outputs: StorePlugin.outputs(),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
+        template_suggestions: TemplateSuggestions.for_step(assigns),
         input_class: @input_class,
         select_class: @select_class,
         checkbox_class: @checkbox_class
@@ -642,6 +668,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             :if={@operation not in ~w(list invalidate)}
             type="text"
             id={"#{@prefix}-key"}
+            suggestions={@template_suggestions}
             name={"#{@prefix}-key"}
             label="Key"
             value={@key}
@@ -661,6 +688,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             <.store_field
               type="text"
               id={"#{@prefix}-prefix"}
+              suggestions={@template_suggestions}
               name={"#{@prefix}-prefix"}
               label="Key prefix"
               value={@list_prefix}
@@ -726,6 +754,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
           <.store_field
             type="textarea"
             id={"#{@prefix}-inputs"}
+            suggestions={@template_suggestions}
             name={"#{@prefix}-inputs"}
             label="Inputs"
             value={@inputs_text}
@@ -754,6 +783,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
           <.store_field
             type="text"
             id={"#{@prefix}-default"}
+            suggestions={@template_suggestions}
             name={"#{@prefix}-default"}
             label="Default"
             value={@default}
@@ -821,6 +851,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             <.store_field
               type="textarea"
               id={"#{@prefix}-value"}
+              suggestions={if(@value_as_now != "json", do: @template_suggestions)}
               name={"#{@prefix}-value"}
               label="Value"
               value={@value}
