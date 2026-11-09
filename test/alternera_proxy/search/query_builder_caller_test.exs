@@ -135,17 +135,37 @@ defmodule AlterneraProxy.Search.QueryBuilderCallerTest do
              |> slugs(tenant) == @all
     end
 
-    test "the timeline counts the same rows", %{tenant: tenant} do
+    # The timeline's Ecto filter mirrors QueryBuilder.apply_caller_filter/2;
+    # this keeps the two copies from drifting apart.
+    test "the timeline counts the same rows as the results", %{tenant: tenant} do
       base = from(e in "http_exchanges", where: e.tenant_id == ^Ecto.UUID.dump!(tenant.id))
 
-      {:ok, query} =
-        HttpExchanges.simple_timeline_ecto(base, %{"caller" => "partner a|svc-"}, nil)
+      for terms <- [
+            "partner a|svc-",
+            "partner",
+            "Partner A",
+            "user:" <> @user_c,
+            "subject:#{@issuer}",
+            " | ",
+            "nobody"
+          ] do
+        results =
+          HttpExchange
+          |> Ash.Query.new()
+          |> QueryBuilder.apply_caller_filter(terms)
+          |> slugs(tenant)
 
-      assert query
-             |> select([e], e.url)
-             |> Repo.all()
-             |> Enum.map(&(&1 |> String.split("/") |> List.last()))
-             |> Enum.sort() == ~w(partner-a token)
+        {:ok, query} = HttpExchanges.simple_timeline_ecto(base, %{"caller" => terms}, nil)
+
+        timeline =
+          query
+          |> select([e], e.url)
+          |> Repo.all()
+          |> Enum.map(&(&1 |> String.split("/") |> List.last()))
+          |> Enum.sort()
+
+        assert timeline == results, "terms #{inspect(terms)}"
+      end
     end
   end
 
