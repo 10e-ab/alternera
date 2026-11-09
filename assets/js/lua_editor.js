@@ -856,6 +856,7 @@ function create({
   language,
   schema,
   onSuggest,
+  formatWorkerSrc,
 }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
@@ -985,21 +986,35 @@ function create({
     setReadOnly(flag) {
       view.dispatch({ effects: readOnlyConf.reconfigure(readOnlyExtension(flag)) });
     },
-    // A JSON body template pretty-printed in place, as an edit of the
-    // user's (it reaches the textarea and the server, and undo takes it
-    // back); false, and nothing changed, when it is not JSON once its
-    // placeholders are set aside, or the editor is read only. A blank body
-    // has nothing to format: true, and nothing changed.
+    // The source formatted in place, as an edit of the user's (it reaches
+    // the textarea and the server, and undo takes it back): a JSON body
+    // template pretty-printed here, Lua by StyLua in a worker (the result
+    // is then a promise). The outcome: "done" (a blank source included,
+    // which has nothing to format), "invalid" (it does not parse: a
+    // template once its placeholders are set aside), "failed" (the
+    // formatter could not run) or "skipped" (read only, or, for Lua, the
+    // text changed while the worker ran); nothing changes unless "done".
     format() {
-      if (view.state.readOnly) return false;
+      if (view.state.readOnly) return "skipped";
       const current = view.state.doc.toString();
-      if (current.trim() === "") return true;
+      if (current.trim() === "") return "done";
+      if (!language || language === "lua" || language === "lua_mock") {
+        if (!formatWorkerSrc) return "failed";
+        return formatLua(formatWorkerSrc, current).then(({ source, error }) => {
+          if (error !== undefined) return error;
+          if (view.state.readOnly || view.state.doc.toString() !== current) return "skipped";
+          if (source !== current) {
+            view.dispatch({ changes: { from: 0, to: current.length, insert: source } });
+          }
+          return "done";
+        });
+      }
       const formatted = formatJsonTemplate(current);
-      if (formatted === null) return false;
+      if (formatted === null) return "invalid";
       if (formatted !== current) {
         view.dispatch({ changes: { from: 0, to: current.length, insert: formatted } });
       }
-      return true;
+      return "done";
     },
     setDark(flag) {
       view.dispatch({ effects: themeConf.reconfigure(themeExtension(flag)) });
@@ -1108,6 +1123,43 @@ function completionRowTitles(event) {
 }
 
 document.addEventListener("mouseover", completionRowTitles);
+
+// One StyLua worker (assets/js/lua_format_worker.js) per page, started the
+// first time Lua is formatted. Resolves to {source}, or {error} with
+// "invalid" (StyLua could not parse it) or "failed" (it could not run).
+let formatWorker = null;
+let formatSeq = 0;
+const formatPending = new Map();
+
+function formatLua(workerSrc, source) {
+  if (!formatWorker) {
+    // The constructor throws when the page may not start it (a CSP
+    // worker-src, a bad URL): that is a formatter that could not run.
+    try {
+      formatWorker = new Worker(workerSrc);
+    } catch (err) {
+      console.error("LuaEditor: could not start the format worker", err);
+      return Promise.resolve({ error: "failed" });
+    }
+    formatWorker.onmessage = ({ data }) => {
+      const resolve = formatPending.get(data.id);
+      formatPending.delete(data.id);
+      if (resolve) resolve(data);
+    };
+    formatWorker.onerror = (event) => {
+      console.error("LuaEditor: the format worker failed", event.message || event);
+      for (const resolve of formatPending.values()) resolve({ error: "failed" });
+      formatPending.clear();
+      formatWorker.terminate();
+      formatWorker = null;
+    };
+  }
+  const id = ++formatSeq;
+  return new Promise((resolve) => {
+    formatPending.set(id, resolve);
+    formatWorker.postMessage({ id, source });
+  });
+}
 
 function readOnlyExtension(flag) {
   return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];

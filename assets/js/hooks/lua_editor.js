@@ -96,19 +96,38 @@ export default {
     this.el.addEventListener("editing:remote-carets", this.onRemoteCarets);
 
     // "code-editor:format" (a Format button's JS.dispatch to the textarea):
-    // a JSON body template pretty-printed in the editor. The textarea's
-    // data-format-error names the element that says it could not be; the
-    // next edit hides it again.
+    // the source formatted in the editor, a JSON body template at once,
+    // Lua by StyLua in a worker (data-format-worker-src). The textarea's
+    // data-format-error names the element that says it does not parse,
+    // data-format-failed the one that says the formatter could not run;
+    // the next edit hides them again.
     this.onFormat = () => {
       if (!this.editor || !this.editor.format) return;
-      this.showFormatError(!this.editor.format());
+      Promise.resolve(this.editor.format()).then(
+        (outcome) => this.showFormatNote(outcome),
+        (err) => {
+          console.error("LuaEditor: format failed", err);
+          this.showFormatNote("failed");
+        },
+      );
     };
     this.el.addEventListener("code-editor:format", this.onFormat);
   },
 
-  showFormatError(shown) {
-    const note = this.el.dataset.formatError && document.getElementById(this.el.dataset.formatError);
-    if (note) note.hidden = !shown;
+  // One note at most: "invalid" or "failed" shows its own, anything else
+  // hides both.
+  showFormatNote(outcome) {
+    this.toggleNote(this.el.dataset.formatError, outcome === "invalid");
+    this.toggleNote(this.el.dataset.formatFailed, outcome === "failed");
+  },
+
+  toggleNote(id, shown) {
+    const note = id && document.getElementById(id);
+    if (!note) return;
+    // The template renders the note `hidden`; a patch arriving after the
+    // format (the edit's own debounced change) must not hide it again.
+    this.js().ignoreAttributes(note, ["hidden"]);
+    note.hidden = !shown;
   },
 
   open(lib) {
@@ -123,10 +142,11 @@ export default {
       isDark: isDark(),
       labelledBy: this.el.dataset.labelledBy,
       language: this.el.dataset.language || "lua",
+      formatWorkerSrc: this.el.dataset.formatWorkerSrc,
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;
-        this.showFormatError(false);
+        this.showFormatNote(null);
         this.el.dispatchEvent(new Event("input", { bubbles: true }));
       },
       onCaret: (offset) => {

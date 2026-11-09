@@ -149,6 +149,7 @@ config :alternera_proxy, AlterneraProxyWeb.Endpoint,
     esbuild: {Esbuild, :install_and_run, [:alternera_proxy, ~w(--sourcemap=inline --watch)]},
     docs_esbuild: {Esbuild, :install_and_run, [:docs, ~w(--watch)]},
     lua_editor_esbuild: {Esbuild, :install_and_run, [:lua_editor, ~w(--watch)]},
+    lua_format_worker_esbuild: {Esbuild, :install_and_run, [:lua_format_worker, ~w(--watch)]},
     tailwind: {Tailwind, :install_and_run, [:alternera_proxy, ~w(--watch)]}
   ]
 

@@ -7113,6 +7113,18 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         >
           Response script
         </label>
+        <%!-- Formats the script with StyLua in a Web Worker
+          (`lua_format_worker.js`); a line says so when it does not parse. --%>
+        <button
+          :if={is_binary(@script) and not @read_only}
+          type="button"
+          id={@dom_prefix <> "test-response-script-format"}
+          phx-click={JS.dispatch("code-editor:format", to: "##{@dom_prefix}test_response_script")}
+          title="Format the Lua script"
+          class="ml-auto text-xs px-2 py-1 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+        >
+          <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
+        </button>
         <button
           :if={is_binary(@script)}
           type="button"
@@ -7154,6 +7166,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           phx-debounce="500"
           data-editor-parent={@dom_prefix <> "test_response_script_cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}
+          data-format-worker-src={~p"/assets/js/lua_format_worker.js"}
+          data-format-error={@dom_prefix <> "test_response_script-format-error"}
+          data-format-failed={@dom_prefix <> "test_response_script-format-failed"}
           data-labelled-by={@dom_prefix <> "test_response_script_label"}
           data-read-only={to_string(@read_only)}
           data-fields="[]"
@@ -7162,6 +7177,20 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           autocomplete="off"
           class="alternera-input w-full font-mono leading-5 resize-y text-xs"
         >{@script}</textarea>
+        <p
+          id={@dom_prefix <> "test_response_script-format-error"}
+          hidden
+          class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+        >
+          Not valid Lua, so it was left as it is.
+        </p>
+        <p
+          id={@dom_prefix <> "test_response_script-format-failed"}
+          hidden
+          class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+        >
+          The formatter could not run, so the script was left as it is.
+        </p>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           Runs on every serve; what it returns is the response, and a field it leaves out keeps the stored one.
         </p>

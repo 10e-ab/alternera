@@ -143,6 +143,9 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
       |> assign_new(:editor_src, fn ->
         Phoenix.VerifiedRoutes.static_path(socket, "/assets/js/lua_editor.js")
       end)
+      |> assign_new(:format_worker_src, fn ->
+        Phoenix.VerifiedRoutes.static_path(socket, "/assets/js/lua_format_worker.js")
+      end)
 
     # The code editor over the textarea takes a replaced source from this
     # event, whatever it holds (see assets/js/hooks/lua_editor.js).
@@ -1011,13 +1014,30 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               >
                 Source (at most {@max_kib} KiB)
               </label>
-              <%!-- Copies the source as it stands in the field, typed but not
-                yet sent included (`CopyContent` reads a field's value). --%>
-              <.copy_button
-                id={"#{@prefix}-source-copy"}
-                selector={"##{@prefix}-source"}
-                title="Copy the script"
-              />
+              <div class="flex items-center gap-1">
+                <%!-- Formats the source with StyLua in a Web Worker
+                  (`lua_format_worker.js`); a line says so when it does not
+                  parse. --%>
+                <button
+                  :if={not @read_only}
+                  type="button"
+                  id={"#{@prefix}-source-format"}
+                  phx-click={
+                    Phoenix.LiveView.JS.dispatch("code-editor:format", to: "##{@prefix}-source")
+                  }
+                  title="Format the Lua source"
+                  class="text-xs px-2 py-0.5 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
+                >
+                  <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
+                </button>
+                <%!-- Copies the source as it stands in the field, typed but not
+                  yet sent included (`CopyContent` reads a field's value). --%>
+                <.copy_button
+                  id={"#{@prefix}-source-copy"}
+                  selector={"##{@prefix}-source"}
+                  title="Copy the script"
+                />
+              </div>
             </div>
             <%!-- The code editor (LuaEditor, CodeMirror) draws into this element
               and hides the textarea, which stays the form's field: the hook
@@ -1041,6 +1061,9 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               phx-hook="LuaEditor"
               data-editor-parent={"#{@prefix}-source-cm"}
               data-editor-src={@editor_src}
+              data-format-worker-src={@format_worker_src}
+              data-format-error={"#{@prefix}-source-format-error"}
+              data-format-failed={"#{@prefix}-source-format-failed"}
               data-labelled-by={"#{@prefix}-source-label"}
               data-read-only={to_string(@read_only)}
               data-fields={@fields_json}
@@ -1051,6 +1074,20 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               autocomplete="off"
               class={[@input_class, "font-mono text-xs leading-5"]}
             >{@source}</textarea>
+            <p
+              id={"#{@prefix}-source-format-error"}
+              hidden
+              class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+            >
+              Not valid Lua, so it was left as it is.
+            </p>
+            <p
+              id={"#{@prefix}-source-format-failed"}
+              hidden
+              class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+            >
+              The formatter could not run, so the script was left as it is.
+            </p>
             <ul
               :if={@errors == [] and @source_messages != []}
               id={"#{@prefix}-check"}

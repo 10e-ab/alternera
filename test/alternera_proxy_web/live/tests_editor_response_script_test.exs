@@ -91,6 +91,16 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
     script = view |> element("textarea#test_response_script") |> render()
     # The code editor completes and documents a mock script's names.
     assert has_element?(view, ~s(textarea#test_response_script[data-language="lua_mock"]))
+    # Format, as the Script step's: StyLua in a worker.
+    assert has_element?(view, "#test-response-script-format")
+
+    assert has_element?(
+             view,
+             ~s(textarea#test_response_script[data-format-error="test_response_script-format-error"])
+           )
+
+    assert has_element?(view, "#test_response_script-format-error[hidden]")
+    assert has_element?(view, "#test_response_script-format-failed[hidden]")
     assert script =~ "return {"
     assert script =~ "status = 200"
     assert script =~ "obj("

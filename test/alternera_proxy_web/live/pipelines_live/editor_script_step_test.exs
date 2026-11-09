@@ -156,6 +156,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert attr(node, "data-fields") == nil
     assert attr(node, "data-error-line") == nil
     assert attr(node, "data-error-message") == nil
+
+    # Format: dispatched to the textarea; StyLua runs in a worker, and a
+    # source it cannot parse is named by the hidden note.
+    assert has_element?(view, "#pipeline-step-before-0-source-format")
+
+    assert attr(node, "data-format-worker-src") =~
+             ~r{^/assets/js/lua_format_worker(-[0-9a-f]+)?\.js}
+
+    assert attr(node, "data-format-error") == "pipeline-step-before-0-source-format-error"
+    assert has_element?(view, "#pipeline-step-before-0-source-format-error[hidden]")
+    assert attr(node, "data-format-failed") == "pipeline-step-before-0-source-format-failed"
+    assert has_element?(view, "#pipeline-step-before-0-source-format-failed[hidden]")
   end
 
   test "the help is closed under a Help toggle, remembered per browser", %{
@@ -612,5 +624,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
     {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/pipelines/#{pipeline.id}/edit")
 
     assert view |> textarea() |> attr("data-read-only") == "true"
+    refute has_element?(view, "#pipeline-step-before-0-source-format")
   end
 end
