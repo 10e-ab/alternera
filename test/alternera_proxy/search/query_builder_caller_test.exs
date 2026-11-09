@@ -106,6 +106,10 @@ defmodule AlterneraProxy.Search.QueryBuilderCallerTest do
     test "usage_plan_id matches the id, whole or in part", %{tenant: tenant, gold: gold} do
       assert matching(tenant, "usage_plan_id", "eq", gold.id) == ["partner-a"]
 
+      # A value that is not a uuid matches nothing, and every row negated.
+      assert matching(tenant, "usage_plan_id", "eq", "not-a-uuid") == []
+      assert matching(tenant, "usage_plan_id", "not_eq", "not-a-uuid") == @all
+
       assert matching(tenant, "usage_plan_id", "contains", String.slice(gold.id, 0, 13)) ==
                ["partner-a"]
     end

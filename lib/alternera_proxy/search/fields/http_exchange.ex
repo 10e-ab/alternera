@@ -627,6 +627,10 @@ defmodule AlterneraProxy.Search.Fields.HttpExchange do
 
   defp caller_match(_op, _value), do: nil
 
+  # The subquery needs no tenant predicate: it matches the row's own
+  # `usage_plan_id`, a uuid of a plan of the row's tenant, and the search is
+  # scoped to the tenant already. It is correlated, one probe of the
+  # `usage_plans` primary key per row with a plan.
   defp apply_usage_plan_field(query, operator, value, negate) do
     {match, pattern} =
       if operator in ["eq", "not_eq"],

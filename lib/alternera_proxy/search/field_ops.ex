@@ -52,16 +52,24 @@ defmodule AlterneraProxy.Search.FieldOps do
             not fragment("CAST(? AS TEXT) ILIKE ?", ^Ash.Expr.ref(field), ^pattern)
         )
 
-      {op, false} when op in ["eq", "not_eq"] ->
-        filter(query, ^Ash.Expr.ref(field) == ^value)
-
-      {op, true} when op in ["eq", "not_eq"] ->
-        filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) != ^value)
+      {op, negated} when op in ["eq", "not_eq"] ->
+        apply_uuid_equality(query, field, Ecto.UUID.cast(value), negated)
 
       _ ->
         query
     end
   end
+
+  # A value that is not a uuid equals no row, so it matches nothing, and
+  # every row negated, rather than failing the whole read on the cast.
+  defp apply_uuid_equality(query, _field, :error, false), do: filter(query, false)
+  defp apply_uuid_equality(query, _field, :error, true), do: query
+
+  defp apply_uuid_equality(query, field, {:ok, uuid}, false),
+    do: filter(query, ^Ash.Expr.ref(field) == ^uuid)
+
+  defp apply_uuid_equality(query, field, {:ok, uuid}, true),
+    do: filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) != ^uuid)
 
   @doc """
   A condition on a string attribute: `contains` is an escaped ILIKE, `eq`
