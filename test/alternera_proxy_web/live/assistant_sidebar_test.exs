@@ -235,12 +235,12 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       refute has_element?(view, "#assistant-working")
     end
 
-    test "the conversation heading names its backend beside the tenant", ctx do
+    test "the conversation heading names its backend", ctx do
       {_conversation, _server} = conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
 
-      assert has_element?(view, "#assistant-tenant", ctx.tenant.name)
+      eventually(view, "#assistant-conversation-heading")
 
       assert has_element?(
                view,
@@ -379,7 +379,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       send_message(view, "hi")
 
       on_exit(fn -> stop_servers() end)
-      eventually(view, "#assistant-conversation-heading", "hi")
+      eventually(view, "#assistant-conversation-heading")
       assert [%{backend: "openai_api", effort: "low"}] = Conversations.list_mine(ctx.admin)
     end
 
@@ -446,7 +446,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       send_message(view, "hi")
 
       on_exit(fn -> stop_servers() end)
-      eventually(view, "#assistant-conversation-heading", "hi")
+      eventually(view, "#assistant-conversation-heading")
       assert [%{permission_mode: "acceptEdits"}] = Conversations.list_mine(ctx.admin)
     end
 
@@ -469,7 +469,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           send_message(view, "hi")
-          eventually(view, "#assistant-conversation-heading", "hi")
+          eventually(view, "#assistant-conversation-heading")
         end)
 
       assert [%{backend: "openai_api", permission_mode: nil}] = Conversations.list_mine(ctx.admin)
@@ -591,7 +591,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       send_message(view, "hi")
 
       on_exit(fn -> stop_servers() end)
-      eventually(view, "#assistant-conversation-heading", "hi")
+      eventually(view, "#assistant-conversation-heading")
       assert [%{title: "hi"}] = Conversations.list_mine(ctx.admin)
     end
 
@@ -628,7 +628,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       send_message(view, "hi")
 
       on_exit(fn -> stop_servers() end)
-      eventually(view, "#assistant-conversation-heading", "hi")
+      eventually(view, "#assistant-conversation-heading")
       assert [%{model: "sonnet"}] = Conversations.list_mine(ctx.admin)
     end
 

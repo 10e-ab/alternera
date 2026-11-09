@@ -2037,6 +2037,20 @@ body:has([role="dialog"][aria-modal="true"]) #assistant-sidebar[data-state="open
   z-index: 60;
 }
 
+/* Docked beside the Workbench (lg up), the sidebar's top lines up with the
+   Workbench frame's instead of the navbar's foot. The frame is a full-size
+   modal: its gap above is 1% of the row the docked sidebar leaves
+   (`--alternera-modal-gutter`, below), or, pinned, the top the Workbench
+   hook put on <html>, clamped the same way the panel's is. */
+@media (min-width: 64rem) {
+  body:has(#workbench [data-modal-panel]) #assistant-sidebar[data-state="open"] {
+    top: calc((100vw - 28rem) / 100);
+  }
+  html[data-modal-pin-top] body:has(#workbench [data-modal-pinned] [data-modal-panel]) #assistant-sidebar[data-state="open"] {
+    top: clamp(calc((100vw - 28rem) / 100), var(--alternera-modal-pin-top), calc(100dvh - 22rem));
+  }
+}
+
 /* Every modal's Assistant button (`alternera_modal`), shown only where the
    navbar's toggle exists: a super admin while the assistant is available.
    While the sidebar is open it reads as pressed, like the navbar's. */

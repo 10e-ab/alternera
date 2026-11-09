@@ -41,7 +41,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
   require Logger
 
-  alias AlterneraProxy.Accounts.TenantCache
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.Conversation
@@ -71,7 +70,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   defp reset_conversation(socket) do
     socket
     |> assign(:conversation, nil)
-    |> assign(:tenant_name, nil)
     |> assign(:server, nil)
     |> assign(:messages, [])
     |> assign(:turn_id, nil)
@@ -157,7 +155,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
          {:ok, messages} <- Message.for_conversation(conversation.id, actor: user) do
       socket
       |> assign(:conversation, conversation)
-      |> assign(:tenant_name, tenant_name(conversation.tenant_id))
       |> assign(:server, server)
       |> assign(:messages, messages)
       |> assign(:turn_id, snapshot.turn_id)
@@ -175,15 +172,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         socket
         |> assign(:conversation, nil)
         |> assign(:notice, {:error, "This conversation could not be opened."})
-    end
-  end
-
-  defp tenant_name(nil), do: nil
-
-  defp tenant_name(tenant_id) do
-    case TenantCache.fetch(tenant_id) do
-      {:ok, tenant} -> tenant.name
-      {:error, _error} -> nil
     end
   end
 
@@ -231,7 +219,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     socket
     |> assign(:conversation, conversation)
     |> assign(:conversations, conversations)
-    |> assign(:tenant_name, tenant_name(conversation.tenant_id))
   end
 
   defp apply_event(socket, _event), do: socket
@@ -766,32 +753,26 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         <div
           :if={@conversation}
           id="assistant-conversation-heading"
-          class="px-4 py-2 border-b border-gray-200 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300 shrink-0"
+          class="px-4 py-2 space-y-2 border-b border-gray-200 dark:border-gray-700 text-xs text-gray-600 dark:text-gray-300 shrink-0"
         >
-          <div class="font-medium text-gray-900 dark:text-gray-100 truncate">
-            {@conversation.title || "New conversation"}
+          <%!-- The backend the conversation runs on. Its title is in the
+               conversation list and its tenant is the page's, so neither
+               is repeated here. --%>
+          <div
+            id="assistant-backend"
+            data-backend={@conversation.backend}
+            class="truncate text-gray-500 dark:text-gray-400"
+          >
+            {Backends.label(@conversation.backend)}
           </div>
-          <div class="flex items-center gap-2 min-w-0">
-            <span id="assistant-tenant" class="truncate">
-              Working in tenant {@tenant_name || @conversation.tenant_id}
-            </span>
-            <span
-              id="assistant-backend"
-              data-backend={@conversation.backend}
-              class="shrink-0 px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-            >
-              {Backends.label(@conversation.backend)}
-            </span>
-          </div>
-          <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-            <span
-              :if={context_usage(@messages)}
-              id="assistant-context"
-              title={context_title(context_usage(@messages))}
-              class="shrink-0 tabular-nums"
-            >
-              {context_label(context_usage(@messages))}
-            </span>
+
+          <%!-- The pickers, each labelled, in one column of full-width
+               controls: a bare "Default (the model's own)" said nothing. --%>
+          <div
+            :if={pickers?(@conversation.backend, @backend_source)}
+            id="assistant-pickers"
+            class="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1"
+          >
             <.model_picker
               backend={@conversation.backend}
               source={@backend_source}
@@ -809,18 +790,9 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               value={@conversation.permission_mode}
               myself={@myself}
             />
-            <.alternera_button
-              :if={@turn_id == nil and @messages != []}
-              type="button"
-              id="assistant-clear-context"
-              size="sm"
-              phx-click="clear_context"
-              phx-target={@myself}
-              title="The agent forgets this conversation so far; the messages stay"
-              class="shrink-0"
-            >
-              <.icon name="hero-arrow-path" class="w-3 h-3 mr-1" /> Clear context
-            </.alternera_button>
+          </div>
+
+          <div class="flex items-center gap-2 min-w-0">
             <%!-- Untargeted: the LiveView's hook saves it on the user and
                  replaces @current_user, as the sidebar's open state. --%>
             <.alternera_checkbox
@@ -829,8 +801,29 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               label="Show tool calls"
               checked={@current_user.assistant_show_tools}
               phx-click="assistant_toggle_tools"
-              class="ml-auto shrink-0 [&_span]:text-xs [&_span]:font-normal"
+              class="shrink-0 [&_span]:text-xs [&_span]:font-normal"
             />
+            <span
+              :if={context_usage(@messages)}
+              id="assistant-context"
+              title={context_title(context_usage(@messages))}
+              class="ml-auto shrink-0 tabular-nums text-gray-500 dark:text-gray-400"
+            >
+              {context_label(context_usage(@messages))}
+            </span>
+            <.alternera_button
+              :if={@turn_id == nil and @messages != []}
+              type="button"
+              id="assistant-clear-context"
+              variant="outline"
+              size="xs"
+              phx-click="clear_context"
+              phx-target={@myself}
+              title="The agent forgets this conversation so far; the messages stay"
+              class={if(context_usage(@messages), do: "shrink-0", else: "shrink-0 ml-auto")}
+            >
+              <.icon name="hero-arrow-path" class="w-3 h-3 mr-1" /> Clear context
+            </.alternera_button>
           </div>
         </div>
 
@@ -1053,15 +1046,14 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       id="assistant-model-form"
       phx-change="set_model"
       phx-target={@myself}
-      class="shrink-0 [&_label]:sr-only"
+      class="contents"
     >
-      <.alternera_select
+      <.picker_select
         id="assistant-model"
         name="model"
         label="Model"
         value={@value || ""}
         options={model_options(@backend, @source)}
-        class="py-0.5 text-xs"
       />
     </.form>
     """
@@ -1089,16 +1081,15 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       id="assistant-effort-form"
       phx-change="set_effort"
       phx-target={@myself}
-      class="shrink-0 [&_label]:sr-only"
+      class="contents"
     >
-      <.alternera_select
+      <.picker_select
         id="assistant-effort"
         name="effort"
         label="Reasoning"
         value={@value || ""}
         options={effort_options(@backend, @source)}
         title="Reasoning level for this conversation"
-        class="py-0.5 text-xs"
       />
     </.form>
     """
@@ -1126,18 +1117,44 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       id="assistant-permission-mode-form"
       phx-change="set_permission_mode"
       phx-target={@myself}
-      class="shrink-0 [&_label]:sr-only"
+      class="contents"
     >
-      <.alternera_select
+      <.picker_select
         id="assistant-permission-mode"
         name="permission_mode"
         label="Permission mode"
         value={@value || "manual"}
         options={Backends.permission_modes(@backend)}
         title="How much the agent may do without asking, from the next turn. The proxy's deletes, settings and saves ask in every mode."
-        class="py-0.5 text-xs"
       />
     </.form>
+    """
+  end
+
+  # Whether the heading draws any picker (`model_picker/1`, `effort_picker/1`,
+  # `mode_picker/1` show only for a backend with something to pick).
+  defp pickers?(backend, source) do
+    Backends.models(backend, source) != [] or Backends.efforts(backend) != [] or
+      Backends.permission_modes(backend) != []
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, required: true
+  attr :options, :list, required: true
+  attr :rest, :global, include: ~w(title)
+
+  # One picker's row of the heading's two-column grid (its form is
+  # `contents`): the label, then a full-width compact select.
+  defp picker_select(assigns) do
+    ~H"""
+    <label for={@id} class="text-gray-500 dark:text-gray-400">{@label}</label>
+    <select id={@id} name={@name} class="alternera-input-xs w-full min-w-0" {@rest}>
+      <option :for={{value, label} <- @options} value={value} selected={@value == to_string(value)}>
+        {label}
+      </option>
+    </select>
     """
   end
 
