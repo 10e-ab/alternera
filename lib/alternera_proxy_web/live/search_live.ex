@@ -703,7 +703,9 @@ defmodule AlterneraProxyWeb.SearchLive do
 
   def handle_event("update_filters", %{"filters" => filters}, socket) do
     target = socket.assigns.target
-    normalized_filters = normalize_list_filters(filters, target)
+
+    normalized_filters =
+      filters |> SafeParams.drop_unused_markers() |> normalize_list_filters(target)
 
     # Update filter count
     active_count = count_active_filters(normalized_filters, target)

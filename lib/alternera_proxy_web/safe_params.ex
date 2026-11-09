@@ -8,6 +8,23 @@ defmodule AlterneraProxyWeb.SafeParams do
   """
 
   @doc """
+  A posted form without LiveView's `_unused_<field>` markers.
+
+  The client sends one for each field the user has not touched, with an
+  empty value. A form copied into the URL or into filter state would carry
+  them along (`_unused_methods[]=`).
+
+      iex> SafeParams.drop_unused_markers(%{"url" => "a", "_unused_methods" => [""]})
+      %{"url" => "a"}
+  """
+  @spec drop_unused_markers(map()) :: map()
+  def drop_unused_markers(params) when is_map(params) do
+    Map.reject(params, fn {name, _value} ->
+      is_binary(name) and String.starts_with?(name, "_unused_")
+    end)
+  end
+
+  @doc """
   Safely parses an integer from a string, returning a default value on failure.
 
   ## Examples

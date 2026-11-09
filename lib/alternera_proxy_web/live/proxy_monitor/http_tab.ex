@@ -2263,6 +2263,8 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
   # filter state too, so a crafted/stale query string can't drive the hidden
   # feature through the backend query anyway.
   defp sanitize_filters(filters, socket) do
+    filters = SafeParams.drop_unused_markers(filters)
+
     if socket.assigns[:reverse_proxy_enabled] do
       filters
     else

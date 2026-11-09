@@ -26,7 +26,8 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   allowlist, so they are neither listed nor callable.
 
   `DELETE /mcp` ends a session: its entry in `AlterneraProxy.Mcp.SessionStore`
-  is removed once AshAi accepts the termination.
+  is removed and the answer is 200, or 400 without an `Mcp-Session-Id`.
+  AshAi, which keeps no session state, is not asked.
   """
 
   require Logger
@@ -177,15 +178,18 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
     Server.handle_get(conn, session_id)
   end
 
+  # AshAi keeps no session state and refuses every DELETE (405) since 1.5,
+  # but the tenant a session switched to is state of ours, so the
+  # termination is answered here.
   delete "/" do
-    session_id = get_mcp_session_id(conn)
-    conn = Server.handle_delete(conn, session_id)
+    case get_mcp_session_id(conn) do
+      nil ->
+        send_resp(conn, 400, "Missing Mcp-Session-Id")
 
-    # AshAi answers 200 when it ends a session, and keeps no session state of
-    # its own; the tenant this session had switched to is ours to forget.
-    if conn.status == 200, do: SessionStore.delete(session_id)
-
-    conn
+      session_id ->
+        SessionStore.delete(session_id)
+        send_resp(conn, 200, "")
+    end
   end
 
   match _ do
