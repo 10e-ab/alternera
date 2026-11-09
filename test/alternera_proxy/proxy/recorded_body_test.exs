@@ -65,6 +65,42 @@ defmodule AlterneraProxy.Proxy.RecordedBodyTest do
     assert RecordedBody.read(cut, :response) == {:error, :truncated}
   end
 
+  test "an inline binary body holding its whole recorded size is whole whatever the flag says" do
+    # Rows recorded before the fix flag every binary body over 4 KB.
+    bytes = :binary.copy(<<0>>, 5_000)
+
+    flagged =
+      exchange(%{
+        response_storage_type: :inline_binary,
+        response_binary_body: bytes,
+        response_is_truncated: true,
+        response_body_size: 5_000
+      })
+
+    assert RecordedBody.read(flagged, :response) == {:ok, bytes}
+
+    cut_at_threshold =
+      exchange(%{
+        response_storage_type: :inline_binary,
+        response_binary_body: :binary.copy(<<0>>, AlterneraProxy.BodyStorage.inline_threshold()),
+        response_is_truncated: true,
+        response_body_size: 200_000
+      })
+
+    assert RecordedBody.read(cut_at_threshold, :response) == {:error, :truncated}
+
+    # A Max body size under the inline threshold cuts a body that stays inline.
+    cut_by_max_size =
+      exchange(%{
+        response_storage_type: :inline_binary,
+        response_binary_body: :binary.copy(<<0>>, 10_000),
+        response_is_truncated: true,
+        response_body_size: 50_000
+      })
+
+    assert RecordedBody.read(cut_by_max_size, :response) == {:error, :truncated}
+  end
+
   test "a stored body reads as stored" do
     stored =
       exchange(%{

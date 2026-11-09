@@ -518,13 +518,12 @@ defmodule AlterneraProxy.BodyStorage do
           :inline_text
       end
 
-    # is_truncated indicates whether the UI is showing truncated content
-    # This happens when:
-    # 1. We truncated a large payload from a non-allowed domain (was_truncated_from_large = true)
-    # 2. Binary content is larger than 4KB (hex display limit in UI)
-    is_truncated =
-      was_truncated_from_large ||
-        (storage_type == :inline_binary && byte_size(body) > 4 * 1024)
+    # is_truncated says the recording kept only the start of the body: a
+    # large payload from a host off `save_large_payload_to_file_domains`.
+    # Nothing else sets it: a whole binary body is not cut because the
+    # monitor's hex view shows only its start (that view limits itself),
+    # and a test saved from the exchange reads the flag as a cut body.
+    is_truncated = was_truncated_from_large
 
     # CRITICAL: Always use original_size - this represents the actual payload size
     # sent over the wire (from Content-Length header or actual bytes for chunked).

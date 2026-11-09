@@ -31,9 +31,22 @@ preselected. A notice links to the pipeline's editor. The preview's
 
 Saving runs the test once on the saved pipelines and takes that run,
 not the live recording, as the expectations. It is refused, with the
-reason, for an exchange that did not complete, has no final status, had
-an upstream or call body cut short, or that the saved pipelines no
-longer apply to.
+reason, for an exchange that did not complete, has no final status, or
+that the saved pipelines no longer apply to.
+
+A body over 64 KB is recorded whole only for a host on the **Large
+payload file storage** card of the tenant's
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page, or when a
+[Configuration step](pipelines.md#the-configuration-plugin) keeps
+large bodies in files; elsewhere the recording keeps its first 64 KB
+([storing large bodies](recording.md#storing-and-downloading-large-bodies)). When the request body,
+the upstream's answer or a call's answer was recorded only in part, the
+test is still saved, with the part that was kept, and the notice warns:
+the test runs on that part, so it may not behave as the real traffic
+did. The editor shows the same warning above that body until you
+replace it with the whole one. To get the whole body from traffic
+instead, list the host, send the request again and save the test from
+the new exchange.
 
 A header recorded as `[REDACTED]` stays so in the test. When a step
 reads it (a condition, a Script, any step whose outcome depends on it),

@@ -12,8 +12,11 @@ defmodule AlterneraProxy.Testing.PipelineTestStub do
   so the stub is a call `Pipelines.ApiActions.output_from_call/5` replays
   and the staleness code diffs like a mock (research R1, R8).
 
-  A truncated body is refused: a stub that is not the whole answer would
-  not be the upstream's (FR-017).
+  A body the recording kept only in part is saved as that part and marked
+  (`request_is_truncated`, `response_is_truncated`; `*_body_size` stays
+  the whole body's size): the test runs on the part, which the editor
+  says, until the body is replaced. The staleness check skips such an
+  answer (`StubView.checkable?/1`).
   """
 
   use Ash.Resource,
@@ -37,6 +40,7 @@ defmodule AlterneraProxy.Testing.PipelineTestStub do
     :request_content_type,
     :request_body_size,
     :request_storage_type,
+    :request_is_truncated,
     :status_code,
     :response_headers,
     :response_text_body,
@@ -75,9 +79,6 @@ defmodule AlterneraProxy.Testing.PipelineTestStub do
     create :create do
       primary? true
       accept @fields ++ [:pipeline_test_id]
-
-      validate attribute_does_not_equal(:response_is_truncated, true),
-        message: "the recorded answer was cut off, so it is not the whole answer"
     end
 
     update :update_answer do
@@ -87,18 +88,12 @@ defmodule AlterneraProxy.Testing.PipelineTestStub do
                [:last_updated_from_exchange_id]
 
       require_atomic? false
-
-      validate attribute_does_not_equal(:response_is_truncated, true),
-        message: "the recorded answer was cut off, so it is not the whole answer"
     end
 
     update :edit do
       description "The pipeline test editor's change to a stub (spec 067 S12)"
       accept @fields
       require_atomic? false
-
-      validate attribute_does_not_equal(:response_is_truncated, true),
-        message: "the recorded answer was cut off, so it is not the whole answer"
     end
 
     update :record_staleness_state do
@@ -191,6 +186,12 @@ defmodule AlterneraProxy.Testing.PipelineTestStub do
     attribute :response_content_encoding, :string, public?: true
     attribute :response_body_size, :integer, public?: true
     attribute :response_storage_type, :atom, public?: true
+
+    attribute :request_is_truncated, :boolean do
+      allow_nil? false
+      default false
+      public? true
+    end
 
     attribute :response_is_truncated, :boolean do
       allow_nil? false

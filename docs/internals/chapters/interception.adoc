@@ -3154,8 +3154,17 @@ reads three things:
   own id) and the child exchanges.
 
 It refuses an exchange that did not complete, a status that is not
-final, a body recorded only in part, and an owner that is not among
-`applied_pipeline_ids`. `Testing.PipelineTests.save/5` runs the test once
+final, and an owner that is not among `applied_pipeline_ids`. A body
+recorded only in part (`RecordedBody.read_start/2`) is saved as the
+part kept and marked: the test's `input_body_is_truncated` with
+`input_body_size`, a stub's `request_is_truncated` or
+`response_is_truncated` with `*_body_size` the whole body's size.
+`PipelineTestFromExchange.cut_note/1` words the warning the save shows
+(the monitor's and the preview's notices, the API's `warning`, a logged
+warning for capture). The editor's draft carries each mark as a size
+and the SHA-256 of the part kept (`PipelineTestDraft.cut/2`); saving a
+body that no longer hashes to it clears the mark. The staleness check
+skips a cut answer (`StubView.checkable?/1`). `Testing.PipelineTests.save/5` runs the test once
 on the saved pipelines and stores `Compare.snapshot/1` of that run as the
 expectations; a run that does not pass refuses the save, saying why.
 Each request header recorded as `[REDACTED]` is run once more with
@@ -8277,7 +8286,8 @@ within the interval.
 `Testing.Review.update_stub_answer/2` (**Update the saved answer**)
 writes the candidate exchange's answer to the stub through
 `PipelineTestFromExchange.answer/1` (the upstream's status and headers,
-the body in full), settles the candidate as applied, and runs and stores
+the body, marked `response_is_truncated` when the recording kept only
+its start), settles the candidate as applied, and runs and stores
 the owner's tests, so a test whose result changed shows in the failure
 review. `ignore_stub_change/4` writes the rule to the pipeline test, as
 `ignore_pipeline_field/4` does, and sweeps the stub's candidates.

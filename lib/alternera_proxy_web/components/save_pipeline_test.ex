@@ -145,21 +145,24 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
 
   defp saved(socket, test, owner_id, tenant_id, link?) do
     name = owner_id |> List.wrap() |> names(tenant_id) |> hd() |> Map.fetch!(:name)
+    note = PipelineTestFromExchange.cut_note(test)
     message = "Saved test \"#{test.name}\" of pipeline #{name}"
+    message = if note, do: message <> ". " <> note, else: message
+    type = if note, do: "warning", else: "success"
 
     payload =
       if link?,
         do: %{
-          type: "success",
+          type: type,
           message: message,
           link: ~p"/pipelines/#{owner_id}/edit",
           link_text: "Open its editor",
-          duration: 10_000
+          duration: if(note, do: 30_000, else: 10_000)
         },
-        else: %{type: "success", message: message}
+        else: %{type: type, message: message}
 
     socket
-    |> Phoenix.LiveView.put_flash(:info, message)
+    |> Phoenix.LiveView.put_flash(if(note, do: :warning, else: :info), message)
     |> Phoenix.LiveView.push_event("notification", payload)
   end
 

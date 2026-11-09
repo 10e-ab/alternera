@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.TestHelpers
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.PipelineTestStub
 
@@ -181,19 +182,69 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
     end
   end
 
+  describe "a body the recording kept only in part" do
+    test "an answer is saved as the part kept, marked, with a note saying so",
+         %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+
+      ex =
+        exchange(tenant, pipeline, %{
+          response_is_truncated: true,
+          response_text_body: ~s({"partNo":"5000),
+          response_body_size: 210_000
+        })
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+      assert [stub] = test.stubs
+      assert stub.response_is_truncated
+      assert stub.response_text_body == ~s({"partNo":"5000)
+      assert stub.response_body_size == 210_000
+      refute test.input_body_is_truncated
+
+      note = PipelineTestFromExchange.cut_note(test)
+      assert note =~ "the upstream's answer (15 bytes of 205.1 KB)"
+      assert note =~ "Large payload file storage"
+    end
+
+    test "a request body is saved as the part kept, marked on the test",
+         %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+
+      ex =
+        exchange(tenant, pipeline, %{
+          method: :post,
+          request_storage_type: :inline_text,
+          request_text_body: "abc",
+          request_body_size: 90_000,
+          request_is_truncated: true
+        })
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+      assert test.input["body"] == "abc"
+      assert test.input_body_is_truncated
+      assert test.input_body_size == 90_000
+      assert PipelineTestFromExchange.cut_note(test) =~ "request body"
+
+      unsized = %{test | input_body_size: nil}
+
+      assert PipelineTestFromExchange.cut_note(unsized) =~
+               "(3 bytes of an unknown size)"
+    end
+
+    test "a whole answer has no note", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+      assert {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+      refute hd(test.stubs).response_is_truncated
+      assert PipelineTestFromExchange.cut_note(test) == nil
+    end
+  end
+
   describe "refusals" do
     test "an exchange the pipeline did not apply to", %{tenant: tenant, admin: admin} do
       pipeline = add_pipeline(tenant, %{})
       other = add_pipeline(tenant, %{host_pattern: "other.example"})
       assert {:error, message} = save(exchange(tenant, pipeline), other, admin, tenant)
       assert message =~ "applied"
-    end
-
-    test "an answer the recording cut off", %{tenant: tenant, admin: admin} do
-      pipeline = add_pipeline(tenant, %{})
-      ex = exchange(tenant, pipeline, %{response_is_truncated: true})
-      assert {:error, message} = save(ex, pipeline, admin, tenant)
-      assert message =~ "only in part"
     end
 
     test "a request the saved pipeline no longer applies to", %{tenant: tenant, admin: admin} do

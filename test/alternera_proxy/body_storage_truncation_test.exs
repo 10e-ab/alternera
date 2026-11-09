@@ -42,6 +42,29 @@ defmodule AlterneraProxy.BodyStorageTruncationTest do
     assert byte_size(result.content) == BodyStorage.inline_threshold()
   end
 
+  test "a whole binary body over 4 KB is not marked cut", %{tenant: tenant} do
+    # The monitor's hex view shows only the start of a binary body; that is
+    # not the recording cutting it, and a pipeline test reads the marker.
+    bytes = :binary.copy(<<0, 1, 2, 255>>, 2_000)
+
+    assert {:ok, result} =
+             BodyStorage.store_body(
+               bytes,
+               "application/octet-stream",
+               Ecto.UUID.generate(),
+               tenant.id,
+               %{"content-type" => "application/octet-stream"},
+               "https://api.example.com/blob",
+               nil,
+               false,
+               byte_size(bytes),
+               false
+             )
+
+    assert result.storage_type == :inline_binary
+    assert result.is_truncated == false
+  end
+
   test "the same bytes without the flag are reported complete", %{tenant: tenant} do
     prefix = String.duplicate("x", BodyStorage.inline_threshold())
 

@@ -139,7 +139,14 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
       "redaction_flags" => test.redaction_flags,
       "updated_at" => test.updated_at
     })
+    |> with_cut_warning(PipelineTestFromExchange.cut_note(test))
   end
+
+  # A body that is only the start of the recorded one is said, so whoever
+  # reads the test knows it runs on a part.
+  defp with_cut_warning(view, note, key \\ "warning")
+  defp with_cut_warning(view, nil, _key), do: view
+  defp with_cut_warning(view, note, key), do: Map.put(view, key, note)
 
   @doc """
   Saves a test from `exchange_id`, owned by `pipeline_id` or, without it,
@@ -170,7 +177,10 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     * `hidden`, the values of those the caller sees masked, each of which
       a token stands for (`MaskToken`);
     * `shown`, the request and the answers as the caller may see them, a
-      masked value as its token, each body cut at #{@body_shown} bytes.
+      masked value as its token, each body cut at #{@body_shown} bytes;
+    * `warning`, only when the recording kept a body only in part: the
+      draft holds that part (and its cut mark), and the test would run on
+      it.
 
   Reading the exchange needs the right to read traffic, as reading it
   anywhere else does.
@@ -195,7 +205,8 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
                ),
              hidden: PipelineTests.hidden_values(parts, scope),
              shown: shown_parts(parts, tenant_id, scope)
-           }}
+           }
+           |> with_cut_warning(PipelineTestFromExchange.cut_note(parts), :warning)}
 
         {:error, message} ->
           refused(:exchange_id, message)

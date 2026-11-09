@@ -145,10 +145,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           role={if elem(notice, 0) == :error, do: "alert", else: "status"}
           class={[
             "flex items-start gap-2 rounded border border-gray-200 border-l-4 bg-white px-2.5 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-900/60",
-            if(elem(notice, 0) == :error,
-              do: "border-l-orange-500 text-gray-800 dark:text-gray-100",
-              else: "border-l-sky-500 text-gray-700 dark:text-gray-200"
-            )
+            case elem(notice, 0) do
+              :error -> "border-l-orange-500 text-gray-800 dark:text-gray-100"
+              :warning -> "border-l-amber-500 text-gray-800 dark:text-gray-100"
+              _info -> "border-l-sky-500 text-gray-700 dark:text-gray-200"
+            end
           ]}
         >
           <span class="flex-1">{elem(notice, 1)}</span>

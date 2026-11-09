@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   alias AlterneraProxyWeb.Components.AssertionBuilder
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.XmlFormatter
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
@@ -387,6 +388,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             add_label="+ Add header"
           />
         </div>
+        <.cut_body_note
+          id={@dom_prefix <> "pte-input-body-cut"}
+          cut={@draft["input_body_cut"]}
+          body={@input["body"]}
+          what="request body"
+        />
         <.body_field
           id={@dom_prefix <> "pte-input-body"}
           name="input[body]"
@@ -399,6 +406,35 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
     </.form>
     """
   end
+
+  # A body that is only the start of the recorded one (`PipelineTestDraft`'s
+  # cut mark), while it is still that part: the test runs on it. A binary
+  # answer (`body: :kept`) is not edited here, so it stays cut.
+  attr :id, :string, required: true
+  attr :cut, :any, required: true
+  attr :body, :any, required: true
+  attr :what, :string, required: true
+  attr :class, :any, default: nil
+
+  defp cut_body_note(assigns) do
+    ~H"""
+    <.callout
+      :if={is_map(@cut) and (@body == :kept or PipelineTestDraft.still_cut?(@cut, @body))}
+      id={@id}
+      kind={:warning}
+      size={:sm}
+      class={@class}
+    >
+      <:title>Only part of the recorded {@what}</:title>
+      The recording kept {kept_text(@cut, @body)} of {FormatHelpers.format_bytes(@cut["size"])}, so the test runs on that part and may not behave as the real traffic did. Replace the body with the whole one to clear this.
+    </.callout>
+    """
+  end
+
+  defp kept_text(_cut, body) when is_binary(body),
+    do: "only the first " <> FormatHelpers.format_bytes(byte_size(body))
+
+  defp kept_text(_cut, _kept), do: "only the start"
 
   # ---- Answers ---------------------------------------------------------------
 
@@ -552,6 +588,13 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           add_label="+ Add header"
         />
       </div>
+      <.cut_body_note
+        id={@id <> "-body-cut"}
+        cut={@stub["response_cut"]}
+        body={if(@stub["binary"] in [true, "true"], do: :kept, else: @stub["response_text_body"])}
+        what="answer"
+        class="mt-2"
+      />
       <div :if={@stub["binary"] in [true, "true"]} class="mt-2">
         <h6 class="mb-1 text-xs font-semibold text-gray-700 dark:text-gray-200">Body</h6>
         <p id={@id <> "-binary"} class="text-xs italic text-gray-600 dark:text-gray-300">

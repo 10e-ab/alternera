@@ -70,6 +70,13 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTests
 
+  # The recording kept a body of the exchange only in part: the drawn test
+  # holds that part, and the user should hear so.
+  defp cut_hint(%{warning: warning}) when is_binary(warning),
+    do: " Tell the user: " <> warning
+
+  defp cut_hint(_drawn), do: ""
+
   @doc """
   `get_pipeline_text`: the pipeline `pipeline_id` as text, with its
   `updated_at` and its tests as text (`tests`, nil when it has none).
@@ -94,7 +101,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
              "be true once the pipeline does what the user asked, in its expectations. Then " <>
              "check_pipeline_text with the text and these tests until tests_passed. A value " <>
              "masked for you shows as masked:…; in an expectation it stands for that value. " <>
-             recipes_hint(exchange_words(exchange), context.tenant)
+             recipes_hint(exchange_words(exchange), context.tenant) <>
+             cut_hint(drawn)
        }
        |> with_script_starters(drawn.draft, context.tenant)
        |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))}

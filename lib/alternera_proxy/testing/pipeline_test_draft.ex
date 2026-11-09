@@ -29,6 +29,15 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   an empty row while it is typed in. A stub whose answer was recorded as
   binary or into a file (`"binary" => true`) keeps that answer: the editor
   shows it and does not change it.
+
+  A body that is only the start of the recorded one (the test was saved
+  from an exchange that kept only part of it) carries a cut mark: the
+  draft's `"input_body_cut"` for the input's body, a stub's
+  `"response_cut"` for its answer, each `%{"size" => whole body's bytes,
+  "sha256" => hex digest of the part kept}`, taken with CRLF read as LF and
+  the ends trimmed, as a textarea gives the body back. The mark holds while
+  the body is the part kept; a body edited into anything else is whole, and
+  saving it clears the mark.
   """
 
   require Logger
@@ -85,6 +94,9 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "enabled" => test.enabled,
       "labels" => Enum.map(test.labels || %{}, fn {key, value} -> [key, to_string(value)] end),
       "input" => draft_input(test.input || %{}),
+      "input_body_cut" =>
+        test.input_body_is_truncated == true &&
+          cut((test.input || %{})["body"], test.input_body_size),
       "stubs" => test.stubs |> List.wrap() |> Enum.sort_by(&stub_order/1) |> Enum.map(&stub/1),
       "store_seed" => Enum.map(test.store_seed || [], &seed/1),
       "expectations" => test.expectations || empty_expectations(),
@@ -105,11 +117,13 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   answer comes as `binary` without its body, which a draft does not hold.
   """
   @spec from_exchange_parts(map()) :: t()
-  def from_exchange_parts(%{name: name, input: input, stubs: stubs}) do
+  def from_exchange_parts(%{name: name, input: input, stubs: stubs} = parts) do
     %PipelineTest{
       name: name,
       enabled: true,
       input: input,
+      input_body_is_truncated: Map.get(parts, :input_body_is_truncated, false),
+      input_body_size: Map.get(parts, :input_body_size),
       stubs: Enum.map(stubs, &struct(PipelineTestStub, &1))
     }
     |> from_test()
@@ -125,6 +139,29 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "headers" => pairs(input["headers"]),
       "body" => input["body"] || ""
     }
+  end
+
+  @doc """
+  The cut mark of `body`, kept from a recorded body of `size` bytes (see
+  the moduledoc), or nil when there is no body.
+  """
+  @spec cut(binary() | nil, non_neg_integer() | nil) :: map() | nil
+  def cut(body, size) when is_binary(body),
+    do: %{"size" => size || byte_size(body), "sha256" => digest(body)}
+
+  def cut(_body, _size), do: nil
+
+  @doc "Whether `body` is still the part `cut` marks."
+  @spec still_cut?(map() | nil | false, binary() | nil) :: boolean()
+  def still_cut?(%{"sha256" => sha}, body) when is_binary(body), do: digest(body) == sha
+  def still_cut?(_cut, _body), do: false
+
+  # Of the body as a textarea gives it back: a browser turns CRLF into LF,
+  # and a form posting the answer's other fields (status, headers) posts the
+  # body too, which must not read as an edit that drops the mark.
+  defp digest(body) do
+    normalized = body |> String.replace("\r\n", "\n") |> String.trim()
+    :sha256 |> :crypto.hash(normalized) |> Base.encode16(case: :lower)
   end
 
   defp ignored_header_names(ignored) do
@@ -388,6 +425,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   defp attrs(draft, original) do
     with {:ok, seed} <- store_seed(draft["store_seed"] || []) do
       input = input(draft["input"] || %{})
+      cut = draft["input_body_cut"]
+      cut? = still_cut?(cut, input["body"])
 
       {:ok,
        %{
@@ -395,6 +434,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
          enabled: draft["enabled"] in [true, "true"],
          labels: labels(draft["labels"] || []),
          input: input,
+         input_body_is_truncated: cut?,
+         input_body_size: if(cut?, do: cut["size"]),
          input_digest: PipelineTestFromExchange.digest(input),
          expectations: draft["expectations"] || empty_expectations(),
          ignored_diff_patterns: ignored(draft, original && original.ignored_diff_patterns),
@@ -533,11 +574,13 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       base
     else
       body = stub["response_text_body"] || ""
+      cut? = still_cut?(stub["response_cut"], body)
 
       Map.merge(base, %{
         response_text_body: body,
         response_storage_type: :inline_text,
-        response_body_size: byte_size(body),
+        response_body_size: if(cut?, do: stub["response_cut"]["size"], else: byte_size(body)),
+        response_is_truncated: cut?,
         response_content_type: header(base.response_headers, "content-type")
       })
     end
@@ -674,6 +717,9 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "status_code" => stub.status_code,
       "response_headers" => pairs(stub.response_headers),
       "response_text_body" => if(binary?, do: nil, else: stub.response_text_body || ""),
+      "response_cut" =>
+        stub.response_is_truncated == true &&
+          cut(stub.response_text_body || stub.response_binary_body, stub.response_body_size),
       "binary" => binary?
     }
   end
