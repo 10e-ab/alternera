@@ -55,7 +55,16 @@ defmodule AlterneraProxy.Testing.PipelineTestCreator do
              labels: Map.get(opts, :labels) || %{}
            ) do
         {:ok, test} ->
-          Logger.info("[PipelineTestCreator] Saved test #{test.id} of pipeline #{owner}")
+          case PipelineTestFromExchange.cut_note(test) do
+            nil ->
+              Logger.info("[PipelineTestCreator] Saved test #{test.id} of pipeline #{owner}")
+
+            note ->
+              Logger.warning(
+                "[PipelineTestCreator] Saved test #{test.id} of pipeline #{owner}. #{note}"
+              )
+          end
+
           {:ok, test}
 
         {:error, message} = error ->

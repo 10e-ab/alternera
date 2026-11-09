@@ -20,7 +20,9 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
       copy keeps a text body only);
     * it was recorded only in part (`*_is_truncated`, over the recording
       limit): working on the prefix would show a result the whole body
-      would not give;
+      would not give. An inline binary body shorter than the inline
+      threshold is whole whatever the flag says (older rows flag every
+      binary body over 4 KB);
     * it is stored still content-encoded (a `Content-Encoding` other than
       `identity` and `*_body_decompressed` not true): it cannot be read
       without decoding it the way a codec would;
@@ -126,7 +128,8 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
       storage == "not_copied" ->
         :not_copied
 
-      Map.get(exchange, field(side, "is_truncated")) == true ->
+      Map.get(exchange, field(side, "is_truncated")) == true and
+          not whole_binary?(exchange, side, storage) ->
         :truncated
 
       encoded?(Map.get(exchange, field(side, "headers"))) and
@@ -137,6 +140,19 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
         nil
     end
   end
+
+  # An inline binary body under the inline threshold was kept whole: a cut
+  # keeps exactly the threshold's bytes. Rows recorded before the fix in
+  # `BodyStorage.store_inline/6` carry `is_truncated` on every binary body
+  # over 4 KB, the monitor's hex view's limit, although nothing was cut.
+  defp whole_binary?(exchange, side, "inline_binary") do
+    case Map.get(exchange, field(side, "binary_body")) do
+      body when is_binary(body) -> byte_size(body) < BodyStorage.inline_threshold()
+      _none -> false
+    end
+  end
+
+  defp whole_binary?(_exchange, _side, _storage), do: false
 
   defp stored(exchange, side, "file"), do: read_file(exchange, side)
 

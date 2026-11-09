@@ -24,9 +24,12 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   Bodies are copied into the stub, not referenced: an exchange's body
   file goes with the exchange's retention, a test's does not.
 
-  Saving is refused, saying why, for an exchange that did not complete,
-  answered with a status that is not final, or whose upstream or call
-  answer was cut off by the recording.
+  Saving is refused, saying why, for an exchange that did not complete or
+  answered with a status that is not final. A body the recording kept only
+  in part is saved as that part and marked: the test's
+  `input_body_is_truncated` and `input_body_size`, a stub's
+  `request_is_truncated` / `response_is_truncated` with `*_body_size` the
+  whole body's. `cut_note/1` says so to whoever saved it.
   """
 
   require Logger
@@ -52,8 +55,9 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
   @doc """
   `{:ok, params}` for a test owned by `owner_id`: `input`, `input_digest`,
-  `stubs` (maps of `PipelineTestStub`'s attributes), `name`,
-  `source_exchange_id`; or `{:error, message}`.
+  `input_body_is_truncated`, `input_body_size`, `stubs` (maps of
+  `PipelineTestStub`'s attributes), `name`, `source_exchange_id`; or
+  `{:error, message}`.
   """
   @spec build(map(), String.t(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def build(exchange, owner_id, actor, tenant_id) do
@@ -70,19 +74,21 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   @doc """
   What `build/4` takes from `exchange` for a test of any pipeline, one that
   did not run on it included (a pipeline written from the exchange):
-  `{:ok, %{name, input, stubs}}` or `{:error, message}`, refused as `build/4`
-  refuses. Nothing is saved.
+  `{:ok, %{name, input, input_body_is_truncated, input_body_size, stubs}}`
+  or `{:error, message}`, refused as `build/4` refuses. Nothing is saved.
   """
   @spec parts(map(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def parts(exchange, actor, tenant_id) do
     with :ok <- completed(exchange),
-         {:ok, input} <- input(exchange),
+         {:ok, input, input_cut} <- input(exchange),
          {:ok, upstream} <- upstream_stub(exchange),
          {:ok, calls} <- call_stubs(exchange, actor, tenant_id) do
       {:ok,
        %{
          name: "#{input["method"]} #{path_of(input["url"])}",
          input: input,
+         input_body_is_truncated: input_cut != nil,
+         input_body_size: input_cut,
          stubs: List.wrap(upstream) ++ calls
        }}
     end
@@ -139,14 +145,14 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
           headers: Map.get(exchange, :request_headers)
         }
 
-    with {:ok, body} <- body(exchange, :request, "the request body") do
+    with {:ok, body, cut} <- body(exchange, :request, "the request body") do
       {:ok,
        %{
          "method" => head.method |> to_string() |> String.upcase(),
          "url" => head.url,
          "headers" => head.headers |> Kernel.||(%{}) |> Map.new() |> without_instructions(),
          "body" => body
-       }}
+       }, cut}
     end
   end
 
@@ -256,8 +262,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   # A stub of `exchange`: the request as it was sent, the answer as the
   # upstream sent it.
   defp stub_of(exchange, what) do
-    with {:ok, request_body} <- body(exchange, :request, "the request body"),
-         {:ok, response_body} <- body(exchange, :response, what) do
+    with {:ok, request_body, request_cut} <- body(exchange, :request, "the request body"),
+         {:ok, response_body, response_cut} <- body(exchange, :response, what) do
       headers = Map.new(Map.get(exchange, :request_headers) || %{})
 
       headers =
@@ -280,10 +286,20 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
          source_exchange_id: Map.get(exchange, :id)
        }
        |> Map.merge(
-         body_columns(:request, request_body, Map.get(exchange, :request_content_type))
+         body_columns(
+           :request,
+           request_body,
+           request_cut,
+           Map.get(exchange, :request_content_type)
+         )
        )
        |> Map.merge(
-         body_columns(:response, response_body, Map.get(exchange, :response_content_type))
+         body_columns(
+           :response,
+           response_body,
+           response_cut,
+           Map.get(exchange, :response_content_type)
+         )
        )}
     end
   end
@@ -292,11 +308,12 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   The answer `exchange` recorded, as a stub's response columns: the status
   and headers the upstream sent (`OriginalResponse`), the body in full, and
   `last_updated_from_exchange_id`. **Update the saved answer** writes it to
-  a stub (spec 067 S7). A body the recording kept only in part is refused.
+  a stub (spec 067 S7). A body the recording kept only in part is that
+  part, marked `response_is_truncated`.
   """
   @spec answer(map()) :: {:ok, map()} | {:error, String.t()}
   def answer(exchange) do
-    with {:ok, body} <- body(exchange, :response, "the answer") do
+    with {:ok, body, cut} <- body(exchange, :response, "the answer") do
       {:ok,
        %{
          status_code: upstream_status(exchange),
@@ -309,7 +326,7 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
          response_body_file_path: nil,
          last_updated_from_exchange_id: Map.get(exchange, :id)
        }
-       |> Map.merge(body_columns(:response, body, Map.get(exchange, :response_content_type)))}
+       |> Map.merge(body_columns(:response, body, cut, Map.get(exchange, :response_content_type)))}
     end
   end
 
@@ -332,19 +349,30 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
   # -- bodies ------------------------------------------------------------------
 
-  # The body in full (decoded) or nil when there is none (empty, or its
-  # bytes not kept); a body the recording kept only in part refuses the
-  # save (FR-017).
+  # `{:ok, body, cut}`: the body (decoded) or nil when there is none
+  # (empty, or its bytes not kept), and nil, or the whole body's size when
+  # the recording kept only its start, which is then the body.
   defp body(exchange, side, what) do
-    case RecordedBody.read(exchange, side) do
-      {:ok, ""} ->
-        {:ok, nil}
+    case RecordedBody.read_start(exchange, side) do
+      {:ok, "", _cut?} ->
+        {:ok, nil, nil}
 
-      {:ok, body} ->
-        {:ok, body}
+      {:ok, body, false} ->
+        {:ok, body, nil}
+
+      {:ok, body, true} ->
+        whole = max(Map.get(exchange, column(side, "body_size")) || 0, byte_size(body))
+
+        Logger.info(
+          "Pipeline test from exchange #{inspect(Map.get(exchange, :id))}: #{what} " <>
+            "#{RecordedBody.describe(:truncated)}; saving its first #{byte_size(body)} " <>
+            "of #{whole} bytes, marked"
+        )
+
+        {:ok, body, whole}
 
       {:error, :none} ->
-        {:ok, nil}
+        {:ok, nil, nil}
 
       {:error, reason} ->
         Logger.info(
@@ -356,10 +384,90 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
     end
   end
 
-  defp body_columns(side, nil, _content_type),
-    do: %{column(side, "storage_type") => nil, column(side, "body_size") => 0}
+  @doc """
+  What the person who saved `test` (its stubs loaded) should know when a
+  body in it is only the start of the recorded one, or nil: which bodies,
+  how much of each was kept, that the test runs on that part, and how to
+  record the whole body next time.
+  """
+  @spec cut_note(map()) :: String.t() | nil
+  def cut_note(test) do
+    case input_cut(test) ++ Enum.flat_map(loaded_stubs(test), &stub_cuts/1) do
+      [] ->
+        nil
 
-  defp body_columns(side, body, content_type) do
+      cuts ->
+        listed =
+          Enum.map_join(cuts, "; ", fn {what, kept, whole} ->
+            "#{what} (#{format_bytes(kept)} of #{format_bytes(whole || kept)})"
+          end)
+
+        "The recording kept only part of #{listed}. The test runs on that part, so it may " <>
+          "not behave as the real traffic did. To record bodies whole, add the host to " <>
+          "Large payload file storage (or raise Max body size) on the tenant's Storage page, " <>
+          "send the request again and save the test from the new exchange, or replace the " <>
+          "body in the test."
+    end
+  end
+
+  defp loaded_stubs(test) do
+    case Map.get(test, :stubs) do
+      stubs when is_list(stubs) -> stubs
+      _not_loaded -> []
+    end
+  end
+
+  defp input_cut(test) do
+    if Map.get(test, :input_body_is_truncated) == true do
+      body = (Map.get(test, :input) || %{})["body"] || ""
+      [{"the request body", byte_size(body), Map.get(test, :input_body_size)}]
+    else
+      []
+    end
+  end
+
+  defp stub_cuts(stub) do
+    response =
+      if stub.response_is_truncated == true,
+        do: [{stub_name(stub), stub_kept(stub, :response), stub.response_body_size}],
+        else: []
+
+    request =
+      if stub.request_is_truncated == true,
+        do: [
+          {"the request of " <> stub_name(stub), stub_kept(stub, :request),
+           stub.request_body_size}
+        ],
+        else: []
+
+    response ++ request
+  end
+
+  defp stub_name(%{kind: :call, step_id: step_id, ordinal: ordinal}),
+    do: "the answer to call #{(ordinal || 0) + 1} of step #{step_id}"
+
+  defp stub_name(_upstream), do: "the upstream's answer"
+
+  defp stub_kept(stub, side) do
+    case Map.get(stub, column(side, "text_body")) || Map.get(stub, column(side, "binary_body")) do
+      body when is_binary(body) -> byte_size(body)
+      _none -> 0
+    end
+  end
+
+  defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1024,
+    do: "#{Float.round(bytes / 1024, 1)} KB"
+
+  defp format_bytes(bytes), do: "#{bytes || 0} bytes"
+
+  defp body_columns(side, nil, _cut, _content_type),
+    do: %{
+      column(side, "storage_type") => nil,
+      column(side, "body_size") => 0,
+      column(side, "is_truncated") => false
+    }
+
+  defp body_columns(side, body, cut, content_type) do
     {storage, column} =
       if String.valid?(body),
         do: {:inline_text, "text_body"},
@@ -368,7 +476,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
     %{
       column(side, column) => body,
       column(side, "storage_type") => storage,
-      column(side, "body_size") => byte_size(body),
+      column(side, "body_size") => cut || byte_size(body),
+      column(side, "is_truncated") => cut != nil,
       column(side, "content_type") => content_type
     }
   end

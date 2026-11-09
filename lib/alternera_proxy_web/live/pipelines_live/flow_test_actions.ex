@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.NotificationHelpers
@@ -159,7 +160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
           state
           |> FlowTests.reload(user)
           |> FlowTests.show_test(test.id)
-          |> notice(:info, "Saved test #{test.name}.")
+          |> saved_notice(test)
 
         {:error, message} ->
           Logger.warning(
@@ -363,6 +364,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
   @doc "What happened, as the panel's notice."
   @spec tell(FlowState.t(), :info | :error, String.t()) :: FlowState.t()
   def tell(state, kind, text), do: notice(state, kind, text)
+
+  # A test whose bodies the recording kept only in part is saved with a
+  # warning that says so (`PipelineTestFromExchange.cut_note/1`).
+  defp saved_notice(state, test) do
+    case PipelineTestFromExchange.cut_note(test) do
+      nil -> notice(state, :info, "Saved test #{test.name}.")
+      note -> notice(state, :warning, "Saved test #{test.name}. " <> note)
+    end
+  end
 
   defp notice(%{tests: %{} = tests} = state, kind, text),
     do: %{state | tests: %{tests | notice: {kind, text}}}

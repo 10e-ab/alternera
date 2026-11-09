@@ -52,19 +52,25 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
-  defp exchange(tenant, applied) do
-    ListFixtures.create_http_exchange(tenant, %{
-      url: "http://parts.example/parts/1",
-      direction: :reverse,
-      request_headers: %{"accept" => "application/json"},
-      status_code: 200,
-      upstream: "called",
-      applied_pipeline_ids: Enum.map(applied, & &1.id),
-      response_headers: %{"content-type" => "application/json"},
-      response_storage_type: :inline_text,
-      response_text_body: ~s({"partNo":"100000001D"}),
-      response_body_size: 23
-    })
+  defp exchange(tenant, applied, attrs \\ %{}) do
+    ListFixtures.create_http_exchange(
+      tenant,
+      Map.merge(
+        %{
+          url: "http://parts.example/parts/1",
+          direction: :reverse,
+          request_headers: %{"accept" => "application/json"},
+          status_code: 200,
+          upstream: "called",
+          applied_pipeline_ids: Enum.map(applied, & &1.id),
+          response_headers: %{"content-type" => "application/json"},
+          response_storage_type: :inline_text,
+          response_text_body: ~s({"partNo":"100000001D"}),
+          response_body_size: 23
+        },
+        attrs
+      )
+    )
   end
 
   defp tests_of(tenant) do
@@ -130,6 +136,30 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.pipeline.id
       refute has_element?(view, "#pipeline-test-owner-modal")
+    end
+
+    test "an answer recorded only in part is saved with a warning that says so", ctx do
+      cut =
+        exchange(ctx.tenant, [ctx.pipeline], %{
+          response_text_body: ~s({"partNo":"5000),
+          response_body_size: 210_000,
+          response_is_truncated: true
+        })
+
+      view = open_monitor_row(ctx.conn, cut)
+      view |> element(item(cut)) |> render_click()
+
+      assert_push_event(
+        view,
+        "notification",
+        %{type: "warning", message: message, link: link},
+        @notify_timeout
+      )
+
+      assert message =~ "Saved test"
+      assert message =~ "kept only part of the upstream's answer"
+      assert link == "/pipelines/#{ctx.pipeline.id}/edit"
+      assert [_test] = tests_of(ctx.tenant)
     end
 
     test "Search saves it at once", ctx do

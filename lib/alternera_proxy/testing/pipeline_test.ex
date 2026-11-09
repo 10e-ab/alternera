@@ -6,7 +6,9 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     * `input` — the request as the client sent it, `%{"method", "url",
       "headers", "body"}`. A header value may be replaced by a fixed test
       value or a `{{NAME}}` / `{{secret.NAME}}` reference, resolved when
-      the test runs.
+      the test runs. `input_body_is_truncated` marks a body that is only
+      the start of the recorded one (`input_body_size` its whole size): a
+      test saved from an exchange that kept only part of it.
     * the stubs (`Testing.PipelineTestStub`) — the upstream's answer and
       the answers to the calls the Request steps made, frozen when the
       test was saved. They never answer live traffic: no live read path
@@ -41,6 +43,8 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     :labels,
     :enabled,
     :input,
+    :input_body_is_truncated,
+    :input_body_size,
     :expectations,
     :ignored_diff_patterns,
     :store_seed,
@@ -425,6 +429,20 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     attribute :input, :map do
       allow_nil? false
       public? true
+    end
+
+    attribute :input_body_is_truncated, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "The input's body is only the start of the recorded one: the exchange the test " <>
+                    "was saved from kept only part of it. Cleared when the body is replaced."
+    end
+
+    attribute :input_body_size, :integer do
+      public? true
+      description "The whole recorded body's size in bytes when input_body_is_truncated"
     end
 
     attribute :input_digest, :string do

@@ -125,6 +125,64 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
     assert %{outcome: :passed} = PipelineTests.run(updated, ctx.tenant.id)
   end
 
+  test "a cut body keeps its mark while untouched and loses it when replaced", ctx do
+    {:ok, saved} = save_new(ctx)
+    [upstream | _calls] = Enum.sort_by(saved.stubs, &(&1.kind != :upstream))
+
+    {:ok, upstream} =
+      upstream
+      |> Ash.Changeset.for_update(
+        :edit,
+        %{response_text_body: ~s({"n":), response_body_size: 90_000, response_is_truncated: true},
+        authorize?: false
+      )
+      |> Ash.update(authorize?: false)
+
+    {:ok, saved} =
+      saved
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          input: Map.put(saved.input, "body", "abc"),
+          input_body_is_truncated: true,
+          input_body_size: 70_000
+        },
+        authorize?: false
+      )
+      |> Ash.update(authorize?: false)
+
+    saved = Ash.load!(saved, :stubs, authorize?: false, reuse_values?: false)
+    draft = PipelineTestDraft.from_test(saved)
+    assert draft["input_body_cut"]["size"] == 70_000
+    assert %{"size" => 90_000} = Enum.find(draft["stubs"], & &1["response_cut"])["response_cut"]
+
+    # Untouched: still the part, still marked.
+    {:ok, same} = PipelineTestDraft.to_test(draft, ctx.pipeline.id, saved)
+    assert same.input_body_is_truncated and same.input_body_size == 70_000
+    assert Enum.find(same.stubs, &(&1.id == upstream.id)).response_is_truncated
+
+    # Replaced: whole.
+    edited =
+      draft
+      |> put_in(["input", "body"], "abcdef")
+      |> Map.update!("stubs", fn stubs ->
+        Enum.map(stubs, fn
+          %{"id" => id} = stub when id == upstream.id ->
+            Map.put(stub, "response_text_body", ~s({"n":1}))
+
+          stub ->
+            stub
+        end)
+      end)
+
+    {:ok, whole} = PipelineTestDraft.to_test(edited, ctx.pipeline.id, saved)
+    refute whole.input_body_is_truncated
+    assert whole.input_body_size == nil
+    whole_upstream = Enum.find(whole.stubs, &(&1.id == upstream.id))
+    refute whole_upstream.response_is_truncated
+    assert whole_upstream.response_body_size == 7
+  end
+
   test "a save over a test that changed since it was read is refused", ctx do
     {:ok, saved} = save_new(ctx)
 

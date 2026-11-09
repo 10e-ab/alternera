@@ -74,6 +74,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
         labels: Keyword.get(opts, :labels) || %{},
         capture_test_id: Keyword.get(opts, :capture_test_id),
         input: params.input,
+        input_body_is_truncated: Map.get(params, :input_body_is_truncated, false),
+        input_body_size: Map.get(params, :input_body_size),
         input_digest: params.input_digest,
         source_exchange_id: params.source_exchange_id,
         expectations: Compare.snapshot(observed),
@@ -120,12 +122,20 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     end
   end
 
+  defp input_attrs(params) do
+    %{
+      input: params.input,
+      input_body_is_truncated: Map.get(params, :input_body_is_truncated, false),
+      input_body_size: Map.get(params, :input_body_size)
+    }
+  end
+
   # The stubs, the input and the expectations change together or not at all.
   defp write_refresh(test, params, expectations, opts) do
     AlterneraProxy.Repo.transaction(fn ->
       with {:ok, test} <- Ash.load(test, :stubs, opts),
            :ok <- replace_stubs(test, params.stubs, opts),
-           {:ok, updated} <- PipelineTest.update(test, %{input: params.input}, opts),
+           {:ok, updated} <- PipelineTest.update(test, input_attrs(params), opts),
            {:ok, updated} <- PipelineTest.accept_result(updated, expectations, opts) do
         updated
       else
