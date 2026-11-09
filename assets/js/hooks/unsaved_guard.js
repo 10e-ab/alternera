@@ -7,9 +7,24 @@
 // (a flow test's bar, its text); one answer does for both.
 import { takesClick } from "./workbench";
 
+// In development, phoenix_live_reload reloads the page when a web file
+// changes. A guard marked `data-survives-reload` protects a draft stored on
+// the server (a pipeline's `Editing.Draft`), which comes back after the
+// reload, so that reload does not ask for it; a guard over changes held only
+// by the LiveView or the browser still asks. `app.js` calls this when the
+// reloader's `assets_change` arrives, a moment before it reloads; a
+// stylesheet-only change swaps CSS without reloading, so the window closes
+// again on its own.
+let liveReloadUntil = 0;
+
+export function allowLiveReload() {
+  liveReloadUntil = Date.now() + 3000;
+}
+
 export default {
   mounted() {
     this.onBeforeUnload = (event) => {
+      if ("survivesReload" in this.el.dataset && Date.now() < liveReloadUntil) return;
       event.preventDefault();
       event.returnValue = "";
     };

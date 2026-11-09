@@ -1786,6 +1786,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@id}-edit-unsaved"}
         phx-hook="UnsavedGuard"
         data-message="This pipeline has unsaved changes in its draft. Leave anyway?"
+        data-survives-reload
         class="hidden"
       >
       </div>

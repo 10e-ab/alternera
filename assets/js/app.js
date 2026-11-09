@@ -25,7 +25,7 @@ import { hooks as colocatedHooks } from "phoenix-colocated/alternera_proxy";
 import { pluginHooks } from "./plugin_hooks";
 import { rowLabel } from "./row_label";
 import TimelineChart from "./hooks/timeline_chart";
-import UnsavedGuard from "./hooks/unsaved_guard";
+import UnsavedGuard, { allowLiveReload } from "./hooks/unsaved_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
 import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
@@ -2573,6 +2573,9 @@ if (process.env.NODE_ENV === "development") {
       // Enable server log streaming to client.
       // Disable with reloader.disableServerLogs()
       reloader.enableServerLogs();
+      // A reload the reloader starts does not ask through UnsavedGuard: the
+      // draft is on the server and survives it.
+      reloader.channel.on("assets_change", allowLiveReload);
       // Open configured PLUG_EDITOR at file:line of the clicked element's HEEx component
       //
       //   * click with "c" key pressed to open at caller location
