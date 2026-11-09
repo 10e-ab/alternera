@@ -15,6 +15,9 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       runs on the proxy's machine and only the installation configures it.
     * `default_backend` — the backend a new conversation starts on when its
       user has not chosen one; nil leaves the installation's default.
+    * `auto_approve` — the groups of card tools members may let run
+      without a permission card (`Assistant.AutoApprove`); every group by
+      default.
     * `notes` — the tenant admins' notes for the assistant, appended to its
       system prompt; at most 2,048 bytes (`notes_max_bytes/0`), blank
       stored as nil.
@@ -26,7 +29,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
   out of the tenant's version history, its export and its settings cache.
   Its own history (`TenantSettings.Version`) keeps a snapshot of every
   save, with who made it: the switch, who may use it, the backends, the
-  default backend, Suggest and the notes. The two key columns are ignored
+  default backend, Suggest, the auto-approval ceiling and the notes. The two key columns are ignored
   by it (`ignore_attributes`), so a key never enters a version, not even
   encrypted.
 
@@ -42,7 +45,15 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshPaperTrail.Resource]
 
-  @fields [:enabled, :users, :backends, :default_backend, :pipeline_suggestions, :notes]
+  @fields [
+    :enabled,
+    :users,
+    :backends,
+    :default_backend,
+    :pipeline_suggestions,
+    :auto_approve,
+    :notes
+  ]
 
   @notes_max_bytes 2048
 
@@ -53,6 +64,9 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
   postgres do
     table "assistant_tenant_settings"
     repo AlterneraProxy.Repo
+
+    # Rows saved before the ceiling existed allow every group, as no row does.
+    migration_defaults auto_approve: ~s(["writes", "deletes", "settings", "trust", "outbound"])
 
     references do
       reference :tenant, on_delete: :delete
@@ -238,6 +252,15 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       public? true
 
       description "Whether the Text layouts (a pipeline's, a test's) offer Suggest here: a request that sends the text around the cursor to the member's API backend (`Assistant.Completion`). Each member may still turn it off for themselves."
+    end
+
+    attribute :auto_approve, {:array, :atom} do
+      allow_nil? false
+      default [:writes, :deletes, :settings, :trust, :outbound]
+      public? true
+      constraints items: [one_of: [:writes, :deletes, :settings, :trust, :outbound]]
+
+      description "The groups of the assistant's card tools a member may let run without a permission card (writes, deletes, settings, trust, outbound); each member still chooses for themselves. Every group by default."
     end
 
     attribute :notes, :string do

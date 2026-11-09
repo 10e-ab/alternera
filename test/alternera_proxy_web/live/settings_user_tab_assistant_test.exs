@@ -14,6 +14,7 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.SystemSettings
 
   @path "/settings?settings_tab=assistant"
@@ -114,6 +115,52 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
       |> render_change()
 
       assert reload(user).pipeline_suggestions
+    end
+
+    test "picks card groups to run without asking, among those the tenant allows", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, view, _html} = live(conn, @path)
+      chips = "#settings-assistant-auto-approve input[type=checkbox]"
+      assert has_element?(view, chips <> "[value=deletes]")
+      refute has_element?(view, chips <> "[checked]")
+
+      view
+      |> form(@form, %{"assistant" => %{"auto_approve" => ["", "deletes", "writes"]}})
+      |> render_change()
+
+      assert reload(user).assistant_auto_approve == [:writes, :deletes]
+      assert has_element?(view, chips <> "[value=deletes][checked]")
+
+      # A group the tenant does not allow is not offered, and a save keeps
+      # the stored choice for it (the list is one across tenants).
+      {:ok, _config} =
+        TenantConfig.put(
+          user.current_tenant_id,
+          %{auto_approve: [:writes, :settings]},
+          user
+        )
+
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, chips <> "[value=deletes]")
+
+      view
+      |> form(@form, %{"assistant" => %{"auto_approve" => ["", "settings"]}})
+      |> render_change()
+
+      assert reload(user).assistant_auto_approve == [:deletes, :settings]
+
+      {:ok, _config} =
+        TenantConfig.put(
+          user.current_tenant_id,
+          %{auto_approve: []},
+          user
+        )
+
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, "#settings-assistant-auto-approve")
+      assert has_element?(view, "#settings-assistant-auto-approve-none")
     end
   end
 

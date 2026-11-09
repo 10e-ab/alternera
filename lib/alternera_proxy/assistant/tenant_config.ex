@@ -31,6 +31,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
   require Logger
 
   alias AlterneraProxy.Assistant.Agent.OpenaiApi
+  alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.TenantSettings
   alias AlterneraProxy.RecordCache
   alias AlterneraProxy.SsrfProtection
@@ -62,6 +63,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
           backends: %{String.t() => map()},
           default_backend: String.t() | nil,
           pipeline_suggestions: boolean(),
+          auto_approve: [atom()],
           notes: String.t() | nil,
           anthropic_api_key_set?: boolean(),
           openai_api_key_set?: boolean()
@@ -73,6 +75,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
     backends: %{},
     default_backend: nil,
     pipeline_suggestions: true,
+    auto_approve: [:writes, :deletes, :settings, :trust, :outbound],
     notes: nil,
     anthropic_api_key_set?: false,
     openai_api_key_set?: false
@@ -146,6 +149,8 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
   `:backends` (backend id => config, replacing the stored map; keys other
   than a backend's own are dropped), `:default_backend` (blank: none),
   `:pipeline_suggestions` (the Text layout's Suggest, `Assistant.Completion`),
+  `:auto_approve` (the card groups members may let run without a card,
+  `Assistant.AutoApprove`; unknown values dropped),
   `:notes` (appended to the assistant's system prompt; blank: none; at most
   `notes_max_bytes/0` bytes), and
   per API backend a new key (`:anthropic_api_key`, `:openai_api_key`; blank
@@ -188,12 +193,21 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
         default_backend: blank_to_nil(fetch(params, :default_backend, current.default_backend)),
         pipeline_suggestions:
           fetch(params, :pipeline_suggestions, current.pipeline_suggestions) == true,
+        auto_approve: AutoApprove.clean(fetch(params, :auto_approve, current.auto_approve)),
         notes: blank_to_nil(fetch(params, :notes, current.notes))
       }
       |> Map.merge(key_params(params))
 
     upsert_fields =
-      [:enabled, :users, :backends, :default_backend, :pipeline_suggestions, :notes] ++
+      [
+        :enabled,
+        :users,
+        :backends,
+        :default_backend,
+        :pipeline_suggestions,
+        :auto_approve,
+        :notes
+      ] ++
         key_columns(action_params)
 
     with :ok <- check_base_url(get_in(backends, ["openai_api", "base_url"])),
@@ -309,6 +323,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
       backends: row.backends || %{},
       default_backend: row.default_backend,
       pipeline_suggestions: row.pipeline_suggestions != false,
+      auto_approve: AutoApprove.clean(row.auto_approve),
       notes: row.notes,
       anthropic_api_key_set?: not is_nil(row.anthropic_api_key_encrypted),
       openai_api_key_set?: not is_nil(row.openai_api_key_encrypted)

@@ -146,10 +146,11 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
 
   @doc """
   Toggle chips over real checkboxes, for a list field
-  (`form[<field>][]`). A hidden empty value goes first so that no chip on
-  posts an empty list rather than nothing.
+  (`<form>[<field>][]`, `form` by default). A hidden empty value goes first
+  so that no chip on posts an empty list rather than nothing.
   """
   attr :field, :string, required: true
+  attr :form, :string, default: "form", doc: "the form's name: the key its params post under"
   attr :changed, :any, required: true
   attr :id, :string, required: true
   attr :label, :string, required: true
@@ -175,11 +176,11 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
         {@label}
       </span>
       <div role="group" aria-labelledby={@id <> "-label"} class="flex flex-wrap gap-2">
-        <input type="hidden" name={"form[#{@field}][]"} value="" />
+        <input type="hidden" name={"#{@form}[#{@field}][]"} value="" />
         <label :for={{value, text} <- @options} class="alternera-chip">
           <input
             type="checkbox"
-            name={"form[#{@field}][]"}
+            name={"#{@form}[#{@field}][]"}
             value={value}
             checked={value in @selected}
             class="sr-only"

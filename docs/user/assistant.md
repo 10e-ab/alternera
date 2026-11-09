@@ -143,6 +143,11 @@ counts the changes, with **Save** and **Discard**.
 - **Suggest in the Text layouts of pipelines and tests** offers members
   [Suggest](#suggest-in-the-text-layouts). It is on by default; a member
   can still turn it off for themselves.
+- **Members may let these run without asking** lists the kinds of
+  action members may let the agent take
+  [without a card](#running-them-without-asking). Every kind is allowed
+  by default, and none runs without a card until a member picks it for
+  themselves; untick a kind to keep its card for everyone.
 - **Who may use it** (on an installation with more than one user):
   **Every member** (the default), **Tenant admins only**, or **Tenant
   admins and chosen members**, who are ticked in the **Assistant**
@@ -658,7 +663,8 @@ Without a folder the agent has no file or command tools, and the modes
 change little. **Auto** may not be available for every sign-in or
 model; the turn then stops with a message and you can pick another mode.
 Whatever the mode, the proxy's tools listed below that wait for your
-answer still do.
+answer still do; **Auto** does not change that. To let some of them run
+without a card, see [Running them without asking](#running-them-without-asking).
 
 Most of the proxy's own tools ask nothing first: at your role, the agent
 may read anything its level allows, edit a pipeline's shared draft and
@@ -685,6 +691,34 @@ try to talk it into any of them:
   deactivating, and registering a client certificate that may sign in to
   the proxy), reverse sites, the active compiled pipelines, and auth
   profiles (creating or changing one, or its token).
+
+### Running them without asking
+
+On your own
+[**Settings → Assistant**](app:/settings?settings_tab=assistant) page,
+**Run without asking** lets you pick kinds of these actions that the
+agent may take without a card, on every backend:
+
+- **Saves that go live**: pipeline saves and releases, tests, variables,
+  review verdicts, pipeline tests and their schedules, and recipes;
+- **Deletes**;
+- **Tenant settings**;
+- **Trust, access and routing**: certificates and CAs, reverse sites,
+  the active compiled pipelines, auth profiles and their tokens, proxy
+  users' API keys, trusted issuers and usage plans;
+- **Requests sent from the proxy**: running a pipeline step or a
+  scenario.
+
+None is picked until you pick it, and only the kinds the current
+tenant's administrators allow are offered (see
+[Tenant settings](#tenant-settings)). Your picks are one list for every
+tenant you work in; a tenant that does not allow a kind still asks for
+it. The sidebar still lists each action that ran this way, with the
+reason. The agent cannot change these settings itself. Pick only what
+you would answer **Allow** to anyway: what the agent reads in recorded
+traffic could try to talk it into any of them. This covers the proxy's
+own tools; the coding agent's file edits and commands follow its
+**Permission mode**.
 
 Whatever your role, the agent may not change the tenant's masking
 settings (the data-access level among them), import settings, change

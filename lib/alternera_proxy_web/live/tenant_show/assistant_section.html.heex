@@ -143,6 +143,28 @@
               </p>
             </:more>
           </.setting_row>
+
+          <.chip_group
+            id="tenant-assistant-auto-approve"
+            form="tenant_assistant"
+            field="auto_approve"
+            changed={@changed}
+            label="Members may let these run without asking"
+            options={@auto_approve_options}
+            selected={@form[:auto_approve].value || []}
+          >
+            <:help>
+              Each member picks which of these skip the card for them; none do until they do.
+            </:help>
+            <:more>
+              <p>
+                The assistant asks in the sidebar before it saves anything that goes live, deletes,
+                changes the tenant's settings, changes what the tenant trusts or routes, or sends
+                a request from the proxy. A group left off here always asks. What the assistant
+                reads in recorded traffic could try to talk it into any of these.
+              </p>
+            </:more>
+          </.chip_group>
         </div>
       </.settings_section>
 
@@ -467,6 +489,11 @@
           <:item label="Suggest in the Text layout">
             <span id="tenant-assistant-pipeline-suggestions-value">
               {if @config.pipeline_suggestions, do: "Yes", else: "No"}
+            </span>
+          </:item>
+          <:item label="May run without asking">
+            <span id="tenant-assistant-auto-approve-value">
+              {auto_approve_label(@config.auto_approve)}
             </span>
           </:item>
           <:item :if={@multi_user?} label="Who may use it">

@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Assistant.NotByAssistantTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.ToolScope
 
   setup do
@@ -49,6 +50,36 @@ defmodule AlterneraProxy.Assistant.NotByAssistantTest do
     actor = with_key(ctx.admin, conversation_key(ctx.tenant))
     assert {:ok, tenant} = update(ctx.tenant, :update, %{name: "Renamed by the assistant"}, actor)
     assert tenant.name == "Renamed by the assistant"
+  end
+
+  test "a conversation key may not let card tools run without a card", ctx do
+    actor = with_key(ctx.admin, conversation_key(ctx.tenant))
+
+    assert {:error, error} =
+             ctx.admin
+             |> Ash.Changeset.for_update(
+               :update_assistant_preferences,
+               %{assistant_auto_approve: [:deletes]},
+               actor: actor
+             )
+             |> Ash.update()
+
+    assert Exception.message(error) =~ "assistant_auto_approve"
+
+    assert {:error, _} =
+             TenantConfig.put(
+               ctx.tenant.id,
+               %{auto_approve: [:writes]},
+               actor
+             )
+
+    assert {:ok, user} =
+             Ash.update(ctx.admin, %{assistant_auto_approve: [:deletes]},
+               action: :update_assistant_preferences,
+               actor: ctx.admin
+             )
+
+    assert user.assistant_auto_approve == [:deletes]
   end
 
   test "the same super admin without the conversation key may change it", ctx do

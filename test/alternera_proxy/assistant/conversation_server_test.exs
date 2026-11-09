@@ -637,6 +637,58 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     refute_received {:assistant, _, {:permission_requested, _}}
   end
 
+  test "a card group the user and the tenant allow runs without a card, and says why", ctx do
+    open(ctx, "simple_text")
+
+    ask = fn tool ->
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: "mcp__alternera_proxy__" <> tool,
+          input: %{"input" => %{"pipeline_id" => Ecto.UUID.generate()}},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+    end
+
+    # Nothing chosen: a card.
+    first = ask.("delete_pipeline")
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    assert {:ok, :denied} = Task.await(first)
+
+    # Read afresh: the next call sees the change.
+    {:ok, _user} =
+      Ash.update(ctx.admin, %{assistant_auto_approve: [:deletes]},
+        action: :update_assistant_preferences,
+        actor: ctx.admin
+      )
+
+    assert {:ok, :allowed} = Task.await(ask.("delete_pipeline"))
+    refute_received {:assistant, _, {:permission_requested, _}}
+
+    assert_receive {:assistant, _,
+                    {:message, _,
+                     %{
+                       kind: :permission,
+                       outcome: :allowed,
+                       result_preview: "allowed by your settings (Deletes)"
+                     }}}
+
+    # Another group still asks.
+    save = ask.("update_tenant_basic")
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    assert {:ok, :denied} = Task.await(save)
+
+    # The tenant's ceiling wins over the user's choice.
+    {:ok, _config} = TenantConfig.put(ctx.tenant.id, %{auto_approve: [:writes]}, ctx.admin)
+    capped = ask.("delete_pipeline")
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    assert {:ok, :denied} = Task.await(capped)
+  end
+
   test "a pipeline's text save names the pipeline and shows the lines it changes", ctx do
     open(ctx, "simple_text")
 

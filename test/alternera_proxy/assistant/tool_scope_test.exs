@@ -1,6 +1,7 @@
 defmodule AlterneraProxy.Assistant.ToolScopeTest do
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.ToolScope
 
   @tools AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.map(&{&1.name, &1.resource})
@@ -33,6 +34,22 @@ defmodule AlterneraProxy.Assistant.ToolScopeTest do
   # Plus every create or update of a pipeline, test or variable: those take
   # effect on live traffic once saved.
   @card_pattern ~r/^(delete|remove|purge|destroy|drop|wipe|clear|reset|activate|deactivate)_|^update_tenant_|^(create|update)_(pipeline|test|variable)/
+
+  test "every card tool is in exactly one group, and the groups are AutoApprove's" do
+    grouped = Enum.flat_map(ToolScope.card_groups(), &elem(&1, 1))
+    assert grouped -- Enum.uniq(grouped) == [], "a card tool is in two groups"
+    assert Enum.sort(grouped) == Enum.sort(ToolScope.needs_card())
+
+    assert Keyword.keys(ToolScope.card_groups()) ==
+             AutoApprove.groups()
+
+    assert ToolScope.card_group(:delete_pipeline) == :deletes
+    assert ToolScope.card_group(:update_tenant_basic) == :settings
+    assert ToolScope.card_group(:create_reverse_site) == :trust
+    assert ToolScope.card_group(:run_pipeline_step) == :outbound
+    assert ToolScope.card_group(:create_pipeline) == :writes
+    assert ToolScope.card_group(:list_pipelines) == nil
+  end
 
   test "every offered delete-like or tenant settings tool needs a card; the rest is pre-approved" do
     offered = ToolScope.offered() ++ ToolScope.traffic_tools()

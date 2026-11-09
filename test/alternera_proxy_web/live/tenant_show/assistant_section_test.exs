@@ -103,6 +103,30 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     refute has_element?(view, "#tenant-assistant-pipeline-suggestions[checked]")
   end
 
+  test "a tenant admin narrows what members may run without asking", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant)
+    chips = "#tenant-assistant-auto-approve input[type=checkbox]"
+    assert has_element?(view, chips <> "[value=deletes][checked]")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"auto_approve" => ["", "writes", "outbound"]}})
+    |> render_change()
+
+    assert has_element?(view, "[data-setting=auto_approve][data-changed]")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"auto_approve" => ["", "writes", "outbound"]}})
+    |> render_submit()
+
+    assert TenantConfig.get(tenant.id).auto_approve == [:writes, :outbound]
+    refute has_element?(view, chips <> "[value=deletes][checked]")
+    refute has_element?(view, "[data-setting=auto_approve][data-changed]")
+  end
+
   test "a tenant admin picks an API backend's tool list", %{
     conn: conn,
     owner: owner,

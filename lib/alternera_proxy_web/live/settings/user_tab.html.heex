@@ -179,6 +179,38 @@
           <:help>Sends the text around the cursor to your API backend.</:help>
           <:more>The tenant can turn it off for everyone.</:more>
         </.setting_row>
+
+        <.chip_group
+          :if={@auto_approve_options != []}
+          id="settings-assistant-auto-approve"
+          form="assistant"
+          field="auto_approve"
+          changed={[]}
+          label="Run without asking"
+          options={@auto_approve_options}
+          selected={@assistant_form[:auto_approve].value || []}
+        >
+          <:help>
+            These run without a card in the sidebar; the transcript still says what ran.
+          </:help>
+          <:more>
+            <p>
+              Without a pick here, the assistant asks before it saves anything that goes live,
+              deletes, changes the tenant's settings, changes what the tenant trusts or routes, or
+              sends a request from the proxy. What it reads in recorded traffic could try to talk
+              it into any of these, so pick only what you would answer Allow to anyway. This covers
+              the proxy's own tools; the coding agent's commands and file edits follow its mode.
+            </p>
+          </:more>
+        </.chip_group>
+        <p
+          :if={@auto_approve_options == []}
+          id="settings-assistant-auto-approve-none"
+          class="text-sm text-gray-500 dark:text-gray-300"
+        >
+          This tenant asks before every save, delete or settings change the assistant makes: its
+          admins have not let members skip the card.
+        </p>
       </.form>
     </.alternera_section>
   </div>
