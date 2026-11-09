@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Search.QueryBuilderCallerTest do
 
   @user_a "0192f3a0-0000-7000-8000-000000000001"
   @user_b "0192f3a0-0000-7000-8000-000000000002"
+  @user_c "0192f3a0-0000-7000-8000-000000000003"
   @issuer "0192f3a0-0000-7000-8000-0000000000aa"
 
   setup do
@@ -44,13 +45,16 @@ defmodule AlterneraProxy.Search.QueryBuilderCallerTest do
       caller_name: "svc-reports"
     })
 
+    # A proxy user with no display name: a key and no name.
+    seed(tenant, "nameless", %{caller_key: "user:" <> @user_c})
+
     seed(tenant, "anonymous", %{usage_plan_id: free.id})
     seed(tenant, "untracked", %{})
 
     %{tenant: tenant, gold: gold, free: free}
   end
 
-  @all ~w(anonymous partner-a partner-b token untracked)
+  @all ~w(anonymous nameless partner-a partner-b token untracked)
 
   describe "the caller field" do
     test "contains matches the name or the key", %{tenant: tenant} do
@@ -67,10 +71,17 @@ defmodule AlterneraProxy.Search.QueryBuilderCallerTest do
 
     test "negated, it keeps the requests of no caller", %{tenant: tenant} do
       assert matching(tenant, "caller", "not_contains", "partner") ==
-               ~w(anonymous token untracked)
+               ~w(anonymous nameless token untracked)
 
       assert matching(tenant, "caller", "eq", "Partner A", true) ==
-               ~w(anonymous partner-b token untracked)
+               ~w(anonymous nameless partner-b token untracked)
+
+      # A caller with a key and no name is matched by its key, and kept
+      # by a negation that does not name it.
+      assert matching(tenant, "caller", "eq", "user:" <> @user_c) == ["nameless"]
+
+      assert matching(tenant, "caller", "not_eq", "user:" <> @user_c) ==
+               ~w(anonymous partner-a partner-b token untracked)
     end
   end
 
@@ -89,11 +100,14 @@ defmodule AlterneraProxy.Search.QueryBuilderCallerTest do
 
     test "negated, it keeps the requests counted against no plan", %{tenant: tenant} do
       assert matching(tenant, "usage_plan", "not_contains", "gold") ==
-               ~w(anonymous partner-b token untracked)
+               ~w(anonymous nameless partner-b token untracked)
     end
 
-    test "usage_plan_id matches the id", %{tenant: tenant, gold: gold} do
+    test "usage_plan_id matches the id, whole or in part", %{tenant: tenant, gold: gold} do
       assert matching(tenant, "usage_plan_id", "eq", gold.id) == ["partner-a"]
+
+      assert matching(tenant, "usage_plan_id", "contains", String.slice(gold.id, 0, 13)) ==
+               ["partner-a"]
     end
 
     test "the fields are offered by name" do

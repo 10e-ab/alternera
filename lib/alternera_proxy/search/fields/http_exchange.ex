@@ -610,13 +610,20 @@ defmodule AlterneraProxy.Search.Fields.HttpExchange do
     end
   end
 
+  # NULL-safe: a caller recorded with a key and no name (a proxy user with
+  # no display name) must read false on the name, not NULL, or the negation
+  # below would drop its row.
   defp caller_match(op, value) when op in ["contains", "not_contains"] do
     pattern = "%#{QueryBuilder.escape_like_pattern(value)}%"
-    expr(ilike(caller_name, ^pattern) or ilike(caller_key, ^pattern))
+
+    expr(
+      (not is_nil(caller_name) and ilike(caller_name, ^pattern)) or
+        ilike(caller_key, ^pattern)
+    )
   end
 
   defp caller_match(op, value) when op in ["eq", "not_eq"],
-    do: expr(caller_name == ^value or caller_key == ^value)
+    do: expr((not is_nil(caller_name) and caller_name == ^value) or caller_key == ^value)
 
   defp caller_match(_op, _value), do: nil
 
