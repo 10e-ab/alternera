@@ -171,6 +171,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
     assert has_element?(view, "#pipeline-flow-node-implementation\\/0 .font-mono", "nobody")
     refute has_element?(view, "#pipeline-flow-script-callee-implementation\\/0-1")
 
+    # Each callee has a line of its own, out of the two-line summary, whose
+    # clamp hid every callee after the first.
+    callees = "#pipeline-flow-script-callees-implementation\\/0"
+    assert has_element?(view, "#{callees} a#pipeline-flow-script-callee-implementation\\/0-0")
+    assert has_element?(view, "#{callees} .font-mono", "nobody")
+
+    refute has_element?(
+             view,
+             "#pipeline-flow-node-implementation\\/0 .alternera-flow-node-summary",
+             "nobody"
+           )
+
     render_hook(view, "select_node", %{"path" => "implementation/0"})
 
     assert has_element?(view, ~s|a[href^="/pipelines/#{private.id}/flow"]|, private.name)

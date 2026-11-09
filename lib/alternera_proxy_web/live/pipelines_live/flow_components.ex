@@ -2905,12 +2905,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :ctx, :map, required: true
 
   # A Script's summary and the pipelines it calls, each a link to its flow
-  # while it exists.
+  # while it exists. Each callee has a line of its own, and wraps rather
+  # than being cut: in the two-line summary every callee after the first was
+  # cut off, and callees often differ only at the end of their names.
   defp script_callees(assigns) do
     ~H"""
-    <span class="alternera-flow-node-summary">
-      <span :if={@node.summary}>{@node.summary},</span>
-      calls
+    <span :if={@node.summary} class="alternera-flow-node-summary">{@node.summary}</span>
+    <span
+      id={"#{@ctx.id}-script-callees-#{@node.path}"}
+      class="alternera-flow-node-callees"
+      title={"Calls " <> Enum.map_join(@node.script_calls, ", ", &script_callee_name(@ctx.script_called, &1))}
+    >
       <%= for {target, index} <- Enum.with_index(@node.script_calls) do %>
         <%= if callee = @ctx.script_called[target] do %>
           <.link
@@ -2920,12 +2925,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             class="font-medium text-blue-600 hover:underline dark:text-blue-400"
             title={"Open the flow of " <> callee.name}
           >
-            {callee.name}
+            ↳ {callee.name}
           </.link>
         <% else %>
-          <span class="font-mono">{target}</span>
+          <span class="font-mono">↳ {target}</span>
         <% end %>
-        <span :if={index < length(@node.script_calls) - 1}>,</span>
       <% end %>
     </span>
     """

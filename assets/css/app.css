@@ -1043,6 +1043,11 @@
   .alternera-flow-node-summary {
     @apply line-clamp-2 max-w-full text-[11px] leading-snug text-gray-600 dark:text-gray-300;
   }
+  /* A Script's callees (`FlowComponents.script_callees/1`): one each under
+   * the summary, wrapped whole, so none is lost to its two-line clamp. */
+  .alternera-flow-node-callees {
+    @apply flex max-w-full flex-col text-[11px] leading-snug break-words text-gray-600 dark:text-gray-300;
+  }
   /* The context a node uses (`FlowComponents.context_chips/1`), under its
    * name: a wrapped row inside the node's fixed width. On a container's
    * head the row has no width to fill, so it takes one rather than
