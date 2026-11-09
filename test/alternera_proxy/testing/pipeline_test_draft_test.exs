@@ -133,7 +133,12 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
       upstream
       |> Ash.Changeset.for_update(
         :edit,
-        %{response_text_body: ~s({"n":), response_body_size: 90_000, response_is_truncated: true},
+        %{
+          response_text_body: ~s({"n":),
+          response_body_size: 90_000,
+          response_is_truncated: true,
+          request_is_truncated: true
+        },
         authorize?: false
       )
       |> Ash.update(authorize?: false)
@@ -181,6 +186,19 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
     whole_upstream = Enum.find(whole.stubs, &(&1.id == upstream.id))
     refute whole_upstream.response_is_truncated
     assert whole_upstream.response_body_size == 7
+    # The editor does not change a stub's request, so its mark stays.
+    assert whole_upstream.request_is_truncated
+
+    # Saved, too.
+    edited = Map.put(edited, "expectations", saved.expectations)
+
+    assert {:ok, updated} =
+             PipelineTestDraft.save(edited, ctx.pipeline.id, saved, ctx.admin, ctx.tenant.id)
+
+    updated_upstream = Enum.find(updated.stubs, &(&1.id == upstream.id))
+    refute updated_upstream.response_is_truncated
+    assert updated_upstream.request_is_truncated
+    refute updated.input_body_is_truncated
   end
 
   test "a save over a test that changed since it was read is refused", ctx do
