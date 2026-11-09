@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Observatory do
   `/app/runner`) whose `RUNNER_MANIFEST` file marks it usable.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.{Conformance, Download, Telemetry}],
     exports: :all

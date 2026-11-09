@@ -494,8 +494,9 @@ cannot freeze or expire an active session. A new id arriving at a full
 table first sweeps every expired entry, and is refused (logged as a
 warning, and reported by `switch_tenant`) only when the table is still
 full of live sessions. An expired entry is otherwise dropped when its
-id is read again, and `DELETE /mcp` removes the entry once AshAi accepts
-the termination (`McpNormalizeInput`). Entries are not bound to the key
+id is read again, and `DELETE /mcp` removes the entry and answers 200, or
+400 without an `Mcp-Session-Id` (`McpNormalizeInput`). AshAi is not asked:
+it keeps no session state and answers every `DELETE` with 405. Entries are not bound to the key
 that wrote them: any authenticated key that sends another session's id
 reaches that session's entry, and can end it with `DELETE`. Session ids
 are UUIDv7 values AshAi generates at `initialize`, so this needs the id

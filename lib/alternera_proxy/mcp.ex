@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Mcp do
   MCP Domain for AlterneraProxy tools
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [
       AlterneraProxy,

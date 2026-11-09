@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Editing do
   `Editing.Session`.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.{Pipelines, Plugins, Testing}],
     exports: :all

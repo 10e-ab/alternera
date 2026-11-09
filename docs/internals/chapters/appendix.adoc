@@ -341,10 +341,11 @@ Every boundary exports all its modules. The rule is which boundary may depend
 on which, not which module of a dependency may be called: Web alone uses
 hundreds of modules across these parts.
 
-`use Boundary` and `use Ash.Domain` both keep their options in `@opts`, so in
-one module one library would read the other's and the boundary would lose its
-`deps` and `exports`. Ash domains use `AlterneraProxy.DomainBoundary` instead,
-above `use Ash.Domain`. `ReverseProxy`, `Review`, `ExportImport`, `Plugins` and
+An Ash domain declares its boundary with `use Boundary` above
+`use Ash.Domain`. Boundary keeps its options in a `Boundary` module attribute
+and Ash in `@opts`, so the two do not read each other's;
+`AlterneraProxy.DomainBoundaryTest` checks that every domain keeps both.
+`ReverseProxy`, `Review`, `ExportImport`, `Plugins` and
 `Workers` have a module that holds only the declaration.
 
 The Mix tasks are classified into the boundary whose modules they use

@@ -53,7 +53,8 @@ defmodule AlterneraProxyWeb.Search.SimpleSearchTab do
   def handle_event("update_filters", %{"filters" => filters}, socket) do
     # Merge into existing filters so partial forms (e.g. collapsed date form) don't lose other
     # filter values like time_range.
-    merged = TimeRangeFilters.merge(socket.assigns.filters, filters)
+    merged =
+      TimeRangeFilters.merge(socket.assigns.filters, SafeParams.drop_unused_markers(filters))
 
     # A list filter arrives as "" from the hidden input when nothing is ticked.
     normalized_filters =

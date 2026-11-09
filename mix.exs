@@ -98,7 +98,7 @@ defmodule AlterneraProxy.MixProject do
       {:usage_rules, "~> 1.2", only: :dev, runtime: false},
       # Compile-time check that the core (`AlterneraProxy`) does not reach the
       # web layer (`AlterneraProxyWeb`); see `AlterneraProxy`'s boundary.
-      {:boundary, "~> 0.11.0", runtime: false},
+      {:boundary, "~> 0.12.0", runtime: false},
       # Direct dependency: used by prod code (SSL cert generation/validation,
       # secure ingress endpoint provisioning). Previously only transitive via
       # a dev-only dep, so prod releases shipped without it (UndefinedFunctionError).
@@ -227,7 +227,7 @@ defmodule AlterneraProxy.MixProject do
       {:floki, "~> 0.35", only: :test},
       # Feature tests that drive forms by their labels and follow the page the
       # way a user does; see test/support/feature_case.ex.
-      {:phoenix_test, "~> 0.12.1", only: :test, runtime: false},
+      {:phoenix_test, "~> 0.14.0", only: :test, runtime: false},
       {:excoveralls, "~> 0.17", only: :test},
       {:uniq, "~> 0.6"},
       {:stream_data, "~> 1.0"},

@@ -25,6 +25,16 @@ defmodule AlterneraProxy.Partition.RowCounts do
     AND n.nspname = 'public'
   """
 
+  @partitions_sql """
+  SELECT c.relname, #{@rows}, pg_total_relation_size(c.oid)
+  #{@partitions}
+  """
+
+  @total_sql """
+  SELECT COALESCE(SUM(#{@rows}), 0)::bigint
+  #{@partitions}
+  """
+
   @doc "`name` as a pattern that matches only that name: `_` is a wildcard in `LIKE`."
   @spec exactly(String.t()) :: String.t()
   def exactly(name), do: String.replace(name, ["\\", "_", "%"], &("\\" <> &1))
@@ -32,22 +42,12 @@ defmodule AlterneraProxy.Partition.RowCounts do
   @doc "Each partition matching `pattern`, as `[name, rows, total bytes]`."
   @spec partitions(String.t()) :: {:ok, [[term()]]} | {:error, term()}
   def partitions(pattern) do
-    sql = """
-    SELECT c.relname, #{@rows}, pg_total_relation_size(c.oid)
-    #{@partitions}
-    """
-
-    with {:ok, %{rows: rows}} <- Repo.query(sql, [pattern]), do: {:ok, rows}
+    with {:ok, %{rows: rows}} <- Repo.query(@partitions_sql, [pattern]), do: {:ok, rows}
   end
 
   @doc "The rows of all partitions matching `pattern`."
   @spec total(String.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def total(pattern) do
-    sql = """
-    SELECT COALESCE(SUM(#{@rows}), 0)::bigint
-    #{@partitions}
-    """
-
-    with {:ok, %{rows: [[total]]}} <- Repo.query(sql, [pattern]), do: {:ok, total}
+    with {:ok, %{rows: [[total]]}} <- Repo.query(@total_sql, [pattern]), do: {:ok, total}
   end
 end

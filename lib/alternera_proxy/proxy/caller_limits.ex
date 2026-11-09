@@ -29,6 +29,19 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Repo
 
+  # A caller's usage in the current day and month windows, and its reset.
+  @usage_sql """
+  SELECT bucket, period, window_start, used FROM caller_quota_usage
+  WHERE tenant_id = $1 AND caller_key = $2
+    AND ((period = 'day' AND window_start = $3) OR (period = 'month' AND window_start = $4))
+  """
+
+  @reset_sql """
+  DELETE FROM caller_quota_usage
+  WHERE tenant_id = $1 AND caller_key = $2
+    AND ((period = 'day' AND window_start >= $3) OR (period = 'month' AND window_start >= $4))
+  """
+
   @typedoc "Where a request is counted: a reverse site's context, or the forward door."
   @type scope :: %{required(:site_id) => String.t(), required(:sign_in) => atom()} | :forward
 
@@ -170,13 +183,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
     {day_start, _} = Quota.window(:day, now)
     {month_start, _} = Quota.window(:month, now)
 
-    sql = """
-    SELECT bucket, period, window_start, used FROM caller_quota_usage
-    WHERE tenant_id = $1 AND caller_key = $2
-      AND ((period = 'day' AND window_start = $3) OR (period = 'month' AND window_start = $4))
-    """
-
-    case Repo.query(sql, [Ecto.UUID.dump!(tenant_id), caller_key, day_start, month_start]) do
+    case Repo.query(@usage_sql, [Ecto.UUID.dump!(tenant_id), caller_key, day_start, month_start]) do
       {:ok, %{rows: rows}} ->
         stored =
           Map.new(rows, fn [bucket, period, _start, used] -> {{bucket, period}, used} end)
@@ -229,13 +236,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
     {day_start, _} = Quota.window(:day, now)
     {month_start, _} = Quota.window(:month, now)
 
-    sql = """
-    DELETE FROM caller_quota_usage
-    WHERE tenant_id = $1 AND caller_key = $2
-      AND ((period = 'day' AND window_start >= $3) OR (period = 'month' AND window_start >= $4))
-    """
-
-    case Repo.query(sql, [Ecto.UUID.dump!(tenant_id), caller_key, day_start, month_start]) do
+    case Repo.query(@reset_sql, [Ecto.UUID.dump!(tenant_id), caller_key, day_start, month_start]) do
       {:ok, %{num_rows: n}} ->
         forget(tenant_id, caller_key)
 

@@ -163,7 +163,9 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
   @impl true
   def recorded_body(exchange, side) do
-    case Map.get(exchange, :"#{side}_body") do
+    field = Map.fetch!(%{request: :request_body, response: :response_body}, side)
+
+    case Map.get(exchange, field) do
       body when is_binary(body) -> {:ok, body}
       nil -> {:error, :none}
     end

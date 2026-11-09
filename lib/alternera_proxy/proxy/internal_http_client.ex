@@ -347,6 +347,7 @@ defmodule AlterneraProxy.Proxy.InternalHttpClient do
           keyword()
   def connect_opts(scheme, proxy_headers, timeout, proxy_port \\ HttpProxyServer.bound_port())
 
+  # sobelow_skip ["Config.TLSVerify"]
   def connect_opts(:https, proxy_headers, timeout, proxy_port) do
     [
       protocols: [:http1],

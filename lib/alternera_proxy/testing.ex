@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Testing do
   Domain for testing functionality including mocks and assertions.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [
       AlterneraProxy,

@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Proxy do
   The Proxy domain for handling HTTP/HTTPS proxy requests and responses.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.Proxy.Streaming.H1Grammar, AlterneraProxy.SSL],
     exports: :all

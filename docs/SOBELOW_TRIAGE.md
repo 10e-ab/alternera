@@ -1,7 +1,8 @@
 # Sobelow Low-Threshold Triage
 
 **Date**: 2026-08-10 (baseline extended 2026-08-11; second pass 2026-09-26;
-third pass 2026-10-14; fourth pass 2026-10-18)
+third pass 2026-10-14; fourth pass 2026-10-18; fifth pass 2026-10-31; sixth
+pass 2026-11-09)
 **Scope**: all 196 findings from the weekly low-threshold audit
 (`.github/workflows/sobelow-audit.yml`, scan of 2026-08-09, issue #62), then
 the 113 call sites added by 2026-09-26 (issue #87), then the 40 added by
@@ -47,6 +48,12 @@ only after triaging what the diff lists:
 ```
 elixir scripts/sobelow_audit.exs --update
 ```
+
+A finding that is deliberate rather than mistaken, and would fail the PR
+scan, carries a `# sobelow_skip ["Check.Name"]` comment above the function
+clause. Both scans pass `--skip`, which honours it; the comment names the
+clause, not a line, so it survives edits around it. There is one:
+`InternalHttpClient.connect_opts/4`'s `verify: :verify_none` (sixth pass).
 
 ## Genuine findings (fixed)
 
@@ -415,3 +422,47 @@ positives, so none changes the code.
   escapes text and attribute values. The one attribute that survives is a
   link's `href`, and `AppLinks.agent_link/2` accepts only an `app:` path it can
   resolve to a route of the agent's own tenant. A test covers `<script>`.
+
+## Sixth pass (2026-11-09)
+
+Issue #435 listed 24 findings beyond the baseline. Sobelow 0.15 to 0.18.1,
+upgraded in the same change, added 14 more from new checks (`RCE.Compile`,
+`DOS.ModuleConcat`, `Config.TLSVerify`) and from `~s` sigils it now reads.
+10 were removed from the code, 1 is skipped as deliberate, and 27 are false
+positives, now in the baseline. The 19 baselined entries the scan no longer
+reports were dropped.
+
+- **Removed from the code (10)** — literal SQL held in a local variable
+  (`CallerLimits.usage/3` and `reset/3`, `ProxyUserForm.request_stats/2`) and
+  the two queries `Partition.RowCounts` assembled from module attributes are
+  now module attributes themselves. `ExchangeSnapshot` and the SDK's
+  `Plugin.Test.Host.recorded_body/2` look a side's field names up in a literal
+  map instead of building `:"#{side}_…"` atoms.
+- **TLS (1, skipped)** — `InternalHttpClient.connect_opts(:https, …)` sets
+  `verify: :verify_none` on the tunnelled leg, which ends at the proxy's own
+  forced interception, never at the service; its moduledoc ("TLS") says why.
+  The new `Config.TLSVerify` check rates it high, which would fail the PR
+  scan, so the clause carries `# sobelow_skip ["Config.TLSVerify"]`.
+- **SQL (10)** — `Partition.Manager` drops and deletes from names built by
+  `Partition.Naming` (see "SQL.Query" above). `Revisions.whole_version_exists/3`
+  is called with literal column names and placeholders. `Store.Persistent`'s
+  `query/3`, `execute/3` and `query!/2` take SQL its callers build from
+  literals and generated `$N` placeholders. `CallerLimits.Flusher` builds
+  `($1, …)` tuples from row indexes, and `Plans.query/2` is a wrapper whose
+  callers pass literals. Every value is bound.
+- **Generated modules (6)** — `Pipelines.Compiler` and `TestsCompiler`
+  compile source they generate, writing every value from a pipeline or test
+  as a literal with `inspect/2` (`code_literal/1`), and name the module from
+  the UUID-cast tenant id and an integer version (see "Worth knowing" above).
+  `ExpectedUpdatedAt` concatenates an Ash resource module with `Version`, and
+  `VersionHistory` drops the last segment of a paper-trail version module:
+  both are modules that exist.
+- **Files (6)** — `DataRedactor.StagedFile` rewrites the path
+  `HttpExchangeRecorder` hands it, from `BodyStorage.generate_file_path/4`,
+  beside it with a literal suffix. `SiteCache` removes the literal `reverse`
+  directory under `ssl_certs_dir`. The SDK's `Provisional.Inputs.read_bodies/1`
+  reads a `{:file, path, size}` handle (see "Body handles" in the third pass).
+- **Atoms (3)** — `AssistantSection.advanced_open?/3` builds form field names
+  from `TenantConfig.api_backends/0`, a list in the code.
+- **Raw HTML (2)** — `DocsLive` renders the user guide that `UserDocs`
+  compiles at build time from `docs/user/*.md`, and its Makeup stylesheet.
