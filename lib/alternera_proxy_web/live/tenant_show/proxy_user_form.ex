@@ -1097,6 +1097,12 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUserForm do
   def format_datetime(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%d %H:%M UTC")
   def format_datetime(%NaiveDateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%d %H:%M UTC")
 
+  @request_stats_sql """
+  SELECT COUNT(*), MAX(requested_at)
+  FROM http_exchanges
+  WHERE tenant_id = $1 AND proxy_user_id = $2 AND id >= $3::uuid
+  """
+
   @doc """
   The user's requests over the last 24 hours and when it was last seen:
   `%{total_requests, last_used_at}`. The tab's list reads all users at once
@@ -1107,17 +1113,11 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUserForm do
   def request_stats(tenant_id, proxy_user_id) do
     cutoff_id = UUIDv7.from_datetime(DateTime.add(DateTime.utc_now(), -24, :hour))
 
-    sql = """
-    SELECT COUNT(*), MAX(requested_at)
-    FROM http_exchanges
-    WHERE tenant_id = $1 AND proxy_user_id = $2 AND id >= $3::uuid
-    """
-
     with {:ok, tenant} <- Ecto.UUID.dump(to_string(tenant_id)),
          {:ok, user} <- Ecto.UUID.dump(to_string(proxy_user_id)),
          {:ok, cutoff} <- Ecto.UUID.dump(to_string(cutoff_id)),
          {:ok, %{rows: [[count, last_used_at]]}} <-
-           AlterneraProxy.Repo.query(sql, [tenant, user, cutoff]) do
+           AlterneraProxy.Repo.query(@request_stats_sql, [tenant, user, cutoff]) do
       %{total_requests: count, last_used_at: last_used_at}
     else
       error ->

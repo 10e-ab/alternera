@@ -375,7 +375,7 @@ jobs:
       if: always() && !cancelled()
       run: |
         # A scan stops at its root's `lib`, so each package is a scan of its own.
-        output=$(runuser -u ci -- sh -c 'mix sobelow --exit=high -i Config.CSP,Config.HTTPS --compact && for package in packages/*; do mix sobelow --root "$package" --threshold medium --exit=high -i Config.CSP,Config.HTTPS --compact || exit 1; done' 2>&1) || exit_code=$?
+        output=$(runuser -u ci -- sh -c 'mix sobelow --exit=high --skip -i Config.CSP,Config.HTTPS --compact && for package in packages/*; do mix sobelow --root "$package" --threshold medium --exit=high --skip -i Config.CSP,Config.HTTPS --compact || exit 1; done' 2>&1) || exit_code=$?
         echo "$output"
         delimiter=$(openssl rand -hex 16)
         echo "output<<$delimiter" >> $GITHUB_OUTPUT

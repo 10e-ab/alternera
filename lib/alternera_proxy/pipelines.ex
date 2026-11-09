@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Pipelines do
   dependency cycle.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [
       AlterneraProxy,

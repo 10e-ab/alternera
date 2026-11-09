@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Assistant do
   `Assistant.ConversationKey`.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [
       AlterneraProxy,

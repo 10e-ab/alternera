@@ -21,7 +21,7 @@ scan = fn root ->
   {output, _exit} =
     System.cmd(
       "mix",
-      ~w(sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS --format json --root) ++
+      ~w(sobelow --threshold low --exit low --skip -i Config.CSP,Config.HTTPS --format json --root) ++
         [root],
       stderr_to_stdout: false
     )

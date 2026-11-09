@@ -3,7 +3,7 @@ defmodule AlterneraProxy.SSL do
   Domain for SSL certificate management.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.Proxy.Streaming.H1Grammar],
     exports: :all

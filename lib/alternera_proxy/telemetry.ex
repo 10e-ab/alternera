@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Telemetry do
   The Telemetry domain handles performance metrics and telemetry data.
   """
 
-  use AlterneraProxy.DomainBoundary,
+  use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.Proxy],
     exports: :all

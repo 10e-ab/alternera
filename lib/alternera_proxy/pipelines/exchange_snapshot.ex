@@ -234,19 +234,29 @@ defmodule AlterneraProxy.Pipelines.ExchangeSnapshot do
   defp truncated?(exchange, field, text),
     do: fetch(exchange, field) == true or (is_binary(text) and byte_size(text) > @max_body_size)
 
+  # Each side's fields by name, so no field name is built at run time.
+  @side_fields %{
+    request:
+      {:request_storage_type, :request_text_body, :request_binary_body, :request_body_file_path},
+    response:
+      {:response_storage_type, :response_text_body, :response_binary_body,
+       :response_body_file_path}
+  }
+
   defp copy_storage_type(exchange, side) do
-    storage = exchange |> fetch(:"#{side}_storage_type") |> to_string_or_nil()
+    {storage_type, text_body, binary_body, body_file_path} = Map.fetch!(@side_fields, side)
+    storage = exchange |> fetch(storage_type) |> to_string_or_nil()
 
     cond do
       storage == "capture_failed" ->
         "capture_failed"
 
-      is_binary(fetch(exchange, :"#{side}_text_body")) ->
+      is_binary(fetch(exchange, text_body)) ->
         "inline_text"
 
       storage in ["file", "inline_binary"] or
-        is_binary(fetch(exchange, :"#{side}_binary_body")) or
-          is_binary(fetch(exchange, :"#{side}_body_file_path")) ->
+        is_binary(fetch(exchange, binary_body)) or
+          is_binary(fetch(exchange, body_file_path)) ->
         "not_copied"
 
       true ->
