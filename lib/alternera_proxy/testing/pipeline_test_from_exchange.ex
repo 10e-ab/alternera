@@ -399,7 +399,7 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
       cuts ->
         listed =
           Enum.map_join(cuts, "; ", fn {what, kept, whole} ->
-            "#{what} (#{format_bytes(kept)} of #{format_bytes(whole || kept)})"
+            "#{what} (#{format_bytes(kept)} of #{whole_text(whole)})"
           end)
 
         "The recording kept only part of #{listed}. The test runs on that part, so it may " <>
@@ -442,6 +442,10 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
     response ++ request
   end
+
+  # A mark set without a size (by hand, through the API) has none to give.
+  defp whole_text(whole) when is_integer(whole), do: format_bytes(whole)
+  defp whole_text(_unknown), do: "an unknown size"
 
   defp stub_name(%{kind: :call, step_id: step_id, ordinal: ordinal}),
     do: "the answer to call #{(ordinal || 0) + 1} of step #{step_id}"

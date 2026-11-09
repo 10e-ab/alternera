@@ -223,6 +223,11 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       assert test.input_body_is_truncated
       assert test.input_body_size == 90_000
       assert AlterneraProxy.Testing.PipelineTestFromExchange.cut_note(test) =~ "request body"
+
+      unsized = %{test | input_body_size: nil}
+
+      assert AlterneraProxy.Testing.PipelineTestFromExchange.cut_note(unsized) =~
+               "(3 bytes of an unknown size)"
     end
 
     test "a whole answer has no note", %{tenant: tenant, admin: admin} do
