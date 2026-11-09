@@ -3,7 +3,8 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
   The Pipeline Executions type on the Search page, end to end: the simple
   filters (pipeline name, outcome, host, processing time), the execution_id
   deep link, expanding a row into the Executions tab's details, sorting,
-  the tree, the three graphs and advanced mode.
+  the tree, the three graphs, advanced mode, and the exchange's caller and
+  usage plan copied onto each row.
   """
   use AlterneraProxyWeb.ConnCase, async: true
 
@@ -30,6 +31,15 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
     checkout = insert_pipeline(%{tenant_id: tenant.id, name: "Checkout guard"})
     auth = insert_pipeline(%{tenant_id: tenant.id, name: "Auth header"})
 
+    gold =
+      AlterneraProxy.Accounts.UsagePlan
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: tenant.id, name: "Gold partners", rate_requests: 10, rate_per_seconds: 1},
+        tenant: tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
     fast =
       insert_pipeline_execution(%{
         tenant_id: tenant.id,
@@ -38,7 +48,10 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
         original_url: "http://shop-alpha.example.test/cart",
         step_time_us: 400,
         response_time_us: 12_000,
-        status_code: 200
+        status_code: 200,
+        caller_key: "user:0192f3a0-0000-7000-8000-000000000001",
+        caller_name: "Partner A",
+        usage_plan_id: gold.id
       })
 
     slow =
@@ -51,7 +64,9 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
         response_time_us: 80_000,
         status_code: 502,
         success: false,
-        error_message: "upstream refused the connection"
+        error_message: "upstream refused the connection",
+        caller_key: "subject:0192f3a0-0000-7000-8000-0000000000aa:svc-reports",
+        caller_name: "svc-reports"
       })
 
     other =
@@ -215,11 +230,40 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
     assert render(view) =~ "Auth header"
   end
 
-  test "the timeline offers this type's three graphs and refuses HTTP's", ctx do
+  test "the Caller filter matches the exchange's caller by name or key", ctx do
+    {:ok, view, _html} =
+      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&caller=partner%20a|svc-")
+
+    await(view, &(&1 =~ "shop-alpha.example.test/cart" and &1 =~ "shop-alpha.example.test/pay"))
+    refute render(view) =~ "login-beta.example.test"
+
+    {:ok, view, _html} =
+      live(log_in_user(ctx.conn, ctx.user), @type_path <> "&caller=subject:")
+
+    await(view, &(&1 =~ "shop-alpha.example.test/pay"))
+    refute render(view) =~ "shop-alpha.example.test/cart"
+  end
+
+  test "the tree groups by caller and usage plan", ctx do
+    {:ok, view, _html} =
+      live(
+        log_in_user(ctx.conn, ctx.user),
+        @all_path <> "&search_view=tree&search_group_by=caller,plan"
+      )
+
+    await(view, &(&1 =~ "Partner A"))
+    assert has_element?(view, "#search-remove-group-key-caller")
+    assert has_element?(view, "#search-remove-group-key-plan")
+    html = render(view)
+    assert html =~ "svc-reports"
+    assert html =~ "(not signed in)"
+  end
+
+  test "the timeline offers this type's four graphs and refuses HTTP's", ctx do
     {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), @all_path)
     await(view, &(&1 =~ "login-beta.example.test"))
 
-    for graph <- ~w(processing_time response_time executions) do
+    for graph <- ~w(processing_time response_time step_reductions executions) do
       render_click(view, "switch_timeline_graph", %{"graph" => graph})
       assert assert_patch(view) =~ "timeline_graph=#{graph}"
       assert_push_event(view, "timeline:init", %{graph_type: ^graph})
@@ -236,6 +280,23 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
 
       await(view, &(&1 =~ "shop-alpha.example.test/cart"))
       refute render(view) =~ "login-beta.example.test"
+    end
+
+    test "Caller and Usage Plan conditions match the copied caller", ctx do
+      query = tree([%{"field" => "caller", "operator" => "not_contains", "value" => "partner"}])
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), advanced_path(query))
+
+      # Negated, the execution of no caller stays.
+      await(view, &(&1 =~ "login-beta.example.test" and &1 =~ "shop-alpha.example.test/pay"))
+      refute render(view) =~ "shop-alpha.example.test/cart"
+
+      query = tree([%{"field" => "usage_plan", "operator" => "eq", "value" => "Gold partners"}])
+      {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), advanced_path(query))
+
+      await(view, &(&1 =~ "shop-alpha.example.test/cart"))
+      html = render(view)
+      refute html =~ "shop-alpha.example.test/pay"
+      refute html =~ "login-beta.example.test"
     end
 
     test "a new condition starts on URL", ctx do

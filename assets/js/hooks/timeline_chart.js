@@ -60,6 +60,9 @@ const TimelineChart = {
     // Bar, stacked: conventional status colours, read by position not hue.
     status_codes: ["#10B981", "#3B82F6", "#F59E0B", "#EF4444"],  // 2xx, 3xx, 4xx, 5xx
     response_time: ["#0072B2", "#E69F00", "#D55E00"],  // Blue (avg), Orange (p95), Vermillion (max)
+    // The Pipeline Executions type's reductions per execution: the same
+    // avg / p95 / max trio as response_time, counted instead of timed.
+    step_reductions: ["#0072B2", "#E69F00", "#D55E00"],
     // Cool = the client leg, warm = upstream; the second shade of each pair is its P95.
     ssl_handshake: ["#0072B2", "#56B4E9", "#E69F00", "#D55E00"],
     // Same three as response_time: the overhead stages are its components.
@@ -401,6 +404,7 @@ const TimelineChart = {
       case "status_codes":
         return "bar";
       case "response_time":
+      case "step_reductions":
       case "ssl_handshake":
       case "proxy_overhead":
       case "pipeline_cost":
@@ -434,6 +438,9 @@ const TimelineChart = {
   gapValueFor(graphType) {
     switch (graphType) {
       case "response_time":
+      // A bucket with no execution that ran a step counted no reductions:
+      // a gap, as for a minute nobody timed.
+      case "step_reductions":
       case "ssl_handshake":
       case "proxy_overhead":
       case "pipeline_cost":
@@ -501,6 +508,7 @@ const TimelineChart = {
           { name: "5xx", data: [] }
         ];
       case "response_time":
+      case "step_reductions":
         return [
           { name: "Average", data: [] },
           { name: "P95", data: [] },
@@ -652,6 +660,13 @@ const TimelineChart = {
       case "response_time":
       case "ssl_handshake":
         return (val) => this.formatMicroseconds(val);
+      case "step_reductions":
+        return (val, { seriesIndex }) => {
+          const labels = ["avg", "p95", "max"];
+          return val == null
+            ? "no steps ran"
+            : `${this.formatCount(val)} reductions (${labels[seriesIndex]})`;
+        };
       case "proxy_overhead":
       case "pipeline_cost":
         // The lines are the averages; each stage's p95 rides along in the
@@ -830,6 +845,8 @@ const TimelineChart = {
         return (val) => this.formatMicroseconds(val);
       case "requests_per_sec":
         return (val) => this.rateAxisLabel(val);
+      case "step_reductions":
+        return (val) => this.formatCount(val);
       default:
         return (val) => this.integerAxisLabel(val);
     }
@@ -1512,6 +1529,14 @@ const TimelineChart = {
         return this.transformStatusCodesData(buckets, mode);
       case "response_time":
         return this.transformResponseTimeData(buckets, mode);
+      case "step_reductions":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["avg", "p95", "max"],
+          ["Average", "P95", "Max"],
+          graphType
+        );
       case "ssl_handshake":
         return this.transformSeriesData(
           buckets,

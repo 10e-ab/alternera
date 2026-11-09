@@ -7,8 +7,9 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
   outcome, own time and reductions and the plugin's own summary;
   `reductions` is the steps' reductions in all; `success` is false and
   `error_message` set when a step failed. `step_time_us` is
-  this pipeline's own steps' time; `response_time_us` and `status_code` are
-  the exchange's, copied onto the row when it is written.
+  this pipeline's own steps' time; `response_time_us`, `status_code`,
+  `caller_key`, `caller_name` and `usage_plan_id` are the exchange's, copied
+  onto the row when it is written.
 
   The table is partitioned (list by tenant, range by UUIDv7 id) and has no
   foreign keys: rows are written by a raw `TrafficRepo` insert in
@@ -63,7 +64,10 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
         :error_message,
         :step_time_us,
         :response_time_us,
-        :status_code
+        :status_code,
+        :caller_key,
+        :caller_name,
+        :usage_plan_id
       ]
     end
 
@@ -254,6 +258,23 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
     end
 
     attribute :status_code, :integer do
+      public? true
+    end
+
+    # Who the exchange's caller was and the usage plan it was counted
+    # against, copied from the exchange like its outcome
+    # (`Proxy.RecordedCaller`), so Search can split a pipeline's executions
+    # by caller without the join. Nil for a caller that did not sign in, and
+    # on a row written before they were copied.
+    attribute :caller_key, :string do
+      public? true
+    end
+
+    attribute :caller_name, :string do
+      public? true
+    end
+
+    attribute :usage_plan_id, :uuid do
       public? true
     end
 

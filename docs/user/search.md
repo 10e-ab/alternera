@@ -317,10 +317,15 @@ into the Executions tab's details: every step's outcome and **View Exchange**
 and **View pipeline**. Table
 layouts add **Engine Time** (the whole cascade's time, the same on
 every pipeline that ran on one exchange), **Reductions**, **Error
-Message** and the ids.
+Message**, **Caller**, **Usage Plan** and the ids.
+
+Each row also carries the caller of the exchange it ran on and the usage
+plan the exchange was counted against, as the HTTP type records them (see
+[per-caller usage](#per-caller-usage)).
 
 Response and Status are recorded from this version on: older rows show
-`-` there and are left out of the response time graph. A terminated
+`-` there and are left out of the response time graph. Rows written
+before the caller was copied have no caller or plan. A terminated
 exchange (a client that hung up, an upstream that broke off) has no
 response time either, as on the HTTP type.
 
@@ -330,7 +335,8 @@ current name, `|` for alternatives), **Outcome** (**Succeeded** or
 as on the HTTP type), **Method**,
 **Status** (codes or classes such as `200|5xx`), **Processing ≥ (ms)**
 (fractions allowed, such as `0.5`), **Revision**, **Error** (text in the
-error message), **Pipeline ID**, **Exchange ID** and **Execution ID**
+error message), **Caller** (the caller's name or key, `|` for
+alternatives), **Pipeline ID**, **Exchange ID** and **Execution ID**
 (one full id each) and **Time Range**. **Open in Search** on the
 Executions tab fills them in from its own filters.
 
@@ -339,20 +345,26 @@ does not contain read the path; equals and not equals the whole URL
 with masked query values blanked), **Method**, **Status Code**,
 **Revision**, **Processing Time (ms)**, **Engine Time (ms)**, **Response
 Time (ms)**, **Reductions**, **Succeeded**, **Conditions Matched**,
-**Error Message** and **Execution ID**, **Pipeline ID** and **HTTP
-Exchange ID**. A new condition starts on **URL**.
+**Error Message**, **Caller**, **Usage Plan**, **Usage Plan ID** and
+**Execution ID**, **Pipeline ID** and **HTTP Exchange ID**, the caller
+fields matched as on the HTTP type. A new condition starts on **URL**.
 
 The timeline plots **Executions** (succeeded and failed stacked per
 bucket), **Processing Time** or **Response Time** (average, p95 and
-maximum per bucket; a bucket with nothing timed is a gap). Narrow the
+maximum per bucket; a bucket with nothing timed is a gap), or
+**Reductions** (average, p95 and maximum of the reductions each
+execution's steps cost, the BEAM's count of work done, as the
+**Reductions** column shows it; a bucket where no step ran is a gap). Narrow the
 search to one pipeline to chart that pipeline alone. **Timestamp**,
 **Pipeline** (by revision), **Processing**, **Response** and **Status**
 sort the table, newest first by default; the tree's levels are
 **pipeline** and **outcome** (the default grouping), **revision**,
-**host**, **method** and **status**, and its rows sort by **Time**,
+**host**, **method**, **status**, **caller** and **plan**, and its rows
+sort by **Time**,
 **Pipeline**, **Processing Time** or **Response Time**. Grouping by
 pipeline, then revision, shows how a new revision changed the times and
-the failures. A link with an `execution_id` opens this type with the id
+the failures; grouping by pipeline, then caller, shows which callers a
+pipeline fails for. A link with an `execution_id` opens this type with the id
 filled in and a custom range of one hour either side of it.
 
 ## Simple search
@@ -670,6 +682,9 @@ together show who hit their limits. Exchanges recorded before the proxy
 kept the caller have none. What a caller has used of its quota today
 and this month is a different number, counted per site: see [seeing and
 resetting a caller's usage](usage-plans.md#seeing-and-resetting-a-callers-usage).
+The pipeline executions of an exchange carry the same caller and plan, so
+the [Pipeline Executions](#pipeline-executions) type filters and groups by
+them too.
 
 ### Building conditions from a row
 

@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.ExecutionBufferTest do
   alias AlterneraProxy.Proxy.RecordingRetry
 
   @table :pipeline_execution_buffer
+  @plan_id "0192f3a0-0000-7000-8000-0000000000bb"
 
   setup do
     for mod <- [RecordingRetry, ExecutionBuffer], do: Logger.put_module_level(mod, :warning)
@@ -242,8 +243,8 @@ defmodule AlterneraProxy.Pipelines.ExecutionBufferTest do
 
   # The row carries its steps' own time, every phase's and the pipelines a
   # step called, and the exchange's outcome the writer puts on it
-  # (`PipelineHook.put_exchange_outcome/2`); a terminated exchange has no
-  # response time worth charting.
+  # (`PipelineHook.put_exchange_outcome/2`), its caller and usage plan
+  # included; a terminated exchange has no response time worth charting.
   test "a record carries its steps' time and the exchange's outcome", ctx do
     alias AlterneraProxy.Proxy.Interceptors.PipelineHook
 
@@ -262,11 +263,21 @@ defmodule AlterneraProxy.Pipelines.ExecutionBufferTest do
     [record, empty] =
       [timed, matching_pipeline(ctx.pipeline)]
       |> Engine.build_execution_records(exchange_id, ctx.tenant.id)
-      |> PipelineHook.put_exchange_outcome(%{response_time_us: 4_200, status_code: 503})
+      |> PipelineHook.put_exchange_outcome(%{
+        response_time_us: 4_200,
+        status_code: 503,
+        caller_key: "user:0192f3a0-0000-7000-8000-000000000001",
+        caller_name: "Partner A",
+        usage_plan_id: @plan_id
+      })
 
     assert record.step_time_us == 425
     assert empty.step_time_us == nil
-    assert %{response_time_us: 4_200, status_code: 503} = record
+    assert %{response_time_us: 4_200, status_code: 503, caller_name: "Partner A"} = record
+
+    # An anonymous exchange's rows carry no caller.
+    assert %{caller_key: nil, caller_name: nil, usage_plan_id: nil} =
+             PipelineHook.exchange_outcome(%{status_code: 200})
 
     assert %{response_time_us: nil, status_code: 200} =
              PipelineHook.exchange_outcome(%{
@@ -281,9 +292,12 @@ defmodule AlterneraProxy.Pipelines.ExecutionBufferTest do
     assert Engine.traffic_repo().one(
              from(r in "pipeline_executions",
                where: r.exchange_id == type(^exchange_id, :binary_id),
-               select: {r.step_time_us, r.response_time_us, r.status_code}
+               select:
+                 {r.step_time_us, r.response_time_us, r.status_code, r.caller_key, r.caller_name,
+                  type(r.usage_plan_id, Ecto.UUID)}
              )
-           ) == {425, 4_200, 503}
+           ) ==
+             {425, 4_200, 503, "user:0192f3a0-0000-7000-8000-000000000001", "Partner A", @plan_id}
   end
 
   # A Configuration step's redaction lists reach the execution records

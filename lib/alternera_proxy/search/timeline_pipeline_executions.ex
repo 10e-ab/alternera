@@ -9,9 +9,10 @@ defmodule AlterneraProxy.Search.TimelinePipelineExecutions do
     sort threshold; a row whose `success` is NULL counts in neither series.
   * `load_duration_batch/3`: avg, p95 and max of one microsecond column,
     `step_time_us` (the time in this pipeline's own steps) or
-    `response_time_us` (the exchange's, copied onto the row). Rows without
-    the value are left out of the aggregates, so a bucket with none is a
-    gap rather than a 0.
+    `response_time_us` (the exchange's, copied onto the row), or of
+    `reductions`, the BEAM reductions the pipeline's steps cost. Rows
+    without the value are left out of the aggregates, so a bucket with none
+    is a gap rather than a 0.
   """
 
   import Ecto.Query
@@ -20,7 +21,7 @@ defmodule AlterneraProxy.Search.TimelinePipelineExecutions do
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Search.Timeline
 
-  @duration_columns [:step_time_us, :response_time_us]
+  @duration_columns [:step_time_us, :response_time_us, :reductions]
 
   @type outcome_bucket :: %{
           bucket_start: DateTime.t(),

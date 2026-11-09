@@ -8,7 +8,9 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   failed, the time spent in each pipeline's own steps (`step_time_us`) and
   the response time of the exchanges they ran on (`response_time_us`, copied
   from the exchange when the row is written). The tree groups by pipeline,
-  revision, outcome and the exchange's host, method and status.
+  revision, outcome and the exchange's host, method and status, and by the
+  exchange's caller and usage plan (copied onto the row like its outcome,
+  `Proxy.RecordedCaller`), labelled as the HTTP type labels them.
 
   A row carries everything but the `summary` (every step's outcome, which can
   be large); expanding it reads the full record and renders it through the
@@ -19,7 +21,10 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   The simple form's Pipeline box matches pipeline names (an `exists` on the
   relationship), Pipeline ID the id, which the Executions tab's Open in
   Search link fills in. URL reads the path alone, as the HTTP type's does, so
-  a masked query-param value is never matched.
+  a masked query-param value is never matched. Caller matches the caller's
+  recorded name or key, as the HTTP type's does
+  (`QueryBuilder.apply_caller_filter/2`); the timeline reads the same Ash
+  query, so it needs no copy of its own.
   """
   use AlterneraProxyWeb, :html
   use AlterneraProxyWeb.Search.Target
@@ -37,6 +42,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.QueryFilters
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Search.Fields
   alias AlterneraProxy.Search.QueryBuilder
   alias AlterneraProxy.Search.TimelinePipelineExecutions
@@ -44,6 +50,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Search.ExtraColumns
+  alias AlterneraProxyWeb.Search.Targets.HttpExchanges
 
   # Every filter the simple form knows about, with its empty value. The
   # selects use "" for "All" so the generic active-filter count works. The
@@ -61,6 +68,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
     "status" => "",
     "min_time" => "",
     "error" => "",
+    "caller" => "",
     "exchange" => "",
     "row_limit" => "100",
     "time_range" => "60",
@@ -69,7 +77,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   }
 
   @filter_keys ~w[id pipeline pipeline_id revision outcome method host url status min_time error
-                  exchange]
+                  caller exchange]
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
 
@@ -91,13 +99,17 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
     :response_time_us,
     :status_code,
     :reductions,
+    :caller_key,
+    :caller_name,
+    :usage_plan_id,
     :inserted_at
   ]
 
   @timeline_graphs [
     {"executions", "Executions", "hero-chart-bar"},
     {"processing_time", "Processing Time", "hero-cpu-chip"},
-    {"response_time", "Response Time", "hero-clock"}
+    {"response_time", "Response Time", "hero-clock"},
+    {"step_reductions", "Reductions", "hero-calculator"}
   ]
 
   # -- identity --
@@ -191,6 +203,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
     |> QueryBuilder.apply_status_filter(filters["status"])
     |> apply_min_time_filter(filters["min_time"])
     |> apply_error_filter(filters["error"])
+    |> QueryBuilder.apply_caller_filter(filters["caller"])
   end
 
   # A name, or `|` alternatives, matched against the pipeline's current
@@ -288,9 +301,16 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
 
   @impl true
   def prepare_rows(rows, tenant_id) do
+    plan_names =
+      RecordedCaller.plan_names(tenant_id, Enum.map(rows, &Map.get(&1, :usage_plan_id)))
+
     rows
     |> DeletedNames.put_on_executions(tenant_id)
-    |> Enum.map(&Map.put(&1, :expanded, false))
+    |> Enum.map(fn execution ->
+      execution
+      |> Map.put(:usage_plan_name, Map.get(plan_names, Map.get(execution, :usage_plan_id)))
+      |> Map.put(:expanded, false)
+    end)
   end
 
   @impl true
@@ -366,7 +386,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   # -- tree --
 
   @impl true
-  def tree_dimensions, do: ~w(pipeline revision outcome host method status)
+  def tree_dimensions, do: ~w(pipeline revision outcome host method status caller plan)
   @impl true
   def default_tree_group_keys, do: ~w(pipeline outcome)
 
@@ -398,6 +418,11 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   def tree_group_value("status", %{status_code: code}) when is_integer(code), do: to_string(code)
   def tree_group_value("status", _row), do: "(no status)"
 
+  # The exchange's caller and plan, under the HTTP type's labels, so a
+  # caller's group reads the same on both.
+  def tree_group_value(key, row) when key in ["caller", "plan"],
+    do: HttpExchanges.tree_group_value(key, row)
+
   @impl true
   def tree_leaf_sort_key(:pipeline, row), do: String.downcase(pipeline_name(row))
   def tree_leaf_sort_key(:processing_time, row), do: row.step_time_us || -1
@@ -423,6 +448,9 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   def timeline_batch("response_time", request, continuation),
     do: TimelinePipelineExecutions.load_duration_batch(request, continuation, :response_time_us)
 
+  def timeline_batch("step_reductions", request, continuation),
+    do: TimelinePipelineExecutions.load_duration_batch(request, continuation, :reductions)
+
   def timeline_batch(unknown, _request, _continuation),
     do: {:error, "unsupported graph type: #{inspect(unknown)}"}
 
@@ -438,8 +466,9 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
     end)
   end
 
-  # Microseconds, as the chart's formatMicroseconds wants; nil for a bucket
-  # nothing was timed in, which the chart draws as a gap.
+  # Microseconds, as the chart's formatMicroseconds wants, or a count of
+  # reductions; nil for a bucket nothing was measured in, which the chart
+  # draws as a gap.
   def format_timeline_buckets(_duration, buckets) do
     Enum.map(buckets, fn b ->
       %{
@@ -519,6 +548,12 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
       name="filters[error]"
       value={@filters["error"] || ""}
       placeholder="timeout|refused"
+    />
+    <.alternera_filter_text_input
+      label="Caller"
+      name="filters[caller]"
+      value={@filters["caller"] || ""}
+      placeholder="name|key"
     />
     <.alternera_filter_text_input
       label="Pipeline ID"
@@ -696,6 +731,8 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
       ExtraColumns.column("Engine Time", :execution_time_us, :duration_us, "w-28"),
       ExtraColumns.column("Reductions", :reductions, :integer, "w-28"),
       ExtraColumns.column("Error Message", :error_message, :text, "w-80"),
+      ExtraColumns.column("Caller", &caller_column/1, :text, "w-40"),
+      ExtraColumns.column("Usage Plan", &usage_plan_column/1, :text, "w-40"),
       ExtraColumns.column("Execution ID", :id, :mono, "w-80"),
       ExtraColumns.column("Pipeline ID", :pipeline_id, :mono, "w-80"),
       ExtraColumns.column("HTTP Exchange", :exchange_id, :mono, "w-80")
@@ -736,6 +773,16 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   end
 
   # -- helpers --
+
+  # The Caller and Usage Plan columns read as the tree's levels do; an empty
+  # cell for an exchange that did not sign in or was counted against no plan.
+  defp caller_column(row) do
+    if Map.get(row, :caller_key), do: tree_group_value("caller", row)
+  end
+
+  defp usage_plan_column(row) do
+    if Map.get(row, :usage_plan_id), do: tree_group_value("plan", row)
+  end
 
   # The pipeline's name: its current one, the last one it had when it has
   # been deleted since, or its short id when neither is known.

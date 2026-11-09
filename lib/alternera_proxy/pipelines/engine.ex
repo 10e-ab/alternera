@@ -1459,6 +1459,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
           # `ExchangeBuffer`); present here so every row has the same keys.
           response_time_us: nil,
           status_code: nil,
+          caller_key: nil,
+          caller_name: nil,
+          usage_plan_id: nil,
           inserted_at: now
         }
     end
@@ -1516,6 +1519,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
         exchange_id: load_uuid(db_record.exchange_id),
         pipeline_id: load_uuid(db_record.pipeline_id)
     }
+
+    execution = Map.put(execution, :usage_plan_id, load_uuid(Map.get(db_record, :usage_plan_id)))
 
     tenant_id_str = AlterneraProxy.StreamTypes.normalize_tenant_id(execution.tenant_id)
     stream_type = AlterneraProxy.StreamTypes.pipeline_executions(tenant_id_str)

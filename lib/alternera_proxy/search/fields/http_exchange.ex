@@ -26,6 +26,7 @@ defmodule AlterneraProxy.Search.Fields.HttpExchange do
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
+  alias AlterneraProxy.Search.CallerConditions
   alias AlterneraProxy.Search.FieldOps
   alias AlterneraProxy.Search.QueryBuilder
   alias Ash.Resource.Info
@@ -376,15 +377,13 @@ defmodule AlterneraProxy.Search.Fields.HttpExchange do
   def apply_condition(query, "auth_ip", operator, value, negate),
     do: FieldOps.apply_string_field(query, :auth_ip, operator, value, negate)
 
-  # Who the caller was (`Proxy.RecordedCaller`): the name it had then, or
-  # the key usage plans count it by (`user:<id>`, `subject:<issuer>:<sub>`).
+  # Who the caller was (`Proxy.RecordedCaller`) and the plan it was counted
+  # against, shared with the pipeline executions that copy them.
   def apply_condition(query, "caller", operator, value, negate),
-    do: apply_caller_field(query, operator, value, negate)
+    do: CallerConditions.apply_caller(query, operator, value, negate)
 
-  # The usage plan the request was counted against, by its current name: a
-  # plan deleted since matches no name (its id still does, `usage_plan_id`).
   def apply_condition(query, "usage_plan", operator, value, negate),
-    do: apply_usage_plan_field(query, operator, value, negate)
+    do: CallerConditions.apply_usage_plan(query, operator, value, negate)
 
   def apply_condition(query, field, operator, value, negate)
       when is_map_key(@load_test_tag_headers, field),
@@ -595,71 +594,6 @@ defmodule AlterneraProxy.Search.Fields.HttpExchange do
   # ============================================================================
   # Proxy user
   # ============================================================================
-
-  defp apply_caller_field(query, operator, value, negate) do
-    case caller_match(operator, value) do
-      nil ->
-        query
-
-      match ->
-        # Negated, a request of no caller is kept, as a negated string
-        # field keeps its NULLs (`FieldOps.apply_string_field/5`).
-        if FieldOps.negated?(operator, negate),
-          do: filter(query, is_nil(caller_key) or not (^match)),
-          else: filter(query, ^match)
-    end
-  end
-
-  # NULL-safe: a caller recorded with a key and no name (a proxy user with
-  # no display name) must read false on the name, not NULL, or the negation
-  # below would drop its row.
-  defp caller_match(op, value) when op in ["contains", "not_contains"] do
-    pattern = "%#{QueryBuilder.escape_like_pattern(value)}%"
-
-    expr(
-      (not is_nil(caller_name) and ilike(caller_name, ^pattern)) or
-        ilike(caller_key, ^pattern)
-    )
-  end
-
-  defp caller_match(op, value) when op in ["eq", "not_eq"],
-    do: expr((not is_nil(caller_name) and caller_name == ^value) or caller_key == ^value)
-
-  defp caller_match(_op, _value), do: nil
-
-  # The subquery needs no tenant predicate: it matches the row's own
-  # `usage_plan_id`, a uuid of a plan of the row's tenant, and the search is
-  # scoped to the tenant already. It is correlated, one probe of the
-  # `usage_plans` primary key per row with a plan.
-  defp apply_usage_plan_field(query, operator, value, negate) do
-    {match, pattern} =
-      if operator in ["eq", "not_eq"],
-        do: {"=", value},
-        else: {"ILIKE", "%#{QueryBuilder.escape_like_pattern(value)}%"}
-
-    named =
-      if match == "=",
-        do:
-          expr(
-            fragment(
-              "EXISTS (SELECT 1 FROM usage_plans p WHERE p.id = ? AND p.name = ?)",
-              usage_plan_id,
-              ^pattern
-            )
-          ),
-        else:
-          expr(
-            fragment(
-              "EXISTS (SELECT 1 FROM usage_plans p WHERE p.id = ? AND p.name ILIKE ?)",
-              usage_plan_id,
-              ^pattern
-            )
-          )
-
-    if FieldOps.negated?(operator, negate),
-      do: filter(query, not (^named)),
-      else: filter(query, ^named)
-  end
 
   # Proxy user field handler (proxy_user_name, proxy_user)
   defp apply_proxy_user_field(query, operator, value, negate) do
