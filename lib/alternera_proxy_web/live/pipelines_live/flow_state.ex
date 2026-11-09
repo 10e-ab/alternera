@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.RecordedCalls
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ResponseCacheStores
   alias AlterneraProxy.Pipelines.Revisions
@@ -1974,14 +1975,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     end
   end
 
+  # A Call or For each step's entry, or one call a Script's
+  # `pipeline.call` made (`RecordedCalls`); a step that made calls holds
+  # those entries under its `calls`.
   defp called_steps(steps, pipeline_id) do
     Enum.find_value(steps, fn step ->
-      calls = step |> step_field(:calls) |> List.wrap() |> Enum.filter(&is_map/1)
-      summary = step_field(step, :summary)
+      calls = RecordedCalls.nested(step)
 
       called =
-        to_string(step_field(step, :plugin)) in ["call", "for_each"] and is_map(summary) and
-          to_string(step_field(summary, :pipeline_id)) == pipeline_id
+        RecordedCalls.call?(step) and
+          to_string(RecordedCalls.callee_id(step) || "") == pipeline_id
 
       cond do
         called and calls != [] -> calls

@@ -185,6 +185,9 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   @error_fields ~w(type message step_id status target attempt outputs step request response cause)
 
   @input_class "alternera-input-sm w-full"
+  # A condition field's caption (`captioned/1`), as the pipeline's
+  # parameters caption theirs.
+  @caption_class "truncate text-xs text-gray-600 dark:text-gray-300"
 
   @doc """
   The types the match offers, `{label, type}`. `header_type:` names the
@@ -588,6 +591,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         label="URL match operator"
+        caption="Operator"
       />
       <.text_input
         key={@key}
@@ -595,6 +599,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         aria_label="URL"
+        caption="URL"
         placeholder="e.g., https://api.example.com/v1/users"
       />
     </div>
@@ -614,18 +619,18 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
 
     ~H"""
     <div>
-      <div class="text-xs text-gray-600 dark:text-gray-300 mb-1">
-        Pattern & Operator
-      </div>
-      <div class="flex space-x-2">
+      <%!-- The operator goes under the pattern where the two do not fit
+           side by side, rather than squeezing it. --%>
+      <div class="flex flex-wrap gap-2">
         <.text_input
           key={@key}
           field="pattern"
           condition={@condition}
           opts={@opts}
           aria_label={"#{@noun} pattern"}
+          caption="Pattern"
           placeholder={@placeholder}
-          wrapper_class="flex-1"
+          wrapper_class="grow basis-48"
         />
         <.operator_select
           key={@key}
@@ -633,6 +638,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
           condition={@condition}
           opts={@opts}
           label={"#{@noun} match operator"}
+          caption="Operator"
         />
       </div>
       <p
@@ -670,7 +676,8 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         values: values,
         noun: if(type == "query", do: "Parameter name", else: "Header name"),
         exists?: operator == "exists",
-        value_state: value_state(assigns.opts, assigns.key)
+        value_state: value_state(assigns.opts, assigns.key),
+        caption_class: @caption_class
       )
 
     ~H"""
@@ -681,6 +688,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         aria_label={@noun}
+        caption={@noun}
         placeholder={@noun}
         suggestions={@names}
       />
@@ -690,37 +698,43 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         label={"#{@noun |> String.replace(" name", "")} match operator"}
+        caption="Operator"
       />
-      <MaskedValue.masked_value
-        :if={not @exists? and @value_state == :masked}
-        id={"#{@opts.prefix}#{@key}-value"}
-        ref={"condition:#{@key}"}
-        masking={@opts.masking}
-        target={@opts.target}
-      />
-      <div :if={not @exists? and @value_state != :masked} class="flex items-center gap-1 min-w-0">
-        <.text_input
-          key={@key}
-          field="value"
-          condition={@condition}
-          opts={@opts}
-          aria_label="Value"
-          suggestions={@values}
-          placeholder={
-            if(@value_state == :open and not @opts.masking.permitted,
-              do: "Enter a new value (stored value hidden)",
-              else: "Value"
-            )
-          }
-          class={["min-w-0", @value_state == :open && "border-amber-400 dark:border-amber-500"]}
-        />
-        <MaskedValue.open_control
-          :if={@value_state == :open}
+      <div :if={not @exists? and @value_state == :masked} class="flex flex-col gap-0.5 min-w-0">
+        <span class={@caption_class}>Value</span>
+        <MaskedValue.masked_value
           id={"#{@opts.prefix}#{@key}-value"}
           ref={"condition:#{@key}"}
           masking={@opts.masking}
           target={@opts.target}
         />
+      </div>
+      <div :if={not @exists? and @value_state != :masked} class="flex flex-col gap-0.5 min-w-0">
+        <label for={"#{@opts.prefix}#{@key}-value"} class={@caption_class}>Value</label>
+        <div class="flex items-center gap-1 min-w-0">
+          <.text_input
+            key={@key}
+            field="value"
+            condition={@condition}
+            opts={@opts}
+            aria_label="Value"
+            suggestions={@values}
+            placeholder={
+              if(@value_state == :open and not @opts.masking.permitted,
+                do: "Enter a new value (stored value hidden)",
+                else: "Value"
+              )
+            }
+            class={["min-w-0", @value_state == :open && "border-amber-400 dark:border-amber-500"]}
+          />
+          <MaskedValue.open_control
+            :if={@value_state == :open}
+            id={"#{@opts.prefix}#{@key}-value"}
+            ref={"condition:#{@key}"}
+            masking={@opts.masking}
+            target={@opts.target}
+          />
+        </div>
       </div>
     </div>
     """
@@ -735,6 +749,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       condition={@condition}
       opts={@opts}
       aria_label="Port"
+      caption="Port"
       placeholder="e.g., 8080, 443"
     />
     """
@@ -749,6 +764,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         label="Client IP match operator"
+        caption="Operator"
       />
       <.text_input
         key={@key}
@@ -756,6 +772,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         aria_label="Client IP"
+        caption="Client IP"
         placeholder="e.g., 192.168.1.100 or 192.168.*"
       />
     </div>
@@ -787,6 +804,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       aria_label={
         if(@opts.numbered, do: "Caller group for condition #{@index}", else: "Caller group")
       }
+      caption="Caller group"
       placeholder="e.g., partners"
     />
     """
@@ -802,6 +820,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       aria_label={
         if(@opts.numbered, do: "Caller scope for condition #{@index}", else: "Caller scope")
       }
+      caption="Caller scope"
       placeholder="e.g., orders:write"
     />
     """
@@ -816,6 +835,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         label="Request body match operator"
+        caption="Operator"
       />
       <.text_input
         key={@key}
@@ -823,6 +843,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         aria_label="Text to match in the request body"
+        caption="Text"
         placeholder="Text to match in request body"
         wrapper_class="flex-1"
       />
@@ -850,6 +871,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
           condition={@condition}
           opts={@opts}
           aria_label={if @json?, do: "JSON path", else: "XPath"}
+          caption={if @json?, do: "JSON path", else: "XPath"}
           placeholder={
             if @json?,
               do: "JSON path (e.g., $.user.role)",
@@ -872,6 +894,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         condition={@condition}
         opts={@opts}
         aria_label="Expected value"
+        caption="Expected value"
         placeholder="Expected value (leave empty to check existence)"
         class="font-mono"
       />
@@ -1248,6 +1271,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   attr :suggestions, :list, default: []
   attr :class, :any, default: nil
   attr :wrapper_class, :any, default: nil
+  attr :caption, :string, default: nil, doc: "the field's caption, above it (`captioned/1`)"
 
   defp text_input(assigns) do
     assigns =
@@ -1257,7 +1281,16 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       )
 
     ~H"""
+    <.captioned
+      :if={@caption}
+      for={"#{@opts.prefix}#{@key}-#{@field}"}
+      caption={@caption}
+      class={@wrapper_class}
+    >
+      <.text_input {assigns_to_attributes(assigns, [:caption, :wrapper_class])} />
+    </.captioned>
     <.suggest_input
+      :if={!@caption}
       type={@type}
       id={"#{@opts.prefix}#{@key}-#{@field}"}
       value={to_text(Map.get(@condition, @field))}
@@ -1281,6 +1314,15 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   attr :condition, :map, required: true
   attr :opts, :map, required: true
   attr :label, :string, required: true
+  attr :caption, :string, default: nil, doc: "the select's caption, above it (`captioned/1`)"
+
+  defp operator_select(%{caption: caption} = assigns) when is_binary(caption) do
+    ~H"""
+    <.captioned for={"#{@opts.prefix}#{@key}-operator"} caption={@caption}>
+      <.operator_select {assigns_to_attributes(assigns, [:caption])} />
+    </.captioned>
+    """
+  end
 
   defp operator_select(assigns) do
     options = operators(Map.get(assigns.condition, "type"))
@@ -1322,22 +1364,26 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   attr :placeholder, :string, default: nil
   attr :suggestions, :list, default: nil, doc: "values offered in a dropdown as it is typed"
 
+  # The label is the field's caption, above it, as the pipeline's
+  # parameters and a Call step's inputs caption theirs.
   defp field_input(assigns) do
-    assigns = assign(assigns, :input_class, @input_class)
+    assigns = assign(assigns, input_class: @input_class)
 
     ~H"""
-    <.suggest_input
-      id={"#{@opts.prefix}#{@key}-#{@field}"}
-      name={"condition[#{@key}][#{@field}]"}
-      aria-label={@label}
-      value={to_text(Map.get(@condition, @field))}
-      suggestions={@suggestions}
-      placeholder={@placeholder}
-      phx-change="update_condition_field"
-      phx-debounce="300"
-      phx-target={@opts.target}
-      class={@input_class}
-    />
+    <.captioned for={"#{@opts.prefix}#{@key}-#{@field}"} caption={@label}>
+      <.suggest_input
+        id={"#{@opts.prefix}#{@key}-#{@field}"}
+        name={"condition[#{@key}][#{@field}]"}
+        aria-label={@label}
+        value={to_text(Map.get(@condition, @field))}
+        suggestions={@suggestions}
+        placeholder={@placeholder}
+        phx-change="update_condition_field"
+        phx-debounce="300"
+        phx-target={@opts.target}
+        class={@input_class}
+      />
+    </.captioned>
     """
   end
 
@@ -1350,21 +1396,44 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   attr :default, :string, required: true
 
   defp field_select(assigns) do
-    assigns = assign(assigns, :value, Map.get(assigns.condition, assigns.field, assigns.default))
+    assigns = assign(assigns, value: Map.get(assigns.condition, assigns.field, assigns.default))
 
     ~H"""
-    <select
-      id={"#{@opts.prefix}#{@key}-#{@field}"}
-      name={"condition[#{@key}][#{@field}]"}
-      aria-label={@label}
-      phx-change="update_condition_field"
-      phx-target={@opts.target}
-      class="alternera-input-sm w-full"
-    >
-      <option :for={{label, value} <- @options} value={value} selected={@value == value}>
-        {label}
-      </option>
-    </select>
+    <.captioned for={"#{@opts.prefix}#{@key}-#{@field}"} caption={@label}>
+      <select
+        id={"#{@opts.prefix}#{@key}-#{@field}"}
+        name={"condition[#{@key}][#{@field}]"}
+        aria-label={@label}
+        phx-change="update_condition_field"
+        phx-target={@opts.target}
+        class="alternera-input-sm w-full"
+      >
+        <option :for={{label, value} <- @options} value={value} selected={@value == value}>
+          {label}
+        </option>
+      </select>
+    </.captioned>
+    """
+  end
+
+  # A field with its caption above it, as the pipeline's parameters and a
+  # Call step's inputs caption theirs. The caption is a `<label for>` beside
+  # the field rather than around it: a label around a suggestion input
+  # would take a click on a suggestion for one on the input, and open the
+  # list again.
+  attr :for, :string, required: true
+  attr :caption, :string, required: true
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  defp captioned(assigns) do
+    assigns = assign(assigns, :caption_class, @caption_class)
+
+    ~H"""
+    <div class={["flex flex-col gap-0.5 min-w-0", @class]}>
+      <label id={"#{@for}-caption"} for={@for} class={@caption_class}>{@caption}</label>
+      {render_slot(@inner_block)}
+    </div>
     """
   end
 

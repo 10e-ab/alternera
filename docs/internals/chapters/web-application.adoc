@@ -1211,10 +1211,20 @@ preview again. A private pipeline (`Pipelines.Private`,
 flow, a band, its callers under the card (`FlowState`'s `callers`,
 `Pipelines.Callers.callers_in/2` over the tenant's other pipelines,
 `Pipelines.StepAnalysis.pipelines_called/1` reading a Script's literal names), Call
-in and Return ends and a Parameters box in the Match box's place. Its
+in and Return ends and a Parameters box in the Match box's place
+(`FlowComponents.call_params/1`). The box opens `FlowMatchPanel` headed
+Parameters: the declared parameters first (in edit mode the editor's
+`Panels.parameters_panel/1`, the Pipeline panel's, `headed={false}` as
+the panel's own heading says Parameters, with what the call passes listed
+under it; otherwise one box each with type, default, description and the
+passed value), the match under them. The passed value is what the
+preview's call runs with (`FlowInputs.parameter_rows_by_name/1`): typed
+in the Inputs, else recorded, else the default, masked as the Inputs
+mask it, and marked with where it came from. Its
 Preview's last option is the last call into it
 (`LastMatch.fetch_call/4`: the callers' newest 50 executions in the day,
-the first whose recorded steps hold a Call step that ran it). The fourth choice, Text (`layout: :text`), is the
+the first whose recorded steps hold a call that ran it, a Call or For
+each step's or a Script's `pipeline.call`: `Pipelines.RecordedCalls`). The fourth choice, Text (`layout: :text`), is the
 same editor with `text_mode` on (`Editor.TextMode`): in place of the
 form's fields and cards it draws the pipeline as YAML
 (`ExportImport.PipelineText.render/2`, the export's map without its header

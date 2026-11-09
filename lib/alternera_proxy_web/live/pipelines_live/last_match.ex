@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
 
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Pipelines.RecordedCalls
 
   @window_seconds 86_400
 
@@ -148,17 +149,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
     end
   end
 
-  # Whether recorded steps hold a Call step that ran `pipeline_id`, at any
-  # depth (a Call's own `calls`, a container's steps).
+  # Whether recorded steps hold a call that ran `pipeline_id`, at any depth
+  # (a Call's own `calls`, a container's steps, a Script's `pipeline.call`
+  # entries: `RecordedCalls`).
   defp called?(steps, pipeline_id) when is_list(steps),
     do: Enum.any?(steps, &called?(&1, pipeline_id))
 
-  defp called?(%{"plugin" => plugin, "summary" => %{"pipeline_id" => id}}, pipeline_id)
-       when plugin in ["call", "for_each"] and id == pipeline_id,
-       do: true
-
-  defp called?(%{} = step, pipeline_id),
-    do: step |> Map.values() |> Enum.any?(&(is_list(&1) and called?(&1, pipeline_id)))
+  defp called?(%{} = step, pipeline_id) do
+    (RecordedCalls.call?(step) and RecordedCalls.callee_id(step) == pipeline_id) or
+      step |> Map.values() |> Enum.any?(&(is_list(&1) and called?(&1, pipeline_id)))
+  end
 
   defp called?(_other, _pipeline_id), do: false
 

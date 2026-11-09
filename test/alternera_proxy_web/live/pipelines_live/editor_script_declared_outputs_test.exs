@@ -111,6 +111,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
     assert has_element?(view, "##{@card}-declared-1-name[value='count']")
     refute has_element?(view, "##{@card}-declared-fill")
 
+    # Each entry a box, its fields captioned as the parameters' are.
+    assert has_element?(view, "##{@card}-declared-0.alternera-field-group")
+
+    for {field, caption} <- [{"name", "Name"}, {"type", "Type"}, {"description", "Description"}] do
+      assert has_element?(
+               view,
+               "##{@card}-declared-0 label[for='#{@card}-declared-0-#{field}']",
+               caption
+             )
+    end
+
     change(view, 0, "type", "number")
     change(view, 0, "description", "The order's total")
     save(view, pipeline)

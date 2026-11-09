@@ -211,6 +211,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  attr :headed, :boolean,
+    default: true,
+    doc:
+      "false where the panel around it is headed Parameters already (`FlowMatchPanel`): " <>
+        "no heading of its own (kept for screen readers) and no rule above"
+
   def parameters_panel(assigns) do
     assigns =
       assign(assigns,
@@ -224,10 +230,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       id={@dom_prefix <> "pipeline-parameters"}
       data-editing-node="meta"
       data-editing-field="parameters"
-      class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
+      class={["relative", @headed && "border-t border-gray-200 dark:border-gray-700 pt-4"]}
     >
-      <div class="flex items-center justify-between gap-2 mb-1">
-        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Parameters</h3>
+      <div class={[
+        "flex items-center gap-2 mb-1",
+        if(@headed, do: "justify-between", else: "justify-end")
+      ]}>
+        <h3 class={
+          if(@headed, do: "text-sm font-medium text-gray-700 dark:text-gray-300", else: "sr-only")
+        }>
+          Parameters
+        </h3>
         <div :if={not @read_only} class="flex items-center gap-2">
           <button
             type="button"
@@ -281,7 +294,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
             phx-click="remove_parameter"
             phx-value-index={index}
             phx-target={@myself}
-            class="absolute top-1.5 right-2 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            class="alternera-icon-btn absolute top-0.5 right-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
             aria-label={"Remove parameter #{row["name"]}"}
             title="Remove parameter"
           >

@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewContextMaskingTest do
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
 
   setup do
@@ -47,5 +48,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewContextMaskingTest do
 
     typed = Map.put(shown, "client_secret", "typed")
     assert PreviewSetup.unmask_context(typed, raw)["client_secret"] == "typed"
+  end
+
+  # A private pipeline's Parameters panel (`FlowMatchPanel`) shows what
+  # the preview's call passes, masked as the Inputs mask it.
+  test "a private pipeline's parameters show a masked value as the token", ctx do
+    field = fn name, value ->
+      %{name: name, value: value, source: :recorded, required?: false, type: "text"}
+    end
+
+    state = %{
+      drawn_from: %{
+        private: true,
+        parameters: [
+          %{"name" => "client_secret", "type" => "text"},
+          %{"name" => "region", "type" => "text"}
+        ]
+      },
+      tenant_id: ctx.tenant.id,
+      preview: %{
+        setup: %{
+          parameters: [field.("client_secret", "cs-secret"), field.("region", "eu")],
+          inputs: %{marks: %{}}
+        },
+        edit: %{call: %{}}
+      }
+    }
+
+    by_name = Map.new(FlowComponents.call_params(state).declared, &{&1.name, &1})
+
+    assert by_name["client_secret"].passed == DataMasker.mask_value()
+    assert by_name["region"].passed == "eu"
   end
 end

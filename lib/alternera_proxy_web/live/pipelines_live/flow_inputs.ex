@@ -104,6 +104,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   end
 
   @doc """
+  The preview's parameters as its call passes them, by name: each row of
+  the Parameters group (`PreviewFields.parameter_rows/4`), its `text` the
+  value typed over it, else the one recorded on the exchange, else the
+  default, masked as `panel_inputs/3` masks it; `source` and `edited?` say
+  which. `%{}` without a preview or parameters.
+  """
+  @spec parameter_rows_by_name(map()) :: %{String.t() => map()}
+  def parameter_rows_by_name(
+        %{preview: %{setup: %{parameters: [_ | _] = fields} = setup, edit: edit}} = state
+      ) do
+    masked =
+      PreviewFields.masked_parameters(fields, setup.inputs, state.tenant_id, state.tenant_id)
+
+    %{rows: rows} = PreviewFields.parameter_rows(fields, edit.call, true, masked)
+    Map.new(rows, &{&1.name, &1})
+  end
+
+  def parameter_rows_by_name(_state), do: %{}
+
+  @doc """
   Whether the preview runs on anything but what was recorded: the request,
   or the values, parameters and context (`values_edited?/1`). The sampling
   says how much of the response is shown, not what runs, so it does not

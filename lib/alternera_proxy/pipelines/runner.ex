@@ -581,11 +581,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # the recording, nothing is sent. A called pipeline's steps find theirs
   # under its own id.
   #
-  # A pipeline test run (spec 067) holds a list per step instead, one
-  # output per call the step made, in order: each run of the step takes
-  # the next (`call_ordinals`, kept with the runner's state across phases),
-  # and a run with none left, or a step with no list at all, is
-  # `{:missing, ordinal}`: the step fails `no_stub` rather than calling.
+  # A step that called more than once on the recorded exchange (inside a
+  # For each, or a pipeline a Script's `pipeline.call` ran several times)
+  # holds a list, one output per call in the order they were made: each
+  # run of the step takes the next (`call_ordinals`, kept with the
+  # runner's state across phases), and a run past the end takes the last.
+  #
+  # A pipeline test run (spec 067) holds a list per step too, one stub
+  # per call; there a run with none left, or a step with no list at all,
+  # is `{:missing, ordinal}`: the step fails `no_stub` rather than calling.
   defp recorded_output(%{side_effect?: true} = step, context, frame)
        when not is_map_key(step, :saved) do
     pipeline_id = Map.get(context, :pipeline_id)
@@ -599,24 +603,37 @@ defmodule AlterneraProxy.Pipelines.Runner do
     test_run? = Map.get(frame.ex, :test_run?) == true
 
     case Map.get(by_step, step.id) do
-      %{} = entry -> {{:entry, entry}, frame}
-      entries when is_list(entries) or test_run? -> next_output(entries, pipeline_id, step, frame)
-      _none -> {:none, frame}
+      %{} = entry ->
+        {{:entry, entry}, frame}
+
+      entries when is_list(entries) or test_run? ->
+        next_output(entries, pipeline_id, step, frame, test_run?)
+
+      _none ->
+        {:none, frame}
     end
   end
 
   defp recorded_output(_step, _context, frame), do: {:none, frame}
 
-  # A test run's next output for the step, and the frame counting it.
-  defp next_output(entries, pipeline_id, step, frame) do
+  # The step's next output from its list, and the frame counting it.
+  defp next_output(entries, pipeline_id, step, frame, test_run?) do
     key = "#{pipeline_id}/#{step.id}"
     ordinals = Map.get(frame.ex, :call_ordinals) || %{}
     ordinal = Map.get(ordinals, key, 0)
     frame = %{frame | ex: Map.put(frame.ex, :call_ordinals, Map.put(ordinals, key, ordinal + 1))}
 
-    case Enum.at(List.wrap(entries), ordinal) do
+    case {Enum.at(List.wrap(entries), ordinal), test_run?} do
+      {%{} = entry, _test_run?} -> {{:entry, entry}, frame}
+      {nil, true} -> {{:missing, ordinal}, frame}
+      {nil, false} -> last_output(entries, frame)
+    end
+  end
+
+  defp last_output(entries, frame) do
+    case List.last(entries) do
       %{} = entry -> {{:entry, entry}, frame}
-      nil -> {{:missing, ordinal}, frame}
+      _none -> {:none, frame}
     end
   end
 

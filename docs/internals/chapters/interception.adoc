@@ -2834,12 +2834,25 @@ step with no `saved` takes, in `run_step_within/5`
 `:recorded_outputs`, which `ApiActions.recorded_outputs/4` builds from
 the previewed pipeline's execution for the exchange, each step's last
 recorded call made into an entry by the plugin's `replay_recorded/2`
-(nothing is sent), and for a Call step from the callee outcomes its
-entry lists under `calls`, keyed by the called pipeline's id, so a
-callee prepared from `CallTargets` without outputs finds its own. A
+(nothing is sent), and for a call from the callee outcomes its entry
+lists under `calls`, keyed by the called pipeline's id, so a callee
+prepared from `CallTargets` without outputs finds its own.
+`Pipelines.RecordedCalls` says which entries record a call: a Call or
+For each step's, and each call a step made itself while it ran (a
+Script's `pipeline.call`). That step's own entry is no call; its `calls`
+hold one entry per call, outcome `called`, the callee in its summary's
+`pipeline_id`, so the walk goes through the step's `calls` without going
+a level deeper and takes each call there. The accumulator carries the
+called pipelines read so far, so a callee is read once however many
+times it was called. A step that called more than once (in a callee a
+script calls several times, or a For each's callee) keeps a list of
+outputs in call order (`add_output/3`); `Runner`'s `recorded_output/3`
+gives each run of the step the next one (`call_ordinals`, as a test
+run's stubs) and a run past the end the last, where a test run fails
+`no_stub`. A
 pipeline with no execution of its own for the exchange (a callee previewed
 on its own, opened from its caller's editor) reads, in `recorded_entries/4`,
-the `calls` of the first Call step entry that ran it in the newest of up
+the `calls` of the first call entry that ran it in the newest of up
 to ten other executions of the exchange; `recorded_calls/4`, behind **Use
 the recorded call**, reads the same entries.
 
@@ -6474,8 +6487,17 @@ reads off the exchange (`ExchangeSnapshot.put_recording/3`): `executions`,
 every pipeline's rows on the exchange with each pipeline's name and
 priority, and `recorded_outputs`, the outputs of the calls its steps made,
 built at that moment (`ApiActions.recorded_outputs_of_stored/4`) because a
-call is an exchange of its own that retention deletes too. A copy taken
-before these keys existed has neither. Text bodies, and inline text
+call is an exchange of its own that retention deletes too, and
+`recording_version` (`ExchangeSnapshot.recording_version/0`, 2 since a
+Script's `pipeline.call` and repeated calls are read). A copy taken
+before these keys existed has neither. `Pipelines.ExchangeCopyRefresh`,
+a boot task (`refresh_exchange_copies_on_boot`, off in test), selects
+the pipelines whose copy has an older or no `recording_version` and runs
+`:refresh_exchange_copy` on each as `SystemActor`: the same change with
+`refresh: true` takes the copy again although the link stays, and keeps
+the copy there is when the exchange can no longer be read (no revision,
+no version). Such a copy keeps its old version, so the next start reads
+it again and logs the missing exchange again. Text bodies, and inline text
 rewritten bodies, are cut at 64 KB on a UTF-8 character boundary, without
 the `[truncated]` marker a test's copy gets; a cut sets the side's
 `is_truncated` (a rewritten entry's `truncated`, which a rewritten
@@ -6632,7 +6654,8 @@ recorded outputs and the sample) is read and assembled by
 `PipelinesLive.PreviewSetup`, which the flow view's Preview uses too.
 A pipeline another calls has no execution of its own on the exchange, so
 `ApiActions.recorded_outputs/4` finds its recorded outputs under the Call
-step that ran it in its caller's execution, and it runs as that call ran
+step or the Script's `pipeline.call` that ran it in its caller's
+execution, and it runs as that call ran
 it, with the inputs the Call entry recorded. The flow view dry-runs the
 pipeline as drawn (the user's open draft, else the saved one) with the
 recorded values and the editor's sampling, both changed for the preview

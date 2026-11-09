@@ -11,7 +11,10 @@ defmodule AlterneraProxy.Pipelines.ConnectExchangeTest do
 
   require Ash.Query
 
+  import Ecto.Query, only: [from: 2]
+
   alias AlterneraProxy.PipelineFactory
+  alias AlterneraProxy.Pipelines.ExchangeCopyRefresh
   alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
@@ -147,5 +150,67 @@ defmodule AlterneraProxy.Pipelines.ConnectExchangeTest do
 
     assert ExchangeSnapshot.recorded_outputs(copy, pipeline) ==
              %{"p" => %{"other" => %{"b" => 2}}}
+  end
+
+  describe "ExchangeCopyRefresh" do
+    # A copy as taken before copies held a recording version: the walk
+    # then skipped a Script's calls, and a preview of the copy misses them.
+    defp make_old(pipeline, changes \\ []) do
+      id = Ecto.UUID.dump!(pipeline.id)
+
+      {1, _} =
+        from(p in "pipelines",
+          where: p.id == ^id,
+          update: [
+            set: [
+              linked_exchange_snapshot:
+                fragment("? - 'recording_version'", p.linked_exchange_snapshot)
+            ]
+          ]
+        )
+        |> AlterneraProxy.Repo.update_all([])
+
+      if changes != [] do
+        {1, _} =
+          from(p in "pipelines", where: p.id == ^id)
+          |> AlterneraProxy.Repo.update_all(set: changes)
+      end
+
+      :ok
+    end
+
+    test "takes an old copy again while its exchange is stored", %{
+      pipeline: pipeline,
+      exchange: exchange
+    } do
+      {:ok, pipeline} = connect(pipeline, exchange.id)
+      assert ExchangeSnapshot.current_recording?(copy(pipeline).linked_exchange_snapshot)
+
+      :ok = make_old(pipeline)
+      versions_before = length(versions(pipeline))
+      refute ExchangeSnapshot.current_recording?(copy(pipeline).linked_exchange_snapshot)
+
+      assert %{refreshed: 1, failed: 0} = ExchangeCopyRefresh.run()
+      stored = copy(pipeline)
+      assert ExchangeSnapshot.current_recording?(stored.linked_exchange_snapshot)
+      assert stored.linked_exchange_snapshot["exchange_id"] == exchange.id
+      assert length(versions(pipeline)) == versions_before
+
+      # Nothing left to do on a second run.
+      assert %{refreshed: 0, failed: 0} = ExchangeCopyRefresh.run()
+    end
+
+    test "keeps an old copy whose exchange is gone", %{pipeline: pipeline, exchange: exchange} do
+      {:ok, pipeline} = connect(pipeline, exchange.id)
+      gone = Ecto.UUID.generate()
+      :ok = make_old(pipeline, source_exchange_id: Ecto.UUID.dump!(gone))
+      before = copy(pipeline).linked_exchange_snapshot
+
+      ExchangeCopyRefresh.run()
+
+      stored = copy(pipeline)
+      assert stored.source_exchange_id == gone
+      assert stored.linked_exchange_snapshot == before
+    end
   end
 end

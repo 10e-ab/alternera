@@ -635,7 +635,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
   # The inputs the steps read, and the context names they write, that the
   # rows do not declare: what "Declare from the steps" would add.
-  defp undeclared_reads(pipeline, rows) do
+  @doc """
+  The inputs `pipeline`'s steps read that `rows` (its parameter rows) do
+  not declare: what the parameters panel's "Declare from the steps" adds.
+  """
+  @spec undeclared_reads(map(), [map()]) :: [String.t()]
+  def undeclared_reads(pipeline, rows) do
     declared = rows |> Declarations.names() |> Enum.reject(&(&1 in [nil, ""]))
     pipeline |> CallInputs.refs() |> Enum.reject(&(&1 in declared))
   end

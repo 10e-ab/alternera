@@ -36,6 +36,10 @@ config :alternera_proxy,
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :alternera_proxy, observatory_seed_local_target: false
 
+# Likewise the boot refresh of old exchange copies
+# (`Pipelines.ExchangeCopyRefresh`); its test calls run/0 directly.
+config :alternera_proxy, refresh_exchange_copies_on_boot: false
+
 # The flow view draws a draft's burst of changes once it settles; tests
 # wait this out (`FlowStepEditorTest.settle/1`).
 config :alternera_proxy, flow_follow_draft_ms: 10

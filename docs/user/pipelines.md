@@ -1402,7 +1402,11 @@ by** under the Pipeline card with a link to each caller's flow, **Call
 in** and **Return** in place of **Request** and **Response**, and a
 **Parameters** box (each parameter's type, whether it is required and,
 on a preview, the value passed) in place of the **Match** box. Its
-panel still holds the match and the **Private** switch; the card leaves
+panel is headed **Parameters**: each parameter with its type, default,
+description and the value the preview's call passes, marked *edited*
+(typed in the preview's inputs), *recorded* or *default*, editable as on
+the Pipeline panel while you edit, and under them the match and the
+**Private** switch. The card leaves
 out the priority, which only orders matching. **Preview against**
 offers **Last call** in place of **Last match**: the newest call into
 it in the day, among its callers' last 50 runs.
@@ -3319,7 +3323,10 @@ and in the preview, and with ↗ in the step picker. The preview never
 sends such a call on its own. When the previewed exchange went through
 the pipeline on live traffic and the step made its call then, the
 preview uses that call's recorded response, including inside a pipeline
-a [Call](plugin-call.md) step runs. Otherwise the steps after it that
+a [Call](plugin-call.md) step or a script's `pipeline.call` runs. A
+pipeline a script or a [For each](plugin-for_each.md) calls several
+times takes each call's own response, in the order they were made; a
+call the recording does not have takes the last one again. Otherwise the steps after it that
 read what it wrote (`${var.response}`, a Transform, a Validate JSON, a
 Respond) see nothing.
 
@@ -3333,8 +3340,8 @@ The step's card has a strip under its header, also when folded:
   runs dry. Once there is an output it reads **Run again**.
 - **Use the recorded call**, when the previewed exchange recorded the
   call (also a call made inside a pipeline the exchange reached through a
-  Call step, when opened from that step), keeps that response without
-  sending anything.
+  Call step or a script's `pipeline.call`, when opened from that step),
+  keeps that response without sending anything.
 - **Forget** drops the kept output.
 
 What the step wrote is kept on the pipeline and used by every later

@@ -1156,19 +1156,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp params_label(%{declared: [_one]}), do: "1 parameter"
   defp params_label(%{declared: declared}), do: "#{length(declared)} parameters"
 
-  # A private pipeline's parameters (`Pipelines.Private`): what it declares
-  # (name, type, required) and, on the preview's call, what the caller
-  # passed (`PreviewSetup`'s `parameters`); nil for any other pipeline.
-  defp call_params(state) do
+  @doc """
+  A private pipeline's parameters (`Pipelines.Private`): what it declares
+  (name, type, required, default, description) and, on the preview's call,
+  what the preview's call passes (`passed`, as text, masked, and
+  `passed_from`: `:edited`, `:recorded` or `:default`;
+  `FlowInputs.parameter_rows_by_name/1`), as `%{declared: [...]}`; nil
+  for any other pipeline. The Parameters box draws it, and the panel it
+  opens (`FlowMatchPanel`) lists it.
+  """
+  @spec call_params(map()) :: %{declared: [map()]} | nil
+  def call_params(state) do
     if FlowState.private?(state) do
-      passed =
-        case state.preview do
-          %{setup: %{parameters: fields}} when is_list(fields) ->
-            Map.new(fields, &{&1.name, &1})
-
-          _none ->
-            %{}
-        end
+      passed = FlowInputs.parameter_rows_by_name(state)
 
       declared =
         for row <- List.wrap(field(state.drawn_from, :parameters)),
@@ -1178,7 +1178,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             name: name,
             type: row["type"] || Map.get(row, :type) || "text",
             required?: (row["required"] || Map.get(row, :required)) == true,
-            passed: passed |> Map.get(name) |> passed_text()
+            default: default_text(row),
+            description: blank_to_nil(row["description"] || Map.get(row, :description)),
+            passed: passed |> Map.get(name) |> passed_text(),
+            passed_from: passed |> Map.get(name) |> passed_from()
           }
         end
 
@@ -1186,10 +1189,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     end
   end
 
-  defp passed_text(%{source: :recorded, value: value}) when not is_nil(value),
-    do: PreviewInputs.text(value)
+  defp passed_text(%{text: text}) when is_binary(text) and text != "", do: text
+  defp passed_text(_row), do: nil
 
-  defp passed_text(_field), do: nil
+  defp passed_from(%{edited?: true}), do: :edited
+  defp passed_from(%{source: source}) when source in [:recorded, :default], do: source
+  defp passed_from(_row), do: nil
+
+  # A declared default as text (a JSON value as JSON); nil without one.
+  defp default_text(row) do
+    case Map.get(row, "default", Map.get(row, :default)) do
+      nil -> nil
+      value -> PreviewInputs.text(value)
+    end
+  end
+
+  defp blank_to_nil(text) when is_binary(text),
+    do: if(String.trim(text) == "", do: nil, else: text)
+
+  defp blank_to_nil(_other), do: nil
 
   # In place of the Match box for a private pipeline, which no request
   # matches: what a call passes it. A click opens the match's panel, where

@@ -37,6 +37,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Observatory.LiveOutput
   alias AlterneraProxy.Observatory.LocalTargetSeeder
   alias AlterneraProxy.Observatory.TestRun, as: ObservatoryTestRun
+  alias AlterneraProxy.Pipelines.ExchangeCopyRefresh
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Store.Flight, as: StoreFlight
@@ -367,6 +368,14 @@ defmodule AlterneraProxy.Application do
         Task.start(fn ->
           ObservatoryTestRun.fail_own_orphaned_runs(boot_time)
         end)
+
+        # Copies of connected exchanges taken before copies held all a
+        # preview reads, taken again while the exchanges are stored
+        # (`Pipelines.ExchangeCopyRefresh`). Off in test.exs: a boot-time
+        # Task would write outside the ExUnit sandbox.
+        if Application.get_env(:alternera_proxy, :refresh_exchange_copies_on_boot, true) do
+          Task.start(fn -> ExchangeCopyRefresh.run() end)
+        end
 
         # Ensure the "local" Observatory target exists (027). Idempotent —
         # never overwrites an existing local target. Only when Observatory is

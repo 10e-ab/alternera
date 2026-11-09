@@ -19,6 +19,11 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
   in that tenant, who may read its exchanges). An exchange that cannot be
   read leaves the pipeline without a copy, logged; `:create` does not
   refuse an unknown id, so neither does this.
+
+  With `refresh: true` (`:refresh_exchange_copy`) the copy is taken again
+  although the link stays, and an exchange that cannot be read leaves the
+  copy there is: retention may have deleted it, and then the old copy is
+  all that is left (`Pipelines.ExchangeCopyRefresh`).
   """
 
   use Ash.Resource.Change
@@ -34,17 +39,24 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
   @impl true
   def change(%Ash.Changeset{valid?: false} = changeset, _opts, _context), do: changeset
 
-  def change(changeset, _opts, _context) do
-    if Ash.Changeset.changing_attribute?(changeset, :source_exchange_id) do
-      snapshot(changeset, Ash.Changeset.get_attribute(changeset, :source_exchange_id))
-    else
-      changeset
+  def change(changeset, opts, _context) do
+    exchange_id = Ash.Changeset.get_attribute(changeset, :source_exchange_id)
+
+    cond do
+      Keyword.get(opts, :refresh, false) and is_binary(exchange_id) ->
+        snapshot(changeset, exchange_id, :keep)
+
+      Ash.Changeset.changing_attribute?(changeset, :source_exchange_id) ->
+        snapshot(changeset, exchange_id, :clear)
+
+      true ->
+        changeset
     end
   end
 
-  defp snapshot(changeset, nil), do: put(changeset, nil, nil)
+  defp snapshot(changeset, nil, _unreadable), do: put(changeset, nil, nil)
 
-  defp snapshot(changeset, exchange_id) do
+  defp snapshot(changeset, exchange_id, unreadable) do
     case exchange(changeset, exchange_id) do
       {:ok, exchange} ->
         copy =
@@ -56,6 +68,9 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
           )
 
         put(changeset, copy, DateTime.utc_now())
+
+      :error when unreadable == :keep ->
+        changeset
 
       :error ->
         put(changeset, nil, nil)

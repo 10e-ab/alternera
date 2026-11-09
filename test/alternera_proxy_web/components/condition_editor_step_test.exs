@@ -68,6 +68,61 @@ defmodule AlterneraProxyWeb.Components.ConditionEditorStepTest do
     assert Enum.empty?(LazyHTML.query(doc, "#pipeline-condition-k1-value"))
   end
 
+  # Each field is captioned above it, as the pipeline's parameters and a
+  # Call step's inputs are: a select's first option says nothing of what
+  # it picks once one is picked.
+  test "each field has its caption, a label for the field beside it" do
+    doc =
+      render_rows(%{
+        "type" => "step",
+        "id" => "langs",
+        "output" => "headers",
+        "key" => "etag",
+        "operator" => "equals"
+      })
+
+    captions =
+      for field <- ~w(id output key path operator value) do
+        [caption] =
+          doc
+          |> LazyHTML.query("label[for='pipeline-condition-k1-#{field}']")
+          |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
+        caption
+      end
+
+    assert captions == ["Step", "Output", "Header name", "Path inside it", "Operator", "Value"]
+
+    # Beside the field, not around it: a label around a suggestion input
+    # would take a click on a suggestion for one on the input.
+    assert Enum.empty?(LazyHTML.query(doc, "label input, label select"))
+  end
+
+  test "a match condition's fields are captioned too" do
+    doc =
+      render_component(&ConditionEditor.rows/1,
+        conditions: %{
+          "h1" => %{"type" => "header", "pattern" => "accept", "operator" => "equals"},
+          "p1" => %{"type" => "path", "pattern" => "/orders/*", "operator" => "wildcard"}
+        },
+        target: nil
+      )
+      |> LazyHTML.from_fragment()
+
+    caption = fn id ->
+      doc
+      |> LazyHTML.query("label[for='pipeline-condition-#{id}']")
+      |> Enum.map(&String.trim(LazyHTML.text(&1)))
+    end
+
+    assert caption.("h1-pattern") == ["Header name"]
+    assert caption.("h1-operator") == ["Operator"]
+    assert caption.("h1-value") == ["Value"]
+    assert caption.("p1-pattern") == ["Pattern"]
+    assert caption.("p1-operator") == ["Operator"]
+    assert Enum.empty?(LazyHTML.query(doc, "label input, label select"))
+  end
+
   test "a body output has no key field; a step not before is kept and marked" do
     doc =
       render_rows(%{"type" => "step", "id" => "langs", "output" => "body", "value" => "x"})

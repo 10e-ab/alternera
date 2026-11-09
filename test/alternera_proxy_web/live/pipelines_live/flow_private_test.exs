@@ -15,6 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
 
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
 
   setup %{conn: conn} do
@@ -226,6 +227,112 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
     refute has_element?(view, "[id='pipeline-flow-node-c0:implementation/0']")
   end
 
+  test "its Parameters box opens the parameters, with the match under them", %{
+    conn: conn,
+    private: private
+  } do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{private}/flow")
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    assert has_element?(view, "#pipeline-flow-details h2", "Parameters")
+    refute has_element?(view, "#pipeline-flow-details h2", "Match")
+    assert has_element?(view, "#pipeline-flow-match-heading", "Match")
+
+    # Configuration edits: the editor's parameters panel, the declared one in it.
+    assert has_element?(
+             view,
+             ~s|#pipeline-flow-pipeline-parameter-0-name[value="item_number"]|
+           )
+
+    assert has_element?(view, "#pipeline-flow-match-host")
+  end
+
+  test "outside edit mode, the parameters are listed with type, default and description", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    private =
+      create_pipeline(tenant, %{
+        name: "Listed #{System.unique_integer([:positive])}",
+        private: true,
+        parameters: [
+          %{
+            "name" => "item_number",
+            "type" => "text",
+            "required" => true,
+            "description" => "The part's number"
+          },
+          %{"name" => "qty", "type" => "number", "default" => 1}
+        ],
+        implementation: [%{"id" => "answer", "plugin" => "respond"}]
+      })
+
+    viewer = AlterneraProxy.MaskingFixtures.member(tenant, "log_viewer")
+    {:ok, view, _html} = conn |> log_in_user(viewer) |> live(~p"/pipelines/#{private}/flow")
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    assert has_element?(view, "#pipeline-flow-details h2", "Parameters")
+    refute has_element?(view, "#pipeline-flow-pipeline-parameters")
+    assert has_element?(view, "#pipeline-flow-match-param-item_number", "required")
+    assert has_element?(view, "#pipeline-flow-match-param-item_number", "The part's number")
+    assert has_element?(view, "#pipeline-flow-match-param-qty", "number")
+    assert has_element?(view, "#pipeline-flow-match-param-qty", "Default")
+  end
+
+  # The value shown is the one the preview's call passes: typed over in
+  # the Inputs, else recorded on the exchange, else the default, masked
+  # as the Inputs mask it (`PreviewContextMaskingTest`).
+  test "the parameters say what the preview's call passes and where it comes from", %{
+    tenant: tenant,
+    private: private
+  } do
+    field = fn name, value, source ->
+      %{name: name, value: value, source: source, required?: false, type: "text", description: ""}
+    end
+
+    state = %{
+      drawn_from: %{
+        private: true,
+        parameters: [
+          %{"name" => "item_number", "type" => "text"},
+          %{"name" => "qty", "type" => "number", "default" => 1},
+          %{"name" => "site", "type" => "text"}
+        ]
+      },
+      tenant_id: tenant.id,
+      preview: %{
+        setup: %{
+          parameters: [
+            field.("item_number", "A-1", :recorded),
+            field.("qty", 1, :default),
+            field.("site", "north", :recorded)
+          ],
+          inputs: %{marks: %{}}
+        },
+        edit: %{call: %{"site" => "south"}}
+      }
+    }
+
+    by_name = Map.new(FlowComponents.call_params(state).declared, &{&1.name, &1})
+
+    assert %{passed: "A-1", passed_from: :recorded} = by_name["item_number"]
+    assert %{passed: "1", passed_from: :default} = by_name["qty"]
+    assert %{passed: "south", passed_from: :edited} = by_name["site"]
+
+    # An ordinary pipeline has none.
+    assert FlowComponents.call_params(%{state | drawn_from: %{private: false}}) == nil
+    assert private.private
+  end
+
+  test "an ordinary pipeline's Match box opens the match alone", %{conn: conn, caller: caller} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    assert has_element?(view, "#pipeline-flow-details h2", "Match")
+    refute has_element?(view, "#pipeline-flow-match-heading")
+    refute has_element?(view, "#pipeline-flow-pipeline-parameters")
+  end
+
   test "an ordinary pipeline keeps its request and its match", %{conn: conn, caller: caller} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
 
@@ -257,6 +364,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
 
       assert exchange_id == called.id
       assert LastMatch.fetch_call(to_string(private.id), [], user, tenant.id) == :none
+    end
+
+    # A Script's `pipeline.call` records one entry per call under the
+    # script's own entry, plugin `script`, outcome `called`.
+    test "is the newest caller execution whose Script's pipeline.call ran it", %{
+      tenant: tenant,
+      user: user,
+      private: private,
+      caller: caller
+    } do
+      called =
+        record(tenant, caller, [
+          %{
+            "id" => "costs",
+            "path" => "implementation/0",
+            "plugin" => "script",
+            "outcome" => "applied",
+            "calls" => [
+              %{
+                "id" => "costs",
+                "plugin" => "script",
+                "outcome" => "called",
+                "summary" => %{"pipeline_id" => to_string(private.id)},
+                "calls" => []
+              }
+            ]
+          }
+        ])
+
+      assert {:ok, %{exchange_id: exchange_id}} =
+               LastMatch.fetch_call(
+                 to_string(private.id),
+                 [to_string(caller.id)],
+                 user,
+                 tenant.id
+               )
+
+      assert exchange_id == called.id
     end
 
     test "is what the flow previews against, named a call", %{

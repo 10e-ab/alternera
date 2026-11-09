@@ -10,21 +10,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
   are the editor's own condition rows and picker (`ConditionEditor`),
   named by their editing ids in the draft (`FlowState`'s
   `draft.conditions`), each change an operation on the draft.
+
+  A private pipeline's box on the canvas is its Parameters, so for one the
+  panel is headed Parameters and lists them above the match: each declared
+  parameter with its type, default, description and the value the call
+  passed on the previewed exchange, and in edit mode the editor's
+  parameters panel (`Editor.Panels.parameters_panel/1`), as the Pipeline
+  panel has it.
   """
 
   use AlterneraProxyWeb, :html
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Panels
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
+  alias AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
 
   attr :id, :string, required: true, doc: "the flow's DOM id"
@@ -59,17 +69,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           if(editing?,
             do: ProxyUserCondition.options(flow.tenant_id, assigns.current_user),
             else: []
-          )
+          ),
+        # A private pipeline's box on the canvas is its Parameters: the
+        # panel lists them first, the editor's parameters panel in edit
+        # mode (the Pipeline panel's, `FlowPipelinePanel`), and the match
+        # under them.
+        params: FlowComponents.call_params(flow),
+        parameter_rows:
+          if(editing?, do: FlowEditing.current_rows(flow.drawn_from, :parameters), else: [])
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Match conditions">
+    <aside
+      id={"#{@id}-details"}
+      class="alternera-flow-details"
+      aria-label={if(@params, do: "Parameters and match", else: "Match conditions")}
+    >
       <%!-- What an agent changed here: its pill on the canvas says so. --%>
       <div :if={@collab} class="px-3 pb-2">
         <EditingPresence.node_mark_panel id={"#{@id}-mark-panel"} node="match" collab={@collab} />
       </div>
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
-        <div class="min-w-0 flex-1">
+        <div :if={@params} class="min-w-0 flex-1">
+          <h2 class="text-base font-semibold text-gray-900 dark:text-white">Parameters</h2>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            What a Call step or a script's <code class="font-mono">pipeline.call</code>
+            passes this pipeline, read as <code class="font-mono">input.&lt;name&gt;</code>.
+            <span :if={@can_edit? and not @editing?}>Change them on Configuration.</span>
+          </p>
+        </div>
+        <div :if={!@params} class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Match</h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             The requests this pipeline takes: its host, and every condition.
@@ -89,6 +118,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
         </button>
       </div>
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
+        <%= if @params && @editing? do %>
+          <%!-- A form, as the panel's fields send their own changes. --%>
+          <form id={"#{@id}-match-params"} phx-submit="flow_noop" phx-target={@target}>
+            <Panels.parameters_panel
+              parameters={@parameter_rows}
+              continue?={Flow.pivot_kind(@flow.drawn_from) == :continue}
+              undeclared={FlowPipelinePanel.undeclared_reads(@flow.drawn_from, @parameter_rows)}
+              errors={[]}
+              read_only={false}
+              collab={nil}
+              myself={@target}
+              dom_prefix={"#{@id}-"}
+              headed={false}
+            />
+          </form>
+          <section
+            :if={Enum.any?(@params.declared, & &1.passed)}
+            id={"#{@id}-match-params-passed"}
+            class="space-y-1"
+          >
+            <h3 class="alternera-flow-details-heading">Passed on this exchange</h3>
+            <.alternera_detail_list layout="rows" size="xs">
+              <:item :for={param <- @params.declared} :if={param.passed} label={param.name}>
+                <code class="font-mono break-all">{param.passed}</code>
+                <.passed_from from={param.passed_from} />
+              </:item>
+            </.alternera_detail_list>
+          </section>
+        <% end %>
+        <.declared_params :if={@params && !@editing?} id={@id} params={@params} />
+        <h3
+          :if={@params}
+          id={"#{@id}-match-heading"}
+          class="alternera-flow-details-heading border-t border-gray-200 pt-3 dark:border-gray-700"
+        >
+          Match
+        </h3>
         <%= if @editing? do %>
           <form
             id={"#{@id}-match-host"}
@@ -221,6 +287,66 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
     </aside>
     """
   end
+
+  # A private pipeline's declared parameters outside edit mode, one box
+  # each as the editor draws them: the name, its type and whether it is
+  # required, the default, the description, and what the caller passed on
+  # the previewed exchange (`FlowComponents.call_params/1`).
+  attr :id, :string, required: true
+  attr :params, :map, required: true
+
+  defp declared_params(assigns) do
+    ~H"""
+    <section id={"#{@id}-match-params"} class="space-y-2">
+      <p
+        :if={@params.declared == []}
+        id={"#{@id}-match-params-none"}
+        class="text-xs text-gray-500 dark:text-gray-400"
+      >
+        None declared: a call passes any input.
+      </p>
+      <div
+        :for={param <- @params.declared}
+        id={"#{@id}-match-param-#{param.name}"}
+        class="alternera-field-group space-y-1 text-xs"
+      >
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="font-mono font-medium text-gray-900 dark:text-gray-100">{param.name}</span>
+          <span class="text-gray-500 dark:text-gray-400">{param.type}</span>
+          <.alternera_badge :if={param.required?} color="blue">required</.alternera_badge>
+        </div>
+        <p :if={param.description} class="text-gray-600 dark:text-gray-300">{param.description}</p>
+        <.alternera_detail_list layout="rows" size="xs">
+          <:item :if={param.default} label="Default">
+            <code class="font-mono break-all">{param.default}</code>
+          </:item>
+          <:item :if={param.passed} label="On this exchange">
+            <code id={"#{@id}-match-param-#{param.name}-passed"} class="font-mono break-all">
+              {param.passed}
+            </code>
+            <.passed_from from={param.passed_from} />
+          </:item>
+        </.alternera_detail_list>
+      </div>
+    </section>
+    """
+  end
+
+  # Where the value the preview's call passes comes from: typed in the
+  # Inputs, recorded on the exchange, or the parameter's default.
+  attr :from, :atom, default: nil
+
+  defp passed_from(assigns) do
+    ~H"""
+    <span :if={@from} class="ml-1 text-gray-500 dark:text-gray-400">
+      ({passed_from_text(@from)})
+    </span>
+    """
+  end
+
+  defp passed_from_text(:edited), do: "edited"
+  defp passed_from_text(:recorded), do: "recorded"
+  defp passed_from_text(:default), do: "default"
 
   # Whether a part of the match held, marked as the Preview panel's Match
   # section marks it.

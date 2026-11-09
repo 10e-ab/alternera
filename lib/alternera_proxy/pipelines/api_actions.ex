@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
+  alias AlterneraProxy.Pipelines.RecordedCalls
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.Step
@@ -544,7 +545,8 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   @doc """
   The outputs a preview of `pipeline` against `exchange_id` takes for its
   steps that reach outside and have no saved output, `%{pipeline_id =>
-  %{step_id => entry}}` (the `:recorded_outputs` of `Preview.run/3`): each
+  %{step_id => entry}}`, or a list of entries in call order for a step
+  that called more than once (the `:recorded_outputs` of `Preview.run/3`): each
   built, as "Use the recorded call" builds one, from the call the step made
   when the exchange went through the pipeline on live traffic. That covers
   the pipeline's own steps and those of the pipelines its Call steps ran,
@@ -557,9 +559,12 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   @spec recorded_outputs(map(), String.t() | nil, term(), String.t()) :: map()
   def recorded_outputs(%{id: id} = pipeline, exchange_id, actor, tenant_id)
       when is_binary(id) and is_binary(exchange_id) do
-    id
-    |> recorded_entries(exchange_id, actor, tenant_id)
-    |> collect_recorded(pipeline, %{}, {exchange_id, actor, tenant_id}, 0)
+    {outputs, _callees} =
+      id
+      |> recorded_entries(exchange_id, actor, tenant_id)
+      |> collect_recorded(pipeline, {%{}, %{}}, {exchange_id, actor, tenant_id}, 0)
+
+    outputs
   end
 
   def recorded_outputs(_pipeline, _exchange_id, _actor, _tenant_id), do: %{}
@@ -578,38 +583,44 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     |> recorded_outputs(exchange_id, actor, tenant_id)
   end
 
-  # A Call step's entry lists the called pipeline's step outcomes under
-  # `calls`; they are found under the called pipeline's id, as far down as
-  # calls nest.
+  # A call's entry lists the called pipeline's step outcomes under `calls`;
+  # they are found under the called pipeline's id, as far down as calls
+  # nest. A step that called pipelines itself (a Script's `pipeline.call`)
+  # lists one call entry per call under its `calls` (`RecordedCalls`).
+  # The accumulator is `{outputs, callees}`: each called pipeline is read
+  # once however many times it was called.
   defp collect_recorded(entries, pipeline, acc, read, depth) do
-    Enum.reduce(entries, acc, fn entry, acc ->
+    Enum.reduce(entries, acc, fn entry, {outputs, callees} = acc ->
       step_id = detail(entry, :id)
 
       cond do
         not is_binary(step_id) ->
           acc
 
-        detail(entry, :plugin) in ["call", "for_each"] ->
+        RecordedCalls.call?(entry) ->
           if depth < Runner.max_call_depth(),
             do: recorded_in_callee(entry, pipeline, acc, read, depth),
             else: acc
 
         detail(entry, :plugin) in FlowCheck.opener_plugins() ->
-          put_refusal(acc, pipeline, step_id, entry)
-
-        saved_output?(pipeline, step_id) ->
-          acc
+          {put_refusal(outputs, pipeline, step_id, entry), callees}
 
         true ->
-          case last_call_id(entry) do
-            call_id when is_binary(call_id) ->
-              put_recorded(acc, pipeline, step_id, call_id, entry, read)
-
-            _no_call ->
-              acc
+          case RecordedCalls.nested(entry) do
+            [_ | _] = nested -> collect_recorded(nested, pipeline, acc, read, depth)
+            [] -> {recorded_step(outputs, pipeline, step_id, entry, read), callees}
           end
       end
     end)
+  end
+
+  defp recorded_step(outputs, pipeline, step_id, entry, read) do
+    with false <- saved_output?(pipeline, step_id),
+         call_id when is_binary(call_id) <- last_call_id(entry) do
+      put_recorded(outputs, pipeline, step_id, call_id, entry, read)
+    else
+      _saved_or_no_call -> outputs
+    end
   end
 
   # A Throttle or Circuit breaker step that refused the exchange, failing
@@ -647,21 +658,21 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   # (`summary.pipeline_id`): the step may have been pointed elsewhere since,
   # or have taken its target from a variable. An entry recorded without it
   # falls back to the step's settings.
-  defp recorded_in_callee(entry, pipeline, acc, {_exchange_id, actor, tenant_id} = read, depth) do
+  defp recorded_in_callee(entry, pipeline, {outputs, callees}, read, depth) do
     callee_id =
-      case entry |> detail(:summary) |> detail(:pipeline_id) do
-        id when is_binary(id) -> id
+      case RecordedCalls.callee_id(entry) do
+        id when is_binary(id) -> String.trim(id)
         _not_recorded -> configured_callee(pipeline, detail(entry, :id))
       end
 
-    with id when is_binary(id) <- callee_id,
-         {:ok, %Pipeline{} = stored} <-
-           Ash.get(Pipeline, String.trim(id), actor: actor, tenant: tenant_id) do
-      entry
-      |> detail(:calls)
-      |> List.wrap()
-      |> collect_recorded(preview_pipeline(stored, %{}, tenant_id), acc, read, depth + 1)
-    else
+    {callee, callees} = read_callee(callee_id, callees, read)
+
+    case callee do
+      {:ok, callee} ->
+        entry
+        |> RecordedCalls.nested()
+        |> collect_recorded(callee, {outputs, callees}, read, depth + 1)
+
       other ->
         Logger.info(
           "Pipeline #{inspect(Map.get(pipeline, :id))}: the pipeline step " <>
@@ -669,9 +680,28 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
             inspect(other)
         )
 
-        acc
+        {outputs, callees}
     end
   end
+
+  # The called pipeline in preview form, read once per walk (`callees`).
+  defp read_callee(id, callees, {_exchange_id, actor, tenant_id}) when is_binary(id) do
+    case Map.fetch(callees, id) do
+      {:ok, read} ->
+        {read, callees}
+
+      :error ->
+        read =
+          case Ash.get(Pipeline, id, actor: actor, tenant: tenant_id) do
+            {:ok, %Pipeline{} = stored} -> {:ok, preview_pipeline(stored, %{}, tenant_id)}
+            other -> other
+          end
+
+        {read, Map.put(callees, id, read)}
+    end
+  end
+
+  defp read_callee(id, callees, _read), do: {{:no_callee, id}, callees}
 
   defp configured_callee(pipeline, step_id) do
     case find_step(pipeline, step_id) do
@@ -691,7 +721,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
 
     with {:ok, call} <- read_call(call_id, actor, tenant_id),
          {:ok, output} <- output_from_call(pipeline, step_id, call, fingerprint, meta) do
-      Map.update(acc, pipeline.id, %{step_id => output}, &Map.put(&1, step_id, output))
+      Map.update(acc, pipeline.id, %{step_id => output}, &add_output(&1, step_id, output))
     else
       other ->
         Logger.info(
@@ -701,6 +731,17 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
 
         acc
     end
+  end
+
+  # A step that called once holds its output; one that called again (in a
+  # For each, or in a pipeline called more than once) holds a list in the
+  # order the calls were made, which the preview takes one by one
+  # (`Runner`'s `recorded_output/3`).
+  defp add_output(by_step, step_id, output) do
+    Map.update(by_step, step_id, output, fn
+      prior when is_list(prior) -> prior ++ [output]
+      prior -> [prior, output]
+    end)
   end
 
   @doc """
@@ -1057,19 +1098,27 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     end
   end
 
-  # The `calls` of the first Call step entry that ran `pipeline_id`; nil
-  # when none did.
+  # The `calls` of the first call entry that ran `pipeline_id` (a Call or
+  # For each step's, or one a Script's `pipeline.call` made:
+  # `RecordedCalls`); nil when none did.
   defp entries_called(entries, pipeline_id, depth) do
     Enum.find_value(entries, fn entry ->
-      with true <- detail(entry, :plugin) in ["call", "for_each"],
-           true <- depth < Runner.max_call_depth() do
-        calls = entry |> detail(:calls) |> List.wrap()
+      cond do
+        RecordedCalls.call?(entry) and depth < Runner.max_call_depth() ->
+          calls = RecordedCalls.nested(entry)
 
-        if entry |> detail(:summary) |> detail(:pipeline_id) == pipeline_id,
-          do: calls,
-          else: entries_called(calls, pipeline_id, depth + 1)
-      else
-        _not_a_call -> nil
+          if RecordedCalls.callee_id(entry) == pipeline_id,
+            do: calls,
+            else: entries_called(calls, pipeline_id, depth + 1)
+
+        RecordedCalls.call?(entry) ->
+          nil
+
+        true ->
+          case RecordedCalls.nested(entry) do
+            [] -> nil
+            calls -> entries_called(calls, pipeline_id, depth)
+          end
       end
     end)
   end

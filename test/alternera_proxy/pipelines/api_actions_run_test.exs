@@ -609,6 +609,295 @@ defmodule AlterneraProxy.Pipelines.ApiActionsRunTest do
       assert %{"call-1" => %{"source" => "recorded"}} = outputs[called.id]
       refute Map.has_key?(outputs, now.id)
     end
+
+    # A Script's `pipeline.call` records as the runner writes it: the
+    # script's entry is no call, its `calls` hold one entry per call it
+    # made (outcome `called`, the callee in the summary), each with the
+    # callee's steps under its own `calls`. Found broken in use: the walk
+    # only went into Call and For each entries, so every Request step a
+    # script's callee held ran dry ("would call") and the script after it
+    # read nil.
+    defp script_call_entry(step_id, callee_id, callee_steps),
+      do: %{
+        id: step_id,
+        plugin: "script",
+        outcome: "called",
+        summary: %{pipeline_id: callee_id},
+        calls: callee_steps
+      }
+
+    defp recorded_request(call),
+      do: %{id: "call-1", plugin: "request", summary: %{calls: [%{exchange_id: call.id}]}}
+
+    test "a pipeline a Script called takes the calls it made inside the script's pipeline.call",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"scripted"}), %{response_storage_type: :inline_text})
+      callee = recorded_callee(tenant, proxy_user, "script callee")
+
+      caller =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "script caller #{System.unique_integer([:positive])}",
+          host_pattern: "runs.example.test",
+          source_exchange_id: exchange.id,
+          before: [
+            %{
+              "id" => "rows",
+              "plugin" => "script",
+              "settings" => %{
+                "language" => "lua",
+                "source" => ~s|return pipeline.call("#{callee.id}")|,
+                "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "r"}}]
+              }
+            }
+          ],
+          implementation: [@upstream]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "rows",
+              plugin: "script",
+              outcome: "applied",
+              calls: [script_call_entry("rows", callee.id, [recorded_request(call)])]
+            }
+          ]
+        }
+      })
+
+      outputs =
+        ApiActions.recorded_outputs(
+          %{id: caller.id, before: caller.before, implementation: caller.implementation},
+          exchange.id,
+          context.actor,
+          tenant.id
+        )
+
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[callee.id]
+
+      # The preview runs the callee's Request on that call, sending nothing.
+      assert {:ok, result} = ApiActions.preview(%{pipeline_id: caller.id}, context)
+      refute_received {:called, _}
+
+      assert [%{calls: [request]}] = step_outcome(result, "rows").calls
+      assert request.id == "call-1"
+      assert request.summary.saved_output.source == "recorded"
+    end
+
+    # A script that calls the same pipeline more than once: each of its
+    # calls took its own response, and the preview replays them in that
+    # order; a call past the recorded ones takes the last.
+    test "a pipeline a Script called several times takes each call's own response, in order",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      first = exchange(tenant, @url, ~s({"n":1}), %{response_storage_type: :inline_text})
+      second = exchange(tenant, @url, ~s({"n":2}), %{response_storage_type: :inline_text})
+      callee = recorded_callee(tenant, proxy_user, "called twice")
+
+      caller =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "loop caller #{System.unique_integer([:positive])}",
+          host_pattern: "runs.example.test",
+          source_exchange_id: exchange.id,
+          before: [
+            %{
+              "id" => "rows",
+              "plugin" => "script",
+              "settings" => %{
+                "language" => "lua",
+                "source" => """
+                local seen = {}
+                for i = 1, 3 do
+                  local r = pipeline.call("#{callee.id}")
+                  seen[i] = r
+                end
+                return seen
+                """,
+                "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "seen"}}]
+              }
+            }
+          ],
+          implementation: [@upstream]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "rows",
+              plugin: "script",
+              outcome: "applied",
+              calls: [
+                script_call_entry("rows", callee.id, [recorded_request(first)]),
+                script_call_entry("rows", callee.id, [recorded_request(second)])
+              ]
+            }
+          ]
+        }
+      })
+
+      outputs = ApiActions.recorded_outputs(caller, exchange.id, context.actor, tenant.id)
+      assert [%{"source" => "recorded"}, %{"source" => "recorded"}] = outputs[callee.id]["call-1"]
+
+      assert {:ok, result} = ApiActions.preview(%{pipeline_id: caller.id}, context)
+      refute_received {:called, _}
+      # The first two calls take the two recorded responses; the third,
+      # past them, takes the last again.
+      assert Jason.decode!(result.variables.vars["seen"]) == [
+               %{"n" => 1},
+               %{"n" => 2},
+               %{"n" => 2}
+             ]
+    end
+
+    test "a pipeline a For each called takes each element's own response, in order",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      first = exchange(tenant, @url, ~s({"n":1}), %{response_storage_type: :inline_text})
+      second = exchange(tenant, @url, ~s({"n":2}), %{response_storage_type: :inline_text})
+      callee = recorded_callee(tenant, proxy_user, "each element")
+
+      caller = %{
+        id: Ecto.UUID.generate(),
+        before: [
+          %{
+            "id" => "loop",
+            "plugin" => "for_each",
+            "settings" => %{
+              "pipeline_id" => callee.id,
+              "each" => %{"in" => "vars", "name" => "list"}
+            }
+          }
+        ],
+        implementation: [@upstream]
+      }
+
+      item = fn index, call ->
+        %{
+          id: "loop",
+          plugin: "for_each",
+          outcome: "called",
+          summary: %{pipeline_id: callee.id, item: index},
+          calls: [recorded_request(call)]
+        }
+      end
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "loop",
+              plugin: "for_each",
+              outcome: "called",
+              summary: %{pipeline_id: callee.id},
+              calls: [item.(0, first), item.(1, second)]
+            }
+          ]
+        }
+      })
+
+      outputs = ApiActions.recorded_outputs(caller, exchange.id, context.actor, tenant.id)
+
+      assert [one, two] = outputs[callee.id]["call-1"]
+      assert one["source"] == "recorded" and two["source"] == "recorded"
+      refute one == two
+    end
+
+    test "a callee reached through a Call and then a Script finds the calls it made",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      call = exchange(tenant, @url, ~s({"ok":"deep"}), %{response_storage_type: :inline_text})
+      line = recorded_callee(tenant, proxy_user, "line")
+
+      rows =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "rows #{System.unique_integer([:positive])}",
+          host_pattern: "callee.example.test",
+          implementation: [
+            %{
+              "id" => "rows",
+              "plugin" => "script",
+              "settings" => %{
+                "language" => "lua",
+                "source" => ~s|pipeline.call("#{line.id}")\nreturn nil|
+              }
+            }
+          ]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      # POST → Call `create-rows` → rows pipeline → Script `rows` →
+      # pipeline.call → line pipeline → Request `call-1`.
+      caller = %{
+        id: Ecto.UUID.generate(),
+        before: [
+          %{"id" => "create-rows", "plugin" => "call", "settings" => %{"pipeline_id" => rows.id}}
+        ],
+        implementation: [@upstream]
+      }
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: caller.id,
+        exchange_id: exchange.id,
+        summary: %{
+          steps: [
+            %{
+              id: "create-rows",
+              plugin: "call",
+              outcome: "called",
+              summary: %{pipeline_id: rows.id},
+              calls: [
+                %{
+                  id: "rows",
+                  plugin: "script",
+                  outcome: "applied",
+                  calls: [script_call_entry("rows", line.id, [recorded_request(call)])]
+                }
+              ]
+            }
+          ]
+        }
+      })
+
+      # The outer pipeline's preview replays it under the line pipeline.
+      outputs = ApiActions.recorded_outputs(caller, exchange.id, context.actor, tenant.id)
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[line.id]
+      refute Map.has_key?(outputs, rows.id)
+
+      # The line pipeline's editor, connected to the exchange: it has no
+      # execution of its own there.
+      assert ApiActions.recorded_calls(line.id, exchange.id, context.actor, tenant.id) ==
+               %{"call-1" => call.id}
+
+      outputs = ApiActions.recorded_outputs(line, exchange.id, context.actor, tenant.id)
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs[line.id]
+
+      # "Use the recorded call" saves it as the step's output.
+      assert {:ok, %{run: %{step_id: "call-1", exchange_id: call_id}}} =
+               ApiActions.use_recorded_call(
+                 %{pipeline_id: line.id, step_id: "call-1", exchange_id: exchange.id},
+                 context
+               )
+
+      assert call_id == call.id
+      refute_received {:called, _}
+    end
   end
 
   describe "the MCP tool run_pipeline_step" do

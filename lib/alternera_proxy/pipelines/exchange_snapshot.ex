@@ -158,19 +158,43 @@ defmodule AlterneraProxy.Pipelines.ExchangeSnapshot do
     original_url transformed_url conditions_matched summary execution_time_us reductions
     success error_message)a
 
+  # What a copy's recording holds, raised when it comes to hold more:
+  # 2 reads the calls a Script's `pipeline.call` made and keeps one output
+  # per call of a step that called more than once.
+  @recording_version 2
+
   @doc """
   `copy` (`build_for_pipeline/1`) with the recording a preview reads off
   the exchange: `"executions"`, every pipeline's on it as `as_executions/1`
-  gives them back, and `"recorded_outputs"`, the outputs of the calls its
-  steps made (`ApiActions.recorded_outputs/4`).
+  gives them back, `"recorded_outputs"`, the outputs of the calls its
+  steps made (`ApiActions.recorded_outputs/4`), and `"recording_version"`,
+  what `current_recording?/1` checks.
   """
   @spec put_recording(map(), [map()], map()) :: map()
   def put_recording(copy, executions, recorded_outputs) do
     Map.merge(copy, %{
       "executions" => Enum.map(executions, &copy_execution/1),
-      "recorded_outputs" => recorded_outputs
+      "recorded_outputs" => recorded_outputs,
+      "recording_version" => @recording_version
     })
   end
+
+  @doc """
+  The version of the recording `put_recording/3` writes today.
+  """
+  @spec recording_version() :: pos_integer()
+  def recording_version, do: @recording_version
+
+  @doc """
+  Whether `copy` holds the recording as `put_recording/3` writes it today;
+  one taken before misses some outputs (`Pipelines.ExchangeCopyRefresh`
+  takes it again while the exchange is stored).
+  """
+  @spec current_recording?(map() | nil) :: boolean()
+  def current_recording?(%{"recording_version" => version}) when is_integer(version),
+    do: version >= @recording_version
+
+  def current_recording?(_copy), do: false
 
   defp copy_execution(execution) do
     pipeline = Map.get(execution, :pipeline)

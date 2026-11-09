@@ -115,7 +115,12 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     # only, which versions ignore; Ash still counts it as a change, so
     # without this each one would write an empty version row.
     # Connecting an exchange is no edit of the definition either.
-    ignore_actions([:save_step_output, :drop_step_output, :connect_exchange])
+    ignore_actions([
+      :save_step_output,
+      :drop_step_output,
+      :connect_exchange,
+      :refresh_exchange_copy
+    ])
   end
 
   # On the resource rather than the domain: the domain lists its resources
@@ -399,6 +404,17 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       change AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
         only_when_valid? true
       end
+    end
+
+    # The copy of the connected exchange taken again, the link unchanged:
+    # for a copy taken before copies held all a preview now reads
+    # (`Pipelines.ExchangeCopyRefresh`). An exchange no longer stored
+    # keeps the copy there is. No revision, no version, as above.
+    update :refresh_exchange_copy do
+      accept []
+      require_atomic? false
+
+      change {AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange, refresh: true}
     end
 
     destroy :destroy do

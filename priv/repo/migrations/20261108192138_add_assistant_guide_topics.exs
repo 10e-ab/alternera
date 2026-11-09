@@ -32,7 +32,8 @@ defmodule AlterneraProxy.Repo.Migrations.AddAssistantGuideTopics do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
     end
 
     create unique_index(:assistant_guide_topics, [:tenant_id, :slug],

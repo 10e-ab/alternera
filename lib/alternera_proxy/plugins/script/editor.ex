@@ -1175,7 +1175,9 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     assigns =
       assign(assigns,
         result_row: assigns.result_at && Enum.at(assigns.rows, assigns.result_at),
-        ref: "steps.#{id}"
+        ref: "steps.#{id}",
+        # A declared entry's field captions, as the parameters' are.
+        caption_class: "truncate text-xs text-gray-600 dark:text-gray-300"
       )
 
     ~H"""
@@ -1282,76 +1284,91 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
           <p id={"#{@prefix}-named-help"} class="text-xs text-gray-500 dark:text-gray-300">
             Declared: the script sets them, and the steps after it read <code class="font-mono">{"#{@ref}.outputs.<name>"}</code>.
           </p>
-          <div
-            id={"#{@prefix}-declared"}
-            class="divide-y divide-gray-200 dark:divide-gray-700 rounded border border-gray-200 dark:border-gray-700"
-          >
+          <div id={"#{@prefix}-declared"} class="space-y-2">
+            <%!-- One box per entry, each field captioned, as the pipeline's
+                 parameters and a Call step's inputs are. --%>
             <div
               :for={{entry, at} <- Enum.with_index(@declared)}
               id={"#{@prefix}-declared-#{at}"}
-              class="px-2 py-1.5 space-y-1"
+              class="alternera-field-group relative space-y-1.5"
             >
-              <div class="flex items-center gap-2">
-                <%!-- Suggests the names the script sets that the list does
-                     not declare yet. --%>
-                <.suggest_input
-                  id={"#{@prefix}-declared-#{at}-name"}
-                  name={"#{@prefix}-declared-#{at}-name"}
-                  value={entry["name"] || ""}
-                  suggestions={@undeclared}
-                  placeholder="name"
-                  aria-label={"Named value #{at + 1}: name"}
-                  aria-invalid={@declared_errors[at] && "true"}
-                  phx-change="declared"
-                  phx-debounce="blur"
-                  phx-target={@myself}
-                  spellcheck="false"
-                  wrapper_class="w-36 shrink-0"
-                  class={[
-                    "alternera-input-sm w-full font-mono",
-                    @declared_errors[at] && "alternera-input-error"
-                  ]}
-                />
-                <select
-                  id={"#{@prefix}-declared-#{at}-type"}
-                  name={"#{@prefix}-declared-#{at}-type"}
-                  aria-label={"Named value #{at + 1}: type"}
-                  phx-change="declared"
-                  phx-target={@myself}
-                  class={@select_class}
-                >
-                  <option
-                    :for={type <- DeclaredOutputs.types()}
-                    value={type}
-                    selected={(entry["type"] || "text") == type}
+              <%!-- Remove, in the box's top right corner, beside the Name caption. --%>
+              <button
+                type="button"
+                id={"#{@prefix}-declared-#{at}-remove"}
+                phx-click="remove_declared"
+                phx-value-index={at}
+                phx-target={@myself}
+                aria-label={"Remove named value #{entry["name"] || at + 1}"}
+                title="Remove named value"
+                class="alternera-icon-btn absolute top-0.5 right-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="h-3.5 w-3.5" />
+              </button>
+              <%!-- Captions are labels beside their fields, not around them:
+                   around the name's suggestion list, a click on a suggestion
+                   would count as one on the input and open the list again. --%>
+              <div class="flex flex-wrap items-end gap-2 pr-6">
+                <div class="flex flex-col gap-0.5 grow basis-32 min-w-0">
+                  <label for={"#{@prefix}-declared-#{at}-name"} class={@caption_class}>Name</label>
+                  <%!-- Suggests the names the script sets that the list does
+                       not declare yet. --%>
+                  <.suggest_input
+                    id={"#{@prefix}-declared-#{at}-name"}
+                    name={"#{@prefix}-declared-#{at}-name"}
+                    value={entry["name"] || ""}
+                    suggestions={@undeclared}
+                    placeholder="name"
+                    aria-label={"Named value #{at + 1}: name"}
+                    aria-invalid={@declared_errors[at] && "true"}
+                    phx-change="declared"
+                    phx-debounce="blur"
+                    phx-target={@myself}
+                    spellcheck="false"
+                    wrapper_class="w-full"
+                    class={[
+                      "alternera-input-sm w-full font-mono",
+                      @declared_errors[at] && "alternera-input-error"
+                    ]}
+                  />
+                </div>
+                <div class="flex flex-col gap-0.5 w-24 shrink-0">
+                  <label for={"#{@prefix}-declared-#{at}-type"} class={@caption_class}>Type</label>
+                  <select
+                    id={"#{@prefix}-declared-#{at}-type"}
+                    name={"#{@prefix}-declared-#{at}-type"}
+                    aria-label={"Named value #{at + 1}: type"}
+                    phx-change="declared"
+                    phx-target={@myself}
+                    class={[@select_class, "w-full"]}
                   >
-                    {type}
-                  </option>
-                </select>
+                    <option
+                      :for={type <- DeclaredOutputs.types()}
+                      value={type}
+                      selected={(entry["type"] || "text") == type}
+                    >
+                      {type}
+                    </option>
+                  </select>
+                </div>
+              </div>
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <label for={"#{@prefix}-declared-#{at}-description"} class={@caption_class}>
+                  Description
+                </label>
                 <input
                   type="text"
                   id={"#{@prefix}-declared-#{at}-description"}
                   name={"#{@prefix}-declared-#{at}-description"}
                   value={entry["description"] || ""}
-                  placeholder="description (optional)"
+                  placeholder="optional"
                   aria-label={"Named value #{at + 1}: description"}
                   phx-change="declared"
                   phx-debounce="300"
                   phx-target={@myself}
                   autocomplete="off"
-                  class="alternera-input-sm flex-1 min-w-0"
+                  class="alternera-input-sm w-full min-w-0"
                 />
-                <button
-                  type="button"
-                  id={"#{@prefix}-declared-#{at}-remove"}
-                  phx-click="remove_declared"
-                  phx-value-index={at}
-                  phx-target={@myself}
-                  aria-label={"Remove named value #{entry["name"] || at + 1}"}
-                  class="alternera-icon-btn p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                >
-                  <.icon name="hero-trash" class="h-3 w-3" />
-                </button>
               </div>
               <p
                 :if={@declared_errors[at]}
