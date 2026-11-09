@@ -397,7 +397,11 @@ defmodule AlterneraProxy.PipelineFactory do
       summary: attrs[:summary] || %{},
       execution_time_us: attrs[:execution_time_us] || 1500,
       success: Map.get(attrs, :success, true),
-      error_message: attrs[:error_message]
+      error_message: attrs[:error_message],
+      pipeline_revision: attrs[:pipeline_revision],
+      step_time_us: attrs[:step_time_us],
+      response_time_us: attrs[:response_time_us],
+      status_code: attrs[:status_code]
     }
   end
 

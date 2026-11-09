@@ -10,20 +10,23 @@ defmodule AlterneraProxyWeb.Search.Targets do
     HttpExchanges,
     InboundConnections,
     OutboundConnections,
+    PipelineExecutions,
     SslErrors,
     WebSocketMessages,
     WebSocketSessions
   }
 
   # The monitor's order: sessions before their messages, connections
-  # (inbound, then outbound, as its sub-tabs) before SSL errors.
+  # (inbound, then outbound, as its sub-tabs) before SSL errors; pipeline
+  # executions, which the monitor has no tab for, last.
   @targets [
     HttpExchanges,
     WebSocketSessions,
     WebSocketMessages,
     InboundConnections,
     OutboundConnections,
-    SslErrors
+    SslErrors,
+    PipelineExecutions
   ]
 
   @doc "Every target, in tab order."

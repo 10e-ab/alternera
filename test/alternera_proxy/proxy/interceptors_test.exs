@@ -74,7 +74,8 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
 
   test "each hook function hands on to a callback of the same name and arity" do
     for {hook, plain} <- [
-          {PipelineHook, [register: 1, stop: 1, key: 1]},
+          {PipelineHook,
+           [register: 1, stop: 1, key: 1, exchange_outcome: 1, put_exchange_outcome: 2]},
           {TestHook,
            [register: 1, unavailable: 1, cap_bytes: 1, control_header_key?: 1, dispatch: 6]}
         ] do

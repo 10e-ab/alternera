@@ -773,7 +773,8 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         exchange.id,
         tenant_id,
         unstamped: true,
-        redaction: Map.get(prepared_request, :redaction)
+        redaction: Map.get(prepared_request, :redaction),
+        outcome: PipelineHook.exchange_outcome(exchange)
       )
     else
       # Skip PipelineExecution creation when no rules matched or recording disabled

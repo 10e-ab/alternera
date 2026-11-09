@@ -148,6 +148,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :search_ssl_errors,
       @search_bar
     ),
+    tab.(
+      :search_pipeline_executions,
+      @search_bar,
+      "pipeline_executions",
+      "/search?search_type=pipeline_executions",
+      :search_pipeline_executions,
+      @search_bar
+    ),
     page.(
       :settings,
       AlterneraProxyWeb.SettingsLive,

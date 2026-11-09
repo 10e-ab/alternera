@@ -1272,8 +1272,10 @@ defmodule AlterneraProxy.Pipelines.Engine do
   task, which queues them on `Pipelines.ExecutionBuffer` or, without it,
   inserts them. Returns `RecordingTasks.start/1`'s `{:ok, pid}`.
 
-  `opts`: `unstamped` (`execution_rows/2`) and `redaction`, the exchange's
-  `DataRedactor` scope (the tenant's alone when absent).
+  `opts`: `unstamped` (`execution_rows/2`), `redaction`, the exchange's
+  `DataRedactor` scope (the tenant's alone when absent), and `outcome`, the
+  exchange's response time and status every row carries
+  (`Proxy.Interceptors.PipelineHook.exchange_outcome/1`).
   """
   def save_pipeline_executions(matching_pipelines, exchange_id, tenant_id, opts \\ [])
 
@@ -1282,9 +1284,13 @@ defmodule AlterneraProxy.Pipelines.Engine do
     # Only the rows cross into the task: the closure copies what it holds.
     rows = execution_rows(matching_pipelines, opts)
     redaction = Keyword.get(opts, :redaction)
+    outcome = Keyword.get(opts, :outcome, %{})
 
     RecordingTasks.start(fn ->
-      records = build_execution_records(rows, exchange_id, tenant_id, redaction)
+      records =
+        rows
+        |> build_execution_records(exchange_id, tenant_id, redaction)
+        |> Enum.map(&Map.merge(&1, outcome))
 
       with true <- Pipelines.ExecutionBuffer.available?(),
            :ok <- Pipelines.ExecutionBuffer.enqueue(records) do
@@ -1446,8 +1452,13 @@ defmodule AlterneraProxy.Pipelines.Engine do
           summary: summary,
           execution_time_us: execution_data[:execution_time_us],
           reductions: execution_reductions(execution_data),
+          step_time_us: execution_step_time(execution_data),
           success: execution_data[:success],
           error_message: execution_data[:error_message],
+          # The exchange's, put on by the writer (`save_pipeline_executions/4`,
+          # `ExchangeBuffer`); present here so every row has the same keys.
+          response_time_us: nil,
+          status_code: nil,
           inserted_at: now
         }
     end
@@ -1459,6 +1470,16 @@ defmodule AlterneraProxy.Pipelines.Engine do
     do: StepOutcomes.total_reductions([%{execution_data: execution_data}])
 
   defp execution_reductions(_execution_data), do: nil
+
+  # The steps' own time, every phase's; nil without steps, like reductions.
+  defp execution_step_time(%{summary: %{steps: [_ | _]}} = execution_data) do
+    [%{execution_data: execution_data}]
+    |> StepOutcomes.step_time()
+    |> Map.values()
+    |> Enum.sum()
+  end
+
+  defp execution_step_time(_execution_data), do: nil
 
   defp dump_uuid(nil), do: nil
   defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)

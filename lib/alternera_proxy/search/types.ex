@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Search.Types do
     WebSocketSession
   }
 
+  alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Search.Fields
 
   @typedoc "One searchable traffic type."
@@ -77,6 +78,13 @@ defmodule AlterneraProxy.Search.Types do
         resource: CertificateError,
         table: "certificate_errors",
         catalogue: Fields.CertificateError
+      },
+      %{
+        id: "pipeline_executions",
+        label: "Pipeline Executions",
+        resource: PipelineExecution,
+        table: "pipeline_executions",
+        catalogue: Fields.PipelineExecution
       }
     ]
   end

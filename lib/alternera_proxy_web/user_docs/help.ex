@@ -58,6 +58,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     search_inbound_connections: {"search", "inbound-connections"},
     search_outbound_connections: {"search", "outbound-connections"},
     search_ssl_errors: {"search", "ssl-errors"},
+    search_pipeline_executions: {"search", "pipeline-executions"},
     # search modes
     search_simple: {"search", "simple-search"},
     search_advanced: {"search", "advanced-search"},

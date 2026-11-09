@@ -131,7 +131,8 @@ defmodule AlterneraProxy.Search.SavedSearch do
       public? true
 
       description "The traffic type this search runs over: http, websocket_messages, " <>
-                    "websocket_sessions, ssl_errors, inbound_connections or outbound_connections"
+                    "websocket_sessions, ssl_errors, inbound_connections, outbound_connections " <>
+                    "or pipeline_executions"
     end
 
     # Track which tenant this search belongs to

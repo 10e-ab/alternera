@@ -240,6 +240,52 @@ defmodule AlterneraProxy.Pipelines.ExecutionBufferTest do
            ) == 1_320
   end
 
+  # The row carries its steps' own time, every phase's and the pipelines a
+  # step called, and the exchange's outcome the writer puts on it
+  # (`PipelineHook.put_exchange_outcome/2`); a terminated exchange has no
+  # response time worth charting.
+  test "a record carries its steps' time and the exchange's outcome", ctx do
+    alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+
+    exchange_id = insert_exchange!(ctx.tenant.id)
+
+    timed =
+      matching_pipeline(ctx.pipeline, %{
+        summary: %{
+          steps: [
+            %{phase: :request, time_us: 100, response: %{phase: :response, time_us: 20}},
+            %{phase: :request, time_us: 5, calls: [%{phase: :request, time_us: 300}]}
+          ]
+        }
+      })
+
+    [record, empty] =
+      [timed, matching_pipeline(ctx.pipeline)]
+      |> Engine.build_execution_records(exchange_id, ctx.tenant.id)
+      |> PipelineHook.put_exchange_outcome(%{response_time_us: 4_200, status_code: 503})
+
+    assert record.step_time_us == 425
+    assert empty.step_time_us == nil
+    assert %{response_time_us: 4_200, status_code: 503} = record
+
+    assert %{response_time_us: nil, status_code: 200} =
+             PipelineHook.exchange_outcome(%{
+               response_time_us: 9,
+               status_code: 200,
+               termination: :client_aborted
+             })
+
+    assert {:ok, :buffered} = Engine.save_execution_records([record], exchange_id)
+    assert {:ok, _flushed} = ExecutionBuffer.flush()
+
+    assert Engine.traffic_repo().one(
+             from(r in "pipeline_executions",
+               where: r.exchange_id == type(^exchange_id, :binary_id),
+               select: {r.step_time_us, r.response_time_us, r.status_code}
+             )
+           ) == {425, 4_200, 503}
+  end
+
   # A Configuration step's redaction lists reach the execution records
   # through the exchange's scope, with the tenant's redaction off.
   test "records are redacted with the exchange's scope", ctx do

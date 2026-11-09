@@ -267,6 +267,32 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   def save_execution_records(records, exchange_id),
     do: impl().save_execution_records(records, exchange_id)
 
+  @doc """
+  The exchange's own outcome that its execution rows carry
+  (`pipeline_executions.response_time_us` and `status_code`), so Search can
+  chart them per pipeline without a join. A terminated exchange's response
+  time is time nobody waited for, as `Search.TimelineResponseTime` counts it,
+  so it is left out. Plain data, read by the proxy: no implementation needed.
+  """
+  @spec exchange_outcome(map()) :: %{
+          response_time_us: integer() | nil,
+          status_code: integer() | nil
+        }
+  def exchange_outcome(exchange) do
+    %{
+      response_time_us:
+        if(Map.get(exchange, :termination), do: nil, else: Map.get(exchange, :response_time_us)),
+      status_code: Map.get(exchange, :status_code)
+    }
+  end
+
+  @doc "Puts `exchange_outcome/1` on each of an exchange's execution records."
+  @spec put_exchange_outcome([map()], map()) :: [map()]
+  def put_exchange_outcome(records, exchange) do
+    outcome = exchange_outcome(exchange)
+    Enum.map(records, &Map.merge(&1, outcome))
+  end
+
   def applied_revisions(pipelines), do: impl().applied_revisions(pipelines)
   def record_exchanges?(tenant_id), do: impl().record_exchanges?(tenant_id)
   def pipeline_names(tenant_id, ids), do: impl().pipeline_names(tenant_id, ids)

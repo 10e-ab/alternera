@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Search do
 
   use Boundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.{Observatory, Proxy}],
+    deps: [AlterneraProxy, AlterneraProxy.{Observatory, Pipelines, Proxy}],
     exports: :all
 
   use Ash.Domain,

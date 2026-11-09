@@ -464,12 +464,13 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
         into: %{},
         do:
           {id,
-           PipelineHook.build_execution_records(
-             rows,
+           rows
+           |> PipelineHook.build_execution_records(
              exchange.id,
              exchange.tenant_id,
              Keyword.get(opts, :redaction)
-           )}
+           )
+           |> PipelineHook.put_exchange_outcome(exchange)}
   end
 
   defp execution_records(_batch, _failed), do: %{}
@@ -684,7 +685,8 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
       # the exchange's token.
       PipelineHook.save_pipeline_executions(matching_pipelines, exchange.id, tenant_id,
         unstamped: true,
-        redaction: Keyword.get(opts, :redaction)
+        redaction: Keyword.get(opts, :redaction),
+        outcome: PipelineHook.exchange_outcome(exchange)
       )
     end
   end
