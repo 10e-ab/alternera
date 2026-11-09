@@ -91,6 +91,8 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     conventions: {"assistant", "conventions"},
     assistant_context: {"assistant", "context-and-notes"},
     assistant_recipes: {"assistant", "recipes"},
+    # The Migration guides group of the Context page.
+    assistant_migration_guides: {"assistant", "migration-guides"},
     tenant_api: {"api", "api-keys"},
     tenant_members: {"members-and-proxy-users", "members-and-roles"},
     proxy_users: {"members-and-proxy-users", "proxy-users"},

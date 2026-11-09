@@ -418,14 +418,16 @@ defmodule AlterneraProxy.Assistant.PageContext do
   @doc """
   The user message of a turn, on every backend: `text` after a bracketed line
   saying where the user is (`opts` as for `system_prompt/2`) and, with
-  `opts[:recipes]` (`[{slug, title}]`), the recipes that may fit, or `text`
-  alone when there is nothing to say. The history keeps the message as
+  `opts[:recipes]` (`[{slug, title}]`), the recipes that may fit, and with
+  `opts[:migration_guides]` (`[{slug, platform}]`), the migration guides
+  whose platform the message names (`Assistant.MigrationGuides.hint/2`),
+  or `text` alone when there is nothing to say. The history keeps the message as
   sent, so a resumed session still knows where each one came from.
   """
   @spec api_message(t() | nil, String.t(), keyword()) :: String.t()
   def api_message(context, text, opts \\ []) do
     line =
-      [where(context, opts), recipes_line(opts[:recipes])]
+      [where(context, opts), recipes_line(opts[:recipes]), guides_line(opts[:migration_guides])]
       |> Enum.reject(&(&1 == ""))
       |> Enum.join(" ")
 
@@ -444,6 +446,17 @@ defmodule AlterneraProxy.Assistant.PageContext do
     "Recipes that may fit: " <>
       Enum.map_join(recipes, ", ", fn {slug, title} -> "#{slug} (#{title})" end) <>
       "; read one with get_pipeline_guide topic recipe:<slug>."
+  end
+
+  # A migration guide for a platform the message names: one clause, and
+  # none for any other message.
+  defp guides_line(guides) when guides in [nil, []], do: ""
+
+  defp guides_line(guides) do
+    Enum.map_join(guides, " ", fn {slug, platform} ->
+      "A migration guide from #{platform} exists: read it with get_pipeline_guide " <>
+        "topic migrate:#{slug}."
+    end)
   end
 
   defp where(nil, _opts), do: ""

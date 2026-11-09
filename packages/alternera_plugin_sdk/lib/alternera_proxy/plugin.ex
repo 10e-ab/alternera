@@ -32,14 +32,20 @@ defmodule AlterneraProxy.Plugin do
   or that was written against another major
   (`AlterneraProxy.Pipelines.PluginRegistry.check_configured!/0`).
 
-  Three optional files, each a path relative to the plugin's file, read at
+  Four optional files, each a path relative to the plugin's file, read at
   compile time and embedded in the module: `docs:` the plugin's page of
   the user guide (`user_doc/0`); `guide:` the notes a model reads about
   the plugin's steps (`guide/0`), which the proxy's `get_pipeline_guide`
-  serves under the plugin's id after the catalogue's entry; and
+  serves under the plugin's id after the catalogue's entry;
   `recipes:` whole pipelines with their tests (`recipes/0`), in the
   format `AlterneraProxy.Plugin.Recipes` reads, which the proxy indexes
-  under `recipe:<plugin id>/<slug>` and finds by a query beside its own.
+  under `recipe:<plugin id>/<slug>` and finds by a query beside its own;
+  and `migration_guides:` guides for a user bringing an integration from
+  another platform (`migration_guides/0`), in the format
+  `AlterneraProxy.Plugin.MigrationGuides` reads, which the proxy serves
+  under `migrate:<plugin id>/<slug>` and finds by a query naming the
+  platform or its vocabulary. A plugin's guide may name the platform it
+  is a migration from: the platform is its subject.
 
   ## Compatibility
 
@@ -652,6 +658,9 @@ defmodule AlterneraProxy.Plugin do
   # AlterneraProxy.Plugin` (`AlterneraProxy.Plugin.Recipes`,
   # `AlterneraProxy.Pipelines.RecipeIndex`).
   @callback recipes() :: String.t() | nil
+  # The plugin's migration guides file, or nil: `migration_guides:` on
+  # `use AlterneraProxy.Plugin` (`AlterneraProxy.Plugin.MigrationGuides`).
+  @callback migration_guides() :: String.t() | nil
   @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
   @callback load(settings()) :: {:ok, opts(), skipped :: [String.t()]} | {:error, [String.t()]}
   @callback requirements(opts()) :: [phase()]
@@ -719,6 +728,7 @@ defmodule AlterneraProxy.Plugin do
                       output_keys: 1,
                       on_error: 0
 
+  alias AlterneraProxy.Plugin.MigrationGuides
   alias AlterneraProxy.Plugin.Recipes
 
   # The major version of this contract. Bumped only for a change the
@@ -745,7 +755,12 @@ defmodule AlterneraProxy.Plugin do
     # Each file is read once, here, and embedded: a plugin from another Mix
     # project carries its texts in its module, with no file at run time.
     files =
-      for {option, function} <- [docs: :user_doc, guide: :guide, recipes: :recipes],
+      for {option, function} <- [
+            docs: :user_doc,
+            guide: :guide,
+            recipes: :recipes,
+            migration_guides: :migration_guides
+          ],
           relative = Keyword.get(opts, option) do
         path = Path.expand(relative, Path.dirname(__CALLER__.file))
         text = read_file!(path, option)
@@ -778,21 +793,22 @@ defmodule AlterneraProxy.Plugin do
     end
   end
 
-  # A recipes file that the proxy could not index stops the build here,
-  # naming the recipe, rather than at the first search.
+  # A recipes or migration guides file that the proxy could not index
+  # stops the build here, naming the entry, rather than at the first search.
   @doc false
   def read_file!(path, option) do
     text = File.read!(path)
 
-    if option == :recipes do
-      case Recipes.problems(text) do
-        [] ->
-          :ok
-
-        problems ->
-          raise ArgumentError,
-                "use AlterneraProxy.Plugin: recipes: #{path}: " <> Enum.join(problems, "; ")
+    problems =
+      case option do
+        :recipes -> Recipes.problems(text)
+        :migration_guides -> MigrationGuides.problems(text)
+        _other -> []
       end
+
+    if problems != [] do
+      raise ArgumentError,
+            "use AlterneraProxy.Plugin: #{option}: #{path}: " <> Enum.join(problems, "; ")
     end
 
     text
@@ -856,8 +872,8 @@ defmodule AlterneraProxy.Plugin do
   # names the request phase when the plugin has it, `settings_schema/0`
   # describes no settings, `sides/0` allows both sides and On error,
   # `load/1` is `init/1` skipping nothing, `side_effect?/0` is false,
-  # `outputs/0` registers none, and the three texts (`user_doc/0`,
-  # `guide/0`, `recipes/0`) are nil.
+  # `outputs/0` registers none, and the four texts (`user_doc/0`,
+  # `guide/0`, `recipes/0`, `migration_guides/0`) are nil.
   defmacro __before_compile__(env) do
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
@@ -873,9 +889,9 @@ defmodule AlterneraProxy.Plugin do
     text_defaults() ++ behaviour_defaults(phases)
   end
 
-  # The three texts a plugin may carry: nil without a file.
+  # The four texts a plugin may carry: nil without a file.
   defp text_defaults do
-    for function <- [:user_doc, :guide, :recipes] do
+    for function <- [:user_doc, :guide, :recipes, :migration_guides] do
       {{function, 0},
        quote do
          @impl AlterneraProxy.Plugin

@@ -257,9 +257,9 @@ the tenant's data-access level:
 - **Each page** adds the tools of its area to the list: the traffic tools
   on the monitor, a pipeline's tests on the pipelines page, a tab's own
   tools here on the tenant's page.
-- **When read**: the pipeline guide's core, its topics, each recipe and
-  the line about the tenant's conventions reach the model only when it
-  asks for them.
+- **When read**: the pipeline guide's core, its topics, each recipe,
+  each [migration guide](#migration-guides) and the line about the
+  tenant's conventions reach the model only when it asks for them.
 
 The totals at the top are what every request carries and what a first
 pipeline change usually adds to it (the guide's core and one recipe).
@@ -395,6 +395,58 @@ the tenant's export (see [Export and import](import-export.md)). Each
 change is kept with who made it, and **History** shows them; a recipe has
 no Restore, since an old text has to pass its tests again: copy it into
 the editor and save.
+
+## Migration guides
+
+A migration guide is what the assistant reads when you bring an
+integration from another platform: a gateway's configuration, a
+hand-written reverse proxy file, a collection of saved requests. It maps
+that platform's pieces onto this proxy's (its routes onto sites and
+pipeline conditions, its policies onto steps, its rate limits onto
+[usage plans](usage-plans.md), its key authentication onto caller
+sign-in), names the recipe to copy for each, and lists what has no
+equivalent here, so the assistant tells you what it could not carry over
+instead of leaving it out.
+
+The **Migration guides** group of the
+[**Context**](app:/tenants/{tenant}?tenants_tab=assistant_context) page
+lists every guide in the tenant with its **Source**: the ones the proxy
+ships with (written for a kind of platform, never a product: "From
+another API gateway", "From a hand-written reverse proxy configuration",
+"From a request collection"), the ones a pipeline plugin brings with it
+(**Plugin** and the plugin's id), and this tenant's own (**This
+tenant**). Each row shows the size the assistant reads when it opens the
+guide, against the budget of a guide topic.
+
+A guide costs nothing until it is read. The assistant finds one when it
+searches the guide for the change with words of the platform (its name,
+or its own words for a route or a policy), and reads it whole. When your
+message names the platform of one of the tenant's own or a plugin's
+guides, the line beside your message tells the assistant that a guide
+exists; no other message gets that line.
+
+**New guide** adds the tenant's own: a **Title**, the platform it is a
+migration **from**, which may name the product, since the product is
+its subject, and the **Guide** itself, at most 10,240 bytes. The
+counter under the box shows the size and what it costs when read. A
+guide that helps the assistant most has three parts: a table that maps
+each of the platform's pieces onto this proxy's, the recipe to copy for
+each mapping, and a list of what has no equivalent. A tenant keeps at
+most 50. Each of the tenant's guides has **Edit**, **Delete** and a
+switch in the **On** column; a guide that is off is not found or read.
+
+The shipped and plugin guides are edited as any other part (see
+[Editing a part](#context-and-notes)): **Edit**, **Compare**, **Restore**
+and the switch, and **shipped text changed** when a release changes one
+you edited. **Edit a copy** opens the new-guide form filled in from one,
+under its title: saved so, your copy replaces it in this tenant, the way
+a tenant recipe of a shipped recipe's title does; rename it, and both
+stand.
+
+Only tenant administrators add, edit and switch guides, and the
+assistant may read them and may not change them. The tenant's own
+guides, and its edits of the shipped ones, travel with the tenant's
+settings in an export (see [Export and import](import-export.md)).
 
 ## A conversation
 

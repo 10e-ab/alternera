@@ -45,6 +45,17 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # from 6,000 on 2026-11-08 for the four plugin packages' recipes, one
     # index line each (about 100 bytes a line; 6,017 bytes measured).
     recipes_topic: 6_400,
+    # One migration guide (`Assistant.MigrationGuides`, topic
+    # migrate:<slug>), shipped, a plugin's or a tenant's, and a tenant's
+    # edit of a shipped one: the most bytes of its text. A guide is read
+    # whole when the model asks for it, as a guide topic is, so it is
+    # held under the topic's 12,500: 10 KB of text leaves 2,260 bytes for
+    # the closing line it is served with (about 270) and the JSON escaping
+    # of its newlines and quotes, one byte each: the shipped guides escape
+    # about one byte in a hundred, so a guide could escape one in six and
+    # still fit (`migration_guides_test`). They are 2–4 KB each, so a
+    # tenant's own has room for its platform's whole vocabulary.
+    migration_guide: 10_240,
     # describe_pipelines with one plugin set.
     plugin_entry: 9_500
   }

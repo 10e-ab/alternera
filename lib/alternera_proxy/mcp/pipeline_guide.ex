@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverrides
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -680,6 +681,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     * `"recipe:<slug>"` — one recipe (`RecipeIndex.text/1`);
     * `"large-bodies"` — when a script streams a body, with a recipe
       (`large_bodies/0`);
+    * `"migrate"` — the migration guides, one line each
+      (`Assistant.MigrationGuides.index/1`), and `"migrate:<slug>"` one
+      guide;
     * a topic's slug (`topics/0`) — that part;
     * a plugin's id — that plugin's entry, and for `script` the Lua brief
       (`brief/0` on the Script plugin).
@@ -690,6 +694,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   def guide(topic) when topic in [nil, ""], do: {:ok, core()}
   def guide("all"), do: {:ok, format()}
   def guide("recipe:" <> _slug = topic), do: guide(topic, nil, nil)
+  def guide("migrate" <> _slug = topic), do: guide(topic, nil, nil)
 
   def guide(topic) when is_binary(topic) do
     slug = topic |> String.trim() |> String.downcase()
@@ -716,6 +721,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
            Enum.map_join(topics(), ", ", &elem(&1, 0)) <>
            ", or a plugin id: " <>
            Enum.join(plugin_ids(), ", ") <>
+           ", or migrate:<slug> for a migration guide (topic migrate lists them)" <>
            ". An installed plugin outside these has no notes here: call " <>
            "describe_pipelines with plugin set to its id."}
     end
@@ -724,7 +730,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   @doc """
   `guide/1` for `topic`, or with a `query` (words saying the change) and
   no topic or topic `recipes`: the three recipes that fit it best, each
-  as its index line, to read with topic `recipe:<slug>`.
+  as its index line, to read with topic `recipe:<slug>`, and after them
+  the migration guides that fit it (`MigrationGuides.search/3`), to read
+  with topic `migrate:<slug>`.
   """
   @spec guide(String.t() | nil, String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
   def guide(topic, query), do: guide(topic, query, nil)
@@ -783,6 +791,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       "all" -> nil
       "recipes" -> nil
       "recipe:" <> _slug -> nil
+      # A migration guide is edited and turned off as one
+      # (`MigrationGuides.part/1`), not as a guide topic.
+      "migrate" <> _slug -> nil
       "large_bodies" -> "guide:large-bodies"
       # Any other topic, including one that `topic_or_recipe/2` serves as a
       # recipe by its slug (`tenant/x`, `throttle/y`). Such a key fails
@@ -805,6 +816,25 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     end
   end
 
+  defp shipped_guide("migrate:" <> slug, _query, tenant_id) do
+    case MigrationGuides.fetch(slug, tenant_id) do
+      # The guides that are on, named in the error: a model that guessed a
+      # slug from the platform's name ("migrate:portico") reads the one
+      # that fits here, not on a second call.
+      nil ->
+        {:error,
+         "There is no migration guide #{inspect(slug)}" <>
+           if(tenant_id, do: " in this tenant", else: "") <>
+           ". The migration guides:\n" <>
+           Enum.map_join(MigrationGuides.candidates(tenant_id), "\n", &MigrationGuides.line/1)}
+
+      entry ->
+        {:ok, MigrationGuides.serve(entry)}
+    end
+  end
+
+  defp shipped_guide("migrate", _query, tenant_id), do: {:ok, MigrationGuides.index(tenant_id)}
+
   defp shipped_guide(topic, query, tenant_id) when query in [nil, ""] do
     if topic |> to_string() |> String.trim() |> String.downcase() == "recipes",
       do: {:ok, recipes(tenant_id)},
@@ -812,20 +842,34 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   end
 
   defp shipped_guide(topic, query, tenant_id) when topic in [nil, "", "recipes"] do
-    case RecipeIndex.search(query, tenant_id: tenant_id) do
-      [] ->
-        {:ok,
-         "No recipe fits #{inspect(query)}. Read topic recipes for the list, or the " <>
-           "topic of the plugin the change needs."}
+    recipes =
+      case RecipeIndex.search(query, tenant_id: tenant_id) do
+        [] ->
+          "No recipe fits #{inspect(query)}. Read topic recipes for the list, or the " <>
+            "topic of the plugin the change needs.\n"
 
-      found ->
-        {:ok,
-         "Recipes that may fit, best first; read one with topic recipe:<slug>:\n" <>
-           Enum.map_join(found, "\n", &RecipeIndex.line/1) <> "\n"}
-    end
+        found ->
+          "Recipes that may fit, best first; read one with topic recipe:<slug>:\n" <>
+            Enum.map_join(found, "\n", &RecipeIndex.line/1) <> "\n"
+      end
+
+    {:ok, recipes <> migration_results(query, tenant_id)}
   end
 
   defp shipped_guide(topic, _query, tenant_id), do: topic_or_recipe(topic, tenant_id)
+
+  # A migration guide for the platform the query names: read it before
+  # the recipes, since it says which recipe each piece maps to.
+  defp migration_results(query, tenant_id) do
+    case MigrationGuides.search(query, tenant_id) do
+      [] ->
+        ""
+
+      found ->
+        "A migration guide exists for this: read it first with topic migrate:<slug>:\n" <>
+          Enum.map_join(found, "\n", &MigrationGuides.line/1) <> "\n"
+    end
+  end
 
   # A topic that is no topic but a recipe's slug, bare or with its
   # `tenant/` or `<plugin id>/`, serves that recipe: a model asked for
@@ -919,7 +963,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       This is the core of the format. Call get_pipeline_guide with topic set
       to one of these for its part; ask only for what the change needs:
       - recipes: whole pipelines with their tests, to copy, and an index of more (#{div(byte_size(recipes()), 1024) + 1} KB)
-      #{large_bodies}#{index}
+      #{large_bodies}- migrate: guides for an integration from another platform (its pieces
+        mapped onto these, the recipes to copy, what has no equivalent); a query
+        naming the platform finds one
+      #{index}
       - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids, ", ")}
         (topic "script" adds a brief of the Lua its steps run)
       """

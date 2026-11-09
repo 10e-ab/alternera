@@ -786,6 +786,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/flow_executions_panel.ex"
     ),
 
+    # ── the Context page's Migration guides group (no `<:tab>`) ─────────
+    section.(
+      :section_assistant_migration_guides,
+      "/tenants/:id?tenants_tab=assistant_context (Migration guides)",
+      :assistant_migration_guides,
+      "tenant_show/context_section.html.heex"
+    ),
+
     # ── editor panels ───────────────────────────────────────────────────
     section.(
       :section_pipeline_tests,

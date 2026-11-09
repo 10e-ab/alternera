@@ -30,14 +30,14 @@ never changes once shipped), a `name`, a `description` and a `feature`,
 the licence feature that gates the plugin, or `nil`, and defines
 `__plugin__/0` and, for a plugin that does not define its own, a default
 `requirements/1` that returns `[:request]` when the plugin exports
-`request/3` and `[]` otherwise. Three optional files, each a path
+`request/3` and `[]` otherwise. Four optional files, each a path
 relative to the plugin's file, are read at compile time
 (`@external_resource`) and embedded in the module as a function that
 returns the text, nil for a plugin without: `docs:` is the plugin's page
 of the user guide (`user_doc/0`, `AlterneraProxyWeb.UserDocs.PluginPages`);
 `guide:` is what a model reads about the plugin's steps (`guide/0`),
 which `Mcp.PipelineGuide.plugin_topic/2` serves under the plugin's id
-after the catalogue's entry and a `brief/0` if the plugin has one; and
+after the catalogue's entry and a `brief/0` if the plugin has one;
 `recipes:` is whole pipelines with their tests (`recipes/0`), in the
 format `AlterneraProxy.Plugin.Recipes` reads, the SDK's parser of a
 recipes file (a `#####` section per recipe, its description paragraph
@@ -50,7 +50,20 @@ blocks stops the build naming the recipe; the test kit's
 `plugin_contract` checks both files again in the plugin's own suite. The
 proxy indexes a plugin's recipes as `recipe:<plugin id>/<slug>` and runs
 each through its save check in CI
-(xref:index.adoc#pipeline-recipes[the recipe index]).
+(xref:index.adoc#pipeline-recipes[the recipe index]). And
+`migration_guides:` is guides for an integration from another platform
+(`migration_guides/0`), in the format `AlterneraProxy.Plugin.MigrationGuides`
+reads: a `#####` section per guide, its first paragraph a description
+followed by a `platform:` line (the platform it is a migration from,
+which a plugin's guide may name) and an optional `words:` line (the
+platform's own phrases, comma-separated, that a search matches), then
+the guide (`parse/1`, `strip/1`, `slug/1`; the two lines are left out of
+the text a model reads, except inside a code fence).
+`MigrationGuides.problems/1` runs as the plugin compiles and in
+`plugin_contract`, so a guide without a description, a `platform:` line
+or a body, or two guides of one slug, stop the build. The proxy serves a
+plugin's guide as topic `migrate:<plugin id>/<slug>`
+(xref:index.adoc#assistant-migration-guides[migration guides]).
 
 * `init/1` turns settings into prepared options, or refuses them with
   `{:error, messages}` at the first entry or key it cannot use. It runs on

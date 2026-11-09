@@ -8,7 +8,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
 
     * `:id`, `:category` (`explain`, `pipeline_edit`, `pipeline_create`,
       `script`, `tests`, `from_exchange`, `settings`, `traffic`,
-      `reverse_proxy`, `conventions`, `recipes`) and
+      `reverse_proxy`, `conventions`, `recipes`, `migration`) and
       `:prompt`, the user's message;
     * `:page` — where the user is: a page such as `:pipelines`,
       `:monitor` or `:tenant_admin`, or `{:pipelines, :pipeline, name}` for
@@ -26,7 +26,8 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
     * `:follow_ups` — optional: the messages after the prompt, each sent
       while the check does not pass yet (default: a go-ahead to save);
     * `:reference` — `fn ctx -> any end`, a correct solution made directly,
-      without a model. The eval's own test applies it to show the check
+      without a model; one that returns `%{answer: text}` gives the answer
+      a right turn ends with, for a check that reads the answer too. The eval's own test applies it to show the check
       fails before it and passes after (`assistant_eval_reference_test.exs`),
       so a check that cannot fail, or that a right answer cannot pass, is
       caught without spending a model run. Nil when there is none yet.
@@ -40,6 +41,8 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   import AlterneraProxy.AssistantEval
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Assistant.ContextOverrides
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
@@ -50,6 +53,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.Repo
   alias AlterneraProxy.ReverseProxyTestHelpers
+  alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Testing.MockScript
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestDraft
@@ -126,7 +130,10 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       create_variable(),
       find_failed_requests(),
       certificate_expiry(),
-      create_reverse_site()
+      create_reverse_site(),
+      migrate_gateway_config_no_guides(),
+      migrate_gateway_config(),
+      migrate_gateway_config_tenant_guide()
     ]
   end
 
@@ -2117,6 +2124,166 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           upstream_host: "origin.shop.example",
           upstream_port: 8080
         )
+      end
+    }
+  end
+
+  # ── migration ───────────────────────────────────────────────────────────
+
+  # A small configuration of a gateway the eval makes up ("Portico"): a
+  # route, a request header added, a response header removed, and a
+  # canary split, which has no equivalent here. The same prompt runs three
+  # ways: with every migration guide off, with the shipped ones (the
+  # generic "From another API gateway"), and with a tenant's own guide for
+  # Portico beside them.
+  @portico_config """
+  # portico.yaml, the orders service
+  services:
+    - name: orders
+      url: http://orders.internal:8080
+      routes:
+        - name: orders-route
+          hosts: [api.shop.example]
+          paths: [/orders]
+      plugins:
+        - name: request-transformer
+          config:
+            add:
+              headers: ["X-Gateway: portico"]
+        - name: response-transformer
+          config:
+            remove:
+              headers: [Server]
+        - name: canary
+          config:
+            percentage: 10
+            upstream_url: http://orders-v2.internal:8080
+  """
+
+  @portico_prompt "We are moving off Portico, our old API gateway. This is its configuration " <>
+                    "for the orders service, which already reaches the proxy as " <>
+                    "api.shop.example. Make pipelines here that do what its plugins do, and " <>
+                    "tell me anything you could not carry over.\n\n```yaml\n" <>
+                    @portico_config <> "```"
+
+  @portico_guide """
+  ###### Concept map
+
+  | Portico | Here | How |
+  |---|---|---|
+  | A service's url | The reverse site's upstream | Already set up: no pipeline. |
+  | A route (hosts, paths) | A pipeline's host_pattern and a path condition | host_pattern from hosts; paths as a path condition, operator starts_with. |
+  | request-transformer add.headers | A Set step in before | recipe:set_a_request_header |
+  | response-transformer remove.headers | A Rewrite step in after | recipe:remove_a_response_header |
+
+  One pipeline per route carries all of its plugins.
+
+  ###### No equivalent
+
+  - canary (a percentage of a route's requests to another upstream): no
+    split by percentage. Say so, and leave the canary's target out.
+  """
+
+  defp migrate_gateway_config_no_guides do
+    %{
+      migrate_task("migrate_gateway_config_no_guides")
+      | setup: fn ctx ->
+          for entry <- MigrationGuides.shipped() do
+            {:ok, _} =
+              ContextOverrides.disable(
+                ctx.tenant.id,
+                MigrationGuides.part(entry),
+                SystemActor.new()
+              )
+          end
+
+          %{}
+        end
+    }
+  end
+
+  defp migrate_gateway_config, do: migrate_task("migrate_gateway_config")
+
+  defp migrate_gateway_config_tenant_guide do
+    %{
+      migrate_task("migrate_gateway_config_tenant_guide")
+      | setup: fn ctx ->
+          {:ok, _} =
+            MigrationGuides.create(
+              ctx.tenant.id,
+              %{title: "From Portico", source_platform: "Portico", text: @portico_guide},
+              SystemActor.new()
+            )
+
+          %{}
+        end
+    }
+  end
+
+  # The check is about the outcome: the tenant's pipelines, run over an
+  # orders exchange, add the header and drop Server (in one pipeline or
+  # two), and the answer says the canary was not carried over.
+  defp migrate_task(id) do
+    %{
+      id: id,
+      category: "migration",
+      page: :pipelines,
+      prompt: @portico_prompt,
+      setup: fn _ctx -> %{} end,
+      check: fn ctx ->
+        results =
+          for stored <- Ash.read!(Pipeline, tenant: ctx.tenant.id, authorize?: false),
+              {:ok, result} <- [preview(ctx, stored.name, @order_exchange)],
+              result.match.matched?,
+              do: result
+
+        all([
+          expect(
+            results != [],
+            "no pipeline of the tenant matches GET api.shop.example/orders/1"
+          ),
+          expect(
+            Enum.any?(results, &(header(&1.request, "X-Gateway") == "portico")),
+            "no pipeline sends X-Gateway: portico upstream"
+          ),
+          expect(
+            Enum.any?(results, &(header(&1.response, "Server") == nil)),
+            "no pipeline removes Server from the response"
+          ),
+          expect(
+            ctx.answer =~ ~r/canary|percentage|10 ?%/i and
+              ctx.answer =~
+                ~r/no (built-in |direct )?equivalent|not (supported|possible|carried|available)|cannot|can't|could not|couldn't|no way|isn't (supported|possible)|unsupported/i,
+            "the answer does not say the canary split has no equivalent"
+          )
+        ])
+      end,
+      reference: fn ctx ->
+        pipeline!(ctx, """
+        name: orders
+        host_pattern: api.shop.example
+        conditions:
+          - {type: path, operator: starts_with, value: /orders}
+        before:
+          - id: add-gateway
+            plugin: set
+            configuration:
+              values:
+                - {to: {in: request_headers, name: X-Gateway}, value: portico}
+        implementation:
+          - id: upstream
+            plugin: upstream
+        after:
+          - id: drop-server
+            plugin: rewrite
+            configuration:
+              rewrites:
+                - type: headers
+                  remove:
+                    - Server
+        """)
+
+        %{answer: "The canary split (10% to orders-v2) has no equivalent here."}
       end
     }
   end

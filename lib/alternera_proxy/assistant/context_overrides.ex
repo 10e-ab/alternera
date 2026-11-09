@@ -18,8 +18,10 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   The parts and their budgets (`Assistant.ContextBudget`; an override
   counts against the budget of the part it replaces, enforced at save):
   `system_prompt` (`system_prompt`), `guide:core` (`guide_core`),
-  `guide:<topic>` (`guide_topic`) and `tool:<name>` (`largest_tool`, the
-  whole definition's budget, so a description cannot pass it alone).
+  `guide:<topic>` (`guide_topic`), `tool:<name>` (`largest_tool`, the
+  whole definition's budget, so a description cannot pass it alone) and
+  `migrate:<slug>`, a shipped or plugin migration guide
+  (`migration_guide`).
 
   **Stale.** Each row keeps the SHA-256 of the shipped text it was written
   against (`hash/1`). A release that changes the shipped text leaves the
@@ -36,9 +38,12 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   allowlist, `Assistant.Turn.ToolProfile`'s area, `Mcp.PipelineGuide`,
   the notes, and `Pipelines.RecipeIndex` through `Pipelines.Hooks`).
 
-  The tenant's rows of both kinds are one entry of the settings cache
-  (`SettingsCache.get_context_overrides/1`), the overrides by part and the
-  set of items turned off, filled on a miss, dropped by a write on this node and by
+  **Added.** A tenant's own guide topics (`Assistant.GuideTopic`, read by
+  `Assistant.MigrationGuides`) are kept with them: `guide_topics/1`.
+
+  The tenant's rows of the three kinds are one entry of the settings cache
+  (`SettingsCache.get_context_overrides/1`), the overrides by part, the
+  set of items turned off and the guide topics, filled on a miss, dropped by a write on this node and by
   the cache's full refresh, which is how another node of a cluster sees a
   change within `Settings.Defaults.settings_refresh_ms/0`.
   """
@@ -51,6 +56,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   alias AlterneraProxy.Assistant.ContextOverride.Part
   alias AlterneraProxy.Assistant.ContextSwitch
   alias AlterneraProxy.Assistant.ContextSwitch.Item
+  alias AlterneraProxy.Assistant.GuideTopic
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
@@ -86,6 +92,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   def budget(@guide_core), do: :guide_core
   def budget("guide:" <> _topic), do: :guide_topic
   def budget("tool:" <> _name), do: :largest_tool
+  def budget("migrate:" <> _slug), do: :migration_guide
   def budget(_part), do: nil
 
   @doc "The most bytes an override of `part` may hold: its budget's size."
@@ -120,6 +127,13 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @spec disabled(String.t() | nil) :: MapSet.t(String.t())
   def disabled(tenant_id), do: cached(tenant_id).disabled
 
+  @doc """
+  The tenant's own guide topics (`Assistant.GuideTopic`), on and off, by
+  title. None without a tenant, and when the read fails (logged).
+  """
+  @spec guide_topics(String.t() | nil) :: [GuideTopic.t()]
+  def guide_topics(tenant_id), do: cached(tenant_id).guides
+
   @doc "Whether the tenant has `item` on: true unless it turned it off."
   @spec enabled?(String.t() | nil, String.t()) :: boolean()
   def enabled?(tenant_id, item), do: not MapSet.member?(disabled(tenant_id), item)
@@ -138,7 +152,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
 
   # Both kinds of row are one entry of the settings cache, filled by one
   # read and dropped by a write of either.
-  defp cached(nil), do: %{overrides: %{}, disabled: MapSet.new()}
+  defp cached(nil), do: %{overrides: %{}, disabled: MapSet.new(), guides: []}
 
   defp cached(tenant_id) do
     case SettingsCache.get_context_overrides(tenant_id) do
@@ -150,28 +164,30 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
         # this read's rows out of the cache (`SettingsCache.put_context_overrides/3`).
         generation = SettingsCache.context_overrides_generation(tenant_id)
 
-        case {read(tenant_id), read_switches(tenant_id)} do
-          {{:ok, rows}, {:ok, switches}} ->
+        case {read(tenant_id), read_switches(tenant_id), read_guides(tenant_id)} do
+          {{:ok, rows}, {:ok, switches}, {:ok, guides}} ->
             cached = %{
               overrides:
                 Map.new(rows, fn row ->
                   {row.part,
                    %{text: row.text, shipped_hash: row.shipped_hash, updated_at: row.updated_at}}
                 end),
-              disabled: MapSet.new(switches, & &1.item)
+              disabled: MapSet.new(switches, & &1.item),
+              guides: guides
             }
 
             SettingsCache.put_context_overrides(tenant_id, cached, generation)
             cached
 
-          {overrides, switches} ->
+          {overrides, switches, guides} ->
             Logger.error(
-              "Could not read the assistant context overrides and switches of tenant " <>
-                "#{tenant_id}; the shipped texts are used and every item is on: " <>
-                inspect(Enum.reject([overrides, switches], &match?({:ok, _}, &1)))
+              "Could not read the assistant context overrides, switches and guide topics of " <>
+                "tenant #{tenant_id}; the shipped texts are used, every item is on and the " <>
+                "tenant's own guide topics are left out: " <>
+                inspect(Enum.reject([overrides, switches, guides], &match?({:ok, _}, &1)))
             )
 
-            %{overrides: %{}, disabled: MapSet.new()}
+            %{overrides: %{}, disabled: MapSet.new(), guides: []}
         end
     end
   end
@@ -530,6 +546,12 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   defp read_switches(tenant_id) do
     ContextSwitch
     |> Ash.Query.sort(item: :asc)
+    |> Ash.read(tenant: tenant_id, actor: SystemActor.new(), authorize?: false)
+  end
+
+  defp read_guides(tenant_id) do
+    GuideTopic
+    |> Ash.Query.sort(title: :asc)
     |> Ash.read(tenant: tenant_id, actor: SystemActor.new(), authorize?: false)
   end
 

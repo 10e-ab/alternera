@@ -38,5 +38,6 @@ defmodule AlterneraProxy.Assistant do
     resource AlterneraProxy.Assistant.TenantSettings
     resource AlterneraProxy.Assistant.ContextOverride
     resource AlterneraProxy.Assistant.ContextSwitch
+    resource AlterneraProxy.Assistant.GuideTopic
   end
 end

@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Application.ExportImportHooks do
 
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ContextSwitch.Item
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Mcp.RecipeCheck
 
   @impl true
@@ -30,6 +31,13 @@ defmodule AlterneraProxy.Application.ExportImportHooks do
 
   @impl true
   defdelegate context_switch_refusal(), to: Item, as: :refusal
+
+  @impl true
+  defdelegate guide_topics(tenant_id), to: MigrationGuides, as: :list
+
+  @impl true
+  def import_guide_topics(topics, tenant_id, actor),
+    do: MigrationGuides.import(tenant_id, topics, actor)
 
   @impl true
   defdelegate import_recipe_create(attrs, tenant_id, actor),
