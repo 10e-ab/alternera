@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.TestHelpers
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.PipelineTestStub
 
@@ -200,7 +201,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       assert stub.response_body_size == 210_000
       refute test.input_body_is_truncated
 
-      note = AlterneraProxy.Testing.PipelineTestFromExchange.cut_note(test)
+      note = PipelineTestFromExchange.cut_note(test)
       assert note =~ "the upstream's answer (15 bytes of 205.1 KB)"
       assert note =~ "Large payload file storage"
     end
@@ -222,11 +223,11 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       assert test.input["body"] == "abc"
       assert test.input_body_is_truncated
       assert test.input_body_size == 90_000
-      assert AlterneraProxy.Testing.PipelineTestFromExchange.cut_note(test) =~ "request body"
+      assert PipelineTestFromExchange.cut_note(test) =~ "request body"
 
       unsized = %{test | input_body_size: nil}
 
-      assert AlterneraProxy.Testing.PipelineTestFromExchange.cut_note(unsized) =~
+      assert PipelineTestFromExchange.cut_note(unsized) =~
                "(3 bytes of an unknown size)"
     end
 
@@ -234,7 +235,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       pipeline = add_pipeline(tenant, %{})
       assert {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
       refute hd(test.stubs).response_is_truncated
-      assert AlterneraProxy.Testing.PipelineTestFromExchange.cut_note(test) == nil
+      assert PipelineTestFromExchange.cut_note(test) == nil
     end
   end
 
