@@ -34,9 +34,10 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   from an exchange that kept only part of it) carries a cut mark: the
   draft's `"input_body_cut"` for the input's body, a stub's
   `"response_cut"` for its answer, each `%{"size" => whole body's bytes,
-  "sha256" => hex digest of the part kept}`. The mark holds while the body
-  is the part kept; a body edited into anything else is whole, and saving
-  it clears the mark.
+  "sha256" => hex digest of the part kept}`, taken with CRLF read as LF and
+  the ends trimmed, as a textarea gives the body back. The mark holds while
+  the body is the part kept; a body edited into anything else is whole, and
+  saving it clears the mark.
   """
 
   require Logger
@@ -155,7 +156,13 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   def still_cut?(%{"sha256" => sha}, body) when is_binary(body), do: digest(body) == sha
   def still_cut?(_cut, _body), do: false
 
-  defp digest(body), do: :sha256 |> :crypto.hash(body) |> Base.encode16(case: :lower)
+  # Of the body as a textarea gives it back: a browser turns CRLF into LF,
+  # and a form posting the answer's other fields (status, headers) posts the
+  # body too, which must not read as an edit that drops the mark.
+  defp digest(body) do
+    normalized = body |> String.replace("\r\n", "\n") |> String.trim()
+    :sha256 |> :crypto.hash(normalized) |> Base.encode16(case: :lower)
+  end
 
   defp ignored_header_names(ignored) do
     for entry <- get_in(ignored, ["headers", "ignored"]) || [],

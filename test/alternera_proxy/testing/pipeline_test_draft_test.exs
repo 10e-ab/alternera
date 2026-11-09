@@ -125,6 +125,13 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
     assert %{outcome: :passed} = PipelineTests.run(updated, ctx.tenant.id)
   end
 
+  test "a cut body's mark survives a textarea's line endings" do
+    cut = PipelineTestDraft.cut("{\r\n  \"n\": 1,\r\n", 90_000)
+    assert PipelineTestDraft.still_cut?(cut, "{\n  \"n\": 1,\n")
+    assert PipelineTestDraft.still_cut?(cut, "{\r\n  \"n\": 1,\r\n")
+    refute PipelineTestDraft.still_cut?(cut, "{\n  \"n\": 2,\n")
+  end
+
   test "a cut body keeps its mark while untouched and loses it when replaced", ctx do
     {:ok, saved} = save_new(ctx)
     [upstream | _calls] = Enum.sort_by(saved.stubs, &(&1.kind != :upstream))
