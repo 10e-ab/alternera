@@ -157,7 +157,8 @@ half the 64 KB a script may hold is not written out: the script leaves
 While a script exists the **Response Body** field is hidden. The stored
 status, headers and body are still what it reads as `res`, and what is
 sent for any field it leaves out. **Remove script** clears it, and the
-stored response is served again. The Lua and its helpers are those of a
+stored response is served again. **Format** lays the script out as the
+Script step's does. The Lua and its helpers are those of a
 pipeline's [Script step](pipelines.md).
 
 The script reads:

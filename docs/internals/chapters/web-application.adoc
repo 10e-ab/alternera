@@ -2712,6 +2712,33 @@ the response table's keys not yet written (`status`, `headers`, `body`,
 `delay`, `Testing.MockScript`), and hover documents them before an
 `=`.
 
+Both Lua editors have a **Format** button, a `JS.dispatch` of
+`"code-editor:format"` to the textarea, the event the Respond step's
+Body uses for its JSON. For Lua, `format()` in `lua_editor.js` posts
+the text to a dedicated Web Worker, `assets/js/lua_format_worker.js`
+(the `:lua_format_worker` esbuild profile; its URL is the textarea's
+`data-format-worker-src`), started on the first press and kept for the
+page. The worker runs StyLua, a Rust formatter built to WebAssembly
+(`@johnnymorganz/stylua`, about 870 KB gzipped, emitted beside the
+bundle by esbuild's `file` loader under a content-hashed name and
+fetched on the first press), with Lua 5.3 syntax, as Luerl runs, and two
+spaces of indent, as the starters write. It is a worker because the
+pages' `script-src` (`Plugs.PutCspHeaders`) has no
+`'wasm-unsafe-eval'`, so a page may not compile WebAssembly; a worker
+loaded from a URL follows the policy of its own response, and
+`/assets/` is served by `Plug.Static` in the endpoint, before the
+router's pipelines add one. StyLua spreads a long call one argument
+per line, so `pairObjArgs/1` (`assets/js/lua_editor/lua_pairs.js`)
+joins each string key of an `obj(...)` with its value's first line
+again, reading StyLua's layout rather than Lua, and leaves a source
+with a long bracket (`[[`, `[==[`) alone. The result replaces the text
+as an edit of the user's (undo takes it back), only when the text has
+not changed while the worker ran. A source StyLua cannot parse is left
+as it is and the textarea's `data-format-error` names the line that
+says so; the hook keeps that line's `hidden` out of patches with
+`ignoreAttributes`, since the edit's own debounced change re-renders
+the component, and the next edit hides it.
+
 [[web-editor-columns]]
 ==== The pipeline editor's collapsible columns
 

@@ -261,7 +261,8 @@ defmodule AlterneraProxy.MixProject do
         "tailwind alternera_proxy",
         "esbuild alternera_proxy",
         "esbuild docs",
-        "esbuild lua_editor"
+        "esbuild lua_editor",
+        "esbuild lua_format_worker"
       ],
       "assets.deploy": [
         "alternera.plugin_assets",
@@ -269,6 +270,7 @@ defmodule AlterneraProxy.MixProject do
         "esbuild alternera_proxy --minify",
         "esbuild docs --minify",
         "esbuild lua_editor --minify",
+        "esbuild lua_format_worker --minify",
         "cmd scripts/check_docs_bundle_size.sh",
         "phx.digest"
       ],

@@ -856,6 +856,7 @@ function create({
   language,
   schema,
   onSuggest,
+  formatWorkerSrc,
 }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
@@ -985,15 +986,28 @@ function create({
     setReadOnly(flag) {
       view.dispatch({ effects: readOnlyConf.reconfigure(readOnlyExtension(flag)) });
     },
-    // A JSON body template pretty-printed in place, as an edit of the
-    // user's (it reaches the textarea and the server, and undo takes it
-    // back); false, and nothing changed, when it is not JSON once its
-    // placeholders are set aside, or the editor is read only. A blank body
-    // has nothing to format: true, and nothing changed.
+    // The source formatted in place, as an edit of the user's (it reaches
+    // the textarea and the server, and undo takes it back): a JSON body
+    // template pretty-printed here, Lua by StyLua in a worker (the result
+    // is then a promise). false, and nothing changed, when it does not
+    // parse (a template once its placeholders are set aside), the editor
+    // is read only, or, for Lua, the text changed while the worker ran. A
+    // blank source has nothing to format: true, and nothing changed.
     format() {
       if (view.state.readOnly) return false;
       const current = view.state.doc.toString();
       if (current.trim() === "") return true;
+      if (!language || language === "lua" || language === "lua_mock") {
+        if (!formatWorkerSrc) return false;
+        return formatLua(formatWorkerSrc, current).then(({ source, error }) => {
+          if (error !== undefined) return false;
+          if (view.state.readOnly || view.state.doc.toString() !== current) return false;
+          if (source !== current) {
+            view.dispatch({ changes: { from: 0, to: current.length, insert: source } });
+          }
+          return true;
+        });
+      }
       const formatted = formatJsonTemplate(current);
       if (formatted === null) return false;
       if (formatted !== current) {
@@ -1108,6 +1122,34 @@ function completionRowTitles(event) {
 }
 
 document.addEventListener("mouseover", completionRowTitles);
+
+// One StyLua worker (assets/js/lua_format_worker.js) per page, started the
+// first time Lua is formatted. Resolves to {source} or {error}.
+let formatWorker = null;
+let formatSeq = 0;
+const formatPending = new Map();
+
+function formatLua(workerSrc, source) {
+  if (!formatWorker) {
+    formatWorker = new Worker(workerSrc);
+    formatWorker.onmessage = ({ data }) => {
+      const resolve = formatPending.get(data.id);
+      formatPending.delete(data.id);
+      if (resolve) resolve(data);
+    };
+    formatWorker.onerror = (event) => {
+      console.error("LuaEditor: the format worker failed", event.message || event);
+      for (const resolve of formatPending.values()) resolve({ error: "The formatter failed." });
+      formatPending.clear();
+      formatWorker = null;
+    };
+  }
+  const id = ++formatSeq;
+  return new Promise((resolve) => {
+    formatPending.set(id, resolve);
+    formatWorker.postMessage({ id, source });
+  });
+}
 
 function readOnlyExtension(flag) {
   return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];

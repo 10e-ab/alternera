@@ -76,6 +76,13 @@ shows its signature and what it does. **Enter** or **Tab** takes the
 highlighted completion; otherwise **Tab** indents, and **Esc** then
 **Tab** moves the focus out of the editor.
 
+**Format**, above the source, lays the script out in one style: two
+spaces of indent, a space around operators, one statement per line, a
+long call broken over lines. An `obj(...)` keeps each key and its value
+on one line. Undo takes it back. A source that is not valid Lua is left
+as it is, and a line under it says so. The formatter is loaded the first
+time you press it.
+
 ## What a script reads
 
 A step runs on the side of its section, as a Transform step does: on
