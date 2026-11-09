@@ -10,6 +10,8 @@ defmodule AlterneraProxyWeb.SafeParamsTest do
 
   alias AlterneraProxyWeb.SafeParams
 
+  doctest AlterneraProxyWeb.SafeParams
+
   describe "encode_query/1" do
     test "flattens list values into repeated key[] pairs" do
       assert SafeParams.encode_query(%{"methods" => ["GET", "POST"]}) ==

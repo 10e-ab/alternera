@@ -164,7 +164,7 @@ defmodule AlterneraProxyWeb.SafeParams do
   ## Examples
 
       iex> SafeParams.encode_query(%{"tab" => "user", "methods" => ["GET", "POST"]})
-      "tab=user&methods%5B%5D=GET&methods%5B%5D=POST"
+      "methods%5B%5D=GET&methods%5B%5D=POST&tab=user"
 
       iex> SafeParams.encode_query(%{"filters" => %{"url" => "example.com"}})
       "filters%5Burl%5D=example.com"
