@@ -27,6 +27,8 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   The set is checked and tested as any other before it is saved.
   """
 
+  require Ash.Query
+
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.Pipeline
@@ -209,21 +211,38 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp mocks([], _context), do: {:ok, [], 0}
 
   defp mocks(mocks, context) when is_list(mocks) do
-    if Enum.all?(mocks, &(is_map(&1) and field(&1, :id) != nil)),
-      do: read_mocks(mocks, context),
-      else: {:error, "undo.mocks: each entry must be a mock as the save returned it, with its id"}
+    ids = Enum.map(mocks, &(is_map(&1) && to_string(field(&1, :id))))
+
+    cond do
+      not Enum.all?(mocks, &valid_mock?/1) ->
+        {:error,
+         "undo.mocks: each entry must be a mock as the save returned it, with its id and saved"}
+
+      length(Enum.uniq(ids)) < length(ids) ->
+        {:error, "undo.mocks names a mock more than once. Nothing was undone."}
+
+      true ->
+        read_mocks(mocks, ids, context)
+    end
   end
 
   defp mocks(other, _context),
     do: {:error, "undo.mocks must be a list as the save returned it, not #{inspect(other)}"}
 
-  defp read_mocks(mocks, context) do
-    ids = Enum.map(mocks, &to_string(field(&1, :id)))
+  # A mock entry as the save wrote it: its id, and what the save left it
+  # (`saved`), which the changed-since check needs.
+  defp valid_mock?(mock) do
+    is_map(mock) and is_map(field(mock, :saved)) and
+      match?({:ok, _uuid}, Ecto.UUID.cast(to_string(field(mock, :id))))
+  end
 
-    case Ash.read(PipelineTestStub, actor: Map.get(context, :actor), tenant: context.tenant) do
+  defp read_mocks(mocks, ids, context) do
+    PipelineTestStub
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.read(actor: Map.get(context, :actor), tenant: context.tenant)
+    |> case do
       {:ok, stubs} ->
-        by_id =
-          stubs |> Enum.filter(&(to_string(&1.id) in ids)) |> Map.new(&{to_string(&1.id), &1})
+        by_id = Map.new(stubs, &{to_string(&1.id), &1})
 
         updates =
           for mock <- mocks, stub = by_id[to_string(field(mock, :id))], stub != nil do
@@ -252,10 +271,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
     end
   end
 
-  # The mock is as the save left it. An undo from before the save
-  # recorded that (no `saved`) is not checked.
-  defp mock_unchanged?(%{saved: saved}) when not is_map(saved), do: true
-
+  # The mock is as the save left it.
   defp mock_unchanged?(%{stub: stub, saved: saved}) do
     Enum.all?([:step_id, :pipeline_id], fn key ->
       not (Map.has_key?(saved, key) or Map.has_key?(saved, to_string(key))) or
