@@ -299,6 +299,14 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
 
       assert Exception.message(error) =~ "more than once"
 
+      # An id in upper case is the same pipeline.
+      upper =
+        Map.update!(json, "pipelines", fn [entry | rest] ->
+          [Map.update!(entry, "pipeline_id", &String.upcase/1) | rest]
+        end)
+
+      assert {:ok, _preview} = run(ctx, :check_pipeline_changes, %{undo: upper})
+
       no_id = Map.delete(first, "pipeline_id")
 
       assert {:error, error} =

@@ -76,9 +76,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   end
 
   defp entry(entry) when is_map(entry) do
-    id = to_string(field(entry, :pipeline_id))
-
-    with :ok <- pipeline_id(id),
+    with {:ok, id} <- pipeline_id(to_string(field(entry, :pipeline_id))),
          {:ok, revision} <- revision(id, :revision, field(entry, :revision)),
          {:ok, saved} <- revision(id, :saved_revision, field(entry, :saved_revision)) do
       {:ok, %{id: id, revision: revision, saved_revision: saved}}
@@ -89,8 +87,9 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
 
   defp pipeline_id(id) do
     case Ecto.UUID.cast(id) do
-      {:ok, _uuid} ->
-        :ok
+      # The cast id, lower case as the stored ids are compared.
+      {:ok, uuid} ->
+        {:ok, uuid}
 
       :error ->
         {:error, "Each undo entry needs the pipeline_id the save returned, not #{inspect(id)}"}
@@ -222,7 +221,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp mocks([], _context), do: {:ok, [], 0}
 
   defp mocks(mocks, context) when is_list(mocks) do
-    ids = Enum.map(mocks, &(is_map(&1) && to_string(field(&1, :id))))
+    ids = Enum.map(mocks, &mock_id/1)
 
     cond do
       not Enum.all?(mocks, &valid_mock?/1) ->
@@ -242,10 +241,18 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
 
   # A mock entry as the save wrote it: its id, and what the save left it
   # (`saved`), which the changed-since check needs.
-  defp valid_mock?(mock) do
-    is_map(mock) and is_map(field(mock, :saved)) and
-      match?({:ok, _uuid}, Ecto.UUID.cast(to_string(field(mock, :id))))
+  defp valid_mock?(mock), do: mock_id(mock) != nil and is_map(field(mock, :saved))
+
+  # The mock's id as the stored ids are written (lower case), nil when
+  # it is not one.
+  defp mock_id(mock) when is_map(mock) do
+    case Ecto.UUID.cast(to_string(field(mock, :id))) do
+      {:ok, uuid} -> uuid
+      :error -> nil
+    end
   end
+
+  defp mock_id(_mock), do: nil
 
   defp read_mocks(mocks, ids, context) do
     PipelineTestStub
@@ -256,7 +263,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
         by_id = Map.new(stubs, &{to_string(&1.id), &1})
 
         updates =
-          for mock <- mocks, stub = by_id[to_string(field(mock, :id))], stub != nil do
+          for mock <- mocks, stub = by_id[mock_id(mock)], stub != nil do
             attrs =
               for key <- [:step_id, :pipeline_id],
                   Map.has_key?(mock, key) or Map.has_key?(mock, to_string(key)),
@@ -299,7 +306,10 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
         do: ["Pipelines the change deleted come back with their ids; their tests do not."],
         else: []
       ),
-      if(missing > 0, do: ["#{missing} test mocks the change moved or renamed are gone since."], else: []),
+      if(missing > 0,
+        do: ["#{missing} test mocks the change moved or renamed are gone since."],
+        else: []
+      ),
       if(is_integer(not_restored) and not_restored > 0,
         do: ["#{not_restored} test mocks the change deleted do not come back."],
         else: []
