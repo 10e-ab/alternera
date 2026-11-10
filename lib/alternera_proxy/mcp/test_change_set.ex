@@ -503,7 +503,7 @@ defmodule AlterneraProxy.Mcp.TestChangeSet do
 
   defp run(%{op: :delete} = entry, tenant, actor) do
     with {:ok, expected} <- expected(entry),
-         :ok <- still_unchanged(entry, expected, tenant) do
+         :ok <- still_unchanged(entry, expected || entry.stored.updated_at, tenant) do
       Ash.destroy(entry.stored,
         actor: actor,
         tenant: tenant,
@@ -523,8 +523,9 @@ defmodule AlterneraProxy.Mcp.TestChangeSet do
   end
 
   # A delete has no `expected_updated_at` validation of its own: compare it
-  # here, against the row as the transaction reads it.
-  defp still_unchanged(_entry, nil, _tenant), do: :ok
+  # here, against the row as the transaction reads it. Without one given,
+  # the test as this call read it is the reference, as for an update, so a
+  # test saved since the set was built is never deleted unseen.
 
   defp still_unchanged(entry, expected, tenant) do
     case Ash.get(Test, entry.id, authorize?: false, tenant: tenant) do

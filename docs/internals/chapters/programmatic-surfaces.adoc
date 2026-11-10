@@ -624,7 +624,8 @@ masked keeps the stored one, and each test is checked with
 `TestText.check/3` before anything is written; a type change is refused.
 `save_test_changes` writes the set inside `Ash.transact/2`, creations,
 updates (each against its `expected_updated_at`, else the `updated_at` it
-was read at) and deletions in that order, with the write context
+was read at) and deletions (the same comparison, made against the row
+the transaction reads) in that order, with the write context
 `matcher_refresh: :deferred`; when the transaction ends, committed or
 rolled back, `TestMatcher.invalidate_for_tenant/1` runs once and the
 compiled tests' enabled overlay is set from the stored rows. A test whose
