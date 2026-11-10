@@ -94,7 +94,8 @@ use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
 
 - `any_phase:` the step runs wherever the pipeline reaches it, a body phase
   with no body included (a step that answers or fails).
-- `body_required:` the step runs, to fail, on a body the proxy could not hold.
+- `body_required:` the step runs, to fail, on a body the proxy could not hold;
+  its context's `unheld` says why.
 - `stoppable:` the step keeps to its time itself, so the proxy's watchdog does
   not stop it.
 - `run_in_task:` the step runs in a task the proxy can kill.
@@ -107,8 +108,9 @@ use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
 `{:respond, answer, writes}` to answer the exchange, `{:refuse, type,
 message, retry_in_ms}` with a type `refuses: %{type => status}` declares,
 `{:skip, reason}`, `{:return, value}`, or a failure: `{:error, type,
-message}`, or `{:error, type, message, %{status: status}}` for the status
-of the error answer. A plugin with `refuses:` gets an `on_refusal` setting
+message}`, or `{:error, type, message, %{status: status, outputs: values}}`
+(either key optional) for the status of the error answer and the step's
+outputs as it failed. A plugin with `refuses:` gets an `on_refusal` setting
 on each step: fail, or answer with the refusal and skip to After. Anything
 else fails the step `invalid_result`, and the proxy logs it.
 
@@ -117,6 +119,13 @@ variable, a request header, the response status …) must be one the
 signature writes, or the step fails `invalid_result`. The recording masks
 secrets in the parts a step declares it writes, so a write outside them
 would escape it.
+
+A step with outputs (`outputs/0`: what later steps read as
+`${steps.<id>.<name>}`) returns them as `{:ok, writes, summary, %{outputs:
+values}}`, every name one `outputs/0` registers. It never writes its own To
+rows: put the list in the schema with `Targets.schema_field/2`, and the
+proxy writes each row from the outputs, and from a failure's `outputs` picks
+what the rows name. `AlterneraProxy.Plugins.Validate` is written this way.
 
 A template is resolved by where it sits in the settings, not by its text:
 `Inputs.resolve(inputs, ["values", 0, "value"])`. A field with `secrecy:

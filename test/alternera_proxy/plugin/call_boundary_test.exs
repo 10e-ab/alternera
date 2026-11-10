@@ -185,14 +185,43 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
     test "a failure's map with a key the model does not list, or a status out of range" do
       capture_log(fn ->
         assert {:error, "invalid_result", message} =
-                 run({:error, "bad", "no", %{status: 400, outputs: %{}}})
+                 run({:error, "bad", "no", %{status: 400, headers: []}})
 
-        assert message =~ ":outputs"
+        assert message =~ ":headers"
         assert {:error, "invalid_result", _} = run({:error, "bad", "no", %{status: 99}})
         assert {:error, "invalid_result", _} = run({:error, "bad", "no", 404})
       end)
 
-      assert CallAdapter.failure_keys() == [:status]
+      assert CallAdapter.failure_keys() == [:status, :outputs]
+    end
+
+    # The step registers no outputs (`outputs/0`), so any name is unknown.
+    test "outputs the step does not register, or that are no map" do
+      capture_log(fn ->
+        assert {:error, "invalid_result", message} =
+                 run({:ok, [], %{}, %{outputs: %{"nope" => 1}}})
+
+        assert message =~ ~s("nope")
+        assert message =~ "does not register"
+
+        assert {:error, "invalid_result", _} = run({:ok, [], %{}, %{outputs: %{}, other: 1}})
+        assert {:error, "invalid_result", _} = run({:ok, [], %{}, %{outputs: [1]}})
+
+        assert {:error, "invalid_result", message} =
+                 run({:error, "bad", "no", %{status: 400, outputs: [1]}})
+
+        assert message =~ "a failure's outputs are a map"
+
+        assert {:error, "invalid_result", _} =
+                 run({:error, "bad", "no", %{status: 400, outputs: %{"nope" => 1}}})
+      end)
+    end
+
+    test "a failure whose outputs no row picks carries none" do
+      assert {:error, "bad", "no", extra} =
+               run({:error, "bad", "no", %{status: 400, outputs: %{}}})
+
+      assert extra == %{status: 400}
     end
 
     test "a refusal of a type refuses: does not declare" do

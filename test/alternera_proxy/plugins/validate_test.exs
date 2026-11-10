@@ -9,6 +9,8 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Validate
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
 
@@ -23,6 +25,18 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   defp init!(direction \\ "request", schema \\ @schema) do
     {:ok, opts} = Validate.init(%{"direction" => direction, "schema" => schema})
     opts
+  end
+
+  # A step as the runner prepares one, run in its body phase the way the
+  # runner runs it (`Plugin.Shape`): the body goes in through the view.
+  defp step!(settings), do: PluginTest.step!(Validate, Map.put_new(settings, "schema", @schema))
+
+  defp check(body, settings \\ %{"direction" => "request"}, context \\ %{}) do
+    step = step!(settings)
+    phase = if settings["direction"] == "response", do: :response_body, else: :request_body
+    side = if phase == :request_body, do: :request, else: :response
+    context = PluginTest.context(Map.merge(%{phase: phase, side: side}, context))
+    PluginTest.run_step(step, phase, body, context)
   end
 
   describe "init/1" do
@@ -63,10 +77,13 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
     end
 
     test "the body phase of its direction, and the body is required" do
-      assert Validate.requirements(init!()) == [:request_body]
-      assert Validate.requirements(init!("response")) == [:response_body]
-      assert Validate.body_required?(init!())
-      refute Validate.stoppable?(init!())
+      for {direction, phase} <- [{"request", :request_body}, {"response", :response_body}] do
+        settings = %{"direction" => direction, "schema" => @schema}
+        extras = Shape.extras(Validate, settings)
+        assert Shape.requirements(Validate, init!(direction), extras) == [phase]
+        assert Shape.flag(Validate, :body_required?, init!(direction), extras)
+        refute Shape.flag(Validate, :stoppable?, init!(direction), extras)
+      end
     end
   end
 
@@ -75,37 +92,38 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
       body = ~s({"texts": ["a", "b"]})
 
       assert {:ok, ^body, %{validated: true}, %{values: %{"valid" => true, "errors" => []}}} =
-               Validate.request_body(body, init!(), %{})
+               check(body)
     end
 
     test "a body that does not match fails validation, naming where and never the value" do
       body = ~s({"texts": ["fine", {"secret": "do-not-leak"}]})
 
-      assert {:error, "validation", message, 400} = Validate.request_body(body, init!(), %{})
+      assert {:error, "validation", message, %{status: 400}} = check(body)
       assert message =~ "the request body does not match the schema"
       assert message =~ "$.texts[1]: type must be string"
       refute message =~ "do-not-leak"
     end
 
     test "a missing required property is named" do
-      assert {:error, "validation", message, 400} = Validate.request_body("{}", init!(), %{})
+      assert {:error, "validation", message, %{status: 400}} = check("{}")
       assert message =~ "$: missing texts"
     end
 
     test "a response body failing is the upstream's: 502" do
-      assert {:error, "validation", _message, 502} =
-               Validate.response_body("[]", init!("response"), %{})
+      assert {:error, "validation", _message, %{status: 502}} =
+               check("[]", %{"direction" => "response"})
     end
 
     test "a body that is not JSON fails validation" do
-      assert {:error, "validation", "the request body is not JSON", 400} =
-               Validate.request_body("not json", init!(), %{})
+      assert {:error, "validation", "the request body is not JSON", %{status: 400}} =
+               check("not json")
     end
 
     test "a body the proxy did not hold fails with the reason" do
       context = %{unheld: "body transformations are off for this tenant"}
 
-      assert {:error, "validation", message, 400} = Validate.request_body("", init!(), context)
+      assert {:error, "validation", message, %{status: 400}} =
+               check("", %{"direction" => "request"}, context)
 
       assert message ==
                "the request body could not be checked: body transformations are off for this tenant"
@@ -115,8 +133,8 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
       schema = %{"type" => "array", "items" => %{"type" => "string"}}
       body = Jason.encode!(Enum.to_list(1..500))
 
-      assert {:error, "validation", message, 400} =
-               Validate.request_body(body, init!("request", schema), %{})
+      assert {:error, "validation", message, %{status: 400}} =
+               check(body, %{"direction" => "request", "schema" => schema})
 
       assert byte_size(message) <= 2_000
       assert message =~ "more)"
@@ -159,6 +177,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
       assert transform.summary.reason == "body over the cap"
       assert failed.outcome == :failed
       assert failed.error_type == "validation"
+      assert failed.error == "the request body could not be checked: body over the cap"
       assert %{status: :error} = Runner.stop(exchange)
     end
 
@@ -212,25 +231,23 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   end
 
   describe "outputs" do
-    defp rows_opts(on_invalid) do
-      {:ok, opts} =
-        Validate.init(%{
-          "direction" => "request",
-          "schema" => @schema,
-          "on_invalid" => on_invalid,
-          "targets" => [
-            %{"output" => "valid", "to" => %{"in" => "vars", "name" => "ok"}},
-            %{"output" => "errors", "to" => %{"in" => "vars", "name" => "problems"}}
-          ]
-        })
-
-      opts
+    defp rows(on_invalid) do
+      %{
+        "direction" => "request",
+        "on_invalid" => on_invalid,
+        "targets" => [
+          %{"output" => "valid", "to" => %{"in" => "vars", "name" => "ok"}},
+          %{"output" => "errors", "to" => %{"in" => "vars", "name" => "problems"}}
+        ]
+      }
     end
 
     test "registers valid and errors; on_invalid is fail or continue" do
       assert [%{name: "valid"}, %{name: "errors"}] = Validate.outputs()
       assert %{on_invalid: :fail, targets: []} = init!()
-      assert %{on_invalid: :continue} = rows_opts("continue")
+
+      assert {:ok, %{on_invalid: :continue}} =
+               Validate.init(Map.put(rows("continue"), "schema", @schema))
 
       assert {:error, ["on_invalid \"maybe\" is not one of fail, continue"]} =
                Validate.init(%{
@@ -244,7 +261,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
       body = ~s({"texts": ["a"]})
 
       assert {:ok, ^body, %{validated: true}, %{writes: writes}} =
-               Validate.request_body(body, rows_opts("continue"), %{})
+               check(body, rows("continue"))
 
       assert [{%{name: "ok"}, true}, {%{name: "problems"}, []}] = writes
     end
@@ -253,7 +270,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
       body = ~s({"texts": ["fine", {"secret": "do-not-leak"}]})
 
       assert {:ok, ^body, %{validated: false, errors: 1}, %{writes: writes}} =
-               Validate.request_body(body, rows_opts("continue"), %{})
+               check(body, rows("continue"))
 
       assert [{_, false}, {_, [%{"path" => "$.texts[1]", "message" => message}]}] = writes
       assert message =~ "type must be string"
@@ -263,35 +280,53 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
     test "continue: a body that is not JSON or not held is a mismatch with the reason" do
       assert {:ok, _, _,
               %{writes: [{_, false}, {_, [%{"message" => "the request body is not JSON"}]}]}} =
-               Validate.request_body("nope", rows_opts("continue"), %{})
+               check("nope", rows("continue"))
 
       assert {:ok, _, _, %{writes: [{_, false}, {_, [%{"message" => message}]}]}} =
-               Validate.request_body("{}", rows_opts("continue"), %{unheld: "over the cap"})
+               check("{}", rows("continue"), %{unheld: "over the cap"})
 
       assert message =~ "could not be checked: over the cap"
     end
 
     test "fail: the step fails and its rows' values ride on the error" do
       assert {:error, "validation", _message, %{status: 400, outputs: outputs}} =
-               Validate.request_body("{}", rows_opts("fail"), %{})
+               check("{}", rows("fail"))
 
       assert %{"ok" => false, "problems" => [%{"path" => "$", "message" => "missing texts"}]} =
+               outputs
+    end
+
+    test "run by the runner, the outputs are the step's, with no rows" do
+      step =
+        Validate
+        |> Runner.prepare_with(
+          %{"direction" => "request", "schema" => @schema, "on_invalid" => "continue"},
+          "on_receive/0",
+          %{pipeline_name: "x"}
+        )
+        |> Map.put(:id, "v")
+
+      pipeline = %{id: "p", name: "x", tenant_id: nil, on_receive: [step], on_send: []}
+      result = Runner.run_body([pipeline], :request_body, "{}")
+
+      assert [[%{outcome: :applied, outputs: outputs}]] = result.outcomes
+
+      assert %{"valid" => false, "errors" => [%{"path" => "$", "message" => "missing texts"}]} =
                outputs
     end
 
     test "errors are capped, with a last entry counting the rest" do
       schema = %{"type" => "array", "items" => %{"type" => "string"}}
 
-      {:ok, opts} =
-        Validate.init(%{
-          "direction" => "request",
-          "schema" => schema,
-          "on_invalid" => "continue",
-          "targets" => [%{"output" => "errors", "to" => %{"in" => "vars", "name" => "e"}}]
-        })
+      settings = %{
+        "direction" => "request",
+        "schema" => schema,
+        "on_invalid" => "continue",
+        "targets" => [%{"output" => "errors", "to" => %{"in" => "vars", "name" => "e"}}]
+      }
 
       body = Jason.encode!(Enum.to_list(1..60))
-      assert {:ok, _, _, %{writes: [{_, errors}]}} = Validate.request_body(body, opts, %{})
+      assert {:ok, _, _, %{writes: [{_, errors}]}} = check(body, settings)
       assert length(errors) == 51
       assert List.last(errors) == %{"path" => "", "message" => "… and 10 more"}
     end

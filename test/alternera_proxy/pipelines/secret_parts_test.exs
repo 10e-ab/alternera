@@ -77,7 +77,8 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       end
     end
 
-    test "a Validate JSON step answers its parts itself: its To rows and the variables" do
+    # Its outputs go only through its To rows (`call/3`), as a Call step's do.
+    test "a Validate JSON step answers its parts itself: its To rows" do
       settings = %{
         "schema" => %{"type" => "object"},
         "targets" => [
@@ -85,7 +86,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
         ]
       }
 
-      writes = [:response_headers, :variables]
+      writes = [:response_headers]
       refute "validate" in SecretParts.known_plugins()
 
       assert SecretParts.of("validate", settings, "request", @none) == %{

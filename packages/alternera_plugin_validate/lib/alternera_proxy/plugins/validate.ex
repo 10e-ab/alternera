@@ -12,7 +12,12 @@ defmodule AlterneraProxy.Plugins.Validate do
   A body that is not JSON fails the same way. The message names where the
   body failed and what the schema asked for, never a value from the body.
 
-  The body is required (`body_required?/1`): when the proxy cannot hold it
+  The step is a `call/3` step (`AlterneraProxy.Plugin`'s plugin model): it
+  reads its side's body through its inputs (a read its `signature/2` adds,
+  so it runs in its side's body phase) and answers its outputs, which the
+  SDK writes through its To rows.
+
+  The body is required (`body_required: true`): when the proxy cannot hold it
   (body transformations off for the tenant, a body over the tenant's body
   inspection cap, a coding it cannot decode) the step fails with
   `validation` instead of being skipped, since a schema that was not
@@ -48,12 +53,13 @@ defmodule AlterneraProxy.Plugins.Validate do
     description:
       "Checks a JSON body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",
     feature: nil,
-    directional: true
+    directional: true,
+    body_required: true
 
-  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
-  alias AlterneraProxy.Plugin.Provisional.Analysis
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Validate.JsonSchema
 
@@ -174,64 +180,52 @@ defmodule AlterneraProxy.Plugins.Validate do
   defp describe_schema_error(:ok), do: :ok
   defp describe_schema_error({:error, reason}), do: {:error, "the schema is not valid: #{reason}"}
 
-  @impl true
-  def requirements(%{direction: :request}), do: [:request_body]
-  def requirements(%{direction: :response}), do: [:response_body]
-  def requirements(_opts), do: []
+  # The body it checks is its side's own: the read puts the step in that
+  # side's body phase (`Plugin.Signature`).
+  @impl AlterneraProxy.Plugin
+  def signature(_settings, derived) do
+    %{derived | reads: derived.reads ++ [%{location: own_body(derived.direction), at: []}]}
+  end
 
-  @impl true
-  def stoppable?(_opts), do: false
+  defp own_body(direction),
+    do: %{in: Location.own_body(Location.phase_side(direction || :request)), path: nil}
 
+  # `valid` and `errors` are the step's outputs (`Plugin.StepOutputs`); its
+  # To rows write them (`Plugin.Targets`, routed by the SDK). A mismatch
+  # that fails gives them to the error, whose `outputs` the rows pick.
   @impl true
-  def body_required?(_opts), do: true
+  def call(inputs, opts, context) do
+    side = Location.phase_side(opts.direction)
+    status = if side == :request, do: 400, else: 502
 
-  @impl true
-  def request_body(body, opts, context), do: check(body, opts, context, "request", 400)
-
-  @impl true
-  def response_body(body, opts, context), do: check(body, opts, context, "response", 502)
-
-  defp check(body, opts, context, side, status) do
-    case outcome(body, opts, context, side) do
+    case outcome(inputs, opts, context, Atom.to_string(side)) do
       :valid ->
-        settle(body, opts, %{validated: true}, %{"valid" => true, "errors" => []})
+        {:ok, [], %{validated: true}, %{outputs: %{"valid" => true, "errors" => []}}}
 
       {:invalid, message, errors} ->
         values = %{"valid" => false, "errors" => errors}
 
-        case Map.get(opts, :on_invalid, :fail) do
+        case opts.on_invalid do
           :continue ->
-            settle(body, opts, %{validated: false, errors: length(errors)}, values)
+            {:ok, [], %{validated: false, errors: length(errors)}, %{outputs: values}}
 
           :fail ->
-            case Targets.selected(rows(opts), values) do
-              selected when selected == %{} -> {:error, "validation", message, status}
-              selected -> {:error, "validation", message, %{status: status, outputs: selected}}
-            end
+            {:error, "validation", message, %{status: status, outputs: values}}
         end
-    end
-  end
-
-  # A step prepared before outputs has no rows.
-  defp rows(opts), do: Map.get(opts, :targets, [])
-
-  # `valid` and `errors` are the step's outputs too (`Plugin.StepOutputs`).
-  defp settle(body, opts, summary, values) do
-    case Targets.writes(rows(opts), values) do
-      [] -> {:ok, body, summary, %{values: values}}
-      writes -> {:ok, body, summary, %{writes: writes, values: values}}
     end
   end
 
   # `:valid`, or `{:invalid, message, errors}`: the error message the step
   # fails with and the errors as its `errors` output holds them.
-  defp outcome(_body, _opts, %{unheld: reason}, side) when is_binary(reason),
+  defp outcome(_inputs, _opts, %{unheld: reason}, side) when is_binary(reason),
     do: unchecked("the #{side} body could not be checked: #{reason}")
 
-  defp outcome(body, opts, _context, side) do
-    case Jason.decode(body) do
-      {:ok, value} -> validate(opts.schema, value, side)
-      {:error, _reason} -> unchecked("the #{side} body is not JSON")
+  defp outcome(inputs, opts, _context, side) do
+    with {:ok, body} when is_binary(body) <- Inputs.read(inputs, own_body(opts.direction)),
+         {:ok, value} <- Jason.decode(body) do
+      validate(opts.schema, value, side)
+    else
+      _not_json -> unchecked("the #{side} body is not JSON")
     end
   end
 
@@ -287,15 +281,6 @@ defmodule AlterneraProxy.Plugins.Validate do
     head = binary_part(text, 0, bytes)
     if String.valid?(head), do: head, else: prefix(text, bytes - 1)
   end
-
-  # What the step writes, for the proxy's secret analysis: the places its
-  # To rows name, and the variables. Its schema resolves no template, so it
-  # stamps a secret reference only where the exchange already holds one.
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
-  def writes(settings, _direction), do: Enum.uniq(Analysis.target_parts(settings) ++ [:variables])
-
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
-  def secret_references?(_settings), do: false
 
   @impl true
   def editor, do: AlterneraProxy.Plugins.Validate.Editor

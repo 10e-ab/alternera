@@ -56,13 +56,14 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Signature
+  alias AlterneraProxy.Plugin.Targets
 
   require Logger
 
   @on_refusal ~w(fail skip_to_after)
 
   # What a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`).
-  @failure_keys [:status]
+  @failure_keys [:status, :outputs]
 
   @doc "What a step that refuses does with a refusal: fail, or skip to After."
   @spec on_refusal_values() :: [String.t()]
@@ -108,6 +109,11 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           {:cont, message, %{summary: summary, writes: writes}}
         end)
 
+      {:ok, writes, %{} = summary, extra} ->
+        with_outputs(module, inputs, writes, extra, extras, fn writes, values ->
+          {:cont, message, %{summary: summary, writes: writes, values: values}}
+        end)
+
       other ->
         common(module, inputs, other, extras)
     end
@@ -130,10 +136,52 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       {:ok, writes, %{} = summary} ->
         written(module, inputs, writes, fn -> {:ok, body, summary, %{writes: writes}} end)
 
+      {:ok, writes, %{} = summary, extra} ->
+        with_outputs(module, inputs, writes, extra, extras, fn writes, values ->
+          {:ok, body, summary, %{writes: writes, values: values}}
+        end)
+
       other ->
         common(module, inputs, other, extras)
     end
   end
+
+  # `{:ok, writes, summary, %{outputs: values}}`: the step's outputs (its
+  # `outputs/0`), which the runner keeps as `steps.<id>.*` (`values`), and
+  # which the step's To rows (`extras.targets`, `Shape.extras/2`) turn into
+  # writes after the step's own. `outputs` is the one key the map takes.
+  defp with_outputs(module, inputs, writes, extra, extras, result) do
+    case outputs(module, extra, extras) do
+      {:ok, values, routed} ->
+        # Writes that are no list fail the check, routed or not.
+        writes = if is_list(writes), do: writes ++ routed, else: writes
+        written(module, inputs, writes, fn -> result.(writes, values) end)
+
+      {:error, message} ->
+        invalid(module, message)
+    end
+  end
+
+  defp outputs(module, %{outputs: values} = extra, extras)
+       when map_size(extra) == 1 and is_map(values) do
+    registered = for output <- module.outputs(), do: output.name
+
+    case Map.keys(values) -- registered do
+      [] ->
+        {:ok, values, Targets.writes(Map.get(extras, :targets, []), values)}
+
+      unknown ->
+        {:error,
+         "it returned outputs #{Enum.map_join(Enum.sort(unknown), ", ", &inspect/1)}, " <>
+           "which its outputs/0 does not register"}
+    end
+  end
+
+  defp outputs(_module, extra, _extras) when is_map(extra),
+    do: {:error, "an {:ok, writes, summary, extra} holds only :outputs, a map, in extra"}
+
+  defp outputs(_module, extra, _extras),
+    do: {:error, "an {:ok, writes, summary, extra} takes a map as extra, not #{shape(extra)}"}
 
   # What a step answers the same way in a head and a body phase: the
   # model's other results, each checked; anything else is `invalid_result`.
@@ -161,7 +209,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
       {:error, type, message, %{} = extra}
       when (is_binary(type) or is_atom(type)) and is_binary(message) ->
-        failure(module, result, extra)
+        failure(module, result, extra, extras)
 
       other ->
         invalid(module, "call/3 answered #{shape(other)}, which is no result of the plugin model")
@@ -170,17 +218,27 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc """
   The keys a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`):
-  `status`, the HTTP status of the error answer.
+  `status`, the HTTP status of the error answer, and `outputs`, the
+  step's outputs as `{:ok, writes, summary, %{outputs: values}}` gives
+  them, which the step's To rows pick from for the error's `outputs`
+  (`Plugin.Targets.selected/2`).
   """
   @spec failure_keys() :: [atom()]
   def failure_keys, do: @failure_keys
 
-  defp failure(module, result, extra) do
+  defp failure(module, result, extra, extras) do
     case Map.keys(extra) -- @failure_keys do
       [] ->
-        if status?(Map.get(extra, :status), Map.has_key?(extra, :status)),
-          do: result,
-          else: invalid(module, "a failure's status is an HTTP status, 100..599")
+        cond do
+          not status?(Map.get(extra, :status), Map.has_key?(extra, :status)) ->
+            invalid(module, "a failure's status is an HTTP status, 100..599")
+
+          Map.has_key?(extra, :outputs) ->
+            failed_with_outputs(module, result, extra, extras)
+
+          true ->
+            result
+        end
 
       extra_keys ->
         invalid(
@@ -188,6 +246,26 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           "a failure's map holds only #{Enum.map_join(@failure_keys, ", ", &inspect/1)}, " <>
             "not #{Enum.map_join(Enum.sort(extra_keys), ", ", &inspect/1)}"
         )
+    end
+  end
+
+  # The error carries what the To rows pick from the outputs, as the
+  # runner's error does for a plugin of phases (`outputs`), or no
+  # `outputs` when they pick nothing.
+  defp failed_with_outputs(module, _result, %{outputs: outputs}, _extras)
+       when not is_map(outputs),
+       do: invalid(module, "a failure's outputs are a map, not #{shape(outputs)}")
+
+  defp failed_with_outputs(module, {:error, type, message, _extra}, extra, extras) do
+    case outputs(module, Map.take(extra, [:outputs]), extras) do
+      {:ok, values, _routed} ->
+        selected = Targets.selected(Map.get(extras, :targets, []), values)
+        extra = Map.delete(extra, :outputs)
+        extra = if selected == %{}, do: extra, else: Map.put(extra, :outputs, selected)
+        {:error, type, message, extra}
+
+      {:error, reason} ->
+        invalid(module, reason)
     end
   end
 
@@ -515,7 +593,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   defp container_failure(module, {:error, type, message, %{} = extra} = failure)
        when (is_binary(type) or is_atom(type)) and is_binary(message) do
-    case failure(module, failure, extra) do
+    case failure(module, failure, extra, %{}) do
       {:error, type, message, extra} ->
         {:error, to_string(type), message,
          %{status: Map.get(extra, :status, 500), retry_after_ms: nil}}

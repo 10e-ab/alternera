@@ -11,7 +11,10 @@ defmodule AlterneraProxy.Plugin.Signature do
     * `:template`: text with `${…}` the step resolves against the exchange
       (a value that is not text is not a template). `secrecy` (`:secret`, the
       default, or `:plain`) is what `templates/1` answers for it, and
-      `label_suffix` is added to its label in `exchange_templates/1`.
+      `label_suffix` is added to its label in `exchange_templates/1`;
+    * `:targets`: a To list (`Plugin.Targets.schema_field/2`), walked as a
+      list whose rows' `to` are `:target`s; a `call/3` plugin's outputs go
+      through its rows (`Plugin.CallAdapter`).
 
   A `:list` field whose `item` holds `fields` is walked item by item, and its
   `item_label` names each item (`"Set value"` gives `"Set value 2"`). A field
@@ -150,7 +153,7 @@ defmodule AlterneraProxy.Plugin.Signature do
         {:template, {:ok, text}} when is_binary(text) ->
           template(field, text, field_at, label, acc)
 
-        {nil, {:ok, items}} when is_list(items) ->
+        {role, {:ok, items}} when role in [nil, :targets] and is_list(items) ->
           items(field, items, field_at, acc)
 
         _other ->

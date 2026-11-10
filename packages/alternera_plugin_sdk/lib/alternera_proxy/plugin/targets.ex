@@ -138,6 +138,10 @@ defmodule AlterneraProxy.Plugin.Targets do
     %{
       key: "targets",
       type: :list,
+      # The To list (`Plugin.Signature`): each row's `to` is a place the
+      # step writes, and a `call/3` plugin's outputs go through the rows
+      # (`Plugin.CallAdapter`).
+      role: :targets,
       required: false,
       description:
         "The To list, instead of `target`: which of the step's outputs " <>
@@ -165,7 +169,7 @@ defmodule AlterneraProxy.Plugin.Targets do
                     "to write (a header name, any case); without it the whole set, to a variable."
               )
           },
-          Location.schema_field("to", "Where the row writes.")
+          Map.put(Location.schema_field("to", "Where the row writes."), :role, :target)
         ]
       }
     }

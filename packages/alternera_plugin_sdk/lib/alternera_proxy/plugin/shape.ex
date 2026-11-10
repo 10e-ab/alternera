@@ -9,7 +9,8 @@ defmodule AlterneraProxy.Plugin.Shape do
   The step's opts are the plugin's own. What the model needs besides is the
   host's, kept beside them on the step: `extras/2`, from the stored
   settings, gives `%{signature: …}`, with `on_refusal: …` for a plugin that
-  declares `refuses:`, and nil for a plugin of phases. The host passes those
+  declares `refuses:`, `targets: rows` for one whose schema has a To list
+  (`Plugin.Targets`), and nil for a plugin of phases. The host passes those
   extras back to `run/6` and the answers below, and `init/2` or the
   plugin's `load/1` checks settings with the model's own keys taken off.
   """
@@ -17,13 +18,19 @@ defmodule AlterneraProxy.Plugin.Shape do
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Signature
+  alias AlterneraProxy.Plugin.Targets
 
   @phases [:request, :request_body, :response, :response_body]
   @signature_flags [:exchange?, :neutral?, :follows?, :keeps_request_body?]
   @trait_flags [:any_phase?, :body_required?, :stoppable?, :run_in_task?, :body_handles?]
 
   @type extras ::
-          nil | %{required(:signature) => Signature.t(), optional(:on_refusal) => String.t()}
+          nil
+          | %{
+              required(:signature) => Signature.t(),
+              optional(:on_refusal) => String.t(),
+              optional(:targets) => [Targets.row()]
+            }
 
   @doc "The plugin's shape."
   @spec of(module()) :: :phases | :call
@@ -46,14 +53,36 @@ defmodule AlterneraProxy.Plugin.Shape do
 
       refuses?(module) ->
         {on_refusal, rest} = CallAdapter.pop_on_refusal(settings)
+
         %{signature: signature(module, rest), on_refusal: on_refusal}
+        |> with_targets(module, rest)
 
       true ->
-        %{signature: signature(module, settings)}
+        with_targets(%{signature: signature(module, settings)}, module, settings)
     end
   end
 
   defp signature(module, settings), do: module.__signature__(settings)
+
+  # A plugin whose schema has a To list (`role: :targets`,
+  # `Targets.schema_field/2`) gets its rows parsed once, here, for the
+  # adapter to route `call/3`'s outputs through (`targets`). Settings
+  # whose rows do not parse are ones `init/1` refuses; they route nothing.
+  defp with_targets(extras, module, settings) when is_map(settings) do
+    if Enum.any?(module.settings_schema(), &(Map.get(&1, :role) == :targets)) do
+      direction = extras.signature.direction || :request
+      settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
+      case Targets.parse(settings, module.outputs(), direction) do
+        {:ok, rows} -> Map.put(extras, :targets, rows)
+        {:error, _refused_by_init} -> Map.put(extras, :targets, [])
+      end
+    else
+      extras
+    end
+  end
+
+  defp with_targets(extras, _module, _settings), do: extras
 
   @doc """
   The plugin's `init/1` over the settings without the model's own keys,

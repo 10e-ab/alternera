@@ -5632,8 +5632,9 @@ wrote. The kinds:
   `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
   skipped with the reason, a Respond or Fail placed in the body phase
   (`any_phase?/1`) answers or fails, and on the request side a step whose
-  plugin says the body is required (`body_required?/1`, Validate, read
-  once by `Prepare` through `Plugin.Shape.flag/4` onto the step) runs
+  plugin says the body is required (`body_required: true` or
+  `body_required?/1`, Validate, read once by `Prepare` through
+  `Plugin.Shape.flag/4` onto the step) runs
   with `:unheld` in its context and fails. A bodiless response
   (`run_body/6`'s `bodiless: true`) does not check a Validate.
 * `:size`, a body over the tenant's `body_inspect_max_bytes` or a

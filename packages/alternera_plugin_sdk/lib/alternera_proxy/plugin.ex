@@ -65,8 +65,8 @@ defmodule AlterneraProxy.Plugin do
   through:
 
     * `call/3`'s results (`c:call/3`) are only added to, never removed or
-      changed: `{:ok, writes[, summary]}`, `{:respond, answer, writes[,
-      summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
+      changed: `{:ok, writes[, summary[, %{outputs: values}]]}`,
+      `{:respond, answer, writes[, summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
       type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
       `{:return, value}` and a failure (`t:call_failure/0`), whose map
       takes only the keys listed there. Any other result fails the step
@@ -83,7 +83,7 @@ defmodule AlterneraProxy.Plugin do
       what the signature derives (the phase, `neutral?`, `follows?`) gets
       no option;
     * the schema keys a `Plugin.Signature` is derived from (`role`, with
-      the roles `:location`, `:target` and `:template`, `secrecy`,
+      the roles `:location`, `:target`, `:template` and `:targets`, `secrecy`,
       `label_suffix`, `item_label`) are only added to, and so are the
       part entries `Plugin.Signature.part_entry/1` takes;
     * `Plugin.Inputs`' `read/2`, `resolve/2` (by the template's settings
@@ -95,7 +95,8 @@ defmodule AlterneraProxy.Plugin do
       (`t:AlterneraProxy.Plugin.Location.view/0`), and none is renamed,
       removed or changes its type. A `call/3` plugin may rely on
       `tenant_id`, `pipeline_id`, `pipeline_name`, `step`, `phase`,
-      `time_left_ms` and `dry_run?`, and a holding one on `owner` and
+      `time_left_ms` and `dry_run?`, a `body_required:` one on `unheld`
+      (why its body was not held, when it was not), and a holding one on `owner` and
       `per_call?` besides, and in `leave/3` on `inputs`, the exchange at
       its Close; it reads the exchange through `Plugin.Inputs`,
       never the view itself;
@@ -501,6 +502,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:body_max_bytes) => non_neg_integer() | nil,
           optional(:provisional?) => boolean(),
           optional(:dry_run?) => boolean(),
+          optional(:unheld) => String.t(),
           optional(:directives) => directives(),
           optional(:error) => struct() | nil,
           optional(:content_type) => String.t() | nil,
@@ -555,14 +557,26 @@ defmodule AlterneraProxy.Plugin do
   @typedoc """
   How a `call/3` step fails: a type (`Pipelines.Runner.Error`'s, or the
   plugin's own) and a message, and with a map only these keys:
-  `status`, the HTTP status the error answer takes (100..599). Each later
-  key lands with the first plugin that needs it, listed here then; any
-  other key, and any other shape, fails the step `invalid_result`
+  `status`, the HTTP status the error answer takes (100..599), and
+  `outputs`, the step's outputs (`t:outputs/0`), which its To rows pick
+  from for the error's `outputs` (`${error.outputs.…}`). Each later key
+  lands with the first plugin that needs it, listed here then; any other
+  key, and any other shape, fails the step `invalid_result`
   (`Plugin.CallAdapter`).
   """
   @type call_failure ::
           {:error, atom() | String.t(), String.t()}
-          | {:error, atom() | String.t(), String.t(), %{optional(:status) => 100..599}}
+          | {:error, atom() | String.t(), String.t(),
+             %{optional(:status) => 100..599, optional(:outputs) => outputs()}}
+
+  @typedoc """
+  A `call/3` step's outputs: each name one its `outputs/0` registers, with
+  the value this run produced (a keyed output's value is a map of key to
+  value). The runner keeps them as `steps.<id>.*`, and the step's To list
+  (`Plugin.Targets`, a schema field with `role: :targets`) writes them
+  where its rows say, after the step's own writes.
+  """
+  @type outputs :: %{String.t() => term()}
 
   @typedoc """
   The results of a step that opens the rest of the exchange and of its
@@ -770,6 +784,7 @@ defmodule AlterneraProxy.Plugin do
   @callback call(AlterneraProxy.Plugin.Inputs.t(), opts(), context()) ::
               {:ok, writes()}
               | {:ok, writes(), map()}
+              | {:ok, writes(), map(), %{outputs: outputs()}}
               | {:respond, answer(), writes()}
               | {:respond, answer(), writes(), map()}
               | {:hold, term()}
