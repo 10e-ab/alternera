@@ -373,6 +373,14 @@ defmodule AlterneraProxy.Testing.TestDocument do
   end
 
   # Stored as a list; an older map shape is read in its keys' number order.
+  @doc """
+  A test's stored `conditions` (a map keyed by index, or a list) as the
+  ordered list of rows the document and its text hold, each row with string
+  keys and, when it came from a map, its key under `"_key"`.
+  """
+  @spec condition_rows(term()) :: [map()]
+  def condition_rows(conditions), do: condition_list(conditions)
+
   defp condition_list(conditions) when is_list(conditions), do: Enum.map(conditions, &stringify/1)
 
   defp condition_list(conditions) when is_map(conditions) do

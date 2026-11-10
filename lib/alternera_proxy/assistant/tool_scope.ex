@@ -53,6 +53,9 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :list_pipeline_executions,
     :search_pipeline_executions,
     :list_test_executions,
+    # Matches mock and spy changes against recorded requests: which test a
+    # request reaches is a fact about the request.
+    :replay_test_changes,
     :list_scenario_executions,
     :get_passthrough_stats,
     :get_pool_stats,
@@ -256,6 +259,16 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :create_test,
     :update_test,
     :delete_test,
+    # Search, references and lint across every mock and spy, as get_test
+    # shows them (masked); lint reads execution counts, not executions.
+    :grep_tests,
+    :find_test_references,
+    :lint_tests,
+    # Several tests as one: previews save nothing; the save asks.
+    :check_test_changes,
+    :rename_in_tests,
+    :replace_in_tests,
+    :save_test_changes,
     :list_scenarios,
     :get_scenario,
     :create_scenario,
@@ -402,6 +415,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       # a variable is read by live pipelines and auth profiles.
       :create_test,
       :update_test,
+      :save_test_changes,
       # A review verdict is the save: no draft, and a dismissal hides the
       # change from later checks. Restoring one writes at once too.
       :apply_review_verdict,

@@ -96,7 +96,7 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
-| Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`       | Writes need `test_admin` or above            |
+| Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`, `grep_tests`, `lint_tests`, `save_test_changes` | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
 | Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
@@ -249,6 +249,54 @@ which then sends the stored body.
 `get_test_guide` returns a short guide to writing one, with examples:
 the condition rows, a mock's answer and its response script, and a spy's
 assertions.
+
+### Working with many mocks and spies at once
+
+`list_tests` answers short rows in the order the proxy tries the tests
+(priority, then the oldest first): name, host, each condition on one
+line, status and when it was last saved, with `total` and `truncated`
+when there are more than `limit`. `detail: true` answers each test whole.
+
+Three tools read every mock and spy in one call, showing values the
+tenant masks masked, as `get_test` does:
+
+- `grep_tests` searches the text of every test for a pattern, as the
+  editor's **Text** layout shows it, and names the test, the line and the
+  field of each hit.
+- `find_test_references` lists the tests that name a host (or take it
+  through their host pattern), whose path conditions match a path, or
+  that name a header, a query parameter, a `{{VARIABLE}}`, an
+  environment or a label. Without a name it lists every name of that
+  kind with how many tests use it.
+- `lint_tests` lists what looks wrong, each with a severity: a test that
+  an earlier one always answers first (`shadowed`) or that matches the
+  same requests as an earlier one (`duplicate`), a condition that matches
+  nothing, a variable or environment that no longer exists, a test
+  without conditions, and a test no request matched in `days` days. A
+  finding with a `fix` can be applied by passing its `fix` to
+  `save_test_changes` as `lint_fixes`. Disabling a shadowed test leaves
+  the requests its conditions match answered as before; a request that
+  names it in its test-id header is no longer answered by it.
+
+To change several tests together, `get_test` with `as_text: true` gives
+a test as text, and `check_test_changes` takes the new texts
+(`changes: [{test, text}]`, `{text, create: true}` for a new test,
+`{test, delete: true}` to delete one) and shows each test's changed
+lines without saving. `rename_in_tests` previews renaming a host, a
+header, a query parameter, a `{{VARIABLE}}` (the references only: the
+variable itself is renamed with `update_variable`) or a label key in
+every test, and `replace_in_tests` a pattern replaced in every test's
+text. `replay_test_changes` runs any of these against the newest
+recorded requests and lists the ones that would reach another test, or
+the same mock with a different answer, by exchange id. It reads
+recorded requests, so the in-app assistant has it only where the tenant
+lets it read traffic, and a key that reads masked values cannot replay a
+condition on a masked header.
+
+`save_test_changes` saves the same arguments in one go: every test or
+none. A test changed since it was read is refused, and so is the whole
+set. Its result carries `undo`; pass that back as `undo` to restore the
+tests as they were, unless one was saved again since.
 
 ### Building a pipeline from a program
 

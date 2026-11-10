@@ -70,7 +70,10 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
       search_http_proxy_logs get_http_exchange_body get_http_traffic_timeline
       describe_search_fields create_test_from_exchange
     ),
-    tests: ~w(list_test_executions create_test_from_exchange delete_test match_test_pipelines),
+    tests: ~w(
+      list_test_executions create_test_from_exchange delete_test match_test_pipelines
+      grep_tests lint_tests check_test_changes save_test_changes
+    ),
     pipelines: ~w(
       list_pipeline_tests get_pipeline_test create_pipeline_test run_pipeline_tests
       list_pipeline_executions list_pipeline_releases

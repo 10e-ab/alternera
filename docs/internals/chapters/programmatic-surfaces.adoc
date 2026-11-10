@@ -184,6 +184,7 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `ProxyTools` | Searching HTTP exchanges and fetching bodies.
 | `ObservabilityTools` | WebSocket sessions and messages, pipeline executions, certificate errors, passthrough statistics, connections, notifications.
 | `TestingTools` | Mocks, spies, probes and scenarios, including creating a test from an exchange.
+| `TestExploreTools`, `TestRefactorTools` | Every mock and spy at once: searching their text, finding what names a host, path, header, variable or label, linting them, and checking, replaying and saving changes to several in one transaction.
 | `PipelinesTools` | Pipelines, their executions, compilation and active versions; describing, validating, previewing and match-testing pipelines; running a step from the preview and keeping or dropping its output.
 | `SettingsTools` | Reading and updating tenant settings by group.
 | `CertificateTools`, `ReverseProxyTools` | Tenant CAs, upstream CAs, upstream identities, access certificates, reverse sites and server certificates; `CertificateTools` also carries the super-admin tenant CRUD tools.
@@ -205,7 +206,7 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 174 tools and routes
+and listed as unrouted. Today the domain declares 276 tools and routes
 every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments
@@ -589,6 +590,73 @@ serves and evaluates.
 on saving it with `update_test`. It writes the body's values, so it is
 built from the test as `TestMasking.mask/2` shows it to the caller: a body
 masking changed is left out, and the script then sends the stored one.
+
+`TestExploreTools` and `TestRefactorTools` read all of a tenant's mocks
+and spies at once (`Testing.Explore.read_tests/2`: the caller's actor, in
+the matcher's order of priority then age, probes left out while
+`Features.probes_enabled?/0` is false). A test's text is the test
+editor's Text layout (`Testing.TestText.render/1`) of the test masked
+for the caller (`TestMasking.mask/2`), which `get_test` with `as_text`
+also returns. `grep_tests` runs a regex per line of every text through
+`RegexCache.run_compiled/2` under its match limit, on a line's first
+2,000 bytes, and stops after 5,000 ms with `timed_out: true`; each hit
+names its test and its top-level field, and inside `conditions` or
+`response_headers` the item's index. `find_test_references` reads the
+stored fields instead (`Explore.references/4`): host patterns through
+`HostPattern.match?/3`, path rows through `ConditionEvaluator`, header and
+query names in rows, response headers, the source request and assertions,
+`{{NAME}}` variables, environment ids and label keys. `lint_tests`
+(`Explore.Lint`) follows the matcher's order: `shadowed` and `duplicate`
+are proved only where an earlier enabled test of the same type takes every
+host the later one does and each of its enabled rows is one of the later
+one's, or a `path`/`url` `starts_with` prefix of it; `no_traffic` counts
+`test_executions` per test by the UUIDv7 id since `days` ago and is left
+out when the tenant has none in the window. `shadowed`, `duplicate`
+(disable the later test) and `missing_environment` (clear the id) carry a
+`fix`.
+
+A change set (`Mcp.TestChangeSet`) is a list of texts to update, create
+or delete, or the documents `Mcp.TestChangePlans` builds for a rename, a
+replace, lint fixes or an undo, rebuilt from the stored tests on every
+call, so a preview and the save of the same arguments agree. A text is
+laid over the stored test with `TestText.merge/3`, so a value still shown
+masked keeps the stored one, and each test is checked with
+`TestText.check/3` before anything is written; a type change is refused.
+`save_test_changes` writes the set inside `Ash.transact/2`, creations,
+updates (each against its `expected_updated_at`, else the `updated_at` it
+was read at) and deletions (the same comparison, made against the row
+the transaction reads) in that order, with the write context
+`matcher_refresh: :deferred`; when the transaction ends, committed or
+rolled back, `TestMatcher.invalidate_for_tenant/1` runs once and the
+compiled tests' enabled overlay is set from the stored rows. A test whose
+body is kept in a file is refused in a set of more than one change: its
+write releases the old file inside the transaction, which a rollback
+would not bring back. The save returns `undo`: each test's count of
+`Test.Version` records before and after. `TestChangePlans.undo/2` rebuilds
+the earlier version's text fields from `Testing.TestVersions`, deletes a
+test the save created and recreates one it deleted with its id, refusing
+any test saved again since. `replay_test_changes` (`Mcp.TestReplay`)
+matches the newest exchanges of the last `hours` (at most 200) with
+`TestMatcher.matches?/2` against the enabled mocks, then spies, before and
+after the change, and lists by id the exchanges that reach another test
+or the same mock with other answer fields. It reads no body and no
+signed-in caller, so a change with a request-body, `proxy_user`,
+`caller_group` or `caller_scope` row is refused, and a caller who
+reads masked cannot replay a row on a header or query parameter the tenant masks, or one
+that can reach a URL's query string (a `url` row other than an
+`equals_without_query`, or an `equals` or `starts_with` whose pattern
+stops before any `?`; a `path` row's `equals_with_query`). Its `host`
+filter compares only the URL's host and port (a SQL `substring` past any
+`user:pass@`, up to the first `/`, `?` or `#`) and refuses a value
+holding one of those or an `@`, so the count it returns cannot probe
+credentials, a path or a query value. A test that raises while matched
+is logged, passed over as a non-match and named under
+`unevaluable_tests`; an exchange whose URL cannot be read back as a
+request is logged and listed under `skipped_exchanges`. An enabled test the
+change leaves alone but whose rows replay could not evaluate so (the
+same rules) is left out of both sides and named under
+`left_out_tests`, so it neither wins in the wrong place nor shows a
+masked reader whether its row matched.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
