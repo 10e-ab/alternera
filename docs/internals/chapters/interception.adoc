@@ -29,10 +29,12 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | A tenant's own recipes (table `pipeline_recipes`), their cached list
   and the check that saves one only with a passing test.
 
-| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
-| The plugin behaviour, the registry of installed plugins, the built-in
-  plugins and Transform's settings. Rewrite (`Plugins.Rewrite`) is in its
-  package (xref:plugins.adoc#rewrite-plugin[Rewrite]), as Validate JSON
+| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
+| The plugin behaviour, the registry of installed plugins and the built-in
+  plugins. Rewrite (`Plugins.Rewrite`) is in its package
+  (xref:plugins.adoc#rewrite-plugin[Rewrite]), Transform
+  (`Plugins.Transform`) and its settings in theirs
+  (xref:plugins.adoc#transform-plugin[Transform]), as Validate JSON
   (`Plugins.Validate`) and its JSON Schema checks are in theirs
   (xref:plugins.adoc#validate-plugin[Validate JSON]).
 
@@ -998,7 +1000,8 @@ error is listed as a request step, as `FlowCheck` checks it.
 
 `Pipelines.PluginRegistry` is the registry: two compiled-in lists and one
 configured list. The
-shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-plugin[Rewrite]), `Plugins.Transform`,
+shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-plugin[Rewrite]), `Plugins.Transform`
+(xref:plugins.adoc#transform-plugin[Transform]),
 `Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`

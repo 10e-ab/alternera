@@ -1,0 +1,71 @@
+[[transform-plugin]]
+== Transform
+
+`packages/alternera_plugin_transform` holds the Transform step plugin
+(`Plugins.Transform`) with its settings shape (`Transform.Settings`), its
+body actions (`Transform.Body`), its body filter (`Transform.Filter`) and
+its pattern helper (`Transform.Regex`). It depends on the SDK alone; its
+editor is the proxy's built-in one, shared with Rewrite
+(`{:builtin, :transform}`). Transform is written in the plugin model
+(xref:plugins.adoc#plugin-sdk-shapes[The plugin model]) with `streams:
+true` and `writes_url: true`: it defines `call/3`, `signature/2` and
+`stream_hold/1`, and nothing the signature answers.
+
+A step's settings are a required `"direction"`, an `"actions"` list of
+body actions without a `type`, and the optional `"source"`, `"target"`
+(or a one-row `"targets"` To list, read back as the `"target"` it names,
+`Targets.single_target/2`) and `"content_type"`. `source` and `target`
+are `Plugin.Location` objects that default to the direction's whole
+body; `init/1` refuses one the direction may not read or write
+(`Location.allowed/3`), and a URL target on a step that reads the
+request body, whose request line has gone by then. `load/1` skips an
+action `init/1` would refuse and names it, keeping the others at their
+stored places (`indexed`), the places their templates have in the
+signature.
+
+The signature reads `source` (role `:location`) and writes `target` (the
+To list's single-row form, role `:targets`); `signature/2` adds the
+direction's body for a default one, and a write of the message's
+`Content-Type` when the step has a content type and writes that body. The
+action values (`value`, `replacement`) are templates without a label, of
+the default secrecy. So the phase, `neutral?`, `follows?` and
+`keeps_request_body?` follow from the signature: the side's body phase
+when the source or the target is that body, the side's head phase
+otherwise, and the request body kept for a response step whose source is
+it. A step with both defaults and no action touches nothing and runs in
+its head phase, writing nothing.
+
+`call/3` resolves the values that hold a reference (`Inputs.resolve/2`,
+by stored place; a value without one is taken as it is, which `init/1`
+works out once). A step on its own body, in its body phase, answers
+`{:stream, first, {Transform.Filter, state}, writes}`, the writes the
+`Content-Type` only. Actions that are all `replace`, `append` and
+`prepend`, none of whose values names a secret, stream:
+`Transform.Body.filter/1` folds them into a prefix (`first`), whether the
+body goes on, and a suffix (the finish). Any other action, and a value
+naming a secret (a held request body has its secret references resolved
+as it leaves the proxy, a streamed one would not), makes the step hold
+(`stream_hold/1`); the filter then gathers the body and runs
+`Transform.Body.apply/2` on it at its finish. The finish's summary is
+`skipped`, the actions that could not apply, with why.
+
+A step with a source or target elsewhere holds too and answers writes:
+it reads the source (`Inputs.read/2`), runs the actions on it (a
+non-string value as JSON text, decoded back when it still is JSON) and
+answers `{:ok, writes, summary, %{outputs: %{"body" => value}}}`. Its To
+row writes the output to the target (`Plugin.CallAdapter`); without a
+`target` the step writes its direction's body itself. A content type goes
+with the writes, where `CallAdapter` makes it the body's content type. A
+source with nothing there, or one that cannot be read, is `{:skip,
+reason}`. The summary holds `skipped`, `source` and `target` (described),
+and the header marks the recording and the masking read: a header copied
+into a variable, a context name or an outer pipeline parameter marks it
+(`header_vars`, keyed by `Location.mark_key/1`), and the `body` output
+(`header_outputs`). Everything but `skipped` is worked out when the step
+is prepared.
+
+`regex_replace` matches through `Transform.Regex`: the compiled pattern
+is kept in the SDK's `Provisional.Cache` under `"transform"`, and the
+matches are walked once with `:re.run/3` under a match limit of 100,000
+before `Regex.replace/3` replaces them, so a pattern that ran past it is
+logged and skipped rather than read as no match.
