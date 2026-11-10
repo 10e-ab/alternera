@@ -68,13 +68,22 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       replayed = Enum.map(exchanges, &replay_one(&1, before, later, old_by_id, new_by_id))
       differ = for {:differ, row, _broken} <- replayed, do: row
       skipped = for {:skipped, id} <- replayed, do: id
-      broken = for {_kind, _row, broken} <- replayed, id <- broken, uniq: true, do: id
+
+      broken =
+        for {_kind, _row, broken} <- replayed, {id, error} <- broken, reduce: %{} do
+          acc -> Map.put_new(acc, id, error)
+        end
+
+      log_unevaluable(broken)
       read = length(exchanges) - length(skipped)
 
       {:ok,
        %{replayed: read, same: read - length(differ), differ: differ}
        |> put_unless_empty(:skipped_exchanges, skipped)
-       |> put_unless_empty(:unevaluable_tests, unevaluable(broken, old_by_id, new_by_id))
+       |> put_unless_empty(
+         :unevaluable_tests,
+         unevaluable(Map.keys(broken), old_by_id, new_by_id)
+       )
        |> none(exchanges, hours)}
     end
   end
@@ -87,7 +96,7 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       {:ok, request} ->
         {old, broken_before} = winner(before, request)
         {new, broken_after} = winner(later, request)
-        broken = Enum.uniq(broken_before ++ broken_after)
+        broken = broken_before ++ broken_after
 
         case differences(old, new, old_by_id, new_by_id) do
           [] ->
@@ -106,6 +115,12 @@ defmodule AlterneraProxy.Mcp.TestReplay do
 
       :error ->
         {:skipped, to_string(exchange.id)}
+    end
+  end
+
+  defp log_unevaluable(broken) do
+    for {id, error} <- broken do
+      Logger.warning("replay_test_changes: test #{id} could not be evaluated: #{inspect(error)}")
     end
   end
 
@@ -176,8 +191,10 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   # Whether a row's comparison can reach the query string. The matcher
   # builds a url row's actual value with the query (except under
   # `equals_without_query`), so only an equals or starts_with whose pattern
-  # stops before any `?` is blind to it; a contains, ends_with or regex is
-  # not, `?` or no `?`. A path row sees the query only under
+  # stops before any `?` is blind to its content; a contains, ends_with or
+  # regex is not, `?` or no `?`. Such an equals still matches only a URL
+  # without a query, so it tells a masked reader that a query exists, never
+  # what it holds. A path row sees the query only under
   # `equals_with_query`.
   defp reads_query?("url", row) do
     pattern = to_string(row["pattern"] || row["value"])
@@ -251,20 +268,18 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       case matches?(test, request) do
         true -> {:halt, {test, broken}}
         false -> {:cont, {nil, broken}}
-        :error -> {:cont, {nil, [to_string(test.id) | broken]}}
+        {:error, error} -> {:cont, {nil, [{to_string(test.id), error} | broken]}}
       end
     end)
   end
 
+  # Logged once per test per replay (`log_unevaluable/1`), not once per
+  # exchange: a test that raises on every request would otherwise log 200
+  # lines.
   defp matches?(test, request) do
     TestMatcher.matches?(test, request) == true
   rescue
-    error ->
-      Logger.warning(
-        "replay_test_changes: test #{test.id} could not be evaluated: #{inspect(error)}"
-      )
-
-      :error
+    error -> {:error, error}
   end
 
   defp label(nil), do: nil
