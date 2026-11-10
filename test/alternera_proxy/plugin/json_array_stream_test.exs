@@ -118,4 +118,37 @@ defmodule AlterneraProxy.Plugin.JsonArrayStreamTest do
       assert Enum.map(elements, &Jason.decode!/1) == Jason.decode!(text)
     end
   end
+
+  # The scan carries an element's text, a string and an escape across
+  # pieces; pretty-printed whitespace sits around and between elements.
+  property "pretty-printed arrays cut into many small pieces split the same" do
+    check all(
+            values <-
+              list_of(
+                one_of([
+                  string(:printable, max_length: 8),
+                  list_of(string(:printable, max_length: 4), max_length: 3),
+                  map_of(string(:printable, max_length: 3), string(:printable, max_length: 4),
+                    max_length: 3
+                  )
+                ]),
+                max_length: 5
+              ),
+            sizes <- list_of(integer(1..7), min_length: 1)
+          ) do
+      text = Jason.encode!(values, pretty: true)
+
+      assert {:ok, elements} = run(pieces(text, Stream.cycle(sizes)))
+      assert Enum.map(elements, &Jason.decode!/1) == values
+    end
+  end
+
+  defp pieces(<<>>, _sizes), do: []
+
+  defp pieces(text, sizes) do
+    [size] = Enum.take(sizes, 1)
+    size = min(size, byte_size(text))
+    <<piece::binary-size(^size), rest::binary>> = text
+    [piece | pieces(rest, Stream.drop(sizes, 1))]
+  end
 end

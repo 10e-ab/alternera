@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback stream_start(term()) :: term()
   @callback stream_chunk(term(), iodata()) :: term()
   @callback stream_finish(term()) :: term()
+  @callback stream_abort(term(), String.t()) :: :ok
   @callback stream_outcomes(term(), term()) :: term()
   @callback stream_failed(term(), stream_failure()) :: term()
   @callback stream_body_failure?(stream_failure()) :: boolean()
@@ -194,6 +195,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   def stream_start(filters), do: impl().stream_start(filters)
   def stream_chunk(filters, chunk), do: impl().stream_chunk(filters, chunk)
   def stream_finish(filters), do: impl().stream_finish(filters)
+  def stream_abort(filters, reason), do: impl().stream_abort(filters, reason)
   def stream_outcomes(outcomes, summaries), do: impl().stream_outcomes(outcomes, summaries)
   def stream_failed(outcomes, failure), do: impl().stream_failed(outcomes, failure)
   def stream_body_failure?(failure), do: impl().stream_body_failure?(failure)

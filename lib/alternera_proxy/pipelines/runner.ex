@@ -1744,28 +1744,35 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec stream_start([stream_filter()]) ::
           {binary(), [stream_filter()]} | {:error, stream_failure()}
   def stream_start(filters) do
-    filters
-    |> Enum.reduce_while({[], <<>>}, fn filter, {done, input} ->
-      case feed(filter, input) do
-        {:error, _reason} = error ->
-          {:halt, error}
+    chain(filters, <<>>, [], fn filter, input ->
+      with {mid, filter} <- feed(filter, input) do
+        out = IO.iodata_to_binary([filter.first, mid])
 
-        {mid, filter} ->
-          out = IO.iodata_to_binary([filter.first, mid])
+        filter = %{
+          filter
+          | first: [],
+            bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)
+        }
 
-          filter = %{
-            filter
-            | first: [],
-              bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)
-          }
-
-          {:cont, {[filter | done], out}}
+        {out, filter}
       end
     end)
-    |> then(fn
-      {:error, _reason} = error -> error
-      {done, out} -> {out, Enum.reverse(done)}
-    end)
+  end
+
+  # The filters in order, each one's output the next one's input. A filter
+  # that cannot go on ends the stream: every filter of the chain is aborted
+  # (`stream_abort/2`), the failed one too, since none will finish.
+  defp chain([], out, done, _step), do: {out, Enum.reverse(done)}
+
+  defp chain([filter | rest] = left, input, done, step) do
+    case step.(filter, input) do
+      {:error, _failure} = error ->
+        stream_abort(Enum.reverse(done, left), "failed")
+        error
+
+      {out, filter} ->
+        chain(rest, out, [filter | done], step)
+    end
   end
 
   @doc """
@@ -1778,19 +1785,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec stream_chunk([stream_filter()], binary()) ::
           {binary(), [stream_filter()]} | {:error, stream_failure()}
-  def stream_chunk(filters, chunk) do
-    filters
-    |> Enum.reduce_while({[], chunk}, fn filter, {done, input} ->
-      case feed(filter, input) do
-        {:error, _reason} = error -> {:halt, error}
-        {out, filter} -> {:cont, {[filter | done], out}}
-      end
-    end)
-    |> then(fn
-      {:error, _reason} = error -> error
-      {done, out} -> {out, Enum.reverse(done)}
-    end)
-  end
+  def stream_chunk(filters, chunk), do: chain(filters, chunk, [], &feed/2)
 
   @doc """
   Finishes the filters: what goes out after the body (each filter's last
@@ -1803,29 +1798,57 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec stream_finish([stream_filter()]) ::
           {binary(), %{term() => map()}} | {:error, stream_failure()}
-  def stream_finish(filters) do
-    filters
-    |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
-      with {mid, filter} <- feed(filter, input),
-           {:ok, last, summary, finish} <- finish_filter(filter) do
-        last = filter |> client_piece(last) |> IO.iodata_to_binary()
+  def stream_finish(filters), do: finish_chain(filters, <<>>, [])
 
-        summary =
-          Map.merge(summary, %{
-            bytes_in: filter.bytes_in,
-            bytes_out: filter.bytes_out + byte_size(last),
-            time_us: filter.time_us + finish.us,
-            reductions: filter.reductions + finish.reductions
-          })
+  # The filters finished in order. One that cannot finish ends the stream:
+  # it and the filters after it, which never got to their finish, are
+  # aborted (`stream_abort/2`); the ones before it finished.
+  defp finish_chain([], out, summaries), do: {out, Map.new(summaries)}
 
-        {:cont, {[{filter.key, summary} | summaries], mid <> last}}
-      else
-        {:error, _reason} = error -> {:halt, error}
+  defp finish_chain([filter | rest] = left, input, summaries) do
+    with {mid, filter} <- feed(filter, input),
+         {:ok, last, summary, finish} <- finish_filter(filter) do
+      last = filter |> client_piece(last) |> IO.iodata_to_binary()
+
+      summary =
+        Map.merge(summary, %{
+          bytes_in: filter.bytes_in,
+          bytes_out: filter.bytes_out + byte_size(last),
+          time_us: filter.time_us + finish.us,
+          reductions: filter.reductions + finish.reductions
+        })
+
+      finish_chain(rest, mid <> last, [{filter.key, summary} | summaries])
+    else
+      {:error, _failure} = error ->
+        stream_abort(left, "failed")
+        error
+    end
+  end
+
+  @doc """
+  Ends `filters` that will not finish, for `reason` (a filter that failed,
+  a client gone, an upstream that broke off): each streaming step's
+  `stream_abort/2`, when its plugin exports one, so a filter frees what it
+  holds. The doors call it for a stream they drop before
+  `stream_finish/1`; `stream_start/1`, `stream_chunk/2` and
+  `stream_finish/1` call it themselves for a filter that fails. Nothing
+  depends on it: an abort that raises is logged and the next one runs.
+  """
+  @spec stream_abort([stream_filter()], String.t()) :: :ok
+  def stream_abort(filters, reason) when is_list(filters) do
+    Enum.each(filters, fn %{module: module, state: state} = filter ->
+      if Code.ensure_loaded?(module) and function_exported?(module, :stream_abort, 2) do
+        try do
+          module.stream_abort(reason, state)
+        catch
+          kind, error ->
+            Logger.error(
+              "Pipeline step #{inspect(filter.step.step_id)} (#{inspect(module)}) raised in " <>
+                "stream_abort/2: #{Exception.format_banner(kind, error, __STACKTRACE__)}"
+            )
+        end
       end
-    end)
-    |> then(fn
-      {:error, _reason} = error -> error
-      {summaries, out} -> {out, Map.new(summaries)}
     end)
   end
 
@@ -1852,8 +1875,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   def stream_outcomes(outcome, _summaries), do: outcome
 
-  defp streamed_outcome(outcome, %{@stream_skip => reason}),
-    do: %{outcome | outcome: :skipped, summary: %{reason: reason}}
+  # A skip at the finish keeps what the start wrote, its content type,
+  # as the held walk does.
+  defp streamed_outcome(outcome, %{@stream_skip => reason}) do
+    kept = Map.take(outcome.summary, [:content_type])
+    %{outcome | outcome: :skipped, summary: Map.put(kept, :reason, reason)}
+  end
 
   defp streamed_outcome(outcome, summary),
     do: Map.update!(outcome, :summary, &Map.merge(&1, Map.delete(summary, :reductions)))
@@ -6148,7 +6175,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan, init) do
     case AlterneraProxy.Plugin.check_content_type(type) do
       :ok ->
-        plan_filter(step, %{frame | content_type: type}, plan, first, state, init)
+        frame = %{frame | content_type: type}
+        plan_filter(step, frame, plan, first, state, Map.put(init, :content_type, type))
 
       {:error, reason} ->
         {:failed, step_error(step, frame, "invalid_content_type", reason), frame}
@@ -6179,8 +6207,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     filter = %{filter | first: client_piece(filter, first)}
 
+    # The content type its start set goes on the outcome, which a skip at
+    # the finish keeps (`streamed_outcome/2`).
+    summary = Map.take(init, [:content_type])
+
     out =
-      step |> outcome(frame, :streamed, %{}, nil) |> Map.put(:stream_key, filter.key)
+      step |> outcome(frame, :streamed, summary, nil) |> Map.put(:stream_key, filter.key)
 
     {:applied, put_stream_plan(frame, [filter | plan]), out}
   end
@@ -6372,7 +6404,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> with_view(step, fn -> body_view(frame, body) end)
 
     result =
-      step |> invoke(frame.phase, [body, step.opts, context], context) |> outside(step, context)
+      step
+      |> invoke(frame.phase, [body, step.opts, context], context)
+      |> outside(step, context)
+      |> skip_keeping()
 
     case result do
       {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
@@ -6386,8 +6421,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       when Body.is_body(new_body) ->
         applied_body(step, frame, Body.wrap(new_body), summary, extras)
 
-      {:skip, reason} ->
-        {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+      {:skip, reason, %{} = kept} ->
+        held_skip(step, frame, reason, kept)
 
       {:respond, answer, %{} = extras} ->
         responded(step, frame, answer, extras)
@@ -6413,6 +6448,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
+  end
+
+  # A skip keeps nothing, or (a streaming step's skip at its finish after
+  # its start set the content type) the content type: it stays, as it does
+  # when the body streams (`streamed_outcome/2`), and the outcome records it.
+  defp skip_keeping({:skip, reason}), do: {:skip, reason, %{}}
+  defp skip_keeping(result), do: result
+
+  defp held_skip(step, frame, reason, %{content_type: type}) do
+    case extra_content_type(type, frame.content_type) do
+      {:ok, type} ->
+        summary = %{reason: reason, content_type: type}
+        {:skip, %{frame | content_type: type}, outcome(step, frame, :skipped, summary, nil)}
+
+      {:error, error_type, message} ->
+        {:failed, step_error(step, frame, error_type, message), frame}
+    end
+  end
+
+  defp held_skip(step, frame, reason, kept) when kept == %{},
+    do: {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+
+  defp held_skip(step, frame, _reason, kept) do
+    message = "invalid result a skip keeping #{inspect(Map.keys(kept))}"
+    {:failed, step_error(step, frame, "invalid_result", message), frame}
   end
 
   # A step that set a content type or wrote other locations: the content

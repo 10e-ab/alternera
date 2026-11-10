@@ -261,7 +261,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   # `{:error, failure}`: each is tagged (`tag/1`).
   defp run_filters(plan, body, spool) do
     with {:ok, first, filters} <- tag(PipelineHook.stream_start(plan.filters)),
-         {:ok, spool} <- BodySpool.feed(spool, first),
+         {:ok, spool} <- spool |> BodySpool.feed(first) |> aborting(filters),
          {:ok, spool, filters} <- filter_pieces(Body.stream(body), spool, filters),
          {:ok, last, summaries} <- tag(PipelineHook.stream_finish(filters)),
          {:ok, spool} <- BodySpool.feed(spool, last),
@@ -287,12 +287,22 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   defp filter_pieces(pieces, spool, filters) do
     Enum.reduce_while(pieces, {:ok, spool, filters}, fn piece, {:ok, spool, filters} ->
       with {:ok, out, filters} <- tag(PipelineHook.stream_chunk(filters, piece)),
-           {:ok, spool} <- BodySpool.feed(spool, out) do
+           {:ok, spool} <- spool |> BodySpool.feed(out) |> aborting(filters) do
         {:cont, {:ok, spool, filters}}
       else
         error -> {:halt, error}
       end
     end)
+  end
+
+  # The spool failed before the filters finished: they free what they hold
+  # (`Runner.stream_abort/2`). A filter that failed was aborted where it
+  # failed.
+  defp aborting({:ok, _spool} = fed, _filters), do: fed
+
+  defp aborting(failed, filters) do
+    PipelineHook.stream_abort(filters, "the body's output could not be spooled")
+    failed
   end
 
   defp tag({:error, _failure} = error), do: error

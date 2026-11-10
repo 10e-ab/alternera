@@ -8907,7 +8907,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # Every failure carries the spool as it last stood (`out`): one that
     # has spilled to a file since it was opened is discarded with its file.
     with {:ok, first, filters} <- streamed_start(plan) |> with_spool(conn, out_spool),
-         {:ok, conn, out} <- send_streamed_upstream(state, conn, out_spool, first),
+         {:ok, conn, out} <-
+           state |> send_streamed_upstream(conn, out_spool, first) |> aborting(filters),
          {:ok, state, conn, acc, filters, out, trailers} <-
            pump_streamed_pieces(state, conn, reader, acc, filters, out),
          {:ok, last, summaries} <- streamed_finish(filters) |> with_spool(conn, out),
@@ -8949,7 +8950,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         end
 
       {:error, reason} ->
-        {:error, reason, conn, out}
+        aborting({:error, reason, conn, out}, filters)
     end
   end
 
@@ -8961,7 +8962,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         |> pump_decoded(state, conn, acc, filters, out)
 
       {:error, reason} ->
-        {:error, reason, conn, out}
+        aborting({:error, reason, conn, out}, filters)
     end
   end
 
@@ -8979,8 +8980,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp pump_decoded({:error, reason}, _state, conn, _acc, _filters, out),
-    do: {:error, reason, conn, out}
+  defp pump_decoded({:error, reason}, _state, conn, _acc, filters, out),
+    do: aborting({:error, reason, conn, out}, filters)
 
   # At most `left` bytes of the body: from `recv_buffer`, else read.
   defp take_request_bytes(%{recv_buffer: buffer} = state, left) when byte_size(buffer) > 0 do
@@ -9007,10 +9008,36 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     acc = Recording.capture_request_data(acc, piece)
 
     with {:ok, bytes, filters} <- streamed_chunk(filters, piece) |> with_spool(conn, out),
-         {:ok, conn, out} <- send_streamed_upstream(state, conn, out, bytes) do
+         {:ok, conn, out} <-
+           state |> send_streamed_upstream(conn, out, bytes) |> aborting(filters) do
       {:ok, conn, acc, filters, out}
     end
   end
+
+  # A streamed body dropped before its filters finished, for a reason of
+  # its own (a client gone, an upstream that broke off): the filters free
+  # what they hold (`Runner.stream_abort/2`). One that failed was aborted
+  # where it failed.
+  defp aborting({:error, {:stream_filter_failed, _failure}, _conn, _out} = error, _filters),
+    do: error
+
+  defp aborting({:error, reason, _conn, _out} = error, filters) do
+    PipelineHook.stream_abort(filters, abort_reason(reason))
+    error
+  end
+
+  defp aborting(result, _filters), do: result
+
+  # The same before the response body: its head, or the filters' first
+  # piece, could not go out.
+  defp aborting_head({:error, reason} = error, filters) do
+    PipelineHook.stream_abort(filters, abort_reason(reason))
+    error
+  end
+
+  defp aborting_head(result, _filters), do: result
+
+  defp abort_reason(reason), do: "the body broke off: #{failure_text(reason)}"
 
   # One piece to the upstream as a chunk (the head said chunked), and into
   # the spool for the recording. A piece the filters let nothing out of
@@ -9729,8 +9756,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     out_spool = streamed_spool(state, parsed, headers)
 
     with {:ok, first, filters} <- streamed_start(plan),
-         :ok <- send_inbound(state, build_buffered_response_head(parsed, status, head_headers)),
-         {:ok, out_spool} <- send_streamed(state, out_spool, first) do
+         :ok <-
+           state
+           |> send_inbound(build_buffered_response_head(parsed, status, head_headers))
+           |> aborting_head(filters),
+         {:ok, out_spool} <- state |> send_streamed(out_spool, first) |> aborting_head(filters) do
       if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
       fold0 = %{rec: acc, filters: filters, out: out_spool}
 
@@ -9852,6 +9882,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {:head_sent, inner} -> {:inbound_send_failed, inner}
         other -> other
       end
+
+    # The body ended before the filters finished (an upstream that broke
+    # off, a client gone): they free what they hold. A filter that failed
+    # was aborted where it failed.
+    case reason do
+      {:stream_filter_failed, _failure} -> :ok
+      other -> PipelineHook.stream_abort(fold.filters, abort_reason(other))
+    end
 
     {parsed, reason} =
       case reason do

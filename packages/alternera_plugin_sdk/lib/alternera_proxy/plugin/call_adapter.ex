@@ -52,7 +52,6 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
-  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Signature
@@ -407,10 +406,10 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @held_chunk_bytes 65_536
 
   @doc false
-  # Whether a step streams: true unless the plugin's optional `holds/1`
-  # names a reason for these opts.
+  # Whether a step streams: true unless the plugin's optional
+  # `stream_hold/1` names a reason it must hold the body with these opts.
   def streams(module, opts) do
-    case function_exported?(module, :holds, 1) && module.holds(opts) do
+    case function_exported?(module, :stream_hold, 1) && module.stream_hold(opts) do
       reason when is_binary(reason) -> {:holds, reason}
       _none -> true
     end
@@ -473,6 +472,25 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # recorded as skipped (`Pipelines.Runner.stream_outcomes/2`).
   def stream_finish({filter, state}), do: filter.finish(state)
 
+  @doc false
+  # The stream ended before its finish: the filter's optional `abort/2`
+  # frees what it holds (`Plugin.BodyFilter`). Nothing depends on it, so
+  # one that raises is logged.
+  def stream_abort(reason, {filter, state}) do
+    if Code.ensure_loaded?(filter) and function_exported?(filter, :abort, 2),
+      do: filter.abort(reason, state)
+
+    :ok
+  rescue
+    error ->
+      Logger.error(
+        "Body filter #{inspect(filter)} raised in abort/2: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      :ok
+  end
+
   # Held: the same filter, fed the held body in the codec's pieces. Nothing
   # went out yet, so a body the filter cannot read skips the step and goes
   # on as it came, where a streamed one fails it.
@@ -492,8 +510,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     |> Body.stream(@held_chunk_bytes)
     |> Enum.reduce_while({:ok, [first], filter}, fn piece, {:ok, out, filter} ->
       case stream_chunk(piece, filter) do
-        {:ok, more, filter} -> {:cont, {:ok, [out, more], filter}}
-        error -> {:halt, error}
+        {:ok, more, filter} ->
+          {:cont, {:ok, [out, more], filter}}
+
+        error ->
+          # It never gets to its finish: it frees what it holds.
+          stream_abort("failed", filter)
+          {:halt, error}
       end
     end)
     |> held_finish(content_type)
@@ -509,19 +532,27 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           else: {:ok, result, summary}
 
       {:skip, _last, reason} ->
-        {:skip, reason}
+        held_skip(reason, content_type)
 
       error ->
-        held_failure(error)
+        held_failure(error, content_type)
     end
   end
 
-  defp held_finish(error, _content_type), do: held_failure(error)
+  defp held_finish(error, content_type), do: held_failure(error, content_type)
 
-  defp held_failure({:error, type, _message}) when type in [:malformed_body, "malformed_body"],
-    do: {:skip, :malformed_body}
+  defp held_failure({:error, type, _message}, content_type)
+       when type in [:malformed_body, "malformed_body"],
+       do: held_skip(:malformed_body, content_type)
 
-  defp held_failure(error), do: error
+  defp held_failure(error, _content_type), do: error
+
+  # The held body goes on as it came, never what the filter passed through
+  # (a filter that skips passed its input on unchanged, a
+  # `Plugin.BodyFilter` rule); the content type its start set stays, as it
+  # does when the body streams.
+  defp held_skip(reason, nil), do: {:skip, reason}
+  defp held_skip(reason, type), do: {:skip, reason, %{content_type: type}}
 
   ## The container form
 
@@ -635,7 +666,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       if(refuses == %{}, do: [], else: [{:raises, 1}, {:load, 1}]) ++
       if(holds?, do: [{:sides, 0}], else: []) ++
       if Map.get(meta, :streams?, false),
-        do: [{:streams?, 1}, {:stream_init, 2}, {:stream_chunk, 2}, {:stream_finish, 1}],
+        do: [
+          {:streams?, 1},
+          {:stream_init, 2},
+          {:stream_chunk, 2},
+          {:stream_finish, 1},
+          {:stream_abort, 2}
+        ],
         else: []
   end
 
@@ -695,7 +732,6 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
             __MODULE__,
             settings,
             unquote(directional?),
-            unquote(streams?),
             unquote(refuses != %{})
           )
 
@@ -740,6 +776,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
             @impl AlterneraProxy.Plugin
             def stream_finish(filter), do: CallAdapter.stream_finish(filter)
+
+            @impl AlterneraProxy.Plugin
+            def stream_abort(reason, filter), do: CallAdapter.stream_abort(reason, filter)
           end
         end
       )
@@ -750,16 +789,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # The step's signature, the one derivation path (`__signature__/1`, which
   # `Plugin.Shape.extras/2`, `templates/1`, `exchange_templates/1` and
   # `writes/2` all go through): derived from the schema over the settings
-  # without `on_refusal`, its own body added for a streaming plugin, then
-  # what the plugin's own `signature/2` adds, checked
-  # (`Signature.extend/2`). A `signature/2` that breaks the rules raises.
-  def signature(module, settings, directional?, streams?, refuses?) do
+  # without `on_refusal`, then what the plugin's own `signature/2` adds,
+  # checked (`Signature.extend/2`). A `signature/2` that breaks the rules
+  # raises. A streaming plugin adds its own body there, read and written,
+  # for the settings that stream (`use AlterneraProxy.Plugin, streams: true`).
+  def signature(module, settings, directional?, refuses?) do
     settings = if refuses?, do: settings |> pop_on_refusal() |> elem(1), else: settings
-
-    derived =
-      module.settings_schema()
-      |> Signature.derive(settings, directional?)
-      |> own_body(streams?)
+    derived = Signature.derive(module.settings_schema(), settings, directional?)
 
     if function_exported?(module, :signature, 2) do
       case Signature.extend(derived, module.signature(settings, derived)) do
@@ -772,17 +808,5 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     else
       derived
     end
-  end
-
-  @doc false
-  # A streaming step reads and writes its own body through its filter, not
-  # its inputs: the signature says so, so the step lands in its side's body
-  # phase and its writes cover the body.
-  def own_body(signature, false), do: signature
-
-  def own_body(%Signature{} = signature, true) do
-    side = Location.phase_side(signature.direction || :request)
-    entry = %{location: %{in: Location.own_body(side), path: nil}, at: []}
-    %{signature | reads: signature.reads ++ [entry], writes: signature.writes ++ [entry]}
   end
 end

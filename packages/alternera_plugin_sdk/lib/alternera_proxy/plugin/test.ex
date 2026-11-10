@@ -185,7 +185,77 @@ defmodule AlterneraProxy.Plugin.Test do
   def body_result?({:ok, body, %{}}) when is_binary(body), do: true
   def body_result?({:ok, body, %{}, %{}}) when is_binary(body), do: true
   def body_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
+
+  # A streaming step's skip at its finish, keeping its start's content type.
+  def body_result?({:skip, reason, %{content_type: type}})
+      when (is_binary(reason) or is_atom(reason)) and is_binary(type),
+      do: true
+
   def body_result?(other), do: stop?(other)
+
+  @doc """
+  Streams `body` through a streaming step (`stream_init/2`, then
+  `stream_chunk/2` on pieces of at most `piece_bytes`, then
+  `stream_finish/1`), as the proxy does when the body streams. Returns
+  `{:ok, out}` with every byte the step sent, `{:skip, out, reason}` when
+  it skipped at its start or its finish, or the failure.
+  """
+  @spec stream(module(), Plugin.opts(), binary(), Plugin.phase(), pos_integer()) ::
+          {:ok, binary()} | {:skip, binary(), term()} | term()
+  def stream(plugin, opts, body, phase \\ :response_body, piece_bytes \\ 7) do
+    context = context(%{phase: phase, side: side_of(phase)})
+
+    case plugin.stream_init(opts, context) do
+      {:ok, first, state} ->
+        stream_pieces(plugin, pieces(body, piece_bytes), [first], state)
+
+      {:ok, first, state, _extras} ->
+        stream_pieces(plugin, pieces(body, piece_bytes), [first], state)
+
+      {:skip, reason} ->
+        {:skip, body, reason}
+
+      other ->
+        other
+    end
+  end
+
+  defp stream_pieces(plugin, [], out, state) do
+    case plugin.stream_finish(state) do
+      {:ok, last, _summary} -> {:ok, IO.iodata_to_binary([out, last])}
+      {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
+      other -> other
+    end
+  end
+
+  defp stream_pieces(plugin, [piece | rest], out, state) do
+    case plugin.stream_chunk(piece, state) do
+      {:ok, more, state} -> stream_pieces(plugin, rest, [out, more], state)
+      other -> other
+    end
+  end
+
+  defp pieces(<<>>, _size), do: []
+
+  defp pieces(body, size) when byte_size(body) <= size, do: [body]
+
+  defp pieces(body, size) do
+    <<piece::binary-size(^size), rest::binary>> = body
+    [piece | pieces(rest, size)]
+  end
+
+  @doc """
+  Whether a streaming step that skips passes its input on unchanged (a
+  `Plugin.BodyFilter` rule): when streaming `body` skips (`stream/5`),
+  every byte it sent is `body`'s. True when it does not skip.
+  """
+  @spec skip_passes_through?(module(), Plugin.opts(), binary(), Plugin.phase()) :: boolean()
+  def skip_passes_through?(plugin, opts, body, phase \\ :response_body) do
+    case stream(plugin, opts, body, phase) do
+      {:skip, out, _reason} -> out == body
+      _other -> true
+    end
+  end
 
   @doc """
   Whether `result` ends the walk the way the contract allows: an answer, a

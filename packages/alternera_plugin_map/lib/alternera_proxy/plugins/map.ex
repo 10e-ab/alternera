@@ -36,15 +36,15 @@ defmodule AlterneraProxy.Plugins.Map do
   use AlterneraProxy.Plugin,
     id: "map",
     directional: true,
+    streams: true,
     name: "Map",
     description:
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
     feature: nil
 
-  alias AlterneraProxy.Plugin.JsonArrayStream, as: ArrayStream
-  alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Map.Editor
-  alias AlterneraProxy.Plugins.Map.Mapper
+  alias AlterneraProxy.Plugins.Map.Filter
   alias AlterneraProxy.Plugins.Map.Settings
 
   # The mapped body, which later steps read as the step's `body` output
@@ -66,82 +66,29 @@ defmodule AlterneraProxy.Plugins.Map do
   @impl true
   def init(settings), do: Settings.init(settings)
 
-  @impl true
-  def requirements(%{direction: :request}), do: [:request_body]
-  def requirements(%{direction: :response}), do: [:response_body]
+  # `each` over the root array streams (`AlterneraProxy.Plugin.BodyFilter`):
+  # `Plugins.Map.Filter` maps each element as it completes, so the body is
+  # never held; memory is bounded by the largest element. Any other setting
+  # holds, and the filter maps the whole body at its finish. Held or
+  # streamed, it is the same filter, fed the same pieces.
+  @doc "Why a step must hold its body; nil when it streams."
+  @spec stream_hold(map()) :: String.t() | nil
+  def stream_hold(%{each: []}), do: nil
+  def stream_hold(%{each: nil}), do: "the root object is mapped whole"
+  def stream_hold(_opts), do: "each names an array inside the body"
 
-  @impl true
-  def request_body(body, opts, _context), do: Mapper.run(body, opts)
-
-  @impl true
-  def response_body(body, opts, _context), do: Mapper.run(body, opts)
-
-  # `each` over the root array streams (`AlterneraProxy.Plugin`'s "Streaming
-  # steps"): `JsonArrayStream` hands over each element's text as it
-  # completes, decoded and mapped as the held path maps it, so the body is
-  # never held; memory is bounded by the largest element. A body that is not
-  # an array is told apart before anything is sent and goes on as it came,
-  # as the held path skips it; one that breaks off after elements went out
-  # fails the step (`malformed_body`), and the codec cuts it off.
-  @impl true
-  def streams?(%{each: []}), do: true
-  def streams?(%{each: nil}), do: {:holds, "the root object is mapped whole"}
-  def streams?(_opts), do: {:holds, "each names an array inside the body"}
-
-  @impl true
-  def stream_init(opts, _context),
-    do: {:ok, [], %{opts: opts, scan: ArrayStream.new(), mode: :scan, items: 0, opened?: false}}
-
-  @impl true
-  def stream_chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
-
-  def stream_chunk(bytes, %{mode: :scan} = state) do
-    case ArrayStream.feed(state.scan, bytes) do
-      {:ok, elements, scan} ->
-        opening = if not state.opened? and ArrayStream.opened?(scan), do: "[", else: []
-        mapped(elements, %{state | scan: scan, opened?: ArrayStream.opened?(scan)}, [opening])
-
-      {:not_array, seen} ->
-        {:ok, seen, Map.merge(state, %{mode: :pass, skipped: "each_not_an_array"})}
-
-      {:error, reason} ->
-        malformed(reason)
-    end
+  # The body it maps is its side's own, read and written through its filter
+  # rather than its inputs: the signature says so, which puts the step in
+  # that side's body phase and the body among the parts it writes.
+  @impl AlterneraProxy.Plugin
+  def signature(_settings, derived) do
+    side = Location.phase_side(derived.direction || :request)
+    own = %{location: %{in: Location.own_body(side), path: nil}, at: []}
+    %{derived | reads: derived.reads ++ [own], writes: derived.writes ++ [own]}
   end
 
   @impl true
-  def stream_finish(%{mode: :pass} = state), do: {:ok, [], %{skipped: state.skipped}}
-
-  def stream_finish(state) do
-    case ArrayStream.finish(state.scan) do
-      :ok -> {:ok, "]", %{items: state.items}}
-      :not_array -> {:ok, ArrayStream.pending(state.scan), %{skipped: "not_json"}}
-      {:error, reason} -> malformed(reason)
-    end
-  end
-
-  # Bytes the step cannot read once elements went out are the body's
-  # failure, not the step's (`Pipelines.Runner.stream_body_failure?/1`).
-  defp malformed(reason),
-    do: {:error, :malformed_body, "the body stopped being a JSON array (#{reason})"}
-
-  defp mapped([], state, out), do: {:ok, out, state}
-
-  defp mapped([text | rest], state, out) do
-    case JsonPath.decode(text) do
-      {:ok, json} ->
-        separator = if state.items > 0, do: ",", else: []
-
-        mapped(rest, %{state | items: state.items + 1}, [
-          out,
-          separator,
-          Mapper.element(json, state.opts)
-        ])
-
-      {:error, _reason} ->
-        malformed(:element_not_json)
-    end
-  end
+  def call(_inputs, opts, _context), do: {:stream, [], {Filter, Filter.new(opts)}, []}
 
   @impl true
   def editor, do: Editor

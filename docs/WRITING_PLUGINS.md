@@ -205,6 +205,34 @@ plugin's file, read at compile time and embedded in it:
   reads the file, and a file it cannot index fails the build naming the
   recipe. The SDK's contract test checks both files.
 
+## Streaming a body
+
+A plugin that can work on a body as it passes is declared with
+`use AlterneraProxy.Plugin, streams: true`, and its `call/3` answers
+`{:stream, first, {MyFilter, state}, writes}`. `MyFilter` implements
+`AlterneraProxy.Plugin.BodyFilter`: `chunk/2` for each piece, `finish/1` with
+`{:ok, last, summary}`, or `{:skip, last, reason}` when the step took no part,
+and an optional `abort/2` that frees what the filter holds when the stream ends
+early. `first` goes out before the body, and `writes` may set only the
+message's `Content-Type`, since the head is sent before the body. The proxy
+feeds the same filter a held body too, so the step has one code path.
+
+The step reads and writes its own body, and says so in `signature/2`:
+
+```elixir
+@impl true
+def signature(_settings, derived) do
+  side = Location.phase_side(derived.direction || :request)
+  own = %{location: %{in: Location.own_body(side), path: nil}, at: []}
+  %{derived | reads: derived.reads ++ [own], writes: derived.writes ++ [own]}
+end
+```
+
+A filter that skips must have passed its input on unchanged; the contract test
+checks this over a set of bodies, plus any given as `stream_bodies:`. An
+optional `stream_hold(opts)` names a reason the step must hold the body with
+those settings.
+
 ## Processes of its own
 
 A plugin that needs processes (a pool, a cache owner, OS processes behind

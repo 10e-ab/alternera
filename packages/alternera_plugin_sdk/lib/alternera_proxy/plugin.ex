@@ -405,6 +405,12 @@ defmodule AlterneraProxy.Plugin do
       state}`.
     * `stream_finish(state)`: after the last piece; returns `{:ok, last,
       summary}`, `summary` what the step's outcome records.
+    * `stream_abort(reason, state)` (optional): the stream ended before
+      `stream_finish/1`, for `reason` (a filter that failed, a client gone,
+      an upstream that broke off), so the filter frees what it holds. It
+      is called at most once, and never after a `stream_finish/1` that
+      answered `:ok` or a skip (one that failed is aborted with
+      `"failed"`); nothing depends on it: one that raises is logged.
 
   `stream_chunk/2` and `stream_finish/1` may also return `{:error, type,
   message}` when the filter cannot go on: `malformed_body` for a body
@@ -630,6 +636,7 @@ defmodule AlterneraProxy.Plugin do
           {:ok, binary(), map()}
           | {:ok, binary(), map(), body_extras()}
           | {:skip, atom() | String.t()}
+          | {:skip, atom() | String.t(), %{content_type: String.t()}}
           | {:respond, answer(), map()}
           | {:return, term()}
           | failure()
@@ -763,6 +770,7 @@ defmodule AlterneraProxy.Plugin do
               {:ok, iodata(), term()} | {:error, atom() | String.t(), String.t()}
   @callback stream_finish(term()) ::
               {:ok, iodata(), map()} | {:error, atom() | String.t(), String.t()}
+  @callback stream_abort(reason :: String.t(), term()) :: :ok
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
@@ -839,6 +847,7 @@ defmodule AlterneraProxy.Plugin do
                       stream_init: 2,
                       stream_chunk: 2,
                       stream_finish: 1,
+                      stream_abort: 2,
                       replay_recorded: 2,
                       templates: 1,
                       exchange_templates: 1,

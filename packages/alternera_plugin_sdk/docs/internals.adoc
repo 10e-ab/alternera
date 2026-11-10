@@ -281,8 +281,7 @@ entry is a declaration: the write check and strict mode accept any write
 of its kind, masking covers the part (`Signature.parts/1`), and a write
 or a `with_write/3` to the entry itself is refused. The generated
 `__signature__/1` is the one derivation path: the schema walk over the
-settings without `on_refusal`, a streaming plugin's own body, then
-`signature/2`; `Shape.extras/2`, `templates/1`, `exchange_templates/1`
+settings without `on_refusal`, then `signature/2`; `Shape.extras/2`, `templates/1`, `exchange_templates/1`
 and `writes/2` all read it.
 
 The answers the runner needs follow from the signature or from `use`, so
@@ -355,6 +354,47 @@ takes off before the plugin's `init/1` sees the settings
 (`Shape.init/2`); `raises/1` and `load/1` follow from it, so such a
 plugin defines neither. A type the plugin did not declare fails the step
 `invalid_result`.
+
+[[plugin-sdk-stream-shape]]
+==== Streaming a body
+
+A plugin declared with `use AlterneraProxy.Plugin, streams: true` may
+answer `call/3` with `{:stream, first, {filter, state}, writes}`: `first`
+is the piece sent before the body and `filter` a `Plugin.BodyFilter`, whose
+`chunk(bytes, state)` takes each piece, `finish(state)` ends the body with
+`{:ok, last, summary}`, `{:skip, last, reason}` or a failure, and optional
+`abort(reason, state)` frees what the filter holds when the stream ends
+before its finish (called at most once, never after a finish that
+answered `:ok` or a skip; a finish that failed is aborted with
+`"failed"`). `writes`
+may set only the message's `Content-Type`, since the head goes out before
+the body (`CallAdapter.start_writes/1`; anything else makes the step
+invalid), and a skip keeps it. `use` generates the host's form,
+`streams?/1`, `stream_init/2`, `stream_chunk/2`, `stream_finish/1` and
+`stream_abort/2` (xref:index.adoc#streaming-steps[streaming steps]). An
+optional `stream_hold(opts)` returns a reason the step must hold the body
+with these opts, or `nil`.
+
+The signature does not add the plugin's own body: a streaming plugin
+reads and writes it, and says so in `signature/2` with
+`Location.own_body(Location.phase_side(direction))`, as Map does. That
+entry is what gives the step its body phase (`Signature.requirements/1`).
+
+When the codec holds the body anyway (another step holds, or the body is
+coded), `CallAdapter` runs the same filter over it, fed in 64 KiB pieces
+(the codec's own) from `Plugin.Body.stream`; its output stays in memory as
+iodata and is joined once at the finish, so a held body costs its input
+(capped by the hold) plus the output. Nothing went out yet, so a body the
+filter cannot read (`malformed_body`) skips the step and the body goes on
+as it came, where a streamed one fails the step; a piece that fails
+aborts the filter with `"failed"`.
+
+A filter that skips must have passed its input on unchanged. The kit's
+`Plugin.Test.stream/5` runs a filter over a body cut into small pieces
+and `skip_passes_through?/4` compares the bytes of a skip with the input;
+`Plugin.Test.Contract` checks it for a streaming plugin over a set of
+bodies (empty, blank, not JSON, an object, a string, a cut array, an
+array with a bracket in a string) and the plugin's own `stream_bodies:`.
 
 [[plugin-sdk-around-shape]]
 ==== Holding the rest of the exchange

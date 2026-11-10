@@ -3934,7 +3934,7 @@ door, a mock's response steps included) in `Runner`'s `responded/4`
 response body in `Runner.run_body/6`, whose result
 `BodyRewrite.rewrite/7` both encodes for the client and reports as the
 decoded body to record; what a streamed response step writes before and
-after the body in `Runner`'s `plan_filter/5` and `stream_finish/1`
+after the body in `Runner`'s `plan_filter/6` and `stream_finish/1`
 (the body between passes as it came); a response header value a step
 wrote in `ResponsePipelineTransforms.apply_recorded/4`, the upstream's
 own values left as they came. The exchange's `response` keeps the
@@ -6322,7 +6322,8 @@ transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 ==== Streaming steps
 
 A plugin says per step whether it can work on a body as it passes:
-`streams?/1` answers `true` or `{:holds, reason}`, and
+`streams?/1` answers `true` or `{:holds, reason}` (a `call/3` plugin's
+optional `stream_hold/1` names the reason, `CallAdapter.streams/2`), and
 `AlterneraProxy.Plugin.streams/2` gives `{:holds, "not streamable"}` for a
 plugin that does not export it. A streaming step is a filter of three
 callbacks: `stream_init/2` (the body step's context without the bodies;
@@ -6345,7 +6346,7 @@ any other type for the step's own failure (a record Script's `each` that
 raised, `script_error`; its time, `timeout`). `Runner.stream_start/1`,
 `stream_chunk/2` and `stream_finish/1` then fail the step: they build its
 `Runner.Error` from the step and pipeline the filter was planned for
-(`plan_filter/5` keeps them on the filter as `step`), log it with
+(`plan_filter/6` keeps them on the filter as `step`), log it with
 the pipeline's failure level and the `[:alternera_proxy, :pipelines, :step, :error]`
 event exactly as a held step's failure is logged (`log_failure/2`), and
 return `{:error, %{key: key, error: error}}`. Neither On error nor the
@@ -6385,6 +6386,41 @@ What the client sees:
 A filter decides what it can before it sends anything: Map sends nothing
 until it has seen the array's opening bracket, so a body that is not an
 array goes on as it came.
+
+A `call/3` plugin's stream starts with
+`{:stream, first, {filter, state}, writes}`, and `writes` may set only the
+message's `Content-Type` (`CallAdapter.start_writes/1`; any other write
+makes the step invalid). The head goes out before the body, so that is
+all a start can still change; the plan carries the type on the filter's
+`:streamed` outcome summary (`plan_filter/6`). A finish that answers
+`{:skip, last, reason}` keeps the type in both walks: streamed, the
+outcome's summary keeps `content_type` beside `reason`
+(`streamed_outcome/2`); held, `CallAdapter.held_skip/2` returns
+`{:skip, reason, %{content_type: type}}` and `call_held_body/3` sets it on
+the frame and records it the same way. A filter that skips must have
+passed its input on unchanged, and the SDK's contract kit checks that by
+comparing bytes (`Plugin.Test.skip_passes_through?/4`).
+
+A stream that ends before its finish aborts its filters: each filter's
+optional `abort(reason, state)` (`Plugin.BodyFilter`) is called once,
+through the generated `stream_abort/2`, so a filter frees what it holds
+(a spool, a port). `Runner.stream_abort/2` calls it for each filter it is
+given, logs a filter that raises and returns `:ok`; nothing depends on it.
+The runner aborts on its own when a filter fails: on a piece, every filter
+of the chain with `"failed"`, the failed one included; at the finish, the
+failed filter and those after it (the ones before it finished). The doors
+abort the filters of a body they abandon:
+
+* H1 (`H1PoolForwarder`): an upstream response body that breaks off, a
+  client request body whose read or chunked decoding fails, and a send
+  to the client or the upstream that fails, with
+  `"the body broke off: <reason>"` (`aborting/2`, `aborting_head/2`); a
+  filter failure is already aborted by the runner. A mock answer's body
+  fed through `BodySpool.feed` aborts on any failure (`MockResponseSteps`).
+* H2 (`H2HolderCodec`): `stream_failed/5` drops the failed side's filters
+  before the release; `release_stream/3` aborts any filters still on the
+  entry with `"the stream ended before its body did"` (a client or
+  upstream reset), and `cleanup_streams/2` with `"the connection closed"`.
 
 Before it holds a side's body, each codec asks
 `BodyRewrite.stream_or_hold/6`. It holds a coded body (there is no
