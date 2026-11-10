@@ -120,7 +120,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
         left = call.timeout_ms - (System.monotonic_time(:millisecond) - started)
 
         if left > 0 do
-          result = forward_call().request(%{call | timeout_ms: left}, cap: cap)
+          result = sent(%{call | timeout_ms: left}, cap, passes)
           Guards.leave(passes, guard_outcome(result))
           result
         else
@@ -133,6 +133,18 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
         Logger.warning("[OutboundCall] a plugin's call was refused #{type}: #{message}")
         {:error, type, message}
     end
+  end
+
+  # The forward call, giving the passes back if it raises or exits: the
+  # runner contains a step's crash without ending the process, so a throttle
+  # would otherwise keep the turn until the exchange's process goes. Counted
+  # as not sent, so a crash on our side never trips a breaker.
+  defp sent(call, cap, passes) do
+    forward_call().request(call, cap: cap)
+  catch
+    kind, reason ->
+      Guards.leave(passes, :not_sent)
+      :erlang.raise(kind, reason, __STACKTRACE__)
   end
 
   defp guard_outcome({:ok, response}), do: {:response, response.status, response.headers}

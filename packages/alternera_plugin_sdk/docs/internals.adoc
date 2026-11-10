@@ -336,7 +336,8 @@ containers around the step, the context's `guards`
 call's, `Guards.leave/2` with what came back, and a refusal returned as
 `{:error, "throttled" | "circuit_open", message}` without the call being
 sent; a call whose time ran out while waiting gives its passes back as not
-sent and fails `timeout`. `Outbound.recorded_body/2` reads a body
+sent and fails `timeout`, and so does a forward call that raises or exits,
+whose raise then goes on (`sent/3`). `Outbound.recorded_body/2` reads a body
 of a recorded exchange through `RecordedBody`, an exchange without one as
 empty.
 

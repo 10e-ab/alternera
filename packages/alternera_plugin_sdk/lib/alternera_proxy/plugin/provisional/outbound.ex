@@ -39,8 +39,10 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
   them, as a Request step's do: a call waits for a turn within its time
   (the wait comes off `timeout_ms`), its outcome counts towards the breaker,
   and a refused call fails `throttled` or `circuit_open` without being sent.
-  A plugin that retries calls each attempt through `call/3`, so every attempt
-  passes them.
+  A call whose time ran out while it waited for a turn fails `timeout`, as
+  one the upstream did not answer in time does; only the message tells them
+  apart, and neither was answered. A plugin that retries calls each attempt
+  through `call/3`, so every attempt passes them.
 
   The call may carry the exchange's stamped secret references
   (`{{secret.NAME}}` in a template the step resolved) in any part of its

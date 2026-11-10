@@ -20,6 +20,10 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
     def request(_call, _opts), do: {:error, "connection", "refused"}
   end
 
+  defmodule RaisingCall do
+    def request(_call, _opts), do: raise("forward call crashed")
+  end
+
   defmodule StubCall do
     def request(call, opts) do
       send(self(), {:forward_call, call, opts})
@@ -217,6 +221,18 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
       assert_received {:forward_call, call, _opts}
       assert call.timeout_ms in 1..1_234
       # The call gave its turn back.
+      assert {:ok, passes} = Guards.enter([full], 100)
+      Guards.leave(passes, {:response, 200, []})
+    end
+
+    test "a call that raises gives its turn back and the raise goes on" do
+      full = guard(:throttle, %{"max_concurrent" => 1, "max_wait_ms" => 50})
+      Application.put_env(:alternera_proxy, :forward_call, RaisingCall)
+
+      assert_raise RuntimeError, "forward call crashed", fn ->
+        Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+      end
+
       assert {:ok, passes} = Guards.enter([full], 100)
       Guards.leave(passes, {:response, 200, []})
     end
