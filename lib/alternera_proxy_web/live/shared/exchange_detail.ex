@@ -2,8 +2,8 @@ defmodule AlterneraProxyWeb.Live.Shared.ExchangeDetail do
   @moduledoc """
   An HTTP exchange as its details show it (`HttpExchangeComponents.http_exchange_details/1`):
   bodies, headers and the calculations the details read, under the viewer
-  (`actor`) and the tenant, with the proxy user's name and what the
-  pipelines changed (`ExchangePipelineChanges.put/3`). Masking is the
+  (`actor`) and the tenant, with the proxy user's name, the usage plan's
+  (`RecordedCaller.put_plan_name/2`) and what the pipelines changed (`ExchangePipelineChanges.put/3`). Masking is the
   components' at render.
 
   Read by the monitor's HTTP tab for an expanded row (which adds the call
@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.Live.Shared.ExchangeDetail do
   """
 
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxyWeb.Components.BlockedAddressNote
   alias AlterneraProxyWeb.Live.Shared.ExchangePipelineChanges
 
@@ -44,6 +45,7 @@ defmodule AlterneraProxyWeb.Live.Shared.ExchangeDetail do
       {:ok,
        loaded_exchange
        |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
+       |> RecordedCaller.put_plan_name(tenant_id)
        |> ExchangePipelineChanges.put(current_user, tenant_id)
        |> BlockedAddressNote.put_reverse_site_upstream(current_user, tenant_id)}
     end

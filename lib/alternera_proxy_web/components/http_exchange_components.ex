@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   alias AlterneraProxyWeb.Components.DiffComponents
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.MaskedValue
+  alias AlterneraProxyWeb.Components.RecordedCallerFields
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -974,6 +975,12 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               :if={Map.get(@full_exchange, :auth_ip)}
               label="Auth IP"
               value={Map.get(@full_exchange, :auth_ip)}
+            />
+
+            <RecordedCallerFields.caller_fields
+              record={@full_exchange}
+              id_prefix={"#{@dom_id_prefix}req-caller-#{@full_exchange.id}"}
+              show_filter_buttons={@show_filter_buttons}
             />
           </.details_subsection>
 

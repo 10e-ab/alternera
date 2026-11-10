@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Search.QueryBuilder
   alias AlterneraProxyWeb.Components.ExchangeChanges
@@ -538,6 +539,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
     executions
     |> Enum.map(&Map.put(&1, :pipeline, Map.get(pipelines, &1.pipeline_id)))
     |> DeletedNames.put_on_executions(socket.assigns.tenant_id)
+    |> RecordedCaller.put_plan_names(socket.assigns.tenant_id)
   end
 
   defp read_pipelines_by_id([], _socket), do: %{}
@@ -908,8 +910,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       case Ash.read(query, actor: current_user, tenant: tenant_id, timeout: 5_000) do
         {:ok, executions} ->
           Logger.info("Loaded #{length(executions)} pipeline executions for page #{page}")
-          # A pipeline deleted since keeps the name its versions last recorded.
-          {:ok, DeletedNames.put_on_executions(executions, tenant_id)}
+          # A pipeline deleted since keeps the name its versions last
+          # recorded; the caller's plan is named for the details.
+          {:ok,
+           executions
+           |> DeletedNames.put_on_executions(tenant_id)
+           |> RecordedCaller.put_plan_names(tenant_id)}
 
         {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
           if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
@@ -1078,6 +1084,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       :reductions,
       :success,
       :error_message,
+      :caller_key,
+      :caller_name,
+      :usage_plan_id,
       :inserted_at
     ]
   end

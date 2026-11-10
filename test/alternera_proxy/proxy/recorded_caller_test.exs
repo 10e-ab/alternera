@@ -105,6 +105,33 @@ defmodule AlterneraProxy.Proxy.RecordedCallerTest do
     end
   end
 
+  describe "put_plan_names/2" do
+    test "puts each record's plan name on it, nil for none or a deleted plan" do
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      gold = plan!(tenant, "Gold")
+      gone = plan!(tenant, "Gone")
+      Ash.destroy!(gone, authorize?: false, tenant: tenant.id)
+
+      assert [
+               %{usage_plan_name: "Gold", usage_plan_deleted: false},
+               %{usage_plan_name: nil, usage_plan_deleted: true},
+               %{usage_plan_name: nil, usage_plan_deleted: false}
+             ] =
+               RecordedCaller.put_plan_names(
+                 [%{usage_plan_id: gold.id}, %{usage_plan_id: gone.id}, %{}],
+                 tenant.id
+               )
+
+      assert %{usage_plan_name: "Gold"} =
+               RecordedCaller.put_plan_name(%{usage_plan_id: gold.id}, tenant.id)
+    end
+
+    test "a plan it could not look up is not marked deleted" do
+      assert [%{usage_plan_name: nil, usage_plan_deleted: false}] =
+               RecordedCaller.put_plan_names([%{usage_plan_id: Ecto.UUID.generate()}], nil)
+    end
+  end
+
   defp plan!(tenant, name) do
     UsagePlan
     |> Ash.Changeset.for_create(

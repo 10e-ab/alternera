@@ -319,6 +319,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
          loaded_exchange
          |> Map.put(:expanded, true)
          |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
+         |> RecordedCaller.put_plan_name(tenant_id)
          |> ExchangePipelineChanges.put(actor, tenant_id)
          |> BlockedAddressNote.put_reverse_site_upstream(actor, tenant_id)}
 

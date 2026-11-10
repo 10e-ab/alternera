@@ -4190,6 +4190,7 @@ compiled without **Record pipeline executions**.
 |-------------|--------------------------------------------------------------|
 | Timestamp, Host, Method, Path | From the original request                  |
 | Pipeline    | Its name and the revision that ran; a pipeline deleted since shows its last name, marked **(deleted)** |
+| Caller      | The signed-in caller of the exchange it ran on, by its name, else its key ([per-caller usage](search.md#per-caller-usage)); `-` for a request that did not sign in. Shown on wide windows only |
 | Status      | **Success**, or **Failed** with the error in the tooltip     |
 | Mode        | Interpreted, or compiled with the version number             |
 | Engine time | The whole evaluation's time, repeated on every row of a cascade |
@@ -4216,12 +4217,15 @@ succeeded and failed per bucket, the time in each pipeline's own steps,
 and the response time of the exchanges they ran on.
 
 An expanded row shows one execution. On the left: **Steps** with their
-outcomes, the match **Status** (**Conditions Matched** or **No
-Match**), **Result**, time, method, the **Evaluation Mode** badge,
-**Total Pipeline Engine Time** against **Pipeline Evaluation Time**,
-**Step Reductions**, the execution, exchange and request ids with copy
-buttons, the pipeline's priority, name and description, and any
-**Execution Error**. On the right (below on narrow screens), **Changes
+outcomes, then the execution's details in groups that fold, each
+remembered per browser: **Summary** (any **Execution Error**, the match
+**Status**, **Conditions Matched** or **No Match**, **Result**, time and
+method), **Pipeline** (its name, description, revision, priority and
+**Evaluation Mode** badge), **Caller** (the exchange's **Caller**,
+**Caller Key** and **Usage Plan**, only when it had one), **Timing**
+(**Total Pipeline Engine Time** against **Pipeline Evaluation Time**,
+**Step Reductions**) and **Identifiers** (the execution, exchange and
+request ids with copy buttons). On the right (below on narrow screens), **Changes
 on this exchange** shows the request and response before and after the
 pipelines, as recorded and masked
 ([what the pipelines changed](recording.md#what-the-pipelines-changed)),

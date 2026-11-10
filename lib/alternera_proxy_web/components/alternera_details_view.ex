@@ -326,9 +326,10 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           data-no-expand="true"
         >
           <%!-- Written out rather than <.icon>, which builds
-               class={[@name, @class]} at runtime. Subsections render only in
-               http_exchange_details/1, inside expanded stream rows (the
-               monitor's HTTP tab, Search results), where change tracking is
+               class={[@name, @class]} at runtime. Subsections render in
+               http_exchange_details/1 and pipeline_execution_details/1,
+               inside expanded stream rows (the monitor's HTTP tab, Search
+               results, the Executions tab), where change tracking is
                off, so that identical string was re-sent for every group of
                every expand. As a literal it is a template static. See the
                icon carve-out in CLAUDE.md. A collapsed start turns it with a
