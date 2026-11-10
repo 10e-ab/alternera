@@ -206,7 +206,9 @@ defmodule AlterneraProxy.Plugin do
   `fail(...)`): the error answer passes its message and status on to the
   client (`Pipelines.ErrorAnswer`). `outbound_us` is the time
   the step waited on calls outside the proxy before it failed, which stays
-  outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`).
+  outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`), and
+  `calls` the calls it made (each a map, as a Request step's summary
+  lists them), which stay on the failed step's summary.
   `retry_after_ms` is when a refused call may try again (a throttle's or
   a circuit breaker's): the error answer's `Retry-After`. A phase may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
@@ -567,6 +569,7 @@ defmodule AlterneraProxy.Plugin do
                optional(:request) => map(),
                optional(:response) => map(),
                optional(:outbound_us) => non_neg_integer(),
+               optional(:calls) => [map()],
                optional(:retry_after_ms) => pos_integer() | nil
              }}
 
