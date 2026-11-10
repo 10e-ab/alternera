@@ -50,6 +50,10 @@ jobs:
 
     env:
       MIX_ENV: test
+      # No database here, but config/test.exs reads it: Mix recompiles the
+      # whole app when compile-time config differs from the build's, so this
+      # job's environment has to give the test jobs' config exactly.
+      DATABASE_HOST: postgres
 
     steps:
     - uses: actions/checkout@v7
