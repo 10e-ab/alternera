@@ -279,9 +279,35 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       stubs = Ash.read!(PipelineTestStub, tenant: ctx.tenant.id, authorize?: false)
       assert Enum.any?(stubs, &(&1.step_id == "fetch-customer" and &1.pipeline_id == orders.id))
 
+      # A revision that is not a whole number is refused, never read as
+      # "created by the save" (which would delete the pipeline).
+      json = undo |> Jason.encode!() |> Jason.decode!()
+
+      for bad <- ["abc", "1.5", -1, true] do
+        garbled = update_in(json, ["pipelines", Access.at(0), "revision"], fn _ -> bad end)
+        assert {:error, error} = run(ctx, :check_pipeline_changes, %{undo: garbled})
+        assert Exception.message(error) =~ "revision must be a whole number or null"
+      end
+
+      # A mock moved again since the save is not put back over that.
+      moved = Enum.find(stubs, &(&1.step_id == "fetch-customer" and &1.pipeline_id == orders.id))
+
+      moved =
+        moved
+        |> Ash.Changeset.for_update(:edit, %{step_id: "elsewhere"})
+        |> Ash.update!(tenant: ctx.tenant.id, authorize?: false)
+
+      assert {:error, error} = run(ctx, :save_pipeline_changes, %{undo: json})
+      assert Exception.message(error) =~ "Test mocks changed again since the save"
+      assert "fetch-customer" in Enum.map(stored(ctx, "orders api").before, & &1["id"])
+
+      moved
+      |> Ash.Changeset.for_update(:edit, %{step_id: "fetch-customer"})
+      |> Ash.update!(tenant: ctx.tenant.id, authorize?: false)
+
       # Undone: the Call step back, the mock pointing into customer lookup again.
       assert {:ok, %{saved: true, tests_passed: true}} =
-               run(ctx, :save_pipeline_changes, %{undo: undo})
+               run(ctx, :save_pipeline_changes, %{undo: json})
 
       assert "customer" in Enum.map(stored(ctx, "orders api").before, & &1["id"])
       lookup_id = stored(ctx, "customer lookup").id

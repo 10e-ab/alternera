@@ -471,11 +471,13 @@ or renames (`pending_pipelines`), and a deletion is refused while a
 pipeline that stays still calls it, by id or by name. The save writes
 creates, then updates, then deletes, and answers an `undo`: each
 pipeline's revision before and after (nil for one created or deleted)
-and the call mocks it moved, as they were. Given back as `undo`,
-`Mcp.PipelineUndo` builds the set that restores them from
-`Pipelines.Revisions.fetch_whole/3` (a deleted pipeline comes back with
-its id, its tests do not), refused for a pipeline whose revision is no
-longer the one the save left. `extract_pipeline` and `inline_pipeline`
+and the call mocks it moved, as they were and as it left them
+(`saved`). Given back as `undo`, `Mcp.PipelineUndo` builds the set that
+restores them from `Pipelines.Revisions.fetch_whole/3` (a deleted
+pipeline comes back with its id, its tests do not), refused for a
+pipeline whose revision is no longer the one the save left, for a mock
+whose step or pipeline is no longer the one it left, and for a revision
+that is neither a whole number nor null. `extract_pipeline` and `inline_pipeline`
 (`Mcp.PipelineExtract`) build a set the same way. An extract moves a
 contiguous run of one section's steps into a new private pipeline (the
 caller's host, the steps in its Before) that a Call step in their place

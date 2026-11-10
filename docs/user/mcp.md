@@ -401,7 +401,8 @@ exchanges it would answer differently and what differs (status, header
 names, bodies, step outcomes), without showing recorded values. Every
 save answers an `undo`; pass it back to `save_pipeline_changes` (or to
 `check_pipeline_changes` first) to restore the pipelines as they were,
-unless one was saved again since.
+unless one of them, or a test mock the save moved, was changed again
+since.
 
 The text tools carry the pipeline's tests as well. `get_pipeline_text`
 returns them as `tests`, a YAML list with each test's name, request and

@@ -450,14 +450,15 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
             saved_revision: Map.get(after_rev, id)
           }
         end),
+      # Each mock as it was, and what this save left it (`saved`), so an
+      # undo leaves alone a mock changed again since.
       mocks:
         for %{stub: stub, attrs: attrs} <- stub_ops.updates do
           stub
           |> Map.take(Map.keys(attrs))
           |> Map.put(:id, stub.id)
-          |> Map.new(fn {key, value} ->
-            {key, if(is_nil(value), do: nil, else: to_string(value))}
-          end)
+          |> Map.new(fn {key, value} -> {key, string_or_nil(value)} end)
+          |> Map.put(:saved, Map.new(attrs, fn {key, value} -> {key, string_or_nil(value)} end))
         end
     }
     |> then(fn undo ->
@@ -466,6 +467,9 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
         else: Map.put(undo, :mocks_not_restored, length(stub_ops.deletes))
     end)
   end
+
+  defp string_or_nil(nil), do: nil
+  defp string_or_nil(value), do: to_string(value)
 
   # -- tests ------------------------------------------------------------------------
 

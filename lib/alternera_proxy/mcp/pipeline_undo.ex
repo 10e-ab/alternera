@@ -20,7 +20,10 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
       many).
 
   A pipeline saved again since (its revision is not the one the save
-  left) is refused, saying which, so an undo never overwrites later work.
+  left), or a mock changed again since (its step or pipeline is not the
+  one the save left, `saved`), is refused, saying which, so an undo never
+  overwrites later work. A revision that is not a whole number or null is
+  refused, never read as "created by the save".
   The set is checked and tested as any other before it is saved.
   """
 
@@ -56,23 +59,49 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp entries(undo) do
     case field(undo, :pipelines) do
       [_ | _] = list ->
-        {:ok,
-         Enum.map(list, fn entry ->
-           %{
-             id: to_string(field(entry, :pipeline_id)),
-             revision: revision(field(entry, :revision)),
-             saved_revision: revision(field(entry, :saved_revision))
-           }
-         end)}
+        list
+        |> Enum.map(&entry/1)
+        |> then(fn results ->
+          case for({:error, message} <- results, do: message) do
+            [] -> {:ok, for({:ok, entry} <- results, do: entry)}
+            errors -> {:error, Enum.join(errors, "\n") <> "\nNothing was undone."}
+          end
+        end)
 
       _none ->
         {:error, "undo names no pipelines: give it as save_pipeline_changes returned it"}
     end
   end
 
-  defp revision(value) when is_integer(value), do: value
-  defp revision(value) when is_binary(value), do: String.to_integer(value)
-  defp revision(_value), do: nil
+  defp entry(entry) when is_map(entry) do
+    id = to_string(field(entry, :pipeline_id))
+
+    with {:ok, revision} <- revision(id, :revision, field(entry, :revision)),
+         {:ok, saved} <- revision(id, :saved_revision, field(entry, :saved_revision)) do
+      {:ok, %{id: id, revision: revision, saved_revision: saved}}
+    end
+  end
+
+  defp entry(other), do: {:error, "Not an undo entry: #{inspect(other)}"}
+
+  # A revision is a whole number, or null (absent) for a pipeline the save
+  # created (`revision`) or deleted (`saved_revision`). Anything else is
+  # refused rather than read as null, which would delete or recreate the
+  # pipeline.
+  defp revision(_id, _key, nil), do: {:ok, nil}
+  defp revision(_id, _key, value) when is_integer(value) and value >= 0, do: {:ok, value}
+
+  defp revision(id, key, value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} when number >= 0 -> {:ok, number}
+      _other -> bad_revision(id, key, value)
+    end
+  end
+
+  defp revision(id, key, value), do: bad_revision(id, key, value)
+
+  defp bad_revision(id, key, value),
+    do: {:error, "#{id}: #{key} must be a whole number or null, not #{inspect(value)}"}
 
   defp changes(entries, pipelines, names, context) do
     by_id = Map.new(pipelines, &{to_string(&1.id), &1})
@@ -172,16 +201,38 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
                   into: %{},
                   do: {key, field(mock, key)}
 
-            %{stub: stub, attrs: attrs}
+            %{stub: stub, attrs: attrs, saved: field(mock, :saved)}
           end
 
-        {:ok, updates, length(mocks) - length(updates)}
+        case Enum.reject(updates, &mock_unchanged?/1) do
+          [] ->
+            {:ok, Enum.map(updates, &Map.delete(&1, :saved)), length(mocks) - length(updates)}
+
+          moved ->
+            {:error,
+             "Test mocks changed again since the save (undo would overwrite that): " <>
+               Enum.map_join(moved, ", ", &to_string(&1.stub.id)) <> ". Nothing was undone."}
+        end
 
       {:error, error} ->
         ErrorLog.log("read the test mocks to undo", error)
         {:error, "The test mocks could not be read"}
     end
   end
+
+  # The mock is as the save left it. An undo from before the save
+  # recorded that (no `saved`) is not checked.
+  defp mock_unchanged?(%{saved: saved}) when not is_map(saved), do: true
+
+  defp mock_unchanged?(%{stub: stub, saved: saved}) do
+    Enum.all?([:step_id, :pipeline_id], fn key ->
+      not (Map.has_key?(saved, key) or Map.has_key?(saved, to_string(key))) or
+        string_or_nil(Map.get(stub, key)) == string_or_nil(field(saved, key))
+    end)
+  end
+
+  defp string_or_nil(nil), do: nil
+  defp string_or_nil(value), do: to_string(value)
 
   defp notes(changes, missing, not_restored) do
     Enum.concat([
