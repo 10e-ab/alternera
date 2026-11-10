@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Settings
@@ -74,6 +75,12 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   An `upstream` call goes out only for the plugin whose step is running
   (`context.plugin`, which the runner sets): a plugin cannot name another
   plugin's upstream.
+
+  The call passes the guards of the Throttle and Circuit breaker containers
+  around the step (`context.guards`) as a Request step's attempt does: it
+  waits for a turn within its time, and a refused call fails `throttled` or
+  `circuit_open` without being sent. The Request step keeps its own loop
+  (`Plugins.Request`), since it retries and follows redirects per attempt.
   """
   @spec request(map(), map(), keyword()) ::
           {:ok, ForwardCall.response()} | {:error, String.t(), String.t()}
@@ -93,9 +100,43 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
       })
 
     with {:ok, call} <- as(call, opts, context) do
-      forward_call().request(call, cap: Keyword.get(opts, :cap, ForwardCall.max_response_bytes()))
+      guarded(
+        call,
+        Map.get(context, :guards, []),
+        Keyword.get(opts, :cap, ForwardCall.max_response_bytes())
+      )
     end
   end
+
+  # The call past the guards of the Throttle and Circuit breaker containers
+  # around the step (`context.guards`, `Pipelines.Guards`), as a Request
+  # step's attempt is: a refused call is not sent, the time spent waiting for
+  # a turn comes off the call's own, and what came back is reported to them.
+  defp guarded(call, guards, cap) do
+    started = System.monotonic_time(:millisecond)
+
+    case Guards.enter(guards, call.timeout_ms) do
+      {:ok, passes} ->
+        left = call.timeout_ms - (System.monotonic_time(:millisecond) - started)
+
+        if left > 0 do
+          result = forward_call().request(%{call | timeout_ms: left}, cap: cap)
+          Guards.leave(passes, guard_outcome(result))
+          result
+        else
+          Guards.leave(passes, :not_sent)
+          Logger.warning("[OutboundCall] a plugin's call ran out of time waiting for its turn")
+          {:error, "timeout", "the call's time ran out waiting for its turn"}
+        end
+
+      {:error, type, message, _retry_in_ms} ->
+        Logger.warning("[OutboundCall] a plugin's call was refused #{type}: #{message}")
+        {:error, type, message}
+    end
+  end
+
+  defp guard_outcome({:ok, response}), do: {:response, response.status, response.headers}
+  defp guard_outcome({:error, type, _message}), do: {:error, type}
 
   @doc "The forward call module: `ForwardCall`, or the stub a test configured."
   @spec forward_call() :: module()

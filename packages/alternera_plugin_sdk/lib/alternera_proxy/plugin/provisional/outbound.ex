@@ -35,6 +35,13 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
   tenant's setting or an earlier Configuration step's) and
   `redact_credentials?` (the call's recording redacts its credentials).
 
+  A step inside Throttle or Circuit breaker containers has its calls pass
+  them, as a Request step's do: a call waits for a turn within its time
+  (the wait comes off `timeout_ms`), its outcome counts towards the breaker,
+  and a refused call fails `throttled` or `circuit_open` without being sent.
+  A plugin that retries calls each attempt through `call/3`, so every attempt
+  passes them.
+
   The call may carry the exchange's stamped secret references
   (`{{secret.NAME}}` in a template the step resolved) in any part of its
   request: they resolve as it leaves.
@@ -74,7 +81,9 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
   Why a call failed: `connection`, `timeout`, `tls`, `unavailable` (nothing
   was sent), `not_found` (the proxy user is not granted), `invalid_request`
   (the call itself is refused: a method, a header, a URL), `depth_exceeded`
-  (calls nest too deep), or `blocked` (the tenant's policy).
+  (calls nest too deep), `blocked` (the tenant's policy), or `throttled` or
+  `circuit_open` (a Throttle or Circuit breaker container around the step
+  refused the call, which was not sent).
   """
   @type error_type :: String.t()
 
