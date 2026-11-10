@@ -42,6 +42,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   request is what the client sends; answers what the upstream returns (default 200 {}). Or exchange: <id> in place of both, a recorded exchange's. Assertion types: request_header, request_url, request_body, response_header, status_code, response_body; operators equals, contains, exists, not_exists (response_body: not_contains). A value masked:… stands for that masked value.
   """
 
+  @pipeline_name_argument "The pipeline's name (or id), in place of pipeline_id"
+
   @private_argument "true for a pipeline that runs only when another pipeline calls it (a Call step or Lua pipeline.call): it matches no request, whatever its host and conditions. Give it labels host (the host of its callers) and path [private]; do not imitate this with a fake or .invalid host or a condition that can never match"
 
   actions do
@@ -970,11 +972,18 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :pipeline_id, :uuid
 
+      argument :pipeline, :string do
+        description @pipeline_name_argument
+      end
+
       argument :exchange_id, :uuid do
         description "A recorded exchange to start from: the test's request and answers"
       end
 
-      run fn input, context -> PipelineTextTools.get(input.arguments, context) end
+      run fn input, context ->
+        with {:ok, arguments} <- PipelineTextTools.named(input.arguments, context),
+             do: PipelineTextTools.get(arguments, context)
+      end
     end
 
     action :check_pipeline_text, :map do
@@ -992,11 +1001,18 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :pipeline_id, :uuid
 
+      argument :pipeline, :string do
+        description @pipeline_name_argument
+      end
+
       argument :tests, :string do
         description @tests_argument
       end
 
-      run fn input, context -> PipelineTextTools.check(input.arguments, context) end
+      run fn input, context ->
+        with {:ok, arguments} <- PipelineTextTools.named(input.arguments, context),
+             do: PipelineTextTools.check(arguments, context)
+      end
     end
 
     action :save_pipeline_text, :map do
@@ -1015,6 +1031,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :pipeline_id, :uuid
 
+      argument :pipeline, :string do
+        description @pipeline_name_argument
+      end
+
       argument :tests, :string do
         description "The tests as check_pipeline_text takes them, the ones it passed"
       end
@@ -1023,7 +1043,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :force, :boolean
 
-      run fn input, context -> PipelineTextTools.save(input.arguments, context) end
+      run fn input, context ->
+        with {:ok, arguments} <- PipelineTextTools.named(input.arguments, context),
+             do: PipelineTextTools.save(arguments, context)
+      end
     end
 
     action :list_recipes, :map do

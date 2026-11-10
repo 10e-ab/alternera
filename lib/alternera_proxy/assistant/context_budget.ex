@@ -15,9 +15,12 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
   @budgets %{
     # 168: save_recipe, step 4 of ASSISTANT_CONTEXT_PLAN (the assistant
     # saves a tenant recipe behind a card); list_recipes and delete_recipe
-    # stay off its list.
-    config_only: %{tools: 144_000, count: 168},
-    masked: %{tools: 178_500, count: 204},
+    # stay off its list. 170 and 206: grep_pipelines and
+    # find_pipeline_references, which answer a question about every
+    # pipeline in one call where list_pipelines and a read of each took
+    # up to 24 (`docs/PIPELINE_QUERY_RESEARCH.md`).
+    config_only: %{tools: 146_300, count: 170},
+    masked: %{tools: 181_000, count: 206},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

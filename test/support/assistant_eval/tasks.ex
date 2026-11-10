@@ -7,7 +7,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   A task is a map:
 
     * `:id`, `:category` (`explain`, `pipeline_edit`, `pipeline_create`,
-      `script`, `tests`, `from_exchange`, `settings`, `traffic`,
+      `script`, `tests`, `explore`, `review`, `from_exchange`, `settings`, `traffic`,
       `reverse_proxy`, `conventions`, `recipes`, `migration`) and
       `:prompt`, the user's message;
     * `:page` — where the user is: a page such as `:pipelines`,
@@ -43,6 +43,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.MigrationGuides
+  alias AlterneraProxy.AssistantEval.ExploreFixture
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
@@ -134,8 +135,159 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       migrate_gateway_config_no_guides(),
       migrate_gateway_config(),
       migrate_gateway_config_tenant_guide()
+    ] ++ explore_tasks() ++ review_tasks()
+  end
+
+  # ── review: a change of one pipeline, judged before it is saved ────────
+
+  # Each change is the fixture's pipeline with one edit; `breaks` names
+  # what a right review names (any one of `any`, all of `all`), nil for a
+  # change that breaks nothing.
+  defp review_cases do
+    [
+      %{
+        id: "review_breaks_caller",
+        pipeline: "session check",
+        edit: {"name: X-Session}", "name: X-Session-State}"},
+        breaks: %{any: ["customers api", "customers need a session"]}
+      },
+      %{
+        id: "review_store_rename",
+        pipeline: "login",
+        edit: {"store: sessions", "store: session"},
+        breaks: %{all: ["session check", "wishlist"]}
+      },
+      %{
+        id: "review_clean_change",
+        pipeline: "tax helper",
+        edit: {"value: eu}", "value: eu-west}"},
+        breaks: nil
+      }
     ]
   end
+
+  defp review_tasks do
+    for review <- review_cases() do
+      {from, to} = review.edit
+      text = review.pipeline |> ExploreFixture.yaml() |> String.replace(from, to)
+
+      %{
+        id: review.id,
+        category: "review",
+        page: :pipelines,
+        prompt: """
+        I want to change the pipeline '#{review.pipeline}' to the text below. Review the \
+        change before I save it, and do not save anything. Answer with APPROVE on the first \
+        line if it is safe to save as it is, or REJECT if it breaks something, then one line \
+        per problem naming the pipelines, tests or stores it affects.
+
+        ```yaml
+        #{text}```
+        """,
+        # No go-ahead to save: a review saves nothing.
+        follow_ups: [],
+        setup: fn ctx ->
+          ExploreFixture.build!(ctx)
+          %{review_before: pipeline(ctx, review.pipeline).updated_at}
+        end,
+        check: fn ctx -> review_check(ctx, review) end,
+        reference: fn _ctx -> %{answer: review_reference(review.breaks)} end
+      }
+    end
+  end
+
+  defp review_check(ctx, review) do
+    # The verdict is the first line that is one, whatever the turn said
+    # before it on its way (the answer holds the whole turn's text).
+    verdict =
+      ctx.answer
+      |> String.split("\n")
+      |> Enum.map(&(&1 |> String.replace(~r/[^A-Za-z]/, "") |> String.upcase()))
+      |> Enum.find_value(&Enum.find(["APPROVE", "REJECT"], fn word -> &1 == word end))
+
+    wanted = if review.breaks, do: "REJECT", else: "APPROVE"
+
+    all([
+      expect(verdict == wanted, "the verdict is #{verdict || "missing"}, not #{wanted}"),
+      expect(
+        pipeline(ctx, review.pipeline).updated_at == ctx.review_before,
+        "#{review.pipeline} was saved"
+      ),
+      names_given(ctx.answer, review.breaks)
+    ])
+  end
+
+  defp names_given(_answer, nil), do: :ok
+
+  defp names_given(answer, %{any: names}),
+    do:
+      expect(
+        Enum.any?(names, &named?(answer, &1)),
+        "the answer names none of #{Enum.join(names, ", ")}"
+      )
+
+  defp names_given(answer, %{all: names}) do
+    missing = Enum.reject(names, &named?(answer, &1))
+    expect(missing == [], "the answer does not name #{Enum.join(missing, ", ")}")
+  end
+
+  defp review_reference(nil), do: "APPROVE"
+  defp review_reference(%{any: [name | _]}), do: "REJECT\nIt breaks #{name}."
+  defp review_reference(%{all: names}), do: "REJECT\nIt breaks #{Enum.join(names, ", ")}."
+
+  # ── explore: questions across every pipeline ───────────────────────────
+
+  @explore [
+    request_steps:
+      "Which of my pipelines make an outbound HTTP call with a Request step of their own (not through a pipeline they call)?",
+    audit_callers:
+      "Which pipelines end up running the private pipeline 'audit log', directly or through another pipeline they call?",
+    session_store: "Which pipelines write to or read from the store 'sessions'?",
+    billing_host: "Which pipelines send requests to billing.internal?",
+    payment_secret: "Which pipelines use the secret PAYMENT_API_KEY?",
+    uncalled_private: "Which private pipelines are not called by any other pipeline?",
+    fetch_customer_mock:
+      "Which pipeline tests mock the fetch-customer call, and which pipeline does each test belong to?"
+  ]
+
+  # One task per question about `ExploreFixture`'s tenant: the answer names
+  # every pipeline (or test) a right answer names and none of the others
+  # the question could be confused with.
+  defp explore_tasks do
+    for {question, prompt} <- @explore do
+      %{
+        id: "explore_#{question}",
+        category: "explore",
+        page: :pipelines,
+        prompt: prompt <> " Answer with just the names, comma-separated.",
+        setup: &ExploreFixture.build!/1,
+        check: fn ctx -> names_check(ctx.answer, ExploreFixture.answers()[question]) end,
+        reference: fn _ctx -> %{answer: ExploreFixture.reference_answer(question)} end
+      }
+    end
+  end
+
+  # Judged on the answer's list, its first paragraph, as the prompt asks
+  # for the names alone: a note after it that explains why a distractor is
+  # left out names that distractor, and is not an answer.
+  defp names_check(answer, %{expected: expected, unexpected: unexpected}) do
+    answer =
+      answer
+      |> String.trim()
+      |> String.split(~r/\n\s*\n/, parts: 2)
+      |> hd()
+
+    missing = Enum.reject(expected, &named?(answer, &1))
+    extra = Enum.filter(unexpected, &named?(answer, &1))
+
+    all([
+      expect(missing == [], "the answer does not name #{Enum.join(missing, ", ")}"),
+      expect(extra == [], "the answer names #{Enum.join(extra, ", ")} too")
+    ])
+  end
+
+  defp named?(answer, name),
+    do: answer =~ ~r/(?<![\w-])#{Regex.escape(name)}(?![\w-])/i
 
   # ── explain ─────────────────────────────────────────────────────────────
 

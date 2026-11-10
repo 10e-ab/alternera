@@ -296,13 +296,58 @@ it with `Pipelines.Validation.validate/2`, places each error on its line
 (`diagnostics/2`) and only then runs the `create_pipeline` or
 `update_pipeline` action with the fields, so the policies, `DraftGuard`
 and `expected_updated_at` are theirs; `save_pipeline_text` asks through
-the permission card as they do. `YamlText.read/2` refuses a top-level
+the permission card as they do. Each of the three takes `pipeline`, a
+name or id, in place of `pipeline_id` (`PipelineTextTools.named/2`,
+resolved by `Pipelines.Explore.find_pipeline/2`), so an agent need not
+list the pipelines to find an id. On a stored pipeline
+`check_pipeline_text` answers two things a save would do: `removes`,
+one line per stored list the text empties or shortens
+(`PipelineText.removals/2`: the steps of a section, with their plugins,
+parameters, context names, label keys, access groups, conditions),
+because a list the text leaves out is saved empty; and the tests of
+every pipeline that calls this one, directly or through others
+(`PipelineTestsText.run_callers/2`, which runs them through
+`PipelineTestApi.run_unsaved/3` on the tenant's pipelines with the
+checked text in place of the stored one), as `callers`,
+`caller_tests_passed` and `caller_tests`, with a warning naming each
+failing test and its pipeline. An actor the test policies refuse gets
+the check without the callers' tests. `YamlText.read/2` refuses a top-level
 key written twice, on its second line, for every Text layout, and
 `PipelineText.parse/2` a key a step does not keep, on the step's line
 (the save check refuses it too, for every save; see
 <<interception>>). `preview_pipeline` takes a
 text as `text` (`PipelineTextTools.preview_arguments/2`), read the same
 way; the JSON:API route has no such argument.
+`grep_pipelines` and `find_pipeline_references`
+(`Mcp.PipelineExploreTools`) answer a question about every pipeline of
+the tenant in one call, where `list_pipelines` and a read of each took
+an agent up to 24. Both read the tenant's pipelines whole, as the caller,
+on every call: no index is kept. `grep_pipelines` renders each pipeline
+as `get_pipeline_text` does (`PipelineText.render/2`), and with `in`
+`tests` or `all` each pipeline's tests as `PipelineTestsText.render/2`
+writes them (no answer or body), and matches a regex line by line
+(`Pipelines.Explore.Grep`) with `:re`'s `match_limit` at 1,000,000 on a
+line cut at 2,000 bytes, so a pattern that backtracks without end skips
+that line (`skipped_lines`). Each hit carries the top-level key above it
+(`field`) and the innermost `- id:` item that holds it (`step`), or its
+test. `output` `pipelines` gives each pipeline's count and where its hits
+are (`before/charge`, `description`). A search with `literal` that finds
+nothing and whose pattern holds a regex escape says so in `hint`: a model
+escaped a dot and asked for literal matching too, found nothing and
+answered "none". `find_pipeline_references` (`Pipelines.Explore`) runs
+the finders the save and the rename wizard use over every pipeline:
+`Refs.sites/2` and `Refs.declarations/2` for store, context, input,
+inner, var, step and step_output, each place with its role, form and
+certainty (a nameless place under `uncertain`); `Callers.call_targets/1`
+for the call graph, so a Script's `pipeline.call` counts, with
+`transitive` a breadth-first walk of the callers, each with the chain it
+reaches the pipeline by; the step nodes for a plugin; the `{{secret.NAME}}`
+templates and `tenant.secret("NAME")` calls in a step's settings for a
+secret. Kind `pipeline` and `step` also read the tests and the call
+stubs' `pipeline_id` and `step_id`, for the tests that mock a step's call.
+Without a name each kind gives every name with its counts; for pipelines,
+each one's callers and calls.
+
 The pipeline's tests travel with its text (`Mcp.PipelineTestsText`).
 `get_pipeline_text` with `exchange_id` starts from a recorded exchange:
 the text of the pipeline `PipelineFromExchange.seed/2` suggests (or of

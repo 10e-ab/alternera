@@ -529,10 +529,11 @@ defmodule AlterneraProxy.AssistantEval do
   @doc """
   Creates a pipeline from the Text layout's YAML, as the MCP tool does. A
   fixture, not a save the tenant's needs-test rule is about: it is created
-  as a save whose tests follow.
+  as a save whose tests follow. `names` maps the pipeline names a Call
+  step's `pipeline_name` gives to their ids (`PipelineText.parse/2`).
   """
-  def pipeline!(ctx, yaml) do
-    {:ok, fields} = PipelineText.parse(yaml)
+  def pipeline!(ctx, yaml, names \\ %{}) do
+    {:ok, fields} = PipelineText.parse(yaml, names)
 
     args =
       fields
@@ -553,10 +554,13 @@ defmodule AlterneraProxy.AssistantEval do
 
   @doc "The tenant's pipeline named `name`, as stored, or nil."
   def pipeline(ctx, name) do
-    Pipeline
-    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+    ctx
+    |> pipelines()
     |> Enum.find(&(String.downcase(&1.name) == String.downcase(name)))
   end
+
+  @doc "The tenant's pipelines, as stored."
+  def pipelines(ctx), do: Ash.read!(Pipeline, tenant: ctx.tenant.id, authorize?: false)
 
   defp pipeline_id(ctx, name), do: pipeline(ctx, name).id
 
