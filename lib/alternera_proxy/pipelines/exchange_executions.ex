@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   The executions come in the order their pipelines ran (`in_chain_order/1`),
   each with its pipeline loaded; a pipeline deleted since keeps the name its
   versions last recorded, and a Call step's called pipeline is named as it
-  is now (`DeletedNames.put_on_executions/2`).
+  is now (`DeletedNames.put_on_executions/2`). The usage plan the exchange
+  was counted against is named for the details
+  (`Proxy.RecordedCaller.put_plan_names/2`).
 
   The exchange is read apart from its executions because the two are kept
   for different times (`http_exchanges_retention`,
@@ -26,6 +28,7 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.TrafficQuery
 
   @typedoc """
@@ -171,7 +174,11 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
 
     case Ash.read(query, actor: actor, tenant: tenant_id) do
       {:ok, executions} ->
-        {:ok, executions |> in_chain_order() |> DeletedNames.put_on_executions(tenant_id)}
+        {:ok,
+         executions
+         |> in_chain_order()
+         |> DeletedNames.put_on_executions(tenant_id)
+         |> RecordedCaller.put_plan_names(tenant_id)}
 
       {:error, error} ->
         Logger.error(

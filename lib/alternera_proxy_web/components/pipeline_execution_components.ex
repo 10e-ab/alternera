@@ -41,6 +41,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxyWeb.Components.CacheOutcome
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
+  alias AlterneraProxyWeb.Components.RecordedCallerFields
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.XmlFormatter
@@ -369,6 +370,18 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             </span>
           </div>
         </:col>
+        <%!-- The exchange's caller, copied onto the row: its name, or its key
+             when it had none; the key in the tooltip. --%>
+        <:col :let={execution} label="Caller" class="hidden 2xl:block w-36">
+          <div
+            :if={RecordedCallerFields.caller_label(execution)}
+            class="truncate"
+            title={Map.get(execution, :caller_key)}
+          >
+            {RecordedCallerFields.caller_label(execution)}
+          </div>
+          <span :if={!RecordedCallerFields.caller_label(execution)} class="text-gray-400">-</span>
+        </:col>
         <:col :let={execution} label="Host" class="hidden lg:block w-48">
           <div class="truncate font-mono">
             {get_host_from_url(execution.original_url)}
@@ -586,170 +599,211 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           </.details_collapsible>
         </.details_section>
 
-        <%!-- Right Column: Execution Info & Pipeline --%>
-        <.details_section title="Execution Details">
-          <.details_field label="Status">
-            <span
-              :if={@execution.conditions_matched}
-              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+        <%!-- Right Column: the execution in collapsible groups, as an
+              exchange's details are. Client-side toggles, remembered per
+              browser (`RememberCollapse`): the details render inside stream
+              rows (Search, the Executions tab) as well as in the modal. --%>
+        <.details_section title="Execution Details" id={"execution-details-#{@execution.id}"}>
+          <.details_subsection
+            title="Summary"
+            id={"execution-summary-#{@execution.id}"}
+            remember="execution-details-summary"
+          >
+            <%!-- Error Message --%>
+            <.callout
+              :if={@execution.error_message}
+              kind={:error}
+              icon="hero-exclamation-triangle"
             >
-              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Conditions Matched
-            </span>
-            <span
-              :if={!@execution.conditions_matched}
-              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
-            >
-              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
-            </span>
-          </.details_field>
+              <:title>Execution Error</:title>
+              {@execution.error_message}
+            </.callout>
 
-          <.details_field :if={is_boolean(@execution.success)} label="Result">
-            <span
-              :if={@execution.success}
-              class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
-            >
-              <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Success
-            </span>
-            <span
-              :if={@execution.success == false}
-              class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
-            >
-              <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Failed
-            </span>
-          </.details_field>
+            <.details_field label="Status">
+              <span
+                :if={@execution.conditions_matched}
+                class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+              >
+                <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Conditions Matched
+              </span>
+              <span
+                :if={!@execution.conditions_matched}
+                class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+              >
+                <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> No Match
+              </span>
+            </.details_field>
 
-          <.details_field
-            label={"Executed At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
-            value={FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
-            monospace
-          />
+            <.details_field :if={is_boolean(@execution.success)} label="Result">
+              <span
+                :if={@execution.success}
+                class="inline-flex items-center text-sm text-green-700 dark:text-green-400"
+              >
+                <.icon name="hero-check-circle" class="w-4 h-4 mr-1" /> Success
+              </span>
+              <span
+                :if={@execution.success == false}
+                class="inline-flex items-center text-sm text-red-700 dark:text-red-400"
+              >
+                <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Failed
+              </span>
+            </.details_field>
 
-          <.details_field :if={@execution.method} label="Method">
-            <.method_badge method={@execution.method} />
-          </.details_field>
+            <.details_field
+              label={"Executed At (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}
+              value={FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
+              monospace
+            />
+
+            <.details_field :if={@execution.method} label="Method">
+              <.method_badge method={@execution.method} />
+            </.details_field>
+          </.details_subsection>
+
+          <.details_subsection
+            title="Pipeline"
+            id={"execution-pipeline-#{@execution.id}"}
+            remember="execution-details-pipeline"
+          >
+            <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
+              <%!-- The pipeline's flow, previewing this exchange (a Workbench
+                    tab with the Workbench on). --%>
+              <.link
+                data-workbench-open={
+                  FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
+                    tab: :executions
+                  )
+                }
+                navigate={
+                  FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
+                    tenant_id: @execution.pipeline.tenant_id,
+                    tab: :executions
+                  )
+                }
+                class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
+                data-no-expand
+              >
+                {@execution.pipeline.name}
+              </.link>
+            </.details_field>
+
+            <.details_field
+              :if={!loaded?(@execution.pipeline) && DeletedNames.deleted_name(@execution)}
+              label="Pipeline Name"
+            >
+              <span class="text-sm font-medium text-gray-900 dark:text-white">
+                {DeletedNames.deleted_name(@execution)}
+              </span>
+              <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                deleted
+              </span>
+            </.details_field>
+
+            <.details_field
+              :if={loaded?(@execution.pipeline) && @execution.pipeline.description}
+              label="Pipeline Description"
+              value={@execution.pipeline.description}
+            />
+
+            <.details_field
+              :if={execution_revision(@execution)}
+              label="Revision"
+              value={to_string(execution_revision(@execution))}
+              monospace
+            />
+
+            <.details_field
+              :if={loaded?(@execution.pipeline)}
+              label="Priority"
+              value={to_string(@execution.pipeline.priority)}
+            />
+
+            <.details_field :if={execution_evaluation_mode(@execution)} label="Evaluation Mode">
+              <div class="flex items-center gap-2">
+                <.execution_mode_badge
+                  mode={execution_evaluation_mode(@execution)}
+                  version={execution_compiled_version(@execution)}
+                  subject="pipeline"
+                />
+              </div>
+            </.details_field>
+          </.details_subsection>
+
+          <%!-- The exchange's caller and plan, copied onto the row; none on
+                an execution recorded before they were. --%>
+          <.details_subsection
+            :if={Map.get(@execution, :caller_key) || Map.get(@execution, :usage_plan_id)}
+            title="Caller"
+            id={"execution-caller-#{@execution.id}"}
+            remember="execution-details-caller"
+          >
+            <RecordedCallerFields.caller_fields
+              record={@execution}
+              id_prefix={"execution-#{@execution.id}"}
+            />
+          </.details_subsection>
 
           <%!-- The two timings get their own fields: the total is the whole
                 engine window (and matches the monitor's Pipelines badge for this
                 exchange); the evaluation time is the matching+transformation
                 slice of it. Executions recorded before the breakdown existed
                 only have the total. --%>
-          <.details_field
-            :if={execution_revision(@execution)}
-            label="Revision"
-            value={to_string(execution_revision(@execution))}
-            monospace
-          />
-
-          <.details_field :if={execution_evaluation_mode(@execution)} label="Evaluation Mode">
-            <div class="flex items-center gap-2">
-              <.execution_mode_badge
-                mode={execution_evaluation_mode(@execution)}
-                version={execution_compiled_version(@execution)}
-                subject="pipeline"
-              />
-            </div>
-          </.details_field>
-
-          <.details_field
-            label="Total Pipeline Engine Time"
-            value={FormatHelpers.format_duration_us(@execution.execution_time_us)}
-          />
-
-          <.details_field
-            :if={execution_evaluation_time_us(@execution)}
-            label="Pipeline Evaluation Time"
-            value={FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))}
-          />
-
-          <%!-- This pipeline's steps, every phase: the BEAM's work counter,
-                which does not move with the machine's load. --%>
-          <.details_field
-            :if={execution_reductions(@execution)}
-            label="Step Reductions"
-            value={FormatHelpers.format_reductions_exact(execution_reductions(@execution))}
-          />
-
-          <.details_field
-            label="Execution ID"
-            value={@execution.id}
-            id={"copy-execution-id-#{@execution.id}"}
-            monospace
-            copy
-          />
-
-          <.details_field
-            :if={@execution.exchange_id}
-            label="Exchange ID"
-            value={@execution.exchange_id}
-            id={"copy-exchange-id-#{@execution.id}"}
-            monospace
-            copy
-          />
-
-          <.details_field
-            :if={@execution.request_id}
-            label="Request ID"
-            value={@execution.request_id}
-            id={"copy-request-id-#{@execution.id}"}
-            monospace
-            copy
-          />
-
-          <.details_field
-            :if={loaded?(@execution.pipeline)}
-            label="Priority"
-            value={to_string(@execution.pipeline.priority)}
-          />
-
-          <.details_field :if={loaded?(@execution.pipeline)} label="Pipeline Name">
-            <%!-- The pipeline's flow, previewing this exchange (a Workbench
-                  tab with the Workbench on). --%>
-            <.link
-              data-workbench-open={
-                FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
-                  tab: :executions
-                )
-              }
-              navigate={
-                FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-                  tenant_id: @execution.pipeline.tenant_id,
-                  tab: :executions
-                )
-              }
-              class="text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
-              data-no-expand
-            >
-              {@execution.pipeline.name}
-            </.link>
-          </.details_field>
-
-          <.details_field
-            :if={!loaded?(@execution.pipeline) && DeletedNames.deleted_name(@execution)}
-            label="Pipeline Name"
+          <.details_subsection
+            title="Timing"
+            id={"execution-timing-#{@execution.id}"}
+            remember="execution-details-timing"
           >
-            <span class="text-sm font-medium text-gray-900 dark:text-white">
-              {DeletedNames.deleted_name(@execution)}
-            </span>
-            <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-              deleted
-            </span>
-          </.details_field>
+            <.details_field
+              label="Total Pipeline Engine Time"
+              value={FormatHelpers.format_duration_us(@execution.execution_time_us)}
+            />
 
-          <.details_field
-            :if={loaded?(@execution.pipeline) && @execution.pipeline.description}
-            label="Pipeline Description"
-            value={@execution.pipeline.description}
-          />
+            <.details_field
+              :if={execution_evaluation_time_us(@execution)}
+              label="Pipeline Evaluation Time"
+              value={FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))}
+            />
 
-          <%!-- Error Message --%>
-          <.callout
-            :if={@execution.error_message}
-            kind={:error}
-            icon="hero-exclamation-triangle"
+            <%!-- This pipeline's steps, every phase: the BEAM's work counter,
+                  which does not move with the machine's load. --%>
+            <.details_field
+              :if={execution_reductions(@execution)}
+              label="Step Reductions"
+              value={FormatHelpers.format_reductions_exact(execution_reductions(@execution))}
+            />
+          </.details_subsection>
+
+          <.details_subsection
+            title="Identifiers"
+            id={"execution-ids-#{@execution.id}"}
+            remember="execution-details-ids"
           >
-            <:title>Execution Error</:title>
-            {@execution.error_message}
-          </.callout>
+            <.details_field
+              label="Execution ID"
+              value={@execution.id}
+              id={"copy-execution-id-#{@execution.id}"}
+              monospace
+              copy
+            />
+
+            <.details_field
+              :if={@execution.exchange_id}
+              label="Exchange ID"
+              value={@execution.exchange_id}
+              id={"copy-exchange-id-#{@execution.id}"}
+              monospace
+              copy
+            />
+
+            <.details_field
+              :if={@execution.request_id}
+              label="Request ID"
+              value={@execution.request_id}
+              id={"copy-request-id-#{@execution.id}"}
+              monospace
+              copy
+            />
+          </.details_subsection>
         </.details_section>
       </.details_grid>
 

@@ -22,6 +22,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
   alias AlterneraProxy.Proxy.ExchangeCalls
   alias AlterneraProxy.Proxy.ExchangeTrace
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
@@ -3846,6 +3847,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
         cached =
           loaded_exchange_with_user
           |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
+          |> RecordedCaller.put_plan_name(tenant_id)
           |> put_call_count(tenant_id)
           |> put_parent_call(tenant_id)
           |> put_trace(tenant_id)

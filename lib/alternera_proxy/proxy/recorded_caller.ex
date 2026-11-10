@@ -74,6 +74,25 @@ defmodule AlterneraProxy.Proxy.RecordedCaller do
     end
   end
 
+  @doc """
+  Puts the current name of `record`'s usage plan on it as
+  `usage_plan_name`, for its details: nil when it has no plan or the plan
+  was deleted since (`plan_names/2`).
+  """
+  @spec put_plan_name(map(), String.t() | nil) :: map()
+  def put_plan_name(record, tenant_id) do
+    [record] = put_plan_names([record], tenant_id)
+    record
+  end
+
+  @doc "`put_plan_name/2` on every record, with one read for all their plans."
+  @spec put_plan_names([map()], String.t() | nil) :: [map()]
+  def put_plan_names(records, tenant_id) do
+    names = plan_names(tenant_id, Enum.map(records, &Map.get(&1, :usage_plan_id)))
+
+    Enum.map(records, &Map.put(&1, :usage_plan_name, Map.get(names, Map.get(&1, :usage_plan_id))))
+  end
+
   defp read_plan_names(tenant_id, ids) do
     UsagePlan
     |> Ash.Query.filter(id in ^ids)

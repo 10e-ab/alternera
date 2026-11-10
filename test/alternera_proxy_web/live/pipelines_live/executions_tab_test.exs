@@ -8,6 +8,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     * `pipelines_exchange_id` deep links pre-fill the exchange filter.
     * The Refresh button (#pipeline-executions-refresh) reloads without crashing.
     * Old `monitor_tab=applied_pipelines` deep links redirect here.
+    * The Caller column, and an expanded row's caller and usage plan.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -129,5 +130,59 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
 
     assert has_element?(view, "#monitor-tabs")
     refute html =~ "Applied Rules"
+  end
+
+  test "the Caller column names the exchange's caller, and the details its plan", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline =
+      insert_pipeline(%{tenant_id: tenant.id, name: "Caller demo", host_pattern: "c.test"})
+
+    plan =
+      AlterneraProxy.Accounts.UsagePlan
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: tenant.id, name: "Gold partners", rate_requests: 10, rate_per_seconds: 1},
+        tenant: tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    signed_in =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "https://c.test/orders",
+        caller_key: "user:0192f3a0-0000-7000-8000-000000000001",
+        caller_name: "Partner A",
+        usage_plan_id: plan.id
+      })
+
+    anonymous =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "https://c.test/public"
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+
+    assert view
+           |> element("#pipeline-executions-stream [data-row-id='#{signed_in.id}']")
+           |> render() =~
+             "Partner A"
+
+    refute view
+           |> element("#pipeline-executions-stream [data-row-id='#{anonymous.id}']")
+           |> render() =~
+             "Partner A"
+
+    view
+    |> element("#pipeline-executions-stream [data-row-id='#{signed_in.id}'] [phx-value-id]")
+    |> render_click()
+
+    caller = view |> element("#execution-caller-#{signed_in.id}-content") |> render()
+    assert caller =~ "Partner A"
+    assert caller =~ "Gold partners"
   end
 end

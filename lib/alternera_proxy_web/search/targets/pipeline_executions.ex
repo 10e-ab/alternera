@@ -301,16 +301,10 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
 
   @impl true
   def prepare_rows(rows, tenant_id) do
-    plan_names =
-      RecordedCaller.plan_names(tenant_id, Enum.map(rows, &Map.get(&1, :usage_plan_id)))
-
     rows
     |> DeletedNames.put_on_executions(tenant_id)
-    |> Enum.map(fn execution ->
-      execution
-      |> Map.put(:usage_plan_name, Map.get(plan_names, Map.get(execution, :usage_plan_id)))
-      |> Map.put(:expanded, false)
-    end)
+    |> RecordedCaller.put_plan_names(tenant_id)
+    |> Enum.map(&Map.put(&1, :expanded, false))
   end
 
   @impl true
@@ -341,7 +335,11 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
 
       case Ash.read_one(query, actor: actor, tenant: tenant_id) do
         {:ok, %PipelineExecution{} = execution} ->
-          [execution] = DeletedNames.put_on_executions([execution], tenant_id)
+          [execution] =
+            [execution]
+            |> DeletedNames.put_on_executions(tenant_id)
+            |> RecordedCaller.put_plan_names(tenant_id)
+
           {:ok, execution}
 
         {:ok, nil} ->
