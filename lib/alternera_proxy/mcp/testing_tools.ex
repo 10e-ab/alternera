@@ -11,11 +11,13 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.Matching.Conditions
   alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.Explore
   alias AlterneraProxy.Testing.MockScriptStarter
   alias AlterneraProxy.Testing.Scenario
   alias AlterneraProxy.Testing.ScenarioExecution
   alias AlterneraProxy.Testing.ScenarioExecutor
   alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestDocument
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxy.Testing.TestFromExchange
   alias AlterneraProxy.Testing.TestMasking
@@ -41,12 +43,12 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   actions do
     action :list_tests, :map do
       description """
-      List tests (mocks and spies) with optional filtering.
+      List tests (mocks and spies) with optional filtering, in the order
+      the matcher tries them (priority, then the oldest first).
 
-      Supports filtering by:
-      - type: "mock" or "spy"
-      - enabled: true or false
-      - limit: maximum number of results (default 100)
+      Each row is short: id, name, type, enabled, priority, host_pattern,
+      conditions as one line each, status_code, updated_at and the last
+      execution's result. detail: true answers the whole test, as get_test.
       """
 
       argument :type, :string do
@@ -63,12 +65,19 @@ defmodule AlterneraProxy.Mcp.TestingTools do
         constraints max: 1000, min: 1
       end
 
+      argument :detail, :boolean do
+        description "true: each test whole (default false: short rows)"
+        default false
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
           tenant_id = context.tenant
 
-          query = build_tests_query(input.arguments)
+          limit = input.arguments[:limit] || 100
+          # One more than asked: whether there are more is `truncated`.
+          query = build_tests_query(Map.put(input.arguments, :limit, limit + 1))
 
           read_opts =
             if tenant_id do
@@ -77,12 +86,21 @@ defmodule AlterneraProxy.Mcp.TestingTools do
               [actor: AlterneraProxy.SystemActor.new()]
             end
 
-          case Ash.read(query, read_opts) do
-            {:ok, tests} ->
-              scope = MaskingAccess.scope(actor, tenant_id)
-              results = Enum.map(tests, &(&1 |> TestMasking.mask(scope) |> format_test()))
-              {:ok, %{tests: results, count: length(results)}}
+          with {:ok, tests} <- Ash.read(query, read_opts),
+               {:ok, total} <- count_tests(input.arguments, read_opts) do
+            scope = MaskingAccess.scope(actor, tenant_id)
+            format = if input.arguments[:detail], do: &format_test/1, else: &format_row/1
+            shown = Enum.take(tests, limit)
+            results = Enum.map(shown, &(&1 |> TestMasking.mask(scope) |> format.()))
 
+            {:ok,
+             %{
+               tests: results,
+               count: length(results),
+               total: total,
+               truncated: length(tests) > limit
+             }}
+          else
             {:error, error} ->
               ErrorLog.log("list tests", error)
               {:error, "Failed to list tests: #{inspect(error)}"}
@@ -107,6 +125,13 @@ defmodule AlterneraProxy.Mcp.TestingTools do
         allow_nil? false
       end
 
+      argument :as_text, :boolean do
+        description "true: the test as text (YAML), the form check_test_changes and " <>
+                      "save_test_changes take, with its updated_at"
+
+        default false
+      end
+
       run fn input, context ->
         try do
           actor = Map.get(context, :actor)
@@ -126,6 +151,18 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                ) do
             {:ok, nil} ->
               {:error, "Test not found"}
+
+            {:ok, test} when input.arguments.as_text == true ->
+              scope = MaskingAccess.scope(actor, tenant_id)
+
+              {:ok,
+               %{
+                 id: test.id,
+                 name: test.name,
+                 type: to_string(test.type),
+                 updated_at: test.updated_at,
+                 text: Explore.text(test, scope)
+               }}
 
             {:ok, test} ->
               scope = MaskingAccess.scope(actor, tenant_id)
@@ -1232,6 +1269,14 @@ defmodule AlterneraProxy.Mcp.TestingTools do
     |> limit(limit)
   end
 
+  defp count_tests(arguments, read_opts) do
+    Test
+    |> apply_type_filter(arguments[:type])
+    |> exclude_probes_unless_enabled()
+    |> apply_enabled_filter(arguments[:enabled])
+    |> Ash.count(read_opts)
+  end
+
   defp apply_type_filter(query, nil), do: query
   defp apply_type_filter(query, ""), do: query
 
@@ -1325,6 +1370,38 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       updated_at: test.updated_at
     }
     |> put_last_execution_result(test)
+  end
+
+  # list_tests' short row: what tells tests apart and what they match, the
+  # conditions one line each; get_test (or detail: true) has the rest.
+  defp format_row(test) do
+    %{
+      id: test.id,
+      name: test.name,
+      type: to_string(test.type),
+      enabled: test.enabled,
+      priority: test.priority,
+      host_pattern: test.host_pattern,
+      conditions: condition_lines(test.conditions),
+      updated_at: test.updated_at
+    }
+    |> then(&if(test.type == :mock, do: Map.put(&1, :status_code, test.status_code), else: &1))
+    |> then(&if(test.update_available, do: Map.put(&1, :update_available, true), else: &1))
+    |> put_last_execution_result(test)
+  end
+
+  defp condition_lines(conditions) do
+    for row <- TestDocument.condition_rows(conditions), is_map(row) do
+      [
+        row["type"],
+        row["field"] || row["name"],
+        row["operator"],
+        row["pattern"] || row["value"],
+        if(row["enabled"] == false, do: "(off)")
+      ]
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.map_join(" ", &to_string/1)
+    end
   end
 
   # The aggregate is loaded where tests are read (list_tests, get_test); a

@@ -90,12 +90,11 @@ defmodule AlterneraProxy.Mcp do
     # Testing tools
     tool :list_tests, AlterneraProxy.Mcp.TestingTools, :list_tests do
       description """
-      List tests (mocks and spies) with optional filtering.
-
-      Supports filtering by:
-      - type: "mock" or "spy"
-      - enabled: true or false
-      - limit: maximum number of results (default 100)
+      List tests (mocks and spies) in the order the matcher tries them,
+      filtered by type ("mock" or "spy") and enabled. Short rows (id,
+      name, host_pattern, conditions one line each, status_code,
+      updated_at); detail: true answers each test whole. total and
+      truncated say how many there are beyond limit (default 100).
 
       A test with update_available true or a last_execution_result of error
       or failure is in the test review: see list_review_items.
@@ -107,6 +106,7 @@ defmodule AlterneraProxy.Mcp do
       Get a specific test by ID.
 
       Returns the full test details including conditions, assertions, and response configuration.
+      as_text: true answers it as text (YAML), the form check_test_changes takes.
       A test with update_available true or a last_execution_result of error
       or failure is in the test review: see list_review_items.
       """
@@ -176,6 +176,85 @@ defmodule AlterneraProxy.Mcp do
       - name: Optional custom name (auto-generated if not provided)
       - enabled: Whether test is active (default: true)
       - priority: Test ordering priority (default: 100)
+      """
+    end
+
+    # Across every mock and spy at once (`Mcp.TestExploreTools`): what an
+    # agent would otherwise learn by reading the tests one by one.
+    tool :grep_tests, AlterneraProxy.Mcp.TestExploreTools, :grep_tests do
+      description """
+      Regex over every mock's and spy's text (the YAML get_test with
+      as_text gives), like grep: each hit with test, line and field
+      (conditions[1]). Finds any text at once: a host, path, header,
+      status, script call. Masked values read as the mask.
+      """
+    end
+
+    tool :find_test_references, AlterneraProxy.Mcp.TestExploreTools, :find_test_references do
+      description """
+      Which mocks and spies name something. host: tests whose host_pattern
+      takes it, and host/url rows naming it (any_host counts the tests
+      without one). path: tests whose path/url rows match it. header,
+      query: rows, response headers, assertions. variable: {{NAME}} uses.
+      environment (id), label (key). No name: every name of the kind,
+      counted.
+      """
+    end
+
+    tool :lint_tests, AlterneraProxy.Mcp.TestExploreTools, :lint_tests do
+      description """
+      Findings across all mocks and spies, each with a severity: tests an
+      earlier one always takes first (shadowed) or that match the same
+      requests (duplicate), condition rows that match nothing, {{NAME}}
+      variables and environments that are gone, tests without conditions,
+      and tests no request matched in days. A finding with fix can be
+      applied with save_test_changes lint_fixes.
+      """
+    end
+
+    # Several mocks and spies changed as one (`Mcp.TestRefactorTools`).
+    tool :check_test_changes, AlterneraProxy.Mcp.TestRefactorTools, :check_test_changes do
+      description """
+      Check several mocks' and spies' changes together, saving nothing:
+      changes [{test, text}] (text as get_test as_text gives it; {text,
+      create: true} adds one, {test, delete: true} deletes one), each
+      test's changed lines and fields, refused as the save would refuse
+      it. With undo (an earlier save's) or lint_fixes, check those.
+      """
+    end
+
+    tool :rename_in_tests, AlterneraProxy.Mcp.TestRefactorTools, :rename_in_tests do
+      description """
+      Preview a rename in every mock and spy, as check_test_changes: a host
+      (host_pattern and host/url rows), a header or query parameter (rows,
+      assertions, response headers), {{VARIABLE}} references, or a label
+      key. Saves nothing.
+      """
+    end
+
+    tool :replace_in_tests, AlterneraProxy.Mcp.TestRefactorTools, :replace_in_tests do
+      description """
+      Preview a regex replaced per line in every mock's and spy's text, as
+      check_test_changes. Saves nothing.
+      """
+    end
+
+    tool :replay_test_changes, AlterneraProxy.Mcp.TestRefactorTools, :replay_test_changes do
+      description """
+      Replay a change of mocks and spies (changes, rename, replace, undo or
+      lint_fixes, as save_test_changes takes them) on the newest recorded
+      requests: lists the exchanges that would reach another test, or the
+      same mock with a different answer (by name, no values). Saves nothing.
+      """
+    end
+
+    tool :save_test_changes, AlterneraProxy.Mcp.TestRefactorTools, :save_test_changes do
+      description """
+      Save several mocks and spies in one transaction, all or none: changes
+      ([{test, text, expected_updated_at?}], create: true or delete: true
+      too), or rename or replace with the arguments previewed, or
+      lint_fixes. A test changed since it was read is refused. Returns
+      undo: pass it back as undo to restore what was saved.
       """
     end
 
@@ -2109,6 +2188,8 @@ defmodule AlterneraProxy.Mcp do
   resources do
     resource AlterneraProxy.Mcp.ProxyTools
     resource AlterneraProxy.Mcp.TestingTools
+    resource AlterneraProxy.Mcp.TestExploreTools
+    resource AlterneraProxy.Mcp.TestRefactorTools
     resource AlterneraProxy.Mcp.PipelinesTools
     resource AlterneraProxy.Mcp.PipelineExploreTools
     resource AlterneraProxy.Mcp.PipelinePerformanceTools

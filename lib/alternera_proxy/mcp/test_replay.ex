@@ -1,0 +1,291 @@
+defmodule AlterneraProxy.Mcp.TestReplay do
+  @moduledoc """
+  A change set of mocks and spies (`Mcp.TestChangeSet`) replayed on recent
+  recorded exchanges (`replay_test_changes`): which test each exchange's
+  request would reach, with the tests as they are and as the change leaves
+  them, and the exchanges where that differs.
+
+  The exchanges are the tenant's newest (`exchanges`, at most #{200}) in
+  the last `hours`, optionally only those whose URL contains `host`, read
+  as the caller. Each request is matched as the matcher matches it
+  (`TestMatcher.matches?/2`: the host pattern, then every enabled
+  condition row, variables substituted): the first enabled mock in
+  priority order, else the first enabled spy. A request's test-id header is
+  not followed, and a body is not read: a change whose rows compare a
+  request body is refused.
+
+  Only what differs is reported, and by name: the exchange's id, the test
+  it reached before and after, and for the same mock the answer fields the
+  change alters (status, which response headers, whether the body, script
+  or delay differ). No recorded value is returned. A caller who reads the
+  tenant's traffic masked (`MaskingAccess`) cannot replay a change whose
+  rows compare a header or query value the tenant masks, or a URL's query
+  string: whether such a row matches would tell them the value.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.Explore
+  alias AlterneraProxy.Testing.TestDocument
+  alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxy.Testing.TestMatcher
+
+  @max 200
+  @answer_fields ~w(status_code response_headers response_text_body response_binary_body
+                    response_script response_delay_ms response_content_type)a
+
+  @doc "The most exchanges one replay reads."
+  @spec max() :: pos_integer()
+  def max, do: @max
+
+  @doc """
+  `entries` replayed on the newest `count` exchanges of the last `hours`
+  (`host`: only URLs containing it). `{:ok, result}` or `{:error, message}`.
+  """
+  @spec compare([map()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def compare(entries, context, opts) do
+    count = opts |> Keyword.get(:count, 50) |> max(1) |> min(@max)
+    hours = opts |> Keyword.get(:hours, 24) |> max(1) |> min(24 * 7)
+    scope = Explore.scope(Map.get(context, :actor), to_string(context.tenant))
+    changed = Enum.filter(entries, & &1.changed)
+
+    with :ok <- readable(changed, scope),
+         {:ok, tests} <- Explore.read_tests(to_string(context.tenant), Map.get(context, :actor)),
+         {:ok, exchanges} <- exchanges(context, count, hours, Keyword.get(opts, :host)) do
+      before = candidates(tests)
+      later = candidates(apply_entries(tests, changed, to_string(context.tenant)))
+      old_by_id = Map.new(tests, &{to_string(&1.id), &1})
+      new_by_id = Map.new(later, &{to_string(&1.id), &1})
+
+      differ =
+        for exchange <- exchanges,
+            request = request(exchange),
+            old = winner(before, request),
+            new = winner(later, request),
+            found = differences(old, new, old_by_id, new_by_id),
+            found != [] do
+          %{
+            exchange_id: to_string(exchange.id),
+            before: label(old),
+            after: label(new),
+            differences: found
+          }
+        end
+
+      {:ok,
+       %{replayed: length(exchanges), same: length(exchanges) - length(differ), differ: differ}
+       |> none(exchanges, hours)}
+    end
+  end
+
+  defp none(result, [], hours),
+    do: Map.put(result, :note, "No recorded exchange in the last #{hours} hours to replay")
+
+  defp none(result, _exchanges, _hours), do: result
+
+  # ── what may be replayed ──────────────────────────────────────────────
+
+  defp readable(entries, scope) do
+    rows =
+      for entry <- entries,
+          doc <- [entry.doc, entry.stored && TestDocument.from_stored(entry.stored)],
+          doc != nil,
+          row <- doc["conditions"] || [],
+          is_map(row),
+          reason = unreadable(row, scope),
+          reason != nil,
+          uniq: true,
+          do: "#{label_of(entry)}: #{reason}"
+
+    case rows do
+      [] -> :ok
+      rows -> {:error, "This change cannot be replayed:\n" <> Enum.join(rows, "\n")}
+    end
+  end
+
+  defp label_of(%{stored: nil} = entry), do: entry[:name] || entry.id
+  defp label_of(entry), do: Explore.label(entry.stored)
+
+  defp unreadable(%{"type" => "request_body" <> _rest = type}, _scope),
+    do: "a #{type} row compares the request body, which replay does not read"
+
+  defp unreadable(_row, :unmasked), do: nil
+
+  defp unreadable(%{"type" => type} = row, scope) do
+    kind = TestMasking.keyed_kind(type)
+    name = kind && Explore.field_of(row, kind)
+
+    cond do
+      kind && is_binary(name) && TestMasking.masked_key?(kind, name, scope) ->
+        "a #{type} row compares #{name}, whose value you read masked"
+
+      type in ["url", "path"] and String.contains?(to_string(row["pattern"] || row["value"]), "?") ->
+        "a #{type} row compares a query string, which you read masked"
+
+      true ->
+        nil
+    end
+  end
+
+  defp unreadable(_row, _scope), do: nil
+
+  # ── the tests before and after ────────────────────────────────────────
+
+  # The tests as the change leaves them: updates laid over the stored test,
+  # creations added, deletions left out.
+  defp apply_entries(tests, entries, tenant) do
+    by_id = Map.new(entries, &{&1.id, &1})
+    deleted = for %{op: :delete, id: id} <- entries, into: MapSet.new(), do: id
+
+    kept =
+      for test <- tests, not MapSet.member?(deleted, to_string(test.id)) do
+        case Map.get(by_id, to_string(test.id)) do
+          %{op: :update, doc: doc} -> Map.merge(test, TestDocument.to_stored(doc))
+          _other -> test
+        end
+      end
+
+    created =
+      for %{op: :create, id: id, doc: doc} <- entries do
+        doc
+        |> TestDocument.to_stored()
+        |> Map.merge(%{
+          id: id,
+          tenant_id: tenant,
+          type: String.to_existing_atom(doc["type"]),
+          inserted_at: DateTime.utc_now()
+        })
+      end
+
+    kept ++ created
+  end
+
+  # Enabled mocks, then enabled spies, each in the matcher's order.
+  defp candidates(tests) do
+    enabled = Enum.filter(tests, &(&1.enabled == true))
+    sorted = Enum.sort_by(enabled, &{&1.priority || 100, order(&1.inserted_at)})
+    Enum.filter(sorted, &(type(&1) == :mock)) ++ Enum.filter(sorted, &(type(&1) == :spy))
+  end
+
+  defp type(test),
+    do: if(is_binary(test.type), do: String.to_existing_atom(test.type), else: test.type)
+
+  defp order(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
+  defp order(_none), do: 0
+
+  defp winner(tests, request) do
+    Enum.find(tests, &matches?(&1, request))
+  end
+
+  defp matches?(test, request) do
+    TestMatcher.matches?(test, request)
+  rescue
+    error ->
+      Logger.warning(
+        "replay_test_changes: test #{test.id} could not be evaluated: #{inspect(error)}"
+      )
+
+      false
+  end
+
+  defp label(nil), do: nil
+
+  defp label(test),
+    do: %{test: Explore.label(test), test_id: to_string(test.id), type: to_string(test.type)}
+
+  defp differences(nil, nil, _old, _new), do: []
+
+  defp differences(old, new, old_by_id, new_by_id) do
+    if id(old) != id(new) do
+      ["reaches #{name(new)} instead of #{name(old)}"]
+    else
+      answer(Map.get(old_by_id, id(old)), Map.get(new_by_id, id(new)))
+    end
+  end
+
+  defp id(nil), do: nil
+  defp id(test), do: to_string(test.id)
+
+  defp name(nil), do: "no test"
+  defp name(test), do: "#{test.type} #{Explore.label(test)}"
+
+  # The same mock: which of its answer's fields the change alters, by name.
+  defp answer(%{type: :mock} = old, %{} = new) do
+    for field <- @answer_fields, Map.get(old, field) != Map.get(new, field) do
+      case field do
+        :status_code ->
+          "status #{old.status_code} → #{new.status_code}"
+
+        :response_headers ->
+          "response headers differ: " <> Enum.join(header_names(old, new), ", ")
+
+        field ->
+          "#{field} differs"
+      end
+    end
+  end
+
+  defp answer(_old, _new), do: []
+
+  defp header_names(old, new) do
+    {a, b} = {flat(old.response_headers), flat(new.response_headers)}
+
+    for name <- Enum.uniq(Map.keys(a) ++ Map.keys(b)),
+        Map.get(a, name) != Map.get(b, name),
+        do: name
+  end
+
+  defp flat(headers) when is_map(headers),
+    do: Map.new(headers, fn {name, value} -> {String.downcase(to_string(name)), value} end)
+
+  defp flat(_headers), do: %{}
+
+  # ── the exchanges ─────────────────────────────────────────────────────
+
+  defp exchanges(context, count, hours, host) do
+    floor = DateTime.utc_now() |> DateTime.add(-hours, :hour) |> UUIDv7.from_datetime()
+
+    HttpExchange
+    |> Ash.Query.filter(id >= ^floor)
+    |> by_host(host)
+    |> Ash.Query.sort(id: :desc)
+    |> Ash.Query.select([:id, :method, :url, :request_headers, :client_ip])
+    |> Ash.Query.limit(count)
+    |> Ash.read(actor: Map.get(context, :actor), tenant: to_string(context.tenant))
+    |> case do
+      {:ok, exchanges} ->
+        {:ok, exchanges}
+
+      {:error, error} ->
+        ErrorLog.log("read the exchanges to replay test changes on", error)
+        {:error, "The recorded exchanges could not be read"}
+    end
+  end
+
+  defp by_host(query, blank) when blank in [nil, ""], do: query
+  defp by_host(query, host), do: Ash.Query.filter(query, contains(url, ^host))
+
+  defp request(exchange) do
+    uri = URI.parse(exchange.url || "")
+    query = uri.query
+
+    %{
+      method: exchange.method || "",
+      url: exchange.url,
+      path: uri.path || "/",
+      host: uri.host || "",
+      scheme: uri.scheme || "http",
+      protocol: uri.scheme || "http",
+      port: uri.port,
+      headers: exchange.request_headers || %{},
+      query_string: query,
+      query_params: if(query, do: URI.decode_query(query), else: %{}),
+      body: "",
+      client_ip: exchange.client_ip || ""
+    }
+  end
+end

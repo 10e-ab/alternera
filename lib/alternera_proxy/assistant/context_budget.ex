@@ -29,9 +29,15 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # each untested pipeline, where an agent read and saved them one by one.
     # 176 and 213: explain_exchange_performance, get_pipeline_performance
     # and find_costly_exchanges, which say which step costs the time and
-    # reductions; the execution tools give one total per exchange.
-    config_only: %{tools: 146_300, count: 176},
-    masked: %{tools: 181_000, count: 213},
+    # reductions; the execution tools give one total per exchange. 183
+    # and 221: the tests' explore and change-set tools (grep_tests,
+    # find_test_references, lint_tests, check_test_changes,
+    # rename_in_tests, replace_in_tests, save_test_changes, and at masked
+    # replay_test_changes), which answer a question about, or change,
+    # every mock and spy in one call where list_tests and a get_test or
+    # update_test of each took one call per test.
+    config_only: %{tools: 148_400, count: 183},
+    masked: %{tools: 184_800, count: 221},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
