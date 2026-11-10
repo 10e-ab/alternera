@@ -29,10 +29,11 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | A tenant's own recipes (table `pipeline_recipes`), their cached list
   and the check that saves one only with a passing test.
 
-| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
+| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
 | The plugin behaviour, the registry of installed plugins, the built-in
-  plugins and the settings Rewrite and Transform share. Validate JSON
-  (`Plugins.Validate`) and its JSON Schema checks are in its package
+  plugins and Transform's settings. Rewrite (`Plugins.Rewrite`) is in its
+  package (xref:plugins.adoc#rewrite-plugin[Rewrite]), as Validate JSON
+  (`Plugins.Validate`) and its JSON Schema checks are in theirs
   (xref:plugins.adoc#validate-plugin[Validate JSON]).
 
 | `Pipelines.Runner`, `Runner.Prepare`, `Runner.Result`, `Runner.Error`, `Pipelines.CallTargets`
@@ -995,7 +996,7 @@ error is listed as a request step, as `FlowCheck` checks it.
 
 `Pipelines.PluginRegistry` is the registry: two compiled-in lists and one
 configured list. The
-shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
+shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-plugin[Rewrite]), `Plugins.Transform`,
 `Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
@@ -1090,8 +1091,10 @@ does not name `sdk:`.
   picks the side and so the one phase the step runs in, and one optional
   list: Rewrite `{"direction": …, "rewrites": [...]}`, entries
   naming their `type`; Transform `{"direction": …, "actions": [...]}`,
-  body actions without a type. `Plugins.Transform.Settings.init/3` reads
-  the shape and hands each entry to the plugin's check; a message names
+  body actions without a type. Each reads the shape with a module of its
+  own, one plugin per package: `Plugins.Rewrite.Settings` in Rewrite's
+  package and `Plugins.Transform.Settings`, whose `init/3` reads the
+  shape and hands each entry to the plugin's check; a message names
   the direction, the entry's noun and its 1-based position
   (`request rewrite 2: …`, `response action 1: …`). A request
   Rewrite step takes the types `protocol`, `rewrite_host`, `rewrite_url`,
@@ -1104,38 +1107,8 @@ does not name `sdk:`.
   `Rewrite.path_actions/0`, since any other would do nothing. A Transform
   action is refused when it carries a `type` and checked by
   `Plugins.Transform.Body.validate/1`.
-  Rewrite is a `call/3` plugin (xref:plugins.adoc#plugin-sdk-call-shape[Inputs in, writes out])
-  with `writes_url: true`. Its `init/1` keeps the stored `rewrites` and
-  `indexed`, each with its place in the list, the place its templates
-  have in the signature. `call/3` turns each rewrite in order into
-  writes: a header added or set as its value, removed as `:remove`,
-  modified as `{:put_if_present, value}`; a query parameter added or
-  modified as its value, removed as `:remove`; a path computed from the
-  `url.path` it reads, given a leading `/`; a `rewrite_host` target as
-  `url.host` (with its port, or `url.port` removed when it names none)
-  and, for an internal name (`localhost`, `.internal`, `.local`) on a
-  TLS port (443 or one above 8000 ending in 443), `url.scheme` `https`,
-  any other scheme kept; a `rewrite_url` target as the whole `url`; a
-  `protocol` rewrite as `url.scheme`, a port that was the old scheme's
-  default (80, 443) moved to the new one's, except on a reverse site
-  (`upstream.url` reads other than the request's URL), where the port is
-  the client's and the scheme alone changes. Each rewrite sees the URL the
-  ones before it wrote (`Inputs.with_write/3`); nothing in the step reads
-  a header or query parameter back, so those skip the scratch. A header rewrite leaves
-  `Content-Length` and `Transfer-Encoding` to the proxy: it writes
-  neither and names them in its summary's `skipped`. The runner applies
-  the writes, makes the `Host` header follow a moved host or port, and
-  records the step's `written`. A header or query value is a template of
-  the signature at `["rewrites", index, key, name]`, resolved by
-  `Inputs.resolve/2` against the view as a Respond's is
-  (`Plugin.Template`: the request facts, `${var.…}`, `${context.…}`,
-  `${client_cert.…}`, `${caller.…}`, `${allowed_methods}`, the tenant's
-  variables); its secrecy is `:upstream`, so a secret reference resolves
-  on the request and is refused on the response, where the value goes to
-  the client. On the response the request facts are those of the request
-  as forwarded, the view's request. A step with a rewrite gets the view
-  (`Signature.exchange?/1`), and runs in its side's head phase, with
-  rewrites or without. Transform takes two more optional keys, `source`
+  How a Rewrite step runs is in its package
+  (xref:plugins.adoc#rewrite-plugin[Rewrite]). Transform takes two more optional keys, `source`
   and `target`, `Plugin.Location` objects that default to the
   direction's whole body, and refuses one the direction may not read or
   write (`Location.allowed/3`). With both defaults (`in_place?`) it is the

@@ -544,12 +544,17 @@ defmodule AlterneraProxy.Plugin.Location do
 
   defp check_name(:query, name), do: {:ok, %{in: :query, name: name}}
 
-  # RFC 9110 `token`, the rule `Proxy.Streaming.H1Grammar.token?/1` holds for
-  # the proxy, which this package cannot call; a test keeps the two equal.
-  defp header_name?(name) when is_binary(name) and name != "",
+  @doc """
+  Whether `name` is a header field name as it stands: a non-empty RFC 9110
+  `token`, untrimmed. It is the rule `Proxy.Streaming.H1Grammar.token?/1`
+  holds for the proxy, which a plugin cannot call; a test keeps the two
+  equal. `parse/1` applies it to a header location's trimmed name.
+  """
+  @spec header_name?(term()) :: boolean()
+  def header_name?(name) when is_binary(name) and name != "",
     do: name |> :binary.bin_to_list() |> Enum.all?(&tchar?/1)
 
-  defp header_name?(_name), do: false
+  def header_name?(_name), do: false
 
   defp tchar?(byte), do: byte in ?a..?z or byte in ?A..?Z or byte in ?0..?9 or byte in @tchars
 

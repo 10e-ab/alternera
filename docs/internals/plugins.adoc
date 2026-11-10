@@ -34,3 +34,5 @@ include::../../packages/alternera_plugin_response_cache/docs/internals.adoc[]
 include::../../packages/alternera_plugin_validate/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_set/docs/internals.adoc[]
+
+include::../../packages/alternera_plugin_rewrite/docs/internals.adoc[]

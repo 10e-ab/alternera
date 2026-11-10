@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.Rewrite do
   @moduledoc """
   Changes the head of the request before it is forwarded, or of the
-  response before it is returned. Settings (`Plugins.Transform.Settings`):
+  response before it is returned. Settings (`Plugins.Rewrite.Settings`):
 
       %{"direction" => "request", "rewrites" => [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}]}
 
@@ -45,8 +45,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugins.Transform.Settings
-  alias AlterneraProxy.Proxy.Streaming.H1Grammar
+  alias AlterneraProxy.Plugins.Rewrite.Settings
 
   @shape %{name: "Rewrite", key: :rewrites, noun: "rewrite"}
 
@@ -666,8 +665,8 @@ defmodule AlterneraProxy.Plugins.Rewrite do
     end
   end
 
-  defp header_name?(name) when is_binary(name), do: H1Grammar.token?(name)
-  defp header_name?(name) when is_atom(name), do: H1Grammar.token?(Atom.to_string(name))
+  defp header_name?(name) when is_binary(name), do: Location.header_name?(name)
+  defp header_name?(name) when is_atom(name), do: Location.header_name?(Atom.to_string(name))
   defp header_name?(_name), do: false
 
   defp path_problem(path) when is_binary(path) do

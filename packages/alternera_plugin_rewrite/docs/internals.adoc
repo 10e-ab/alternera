@@ -1,0 +1,57 @@
+[[rewrite-plugin]]
+== Rewrite
+
+`packages/alternera_plugin_rewrite` holds the Rewrite step plugin
+(`Plugins.Rewrite`) and its settings shape (`Plugins.Rewrite.Settings`).
+It depends on the SDK alone: its editor is the proxy's built-in Transform
+editor (`editor/0` returns `{:builtin, :transform}`), so it needs no
+editor contract. What the step takes, and how its settings are checked
+and loaded, is described with Transform's in
+xref:index.adoc#interception[the interception chapter].
+
+`Plugins.Rewrite.Settings` reads the shape, a required `direction` and an
+optional `rewrites` list, and hands each entry to the plugin's check.
+Transform reads the same shape with a copy of its own
+(`Plugins.Transform.Settings`), because the two plugins share no package
+but the SDK. A header name is checked as an RFC 9110 token, untrimmed,
+by `Location.header_name?/1`, the SDK's rule, which a proxy test keeps
+equal to `Proxy.Streaming.H1Grammar.token?/1`.
+
+Rewrite is a `call/3` plugin (xref:plugins.adoc#plugin-sdk-call-shape[Inputs in, writes out])
+with `writes_url: true`. Its `init/1` keeps the stored `rewrites` and
+`indexed`, each with its place in the list, the place its templates
+have in the signature. `call/3` turns each rewrite in order into
+writes: a header added or set as its value, removed as `:remove`,
+modified as `{:put_if_present, value}`; a query parameter added or
+modified as its value, removed as `:remove`; a path computed from the
+`url.path` it reads, given a leading `/`; a `rewrite_host` target as
+`url.host` (with its port, or `url.port` removed when it names none)
+and, for an internal name (`localhost`, `.internal`, `.local`) on a
+TLS port (443 or one above 8000 ending in 443), `url.scheme` `https`,
+any other scheme kept; a `rewrite_url` target as the whole `url`; a
+`protocol` rewrite as `url.scheme`, a port that was the old scheme's
+default (80, 443) moved to the new one's, except on a reverse site
+(`upstream.url` reads other than the request's URL), where the port is
+the client's and the scheme alone changes. Each rewrite sees the URL the
+ones before it wrote (`Inputs.with_write/3`); nothing in the step reads
+a header or query parameter back, so those skip the scratch. A header
+rewrite leaves `Content-Length` and `Transfer-Encoding` to the proxy: it
+writes neither and names them in its summary's `skipped`. The runner
+applies the writes, makes the `Host` header follow a moved host or port,
+and records the step's `written`.
+
+A header or query value is a template of the signature at
+`["rewrites", index, key, name]`, resolved by `Inputs.resolve/2` against
+the view as a Respond's is (`Plugin.Template`: the request facts,
+`${var.…}`, `${context.…}`, `${client_cert.…}`, `${caller.…}`,
+`${allowed_methods}`, the tenant's variables); its secrecy is
+`:upstream`, so a secret reference resolves on the request and is
+refused on the response, where the value goes to the client. On the
+response the request facts are those of the request as forwarded, the
+view's request. A step with a rewrite gets the view
+(`Signature.exchange?/1`), and runs in its side's head phase, with
+rewrites or without.
+
+The package's own `test/` checks the contract with the SDK's kit; the
+behavioural tests run the step through the runner and stay in the
+proxy's `test/alternera_proxy/plugins/rewrite_*_test.exs`.

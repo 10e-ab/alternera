@@ -77,8 +77,8 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   whose every entry is skipped, a Configuration step with no readable
   override but something skipped. The default, injected by `use
   AlterneraProxy.Plugin` for a plugin that does not define it, is `init/1`
-  skipping nothing. Rewrite and Transform share theirs
-  (`Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
+  skipping nothing. Rewrite and Transform each keep a copy of theirs
+  (`Plugins.Rewrite.Settings.load/3`, `Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
   overrides. The options of either must be plain data, because the
   compiler embeds them in the generated module as a literal.
 * `request/3` and `response/3` take the message head, the prepared
@@ -619,8 +619,9 @@ and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_throttle/test`,
 `packages/alternera_plugin_circuit_breaker/test`,
 `packages/alternera_plugin_response_cache/test`,
-`packages/alternera_plugin_validate/test` and
-`packages/alternera_plugin_set/test` over their own plugins
+`packages/alternera_plugin_validate/test`,
+`packages/alternera_plugin_set/test` and
+`packages/alternera_plugin_rewrite/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change
