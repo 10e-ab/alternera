@@ -204,11 +204,21 @@ defmodule AlterneraProxy.Mcp.PipelineExploreTools do
   end
 
   defp shape(found, "pipelines", searched) do
-    %{pipelines: found.pipelines, count: found.count, searched: searched}
+    %{
+      pipelines: found.pipelines,
+      count: found.count,
+      searched: searched,
+      timed_out: found.timed_out
+    }
   end
 
   defp shape(found, "count", searched) do
-    %{count: found.count, pipelines: length(found.pipelines), searched: searched}
+    %{
+      count: found.count,
+      pipelines: length(found.pipelines),
+      searched: searched,
+      timed_out: found.timed_out
+    }
   end
 
   defp filter_pipelines(pipelines, arguments) do

@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.PipelineExploreTools
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.Explore.Grep
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.TestHelpers
   alias AlterneraProxy.Testing.PipelineTest
@@ -269,6 +270,25 @@ defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
 
     assert {:ok, %{matches: [shallow]}} = run(ctx, :grep_pipelines, %{pattern: "X-Shallow"})
     assert %{step: "after-try"} = shallow
+  end
+
+  test "a line longer than the cap, cut inside a character, is still searched" do
+    # 1,999 ASCII bytes, then "é" (2 bytes) across the 2,000-byte cut.
+    line = String.duplicate("a", 1_999) <> "é tail"
+    {:ok, regex} = Grep.compile("a+")
+    document = %{pipeline: "p", pipeline_id: "1", kind: :pipeline, text: line}
+
+    assert %{count: 1, timed_out: false} = Grep.search([document], regex)
+  end
+
+  test "a search past its time budget stops, saying so" do
+    {:ok, regex} = Grep.compile("x")
+
+    documents =
+      for i <- 1..3, do: %{pipeline: "p#{i}", pipeline_id: "#{i}", kind: :pipeline, text: "x"}
+
+    assert %{timed_out: true, count: count} = Grep.search(documents, regex, time_budget_ms: -1)
+    assert count < 3
   end
 
   test "a pattern that does not compile, and an unknown kind, are refused", ctx do

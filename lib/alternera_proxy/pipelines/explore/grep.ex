@@ -14,12 +14,16 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
 
   A line is matched with a cap on the regex engine's work
   (`:match_limit`), so a pattern that backtracks without end fails that
-  line instead of holding the caller.
+  line instead of holding the caller; and the search as a whole stops
+  after `@time_budget_ms`, answering `timed_out: true` with the hits it
+  found, so such a pattern over every line of every pipeline does not
+  hold it either.
   """
 
   @match_limit 1_000_000
   @line_cap 2_000
   @text_cap 300
+  @time_budget_ms 5_000
 
   @type document :: %{
           required(:pipeline) => String.t(),
@@ -59,10 +63,19 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
   def search(documents, regex, opts \\ []) do
     context = opts |> Keyword.get(:context, 0) |> max(0) |> min(5)
     limit = Keyword.get(opts, :limit, 100)
+    deadline = now() + Keyword.get(opts, :time_budget_ms, @time_budget_ms)
+
+    {found, timed_out} =
+      Enum.reduce_while(documents, {[], false}, fn document, {acc, false} ->
+        if now() > deadline,
+          do: {:halt, {acc, true}},
+          else: {:cont, {[document_hits(document, regex, context) | acc], false}}
+      end)
 
     {skipped, hits} =
-      documents
-      |> Enum.flat_map(&document_hits(&1, regex, context))
+      found
+      |> Enum.reverse()
+      |> List.flatten()
       |> Enum.split_with(&Map.get(&1, :skipped))
 
     %{
@@ -71,9 +84,14 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
       truncated: length(hits) > limit,
       pipelines: per_pipeline(hits),
       # Lines the pattern took too long on (it backtracks without end).
-      skipped_lines: length(skipped)
+      skipped_lines: length(skipped),
+      # The search stopped at its time budget: the documents after it
+      # were not searched.
+      timed_out: timed_out
     }
   end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp document_hits(%{text: text} = document, regex, context) do
     lines = String.split(text, "\n")
@@ -97,7 +115,7 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
   end
 
   defp match(regex, line) do
-    case :re.run(binary_part(line, 0, min(byte_size(line), @line_cap)), regex.re_pattern, [
+    case :re.run(head(line), regex.re_pattern, [
            {:match_limit, @match_limit},
            {:capture, :none},
            :report_errors
@@ -105,6 +123,19 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
       :match -> true
       :nomatch -> false
       {:error, _reason} -> :skipped
+    end
+  end
+
+  # The first `@line_cap` bytes of a line, cut back to a whole character:
+  # the regex is compiled for UTF-8, and `:re.run` raises on a subject cut
+  # inside a character.
+  defp head(line) when byte_size(line) <= @line_cap, do: line
+
+  defp head(line) do
+    case :unicode.characters_to_binary(binary_part(line, 0, @line_cap)) do
+      {:incomplete, whole, _rest} -> whole
+      {:error, whole, _rest} -> whole
+      whole -> whole
     end
   end
 
