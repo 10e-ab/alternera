@@ -78,8 +78,8 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   @spec open([map()], head()) :: t() | nil
   def open(fills, head) do
     # A holding step's body observer (`Plugin.BodyObserver`,
-    # `%{observer: {module, state}, once: ref}`) sees the head it goes out
-    # with (`open/2`, when it has one), each piece as the copy does,
+    # `%{observer: {module, state}, once: ref}`) sees the head the door
+    # opened the copy with (`open/2`, when it has one), each piece as the copy does,
     # read-only, and its end, once (`ended/3`): `finish/2` with the
     # trailers on a clean end or `abort/2` with why on any other.
     {observers, fills} = Enum.split_with(fills, &is_map_key(&1, :observer))
@@ -287,8 +287,14 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
 
   defp opened(observing, _head), do: observing
 
-  defp observed(observing, call, arg),
-    do: %{observing | observer: observe(observing.observer, call, arg)}
+  # An observer that has ended (a cleanup that abandoned the exchange got
+  # there first, as when a later response step answered) is not called
+  # again: no open or chunk follows its end.
+  defp observed(observing, call, arg) do
+    if ended?(Map.get(observing, :once)),
+      do: %{observing | observer: nil},
+      else: %{observing | observer: observe(observing.observer, call, arg)}
+  end
 
   # The end is called once for each observer, whichever process gets
   # there first (`once`, an `:atomics` the runner made with it): a door
@@ -300,6 +306,9 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
     if first_end?(Map.get(observing, :once)), do: observe(observing.observer, call, arg)
     :ok
   end
+
+  defp ended?(nil), do: false
+  defp ended?(once), do: :atomics.get(once, 1) == 1
 
   defp first_end?(nil), do: true
   defp first_end?(once), do: :atomics.compare_exchange(once, 1, 0, 1) == :ok

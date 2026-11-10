@@ -233,7 +233,10 @@ defmodule AlterneraProxy.Plugin do
   phase runs on the head only to decide whether the body must be read; a
   step with effects outside the exchange returns `needs_body: true` in its
   summary instead of acting, and runs in the pass that decides,
-  `Pipelines.BodyMatch.body_needed?/1`). `:dry_run?` is true in a preview
+  `Pipelines.BodyMatch.body_needed?/1`). `:body_held?` is true when a
+  `streams: true` plugin's `call/3` runs on a body held whole, which the
+  adapter feeds through its filter (no cap per piece is needed there).
+  `:dry_run?` is true in a preview
   (`Pipelines.Preview`): a step with effects outside the exchange (a call)
   describes them in its summary and does not act. `:exchange_request` and
   `:plugin` are the host's, not the step's to read: the exchange's request
@@ -520,7 +523,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:content_type) => String.t() | nil,
           optional(:view) => AlterneraProxy.Plugin.Location.view(),
           optional(:exchange_request) => map() | nil,
-          optional(:plugin) => module() | nil
+          optional(:plugin) => module() | nil,
+          optional(:body_held?) => boolean()
         }
 
   @typedoc "Handling instructions for the forwarder. Earliest step wins per key."

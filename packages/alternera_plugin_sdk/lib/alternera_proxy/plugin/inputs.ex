@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Plugin.Inputs do
   under-declares. Outside it the exact check costs nothing.
   """
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Template
@@ -125,7 +126,7 @@ defmodule AlterneraProxy.Plugin.Inputs do
   end
 
   def check_writes(%Signature{}, writes),
-    do: {:error, "writes are a list of {location, value} pairs, not #{inspect(writes, limit: 3)}"}
+    do: {:error, "writes are a list of {location, value} pairs, not #{CallAdapter.shape(writes)}"}
 
   defp write_error({%{in: kind, name: :any}, _value}, _kinds) when is_atom(kind),
     do: "a write names its place: #{kind} with name :any is a declaration, not a target"
@@ -137,13 +138,15 @@ defmodule AlterneraProxy.Plugin.Inputs do
         "the step's signature writes no #{kind}, but it returned a write to the #{describe(location)}"
   end
 
+  # The shape only, never the value: a value may hold a secret, and the
+  # message is logged and recorded as the step's error.
   defp write_error(other, _kinds),
-    do: "a write is a {location, value} pair, not #{inspect(other, limit: 3)}"
+    do: "a write is a {location, value} pair, not #{CallAdapter.shape(other)}"
 
   defp describe(location) do
     Location.describe(location)
   rescue
-    _error in [FunctionClauseError, KeyError] -> inspect(location, limit: 3)
+    _error in [FunctionClauseError, KeyError] -> CallAdapter.shape(location)
   end
 
   defp declared!(%__MODULE__{strict?: false}, _kind, _location), do: :ok

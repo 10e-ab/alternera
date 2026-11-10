@@ -30,7 +30,9 @@ steps never share counts, and none shares a usage plan's (`site:<id>` or
 "rate_limited", message, retry_in_ms}`, the wait rounded up to whole
 seconds, and `refuses: %{"rate_limited" => 429}` makes that a failure
 with `status: 429` and `retry_after_ms` (`on_refusal` `fail`, the
-default) or an answer that skips to After (`skip_to_after`).
+default) or, with `skip_to_after`, the 429 answered at once: the step
+has no Close, so `Runner.skipped_to_after/5` answers early, as a Respond
+step in Before does.
 `Pipelines.ErrorAnswer` keeps the 429 for that type and sends
 `Retry-After`, and a try's catch or On error may answer instead. With
 `previews: :skip` a dry run (`dry_run?`) or a pipeline test (`test_run?`)

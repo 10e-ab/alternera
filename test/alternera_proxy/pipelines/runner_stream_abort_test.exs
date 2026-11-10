@@ -60,7 +60,11 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamAbortTest do
     end
 
     @impl AlterneraProxy.Plugin
-    def call(_inputs, opts, _context), do: {:stream, [], {__MODULE__, opts}, []}
+    def call(inputs, opts, _context) do
+      # A start's inputs carry the step's signature, streamed or held.
+      if opts.fail == "report", do: tell(opts, {:reads, length(inputs.signature.reads)})
+      {:stream, [], {__MODULE__, opts}, []}
+    end
 
     @impl AlterneraProxy.Plugin.BodyFilter
     def chunk(_bytes, %{fail: "chunk"}), do: {:error, "probe_failed", "told to"}
@@ -158,5 +162,22 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamAbortTest do
              Shape.run(Probe, :response_body, "x", opts, Shape.extras(Probe, settings), context)
 
     assert told() == [{"h", {:aborted, "failed"}}]
+  end
+
+  test "held, a finish that fails aborts the filter" do
+    settings = %{"direction" => "response", "name" => "h", "fail" => "finish", "to" => to()}
+    {:ok, opts} = Probe.init(settings)
+    context = PluginTest.context(%{phase: :response_body, side: :response})
+
+    assert {:error, "probe_failed", "told to"} =
+             Shape.run(Probe, :response_body, "x", opts, Shape.extras(Probe, settings), context)
+
+    assert told() == [{"h", {:aborted, "failed"}}]
+  end
+
+  test "a streamed start reads through the step's signature, as a held one does" do
+    filters([step("s", "report")])
+    assert [{"s", {:reads, reads}}] = told()
+    assert reads > 0
   end
 end

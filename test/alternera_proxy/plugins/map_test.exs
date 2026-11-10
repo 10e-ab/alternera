@@ -380,6 +380,28 @@ defmodule AlterneraProxy.Plugins.MapTest do
     assert {:skip, :not_json} = run(settings([]), "")
   end
 
+  describe "each over the root array, on a held body" do
+    @each_root %{"each" => "$"}
+
+    test "skips as the whole body would: not JSON, or JSON that is no array" do
+      each = settings(@fields, @each_root)
+      assert {:skip, :not_json} = run(each, "nope")
+      assert {:skip, :not_json} = run(each, "")
+      assert {:skip, :not_json} = run(each, ~s([{"Id": 1}] trailing))
+      assert {:skip, :not_json} = run(each, ~s([{"Id": 1}, nope]))
+      assert {:skip, :not_json} = run(each, ~s([{"Id": 1}))
+      assert {:skip, :each_not_an_array} = run(each, ~s({"Id": 1}))
+    end
+
+    test "maps an element over the 16 MB a stream allows" do
+      blob = String.duplicate("x", 17 * 1024 * 1024)
+      body = ~s([{"Id": 1, "Name": "#{blob}"}])
+
+      assert {:ok, out, %{items: 1}} = run(settings(@fields, @each_root), body)
+      assert byte_size(out) > 17 * 1024 * 1024
+    end
+  end
+
   test "the request phase maps the same way" do
     settings = %{"direction" => "request", "fields" => [%{"to" => "x", "from" => "X"}]}
     assert {:ok, ~s({"x":1}), %{}} = held(settings, :request_body, ~s({"X": 1}))
@@ -482,16 +504,19 @@ defmodule AlterneraProxy.Plugins.MapTest do
 
     # Held, nothing went out yet: the step skips and the body goes on as it
     # came, where streamed it fails (the one difference, documented).
-    test "held, an array that breaks off skips the step" do
+    # Held, the body is not out yet: it skips as a whole body that is no
+    # JSON does (`Mapper.run/2`), where a stream fails `malformed_body`.
+    test "held, an array that breaks off skips the step as not JSON" do
       settings = settings(@fields, %{"each" => ""})
 
       for body <- [~s([{"Id":1},{"Id" 2}]), ~s([{"Id":1},]), ~s([{"Id":1})] do
-        assert {:skip, :malformed_body} = run(settings, body)
+        assert {:skip, :not_json} = run(settings, body)
       end
     end
 
-    # Held and streamed give the same outcome for the same body: the same
-    # filter, fed the whole body or in pieces.
+    # Held and streamed give the same body for the same input: the same
+    # filter, fed the whole body or in pieces. A skip's reason is the whole
+    # body's when held (no JSON is `not_json`), the first bytes' streamed.
     test "held and streamed agree on the outcome" do
       settings = settings(@fields, %{"each" => ""})
       opts = init!(settings)
@@ -508,7 +533,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
 
         case run(settings, body) do
           {:ok, out, summary} -> assert {:ok, ^out, ^summary} = streamed, body
-          {:skip, reason} -> assert {:skip, ^body, ^reason} = streamed, body
+          {:skip, _reason} -> assert {:skip, ^body, _reason} = streamed, body
         end
       end
     end

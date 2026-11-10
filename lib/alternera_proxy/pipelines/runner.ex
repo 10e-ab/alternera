@@ -5550,25 +5550,25 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp held_signature(%{signature: signature}), do: signature
   defp held_signature(_shape), do: nil
 
-  # A Throttle or Circuit breaker step that refused with `on_refusal:
-  # skip_to_after`: the exchange is answered with the refusal's error
-  # answer (429 or 503, `Retry-After`, `fail_closed_answer/3`) as the
-  # pipeline's own, and its After runs from below the step's Close
-  # (`skipped_to/1`, `side_nodes/2`). With no Close to land below (a save
-  # check refuses that), the refusal fails as with `fail`.
+  # A step that refused with `on_refusal: skip_to_after`: the exchange is
+  # answered with the refusal's error answer (429 or 503, `Retry-After`,
+  # `fail_closed_answer/3`) as the pipeline's own. A Throttle or Circuit
+  # breaker step's After runs from below its Close (`skipped_to/1`,
+  # `side_nodes/2`); a step with no Close (a Rate limit) answers early, as
+  # a Respond step in Before does.
   defp skipped_to_after(step, frame, type, message, refusal) do
     error = step |> plugin_error(frame, type, message, refusal) |> with_error_detail(frame)
+    request = frame.ex.request
+    answer = fail_closed_answer(error, request, fail_closed_type(request, request, nil))
+    summary = %{refused: type, status: answer.status}
 
-    case close_path(frame.pipeline, step.id) do
-      nil ->
-        {:failed, error, frame}
+    summary =
+      case close_path(frame.pipeline, step.id) do
+        nil -> summary
+        path -> Map.put(summary, :skipped_to, path)
+      end
 
-      path ->
-        request = frame.ex.request
-        answer = fail_closed_answer(error, request, fail_closed_type(request, request, nil))
-        summary = %{refused: type, skipped_to: path, status: answer.status}
-        {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
-    end
+    {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
   end
 
   # An around step (`Plugin.CallAdapter`) that answers in its
@@ -6146,10 +6146,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:applied, frame, outcome(step, frame, :streamed, %{}, nil)}
 
       true ->
+        # A `call/3` plugin's start reads its inputs through its step's
+        # signature, as a held body's does (`CallAdapter.stream_init/3`
+        # takes `shape` off again).
         context =
           context
           |> Map.put(:content_type, frame.content_type)
           |> with_view(step, fn -> body_view(frame, nil) end)
+          |> Map.put(:shape, Map.get(step, :shape))
 
         {us, {reductions, started}} =
           :timer.tc(fn ->

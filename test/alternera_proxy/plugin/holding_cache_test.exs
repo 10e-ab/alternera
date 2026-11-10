@@ -159,6 +159,36 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
     assert :ets.tab2list(t) == [aborts: 1]
   end
 
+  defmodule Probe do
+    @moduledoc false
+    # A body observer that tells the test each call it gets.
+    def open(_head, pid), do: tell(pid, :open)
+    def chunk(bytes, pid), do: tell(pid, {:chunk, bytes})
+    def finish(_trailers, pid), do: tell(pid, :finish)
+    def abort(reason, pid), do: tell(pid, {:abort, reason})
+
+    defp tell(pid, call) do
+      send(pid, {:probe, call})
+      {:ok, pid}
+    end
+  end
+
+  test "an observer that ended is not opened or fed after it" do
+    observing = %{observer: {Probe, self()}, once: :atomics.new(1, []), local?: false}
+
+    # A later response step answered: the walk's cleanup aborted it.
+    ResponseFill.abandon(observing, "abandoned")
+    assert_received {:probe, {:abort, "abandoned"}}
+
+    [observing]
+    |> ResponseFill.open(%{status: 200, headers: []})
+    |> ResponseFill.feed("late")
+    |> ResponseFill.finalize()
+
+    ResponseFill.observe_whole(Map.put(observing, :head, %{status: 200, headers: []}), "late")
+    refute_received {:probe, _call}
+  end
+
   test "a finished body is not aborted by the cleanup that follows", %{table: t} do
     {{request, applied}, _first} = request_side(pipeline(t))
     back = response_back(applied, request, ["all"])

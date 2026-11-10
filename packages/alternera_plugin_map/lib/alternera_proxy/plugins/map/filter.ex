@@ -18,17 +18,33 @@ defmodule AlterneraProxy.Plugins.Map.Filter do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Map.Mapper
 
-  @doc "The filter's state for compiled `opts`."
-  @spec new(map()) :: map()
-  def new(%{each: []} = opts),
-    do: %{opts: opts, mode: :scan, scan: ArrayStream.new(), items: 0, opened?: false}
+  @doc """
+  The filter's state for compiled `opts`. A body held whole (`held?`, the
+  context's `body_held?`) is scanned with no cap on an element and skips as
+  `Mapper.run/2` would on the whole body: `not_json` for a body that is no
+  JSON or breaks off, `each_not_an_array` for JSON that is no array.
+  """
+  @spec new(map(), boolean()) :: map()
+  def new(opts, held? \\ false)
 
-  def new(opts), do: %{opts: opts, mode: :whole, body: []}
+  def new(%{each: []} = opts, held?) do
+    scan = if held?, do: ArrayStream.new(max_element_bytes: :infinity), else: ArrayStream.new()
+    %{opts: opts, mode: :scan, scan: scan, items: 0, opened?: false, held?: held?}
+  end
+
+  def new(opts, _held?), do: %{opts: opts, mode: :whole, body: []}
 
   @impl true
   def chunk(bytes, %{mode: :whole} = state), do: {:ok, [], %{state | body: [state.body, bytes]}}
 
   def chunk(bytes, %{mode: :pass} = state), do: {:ok, bytes, state}
+
+  # A held body that is no array is gathered, to tell JSON from not at
+  # the finish; one that broke off is skipped whole there.
+  def chunk(bytes, %{mode: :held_rest} = state),
+    do: {:ok, [], %{state | body: [state.body, bytes]}}
+
+  def chunk(_bytes, %{mode: :held_broken} = state), do: {:ok, [], state}
 
   def chunk(bytes, %{mode: :scan} = state) do
     case ArrayStream.feed(state.scan, bytes) do
@@ -36,11 +52,14 @@ defmodule AlterneraProxy.Plugins.Map.Filter do
         opening = if not state.opened? and ArrayStream.opened?(scan), do: "[", else: []
         mapped(elements, %{state | scan: scan, opened?: ArrayStream.opened?(scan)}, [opening])
 
+      {:not_array, seen} when state.held? ->
+        {:ok, [], Map.merge(state, %{mode: :held_rest, body: [seen]})}
+
       {:not_array, seen} ->
         {:ok, seen, Map.merge(state, %{mode: :pass, skipped: :each_not_an_array})}
 
       {:error, reason} ->
-        malformed(reason)
+        malformed(reason, state)
     end
   end
 
@@ -56,17 +75,31 @@ defmodule AlterneraProxy.Plugins.Map.Filter do
 
   def finish(%{mode: :pass} = state), do: {:skip, [], state.skipped}
 
+  def finish(%{mode: :held_rest, body: body}) do
+    case JsonPath.decode(IO.iodata_to_binary(body)) do
+      {:ok, _json} -> {:skip, [], :each_not_an_array}
+      {:error, _reason} -> {:skip, [], :not_json}
+    end
+  end
+
+  def finish(%{mode: :held_broken}), do: {:skip, [], :not_json}
+
   def finish(state) do
     case ArrayStream.finish(state.scan) do
       :ok -> {:ok, "]", %{items: state.items}}
       :not_array -> {:skip, ArrayStream.pending(state.scan), :not_json}
-      {:error, reason} -> malformed(reason)
+      {:error, _reason} when state.held? -> {:skip, [], :not_json}
+      {:error, reason} -> malformed(reason, state)
     end
   end
 
   # Bytes the step cannot read once elements went out are the body's
   # failure, not the step's (`Pipelines.Runner.stream_body_failure?/1`).
-  defp malformed(reason),
+  # A held body is not out yet: it skips at the finish, as a whole body
+  # that is no JSON does.
+  defp malformed(_reason, %{held?: true} = state), do: {:ok, [], %{state | mode: :held_broken}}
+
+  defp malformed(reason, _state),
     do: {:error, :malformed_body, "the body stopped being a JSON array (#{reason})"}
 
   defp mapped([], state, out), do: {:ok, out, state}
@@ -83,7 +116,7 @@ defmodule AlterneraProxy.Plugins.Map.Filter do
         ])
 
       {:error, _reason} ->
-        malformed(:element_not_json)
+        malformed(:element_not_json, state)
     end
   end
 end

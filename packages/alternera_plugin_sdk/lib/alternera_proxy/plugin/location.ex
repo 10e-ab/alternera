@@ -62,7 +62,8 @@ defmodule AlterneraProxy.Plugin.Location do
 
     * `url` — the request's URL as it stands at the step, an earlier
       rewrite included, read only: without a `name` the whole URL, with
-      one a part of it, `scheme`, `host`, `port` (an integer), `path` or
+      one a part of it, `scheme`, `host` (the name alone, never with a
+      port), `port` (an integer), `path` or
       `query` (the query string, without its `?`; missing when empty);
 
           {"in": "url", "name": "host"}
@@ -887,7 +888,8 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   # The request line as the request stands: its own fields, which a rewrite
-  # keeps in step with its `:url`, else the URL's parts.
+  # keeps in step with its `:url` (the host read without the port a rewrite
+  # may leave on `:host`), else the URL's parts.
   defp request_line(%{in: :method}, request), do: present(Map.get(request, :method))
   defp request_line(%{in: :url, name: nil}, request), do: present(Map.get(request, :url))
 
@@ -902,7 +904,7 @@ defmodule AlterneraProxy.Plugin.Location do
     do: present(Map.get(request, :scheme) || uri(request).scheme)
 
   defp request_line(%{in: :url, name: "host"}, request),
-    do: present(Map.get(request, :host) || uri(request).host)
+    do: present(bare_host(Map.get(request, :host)) || uri(request).host)
 
   defp request_line(%{in: :url, name: "path"}, request),
     do: present(Map.get(request, :path) || uri(request).path)
@@ -918,6 +920,18 @@ defmodule AlterneraProxy.Plugin.Location do
       _none -> request_line(%{in: :url, name: nil}, request)
     end
   end
+
+  # A rewrite to a port that is not the scheme's default keeps the port on
+  # `:host` (`backend:8080`, as the `Host` header carries it); the host is
+  # the name alone, an IPv6 address without its brackets, as the URL's.
+  defp bare_host(host) when is_binary(host) do
+    case Regex.run(~r/^\[([^\]]+)\](?::\d+)?$/, host) do
+      [_whole, address] -> address
+      nil -> Regex.replace(~r/^([^:]+):\d+$/, host, "\\1")
+    end
+  end
+
+  defp bare_host(_host), do: nil
 
   defp uri(request) do
     case Map.get(request, :url) do

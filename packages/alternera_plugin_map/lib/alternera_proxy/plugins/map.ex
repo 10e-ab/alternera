@@ -88,7 +88,8 @@ defmodule AlterneraProxy.Plugins.Map do
   end
 
   @impl true
-  def call(_inputs, opts, _context), do: {:stream, [], {Filter, Filter.new(opts)}, []}
+  def call(_inputs, opts, context),
+    do: {:stream, [], {Filter, Filter.new(opts, Map.get(context, :body_held?, false))}, []}
 
   @impl true
   def editor, do: Editor

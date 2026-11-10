@@ -43,7 +43,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       plugin that does not hold, and a cache's, which reads in a preview
       but writes nothing), `call/3` runs and reads `context.dry_run?` and
       `context.test_run?` itself. Either way a preview of an exchange the
-      step refused refuses it again from the recording;
+      step refused refuses it again from the recording, when the host put
+      that refusal in the context (`Hold.recorded_refusal/1`; the proxy
+      does for a holding step's);
     * a holding plugin's context carries `owner` (`Hold.owner/1`) and
       `time_left_ms`.
 
@@ -560,7 +562,11 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # The stream's start, in the runner's `stream_init/2` form: the filter
   # `{module, state}` is the state the runner carries.
   def stream_init(module, opts, context) do
-    inputs = Inputs.new(Map.get(context, :view), %Signature{})
+    # The step's signature rides in the context's `shape` (the host's
+    # `Shape.extras/2`), as a held body's extras carry it.
+    {shape, context} = Map.pop(context, :shape)
+    signature = (is_map(shape) && Map.get(shape, :signature)) || %Signature{}
+    inputs = Inputs.new(Map.get(context, :view), signature)
     started(module, module.call(inputs, opts, context))
   end
 
@@ -638,6 +644,10 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   defp held_stream(module, body, opts, extras, context) do
     inputs = Inputs.new(Map.get(context, :view), extras.signature)
 
+    # The plugin may treat a body held whole otherwise than a stream (no
+    # cap per piece, the reasons of a whole body): `body_held?` says so.
+    context = Map.put(context, :body_held?, true)
+
     case started(module, module.call(inputs, opts, context)) do
       {:ok, first, filter} -> held_feed(body, first, filter, nil)
       {:ok, first, filter, %{content_type: type}} -> held_feed(body, first, filter, type)
@@ -676,6 +686,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         held_skip(reason, content_type)
 
       error ->
+        # A finish that failed is aborted, as the runner aborts a streamed
+        # one: it frees what it holds.
+        stream_abort("failed", filter)
         held_failure(error, content_type)
     end
   end

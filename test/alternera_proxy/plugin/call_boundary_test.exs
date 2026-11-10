@@ -453,6 +453,15 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       assert read(%{"in" => "method"}, @request) == {:ok, "POST"}
     end
 
+    test "the host alone, after a rewrite left a port on it" do
+      rewritten = %{@request | host: "backend:8080", port: 8080}
+      assert read(%{"in" => "url", "name" => "host"}, rewritten) == {:ok, "backend"}
+      assert read(%{"in" => "url", "name" => "port"}, rewritten) == {:ok, 8080}
+
+      assert read(%{"in" => "url", "name" => "host"}, %{@request | host: "[::1]:8080"}) ==
+               {:ok, "::1"}
+    end
+
     test "a request with only its URL is read from the URL" do
       request = %{url: "http://b.test:81/p?x=2", headers: %{}}
       assert read(%{"in" => "url", "name" => "host"}, request) == {:ok, "b.test"}

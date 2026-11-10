@@ -20,7 +20,8 @@ defmodule AlterneraProxy.Plugins.RateLimit do
   and the answer's `Retry-After` says when the key may pass again: with
   `on_refusal` `fail` (the default) the step fails, and a try's catch or
   On error may answer otherwise; with `skip_to_after` it answers the
-  refusal at once. A dry run, a preview and a pipeline test count nothing
+  refusal at once, early, as a Respond step in Before does (it has no
+  Close for After to run from below). A dry run, a preview and a pipeline test count nothing
   and pass (`previews: :skip`).
 
   It is written as `call/3` and counts through `Plugin.Provisional.Rate`,
@@ -39,6 +40,7 @@ defmodule AlterneraProxy.Plugins.RateLimit do
     previews: :skip,
     exchange: true
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Provisional.Rate
 
@@ -179,7 +181,11 @@ defmodule AlterneraProxy.Plugins.RateLimit do
   end
 
   @impl true
+  # The settings as stored carry `on_refusal`, which the SDK takes off
+  # before `init/1` sees them (`Plugin.CallAdapter.pop_on_refusal/1`).
   def describe(settings) when is_map(settings) do
+    {_on_refusal, settings} = CallAdapter.pop_on_refusal(settings)
+
     case init(settings) do
       {:ok, %{rate: rate, key: key}} -> "Rate limit: #{describe_rate(rate)} per #{key}"
       {:error, _errors} -> "Rate limit"

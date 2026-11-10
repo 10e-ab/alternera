@@ -275,7 +275,7 @@ signature does not allow: every result that carries writes
 (`{:ok, …}`, `{:respond, …}`) goes through `Inputs.check_writes/2`
 first, in every mode. Each write must be a `{location, value}` pair
 whose kind (`location.in`) is one the signature writes; a kind that maps
-to no masking part (the response status, a context name) is checked the
+to no masking part (the response status) is checked the
 same way. That is the check the recording's masking needs, since a
 step's declared writes are the parts the exchange is scanned for
 (`writes/2`); strict mode adds the exact location on top
@@ -415,8 +415,16 @@ coded), `CallAdapter` runs the same filter over it, fed in 64 KiB pieces
 iodata and is joined once at the finish, so a held body costs its input
 (capped by the hold) plus the output. Nothing went out yet, so a body the
 filter cannot read (`malformed_body`) skips the step and the body goes on
-as it came, where a streamed one fails the step; a piece that fails
-aborts the filter with `"failed"`.
+as it came, where a streamed one fails the step; a piece or a finish
+that fails aborts the filter with `"failed"`. The adapter puts
+`body_held?: true` in the context `call/3` builds the filter in, so a
+filter that answers differently on a held body (Map's scanner takes no
+element cap there and skips a broken array) can tell.
+
+A streamed start reads through the step's signature, as a held one does:
+the runner puts the step's `shape` in the context it passes to
+`stream_init/2`, and `CallAdapter.stream_init/3` takes it out and builds
+the `Inputs` from `shape.signature`.
 
 A filter that skips must have passed its input on unchanged. The kit's
 `Plugin.Test.stream/5` runs a filter over a body cut into small pieces
@@ -456,7 +464,11 @@ as on traffic; any other step passes and writes nothing
 (`CallAdapter.previewed/4`; Rate limit, whose counts a preview must not
 spend). With `:enter` (a cache, which reads in a preview), `call/3` runs
 and reads those keys itself. Either way a preview of an exchange the step refused
-refuses it again from the recording (`Hold.recorded_refusal/1`). The
+refuses it again from the recording (`Hold.recorded_refusal/1`) when the
+host put the refusal in the context: the proxy does so for a holding
+step's (Throttle, Circuit breaker; `ApiActions` reads the recorded call of
+the flow's opener plugins), not for Rate limit's, so a dry run of an
+exchange a Rate limit step refused passes it. The
 adapter puts `owner` (`Hold.owner/1`) in the context, and
 `time_left_ms`, 10000 when the runner gave none.
 
@@ -474,8 +486,10 @@ the response body as it leaves, `module` a `Plugin.BodyObserver`. The
 runner keeps the observer in the exchange's `decisions`
 (`{:body_observer, …}`), and the door hands it to `Store.ResponseFill`
 with the response cache's fills (`Runner.response_fills/1`), which calls
-`module.open(head, state)` (optional) with the head the door sends on,
-the upstream's with its header names in their own case, then
+`module.open(head, state)` (optional) with the upstream's head as it
+arrived, before the response steps changed it, its header names in their
+own case (for an answer made on the request side, that answer's head as
+it reached the Close), then
 `chunk(bytes, state)` for each piece the client is sent, then
 `finish(trailers, state)`, or `abort(reason, state)` when the body does
 not end; an observer that raises is logged and dropped. The end is

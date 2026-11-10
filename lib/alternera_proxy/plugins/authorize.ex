@@ -128,6 +128,8 @@ defmodule AlterneraProxy.Plugins.Authorize do
     case Enum.map(@url_parts, &read(inputs, &1)) do
       [scheme, host, port, path]
       when is_binary(scheme) and is_binary(host) and is_integer(port) ->
+        # The host alone (`url.host`); an IPv6 address goes in brackets.
+        host = if String.contains?(host, ":"), do: "[#{host}]", else: host
         "#{scheme}://#{host}:#{port}#{path || "/"}"
 
       _other ->

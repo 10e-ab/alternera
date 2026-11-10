@@ -46,7 +46,16 @@ whitespace is not `[` goes on as it came (summary `skipped:
 skips it. An element that does not decode, an empty element, text after
 the array and a body that ends inside it fail the step with
 `{:error, :malformed_body, message}`, the message naming the scanner's
-reason (`element_not_json` for an element that does not decode). OTP's
+reason (`element_not_json` for an element that does not decode).
+
+The same filter runs on a body the runner holds whole for the step
+(`CallAdapter` sets the context's `body_held?`, read by `Map.call/3` and
+passed to `Filter.new/2`). Nothing has gone out yet then, so the filter
+answers as the held path would: the scanner takes no element cap
+(`max_element_bytes: :infinity`; the hold cap already bounds the body),
+a body that is not an array is gathered and skipped `:each_not_an_array`
+or `:not_json` by decoding it at the finish, and a body that breaks off
+inside the array skips `:not_json` instead of failing the step. OTP's
 incremental `json` decoder was the first choice and is not used: its
 callbacks keep their accumulator inside an opaque state, so a mapped
 element could not be handed out between pieces.
