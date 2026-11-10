@@ -155,9 +155,13 @@ answers `sides/0`.
   def leave(taken, _outcome, _context), do: give_back(taken)
 ```
 
-`leave/3` may also answer `{:observe_body, {module, state}, summary}` to see
-the response body as it goes to the client (`module.chunk/2`, `finish/2`,
-`abort/2`). The Throttle and Circuit breaker packages are written this way;
+`leave/3` reads the exchange as it stands at the Close through
+`context.inputs`, as `call/3` reads its inputs. It may also answer
+`{:observe_body, {module, state}, summary}` to see the response body as it
+goes to the client: `module` implements `AlterneraProxy.Plugin.BodyObserver`
+(`open/2` with the head that goes out, if it wants it, then `chunk/2`, and
+once either `finish/2` or `abort/2`, the abort also when the exchange ended
+before any body went out). The Throttle and Circuit breaker packages are written this way;
 the proxy's Throttle and Circuit breaker containers call the same plugins
 around each outbound call inside them.
 

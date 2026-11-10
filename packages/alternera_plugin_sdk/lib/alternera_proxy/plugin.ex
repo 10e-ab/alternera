@@ -72,7 +72,9 @@ defmodule AlterneraProxy.Plugin do
       takes only the keys listed there. Any other result fails the step
       `invalid_result`, and so does a write of a kind the step's signature
       does not write, checked on every result in every mode;
-    * `leave/3`'s results are only added to;
+    * `leave/3`'s results are only added to, and so are the
+      `Plugin.BodyObserver` callbacks (a new one optional), whose end is
+      called once;
     * a `use AlterneraProxy.Plugin` option is only added, and a new one
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
@@ -94,7 +96,8 @@ defmodule AlterneraProxy.Plugin do
       removed or changes its type. A `call/3` plugin may rely on
       `tenant_id`, `pipeline_id`, `pipeline_name`, `step`, `phase`,
       `time_left_ms` and `dry_run?`, and a holding one on `owner` and
-      `per_call?` besides; it reads the exchange through `Plugin.Inputs`,
+      `per_call?` besides, and in `leave/3` on `inputs`, the exchange at
+      its Close; it reads the exchange through `Plugin.Inputs`,
       never the view itself;
     * a new callback is optional, and its absence means what every plugin
       did before it existed;
@@ -790,7 +793,11 @@ defmodule AlterneraProxy.Plugin do
   @doc """
   What `call/3` held, given back exactly once with how the exchange ended,
   at the step's Close in After (`Plugin.CallAdapter`); `{:observe_body,
-  {module, state}, summary}` asks to see the response body as it leaves.
+  {module, state}, summary}` asks to see the response body as it leaves,
+  `module` a `Plugin.BodyObserver`. The context's `inputs` reads the
+  exchange as it stands at the Close (the response head, the request, the
+  variables), over the step's signature; a hold given back where the
+  exchange ended before its Close reads an empty exchange.
   A plugin that defines it holds: its step stands in Before and runs in the
   request head.
   """

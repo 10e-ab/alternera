@@ -6,9 +6,12 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
   and looks it up in an ETS table the test owns (`table`, an existing
   atom's name); a hit answers there and After runs from below its Close,
   a miss runs on. At its Close, `leave/3` keeps a 200 by asking to see its
-  body as it leaves (`{:observe_body, …}`), and this module is that
-  observer too: `chunk/2` gathers the body, `finish/2` stores it,
-  `abort/2` forgets it. A preview reads and never writes
+  body as it leaves (`{:observe_body, …}`), unless the response says
+  `Cache-Control: no-store`, which it reads through the Close's inputs (a
+  read its `signature/2` adds). This module is that observer too
+  (`Plugin.BodyObserver`): `open/2` keeps the door's head, `chunk/2`
+  gathers the body, `finish/2` stores it, `abort/2` forgets it and
+  counts the abort in the table under `:aborts`. A preview reads and never writes
   (`previews: :enter`). It is not installed; a test prepares a Throttle step
   and puts this module and its opts in its place.
   """
@@ -20,7 +23,11 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
     feature: nil,
     previews: :enter
 
+  @behaviour AlterneraProxy.Plugin.BodyObserver
+
   alias AlterneraProxy.Plugin.Inputs
+
+  @no_store %{in: :response_headers, name: "cache-control"}
 
   @impl true
   def settings_schema do
@@ -59,12 +66,20 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
     end
   end
 
-  @impl true
-  def leave({:fill, table, key}, {:response, 200, headers}, _context) do
-    headers = Enum.to_list(headers)
+  @impl AlterneraProxy.Plugin
+  def signature(_settings, derived),
+    do: %{derived | reads: derived.reads ++ [%{location: @no_store, at: []}]}
 
-    {:observe_body, {__MODULE__, %{table: table, key: key, headers: headers, body: []}},
-     %{memo: "keeping"}}
+  @impl true
+  def leave({:fill, table, key}, {:response, 200, headers}, context) do
+    case Inputs.read(context.inputs, @no_store) do
+      {:ok, "no-store"} ->
+        {:ok, %{memo: "not kept", reason: "no-store"}}
+
+      _keep ->
+        state = %{table: table, key: key, headers: Enum.to_list(headers), body: []}
+        {:observe_body, {__MODULE__, state}, %{memo: "keeping"}}
+    end
   end
 
   def leave(_state, _outcome, _context), do: {:ok, %{memo: "not kept"}}
@@ -75,16 +90,22 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
   @impl true
   def editor, do: nil
 
-  @doc false
+  @impl AlterneraProxy.Plugin.BodyObserver
+  def open(head, state), do: {:ok, %{state | headers: head.headers}}
+
+  @impl AlterneraProxy.Plugin.BodyObserver
   def chunk(bytes, state), do: {:ok, %{state | body: [state.body, bytes]}}
 
-  @doc false
+  @impl AlterneraProxy.Plugin.BodyObserver
   def finish(_trailers, state) do
     body = IO.iodata_to_binary(state.body)
     :ets.insert(state.table, {state.key, %{status: 200, headers: state.headers, body: body}})
     :ok
   end
 
-  @doc false
-  def abort(_reason, _state), do: :ok
+  @impl AlterneraProxy.Plugin.BodyObserver
+  def abort(_reason, state) do
+    :ets.update_counter(state.table, :aborts, 1, {:aborts, 0})
+    :ok
+  end
 end

@@ -104,7 +104,11 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
 
     back = response_back(applied, request, ["one ", "two"])
     assert %{summary: %{memo: "keeping"}} = outcome(back, "memo-close")
-    assert [{"GET " <> _path, %{body: "one two"}}] = :ets.tab2list(t)
+
+    # Kept with the door's head (`open/2`), its header names in their own
+    # case, not the Close's.
+    assert [{"GET " <> _path, %{body: "one two", headers: [{"Content-Type", "text/plain"}]}}] =
+             :ets.tab2list(t)
 
     {{hit, applied}, second} = request_side(p)
 
@@ -136,7 +140,63 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
     |> ResponseFill.feed("half")
     |> ResponseFill.discard("aborted")
 
-    assert :ets.tab2list(t) == []
+    assert :ets.tab2list(t) == [aborts: 1]
+
+    # The door's cleanup after it, on every way out, does not abort again.
+    Runner.abandon_response_fills(back.exchange)
+    assert :ets.tab2list(t) == [aborts: 1]
+  end
+
+  test "an exchange that ends before the door opens the body aborts the observer once", %{
+    table: t
+  } do
+    {{request, applied}, _first} = request_side(pipeline(t))
+    back = Runner.run_response(applied, %{status: 200, headers: %{}}, Runner.exchange(request))
+    assert %{summary: %{memo: "keeping"}} = outcome(back, "memo-close")
+
+    Runner.abandon_response_fills(back.exchange)
+    Runner.abandon_response_fills(back.exchange)
+    assert :ets.tab2list(t) == [aborts: 1]
+  end
+
+  test "a finished body is not aborted by the cleanup that follows", %{table: t} do
+    {{request, applied}, _first} = request_side(pipeline(t))
+    back = response_back(applied, request, ["all"])
+
+    Runner.abandon_response_fills(back.exchange)
+    assert [{"GET " <> _path, %{body: "all"}}] = :ets.tab2list(t)
+  end
+
+  test "the end is called once across processes", %{table: t} do
+    {{request, applied}, _first} = request_side(pipeline(t))
+    back = Runner.run_response(applied, %{status: 200, headers: %{}}, Runner.exchange(request))
+
+    fill =
+      back.exchange
+      |> Runner.response_fills()
+      |> ResponseFill.open(%{status: 200, headers: []})
+      |> ResponseFill.feed("all")
+
+    # A bridge finishes in a process of its own; the forwarder cleans up
+    # in its own.
+    Task.await(Task.async(fn -> ResponseFill.finalize(fill) end))
+    Runner.abandon_response_fills(back.exchange)
+
+    assert [{"GET " <> _path, %{body: "all"}}] = :ets.tab2list(t)
+  end
+
+  test "leave/3 reads the exchange at the Close through its inputs", %{table: t} do
+    {{request, applied}, _first} = request_side(pipeline(t))
+
+    back =
+      Runner.run_response(
+        applied,
+        %{status: 200, headers: %{"cache-control" => "no-store"}},
+        Runner.exchange(request)
+      )
+
+    assert %{summary: %{memo: "not kept", reason: "no-store"}} = outcome(back, "memo-close")
+    assert Runner.response_fills(back.exchange) == []
   end
 
   test "an answer made on the request side is observed whole", %{table: t} do
@@ -154,7 +214,10 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
     assert Runner.response_fills(back.exchange) == []
     Runner.store_local_fills(back.exchange, answer.body)
 
-    assert [{"GET " <> _path, %{body: "made here"}}] = :ets.tab2list(t)
+    # `open/2` gets the answer's head as it reached the Close: the After
+    # step above the Close marked it.
+    assert [{"GET " <> _path, %{body: "made here", headers: [{"X-Inside", "yes"}]}}] =
+             :ets.tab2list(t)
   end
 
   test "a preview enters, reads an entry, and never writes one", %{table: t} do

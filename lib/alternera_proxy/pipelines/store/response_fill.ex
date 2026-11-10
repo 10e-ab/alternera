@@ -77,12 +77,13 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   """
   @spec open([map()], head()) :: t() | nil
   def open(fills, head) do
-    # An around step's body observer (`Plugin.CallAdapter`)
-    # (`%{observer: {module, state}}`) sees each piece as the copy does,
-    # read-only, and its end: `chunk/2`, then `finish/2` with the trailers
-    # on a clean end or `abort/2` with why on any other.
+    # A holding step's body observer (`Plugin.BodyObserver`,
+    # `%{observer: {module, state}, once: ref}`) sees the head it goes out
+    # with (`open/2`, when it has one), each piece as the copy does,
+    # read-only, and its end, once (`ended/3`): `finish/2` with the
+    # trailers on a clean end or `abort/2` with why on any other.
     {observers, fills} = Enum.split_with(fills, &is_map_key(&1, :observer))
-    observers = Enum.map(observers, & &1.observer)
+    observers = Enum.map(observers, &opened(&1, head))
 
     case open_fills(fills, head) do
       nil when observers == [] -> nil
@@ -144,7 +145,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   def feed(nil, _bytes), do: nil
 
   def feed(%__MODULE__{observers: [_ | _] = observers} = fill, bytes) do
-    observers = Enum.map(observers, &observe(&1, :chunk, bytes))
+    observers = Enum.map(observers, &observed(&1, :chunk, bytes))
     feed_copy(%{fill | observers: observers}, bytes)
   end
 
@@ -181,7 +182,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   def finalize(nil), do: :ok
 
   def finalize(%__MODULE__{observers: [_ | _] = observers} = fill) do
-    Enum.each(observers, &observe(&1, :finish, fill.trailers))
+    Enum.each(observers, &ended(&1, :finish, fill.trailers))
     finalize(%{fill | observers: []})
   end
 
@@ -227,7 +228,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   def discard(nil, _reason), do: :ok
 
   def discard(%__MODULE__{observers: [_ | _] = observers} = fill, reason) do
-    Enum.each(observers, &observe(&1, :abort, reason))
+    Enum.each(observers, &ended(&1, :abort, reason))
     discard(%{fill | observers: []}, reason)
   end
 
@@ -259,11 +260,49 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   body observer, and finishes it.
   """
   @spec observe_whole(map(), binary() | Body.t()) :: :ok
-  def observe_whole(%{observer: observer}, body) do
-    observer = body |> chunks() |> Enum.reduce(observer, &observe(&2, :chunk, &1))
-    observe(observer, :finish, [])
+  def observe_whole(%{observer: _observer} = observing, body) do
+    observing = opened(observing, Map.get(observing, :head))
+    observing = body |> chunks() |> Enum.reduce(observing, &observed(&2, :chunk, &1))
+    ended(observing, :finish, [])
     :ok
   end
+
+  @doc """
+  Ends a body observer whose body no door opened (the exchange ended
+  before it did): `abort/2` with `reason`, unless it already ended.
+  """
+  @spec abandon(map(), String.t()) :: :ok
+  def abandon(%{observer: _observer} = observing, reason) do
+    ended(observing, :abort, reason)
+    :ok
+  end
+
+  defp opened(observing, nil), do: observing
+
+  defp opened(%{observer: {module, _state}} = observing, head) do
+    if function_exported?(module, :open, 2),
+      do: observed(observing, :open, head),
+      else: observing
+  end
+
+  defp opened(observing, _head), do: observing
+
+  defp observed(observing, call, arg),
+    do: %{observing | observer: observe(observing.observer, call, arg)}
+
+  # The end is called once for each observer, whichever process gets
+  # there first (`once`, an `:atomics` the runner made with it): a door
+  # that finished it and the cleanup that abandons the exchange after
+  # (`Runner.abandon_response_fills/1`) both reach it.
+  defp ended(%{observer: nil}, _call, _arg), do: :ok
+
+  defp ended(observing, call, arg) do
+    if first_end?(Map.get(observing, :once)), do: observe(observing.observer, call, arg)
+    :ok
+  end
+
+  defp first_end?(nil), do: true
+  defp first_end?(once), do: :atomics.compare_exchange(once, 1, 0, 1) == :ok
 
   # An observer that raises is logged and dropped: what the client gets
   # never depends on it.

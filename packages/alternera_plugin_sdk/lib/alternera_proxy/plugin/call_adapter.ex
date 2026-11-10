@@ -309,8 +309,17 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     do: %{status: Map.fetch!(refuses, type), retry_after_ms: retry_in_ms}
 
   @doc false
-  def release(module, {:entered, state}, outcome, context),
-    do: module.leave(state, outcome, context)
+  # `leave/3` reads the exchange as it stands at the Close through
+  # `context.inputs`, over the step's signature: the host puts the view in
+  # `view` there, and the step's signature in `signature`; a hold given
+  # back anywhere else (the exchange ended before its Close) has an empty
+  # view. Neither raw key reaches the plugin.
+  def release(module, {:entered, state}, outcome, context) do
+    {view, context} = Map.pop(context, :view)
+    {signature, context} = Map.pop(context, :signature)
+    inputs = Inputs.new(view, signature || %Signature{})
+    module.leave(state, outcome, Map.put(context, :inputs, inputs))
+  end
 
   def release(_module, :none, _outcome, _context), do: :ok
 

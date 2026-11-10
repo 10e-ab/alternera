@@ -1869,11 +1869,18 @@ A holding step that answers in its `call/3` returns
 does: the summary carries `skipped_to`, its Close's path; with no Close
 it is an ordinary answer. At the Close, its `leave/3` may ask to see the
 response body (`{:observe_body, {module, state}, summary}`, which only
-`closing_hold/2` accepts; elsewhere it is logged and its summary kept):
+`closing_hold/3` accepts; elsewhere it is logged and its summary kept):
 `observe_body/3` keeps the observer in the exchange's `decisions` as
-`{:body_observer, …}`, `local?` when the answer was made on the request
-side, and it rides the response cache's fills
-(<<response-fill-observers>>).
+`{:body_observer, …}` with `once`, an `:atomics` of its own, and `local?`
+when the answer was made on the request side, with that answer's `head`
+as it reached the Close (`answer_head/1`); it rides the response cache's
+fills (<<response-fill-observers>>). A release at a Close reads the
+exchange there: `closing_view/1` is the response-side view
+(`head_view/2`), which `release_hold/4` puts in the context as `view`,
+and the hold carries the step's signature from `held/5`, so the
+plugin's `leave/3` gets `inputs` over them
+(xref:plugins.adoc#plugin-sdk-around-shape[the plugin model]); a release
+anywhere else has no view.
 
 Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
 id}`), which returns `{:release, of}` on the response head; `released/3`
@@ -1926,7 +1933,10 @@ nothing:
   request side's answer: the On error that answered and those inside
   it, or all when none answered, as `:not_sent`;
 * in `abandon_response_fills/1`, which the doors call on every way out,
-  as `:not_sent`.
+  as `:not_sent`. It also aborts every body observer still in the
+  exchange's `decisions` with `"abandoned"` (`ResponseFill.abandon/2`);
+  one a door already finished or aborted is not called again
+  (<<response-fill-observers>>).
 
 A turn whose owner exits is given back on its `:DOWN`, so a connection
 that closes ends what it held.
@@ -4535,17 +4545,25 @@ name removed after.
 The body observers of holding steps (<<guard-containers>>) ride the same
 copy: `Runner.response_fills/1` returns them, those not `local?`, after
 the fills, and `ResponseFill.open/2` keeps them apart, opening a fill
-without a tee when there are observers but no fills. `feed/2` hands each
-piece to every observer (`module.chunk(bytes, state)`, whose `{:ok,
-state}` is kept, any other answer keeping the state it had) before the
-copy takes it, `finalize/1` calls `finish(trailers, state)` and
-`discard/2` `abort(reason, state)`; an observer that raises is logged and
-dropped, and the client's stream goes on. An observer of an answer made on the request
-side is fed that answer's body whole, in pieces, then finished
-(`Runner.store_local_fills/2`, `ResponseFill.observe_whole/2`). An
-exchange that ends before the door opened the copy calls no observer:
-`abandon_response_fills/1` ends the flights and the holds, not the
-observers.
+without a tee when there are observers but no fills. `open/2` calls each
+observer's `open(head, state)`, when its module exports one, with the
+head the door opened the copy with (the upstream's, header names in
+their own case). `feed/2` hands each piece to every observer
+(`module.chunk(bytes, state)`, whose `{:ok, state}` is kept, any other
+answer keeping the state it had) before the copy takes it, `finalize/1`
+calls `finish(trailers, state)` and `discard/2` `abort(reason, state)`;
+an observer that raises is logged and dropped, and the client's stream
+goes on. An observer of an answer made on the request side is opened
+with that answer's head as it reached the Close, then fed its body
+whole, in pieces, then finished (`Runner.store_local_fills/2`,
+`ResponseFill.observe_whole/2`). An exchange that ends before the door
+opened the copy aborts its observers in `abandon_response_fills/1`
+(`ResponseFill.abandon/2`). The end is called once per observer
+(`ended/3`): its `once` is an `:atomics` the runner made with it, and
+the first `finish` or `abort` to claim it is the only one called. The
+doors call `abandon_response_fills/1` on every way out, after a clean end
+too, and a bridge feeds and ends the copy in a process of its own, so
+the claim has to hold across processes.
 
 The entry is a `:response` value of plain data,
 `%{"status", "headers" => [[name, value]], "body", "trailers"}`, the

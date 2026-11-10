@@ -312,12 +312,13 @@ of its kind) raises `ArgumentError`, so a plugin's own tests show a
 signature that under-declares; outside it that check costs nothing.
 
 The scratch costs a second write: `with_write/3` writes into the step's
-view, and the runner writes the returned pairs again. Removing it does
-not change `call/3`'s result: the plugin keeps returning its writes,
-which are what the check above sees, and the runner may then take from
-the step's final scratch only the values at those returned locations, in
-place of writing them again. The opaque `Inputs` keeps a plugin from
-putting anything else in its view.
+view, and the runner writes the returned pairs again, about 2.4 µs for a
+step of four rows (two variables, two headers). The runner never sees
+the step's final scratch, since `call/3` returns only its writes, so it
+cannot take that view in place of writing again; a result that hands the
+inputs back would let it, keeping only the direction, phase and size
+checks. That result is not part of the contract. The phase callbacks'
+Set wrote twice the same way, so the port costs nothing here.
 
 A refusal of a declared type fails the step (`{:error, type, message,
 %{status, retry_after_ms}}`) or, with the step's `on_refusal` set to
@@ -363,17 +364,32 @@ refuses it again from the recording (`Hold.recorded_refusal/1`). The
 adapter puts `owner` (`Hold.owner/1`) in the context, and
 `time_left_ms`, 10000 when the runner gave none.
 
-At the Close, `leave/3` may answer `{:observe_body, {module, state},
-summary}` to see the response body as it leaves. The runner keeps the
-observer in the exchange's `decisions` (`{:body_observer, …}`), and the
-door hands it to `Store.ResponseFill` with the response cache's fills
-(`Runner.response_fills/1`), which calls `module.chunk(bytes, state)` for
-each piece the client is sent, then `finish(trailers, state)`, or
-`abort(reason, state)` when the body does not end; an observer that
-raises is logged and dropped. An exchange that ends before the door
-opened the copy calls no observer. For an answer made on the request side the
-body is fed whole (`Runner.store_local_fills/2`,
-`ResponseFill.observe_whole/2`). A `{:observe_body, …}` from a release
+At the Close, `leave/3` reads the exchange as it stands there through
+`context.inputs`: `CallAdapter.release/4` takes the `view` and the
+step's `signature` the host put in the context and makes `Inputs` of
+them, so the reads are held to the signature as `call/3`'s are (a cache's
+`store_when` reads the request, the response head and the variables at
+the Close). A hold given back where the exchange ended before its Close
+(an upstream failure, an unwound On error, the door's cleanup) reads an
+empty exchange.
+
+`leave/3` may answer `{:observe_body, {module, state}, summary}` to see
+the response body as it leaves, `module` a `Plugin.BodyObserver`. The
+runner keeps the observer in the exchange's `decisions`
+(`{:body_observer, …}`), and the door hands it to `Store.ResponseFill`
+with the response cache's fills (`Runner.response_fills/1`), which calls
+`module.open(head, state)` (optional) with the head the door sends on,
+the upstream's with its header names in their own case, then
+`chunk(bytes, state)` for each piece the client is sent, then
+`finish(trailers, state)`, or `abort(reason, state)` when the body does
+not end; an observer that raises is logged and dropped. The end is
+called once, whichever process gets there first: an exchange that ends
+before the door opened the copy aborts the observer with `"abandoned"`
+(`Runner.abandon_response_fills/1`), and that cleanup, which the doors
+run on every way out, does not call an observer a door already ended.
+For an answer made on the request side the observer is opened with that
+answer's head as it reached the Close, then fed the body whole
+(`Runner.store_local_fills/2`, `ResponseFill.observe_whole/2`). A `{:observe_body, …}` from a release
 anywhere but a Close is logged as a warning and keeps only its summary.
 
 The same plugin wraps a container. `Runner.Prepare` gives a `throttle` or

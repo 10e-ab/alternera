@@ -2678,8 +2678,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # At a Close, a hold's plugin may ask to see the response body as it
   # leaves (`{:observe_body, observer, summary}`,
   # `Plugin.CallAdapter`); anywhere else there is no body to see.
-  defp closing_hold(hold, outcome) do
-    case release_hold(hold, outcome, true) do
+  defp closing_hold(hold, outcome, view) do
+    case release_hold(hold, outcome, true, view) do
       {:observe_body, observer, summary} -> {summary, observer}
       summary -> {summary, nil}
     end
@@ -2688,16 +2688,37 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The observer goes to the door with the fills (`response_fills/1`), or,
   # for an answer made on the request side, is fed that answer's body whole
   # (`store_local_fills/2`).
+  # An answer made on the request side has no door to open its body: the
+  # observer sees that answer's head, as it reached the Close, in place of
+  # the door's (`ResponseFill.observe_whole/2`). `once` makes its end
+  # happen once, whichever process gets there (`ResponseFill.abandon/2`).
   defp observe_body(frame, _of, nil), do: frame
 
   defp observe_body(frame, of, {module, state}) do
-    observer = %{observer: {module, state}, local?: is_binary(frame.ex.answered_at)}
+    local? = is_binary(frame.ex.answered_at)
+    observer = %{observer: {module, state}, local?: local?, once: :atomics.new(1, [])}
+    observer = if local?, do: Map.put(observer, :head, answer_head(frame.msg)), else: observer
     put_in(frame.ex.decisions[{:observer, frame.position, of}], {:body_observer, observer})
   end
 
-  defp release_hold(hold, outcome, observe? \\ false)
+  defp answer_head(%{status: status} = response) do
+    headers =
+      for {name, value} <- Map.get(response, :headers) || [],
+          value <- List.wrap(value),
+          do: {to_string(name), to_string(value)}
 
-  defp release_hold(%{plugin: module, held: held, context: context}, outcome, observe?) do
+    %{status: status, headers: headers}
+  end
+
+  defp answer_head(_none), do: nil
+
+  # `view`, the exchange at a Close, goes to the plugin's `leave/3` as
+  # its inputs (`Plugin.CallAdapter.release/4`); anywhere else it has none.
+  defp release_hold(hold, outcome, observe? \\ false, view \\ nil)
+
+  defp release_hold(%{plugin: module, held: held, context: context}, outcome, observe?, view) do
+    context = if view, do: Map.put(context, :view, view), else: context
+
     case Shape.release(module, held, outcome, context) do
       :ok ->
         %{}
@@ -4559,6 +4580,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
     for {_key, {:response_fill, %{flight: {flight_key, leader}}}} <- decisions,
         do: Flight.abandon(flight_key, leader)
 
+    # A body observer whose body no door finished ends here, aborted
+    # (`ResponseFill.abandon/2`); one a door finished or aborted is not
+    # called again (its `once`).
+    for {_key, {:body_observer, observer}} <- decisions,
+        do: ResponseFill.abandon(observer, "abandoned")
+
     # A step whose Close never ran gives what it holds back too.
     release_holds(exchange, :not_sent)
     :ok
@@ -5481,10 +5508,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @hold_context ~w(tenant_id pipeline_id pipeline_name step path owner dry_run? test_run?)a
 
   defp held(step, context, frame, held, summary) do
-    hold = %{plugin: step.module, held: held, context: Map.take(context, @hold_context)}
+    # The step's signature goes with the hold, for `leave/3`'s inputs at
+    # the Close (`Plugin.CallAdapter.release/4` takes it off again).
+    context =
+      context
+      |> Map.take(@hold_context)
+      |> Map.put(:signature, step |> Map.get(:shape) |> held_signature())
+
+    hold = %{plugin: step.module, held: held, context: context}
     frame = put_in(frame.ex.decisions[hold_key(frame.position, step.id)], {:hold, hold})
     {:applied, frame, outcome(step, frame, :applied, summary, nil)}
   end
+
+  defp held_signature(%{signature: signature}), do: signature
+  defp held_signature(_shape), do: nil
 
   # A Throttle or Circuit breaker step that refused with `on_refusal:
   # skip_to_after`: the exchange is answered with the refusal's error
@@ -5633,7 +5670,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
         status = Map.get(response, :status)
 
         {summary, observer} =
-          closing_hold(hold, {:response, status, Map.get(response, :headers, %{})})
+          closing_hold(
+            hold,
+            {:response, status, Map.get(response, :headers, %{})},
+            closing_view(frame)
+          )
 
         frame = %{frame | ex: %{frame.ex | decisions: decisions}}
         frame = observe_body(frame, of, observer)
@@ -5645,6 +5686,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:skip, frame, outcome(step, frame, :skipped, %{reason: "#{of} holds nothing"}, nil)}
     end
   end
+
+  # The exchange as it stands at a Close, for the holding plugin's
+  # `leave/3`: the response head as the Close sees it, the request, the
+  # variables.
+  defp closing_view(%{phase: :response, msg: %{} = response} = frame),
+    do: head_view(frame, response)
+
+  defp closing_view(_frame), do: nil
 
   # A Response cache step's Close: the response head as it reached the
   # Close goes through the response rules and `store_when`
