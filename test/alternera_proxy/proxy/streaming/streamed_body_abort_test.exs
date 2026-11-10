@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Proxy.Streaming.StreamedBodyAbortTest do
 
     @impl AlterneraProxy.Plugin
     def init(%{"direction" => direction, "to" => to}),
-      do: {:ok, %{direction: String.to_existing_atom(direction), to: to}}
+      do: {:ok, %{direction: String.to_existing_atom(direction), to: to, seen: 0}}
 
     @impl AlterneraProxy.Plugin
     def signature(_settings, derived) do
@@ -60,7 +60,11 @@ defmodule AlterneraProxy.Proxy.Streaming.StreamedBodyAbortTest do
     def call(_inputs, opts, _context), do: {:stream, [], {__MODULE__, opts}, []}
 
     @impl AlterneraProxy.Plugin.BodyFilter
-    def chunk(bytes, state), do: {:ok, bytes, state}
+    def chunk(bytes, state) do
+      state = %{state | seen: state.seen + 1}
+      tell(state, {:chunk, state.seen})
+      {:ok, bytes, state}
+    end
 
     @impl AlterneraProxy.Plugin.BodyFilter
     def finish(state) do
@@ -71,6 +75,7 @@ defmodule AlterneraProxy.Proxy.Streaming.StreamedBodyAbortTest do
     @impl AlterneraProxy.Plugin.BodyFilter
     def abort(reason, state) do
       tell(state, {:aborted, reason})
+      tell(state, {:aborted_seen, state.seen})
       :ok
     end
 
@@ -186,6 +191,80 @@ defmodule AlterneraProxy.Proxy.Streaming.StreamedBodyAbortTest do
       assert_receive {:probe, {:aborted, "the body broke off: " <> _why}}, 3_000
       refute_received {:probe, :finished}
       Task.await(task, 3_000)
+    end
+
+    # A chunked body of many pieces, one every 10 ms.
+    defp long_upstream do
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        _ = :gen_tcp.recv(sock, 0, 2_000)
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+        piece = String.duplicate("x", 16_384)
+
+        _sent =
+          Enum.reduce_while(1..300, :ok, fn _i, :ok ->
+            Process.sleep(10)
+
+            case :gen_tcp.send(
+                   sock,
+                   Integer.to_string(byte_size(piece), 16) <> "\r\n" <> piece <> "\r\n"
+                 ) do
+              :ok -> {:cont, :ok}
+              _closed -> {:halt, :ok}
+            end
+          end)
+
+        :gen_tcp.close(sock)
+      end)
+
+      port
+    end
+
+    # The last `{:chunk, n}` the probe reported.
+    defp last_chunk(last) do
+      receive do
+        {:probe, {:chunk, n}} -> last_chunk(n)
+      after
+        0 -> last
+      end
+    end
+
+    test "a client gone mid-body aborts the filters with the piece they took",
+         %{tenant: tenant} do
+      upstream_port = long_upstream()
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+      {:ok, inbound} = :gen_tcp.accept(listener, 2_000)
+
+      task =
+        Task.async(fn ->
+          H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
+        end)
+
+      :ok = :gen_tcp.controlling_process(inbound, task.pid)
+
+      :ok =
+        :gen_tcp.send(
+          client,
+          "GET /orders HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+        )
+
+      assert_receive {:probe, {:chunk, 2}}, 3_000
+      :ok = :gen_tcp.close(client)
+
+      assert_receive {:probe, {:aborted, "the body broke off: " <> why}}, 5_000
+      assert why =~ "inbound_send_failed"
+      assert_receive {:probe, {:aborted_seen, seen}}, 1_000
+
+      # The filters that took the piece the client did not are the ones
+      # aborted: they saw every piece the probe reported.
+      assert seen == last_chunk(2)
+      refute_received {:probe, :finished}
+      Task.await(task, 5_000)
     end
   end
 

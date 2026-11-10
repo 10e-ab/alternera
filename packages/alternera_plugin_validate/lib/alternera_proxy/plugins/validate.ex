@@ -58,6 +58,8 @@ defmodule AlterneraProxy.Plugins.Validate do
 
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
+  require Logger
+
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
@@ -220,12 +222,23 @@ defmodule AlterneraProxy.Plugins.Validate do
   defp outcome(_inputs, _opts, %{unheld: reason}, side) when is_binary(reason),
     do: unchecked("the #{side} body could not be checked: #{reason}")
 
+  # A body the step cannot read is not reported as not JSON: the read's
+  # reason is logged and named, since it is the host's or the signature's
+  # fault, not the client's.
   defp outcome(inputs, opts, _context, side) do
-    with {:ok, body} when is_binary(body) <- Inputs.read(inputs, own_body(opts.direction)),
-         {:ok, value} <- Jason.decode(body) do
-      validate(opts.schema, value, side)
-    else
-      _not_json -> unchecked("the #{side} body is not JSON")
+    case Inputs.read(inputs, own_body(opts.direction)) do
+      {:error, reason} ->
+        Logger.error("Validate could not read the #{side} body: #{reason}")
+        unchecked("the #{side} body could not be read: #{reason}")
+
+      {:ok, body} when is_binary(body) ->
+        case Jason.decode(body) do
+          {:ok, value} -> validate(opts.schema, value, side)
+          {:error, _not_json} -> unchecked("the #{side} body is not JSON")
+        end
+
+      _missing_or_not_text ->
+        unchecked("the #{side} body is not JSON")
     end
   end
 

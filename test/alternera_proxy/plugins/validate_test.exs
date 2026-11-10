@@ -8,6 +8,8 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   """
   use ExUnit.Case, async: true
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
@@ -127,6 +129,20 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
 
       assert message ==
                "the request body could not be checked: body transformations are off for this tenant"
+    end
+
+    test "a body the step cannot read is named and logged, not called not JSON" do
+      # The test env runs at `level: :none`; a module level lets it through.
+      Logger.put_module_level(Validate, :error)
+      on_exit(fn -> Logger.delete_module_level(Validate) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, "validation", message, %{status: 400}} = check(nil)
+          assert message == "the request body could not be read: the request body is not held"
+        end)
+
+      assert log =~ "Validate could not read the request body: the request body is not held"
     end
 
     test "the message stays within 2000 bytes" do

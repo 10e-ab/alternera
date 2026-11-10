@@ -9028,6 +9028,29 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp aborting(result, _filters), do: result
 
+  # The collector's error, unwrapped from `recv_body_to/4`'s
+  # `:inbound_send_failed` and its own `:head_sent` tag: a filter's
+  # failure, a send whose filters were aborted in the collector, or the
+  # send failure itself.
+  defp streamed_body_error({:inbound_send_failed, {:head_sent, inner}}),
+    do: streamed_body_error({:head_sent, inner})
+
+  defp streamed_body_error({:head_sent, {:filters_aborted, inner}}),
+    do: {:filters_aborted, {:inbound_send_failed, inner}}
+
+  defp streamed_body_error({:head_sent, {:stream_filter_failed, _} = inner}), do: inner
+  defp streamed_body_error({:head_sent, inner}), do: {:inbound_send_failed, inner}
+  defp streamed_body_error(other), do: other
+
+  # The response side's piece that the client did not take: the filters
+  # that took it are aborted, and the reason says so.
+  defp aborting_sent({:error, reason}, filters) do
+    PipelineHook.stream_abort(filters, abort_reason({:inbound_send_failed, reason}))
+    {:error, {:filters_aborted, reason}}
+  end
+
+  defp aborting_sent(result, _filters), do: result
+
   # The same before the response body: its head, or the filters' first
   # piece, could not go out.
   defp aborting_head({:error, reason} = error, filters) do
@@ -9196,19 +9219,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     {resp_headers, raw_resp_head} = add_caller_limit_fields(parsed, resp_headers, raw_resp_head)
 
-    acc =
-      acc
-      |> open_cache_fill(parsed, upstream_status, upstream_headers)
-      |> Recording.capture_response_headers(
-        status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
-      )
+    # The fills and body observers the response steps left are in this
+    # exchange, not in the request's that `claim_and_forward/5` abandons,
+    # and the copy they feed lives in `acc`, lost if the process raises
+    # on the way. They end here on every way out, a raise included; one a
+    # path stored or aborted is not called again.
+    try do
+      acc =
+        acc
+        |> open_cache_fill(parsed, upstream_status, upstream_headers)
+        |> Recording.capture_response_headers(
+          status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
+        )
 
-    case PipelineHook.stop(exchange_of(parsed)) do
-      nil ->
-        recv_phase_continue(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
+      case PipelineHook.stop(exchange_of(parsed)) do
+        nil ->
+          recv_phase_continue(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
 
-      stop ->
-        answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop)
+        stop ->
+          answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop)
+      end
+    after
+      PipelineHook.abandon_response_fills(exchange_of(parsed))
     end
   end
 
@@ -9405,6 +9437,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # spy: the spy, if any, evaluates the rewritten body the client gets.
     {parsed, rewrite} = response_body_rewrite(state, parsed, conn, status, resp_headers)
 
+    # The body steps' exchange, for what they left (`on_response_head/7`
+    # ends the head steps').
+    try do
+      recv_phase_body(state, conn, parsed, acc, status, resp_headers, raw_resp_head, rewrite)
+    after
+      PipelineHook.abandon_response_fills(exchange_of(parsed))
+    end
+  end
+
+  defp recv_phase_body(state, conn, parsed, acc, status, resp_headers, raw_resp_head, rewrite) do
     cond do
       # A step that requires the body failed because it could not be held.
       stop = PipelineHook.stop(exchange_of(parsed)) ->
@@ -9434,7 +9476,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           )
         after
           HeldBytesBudget.release(Map.get(parsed, :response_held_claim))
-          PipelineHook.abandon_response_fills(exchange_of(parsed))
         end
 
       # T103: a spy matched but asserts only on URL/headers (or no
@@ -9764,11 +9805,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       if spied?, do: _ = emit_spy_eval_telemetry(state, parsed)
       fold0 = %{rec: acc, filters: filters, out: out_spool}
 
+      # A piece the filters took but the client did not: they are aborted
+      # here, with the state that took it. The error goes back with the
+      # fold from before this call (`H1Connection.recv_body_to/4`), whose
+      # filters do not hold what this piece opened, so it is tagged
+      # `:filters_aborted` for `finish_streamed_body/6` not to abort again.
       collector = fn bytes, fold ->
         touch_tracker_activity()
 
         with {:ok, out, filters} <- streamed_chunk(fold.filters, bytes),
-             {:ok, out_spool} <- send_streamed(state, fold.out, out) do
+             {:ok, out_spool} <-
+               state |> send_streamed(fold.out, out) |> aborting_sent(filters) do
           {:ok, %{fold | filters: filters, out: out_spool}}
         else
           {:error, reason} -> {:error, {:head_sent, reason}}
@@ -9874,25 +9921,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp finish_streamed_body({:error, reason, fold, conn}, state, parsed, status, _headers, plan) do
     discard_streamed_spool(fold.out)
 
-    reason =
-      case reason do
-        {:inbound_send_failed, {:head_sent, {:stream_filter_failed, _} = inner}} -> inner
-        {:head_sent, {:stream_filter_failed, _} = inner} -> inner
-        {:inbound_send_failed, {:head_sent, inner}} -> {:inbound_send_failed, inner}
-        {:head_sent, inner} -> {:inbound_send_failed, inner}
-        other -> other
-      end
+    reason = streamed_body_error(reason)
 
     # The body ended before the filters finished (an upstream that broke
     # off, a client gone): they free what they hold. A filter that failed
     # was aborted where it failed.
+    # One the collector aborted after a failed send was aborted there.
     case reason do
       {:stream_filter_failed, _failure} -> :ok
+      {:filters_aborted, _reason} -> :ok
       other -> PipelineHook.stream_abort(fold.filters, abort_reason(other))
     end
 
     {parsed, reason} =
       case reason do
+        {:filters_aborted, reason} -> {parsed, reason}
         {:stream_filter_failed, failure} -> streamed_failed(parsed, plan, :response, failure)
         other -> {parsed, other}
       end

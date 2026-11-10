@@ -4578,7 +4578,11 @@ opened the copy aborts its observers in `abandon_response_fills/1`
 the first `finish` or `abort` to claim it is the only one called. The
 doors call `abandon_response_fills/1` on every way out, after a clean end
 too, and a bridge feeds and ends the copy in a process of its own, so
-the claim has to hold across processes.
+the claim has to hold across processes. The H1 door calls it with the
+exchange the response steps left (`on_response_head/7` and
+`recv_phase_continue/7`, each in an `after`, so a raise mid-body ends
+the copy too), not only with the request's in `claim_and_forward/5`,
+which holds no response-side observer.
 
 The entry is a `:response` value of plain data,
 `%{"status", "headers" => [[name, value]], "body", "trailers"}`, the
