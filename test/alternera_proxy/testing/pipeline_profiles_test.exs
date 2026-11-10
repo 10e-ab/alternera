@@ -12,7 +12,6 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
 
   import AlterneraProxy.TestHelpers
 
-  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Evaluator
@@ -20,6 +19,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.ScopedEnv
   alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Testing.PipelineProfiles
