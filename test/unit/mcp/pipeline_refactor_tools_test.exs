@@ -324,7 +324,14 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       # Mocks not as the save returned them are refused, not crashed on.
       [mock | _] = json["mocks"]
 
-      for bad <- [["x"], [%{"step_id" => "a"}], "x", [Map.delete(mock, "saved")], [mock, mock]] do
+      for bad <- [
+            ["x"],
+            [%{"step_id" => "a"}],
+            "x",
+            [Map.delete(mock, "saved")],
+            [Map.put(mock, "saved", %{})],
+            [mock, mock]
+          ] do
         assert {:error, error} =
                  run(ctx, :check_pipeline_changes, %{undo: Map.put(json, "mocks", bad)})
 

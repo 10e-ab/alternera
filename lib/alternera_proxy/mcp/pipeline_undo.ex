@@ -239,9 +239,19 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp mocks(other, _context),
     do: {:error, "undo.mocks must be a list as the save returned it, not #{inspect(other)}"}
 
-  # A mock entry as the save wrote it: its id, and what the save left it
-  # (`saved`), which the changed-since check needs.
-  defp valid_mock?(mock), do: mock_id(mock) != nil and is_map(field(mock, :saved))
+  # A mock entry as the save wrote it: its id, and in `saved` what the
+  # save left each field it restores (`step_id`, `pipeline_id`), so the
+  # changed-since check covers every field the undo writes.
+  defp valid_mock?(mock) do
+    saved = mock_id(mock) && field(mock, :saved)
+
+    is_map(saved) and
+      Enum.all?([:step_id, :pipeline_id], fn key ->
+        not has?(mock, key) or has?(saved, key)
+      end) and Enum.any?([:step_id, :pipeline_id], &has?(mock, &1))
+  end
+
+  defp has?(map, key), do: Map.has_key?(map, key) or Map.has_key?(map, to_string(key))
 
   # The mock's id as the stored ids are written (lower case), nil when
   # it is not one.
