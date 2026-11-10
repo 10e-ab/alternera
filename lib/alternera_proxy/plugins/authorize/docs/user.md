@@ -39,8 +39,11 @@ upstream with `Authorization: Bearer <token>`. The profile is the one a
 [Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
 says, from the URL as it stands at the step (after an earlier Rewrite).
 On a reverse site it is the site's upstream, not the public hostname the
-client called. The token is fetched once and reused until it is about to
-expire, and a profile's `{{VARS}}` resolve from global variables. An
+client called, unless an earlier step sent the request to another host or
+port: then it is that host. A step that changes only the scheme keeps the
+site's upstream, with the new scheme. The token is fetched once and
+reused until it is about to expire, and a profile's `{{VARS}}` resolve
+from global variables. An
 `Authorization` header the client sent keeps its case and only its
 value is replaced.
 

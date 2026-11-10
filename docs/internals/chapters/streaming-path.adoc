@@ -213,7 +213,13 @@ outbound set, the bridge control and the policy check below still apply,
 so an `http2` override on a tenant whose outbound set has no HTTP/2
 variant earns the same 403 the tenant setting would, and `:force_on`
 still bridges over an `http1` override. Without
-bridging the target is `http1` or `https1`; with it, `h2c` or `h2`. A
+bridging the target is `http1` or `https1`; with it, `h2c` or `h2`. The
+scheme is the one the request will be dialled with
+(`upstream_scheme_for/2`: an absolute-form target's, a pipeline step's
+rewritten one, else the connection's or a reverse site's), not the
+connection's, so a step that turns an `https` dial into plain `http` is
+judged as `http1`; the H1→H2 bridge dials that same scheme
+(`do_forward_via_bridge/3`). A
 tenant that set the control to `:disabled` is refused with 403 before any
 upstream is contacted, but only on the exchanges that would actually have
 bridged; plain HTTP/1.1 traffic for such a tenant is unaffected.

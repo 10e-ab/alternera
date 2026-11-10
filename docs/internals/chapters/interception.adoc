@@ -1250,9 +1250,15 @@ does not name `sdk:`.
   the write of the `Authorization` request header, so it runs in the
   request head. `upstream.url` is where the request goes: on a reverse
   site the site's upstream, which both doors put on the pipeline request
-  as `upstream_url` (`with_upstream_url/2`, from `fixed_upstream`; the
-  request's own scheme, host and port are the client-facing ones there),
-  elsewhere the request's URL as it stands at the step. The URL's parts
+  as `upstream_url` (`with_upstream_url/2` through `UpstreamUrl.put/2`,
+  from `fixed_upstream`; the request's own scheme, host and port are the
+  client-facing ones there). The runner refreshes it after every request
+  step that applied (`UpstreamUrl.refresh/1`), by the doors' own rule: a
+  step that moved the host or port sends it to the new target with the
+  request's scheme, one that changed only the scheme leaves the site's
+  upstream with the new scheme, and a stream that sent no `:authority`
+  keeps the site's upstream. Elsewhere it is the request's URL as it
+  stands at the step. The URL's parts
   make the request's own URL (`scheme://host:port` and the path, `/` for
   none). It asks `Plugin.Provisional.Credentials.authorization/3` with
   both, which the proxy answers in `Plugins.PluginHost.Credentials`: it

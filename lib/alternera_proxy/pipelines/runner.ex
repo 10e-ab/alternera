@@ -178,6 +178,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Settings
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.UpstreamUrl
 
   require Body
 
@@ -4845,10 +4846,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
     spent = %{us: charged_us, reductions: own_reductions}
 
     outcome
+    |> refresh_upstream_url()
     |> charge_outcome(spent)
     |> overrun(step, frame, elapsed_us, timeout_ms, time_left_ms)
     |> settle(step, frame, time_left_ms < timeout_ms, spent)
   end
+
+  # A step that moved the request's target, or changed its scheme, changed
+  # where the door sends it: a later step reads that in `upstream_url`
+  # (`AlterneraProxy.UpstreamUrl`), not the site's upstream the door seeded.
+  defp refresh_upstream_url({:applied, %{phase: :request, msg: %{} = request} = frame, out}),
+    do: {:applied, %{frame | msg: UpstreamUrl.refresh(request)}, out}
+
+  defp refresh_upstream_url(outcome), do: outcome
 
   # The request phase runs provisionally while `Pipelines.BodyMatch` decides
   # from the head whether the body must be read: its result may be thrown

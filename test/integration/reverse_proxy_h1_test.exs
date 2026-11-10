@@ -17,7 +17,10 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.ReverseProxyTestHelpers
-  import AlterneraProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
+
+  import AlterneraProxy.SecureIngressTestHelpers,
+    only: [set_tenant!: 2, without_ssrf_allowlist: 1]
+
   import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
   alias AlterneraProxy.Pipelines
@@ -41,6 +44,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
     %{
       upstream: upstream,
       http_port: listeners.http_port,
+      tls_port: listeners.tls_port,
       tenant: tenant,
       host: host,
       site: site
@@ -666,6 +670,105 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
 
       assert upstream_connection_count(ctx.rule_target) == 1
       assert upstream_request_count(ctx.upstream) == 0
+    end
+  end
+
+  # A step that changes the scheme alone (a `protocol` rewrite on a request
+  # whose port is not the scheme's default, so the port stays) does not move
+  # the target: the site's upstream is dialed, with the scheme the step set.
+  # The site's upstream here is configured as https but speaks plaintext, so
+  # only a dial that takes the step's scheme reaches it.
+  describe "a rule that changes only the scheme of a reverse request" do
+    defmodule H2cEcho do
+      @behaviour Plug
+
+      @impl Plug
+      def init(opts), do: opts
+
+      @impl Plug
+      def call(conn, _opts) do
+        protocol = conn |> Plug.Conn.get_http_protocol() |> to_string()
+        Plug.Conn.send_resp(conn, 200, protocol <> " " <> conn.request_path)
+      end
+    end
+
+    setup ctx do
+      tls_host = unique_hostname("scheme-only")
+      {cert, _fixture} = create_server_certificate!(ctx.tenant, hostname: tls_host)
+      plain = start_upstream!(body: "plain-upstream")
+
+      site =
+        create_reverse_site!(ctx.tenant,
+          hostname: tls_host,
+          upstream_scheme: :https,
+          upstream_port: plain.port,
+          server_certificate_id: cert.id
+        )
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "scheme only -> http",
+        host_pattern: tls_host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [%{"type" => "protocol", "target_protocol" => "http"}]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      %{tls_host: tls_host, plain: plain, scheme_site: site}
+    end
+
+    defp scheme_only_request(ctx, path) do
+      tls_h1_request(ctx.tls_port,
+        sni: ctx.tls_host,
+        host: "#{ctx.tls_host}:#{ctx.tls_port}",
+        path: path
+      )
+    end
+
+    test "dials the site's upstream with the scheme the step set", ctx do
+      assert {:ok, %{status: 200, body: "plain-upstream"}} = scheme_only_request(ctx, "/x")
+      assert upstream_request_count(ctx.plain) == 1
+    end
+
+    test "is checked against the outbound policy as the scheme it dials", ctx do
+      # Plaintext HTTP/1.1 is the only outbound protocol allowed. The site's
+      # configured scheme is https, but the step made the dial plaintext:
+      # the policy must judge that dial, not the configured one.
+      set_tenant!(ctx.tenant, %{allowed_outbound_protocols: [:http1]})
+
+      assert {:ok, %{status: 200, body: "plain-upstream"}} = scheme_only_request(ctx, "/policy")
+      assert upstream_request_count(ctx.plain) == 1
+    end
+
+    test "takes the step's scheme on the H1-to-H2 bridge", ctx do
+      {:ok, bandit} =
+        Bandit.start_link(
+          plug: H2cEcho,
+          scheme: :http,
+          port: 0,
+          ip: {127, 0, 0, 1},
+          thousand_island_options: [num_acceptors: 1]
+        )
+
+      on_exit(fn ->
+        try do
+          Supervisor.stop(bandit, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end)
+
+      {:ok, {_ip, h2c_port}} = ThousandIsland.listener_info(bandit)
+
+      update_reverse_site!(ctx.scheme_site, %{upstream_port: h2c_port})
+      refresh_site_cache()
+      set_tenant!(ctx.tenant, %{streaming_bridge_h1_to_h2: :force_on})
+
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200, body: "HTTP/2 /bridged"}} =
+                 scheme_only_request(ctx, "/bridged")
+      end)
     end
   end
 

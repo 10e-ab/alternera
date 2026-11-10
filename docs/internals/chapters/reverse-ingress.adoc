@@ -1415,9 +1415,15 @@ listener, not the site's upstream scheme, so neither door takes the
 pipeline's scheme as the dial scheme unless a step changed something:
 `apply_upstream_target_rewrite/3` stashes it as `:rewritten_scheme` only
 when the scheme, host or port differs from the request the pipelines were
-given, and `H2HolderCodec` reads `:scheme` only for a moved `:authority`.
-A header-only pipeline on the TLS listener therefore still dials a plain
-`http` upstream in plain HTTP. A WebSocket handshake runs
+given, and `H2HolderCodec.upstream_target/3` reads `:scheme` for a moved
+`:authority` and for a `:scheme` that differs from the client's (pinned to
+the listener's by then, `pin_reverse_scheme/2`). A step that changes the
+scheme alone, such as a `protocol` rewrite on a request whose port is not
+the scheme's default, so that the port stays, does not move the target:
+both doors dial the site's fixed upstream with the step's scheme, and that
+dial stays reverse-trusted, because its host and port are still the
+configured ones. A header-only pipeline on the TLS listener therefore
+still dials a plain `http` upstream in plain HTTP. A WebSocket handshake runs
 through the pipelines as well, but
 `WebSocketUpgrade.reverse_dial_override/1` pins its dial to the site's
 fixed upstream, so a pipeline never moves it. An answer-only site's
