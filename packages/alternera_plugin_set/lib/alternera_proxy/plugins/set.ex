@@ -122,7 +122,7 @@ defmodule AlterneraProxy.Plugins.Set do
     rows
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, []}, fn {row, index}, {:ok, parsed} ->
-      case row(row, access) do
+      case row(row, access, index - 1) do
         {:ok, row} -> {:cont, {:ok, [row | parsed]}}
         {:error, message} -> {:halt, {:error, "Set value #{index}: #{message}"}}
       end
@@ -135,16 +135,27 @@ defmodule AlterneraProxy.Plugins.Set do
 
   defp rows(_rows, _access), do: {:error, "the values of a Set step are a list"}
 
-  defp row(%{} = row, access) do
+  defp row(%{} = row, access, index) do
     with :ok <- row_keys(row),
          {:ok, to} <- to(Map.get(row, "to"), access),
          {:ok, source} <- source(row, access),
          :ok <- markable(to, source) do
-      {:ok, Map.put(source, :to, to)}
+      {:ok, source |> Map.put(:to, to) |> at(index)}
     end
   end
 
-  defp row(_row, _access), do: {:error, "it is not an object"}
+  defp row(_row, _access, _index), do: {:error, "it is not an object"}
+
+  # A template is resolved by its settings path (`Inputs.resolve/2`), where
+  # the signature holds its text and secrecy.
+  defp at(row, index) do
+    row
+    |> Map.update!(:value, &template_at(&1, ["values", index, "value"]))
+    |> Map.update!(:default, &template_at(&1, ["values", index, "default"]))
+  end
+
+  defp template_at({:template, _text}, at), do: {:template, at}
+  defp template_at(other, _at), do: other
 
   # A variable holding a header is masked as that header, whole
   # (`Pipelines.StepVars`), so a header takes all of one, as a To row's does.
@@ -330,7 +341,7 @@ defmodule AlterneraProxy.Plugins.Set do
 
   # An unresolved reference raises (`Plugin.UnresolvedVariableError`), which
   # fails the step, as in a Transform.
-  defp resolved({:template, text}, inputs), do: Inputs.resolve(inputs, text)
+  defp resolved({:template, at}, inputs), do: Inputs.resolve(inputs, at)
   defp resolved({:json, value}, _inputs), do: value
 
   @impl true

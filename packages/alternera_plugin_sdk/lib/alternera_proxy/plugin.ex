@@ -49,27 +49,41 @@ defmodule AlterneraProxy.Plugin do
 
   ## Compatibility
 
-  The contract changes only in ways a plugin written against an earlier
-  minor keeps working through:
+  The contract is the plugin model: `call/3`, with `leave/3` for a step
+  that holds and `signature/2` for what a schema cannot declare. It changes
+  only in ways a plugin written against an earlier minor keeps working
+  through:
 
-    * a key is only ever added to `t:context/0`, `t:extras/0`,
-      `t:body_extras/0`, `t:directives/0`, `t:metadata/0` and the view
-      (`t:AlterneraProxy.Plugin.Location.view/0`); none is renamed,
-      removed or changes its type;
-    * a new callback is optional and its absence means what every plugin
-      did before it existed (a new trait defaults to false); a callback
-      that the runner stops reading keeps being accepted;
-    * a phase result shape is never removed; a new one is added beside
-      the old ones;
-    * the plugin model is the contract: `call/3`, with `leave/3` for a
-      step that holds (`use` with `refuses:` and `previews:`), their
-      results, the schema keys `role`, `secrecy`, `label_suffix` and
-      `item_label` that a `Plugin.Signature` is derived from, and
-      `Plugin.Inputs`' `read/2`, `resolve/2` and `with_write/3`.
-      `Plugin.Shape` and `Plugin.CallAdapter` are the host's. The phase
-      callbacks (`request/3` and the others) are what plugins not yet
-      ported to the model still use; they go before the first release,
-      the one exception to these rules;
+    * `call/3`'s results (`c:call/3`) are only added to, never removed or
+      changed: `{:ok, writes[, summary]}`, `{:respond, answer, writes[,
+      summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
+      type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
+      `{:return, value}` and a failure (`t:call_failure/0`), whose map
+      takes only the keys listed there. Any other result fails the step
+      `invalid_result`, and so does a write of a kind the step's signature
+      does not write, checked on every result in every mode;
+    * `leave/3`'s results are only added to;
+    * a `use AlterneraProxy.Plugin` option is only added, and a new one
+      defaults to what plugins did before it existed (`refuses:`,
+      `previews:` and `directional:` today);
+    * the schema keys a `Plugin.Signature` is derived from (`role`, with
+      the roles `:location`, `:target` and `:template`, `secrecy`,
+      `label_suffix`, `item_label`) are only added to, and so are the
+      part entries `Plugin.Signature.part_entry/1` takes;
+    * `Plugin.Inputs`' `read/2`, `resolve/2` (by the template's settings
+      path) and `with_write/3` keep their arguments and results; a new
+      function is added beside them;
+    * the `Plugin.Location` kinds are only added to; a read-only kind may
+      become writable;
+    * a key is only ever added to `t:context/0`, `t:metadata/0` and the view
+      (`t:AlterneraProxy.Plugin.Location.view/0`), and none is renamed,
+      removed or changes its type. A `call/3` plugin may rely on
+      `tenant_id`, `pipeline_id`, `pipeline_name`, `step`, `phase`,
+      `time_left_ms` and `dry_run?`, and a holding one on `owner` and
+      `per_call?` besides; it reads the exchange through `Plugin.Inputs`,
+      never the view itself;
+    * a new callback is optional, and its absence means what every plugin
+      did before it existed;
     * a plugin's module name is part of its identity: compiled pipelines
       are stored as bytecode that names the module and embeds its prepared
       settings, so renaming the module, or changing the shape `init/1`
@@ -77,7 +91,12 @@ defmodule AlterneraProxy.Plugin do
       module stamps the SDK major it was built under, and the evaluator
       refuses one built under another).
 
-  Anything that cannot be done within those rules is a new major.
+  `Plugin.Shape` and `Plugin.CallAdapter` are the host's, not the
+  contract. The phase callbacks (`request/3` and its siblings, the trait
+  callbacks, the `stream_*` ones) are what plugins not yet ported to the
+  model still use; they go before the first release, the one exception to
+  these rules. Anything else that cannot be done within them is a new
+  major.
 
   ## Trust
 
@@ -517,6 +536,18 @@ defmodule AlterneraProxy.Plugin do
              }}
 
   @typedoc """
+  How a `call/3` step fails: a type (`Pipelines.Runner.Error`'s, or the
+  plugin's own) and a message, and with a map only these keys:
+  `status`, the HTTP status the error answer takes (100..599). Each later
+  key lands with the first plugin that needs it, listed here then; any
+  other key, and any other shape, fails the step `invalid_result`
+  (`Plugin.CallAdapter`).
+  """
+  @type call_failure ::
+          {:error, atom() | String.t(), String.t()}
+          | {:error, atom() | String.t(), String.t(), %{optional(:status) => 100..599}}
+
+  @typedoc """
   The results of a step that opens the rest of the exchange and of its
   Close. `{:hold, held}`, in Before: the step holds `held`, a term of its
   own, until its Close in After or the end of the exchange gives it back
@@ -729,7 +760,18 @@ defmodule AlterneraProxy.Plugin do
               | {:refuse, String.t(), String.t(), pos_integer() | nil}
               | {:skip, atom() | String.t()}
               | {:return, term()}
-              | failure()
+              | call_failure()
+
+  @doc """
+  What a plugin adds to its derived `Plugin.Signature` for these stored
+  settings (`Plugin.Signature.extend/2` checks it): reads, writes and
+  templates its schema cannot name, a write it can name only at run time as
+  a part entry (`Plugin.Signature.part_entry/1`). It never removes what the
+  schema's roles declare and never changes the direction; the phase follows
+  from the result. Optional: without it the signature is the derived one.
+  """
+  @callback signature(settings(), AlterneraProxy.Plugin.Signature.t()) ::
+              AlterneraProxy.Plugin.Signature.t()
 
   @doc """
   What `call/3` held, given back exactly once with how the exchange ended,
@@ -743,6 +785,7 @@ defmodule AlterneraProxy.Plugin do
 
   @optional_callbacks call: 3,
                       leave: 3,
+                      signature: 2,
                       body_required?: 1,
                       request: 3,
                       response: 3,
@@ -788,6 +831,7 @@ defmodule AlterneraProxy.Plugin do
     directional = Keyword.get(opts, :directional, false)
     refuses = Keyword.get(opts, :refuses, quote(do: %{}))
     previews = Keyword.get(opts, :previews, :skip)
+    streams = Keyword.get(opts, :streams, false)
     sdk = Keyword.get(opts, :sdk, @sdk_version)
 
     unless is_integer(sdk) and sdk > 0 do
@@ -822,6 +866,7 @@ defmodule AlterneraProxy.Plugin do
       @alternera_plugin_directional unquote(directional)
       @alternera_plugin_refuses unquote(refuses)
       @alternera_plugin_previews unquote(previews)
+      @alternera_plugin_streams unquote(streams)
 
       @impl AlterneraProxy.Plugin
       def __plugin__ do
@@ -946,7 +991,8 @@ defmodule AlterneraProxy.Plugin do
     meta = %{
       holds?: holds?,
       refuses: refuses,
-      previews: Module.get_attribute(env.module, :alternera_plugin_previews)
+      previews: Module.get_attribute(env.module, :alternera_plugin_previews),
+      streams?: Module.get_attribute(env.module, :alternera_plugin_streams) == true
     }
 
     cond do
@@ -967,11 +1013,12 @@ defmodule AlterneraProxy.Plugin do
         directional? = Module.get_attribute(env.module, :alternera_plugin_directional) == true
         {[CallAdapter.definitions(meta, directional?)], generated}
 
-      holds? or refuses != %{} ->
+      holds? or refuses != %{} or meta.streams? or Module.defines?(env.module, {:signature, 2}) ->
         raise CompileError,
           file: env.file,
           description:
-            "#{inspect(env.module)} defines leave/3 or declares refuses:, which are call/3's"
+            "#{inspect(env.module)} defines leave/3 or signature/2, or declares refuses: or " <>
+              "streams:, which are call/3's"
 
       true ->
         {[], []}

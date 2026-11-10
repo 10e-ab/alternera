@@ -3374,7 +3374,12 @@ and written as one of 100..599) and `%{in: :error, name: field}` (the
 error a catch or On error handles, `type`, `message`, `step_id`,
 `status`, `target`, `attempt`, `step`, `request`, `response` or `answer`;
 read only, missing
-elsewhere), stored as `{"in",
+elsewhere), and the request line, read only: `%{in: :url, name: part |
+nil}` (the whole `:url`, or its `scheme`, `host`, `port`, `path` or
+`query`, read from the request's own fields, which a rewrite keeps in
+step with `:url`, else from the parsed URL), `%{in: :method}` and
+`%{in: :upstream, name: "url"}` (the door's `:upstream_url` on a reverse
+site, else `:url`), stored as `{"in",
 "name" | "path"}` and checked by `Location.parse/1`: a header name must be a token (`H1Grammar.token?/1`),
 a variable name `[A-Za-z_][A-Za-z0-9_]{0,63}`, a name at most 256 bytes,
 and any other key is refused. `Location.allowed/3` bounds a location by
@@ -5603,7 +5608,8 @@ wrote. The kinds:
   `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
   skipped with the reason, a Respond or Fail placed in the body phase
   (`any_phase?/1`) answers or fails, and on the request side a step whose
-  plugin says the body is required (`body_required?/1`, Validate) runs
+  plugin says the body is required (`body_required?/1`, Validate, read
+  once by `Prepare` through `Plugin.Shape.flag/4` onto the step) runs
   with `:unheld` in its context and fails. A bodiless response
   (`run_body/6`'s `bodiless: true`) does not check a Validate.
 * `:size`, a body over the tenant's `body_inspect_max_bytes` or a

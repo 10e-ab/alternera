@@ -49,13 +49,20 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   plugins, entered around each outbound call.
   """
 
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Signature
 
+  require Logger
+
   @on_refusal ~w(fail skip_to_after)
+
+  # What a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`).
+  @failure_keys [:status]
 
   @doc "What a step that refuses does with a refusal: fail, or skip to After."
   @spec on_refusal_values() :: [String.t()]
@@ -94,12 +101,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
     case module.call(inputs, opts, context) do
       {:ok, writes} ->
-        Inputs.check_writes!(inputs, writes)
-        {:cont, message, %{writes: writes}}
+        written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
 
-      {:ok, writes, summary} ->
-        Inputs.check_writes!(inputs, writes)
-        {:cont, message, %{summary: summary, writes: writes}}
+      {:ok, writes, %{} = summary} ->
+        written(module, inputs, writes, fn ->
+          {:cont, message, %{summary: summary, writes: writes}}
+        end)
 
       other ->
         common(module, inputs, other, extras)
@@ -108,48 +115,127 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc false
   def body(module, body, opts, extras, context) do
+    if Map.get(module.__call__(), :streams?, false),
+      do: held_stream(module, body, opts, extras, context),
+      else: body_call(module, body, opts, extras, context)
+  end
+
+  defp body_call(module, body, opts, extras, context) do
     inputs = Inputs.new(Map.get(context, :view), extras.signature)
 
     case module.call(inputs, opts, context) do
       {:ok, writes} ->
-        Inputs.check_writes!(inputs, writes)
-        {:ok, body, %{}, %{writes: writes}}
+        written(module, inputs, writes, fn -> {:ok, body, %{}, %{writes: writes}} end)
 
-      {:ok, writes, summary} ->
-        Inputs.check_writes!(inputs, writes)
-        {:ok, body, summary, %{writes: writes}}
+      {:ok, writes, %{} = summary} ->
+        written(module, inputs, writes, fn -> {:ok, body, summary, %{writes: writes}} end)
 
       other ->
         common(module, inputs, other, extras)
     end
   end
 
-  # What a step answers the same way in a head and a body phase.
+  # What a step answers the same way in a head and a body phase: the
+  # model's other results, each checked; anything else is `invalid_result`.
   defp common(module, inputs, result, extras) do
     case result do
-      {:respond, answer, writes} ->
-        Inputs.check_writes!(inputs, writes)
-        {:respond, answer, %{writes: writes}}
+      {:respond, %{} = answer, writes} ->
+        written(module, inputs, writes, fn -> {:respond, answer, %{writes: writes}} end)
 
-      {:respond, answer, writes, %{} = summary} ->
-        Inputs.check_writes!(inputs, writes)
-        {:respond, answer, %{summary: summary, writes: writes}}
+      {:respond, %{} = answer, writes, %{} = summary} ->
+        written(module, inputs, writes, fn ->
+          {:respond, answer, %{summary: summary, writes: writes}}
+        end)
 
       {:refuse, type, message, retry_in_ms} ->
         refusal(module, extras, type, message, retry_in_ms)
 
+      {:skip, reason} when is_binary(reason) or is_atom(reason) ->
+        result
+
+      {:return, _value} ->
+        result
+
+      {:error, type, message} when (is_binary(type) or is_atom(type)) and is_binary(message) ->
+        result
+
+      {:error, type, message, %{} = extra}
+      when (is_binary(type) or is_atom(type)) and is_binary(message) ->
+        failure(module, result, extra)
+
       other ->
-        other
+        invalid(module, "call/3 answered #{shape(other)}, which is no result of the plugin model")
     end
   end
+
+  @doc """
+  The keys a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`):
+  `status`, the HTTP status of the error answer.
+  """
+  @spec failure_keys() :: [atom()]
+  def failure_keys, do: @failure_keys
+
+  defp failure(module, result, extra) do
+    case Map.keys(extra) -- @failure_keys do
+      [] ->
+        if status?(Map.get(extra, :status), Map.has_key?(extra, :status)),
+          do: result,
+          else: invalid(module, "a failure's status is an HTTP status, 100..599")
+
+      extra_keys ->
+        invalid(
+          module,
+          "a failure's map holds only #{Enum.map_join(@failure_keys, ", ", &inspect/1)}, " <>
+            "not #{Enum.map_join(Enum.sort(extra_keys), ", ", &inspect/1)}"
+        )
+    end
+  end
+
+  defp status?(_status, false), do: true
+  defp status?(status, true), do: is_integer(status) and status in 100..599
+
+  # The writes a result carries, checked against the step's signature in
+  # every mode (`Inputs.check_writes/2`) before the result goes to the runner.
+  defp written(module, inputs, writes, result) do
+    case Inputs.check_writes(inputs, writes) do
+      :ok -> result.()
+      {:error, message} -> invalid(module, message)
+    end
+  end
+
+  # A result outside the model: the step fails `invalid_result`, logged.
+  # The message names the result's shape, never a value (a value may hold
+  # a secret).
+  defp invalid(module, message) do
+    Logger.error("Plugin #{inspect(module)} returned an invalid result: #{message}")
+    {:error, "invalid_result", message}
+  end
+
+  @doc false
+  # A term's shape in words, without its values.
+  def shape(term) when is_tuple(term) and tuple_size(term) > 0 do
+    case elem(term, 0) do
+      tag when is_atom(tag) -> "a #{tuple_size(term)}-tuple tagged #{inspect(tag)}"
+      _other -> "a #{tuple_size(term)}-tuple"
+    end
+  end
+
+  def shape(term) when is_atom(term), do: inspect(term)
+  def shape(term) when is_list(term), do: "a list"
+  def shape(term) when is_map(term), do: "a map"
+  def shape(term) when is_binary(term), do: "a string"
+  def shape(_term), do: "a value of another kind"
 
   defp refusal(module, extras, type, message, retry_in_ms) do
     refuses = module.__call__().refuses
 
     if is_map_key(refuses, type),
       do: refused(refuses, Map.get(extras, :on_refusal, "fail"), type, message, retry_in_ms),
-      else: {:refuse, type, message, retry_in_ms}
+      else: undeclared_refusal(module, type)
   end
+
+  defp undeclared_refusal(module, type),
+    do: invalid(module, "it refused with #{inspect(type)}, which its refuses: does not declare")
 
   # A holding step, in the request head.
   defp hold(module, message, opts, extras, context) do
@@ -182,38 +268,36 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
             {:hold, {:entered, state}, summary}
 
           {:ok, writes} ->
-            Inputs.check_writes!(inputs, writes)
-            {:cont, message, %{writes: writes}}
+            written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
 
-          {:ok, writes, summary} ->
-            Inputs.check_writes!(inputs, writes)
-            {:cont, message, %{summary: summary, writes: writes}}
+          {:ok, writes, %{} = summary} ->
+            written(module, inputs, writes, fn ->
+              {:cont, message, %{summary: summary, writes: writes}}
+            end)
 
-          {:respond, answer, []} ->
+          {:respond, %{} = answer, []} ->
             {:answer_below_close, answer, %{}}
 
-          {:respond, answer, [], %{} = summary} ->
+          {:respond, %{} = answer, [], %{} = summary} ->
             {:answer_below_close, answer, summary}
 
           {:respond, _answer, _writes} ->
-            written_answer()
+            written_answer(module)
 
           {:respond, _answer, _writes, _summary} ->
-            written_answer()
+            written_answer(module)
 
           {:refuse, type, text, retry_in_ms} when is_map_key(meta.refuses, type) ->
             refused(meta.refuses, on_refusal, type, text, retry_in_ms)
 
           other ->
-            other
+            common(module, inputs, other, extras)
         end
     end
   end
 
-  defp written_answer,
-    do:
-      {:error, "invalid_result",
-       "a holding step's answer lands below its Close and writes nothing"}
+  defp written_answer(module),
+    do: invalid(module, "a holding step's answer lands below its Close and writes nothing")
 
   defp refused(refuses, "skip_to_after", type, message, retry_in_ms),
     do: {:skip_to_after, type, message, refusal_answer(refuses, type, retry_in_ms)}
@@ -229,6 +313,128 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     do: module.leave(state, outcome, context)
 
   def release(_module, :none, _outcome, _context), do: :ok
+
+  ## A streaming step (`use AlterneraProxy.Plugin, streams: true`)
+
+  # The size of the pieces a held body is fed in, the codec's own.
+  @held_chunk_bytes 65_536
+
+  @doc false
+  # Whether a step streams: true unless the plugin's optional `holds/1`
+  # names a reason for these opts.
+  def streams(module, opts) do
+    case function_exported?(module, :holds, 1) && module.holds(opts) do
+      reason when is_binary(reason) -> {:holds, reason}
+      _none -> true
+    end
+  end
+
+  @doc false
+  # The stream's start, in the runner's `stream_init/2` form: the filter
+  # `{module, state}` is the state the runner carries.
+  def stream_init(module, opts, context) do
+    inputs = Inputs.new(Map.get(context, :view), %Signature{})
+    started(module, module.call(inputs, opts, context))
+  end
+
+  defp started(module, {:stream, first, {filter, state}, writes}) when is_atom(filter) do
+    case start_writes(writes) do
+      {:ok, nil} -> {:ok, first, {filter, state}}
+      {:ok, type} -> {:ok, first, {filter, state}, %{content_type: type}}
+      {:error, message} -> invalid(module, message)
+    end
+  end
+
+  defp started(_module, {:skip, reason} = skip) when is_binary(reason) or is_atom(reason),
+    do: skip
+
+  defp started(_module, {:error, type, message} = error)
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: error
+
+  defp started(module, other),
+    do:
+      invalid(
+        module,
+        "a streaming step's call/3 answers {:stream, first, {module, state}, writes}, " <>
+          "not #{shape(other)}"
+      )
+
+  # The writes a stream's start may make: the message's `Content-Type`.
+  defp start_writes([]), do: {:ok, nil}
+
+  defp start_writes([{%{in: kind, name: name}, value}])
+       when kind in [:request_headers, :response_headers] and is_binary(name) do
+    if String.downcase(name) == "content-type",
+      do: {:ok, value},
+      else: start_writes(:other)
+  end
+
+  defp start_writes(_other),
+    do: {:error, "a streaming step's start writes only the message's Content-Type"}
+
+  @doc false
+  def stream_chunk(bytes, {filter, state}) do
+    case filter.chunk(bytes, state) do
+      {:ok, out, state} -> {:ok, out, {filter, state}}
+      other -> other
+    end
+  end
+
+  @doc false
+  # `{:skip, last, reason}` goes to the runner as it is: the step is
+  # recorded as skipped (`Pipelines.Runner.stream_outcomes/2`).
+  def stream_finish({filter, state}), do: filter.finish(state)
+
+  # Held: the same filter, fed the held body in the codec's pieces. Nothing
+  # went out yet, so a body the filter cannot read skips the step and goes
+  # on as it came, where a streamed one fails it.
+  defp held_stream(module, body, opts, extras, context) do
+    inputs = Inputs.new(Map.get(context, :view), extras.signature)
+
+    case started(module, module.call(inputs, opts, context)) do
+      {:ok, first, filter} -> held_feed(body, first, filter, nil)
+      {:ok, first, filter, %{content_type: type}} -> held_feed(body, first, filter, type)
+      other -> other
+    end
+  end
+
+  defp held_feed(body, first, filter, content_type) do
+    body
+    |> Body.wrap()
+    |> Body.stream(@held_chunk_bytes)
+    |> Enum.reduce_while({:ok, [first], filter}, fn piece, {:ok, out, filter} ->
+      case stream_chunk(piece, filter) do
+        {:ok, more, filter} -> {:cont, {:ok, [out, more], filter}}
+        error -> {:halt, error}
+      end
+    end)
+    |> held_finish(content_type)
+  end
+
+  defp held_finish({:ok, out, filter}, content_type) do
+    case stream_finish(filter) do
+      {:ok, last, summary} ->
+        result = IO.iodata_to_binary([out, last])
+
+        if content_type,
+          do: {:ok, result, summary, %{content_type: content_type}},
+          else: {:ok, result, summary}
+
+      {:skip, _last, reason} ->
+        {:skip, reason}
+
+      error ->
+        held_failure(error)
+    end
+  end
+
+  defp held_finish(error, _content_type), do: held_failure(error)
+
+  defp held_failure({:error, type, _message}) when type in [:malformed_body, "malformed_body"],
+    do: {:skip, :malformed_body}
+
+  defp held_failure(error), do: error
 
   ## The container form
 
@@ -266,23 +472,56 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         {:hold, state, _summary} ->
           {:cont, {:ok, [{module, state} | entered]}}
 
-        {:ok, _writes} ->
+        {:ok, []} ->
           {:cont, {:ok, entered}}
 
-        {:ok, _writes, _summary} ->
+        {:ok, [], %{}} ->
           {:cont, {:ok, entered}}
 
         {:refuse, type, message, retry_in_ms} ->
           leave_all(entered, :not_sent, context)
-          answer = refusal_answer(module.__call__().refuses, type, retry_in_ms)
-          {:halt, {:error, type, message, answer}}
+          {:halt, container_refusal(module, type, message, retry_in_ms)}
 
         other ->
           leave_all(entered, :not_sent, context)
-          {:halt, other}
+          {:halt, container_failure(module, other)}
       end
     end)
   end
+
+  defp container_refusal(module, type, message, retry_in_ms) do
+    refuses = module.__call__().refuses
+
+    if is_map_key(refuses, type),
+      do: {:error, type, message, refusal_answer(refuses, type, retry_in_ms)},
+      else: container_failure(module, undeclared_refusal(module, type))
+  end
+
+  # A failure around an outbound call, in `enter_all/2`'s form: the
+  # plugin's own failure, or `invalid_result` for anything else (writes
+  # included: the container form has no exchange to write to), as a 500.
+  defp container_failure(_module, {:error, type, message} = _failure)
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: {:error, to_string(type), message, %{status: 500, retry_after_ms: nil}}
+
+  defp container_failure(module, {:error, type, message, %{} = extra} = failure)
+       when (is_binary(type) or is_atom(type)) and is_binary(message) do
+    case failure(module, failure, extra) do
+      {:error, type, message, extra} ->
+        {:error, to_string(type), message,
+         %{status: Map.get(extra, :status, 500), retry_after_ms: nil}}
+
+      invalid ->
+        container_failure(module, invalid)
+    end
+  end
+
+  defp container_failure(module, other),
+    do:
+      container_failure(
+        module,
+        invalid(module, "around an outbound call, call/3 answered #{shape(other)}")
+      )
 
   @doc "Gives back what `enter_all/2` entered, innermost first, with the call's outcome."
   @spec leave_all([{module(), term()}], Hold.outcome(), map()) :: :ok
@@ -304,10 +543,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   # What the adapter defines; a plugin may not define it itself.
   @doc false
-  def generated(%{holds?: holds?, refuses: refuses}) do
+  def generated(%{holds?: holds?, refuses: refuses} = meta) do
     [{:templates, 1}, {:exchange_templates, 1}, {:writes, 2}, {:secret_references?, 1}] ++
       if(refuses == %{}, do: [], else: [{:raises, 1}, {:load, 1}]) ++
-      if holds?, do: [{:sides, 0}], else: []
+      if(holds?, do: [{:sides, 0}], else: []) ++
+      if Map.get(meta, :streams?, false),
+        do: [{:streams?, 1}, {:stream_init, 2}, {:stream_chunk, 2}, {:stream_finish, 1}],
+        else: []
   end
 
   # What a `call/3` plugin may not define: the shape answers it
@@ -338,6 +580,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc false
   def definitions(%{refuses: refuses, holds?: holds?} = meta, directional?) do
+    streams? = Map.get(meta, :streams?, false)
+
     quote do
       @doc false
       def __call__, do: unquote(Macro.escape(meta))
@@ -360,10 +604,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       @doc false
       def __signature__(settings),
         do:
-          Signature.derive(
-            settings_schema(),
+          CallAdapter.signature(
+            __MODULE__,
             settings,
-            unquote(directional?)
+            unquote(directional?),
+            unquote(streams?),
+            unquote(refuses != %{})
           )
 
       unquote(
@@ -391,6 +637,65 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           end
         end
       )
+
+      unquote(
+        if streams? do
+          quote do
+            @impl AlterneraProxy.Plugin
+            def streams?(opts), do: CallAdapter.streams(__MODULE__, opts)
+
+            @impl AlterneraProxy.Plugin
+            def stream_init(opts, context),
+              do: CallAdapter.stream_init(__MODULE__, opts, context)
+
+            @impl AlterneraProxy.Plugin
+            def stream_chunk(bytes, filter), do: CallAdapter.stream_chunk(bytes, filter)
+
+            @impl AlterneraProxy.Plugin
+            def stream_finish(filter), do: CallAdapter.stream_finish(filter)
+          end
+        end
+      )
     end
+  end
+
+  @doc false
+  # The step's signature, the one derivation path (`__signature__/1`, which
+  # `Plugin.Shape.extras/2`, `templates/1`, `exchange_templates/1` and
+  # `writes/2` all go through): derived from the schema over the settings
+  # without `on_refusal`, its own body added for a streaming plugin, then
+  # what the plugin's own `signature/2` adds, checked
+  # (`Signature.extend/2`). A `signature/2` that breaks the rules raises.
+  def signature(module, settings, directional?, streams?, refuses?) do
+    settings = if refuses?, do: settings |> pop_on_refusal() |> elem(1), else: settings
+
+    derived =
+      module.settings_schema()
+      |> Signature.derive(settings, directional?)
+      |> own_body(streams?)
+
+    if function_exported?(module, :signature, 2) do
+      case Signature.extend(derived, module.signature(settings, derived)) do
+        {:ok, signature} ->
+          signature
+
+        {:error, message} ->
+          raise ArgumentError, "#{inspect(module)}.signature/2: #{message}"
+      end
+    else
+      derived
+    end
+  end
+
+  @doc false
+  # A streaming step reads and writes its own body through its filter, not
+  # its inputs: the signature says so, so the step lands in its side's body
+  # phase and its writes cover the body.
+  def own_body(signature, false), do: signature
+
+  def own_body(%Signature{} = signature, true) do
+    side = Location.phase_side(signature.direction || :request)
+    entry = %{location: %{in: Location.own_body(side), path: nil}, at: []}
+    %{signature | reads: signature.reads ++ [entry], writes: signature.writes ++ [entry]}
   end
 end

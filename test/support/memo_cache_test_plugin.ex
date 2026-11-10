@@ -44,7 +44,7 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
 
   @impl true
   def call(inputs, opts, context) do
-    key = Inputs.resolve(inputs, opts.key)
+    key = Inputs.resolve(inputs, ["key"])
 
     case :ets.lookup(opts.table, key) do
       [{^key, %{status: status, headers: headers, body: body}}] ->

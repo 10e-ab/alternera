@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.StepOutputs
 
   @phases [:request, :response, :request_body, :response_body]
@@ -922,7 +923,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # here, and entered around each outbound call inside it. The save check
   # passed the settings, so a refusal here is the plugin and the check
   # disagreeing: the container then refuses every call rather than letting
-  # them through ungated.
+  # them through ungated. The container form has no exchange
+  # (`CallAdapter.enter_all/2` gives `call/3` empty inputs), so a plugin
+  # whose signature reads, resolves or writes anything of it cannot be a
+  # container's: it is refused the same way.
   defp guard_wrapper(kind, node, name) do
     settings =
       for key <- Guards.setting_keys(kind),
@@ -931,8 +935,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           into: %{},
           do: {key, value}
 
+    settings = Map.put(settings, "name", name)
+
     with {:ok, module} <- PluginRegistry.fetch(Atom.to_string(kind)),
-         {:ok, opts} <- module.init(Map.put(settings, "name", name)) do
+         :ok <- without_exchange(module, settings),
+         {:ok, opts} <- module.init(settings) do
       {module, opts}
     else
       error ->
@@ -942,6 +949,19 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         )
 
         {AlterneraProxy.Pipelines.Guards.Unprepared, kind}
+    end
+  end
+
+  defp without_exchange(module, settings) do
+    case Shape.extras(module, settings) do
+      %{signature: signature} ->
+        if Signature.exchange?(signature),
+          do:
+            {:error, "#{inspect(module)} reads or writes the exchange, which a container has not"},
+          else: :ok
+
+      nil ->
+        :ok
     end
   end
 
@@ -1275,6 +1295,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             follows?: follows?,
             stoppable?: optional_flag.(:stoppable?),
             run_in_task?: optional_flag.(:run_in_task?),
+            # The codec runs the step's body phase for a body it could not
+            # hold, for the step to fail (`Runner`'s `body_required?/1`).
+            body_required?: optional_flag.(:body_required?),
             body_handles?: optional_flag.(:body_handles?),
             # `true`, or `{:holds, reason}`: whether the step can filter its
             # body as it passes (`plan_body/3`).

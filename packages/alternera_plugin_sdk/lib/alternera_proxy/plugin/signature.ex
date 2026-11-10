@@ -23,6 +23,19 @@ defmodule AlterneraProxy.Plugin.Signature do
 
   Every entry carries `at`, the settings path it came from (`["values", 0,
   "from"]`), which is what a rename would rewrite.
+
+  ## What a plugin adds
+
+  A plugin may define `signature(settings, derived)` (`c:AlterneraProxy.Plugin.signature/2`)
+  to add what its schema cannot say: reads, writes and templates. It gets
+  the derived signature and returns it with more added; `extend/2` checks
+  that nothing derived went and that the direction stayed. Only there may a
+  write entry name a whole part, `part_entry/1` (`%{in: :request_headers,
+  name: :any}`, `%{in: :vars, name: :any}`), for a write whose place is
+  known only at run time (a header named by tenant data, a variable a
+  script names). A part entry is a declaration: strict inputs accept any
+  write of its kind, masking covers the part, and it is never a place a
+  step writes to. The schema derivation stays exact.
   """
 
   alias AlterneraProxy.Plugin.Location
@@ -44,6 +57,59 @@ defmodule AlterneraProxy.Plugin.Signature do
         }
 
   defstruct direction: nil, reads: [], writes: [], templates: []
+
+  # The kinds a part entry may name: those whose places have names.
+  @part_kinds [:query, :request_headers, :response_headers, :vars]
+
+  @doc """
+  A write entry for every place of `kind` (`:query`, `:request_headers`,
+  `:response_headers` or `:vars`), for a plugin's own `signature/2`.
+  """
+  @spec part_entry(atom()) :: entry()
+  def part_entry(kind) when kind in @part_kinds, do: %{location: %{in: kind, name: :any}, at: []}
+
+  @doc "Whether `entry` names a whole part (`part_entry/1`)."
+  @spec part_entry?(map()) :: boolean()
+  def part_entry?(%{location: %{name: :any}}), do: true
+  def part_entry?(_entry), do: false
+
+  @doc """
+  Checks what a plugin's `signature/2` returned against the `derived`
+  signature it was given: `{:ok, signature}`, or `{:error, message}` when it
+  is no signature, changes the direction, drops a derived entry, reads a
+  whole part, or writes a part entry of a kind that has no named places.
+  """
+  @spec extend(t(), term()) :: {:ok, t()} | {:error, String.t()}
+  def extend(%__MODULE__{} = derived, %__MODULE__{} = extended) do
+    cond do
+      extended.direction != derived.direction ->
+        {:error, "signature/2 may not change the direction"}
+
+      dropped?(derived, extended) ->
+        {:error, "signature/2 may only add to the derived signature, never remove from it"}
+
+      Enum.any?(extended.reads, &part_entry?/1) ->
+        {:error, "signature/2 may not read a whole part: name the places it reads"}
+
+      Enum.any?(extended.writes, &bad_part?/1) ->
+        {:error,
+         "a part entry names one of #{Enum.map_join(@part_kinds, ", ", &inspect/1)} with name :any"}
+
+      true ->
+        {:ok, extended}
+    end
+  end
+
+  def extend(%__MODULE__{}, other),
+    do: {:error, "signature/2 returns a Plugin.Signature, not #{inspect(other, limit: 3)}"}
+
+  defp dropped?(derived, extended),
+    do:
+      derived.reads -- extended.reads != [] or derived.writes -- extended.writes != [] or
+        derived.templates -- extended.templates != []
+
+  defp bad_part?(%{location: %{in: kind, name: :any}}), do: kind not in @part_kinds
+  defp bad_part?(_entry), do: false
 
   @doc "The signature of `settings` under `schema`; `directional?` reads `\"direction\"`."
   @spec derive([map()], map() | term(), boolean()) :: t()

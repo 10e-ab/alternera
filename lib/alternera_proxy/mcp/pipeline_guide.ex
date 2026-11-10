@@ -1341,7 +1341,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     entered after it and the pipelines they call, as ${context.<name>} in
     a template, a context condition and Lua's context table (a copy);
     missing in a pipeline entered before it; not a variable; a step's
-    outcome lists what it wrote under "context"). A variable belongs to one
+    outcome lists what it wrote under "context"). "url" (read only: the
+    request's URL as it stands at the step, an earlier rewrite included;
+    with "name" one of scheme, host, port, path or query, the query string
+    without its "?"), "method" (read only: the request's method) and
+    "upstream" (read only, "name": "url": where the request will be sent,
+    a reverse site's upstream, the URL itself on the forward proxy) read
+    the request line; no step writes them. A variable belongs to one
     pipeline on one exchange: set on the request, its own steps read it on
     the response; another pipeline, or a pipeline it calls, has its own and
     never sees it (share a value with context or a parameter, and a save

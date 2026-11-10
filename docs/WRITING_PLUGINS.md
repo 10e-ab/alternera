@@ -85,13 +85,34 @@ save's checks ask about it, follow from the roles, so you define none of
 `keeps_request_body?/1` or `templates/1`.
 
 `call/3` answers `{:ok, writes}` (or with a summary for the execution row),
-`{:respond, answer, writes}` to answer the exchange, or `{:refuse, type,
-message, retry_in_ms}` with a type `refuses: %{type => status}` declares. A
-plugin with `refuses:` gets an `on_refusal` setting on each step: fail, or
-answer with the refusal and skip to After.
+`{:respond, answer, writes}` to answer the exchange, `{:refuse, type,
+message, retry_in_ms}` with a type `refuses: %{type => status}` declares,
+`{:skip, reason}`, `{:return, value}`, or a failure: `{:error, type,
+message}`, or `{:error, type, message, %{status: status}}` for the status
+of the error answer. A plugin with `refuses:` gets an `on_refusal` setting
+on each step: fail, or answer with the refusal and skip to After. Anything
+else fails the step `invalid_result`, and the proxy logs it.
 
-In tests (`config :alternera_plugin_sdk, :strict_inputs, true`) a read, a
-template or a write the roles do not declare raises, so a schema that
+Every write `call/3` returns is checked in production too: its kind (a
+variable, a request header, the response status …) must be one the
+signature writes, or the step fails `invalid_result`. The recording masks
+secrets in the parts a step declares it writes, so a write outside them
+would escape it.
+
+A template is resolved by where it sits in the settings, not by its text:
+`Inputs.resolve(inputs, ["values", 0, "value"])`. A field with `secrecy:
+:plain` (text a client sees, such as an answer's body) refuses a
+`{{secret.…}}` reference there.
+
+When the schema cannot name what the step writes, because the place is
+known only at run time (a header a tenant's profile names, a variable a
+script picks), define `signature(settings, derived)` and add to the
+derived signature, for example `Signature.part_entry(:request_headers)`
+for any request header. It may only add; the phase follows from the
+result.
+
+In tests (`config :alternera_plugin_sdk, :strict_inputs, true`) a read or
+a write at a place the signature does not declare raises, so a schema that
 under-declares shows up in your own suite. `AlterneraProxy.Plugins.Set` is
 written this way.
 
@@ -228,8 +249,9 @@ hex-tarball`, so building the proxy needs no Gleam compiler.
 ## What is promised
 
 - **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`:
-  `call/3` with the schema's roles and `AlterneraProxy.Plugin.Inputs`, and
-  `leave/3` for a step that holds.
+  `call/3` and its results, `signature/2`, the schema's roles and
+  `AlterneraProxy.Plugin.Inputs`, and `leave/3` for a step that holds. Its
+  "Compatibility" section says what may change.
 - **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`, such as
   the tenant's stores (`Store`), pipeline calls (`Calls`), a cache for what a
   plugin compiled (`Cache`), HTTP calls out of the proxy (`Outbound`), host

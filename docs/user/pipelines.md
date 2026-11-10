@@ -952,6 +952,9 @@ name or a JSON path:
 | Input | in a called pipeline, an [input](plugin-call.md#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional `path`; read only, missing when not passed | `{in: input, name: item_number}` |
 | Outer pipeline parameter | an [inner parameter](#inner-parameters) of the wrappers around this pipeline, by name; write only, a target | `{in: outer, name: health}` |
 | Context | a [context](#context) value, by name, with an optional `path` when read; read where a pipeline around this one (or this one) wrote it, written once by the pipeline that declares it, from Before | `{in: context, name: request_id}` |
+| URL | the request's URL as it stands at the step, an earlier rewrite included, or one part of it by name: `scheme`, `host`, `port`, `path` or `query` (the query string); read only, named through the API, an import or the assistant | `{in: url, name: host}` |
+| Method | the request's method; read only, named the same way | `{in: method}` |
+| Upstream URL | where the request is sent: a reverse site's upstream, the URL itself through the forward proxy; read only, named the same way | `{in: upstream, name: url}` |
 
 A header or query parameter sent more than once reads as its values
 joined with `, `. All the query parameters, or all of a message's

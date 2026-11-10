@@ -63,13 +63,13 @@ defmodule AlterneraProxy.Plugin.SignatureTest do
     assert %Signature{} = Signature.derive(Set.settings_schema(), :not_a_map, true)
   end
 
-  test "strict inputs refuse a read, a template or a write the signature does not declare" do
+  test "strict inputs refuse a read or a write the signature does not declare; no mode resolves an undeclared template" do
     sig = signature("request", [%{"to" => var("id"), "from" => header("X-User")}])
     inputs = Inputs.new(nil, sig)
     {:ok, other} = Location.parse(header("X-Other"))
     {:ok, declared} = Location.parse(header("X-User"))
 
-    assert inputs.strict?
+    assert Inputs.strict?()
     # A declared read goes through.
     _value = Inputs.read(inputs, declared)
 
@@ -77,8 +77,8 @@ defmodule AlterneraProxy.Plugin.SignatureTest do
       Inputs.read(inputs, other)
     end
 
-    assert_raise ArgumentError, ~r/not in the step's signature/, fn ->
-      Inputs.resolve(inputs, "${var.y}")
+    assert_raise ArgumentError, ~r/no template at/, fn ->
+      Inputs.resolve(inputs, ["values", 0, "value"])
     end
 
     assert_raise ArgumentError, ~r/not in the step's signature/, fn ->

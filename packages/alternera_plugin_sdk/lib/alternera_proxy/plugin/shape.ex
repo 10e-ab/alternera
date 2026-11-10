@@ -52,13 +52,7 @@ defmodule AlterneraProxy.Plugin.Shape do
     end
   end
 
-  defp signature(module, settings),
-    do:
-      Signature.derive(
-        module.settings_schema(),
-        settings,
-        Map.get(module.__plugin__(), :directional, false) == true
-      )
+  defp signature(module, settings), do: module.__signature__(settings)
 
   @doc """
   The plugin's `init/1` over the settings without the model's own keys,
@@ -90,9 +84,14 @@ defmodule AlterneraProxy.Plugin.Shape do
     cond do
       of(module) == :phases -> Enum.filter(@phases, &function_exported?(module, &1, 3))
       holds?(module) -> [:request]
+      streams?(module) -> [:request_body, :response_body]
       true -> @phases
     end
   end
+
+  # A streaming plugin (`use AlterneraProxy.Plugin, streams: true`) works on
+  # its own body only.
+  defp streams?(module), do: of(module) == :call and Map.get(module.__call__(), :streams?, false)
 
   @doc "Whether the plugin may run in `phase`."
   @spec phase?(module(), atom()) :: boolean()

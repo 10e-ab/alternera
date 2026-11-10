@@ -159,14 +159,16 @@ the results the runner speaks (a phase's result, a hold,
 `{:answer_below_close, …}`). The phase callbacks above are what the
 plugins not yet ported to the model still use; they go before the first
 release. The model is stable, under the behaviour's "Compatibility"
-section, which names what of it is the plugin's (`call/3`, `leave/3`,
-their results, the `use` options, the schema's signature keys and
-`Plugin.Inputs`) and what is the host's (`Plugin.Shape` and
-`Plugin.CallAdapter`).
+section, which names what of it is the plugin's (`call/3`, `leave/3` and
+`signature/2`, their results, the failure's keys, the `use` options, the
+schema's signature keys and part entries, the `Location` kinds, the
+context keys a `call/3` plugin may rely on, and `Plugin.Inputs`) and what
+is the host's (`Plugin.Shape` and `Plugin.CallAdapter`).
 
 `use AlterneraProxy.Plugin` records the model in `__call__/0`, `%{holds?,
-refuses, previews}`, for a plugin that defines `call/3`; a plugin that
-defines `leave/3` or declares `refuses:` without it does not compile.
+refuses, previews, streams?}`, for a plugin that defines `call/3`; a
+plugin that defines `leave/3` or `signature/2`, or declares `refuses:` or
+`streams:`, without it does not compile.
 `Plugin.Shape` is what a host asks of a plugin either way: `of/1`
 (`:call`, or `:phases` for a module without `__call__/0`), `holds?/1`,
 `init/2` and `load/2` in place of the plugin's own, `phases/1` and
@@ -196,13 +198,36 @@ check settings with `Shape.init/2`.
   (<<plugin-sdk-around-shape>>);
 * `{:refuse, type, message, retry_in_ms}`, with a type the plugin's
   `refuses: %{type => status}` declares;
-* what a phase may answer besides: `{:skip, reason}`, `{:return, value}`,
-  a failure.
+* `{:skip, reason}`, a reason that is text or an atom, and `{:return,
+  value}`;
+* a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
+  message}`, or `{:error, type, message, %{status: status}}` with the
+  status (100..599) the error answer takes. `status` is the one key a
+  failure's map holds today (`CallAdapter.failure_keys/0`); the runner
+  reads more (`outputs`, `outbound_us`, `request`, `target`, …) from the
+  plugins of phases, and each joins the list with the first plugin that
+  needs it.
 
 `CallAdapter.head/5` and `body/5` make a head phase's `{:cont, message,
 %{writes: …}}` or a body phase's `{:ok, body, summary, %{writes: …}}` of
 the first, a phase's `{:respond, answer, %{writes: …}}` of the second.
 The Set step is written so (`Plugins.Set`).
+
+Nothing else gets through. A result of any other shape, a summary that
+is no map, a failure's map with another key or a status out of range, a
+refusal of a type `refuses:` does not declare and a hold from a plugin
+without `leave/3` all fail the step `invalid_result`, logged as an error
+that names the plugin and the result's shape (`CallAdapter.shape/1`),
+never its values, which may hold a secret. So does a write the
+signature does not allow: every result that carries writes
+(`{:ok, …}`, `{:respond, …}`) goes through `Inputs.check_writes/2`
+first, in every mode. Each write must be a `{location, value}` pair
+whose kind (`location.in`) is one the signature writes; a kind that maps
+to no masking part (the response status, a context name) is checked the
+same way. That is the check the recording's masking needs, since a
+step's declared writes are the parts the exchange is scanned for
+(`writes/2`); strict mode adds the exact location on top
+(below).
 
 What such a step reads, writes and resolves is its `Plugin.Signature`,
 derived from the stored settings by `Signature.derive/3`, which walks the
@@ -217,6 +242,23 @@ entry carries `at`, the settings path it came from. A value that does not
 parse adds nothing: `init/1` refuses settings, the signature only
 describes them.
 
+A plugin adds to its signature what its schema cannot say with an
+optional `signature(settings, derived)`. It gets the derived signature
+and returns it with more reads, writes or templates; `Signature.extend/2`
+checks that nothing derived went, that the direction stayed and that no
+read names a whole part, and a result that breaks a rule raises, so the
+step is prepared unavailable. Only there may a write entry name a whole
+part, `Signature.part_entry/1` (`%{in: :request_headers, name: :any}`,
+or `:response_headers`, `:query`, `:vars`), for a write whose place is
+known only at run time, such as a header named by tenant data. A part
+entry is a declaration: the write check and strict mode accept any write
+of its kind, masking covers the part (`Signature.parts/1`), and a write
+or a `with_write/3` to the entry itself is refused. The generated
+`__signature__/1` is the one derivation path: the schema walk over the
+settings without `on_refusal`, a streaming plugin's own body, then
+`signature/2`; `Shape.extras/2`, `templates/1`, `exchange_templates/1`
+and `writes/2` all read it.
+
 The answers the runner needs follow from the signature, so a plugin
 defines none of them (`use` raises a `CompileError` for one it does,
 `CallAdapter.generated/1` and `refused/0`): `requirements`
@@ -228,15 +270,29 @@ that touches nothing), `exchange?`, `neutral?`, `follows?` and
 `writes/2` and `secret_references?/1` (false: what a step resolves is in
 `templates/1`).
 
-`Inputs.read/2` reads a location, `resolve/2` a template, and
+`Inputs` is an opaque type. `Inputs.read/2` reads a location;
+`resolve(inputs, at)` resolves the template the settings hold at the path
+`at` (`["values", 0, "value"]`), which it finds in the signature with its
+text and `secrecy`: a `:plain` template resolves with `allow_secret?:
+false`, so a secret reference in it raises
+`Plugin.UnresolvedVariableError`, and an `at` that holds no template
+raises `ArgumentError` in every mode, so nothing undeclared resolves.
 `with_write/3` gives back inputs whose later reads see a value the step
 is about to write, so rows that build on each other see the earlier ones;
 the exchange gets only what `call/3` returns. In strict mode (`config
 :alternera_plugin_sdk, :strict_inputs, true`, which the proxy's
-`config/test.exs` sets) a read, a template or a write the signature does
-not declare raises `ArgumentError`, so a plugin's own tests show a
-signature that under-declares, which the recording's secret masking
-relies on; outside it the check costs nothing.
+`config/test.exs` sets) a read, or a scratch or returned write, at a
+location the signature does not declare (exactly, or within a part entry
+of its kind) raises `ArgumentError`, so a plugin's own tests show a
+signature that under-declares; outside it that check costs nothing.
+
+The scratch costs a second write: `with_write/3` writes into the step's
+view, and the runner writes the returned pairs again. Removing it does
+not change `call/3`'s result: the plugin keeps returning its writes,
+which are what the check above sees, and the runner may then take from
+the step's final scratch only the values at those returned locations, in
+place of writing them again. The opaque `Inputs` keeps a plugin from
+putting anything else in its view.
 
 A refusal of a declared type fails the step (`{:error, type, message,
 %{status, retry_after_ms}}`) or, with the step's `on_refusal` set to
@@ -246,8 +302,8 @@ the default, or `"skip_to_after"`, `CallAdapter.on_refusal_values/0`) is
 a setting of every step of a plugin with `refuses:`, which the adapter
 takes off before the plugin's `init/1` sees the settings
 (`Shape.init/2`); `raises/1` and `load/1` follow from it, so such a
-plugin defines neither. A type the plugin did not declare is passed on
-as it is, which the runner fails `invalid_result`.
+plugin defines neither. A type the plugin did not declare fails the step
+`invalid_result`.
 
 [[plugin-sdk-around-shape]]
 ==== Holding the rest of the exchange
@@ -299,16 +355,23 @@ The same plugin wraps a container. `Runner.Prepare` gives a `throttle` or
 `circuit_breaker` container its kind's plugin, prepared by its `init/1`
 from the container's settings with the name resolved (`guard_wrapper/3`),
 as a `wrapper` `{module, opts}`, or `{Pipelines.Guards.Unprepared, kind}`,
-which refuses every call, when that fails (logged). The runner keeps the
+which refuses every call, when that fails (logged). It fails too for a
+plugin whose signature over the container's settings touches the exchange
+(`Signature.exchange?/1`): the container form has none to read or write. The runner keeps the
 wrappers of every container around a step in the exchange's `guards`,
 innermost first, and a step that calls out enters them per call:
 `CallAdapter.enter_all/2` calls each in the order of its
 `exchange_opener/0` `rank` (100 without one), so a breaker refuses before
 a throttle spends a turn, with `per_call?: true` in the context and the
-time left shrinking across them; a `{:hold, …}` is entered, an `{:ok, …}`
+time left shrinking across them; a `{:hold, …}` is entered, an `{:ok, []}`
 holds nothing for the call, and on a refusal it leaves the ones already
 entered with `:not_sent`, innermost first, and returns the refusal with
-the status the refusing plugin's `refuses:` gives its type.
+the status the refusing plugin's `refuses:` gives its type. The container
+form has no exchange: `call/3` gets empty inputs, and an `{:ok, …}` with
+writes, a failure or any other result leaves the entered ones the same way
+and comes back as `{:error, type, message, %{status: 500, retry_after_ms:
+nil}}` (the failure's own status when it gave one), `invalid_result`
+logged for what is no result.
 `leave_all/3` gives the rest back with the call's outcome.
 
 The kit runs a step as the host does: `Test.step!/2` (the plugin, its
@@ -346,8 +409,9 @@ and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_set/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
-its moduledoc's "Compatibility" section says what a minor may change (keys
-and callbacks are only added, a new trait defaults to false), and a
+its moduledoc's "Compatibility" section says what a minor may change
+(results, options, roles, kinds, keys and callbacks are only added, a new
+option defaults to what plugins did before it), and a
 compiled pipelines module stamps the major it embeds its prepared settings
 under (`plugin_sdk_version/0`, xref:index.adoc#compiling-pipelines-and-tests[Compiling pipelines and tests]). The SDK
 calls no `Pipelines` or `Proxy` module except
@@ -401,7 +465,10 @@ callback `Plugin.Host` declares.
   Implementation of own steps (`produces_response?/1`) and which parts of the
   exchange it writes (`writes/2`). `parts/0`, `location_part/1`,
   `target_parts/1` and `rows_write_response?/1` are the helpers a plugin with
-  a To list answers the last two with. An answer to `writes/2` that names
+  a To list answers the last two with; `location_part/1` maps `outer` and
+  `context` to the variables, which hold them and are recorded with them,
+  and the request line (`query`, `url`, `method`, `upstream`) to the URL.
+  An answer to `writes/2` that names
   anything but a part is logged and counts every part. `exchange_opener/0`,
   the one callback without settings, says that the plugin's step opens the
   rest of the exchange in Before and needs a Close in After: a map of what

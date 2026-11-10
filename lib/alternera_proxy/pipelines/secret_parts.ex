@@ -262,6 +262,9 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   @source_parts %{
     query: :url,
     path: :url,
+    url: :url,
+    method: :url,
+    upstream: :url,
     request_headers: :request_headers,
     request_body: :request_body,
     response_headers: :response_headers,

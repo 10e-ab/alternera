@@ -1634,6 +1634,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
           step: map()
         }
 
+  # The key a filter's `{:skip, last, reason}` leaves in its summary.
+  @stream_skip :__stream_skip__
+
   @typedoc """
   A streamed step that could not go on (`stream_start/1`, `stream_chunk/2`,
   `stream_finish/1`): its filter's key and the step's error.
@@ -1691,8 +1694,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # Two passes: the first asks each step the walk reaches whether it
+  # streams, calling no plugin, and stops at the first that holds; only a
+  # walk that streams throughout is walked again to start the filters
+  # (`stream_init/2`, a `call/3` plugin's `call/3`), so a step's start never
+  # runs for a body that is then held and run again (`run_body/6`).
   defp plan_stream(pipelines, phase, exchange, content_type) do
-    exchange = exchange |> fresh_phase() |> Map.put(:stream_plan, [])
+    case walk_plan(pipelines, phase, exchange, content_type, true) do
+      {:hold, reason} -> {:hold, reason}
+      {:stream, _probe} -> walk_plan(pipelines, phase, exchange, content_type, false)
+    end
+  end
+
+  defp walk_plan(pipelines, phase, exchange, content_type, probe?) do
+    exchange =
+      exchange |> fresh_phase() |> Map.merge(%{stream_plan: [], stream_probe?: probe?})
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -1700,6 +1716,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       end)
 
     {plan, exchange} = Map.pop(result.exchange, :stream_plan)
+    exchange = Map.delete(exchange, :stream_probe?)
 
     case {result.status, plan} do
       {_status, {:hold, reason}} ->
@@ -1825,7 +1842,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     outcome
     |> Map.delete(:stream_key)
-    |> Map.update!(:summary, &Map.merge(&1, Map.delete(summary, :reductions)))
+    |> streamed_outcome(summary)
     |> put_time(Map.get(summary, :time_us))
     |> put_reductions(Map.get(summary, :reductions))
   end
@@ -1834,6 +1851,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: %{outcome | steps: stream_outcomes(steps, summaries)}
 
   def stream_outcomes(outcome, _summaries), do: outcome
+
+  defp streamed_outcome(outcome, %{@stream_skip => reason}),
+    do: %{outcome | outcome: :skipped, summary: %{reason: reason}}
+
+  defp streamed_outcome(outcome, summary),
+    do: Map.update!(outcome, :summary, &Map.merge(&1, Map.delete(summary, :reductions)))
 
   @doc """
   The outcomes of `plan_body/4` for a body whose filter failed
@@ -1917,8 +1940,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
       :timer.tc(fn -> Reductions.measure(fn -> filter.module.stream_finish(filter.state) end) end)
 
     case result do
-      {:ok, last, summary} -> {:ok, last, summary, %{us: us, reductions: reductions}}
-      {:error, type, message} -> {:error, stream_failure(filter, type, message)}
+      {:ok, last, summary} ->
+        {:ok, last, summary, %{us: us, reductions: reductions}}
+
+      # The filter took no part: the body went on as it came, and the step
+      # is recorded as skipped (`stream_outcomes/2`), as it would be held.
+      {:skip, last, reason} ->
+        {:ok, last, %{@stream_skip => reason}, %{us: us, reductions: reductions}}
+
+      {:error, type, message} ->
+        {:error, stream_failure(filter, type, message)}
     end
   end
 
@@ -6035,6 +6066,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp call_plan_body(step, context, frame, plan) do
     case Map.get(step, :streams?) || AlterneraProxy.Plugin.streams(step.module, step.opts) do
+      true when frame.ex.stream_probe? ->
+        {:applied, frame, outcome(step, frame, :streamed, %{}, nil)}
+
       true ->
         context =
           context
@@ -6267,9 +6301,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp caching_body?(_pipeline, _phase), do: false
 
-  defp body_required?(%{module: module, opts: opts}) do
-    Code.ensure_loaded?(module) and function_exported?(module, :body_required?, 1) and
-      module.body_required?(opts) == true
+  # Read from the prepared step (`Prepare`, through `Plugin.Shape.flag/4`);
+  # a step prepared before it carried the flag asks the shape.
+  defp body_required?(%{body_required?: required?}), do: required? == true
+
+  defp body_required?(%{module: module, opts: opts} = step) do
+    Code.ensure_loaded?(module) and
+      Shape.flag(module, :body_required?, opts, Map.get(step, :shape))
   end
 
   defp body_required?(_step), do: false
