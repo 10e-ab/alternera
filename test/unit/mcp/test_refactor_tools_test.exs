@@ -360,6 +360,9 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
                run(ctx, :replay_test_changes, %{changes: changes, host: "shop.test/orders?token"})
 
       assert Exception.message(message) =~ "not a URL"
+
+      assert {:error, _message} =
+               run(ctx, :replay_test_changes, %{changes: changes, host: "bob@third"})
     end
 
     test "a row on who signed in is refused", ctx do

@@ -65,28 +65,58 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       old_by_id = Map.new(tests, &{to_string(&1.id), &1})
       new_by_id = Map.new(later, &{to_string(&1.id), &1})
 
-      differ =
-        for exchange <- exchanges,
-            request = request(exchange),
-            # A generator, not `old = winner(...)`: a bare match is a
-            # filter, and a nil winner (no test reached) would drop the
-            # exchange a new mock now catches.
-            {old, new} <- [{winner(before, request), winner(later, request)}],
-            found = differences(old, new, old_by_id, new_by_id),
-            found != [] do
-          %{
-            exchange_id: to_string(exchange.id),
-            before: label(old),
-            after: label(new),
-            differences: found
-          }
-        end
+      replayed = Enum.map(exchanges, &replay_one(&1, before, later, old_by_id, new_by_id))
+      differ = for {:differ, row, _broken} <- replayed, do: row
+      skipped = for {:skipped, id} <- replayed, do: id
+      broken = for {_kind, _row, broken} <- replayed, id <- broken, uniq: true, do: id
+      read = length(exchanges) - length(skipped)
 
       {:ok,
-       %{replayed: length(exchanges), same: length(exchanges) - length(differ), differ: differ}
+       %{replayed: read, same: read - length(differ), differ: differ}
+       |> put_unless_empty(:skipped_exchanges, skipped)
+       |> put_unless_empty(:unevaluable_tests, unevaluable(broken, old_by_id, new_by_id))
        |> none(exchanges, hours)}
     end
   end
+
+  # One exchange: `{:differ, row, broken}`, `{:same, nil, broken}` (broken:
+  # the ids of tests that raised on it), or `{:skipped, id}` when its
+  # recorded URL cannot be read back as a request.
+  defp replay_one(exchange, before, later, old_by_id, new_by_id) do
+    case request(exchange) do
+      {:ok, request} ->
+        {old, broken_before} = winner(before, request)
+        {new, broken_after} = winner(later, request)
+        broken = Enum.uniq(broken_before ++ broken_after)
+
+        case differences(old, new, old_by_id, new_by_id) do
+          [] ->
+            {:same, nil, broken}
+
+          found ->
+            row = %{
+              exchange_id: to_string(exchange.id),
+              before: label(old),
+              after: label(new),
+              differences: found
+            }
+
+            {:differ, row, broken}
+        end
+
+      :error ->
+        {:skipped, to_string(exchange.id)}
+    end
+  end
+
+  defp unevaluable(ids, old_by_id, new_by_id) do
+    for id <- ids, test = Map.get(new_by_id, id) || Map.get(old_by_id, id), test != nil do
+      %{test: Explore.label(test), test_id: id}
+    end
+  end
+
+  defp put_unless_empty(map, _key, []), do: map
+  defp put_unless_empty(map, key, value), do: Map.put(map, key, value)
 
   defp none(result, [], hours),
     do: Map.put(result, :note, "No recorded exchange in the last #{hours} hours to replay")
@@ -213,19 +243,28 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   defp order(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
   defp order(_none), do: 0
 
+  # The first test that matches, and the ids of the tests before it that
+  # raised: a broken test is logged, skipped like a non-match, and named in
+  # the result's `unevaluable_tests` so it is not mistaken for no match.
   defp winner(tests, request) do
-    Enum.find(tests, &matches?(&1, request))
+    Enum.reduce_while(tests, {nil, []}, fn test, {nil, broken} ->
+      case matches?(test, request) do
+        true -> {:halt, {test, broken}}
+        false -> {:cont, {nil, broken}}
+        :error -> {:cont, {nil, [to_string(test.id) | broken]}}
+      end
+    end)
   end
 
   defp matches?(test, request) do
-    TestMatcher.matches?(test, request)
+    TestMatcher.matches?(test, request) == true
   rescue
     error ->
       Logger.warning(
         "replay_test_changes: test #{test.id} could not be evaluated: #{inspect(error)}"
       )
 
-      false
+      :error
   end
 
   defp label(nil), do: nil
@@ -323,12 +362,24 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   defp host_filter(blank) when blank in [nil, ""], do: :ok
 
   defp host_filter(host) do
-    if String.match?(host, ~r{[/?#\s]}),
-      do: {:error, "host is a host name (and port), not a URL: leave out /, ? and #"},
+    if String.match?(host, ~r{[/?#@\s]}),
+      do: {:error, "host is a host name (and port), not a URL: leave out /, ?, # and @"},
       else: :ok
   end
 
   defp request(exchange) do
+    {:ok, build_request(exchange)}
+  rescue
+    error ->
+      Logger.warning(
+        "replay_test_changes: exchange #{exchange.id} could not be read as a request: " <>
+          inspect(error)
+      )
+
+      :error
+  end
+
+  defp build_request(exchange) do
     uri = URI.parse(exchange.url || "")
     query = uri.query
 

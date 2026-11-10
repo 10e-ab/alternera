@@ -647,8 +647,11 @@ that can reach a URL's query string (a `url` row other than an
 stops before any `?`; a `path` row's `equals_with_query`). Its `host`
 filter compares only the URL's host and port (a SQL `substring` past any
 `user:pass@`, up to the first `/`, `?` or `#`) and refuses a value
-holding one of those, so the count it returns cannot probe credentials,
-a path or a query value.
+holding one of those or an `@`, so the count it returns cannot probe
+credentials, a path or a query value. A test that raises while matched
+is logged, passed over as a non-match and named under
+`unevaluable_tests`; an exchange whose URL cannot be read back as a
+request is logged and listed under `skipped_exchanges`.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
