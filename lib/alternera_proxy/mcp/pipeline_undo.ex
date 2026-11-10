@@ -186,6 +186,15 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp mocks([], _context), do: {:ok, [], 0}
 
   defp mocks(mocks, context) when is_list(mocks) do
+    if Enum.all?(mocks, &(is_map(&1) and field(&1, :id) != nil)),
+      do: read_mocks(mocks, context),
+      else: {:error, "undo.mocks: each entry must be a mock as the save returned it, with its id"}
+  end
+
+  defp mocks(other, _context),
+    do: {:error, "undo.mocks must be a list as the save returned it, not #{inspect(other)}"}
+
+  defp read_mocks(mocks, context) do
     ids = Enum.map(mocks, &to_string(field(&1, :id)))
 
     case Ash.read(PipelineTestStub, tenant: context.tenant, authorize?: false) do

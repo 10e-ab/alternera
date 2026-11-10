@@ -289,6 +289,14 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
         assert Exception.message(error) =~ "revision must be a whole number or null"
       end
 
+      # Mocks not as the save returned them are refused, not crashed on.
+      for bad <- [["x"], [%{"step_id" => "a"}], "x"] do
+        assert {:error, error} =
+                 run(ctx, :check_pipeline_changes, %{undo: Map.put(json, "mocks", bad)})
+
+        assert Exception.message(error) =~ "undo.mocks"
+      end
+
       # A mock moved again since the save is not put back over that.
       moved = Enum.find(stubs, &(&1.step_id == "fetch-customer" and &1.pipeline_id == orders.id))
 
