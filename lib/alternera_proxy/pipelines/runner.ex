@@ -1059,7 +1059,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec run_request(pipeline(), map()) :: Result.t()
   def run_request(pipeline, request) do
     exchange = exchange(request)
-    request = Map.delete(request, :pipeline_state)
+    request = request |> Map.delete(:pipeline_state) |> index_header_names()
 
     frame =
       new_frame(pipeline, :request, :flow, exchange)
@@ -1073,12 +1073,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     result = %Result{
       status: status,
-      message: request,
+      message: unindexed(request),
       directives: frame.directives,
       outcomes: Enum.reverse(frame.outcomes),
       exchange: %{
         frame.ex
-        | request: Map.drop(request, [:pipeline_vars, :pipeline_state]),
+        | request: Map.drop(request, [:pipeline_vars, :pipeline_state, :header_names]),
           vars: frame_vars(frame)
       }
     }
@@ -1484,7 +1484,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
     exchange = fresh_phase(exchange)
 
     pipelines
-    |> run_phase(:response, exchange, fn frame -> Map.put(frame, :msg, response) end)
+    |> run_phase(:response, exchange, fn frame ->
+      Map.put(frame, :msg, index_header_names(response))
+    end)
     |> closing_fills()
   end
 
@@ -1601,7 +1603,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # A phase starts with no stop: the one in the exchange is the last
   # phase's, which the codec has acted on.
-  defp fresh_phase(exchange), do: %{normalize_exchange(exchange) | stop: nil}
+  defp fresh_phase(exchange) do
+    exchange = normalize_exchange(exchange)
+
+    %{
+      exchange
+      | stop: nil,
+        request: index_header_names(exchange.request),
+        response: index_header_names(exchange.response)
+    }
+  end
 
   @doc """
   Adds `us` to what the exchange's `phase` cost the door (`t:phase_us/0`).
@@ -2062,11 +2073,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     result = %Result{
       status: acc.status,
-      message: acc.msg,
+      message: unindexed(acc.msg),
       body: acc.body,
       content_type: acc.content_type,
       outcomes: acc.per,
-      exchange: acc.ex
+      exchange: %{
+        acc.ex
+        | request: unindexed(acc.ex.request),
+          response: unindexed(acc.ex.response)
+      }
     }
 
     case acc.status do
@@ -2207,9 +2222,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
     per = Enum.map(indexed, fn {_pipeline, index} -> Enum.reverse(Map.get(st.per, index, [])) end)
     exchange = if phase == :response, do: %{st.ex | response: st.msg}, else: st.ex
 
+    exchange = %{
+      exchange
+      | request: unindexed(exchange.request),
+        response: unindexed(exchange.response)
+    }
+
     result = %Result{
       status: st.status,
-      message: st.msg,
+      message: unindexed(st.msg),
       body: st.body,
       content_type: st.content_type,
       outcomes: per,
@@ -2525,7 +2546,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp body_on_answer(st, _indexed), do: st
 
   defp answer_head(:response, answer, _msg),
-    do: %{status: answer.status, headers: Map.new(answer.headers), body: <<>>}
+    do:
+      Location.with_header_names(%{
+        status: answer.status,
+        headers: Map.new(answer.headers),
+        body: <<>>
+      })
 
   defp answer_head(_phase, _answer, msg), do: msg
 
@@ -5472,6 +5498,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     case result do
       {:cont, %{} = new_message} ->
+        new_message = reindexed(new_message, message)
         {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, %{}, nil)}
 
       {:skip, reason} when is_binary(reason) or is_atom(reason) ->
@@ -5789,6 +5816,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp applied_head(step, frame, new_message, extras) do
     {frame, calls} = adopt_calls(frame, extras)
+    new_message = reindexed(new_message, frame.msg)
 
     step
     |> applied_head_writes(frame, new_message, extras)
@@ -5809,8 +5837,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, summary, nil)}
 
       writes ->
-        case write_all(with_limits(head_view(frame, new_message), frame), writes, frame) do
-          {:ok, view} ->
+        case write_all(with_limits(head_view(frame, new_message), frame), writes, frame, step) do
+          {:ok, view, changes} ->
             written = new_context(frame.ex, view)
 
             frame =
@@ -5819,7 +5847,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
               |> note_building(frame, step)
 
             applied = outcome(step, frame, :applied, summary, nil)
-            {:applied, frame, applied |> with_vars(view.vars) |> with_context(written)}
+
+            {:applied, frame,
+             applied |> with_vars(view.vars) |> with_context(written) |> with_changes(changes)}
 
           {:error, reason} ->
             {:failed, step_error(step, frame, "write_refused", reason), frame}
@@ -6529,8 +6559,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp body_writes(step, frame, new_body, new_type, writes, summary) do
-    case write_all(with_limits(body_view(frame, new_body), frame), writes, frame) do
-      {:ok, view} ->
+    case write_all(with_limits(body_view(frame, new_body), frame), writes, frame, step) do
+      {:ok, view, changes} ->
         context = new_context(frame.ex, view)
         response = if building_frame?(frame), do: frame.ex.response, else: view.response
 
@@ -6549,7 +6579,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
           |> note_building(frame, step)
 
         applied = outcome(step, written, :applied, summary, nil)
-        {:ok, written, applied |> with_vars(view.vars) |> with_context(context)}
+
+        {:ok, written,
+         applied |> with_vars(view.vars) |> with_context(context) |> with_changes(changes)}
 
       {:error, reason} ->
         {:error, "write_refused", reason}
@@ -7499,8 +7531,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # Writes `writes` in order onto `view`, each checked against what the
   # phase's direction may write (an Implementation of own steps
   # writes as `:answer`: the response it makes too); the first refusal or
-  # failure is the step's.
-  defp write_all(view, writes, %{phase: phase} = frame) when is_list(writes) do
+  # failure is the step's. Answers `{:ok, view, changes}`: the step's
+  # Changes record (`change/4`), one entry per write that changed what its
+  # location holds. A step that wrote the URL's host or port has the `Host`
+  # header follow, unless it wrote `Host` itself, and on a reverse site the
+  # upstream URL with it (`url_followed/2`).
+  defp write_all(view, writes, %{phase: phase} = frame, step) when is_list(writes) do
     direction =
       cond do
         building_frame?(frame) -> :answer
@@ -7508,21 +7544,230 @@ defmodule AlterneraProxy.Pipelines.Runner do
         true -> :response
       end
 
-    Enum.reduce_while(writes, {:ok, view}, fn
-      {location, value}, {:ok, view} ->
-        case write_one(location, value, view, direction, phase) do
-          {:ok, view} -> {:cont, {:ok, view}}
+    writes_url? = writes_url?(step)
+    # A value is searched for a stamped secret only where the exchange may
+    # hold one (`note_secret_parts/3` ran before the step), so an exchange
+    # no step wrote a secret into is never searched.
+    stamped? = Map.get(frame.ex, :secrets, []) != []
+
+    writes
+    |> Enum.reduce_while({:ok, view, []}, fn
+      {location, value}, {:ok, view, changes} ->
+        with :ok <- url_allowed(location, writes_url?),
+             {:ok, written} <- write_one(location, value, view, direction, phase) do
+          {:cont, {:ok, written, change(location, value, {view, written}, stamped?, changes)}}
+        else
           {:error, reason} -> {:halt, {:error, reason}}
         end
 
       other, _acc ->
         {:halt, {:error, "invalid write #{inspect(other, limit: 3)}"}}
     end)
+    |> case do
+      {:ok, written, changes} -> {:ok, url_followed(written, writes), Enum.reverse(changes)}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
-  defp write_all(_view, other, _frame), do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
+  defp write_all(_view, other, _frame, _step),
+    do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
+
+  defp writes_url?(%{module: module} = step),
+    do: Shape.flag(module, :writes_url?, Map.get(step, :opts), Map.get(step, :shape))
+
+  defp writes_url?(_step), do: false
+
+  defp url_allowed(%{in: :url} = location, false),
+    do:
+      {:error,
+       "the plugin does not write the #{Location.describe(location)} (it declares no writes_url: true)"}
+
+  defp url_allowed(_location, _writes_url?), do: :ok
+
+  # The `Host` header names where the request goes: a step that moved the
+  # host or the port sends it with the new authority, in the client's
+  # spelling, unless the step wrote `Host` itself. On a reverse site
+  # `upstream.url` follows after the step (`refresh_upstream_url/1`).
+  defp url_followed(view, writes) do
+    moved? =
+      Enum.any?(writes, fn
+        {%{in: :url, name: part}, value} -> value != nil and part in [nil, "host", "port"]
+        _other -> false
+      end)
+
+    follow_host(view, writes, moved?)
+  end
+
+  # Both doors key a head's headers in lower case; a head from elsewhere (a
+  # test's request, a replay) has the names it spells otherwise indexed once
+  # here, so every plugin finds a header by its lowered name
+  # (`Location.with_header_names/1`).
+  defp index_header_names(message), do: Location.with_header_names(message)
+
+  # A message a plugin handed back whole: indexed again when its headers are
+  # not the ones the runner indexed, so a plugin never keeps the index.
+  defp reindexed(new, old) when is_map(new) and is_map(old) do
+    if Map.get(new, :headers) == Map.get(old, :headers) and
+         Map.get(new, :header_names) == Map.get(old, :header_names),
+       do: new,
+       else: Location.with_header_names(new)
+  end
+
+  defp reindexed(new, _old), do: new
+
+  # The index stays inside the runner: what goes back to the door is the
+  # message as the steps left it.
+  defp unindexed(%{__struct__: _, private: %{header_names: _} = private} = message),
+    do: %{message | private: Map.delete(private, :header_names)}
+
+  defp unindexed(%{__struct__: _} = message), do: message
+  defp unindexed(%{header_names: _} = message), do: Map.delete(message, :header_names)
+  defp unindexed(message), do: message
+
+  defp follow_host(view, _writes, false), do: view
+
+  defp follow_host(%{request: request} = view, writes, true) do
+    wrote_host? =
+      Enum.any?(writes, fn
+        {%{in: :request_headers, name: name}, value}
+        when is_binary(name) and byte_size(name) == 4 and value != nil ->
+          String.downcase(name) == "host"
+
+        _other ->
+          false
+      end)
+
+    if wrote_host? do
+      view
+    else
+      # In the spelling the request has it.
+      name = Location.header_key(request, "host")
+      {:ok, view} = Location.write(%{in: :request_headers, name: name}, authority(request), view)
+
+      view
+    end
+  end
+
+  # `host` or `host:port`, the port only when it is not the scheme's default.
+  defp authority(request) do
+    port = request.port || URI.default_port(request.scheme)
+
+    if port != URI.default_port(request.scheme),
+      do: "#{request.host}:#{port}",
+      else: request.host
+  end
+
+  # One entry of the step's Changes record: where it wrote, how, and what
+  # the location held before and after, nil for nothing there. A write that
+  # left the location as it was (a removal of what is not there, a set to
+  # the value it held) records nothing. Values are cut at
+  # @change_value_bytes and carry secret references as written
+  # (`WireSecrets.unstamp_term/1`); a body records its size, never its
+  # content, which the exchange records once.
+  @change_value_bytes 1_024
+
+  defp change(location, value, {before, after_view}, stamped?, changes) do
+    old = change_value(location, before, stamped?)
+
+    new =
+      case written_value(location, value, old) do
+        {:ok, new} -> new |> unstamp(stamped?) |> cut_change_value()
+        :read -> change_value(location, after_view, stamped?)
+      end
+
+    case {old, new} do
+      {same, same} ->
+        changes
+
+      {old, new} ->
+        [
+          %{at: Location.to_settings(location), op: change_op(value), old: old, new: new}
+          | changes
+        ]
+    end
+  end
+
+  # The value after a write to a header, a query parameter or a whole
+  # variable is the one written, so it is not read back; a URL part, a
+  # body, a path inside a value and an appended value are read, as the
+  # write may have normalised them.
+  @written_as_given [:request_headers, :response_headers, :query, :vars]
+
+  defp written_value(%{in: kind} = location, value, old) when kind in @written_as_given do
+    cond do
+      Map.get(location, :path) not in [nil, []] -> :read
+      value == :remove -> {:ok, nil}
+      match?({:put_if_present, _}, value) and old == nil -> {:ok, nil}
+      match?({:put_if_present, _}, value) -> {:ok, elem(value, 1)}
+      match?({:append, _}, value) -> :read
+      kind != :vars and not is_binary(value) -> :read
+      true -> {:ok, value}
+    end
+  end
+
+  defp written_value(_location, _value, _old), do: :read
+
+  defp unstamp(value, true), do: WireSecrets.unstamp_term(value)
+  defp unstamp(value, false), do: value
+
+  defp change_op(:remove), do: "remove"
+  defp change_op({:put_if_present, _value}), do: "set_if_present"
+  defp change_op({:append, _value}), do: "append"
+  defp change_op(_value), do: "set"
+
+  defp change_value(%{in: kind}, view, _stamped?) when kind in [:request_body, :response_body] do
+    case Map.get(view, kind) do
+      nil -> nil
+      body when is_binary(body) -> %{"bytes" => byte_size(body)}
+      body -> %{"bytes" => Body.size(Body.wrap(body))}
+    end
+  end
+
+  defp change_value(location, view, stamped?) do
+    case Location.read(location, view) do
+      {:ok, value} when stamped? -> value |> WireSecrets.unstamp_term() |> cut_change_value()
+      {:ok, value} -> cut_change_value(value)
+      _missing_or_unreadable -> nil
+    end
+  end
+
+  defp cut_change_value(value) when is_binary(value) and byte_size(value) > @change_value_bytes,
+    do: cut_text(value)
+
+  defp cut_change_value(value) when is_binary(value) or is_number(value) or is_boolean(value),
+    do: value
+
+  defp cut_change_value(value) do
+    case Jason.encode(value) do
+      {:ok, json} when byte_size(json) > @change_value_bytes -> cut_text(json)
+      {:ok, _json} -> value
+      {:error, _reason} -> inspect(value, limit: 20, printable_limit: @change_value_bytes)
+    end
+  end
+
+  # At most @change_value_bytes, cut on a character boundary, the cut marked.
+  defp cut_text(text) do
+    prefix =
+      Enum.find_value(@change_value_bytes..1//-1, "", fn bytes ->
+        head = binary_part(text, 0, bytes)
+        if String.valid?(head), do: head
+      end)
+
+    prefix <> "…"
+  end
+
+  defp with_changes(outcome, []), do: outcome
+  defp with_changes(outcome, changes), do: Map.put(outcome, :written, changes)
 
   defp write_one(_location, nil, view, _direction, _phase), do: {:ok, view}
+
+  # The request line is settled once the request head phase has run: the
+  # codecs forward a body step's header writes, not a new target.
+  defp write_one(%{in: :url} = location, _value, _view, _direction, :request_body),
+    do:
+      {:error,
+       "a request body step cannot write the #{Location.describe(location)}: " <>
+         "the request line is set before the body is read"}
 
   # The request line is settled once the request head phase has run: the
   # codecs forward a body step's header writes, not a new target.

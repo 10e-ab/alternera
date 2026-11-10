@@ -7,9 +7,12 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransformsTest do
   # Pipeline shape mirrors what the translators receive in `:applied_pipelines`:
   # a pipeline with its sections prepared (`Runner.prepare/2`). The tests
   # describe one header transformation as `%{headers: %{set: …, remove: …}}`;
-  # this builds a Rewrite step in On send from it.
+  # this builds a Rewrite step in On send from it, with the string keys of
+  # stored settings.
   defp pipeline(%{headers: header_ops}) do
-    transformation = Map.put(header_ops, :type, "headers")
+    transformation =
+      Map.new(header_ops, fn {key, value} -> {Atom.to_string(key), value} end)
+      |> Map.put("type", "headers")
 
     sections(%{
       on_send: [

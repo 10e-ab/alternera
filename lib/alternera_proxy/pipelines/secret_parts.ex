@@ -243,7 +243,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
 
   # Every request rewrite but a header one changes the URL: `path`,
   # `rewrite`, `query`, `rewrite_host`, `rewrite_url` and `protocol`
-  # (`Plugins.Transform.Head`). A new kind of rewrite is counted as the URL
+  # (`Plugins.Rewrite`). A new kind of rewrite is counted as the URL
   # until it gets a part of its own here.
   defp rewrite_part("headers"), do: :request_headers
   defp rewrite_part(_url_or_query), do: :url

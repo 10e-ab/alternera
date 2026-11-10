@@ -22,7 +22,11 @@ defmodule AlterneraProxy.Plugin.Location do
     * `query` — a query parameter of the request, by name, or, without a
       name, all of them;
     * `request_headers` / `response_headers` — a header, by name, matched
-      without regard to case, or, without a name, all of them;
+      without regard to case, or, without a name, all of them. A header
+      that is there keeps its spelling, a new one the spelling it was
+      written in; the runner indexes each head by lower-case name
+      (`with_header_names/1`), so a header is found without a downcase of
+      any key, and keeps that index up to date itself;
     * `request_body` / `response_body` — the whole body, or the value at a
       JSON path in it (`Plugin.JsonPath`);
     * `vars` — a variable of the exchange, by name, with an optional
@@ -61,10 +65,12 @@ defmodule AlterneraProxy.Plugin.Location do
           {"in": "input", "name": "item_number"}
 
     * `url` — the request's URL as it stands at the step, an earlier
-      rewrite included, read only: without a `name` the whole URL, with
+      rewrite included: without a `name` the whole URL, with
       one a part of it, `scheme`, `host` (the name alone, never with a
       port), `port` (an integer), `path` or
-      `query` (the query string, without its `?`; missing when empty);
+      `query` (the query string, without its `?`; missing when empty).
+      Written only by a request step whose plugin declares
+      `writes_url: true` (`write/3` says what each part takes);
 
           {"in": "url", "name": "host"}
 
@@ -151,10 +157,12 @@ defmodule AlterneraProxy.Plugin.Location do
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
-  # The kinds no step writes: the request line is written by the URL
-  # writes still to come, never through these.
-  @read_only [:error, :steps, :path, :input, :url, :method, :upstream]
+  # The kinds no step writes. The URL is written by a request step whose
+  # plugin declares `writes_url: true`; the method stays read only (a
+  # changed method would desync the client's response framing).
+  @read_only [:error, :steps, :path, :input, :method, :upstream]
   @url_parts ~w(scheme host port path query)
+  @schemes ~w(http https)
 
   @framing_headers ["content-length", "transfer-encoding"]
   @max_name_bytes 256
@@ -217,6 +225,12 @@ defmodule AlterneraProxy.Plugin.Location do
               required(:name) => String.t(),
               optional(:path) => JsonPath.segments()
             }
+
+  @typedoc """
+  What a write carries besides a value (`write/3`): `:remove`,
+  `{:put_if_present, value}` or `{:append, value}`.
+  """
+  @type op :: :remove | {:put_if_present, term()} | {:append, term()}
 
   @typedoc "What a step sees of its exchange; see the module doc."
   @type view :: %{
@@ -618,6 +632,15 @@ defmodule AlterneraProxy.Plugin.Location do
     do:
       {:error, "the #{describe(location)} cannot be written at a path: context is written whole"}
 
+  # The request line is the request's alone, and set before the dial: only
+  # a request step writes it (`writes_url: true` is checked by the runner).
+  def allowed(%{in: :url}, :request, :write), do: :ok
+
+  def allowed(%{in: :url} = location, _direction, :write),
+    do:
+      {:error,
+       "only a request step can write the #{describe(location)}: the request line is set before the request is forwarded"}
+
   def allowed(%{name: nil} = location, _direction, :write) do
     {:error, "the #{describe(location)} cannot be written at once: name one"}
   end
@@ -850,7 +873,7 @@ defmodule AlterneraProxy.Plugin.Location do
   def read(%{in: kind, name: name}, view) when kind in [:request_headers, :response_headers] do
     case head(view, kind) do
       nil -> {:error, "the #{side_word(kind)} is not available"}
-      head -> head |> Map.get(:headers) |> header_values(name) |> joined()
+      head -> head |> header_values(name) |> joined()
     end
   end
 
@@ -924,10 +947,18 @@ defmodule AlterneraProxy.Plugin.Location do
   # A rewrite to a port that is not the scheme's default keeps the port on
   # `:host` (`backend:8080`, as the `Host` header carries it); the host is
   # the name alone, an IPv6 address without its brackets, as the URL's.
+  defp bare_host("[" <> rest = host) do
+    case :binary.split(rest, "]") do
+      [address, ""] -> address
+      [address, ":" <> digits] -> if(digits?(digits), do: address, else: host)
+      _other -> host
+    end
+  end
+
   defp bare_host(host) when is_binary(host) do
-    case Regex.run(~r/^\[([^\]]+)\](?::\d+)?$/, host) do
-      [_whole, address] -> address
-      nil -> Regex.replace(~r/^([^:]+):\d+$/, host, "\\1")
+    case :binary.split(host, ":", [:global]) do
+      [name, digits] -> if(digits?(digits), do: name, else: host)
+      _other -> host
     end
   end
 
@@ -961,6 +992,62 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   @doc """
+  `head` with the lower-case index of its header names: lowered name to
+  the key as spelled, for each key that is not already lower case (empty
+  for a head whose keys all are, as both doors parse them). The runner
+  indexes every head it hands a plugin and removes the index from what it
+  hands back; `read/2` and `write/3` keep it, so a plugin never sees it. A
+  head without one (a plugin's own test) has its keys searched in any
+  case instead.
+  """
+  @spec with_header_names(map()) :: map()
+  def with_header_names(%{headers: headers} = head) when is_map(headers) do
+    spelled =
+      for {name, _value} <- headers, is_binary(name), upper?(name), do: {lower(name), name}
+
+    put_names(head, Map.new(spelled))
+  end
+
+  def with_header_names(head), do: head
+
+  @doc """
+  The key `head` keeps the header `name` under, in any spelling: its own
+  when there is one, else `name` itself.
+  """
+  @spec header_key(map(), String.t()) :: String.t()
+  def header_key(head, name), do: key_of(head, lower(name))
+
+  defp upper?(<<c, _rest::binary>>) when c in ?A..?Z, do: true
+  defp upper?(<<_c, rest::binary>>), do: upper?(rest)
+  defp upper?(<<>>), do: false
+
+  # Lowered name => the key as spelled, for the keys not in lower case. A
+  # Response keeps it among its private fields.
+  # nil for a head nobody indexed (one a plugin's own test builds), whose
+  # keys are then searched in any case.
+  defp names(%{__struct__: _, private: private}) when is_map(private),
+    do: Map.get(private, :header_names)
+
+  defp names(%{__struct__: _}), do: nil
+  defp names(head), do: Map.get(head, :header_names)
+
+  defp put_names(%{__struct__: _} = head, names),
+    do: %{head | private: Map.put(head.private || %{}, :header_names, names)}
+
+  defp put_names(head, names), do: Map.put(head, :header_names, names)
+
+  defp key_of(head, wanted) do
+    case names(head) do
+      nil ->
+        keys = Map.keys(Map.get(head, :headers) || %{})
+        Enum.find(keys, wanted, &(is_binary(&1) and lower(&1) == wanted))
+
+      names ->
+        Map.get(names, wanted, wanted)
+    end
+  end
+
+  @doc """
   A head's headers as one map: names in lower case, a header sent more
   than once (or under several spellings) as its values joined with `", "`,
   as `read/2` reads one.
@@ -973,7 +1060,7 @@ defmodule AlterneraProxy.Plugin.Location do
     |> Enum.reduce(%{}, fn {name, value}, acc ->
       Map.update(
         acc,
-        String.downcase(to_string(name)),
+        lower(to_string(name)),
         List.wrap(value),
         &(&1 ++ List.wrap(value))
       )
@@ -1004,14 +1091,11 @@ defmodule AlterneraProxy.Plugin.Location do
   defp joined([]), do: :missing
   defp joined(values), do: {:ok, Enum.join(values, ", ")}
 
-  defp header_values(nil, _name), do: []
-
-  defp header_values(headers, name) do
-    wanted = String.downcase(name)
-
-    Enum.flat_map(headers, fn {key, value} ->
-      if String.downcase(to_string(key)) == wanted, do: List.wrap(value), else: []
-    end)
+  defp header_values(head, name) do
+    case Map.fetch(Map.get(head, :headers) || %{}, key_of(head, lower(name))) do
+      {:ok, value} -> List.wrap(value)
+      :error -> []
+    end
   end
 
   defp query_string(request) do
@@ -1034,7 +1118,7 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   defp split_pair(pair) do
-    case String.split(pair, "=", parts: 2) do
+    case :binary.split(pair, "=") do
       [key, value] -> {decode_component(key), decode_component(value)}
       [key] -> {decode_component(key), ""}
     end
@@ -1052,9 +1136,33 @@ defmodule AlterneraProxy.Plugin.Location do
   Writes `value` to a location: `{:ok, view}` with the view changed, or
   `{:error, reason}` (a body that is not held or not JSON, a header value
   with a line break, a variable over its limits). `nil` is not a value:
-  the caller leaves the location as it is. `:remove` is not a value
-  either: written to a named request or response header it removes the
-  header, every spelling of it, and is refused anywhere else.
+  the caller leaves the location as it is.
+
+  Besides a value, a write may carry an operation (`t:op/0`):
+
+    * `:remove` drops a named header (every spelling of it), a named query
+      parameter (every occurrence), the query (`url.query`) or the port
+      (`url.port`, the scheme's default then); a header or parameter that
+      is not there is not an error;
+    * `{:put_if_present, value}` writes `value` to a named header or query
+      parameter only when the message carries it, and leaves the view as
+      it is otherwise;
+    * `{:append, value}` adds `value` to a named header or query parameter
+      beside what is there: one more value of a header (one more line of a
+      header the head keeps as a list, `Set-Cookie` among them, else
+      joined with `", "`, RFC 9110 §5.3), one more `name=value` at the end
+      of the query.
+
+  An operation anywhere else is refused.
+
+  The URL (`url`, and its parts `scheme`, `host`, `port`, `path`, `query`)
+  is written into the request's own fields, the ones the forwarder dials
+  from, and its `:url` rebuilt from them. `host` takes `name` or
+  `name:port` (an IPv6 address in brackets), `port` an integer, `scheme`
+  `http` or `https`, `path` an origin-form path, `query` the query string
+  without its `?`, and the whole URL an absolute `http` or `https` URL with
+  a host. None may carry a space or a control character. The `Host` header
+  is not written here: the runner makes it follow a step's host write.
   """
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
@@ -1063,20 +1171,94 @@ defmodule AlterneraProxy.Plugin.Location do
       when kind in [:request_headers, :response_headers] and is_binary(name) do
     with :ok <- check_not_framing(name),
          {:ok, head} <- head_for_write(view, kind) do
-      wanted = String.downcase(name)
+      wanted = lower(name)
+      {:ok, put_head(view, kind, remove_header(head, wanted))}
+    end
+  end
 
-      headers =
-        Map.reject(head.headers || %{}, &(String.downcase(to_string(elem(&1, 0))) == wanted))
+  def write(%{in: :query, name: name}, :remove, view) when is_binary(name) do
+    with {:ok, request} <- head_for_write(view, :query) do
+      pairs =
+        request
+        |> query_string()
+        |> String.split("&", trim: true)
+        |> Enum.reject(&match?({^name, _value}, split_pair(&1)))
 
-      {:ok, put_head(view, kind, %{head | headers: headers})}
+      {:ok, %{view | request: put_query_string(request, Enum.join(pairs, "&"))}}
+    end
+  end
+
+  def write(%{in: :url, name: part}, :remove, view) when part in ["query", "port"] do
+    with {:ok, request} <- url_request(view) do
+      # An empty query, not nil: nil would read the old URL's query again.
+      request =
+        if part == "query",
+          do: Map.put(request, :query_string, ""),
+          else: Map.put(request, :port, nil)
+
+      {:ok, %{view | request: rebuild_url(request)}}
     end
   end
 
   def write(location, :remove, _view),
-    do: {:error, "only a named header can be removed, not the #{describe(location)}"}
+    do:
+      {:error,
+       "only a named header or query parameter, or the URL's query or port, can be removed, not the #{describe(location)}"}
+
+  def write(%{in: kind, name: name} = location, {:put_if_present, value}, view)
+      when kind in [:query, :request_headers, :response_headers] and is_binary(name) do
+    case read(location, view) do
+      {:ok, _present} -> write(location, value, view)
+      :missing -> {:ok, view}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  def write(%{in: kind, name: name} = location, {:append, value}, view)
+      when kind in [:request_headers, :response_headers] and is_binary(name) do
+    with :ok <- check_not_framing(name),
+         {:ok, head} <- head_for_write(view, kind),
+         {:ok, text} <- text(value),
+         :ok <- check_header_value(text) do
+      case read(location, view) do
+        :missing -> write(location, text, view)
+        {:ok, _present} -> {:ok, put_head(view, kind, append_header(head, name, text))}
+        {:error, reason} -> {:error, reason}
+      end
+    end
+  end
+
+  def write(%{in: :query, name: name}, {:append, value}, view) when is_binary(name) do
+    with {:ok, request} <- head_for_write(view, :query),
+         {:ok, text} <- text(value) do
+      pair = URI.encode_www_form(name) <> "=" <> URI.encode_www_form(text)
+
+      query =
+        case query_string(request) do
+          "" -> pair
+          query -> query <> "&" <> pair
+        end
+
+      {:ok, %{view | request: put_query_string(request, query)}}
+    end
+  end
+
+  def write(location, {op, _value}, _view) when op in [:put_if_present, :append],
+    do:
+      {:error,
+       "#{op} applies to a named header or query parameter, not the #{describe(location)}"}
 
   def write(%{in: kind} = location, _value, _view) when kind in @read_only,
     do: {:error, "the #{describe(location)} is read only"}
+
+  def write(%{in: :url, name: part} = location, value, view) do
+    with {:ok, request} <- url_request(view),
+         {:ok, request} <- put_url(part, value, request) do
+      {:ok, %{view | request: rebuild_url(request)}}
+    else
+      {:error, reason} -> {:error, "#{describe(location)}: #{reason}"}
+    end
+  end
 
   # The values written to Outer pipeline parameters count as one variable
   # together: held to the variable cap together.
@@ -1114,8 +1296,7 @@ defmodule AlterneraProxy.Plugin.Location do
          {:ok, head} <- head_for_write(view, kind),
          {:ok, text} <- text(value),
          :ok <- check_header_value(text) do
-      head = %{head | headers: put_header(head, name, text)}
-      {:ok, put_head(view, kind, head)}
+      {:ok, put_head(view, kind, put_header(head, name, text))}
     end
   end
 
@@ -1332,19 +1513,59 @@ defmodule AlterneraProxy.Plugin.Location do
   defp side_word(:response_headers), do: "response"
 
   # A header that is there keeps its spelling and its value's shape (a list
-  # for a Response's headers); several spellings of it become the first.
+  # for a Response's headers); a new one is stored as the step spelled it,
+  # the index following.
   defp put_header(head, name, text) do
     headers = head.headers || %{}
-    wanted = String.downcase(name)
-    existing = for {key, _value} <- headers, String.downcase(to_string(key)) == wanted, do: key
+    wanted = lower(name)
+    key = key_of(head, wanted)
 
-    list? =
-      is_struct(head) or
-        Enum.any?(existing, &is_list(Map.fetch!(headers, &1)))
+    case Map.fetch(headers, key) do
+      {:ok, old} ->
+        list? = is_struct(head) or is_list(old)
+        %{head | headers: Map.put(headers, key, if(list?, do: [text], else: text))}
 
-    headers
-    |> Map.drop(existing)
-    |> Map.put(List.first(existing) || name, if(list?, do: [text], else: text))
+      :error ->
+        head = %{
+          head
+          | headers: Map.put(headers, name, if(is_struct(head), do: [text], else: text))
+        }
+
+        index_name(head, wanted, name)
+    end
+  end
+
+  # An indexed head has one spelling of a name; one nobody indexed may have
+  # several, each dropped.
+  defp remove_header(head, wanted) do
+    headers = head.headers || %{}
+
+    case names(head) do
+      nil ->
+        %{
+          head
+          | headers: Map.reject(headers, fn {key, _value} -> lower(to_string(key)) == wanted end)
+        }
+
+      _names ->
+        forget_name(%{head | headers: Map.delete(headers, key_of(head, wanted))}, wanted)
+    end
+  end
+
+  # Only an indexed head keeps an index.
+  defp index_name(head, wanted, name) do
+    case names(head) do
+      nil -> head
+      _names when name == wanted -> head
+      names -> put_names(head, Map.put(names, wanted, name))
+    end
+  end
+
+  defp forget_name(head, wanted) do
+    case names(head) do
+      %{^wanted => _key} = names -> put_names(head, Map.delete(names, wanted))
+      _other -> head
+    end
   end
 
   # The parameter is replaced where it first stands, its other occurrences
@@ -1365,22 +1586,243 @@ defmodule AlterneraProxy.Plugin.Location do
         end
       end)
 
-    query = Enum.join(if(found?, do: pairs, else: pairs ++ [pair]), "&")
+    put_query_string(request, Enum.join(if(found?, do: pairs, else: pairs ++ [pair]), "&"))
+  end
+
+  # The query string, and the URL following it (an empty query drops the
+  # URL's `?`).
+  defp put_query_string(request, query) do
     request = Map.put(request, :query_string, query)
 
     case Map.get(request, :url) do
       url when is_binary(url) ->
         uri = URI.parse(url)
-        Map.put(request, :url, URI.to_string(%{uri | query: query}))
+
+        Map.put(
+          request,
+          :url,
+          URI.to_string(%{uri | query: if(query == "", do: nil, else: query)})
+        )
 
       _none ->
         request
     end
   end
 
+  # One more value of a header that is there: one more line where the head
+  # keeps the header as a list (a Response's headers, or a header sent
+  # more than once), else joined to the value with ", " (RFC 9110 §5.3),
+  # except `Set-Cookie`, which is never joined (RFC 6265 §3).
+  defp append_header(head, name, text) do
+    headers = head.headers || %{}
+    wanted = lower(name)
+    key = key_of(head, wanted)
+
+    value =
+      case Map.fetch!(headers, key) do
+        values when is_list(values) -> values ++ [text]
+        value when wanted == "set-cookie" -> [value, text]
+        value -> value <> ", " <> text
+      end
+
+    %{head | headers: Map.put(headers, key, value)}
+  end
+
+  ## The URL
+
+  defp url_request(view) do
+    case view.request do
+      nil -> {:error, "the request is not available"}
+      request -> {:ok, request}
+    end
+  end
+
+  # A part sets the request's own field; the whole URL sets all five. The
+  # host is kept bare and its port on `:port`, so the forwarder, which lets a
+  # port on `:host` win over `:port`, reads one port.
+  defp put_url("scheme", value, request) do
+    case value do
+      scheme when scheme in @schemes -> {:ok, Map.put(request, :scheme, scheme)}
+      other -> {:error, "a scheme is http or https, not #{inspect(other)}"}
+    end
+  end
+
+  defp put_url("host", value, request) do
+    with {:ok, text} <- url_text(value),
+         {:ok, host, port} <- authority(text) do
+      request = Map.put(request, :host, host)
+      {:ok, if(port, do: Map.put(request, :port, port), else: request)}
+    end
+  end
+
+  defp put_url("port", value, request) do
+    with {:ok, port} <- port_value(value), do: {:ok, Map.put(request, :port, port)}
+  end
+
+  defp put_url("path", value, request) do
+    with {:ok, path} <- url_text(value) do
+      if String.starts_with?(path, "/"),
+        do: {:ok, Map.put(request, :path, path)},
+        else: {:error, "a path starts with /, not #{inspect(path)}"}
+    end
+  end
+
+  defp put_url("query", value, request) do
+    with {:ok, query} <- url_text(value) do
+      query = String.trim_leading(query, "?")
+      {:ok, Map.put(request, :query_string, query)}
+    end
+  end
+
+  defp put_url(nil, value, request) do
+    with {:ok, text} <- url_text(value),
+         %URI{scheme: scheme, host: host} = uri when scheme in @schemes and host not in [nil, ""] <-
+           URI.parse(text),
+         nil <- uri.userinfo && {:error, "a URL to send to carries no user information"} do
+      port = if uri.port == URI.default_port(scheme), do: nil, else: uri.port
+
+      {:ok,
+       Map.merge(request, %{
+         scheme: scheme,
+         host: host,
+         port: port,
+         path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+         query_string: uri.query || ""
+       })}
+    else
+      {:error, reason} -> {:error, reason}
+      _other -> {:error, "#{inspect(value)} is not an absolute http or https URL with a host"}
+    end
+  end
+
+  defp put_url(part, _value, _request),
+    do: {:error, "the URL has no part #{inspect(part)} (one of #{Enum.join(@url_parts, ", ")})"}
+
+  defp url_text(value) when is_binary(value) and value != "" do
+    if control?(value, true),
+      do: {:error, "#{inspect(value)} carries a space or a control character"},
+      else: {:ok, value}
+  end
+
+  defp url_text(value), do: {:error, "#{inspect(value)} is not a non-empty string"}
+
+  # `name`, `name:port`, `[v6]` or `[v6]:port`; no user information.
+  defp authority(text) do
+    cond do
+      String.contains?(text, ["@", "/", "?", "#"]) ->
+        {:error, "a host is a name and an optional port, not #{inspect(text)}"}
+
+      parts = host_and_port(text) ->
+        with_port(elem(parts, 0), elem(parts, 1))
+
+      true ->
+        {:error, "#{inspect(text)} is not a host"}
+    end
+  end
+
+  # `{host, port | nil}` of `[v6]`, `[v6]:port`, `name` or `name:port`, the
+  # port digits; nil for anything else.
+  defp host_and_port("[" <> rest) do
+    with [address, tail] <- :binary.split(rest, "]"),
+         true <- address != "" and v6_text?(address),
+         {:ok, port} <- port_tail(tail) do
+      {"[" <> address <> "]", port}
+    else
+      _other -> nil
+    end
+  end
+
+  defp host_and_port(text) do
+    case :binary.split(text, ":", [:global]) do
+      [name] -> if(plain_name?(name), do: {name, nil})
+      [name, port] -> if(plain_name?(name) and digits?(port), do: {name, port})
+      _other -> nil
+    end
+  end
+
+  defp port_tail(""), do: {:ok, nil}
+  defp port_tail(":" <> digits), do: if(digits?(digits), do: {:ok, digits}, else: :error)
+  defp port_tail(_other), do: :error
+
+  defp v6_text?(text),
+    do:
+      for(<<c <- text>>,
+        reduce: true,
+        do: (ok -> ok and (c in ?0..?9 or c in ?a..?f or c in ?A..?F or c in [?:, ?.]))
+      )
+
+  defp plain_name?(""), do: false
+  defp plain_name?(name), do: :binary.match(name, ["[", "]"]) == :nomatch
+
+  defp with_port(host, nil), do: {:ok, host, nil}
+  defp with_port(host, ""), do: {:ok, host, nil}
+
+  defp with_port(host, port) do
+    with {:ok, port} <- port_value(port), do: {:ok, host, port}
+  end
+
+  defp port_value(port) when is_integer(port) and port in 1..65_535, do: {:ok, port}
+
+  defp port_value(port) when is_binary(port) do
+    case Integer.parse(port) do
+      {number, ""} -> port_value(number)
+      _other -> {:error, "a port is a number of 1..65535, not #{inspect(port)}"}
+    end
+  end
+
+  defp port_value(port), do: {:error, "a port is a number of 1..65535, not #{inspect(port)}"}
+
+  # The request's five fields as they read now, written back, and `:url`
+  # built from them: the port only when it is not the scheme's default, an
+  # IPv6 host in brackets.
+  defp rebuild_url(request) do
+    part = fn name ->
+      case request_line(%{in: :url, name: name}, request) do
+        {:ok, value} -> value
+        :missing -> nil
+      end
+    end
+
+    scheme = part.("scheme") || "http"
+    host = bracketed(part.("host") || "")
+    port = Map.get(request, :port) || bare_port(Map.get(request, :host))
+    path = part.("path") || "/"
+    query = part.("query") || ""
+    url = scheme <> "://" <> host <> port_suffix(port, scheme) <> path <> query_suffix(query)
+
+    Map.merge(request, %{
+      scheme: scheme,
+      host: host,
+      port: port,
+      path: path,
+      query_string: query,
+      url: url
+    })
+  end
+
+  # An IPv6 address keeps its brackets on `:host`, as the forwarder reads it.
+  defp bracketed(host), do: if(String.contains?(host, ":"), do: "[#{host}]", else: host)
+
+  defp port_suffix(nil, _scheme), do: ""
+
+  defp port_suffix(port, scheme),
+    do: if(port == URI.default_port(scheme), do: "", else: ":#{port}")
+
+  defp query_suffix(""), do: ""
+  defp query_suffix(query), do: "?" <> query
+
+  defp bare_port(host) when is_binary(host) do
+    case Regex.run(~r/^(?:\[[^\]]*\]|[^:\[\]]+):(\d+)$/, host) do
+      [_whole, digits] -> String.to_integer(digits)
+      nil -> nil
+    end
+  end
+
+  defp bare_port(_host), do: nil
+
   # The forwarder frames the body it sends itself.
   defp check_not_framing(name) do
-    if String.downcase(name) in @framing_headers,
+    if framing_name?(name),
       do: {:error, "#{name} frames the body and is set by the proxy"},
       else: :ok
   end
@@ -1388,7 +1830,7 @@ defmodule AlterneraProxy.Plugin.Location do
   # A header value is one line: no CR, LF, NUL or other control character
   # but a tab.
   defp check_header_value(text) do
-    if String.match?(text, ~r/[\x00-\x08\x0A-\x1F\x7F]/),
+    if control?(text, false),
       do: {:error, "a header value cannot hold a line break or a control character"},
       else: :ok
   end
@@ -1402,4 +1844,24 @@ defmodule AlterneraProxy.Plugin.Location do
       {:error, error} -> {:error, "the value is not JSON (#{Exception.message(error)})"}
     end
   end
+
+  defp lower(text), do: String.downcase(text)
+
+  # `content-length` (14 bytes) or `transfer-encoding` (17) in any case: the
+  # length rules out nearly every other name without a downcase.
+  defp framing_name?(name) when byte_size(name) in [14, 17], do: lower(name) in @framing_headers
+  defp framing_name?(_name), do: false
+
+  # Whether `text` holds a control character (0x00..0x1F, 0x7F): a URL part
+  # holds no space either (`space?`), a header value holds a tab.
+  defp control?(<<c, _rest::binary>>, _space?) when c < 0x09 or c in 0x0A..0x1F or c == 0x7F,
+    do: true
+
+  defp control?(<<?\t, _rest::binary>>, true), do: true
+  defp control?(<<?\s, _rest::binary>>, true), do: true
+  defp control?(<<_c, rest::binary>>, space?), do: control?(rest, space?)
+  defp control?(<<>>, _space?), do: false
+
+  defp digits?(""), do: false
+  defp digits?(text), do: for(<<c <- text>>, reduce: true, do: (ok -> ok and c in ?0..?9))
 end

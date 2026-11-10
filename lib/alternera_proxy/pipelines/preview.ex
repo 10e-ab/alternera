@@ -2795,6 +2795,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
     |> Enum.map(&mask_trace(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_vars(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_saved_output(&1, tenant_id, scope))
+    |> Enum.map(&mask_changes(&1, tenant_id, scope, marks))
     |> Enum.map(fn
       # A called pipeline's outcomes are masked like the caller's.
       %{calls: calls} = outcome when is_list(calls) ->
@@ -3094,6 +3095,26 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   defp mask_inputs(outcome, _tenant_id, _scope, _marks), do: outcome
 
+  # A step's Changes record (`Pipelines.Runner`): each value shown as its
+  # location's kind is, a header under its name, a query parameter under
+  # its name, a URL with its query masked, a variable as variables are
+  # (`StepVars.shown/4`).
+  defp mask_changes(%{written: changes} = outcome, tenant_id, scope, marks)
+       when is_list(changes) do
+    masked =
+      Enum.map(changes, fn %{at: at} = change ->
+        shown = &StepVars.shown_change(&1, at, tenant_id, scope, marks)
+        %{change | old: shown.(change.old), new: shown.(change.new)}
+      end)
+
+    %{outcome | written: masked}
+  end
+
+  defp mask_changes(outcome, _tenant_id, _scope, _marks), do: outcome
+
+  # A Rewrite step's `rewrites` summary, on an execution recorded before
+  # Rewrite became a call/3 plugin; a step now records its writes as
+  # `written` (`mask_changes/4`). Its header and query values are masked still.
   defp mask_rewrite(%{"type" => type} = rewrite, tenant_id, scope)
        when type in ["headers", "header", "query"] do
     shown =

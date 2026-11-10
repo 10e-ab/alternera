@@ -9,8 +9,12 @@ defmodule AlterneraProxy.Plugin.Signature do
     * `:location`: a `Plugin.Location` the step reads;
     * `:target`: a `Plugin.Location` the step writes;
     * `:template`: text with `${…}` the step resolves against the exchange
-      (a value that is not text is not a template). `secrecy` (`:secret`, the
-      default, or `:plain`) is what `templates/1` answers for it and what
+      (a value that is not text is not a template), or a map of name to
+      such text, each value a template at `[..., name]` labelled
+      `"<template_label> <name>"`. `secrecy` (`:secret`, the
+      default, `:plain`, or `:upstream`: secret in a request step, plain in
+      a response or answer step, for a value that goes to the client
+      there) is what `templates/1` answers for it and what
       `Plugin.Inputs.resolve/2` allows: a `:plain` template refuses a
       secret. In a list item it is labelled by the item (`item_label`)
       with `label_suffix` added in `exchange_templates/1`; elsewhere by
@@ -23,7 +27,10 @@ defmodule AlterneraProxy.Plugin.Signature do
       (`Plugin.CallAdapter`).
 
   A `:list` field whose `item` holds `fields` is walked item by item, and its
-  `item_label` names each item (`"Set value"` gives `"Set value 2"`). A field
+  `item_label` names each item (`"Set value"` gives `"Set value 2"`). One
+  whose `item` is `%{tag: key, variants: [%{value: v, fields: [...]}]}` is
+  walked the same way, each item with the fields of the variant its `key`
+  names. A field
   without a role, and a value that does not parse, adds nothing: `init/1`
   refuses settings, the signature only describes them.
 
@@ -164,6 +171,19 @@ defmodule AlterneraProxy.Plugin.Signature do
         {:template, {:ok, text}} when is_binary(text) ->
           template(field, text, field_at, label, acc)
 
+        # A map of name to template (Rewrite's headers): each text value a
+        # template, labelled by the field's `template_label` and its name.
+        {:template, {:ok, %{} = values}} when :erlang.map_get(:type, field) == :map ->
+          values
+          |> Enum.sort_by(&to_string(elem(&1, 0)))
+          |> Enum.reduce(acc, fn
+            {name, text}, acc when is_binary(text) ->
+              template(map_label(field, name), text, field_at ++ [to_string(name)], label, acc)
+
+            _other, acc ->
+              acc
+          end)
+
         {role, {:ok, items}} when role in [nil, :targets] and is_list(items) ->
           items(field, items, field_at, acc)
 
@@ -191,12 +211,23 @@ defmodule AlterneraProxy.Plugin.Signature do
     template = %{
       text: text,
       at: at,
-      secrecy: Map.get(field, :secrecy, :secret),
+      secrecy: secrecy(Map.get(field, :secrecy, :secret), acc.direction),
       label: template_label(field, label)
     }
 
     %{acc | templates: [template | acc.templates]}
   end
+
+  # `:upstream`: secret where the value goes to the upstream (a request
+  # step), plain where it goes to the client (a response or answer step).
+  defp secrecy(:upstream, :request), do: :secret
+  defp secrecy(:upstream, _direction), do: :plain
+  defp secrecy(secrecy, _direction), do: secrecy
+
+  defp map_label(%{template_label: prefix} = field, name) when is_binary(prefix),
+    do: %{field | template_label: "#{prefix} #{name}"}
+
+  defp map_label(field, _name), do: field
 
   # An item's template is labelled by its item (`"Set value 2"`) and the
   # field's `label_suffix`; any other by the field's `template_label`, or
@@ -211,6 +242,30 @@ defmodule AlterneraProxy.Plugin.Signature do
       {%{} = item, index}, acc ->
         label = if field[:item_label], do: "#{field.item_label} #{index + 1}"
         walk(fields, item, at ++ [index], label, acc)
+
+      {_other, _index}, acc ->
+        acc
+    end)
+  end
+
+  # A list of tagged items (`item: %{tag: "type", variants: [...]}`): each
+  # item walked with the fields of the variant its tag names; an item of no
+  # known variant adds nothing.
+  defp items(%{type: :list, item: %{tag: tag, variants: variants}} = field, items, at, acc) do
+    by_value = Map.new(variants, &{&1.value, Map.get(&1, :fields, [])})
+
+    items
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn
+      {%{} = item, index}, acc ->
+        case Map.fetch(by_value, Map.get(item, tag)) do
+          {:ok, fields} ->
+            label = if field[:item_label], do: "#{field.item_label} #{index + 1}"
+            walk(fields, item, at ++ [index], label, acc)
+
+          :error ->
+            acc
+        end
 
       {_other, _index}, acc ->
         acc

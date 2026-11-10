@@ -22,7 +22,14 @@ defmodule AlterneraProxy.Plugin.Shape do
 
   @phases [:request, :request_body, :response, :response_body]
   @signature_flags [:exchange?, :neutral?, :follows?, :keeps_request_body?]
-  @trait_flags [:any_phase?, :body_required?, :stoppable?, :run_in_task?, :body_handles?]
+  @trait_flags [
+    :any_phase?,
+    :body_required?,
+    :stoppable?,
+    :run_in_task?,
+    :body_handles?,
+    :writes_url?
+  ]
 
   @type extras ::
           nil

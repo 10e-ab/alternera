@@ -5,15 +5,18 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
       %{"direction" => "request", "rewrites" => [%{"type" => "headers", "set" => %{"X-Env" => "staging"}}]}
 
-  On the request a step takes the types `Transform.Head` applies:
-  `protocol`, `rewrite_host`, `rewrite_url`, `headers`, `path`, `rewrite`
-  and `query`. On the response it takes `headers` only: a
-  response has no host, path or query of its own. A body action
-  belongs in a Transform step (`Plugins.Transform`).
+  On the request a step takes the types `protocol`, `rewrite_host`,
+  `rewrite_url`, `headers`, `path`, `rewrite` and `query`. On the response
+  it takes `headers` only: a response has no host, path or query of its own.
+  A body action belongs in a Transform step (`Plugins.Transform`).
 
-  The step runs in one phase, `request/3` or `response/3` by its
-  direction. A response step with no rewrites asks for none, so
-  the forwarder passes the response through as it came.
+  `call/3` turns each rewrite, in order, into writes (`Plugin.Location`):
+  a header added or set is a value, a removed one `:remove`, a modified one
+  `{:put_if_present, value}`; a path, host, scheme or whole URL is a write
+  to that part of `url`, which the `writes_url: true` trait allows. Each
+  rewrite sees the URL the ones before it wrote (`Inputs.with_write/3`). The
+  runner applies the writes, records them as the step's `written`, and makes
+  the `Host` header follow a host write.
 
   `init/1` also checks the two things a rewrite writes into a
   message head as they stand: header names, which must be field names
@@ -22,9 +25,8 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   head ends or what it means to the upstream that reads it. A
   `rewrite_url` target must be an absolute `http` or `https` URL with a
   host, for the same reason. A `protocol` rewrite's `target_protocol` and
-  a `path` rewrite's `action` must be values `Transform.Head` applies
-  (`Head.protocols/0`, `Head.path_actions/0`): any other would do
-  nothing. A write
+  a `path` rewrite's `action` must be values this plugin applies
+  (`protocols/0`, `path_actions/0`): any other would do nothing. A write
   with such a rewrite is refused. A step stored before a check existed is
   loaded leniently (`load/1`): the rewrites it would refuse are skipped,
   logged and recorded on the step's outcome, and the others apply; a step
@@ -35,181 +37,375 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   use AlterneraProxy.Plugin,
     id: "rewrite",
     directional: true,
+    writes_url: true,
     name: "Rewrite",
     description:
       "Changes the head of the request before it is forwarded, or of the response before it is returned: headers, and on the request path, query, host and protocol.",
     feature: nil
 
-  alias AlterneraProxy.Plugins.Transform.Head
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Transform.Settings
-  alias AlterneraProxy.Plugins.Transform.Transformation
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   @shape %{name: "Rewrite", key: :rewrites, noun: "rewrite"}
 
   @request_types ~w(protocol rewrite_host rewrite_url headers path rewrite query)
   @response_types ~w(headers)
+  @protocols ~w(http https)
+  @path_actions ~w(prefix strip_prefix rewrite)
+  @upstream %{in: :upstream, name: "url"}
+  # The headers that frame the body: the proxy sets them (`Plugin.Location`).
+  @framing_headers ["content-length", "transfer-encoding"]
+  # The fields a rewrite takes as text.
+  @string_fields [
+    {"type", :type},
+    {"field", :field},
+    {"action", :action},
+    {"value", :value},
+    {"pattern", :pattern},
+    {"replacement", :replacement},
+    {"position", :position},
+    {"target_host", :target_host},
+    {"target_url", :target_url},
+    {"path", :path}
+  ]
 
   @doc "The rewrite types a step takes on `direction`."
   @spec types(String.t()) :: [String.t()]
   def types("request"), do: @request_types
   def types("response"), do: @response_types
 
-  # The prepared settings keep the rewrites as stored, for the step's
-  # summary, and add them prepared for `Transform.Head` under `:prepared`
-  # (`Head.prepare/1`), so a request does not look each field up again.
+  @doc "The schemes a `protocol` rewrite switches to (`target_protocol`)."
+  @spec protocols() :: [String.t()]
+  def protocols, do: @protocols
+
+  @doc "The actions of a `path` rewrite."
+  @spec path_actions() :: [String.t()]
+  def path_actions, do: @path_actions
+
+  # The prepared settings keep the rewrites as stored, and `indexed`, each
+  # with its place in the stored list: the place its templates have in the
+  # step's signature (`["rewrites", index, "set", name]`).
   @impl true
   def init(settings) do
     with {:ok, opts} <- Settings.init(settings, @shape, &problem/2) do
-      {:ok, Map.put(opts, :prepared, Head.prepare(opts.rewrites))}
+      {:ok, prepared(opts, Enum.with_index(opts.rewrites))}
     end
   end
 
   # A stored step: the rewrites `init/1` would refuse are skipped and named,
-  # the others prepared as `init/1` prepares them.
+  # the others kept at their stored places.
   @impl true
   def load(settings) do
     with {:ok, opts, skipped} <- Settings.load(settings, @shape, &problem/2) do
-      {:ok, Map.put(opts, :prepared, Head.prepare(opts.rewrites)), skipped}
+      direction = Atom.to_string(opts.direction)
+
+      indexed =
+        settings
+        |> Settings.value("rewrites", :rewrites)
+        |> List.wrap()
+        |> Enum.with_index()
+        |> Enum.filter(fn {rewrite, _index} ->
+          is_map(rewrite) and problem(rewrite, direction) == nil
+        end)
+
+      {:ok, prepared(opts, indexed), skipped}
     end
   end
 
-  @impl true
-  def requirements(%{direction: :request}), do: [:request]
-  def requirements(%{direction: :response, rewrites: [_ | _]}), do: [:response]
-  def requirements(_opts), do: []
+  # What a step reads and writes beside the templates its schema derives:
+  # the headers, query parameters and URL parts its rewrites name.
+  @impl AlterneraProxy.Plugin
+  def signature(settings, derived) do
+    direction = Atom.to_string(derived.direction || :request)
 
-  @impl true
-  def request(request, %{rewrites: rewrites} = opts, context) do
-    transformed =
-      case {Map.get(context, :error), Map.get(context, :tenant_vars), view_context(context)} do
-        {nil, nil, nil} ->
-          Head.apply_request(request, prepared(opts))
+    {reads, writes} =
+      settings
+      |> Settings.value("rewrites", :rewrites)
+      |> List.wrap()
+      |> Enum.filter(&is_map/1)
+      |> Enum.flat_map(&places(&1, direction))
+      |> Enum.split_with(&match?({:read, _location}, &1))
 
-        {error, tenant_vars, pipeline_context} ->
-          request
-          |> Map.put(:pipeline_error, error)
-          |> Map.put(:tenant_vars, tenant_vars)
-          |> Map.put(:pipeline_context, pipeline_context)
-          |> Head.apply_request(prepared(opts))
-          |> Map.drop([:pipeline_error, :tenant_vars, :pipeline_context])
+    %{
+      derived
+      | reads: derived.reads ++ entries(reads),
+        writes: derived.writes ++ entries(writes)
+    }
+  end
+
+  defp entries(places) do
+    places
+    |> Enum.map(&elem(&1, 1))
+    |> Enum.uniq()
+    |> Enum.map(&%{location: &1, at: []})
+  end
+
+  defp places(%{"type" => "headers"} = rewrite, direction) do
+    kind = if direction == "response", do: :response_headers, else: :request_headers
+
+    for key <- ~w(add set modify remove),
+        name <- names(Map.get(rewrite, key)),
+        not framing?(name),
+        do: {:write, %{in: kind, name: name}}
+  end
+
+  defp places(_rewrite, "response"), do: []
+
+  defp places(%{"type" => "query"} = rewrite, _direction) do
+    for key <- ~w(add modify remove),
+        name <- names(Map.get(rewrite, key)),
+        do: {:write, %{in: :query, name: name}}
+  end
+
+  defp places(%{"type" => type}, _direction) when type in ["path", "rewrite"],
+    do: [{:read, url("path")}, {:write, url("path")}]
+
+  defp places(%{"type" => "rewrite_host"}, _direction),
+    do: [
+      {:read, url("scheme")},
+      {:write, url("host")},
+      {:write, url("port")},
+      {:write, url("scheme")}
+    ]
+
+  defp places(%{"type" => "rewrite_url"}, _direction), do: [{:write, url(nil)}]
+
+  defp places(%{"type" => "protocol"}, _direction),
+    do: [
+      {:read, url("port")},
+      {:read, @upstream},
+      {:read, url(nil)},
+      {:write, url("scheme")},
+      {:write, url("port")}
+    ]
+
+  defp places(_rewrite, _direction), do: []
+
+  defp names(%{} = values), do: Enum.map(Map.keys(values), &to_string/1)
+  defp names(names) when is_list(names), do: Enum.filter(names, &is_binary/1)
+  defp names(_none), do: []
+
+  defp url(part), do: %{in: :url, name: part}
+
+  # Each rewrite in order, each seeing the URL the ones before it wrote:
+  # those writes go into the step's scratch (`Inputs.with_write/3`) before
+  # the next one reads or resolves, as the rewrites were applied to the
+  # message one by one before the port.
+  @impl true
+  def call(inputs, %{indexed: indexed} = opts, _context) do
+    direction = Atom.to_string(opts.direction)
+
+    result =
+      Enum.reduce_while(indexed, {:ok, inputs, []}, fn {rewrite, index}, {:ok, inputs, writes} ->
+        with {:ok, step_writes} <- rewrite_writes(rewrite, index, inputs, direction),
+             {:ok, inputs} <- scratch(inputs, step_writes) do
+          {:cont, {:ok, inputs, writes ++ step_writes}}
+        else
+          {:error, reason} -> {:halt, {:error, reason}}
+        end
+      end)
+
+    case result do
+      {:ok, _inputs, writes} -> {:ok, writes, Map.get(opts, :summary, %{})}
+      {:error, reason} -> {:error, "write_refused", reason}
+    end
+  end
+
+  # The body is sent with the framing the proxy sets, so a header rewrite
+  # leaves `Content-Length` and `Transfer-Encoding` alone (`rewrite_writes/4`
+  # writes neither) and names them in the step's summary, where they show
+  # as skipped; the door once kept the upstream's in silence.
+  # Once, when the step is prepared: the rewrites with their places, and
+  # the summary every run gives (the framing headers it leaves out).
+  defp prepared(opts, indexed),
+    do: Map.merge(opts, %{indexed: indexed, summary: framing_skipped(indexed)})
+
+  defp framing_skipped(indexed) do
+    skipped =
+      for {%{"type" => "headers"} = rewrite, _index} <- indexed,
+          key <- ~w(add set modify remove),
+          name <- names(Map.get(rewrite, key)),
+          framing?(name),
+          uniq: true,
+          do: %{action: name, reason: "frames the body and is set by the proxy"}
+
+    if skipped == [], do: %{}, else: %{skipped: skipped}
+  end
+
+  # The length rules out nearly every other name without a downcase.
+  defp framing?(name) when byte_size(name) in [14, 17],
+    do: String.downcase(name) in @framing_headers
+
+  defp framing?(_name), do: false
+
+  # Only a URL write goes into the scratch: a later rewrite reads the path,
+  # scheme or port, and `${path}` in a later value reads the path. Nothing
+  # in the step reads a header or query parameter back, and each costs a
+  # second write (the runner applies the returned ones).
+  defp scratch(inputs, writes) do
+    writes
+    |> Enum.filter(&match?({%{in: :url}, _value}, &1))
+    |> Enum.reduce_while({:ok, inputs}, fn {location, value}, {:ok, inputs} ->
+      case Inputs.with_write(inputs, location, value) do
+        {:ok, inputs} -> {:cont, {:ok, inputs}}
+        {:error, reason} -> {:halt, {:error, "the #{Location.describe(location)}: #{reason}"}}
+      end
+    end)
+  end
+
+  # The writes of one rewrite, `{location, value | op}` (`Location.write/3`).
+  defp rewrite_writes(%{"type" => "headers"} = rewrite, index, inputs, direction) do
+    kind = if direction == "response", do: :response_headers, else: :request_headers
+    value = &Inputs.resolve(inputs, ["rewrites", index, &1, &2])
+
+    {:ok,
+     named(rewrite, "add", &{%{in: kind, name: &1}, value.("add", &1)}) ++
+       named(rewrite, "set", &{%{in: kind, name: &1}, value.("set", &1)}) ++
+       removed(rewrite, &{%{in: kind, name: &1}, :remove}) ++
+       named(rewrite, "modify", &{%{in: kind, name: &1}, {:put_if_present, value.("modify", &1)}})}
+  end
+
+  defp rewrite_writes(%{"type" => "query"} = rewrite, index, inputs, _direction) do
+    value = &Inputs.resolve(inputs, ["rewrites", index, &1, &2])
+
+    {:ok,
+     named(rewrite, "add", &{%{in: :query, name: &1}, value.("add", &1)}) ++
+       removed(rewrite, &{%{in: :query, name: &1}, :remove}) ++
+       named(rewrite, "modify", &{%{in: :query, name: &1}, value.("modify", &1)})}
+  end
+
+  defp rewrite_writes(%{"type" => "path", "action" => action} = rewrite, _index, inputs, _dir) do
+    current = read_text(inputs, url("path")) || "/"
+    value = Map.get(rewrite, "value") || ""
+
+    new_path =
+      case action do
+        "prefix" -> value <> current
+        "strip_prefix" -> String.replace_prefix(current, value, "")
+        "rewrite" -> if(value == "", do: "/", else: value)
       end
 
-    {:cont, transformed, %{summary: %{rewrites: rewrites}}}
+    {:ok, [{url("path"), origin_form(new_path)}]}
   end
 
-  # A value may name an exchange variable (`${var.<name>}`), a request
-  # fact (`${path}`, `${method}`, `${request_id}`, `${client_ip}`,
-  # `${client_cert.<field>}`, `${caller.<field>}`) or a
-  # path value (`${path.<name>}`), or the context the pipeline sees
-  # (`${context.<name>}`, spec 063). On the
-  # request both ride on the request itself; on the response they come
-  # from the exchange view, the request as forwarded, which the step asks
-  # for only then. In a catch or On error, `${error.<name>}` names the
-  # error it handles (the context's `:error`).
-  @impl true
-  def response(response, %{rewrites: rewrites} = opts, context) do
-    view = Map.get(context, :view) || %{}
-
-    transformed =
-      Head.apply_response(
-        response,
-        prepared(opts),
-        Map.get(view, :vars, %{}),
-        Map.get(context, :error),
-        Map.get(context, :tenant_vars),
-        with_context(Map.get(view, :request), view_context(context))
-      )
-
-    {:cont, transformed, %{summary: %{rewrites: rewrites}}}
-  end
-
-  @impl true
-  def exchange?(%{direction: :response, rewrites: rewrites}), do: names_variable?(rewrites)
-  def exchange?(%{rewrites: rewrites}), do: names_context?(rewrites)
-  def exchange?(_opts), do: false
-
-  # The context the step's pipeline sees (spec 063), on the view a step
-  # gets when it names `${context.` (`exchange?/1`); nil without one.
-  defp view_context(context) do
-    case Map.get(context, :view) do
-      %{context: %{} = pipeline_context} when map_size(pipeline_context) > 0 -> pipeline_context
-      _none -> nil
+  defp rewrite_writes(%{"type" => "rewrite"} = rewrite, _index, _inputs, _direction) do
+    case Map.get(rewrite, "new_path") do
+      path when is_binary(path) and path != "" -> {:ok, [{url("path"), origin_form(path)}]}
+      _none -> {:ok, []}
     end
   end
 
-  defp with_context(request, nil), do: request
-  defp with_context(nil, pipeline_context), do: %{pipeline_context: pipeline_context}
+  # Another host: the port the target names, or the scheme's default; the
+  # scheme kept unless the target is an internal name on a TLS port
+  # (`host_scheme/3`). The `Host` header follows (`Pipelines.Runner`).
+  defp rewrite_writes(%{"type" => "rewrite_host"} = rewrite, _index, inputs, _direction) do
+    case Map.get(rewrite, "target_host") do
+      target when is_binary(target) and target != "" ->
+        {name, port} = split_host(target)
+        current = read_text(inputs, url("scheme")) || "http"
+        port_write = if port, do: [], else: [{url("port"), :remove}]
+        scheme = host_scheme(name, port, current)
+        scheme_write = if scheme == current, do: [], else: [{url("scheme"), scheme}]
+        {:ok, [{url("host"), target}] ++ port_write ++ scheme_write}
 
-  defp with_context(request, pipeline_context),
-    do: Map.put(request, :pipeline_context, pipeline_context)
+      _none ->
+        {:ok, []}
+    end
+  end
 
-  defp names_context?(text) when is_binary(text), do: String.contains?(text, "${context.")
-  defp names_context?(list) when is_list(list), do: Enum.any?(list, &names_context?/1)
-  defp names_context?(map) when is_map(map), do: map |> Map.values() |> names_context?()
-  defp names_context?(_other), do: false
+  defp rewrite_writes(%{"type" => "rewrite_url", "target_url" => target}, _index, _inputs, _dir)
+       when is_binary(target),
+       do: {:ok, [{url(nil), target}]}
 
-  @exchange_names [
-    "${var.",
-    "${context.",
-    "${path}",
-    "${path.",
-    "${method}",
-    "${request_id}",
-    "${client_ip}",
-    "${client_cert.",
-    "${caller."
-  ]
+  # Another scheme: a port that was the old scheme's default becomes the new
+  # one's (80 and 443). Not on a reverse site, where the request's port is
+  # the one the client came in on, not where the request goes: there the
+  # scheme alone changes, and the door dials the site's upstream host and
+  # port with it.
+  defp rewrite_writes(%{"type" => "protocol", "target_protocol" => protocol}, _i, inputs, _dir)
+       when protocol in @protocols do
+    port_write =
+      case {protocol, reverse_site?(inputs) || Inputs.read(inputs, url("port"))} do
+        {_protocol, true} -> []
+        {"https", {:ok, 80}} -> [{url("port"), 443}]
+        {"http", {:ok, 443}} -> [{url("port"), 80}]
+        _other -> []
+      end
 
-  defp names_variable?(text) when is_binary(text), do: String.contains?(text, @exchange_names)
-  defp names_variable?(list) when is_list(list), do: Enum.any?(list, &names_variable?/1)
-  defp names_variable?(map) when is_map(map), do: map |> Map.values() |> names_variable?()
-  defp names_variable?(_other), do: false
+    {:ok, [{url("scheme"), protocol}] ++ port_write}
+  end
 
-  # Settings prepared before `:prepared` existed (a pipelines module compiled
-  # then embeds them as a literal) are prepared here, per request, until the
-  # tenant recompiles.
-  defp prepared(%{prepared: prepared}), do: prepared
-  defp prepared(%{rewrites: rewrites}), do: Head.prepare(rewrites)
+  defp rewrite_writes(_rewrite, _index, _inputs, _direction), do: {:ok, []}
+
+  defp named(rewrite, key, write) do
+    case Map.get(rewrite, key) do
+      %{} = values ->
+        values
+        |> Map.keys()
+        |> Enum.map(&to_string/1)
+        |> Enum.reject(&framing?/1)
+        |> Enum.map(write)
+
+      _none ->
+        []
+    end
+  end
+
+  defp removed(rewrite, write),
+    do: rewrite |> Map.get("remove") |> names() |> Enum.reject(&framing?/1) |> Enum.map(write)
+
+  # A reverse site's door sets the request's upstream; elsewhere
+  # `upstream.url` reads the request's own URL (`Plugin.Location`), so a
+  # different one means the request is on a reverse site.
+  defp reverse_site?(inputs) do
+    case read_text(inputs, @upstream) do
+      nil -> false
+      upstream -> upstream != read_text(inputs, url(nil))
+    end
+  end
+
+  defp read_text(inputs, location) do
+    case Inputs.read(inputs, location) do
+      {:ok, value} when is_binary(value) -> value
+      _other -> nil
+    end
+  end
+
+  # A path is sent in origin form: a rewrite that leaves it without its
+  # leading `/` (a prefix without one, a strip that took it) gets one.
+  defp origin_form("/" <> _rest = path), do: path
+  defp origin_form(path), do: "/" <> path
+
+  defp split_host(target) do
+    case Regex.run(~r/^(\[[^\]]*\]|[^:\[\]]+)(?::(\d+))?$/, target) do
+      [_whole, name, port] -> {name, String.to_integer(port)}
+      [_whole, name] -> {name, nil}
+      nil -> {target, nil}
+    end
+  end
+
+  # The upstream scheme after a host rewrite. An unambiguous TLS port (443
+  # or an `x443` port like 8443) on an internal name means https; otherwise
+  # the request's scheme stays, never guessed: forcing http on an internal
+  # host's other ports broke TLS listeners like a local gateway's 8112.
+  defp host_scheme(name, port, current) do
+    if internal_host?(name) and https_port?(port), do: "https", else: current
+  end
+
+  defp internal_host?(name),
+    do: name == "localhost" or String.ends_with?(name, [".internal", ".local"])
+
+  defp https_port?(443), do: true
+  defp https_port?(port) when is_integer(port) and port > 8000, do: rem(port, 1000) == 443
+  defp https_port?(_port), do: false
 
   @impl true
   def editor, do: {:builtin, :transform}
 
   @impl true
   def describe(settings), do: Settings.describe(settings, @shape)
-
-  # Header values and query values take the tenant's variables, secrets
-  # included on the request: both leave the proxy toward the upstream.
-  @impl true
-  def templates(settings) when is_map(settings) do
-    for %{} = rewrite <- List.wrap(Map.get(settings, "rewrites")),
-        Map.get(rewrite, "type") in ["headers", "query"],
-        key <- ~w(add set modify),
-        %{} = values <- [Map.get(rewrite, key)],
-        {_name, value} <- values,
-        is_binary(value),
-        do: {value, kind(settings)}
-  end
-
-  def templates(_settings), do: []
-
-  @impl true
-  # Header values only: a query value takes tenant variables, no `${…}`.
-  def exchange_templates(settings) when is_map(settings) do
-    for %{"type" => "headers"} = rewrite <- List.wrap(Map.get(settings, "rewrites")),
-        key <- ~w(add set modify),
-        %{} = values <- [Map.get(rewrite, key)],
-        {name, value} <- values,
-        is_binary(value),
-        do: {"header #{name}", value}
-  end
-
-  def exchange_templates(_settings), do: []
-
-  # A response header goes to the client: a secret there would be handed
-  # to whoever made the request.
-  defp kind(%{"direction" => "response"}), do: :plain
-  defp kind(_settings), do: :secret
 
   @impl true
   def settings_schema do
@@ -242,7 +438,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
          key: "target_protocol",
          type: :enum,
          required: true,
-         values: Head.protocols(),
+         values: @protocols,
          description: "The scheme to send the request with."
        }
      ]}
@@ -298,7 +494,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
          key: "action",
          type: :enum,
          required: true,
-         values: Head.path_actions(),
+         values: @path_actions,
          description:
            "`prefix` puts `value` in front of the path, `strip_prefix` removes it from the front, `rewrite` replaces the path with it."
        },
@@ -331,6 +527,9 @@ defmodule AlterneraProxy.Plugins.Rewrite do
          key: "add",
          type: :map,
          required: false,
+         role: :template,
+         secrecy: :upstream,
+         template_label: "query",
          description:
            "Parameters to add, name to value. A value may hold tenant variables, `{{NAME}}` and `{{secret.NAME}}`."
        },
@@ -338,6 +537,9 @@ defmodule AlterneraProxy.Plugins.Rewrite do
          key: "modify",
          type: :map,
          required: false,
+         role: :template,
+         secrecy: :upstream,
+         template_label: "query",
          description:
            "Parameters to set, name to value. A value may hold tenant variables, `{{NAME}}` and `{{secret.NAME}}`."
        },
@@ -356,6 +558,9 @@ defmodule AlterneraProxy.Plugins.Rewrite do
       key: key,
       type: :map,
       required: false,
+      role: :template,
+      secrecy: :upstream,
+      template_label: "header",
       description:
         description <>
           " Names must be valid header names; a value may use `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}`, `${path}`, `${allowed_methods}` (on the request only), `${var.<name>}` (or a value inside it, `${var.<name>.<path>}`) and tenant variables, `{{NAME}}` and, on the request, `{{secret.NAME}}`."
@@ -366,11 +571,19 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   # what the rewrite writes into the head.
   defp problem(transformation, direction) do
     with nil <- type_problem(value(transformation, "type", :type), direction) do
-      case Transformation.changeset(%Transformation{}, transformation) do
-        %{valid?: true} -> head_problem(transformation)
-        changeset -> Settings.format_changeset_errors(changeset)
-      end
+      field_problem(transformation) || head_problem(transformation)
     end
+  end
+
+  # The fields a rewrite takes as text are text when present.
+  defp field_problem(transformation) do
+    Enum.find_value(@string_fields, fn {key, atom_key} ->
+      case value(transformation, key, atom_key) do
+        nil -> nil
+        text when is_binary(text) -> nil
+        _other -> "#{key} is invalid"
+      end
+    end)
   end
 
   defp type_problem(type, direction) do
@@ -419,16 +632,16 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
   # A protocol or path rewrite outside these values would always do nothing.
   defp protocol_problem(protocol) do
-    unless protocol in Head.protocols() do
-      "target_protocol must be #{Enum.join(Head.protocols(), " or ")}, got #{inspect(protocol)}"
+    unless protocol in @protocols do
+      "target_protocol must be #{Enum.join(@protocols, " or ")}, got #{inspect(protocol)}"
     end
   end
 
   defp path_action_problem(transformation) do
     action = value(transformation, "action", :action)
 
-    unless action in Head.path_actions() do
-      "a path rewrite's action must be one of #{Enum.join(Head.path_actions(), ", ")}, " <>
+    unless action in @path_actions do
+      "a path rewrite's action must be one of #{Enum.join(@path_actions, ", ")}, " <>
         "got #{inspect(action)}"
     end
   end

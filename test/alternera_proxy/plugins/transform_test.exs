@@ -9,9 +9,10 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.{Rewrite, Transform}
   alias AlterneraProxy.Plugins.Transform.Body
-  alias AlterneraProxy.Plugins.Transform.Head
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -26,6 +27,12 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   @response_header %{"type" => "headers", "remove" => ["Server"]}
   @request_body %{"action" => "append", "value" => "!"}
   @response_body %{"action" => "replace", "value" => "new"}
+
+  # One step of `settings` in a pipeline's `section`, as the runner runs it.
+  defp pipeline(section, settings) do
+    step = %{"plugin" => "rewrite", "settings" => Map.delete(settings, "direction")}
+    Map.merge(%{id: "p", name: "t", tenant_id: nil}, Runner.prepare(%{section => [step]}))
+  end
 
   defp request(list), do: %{"direction" => "request", "rewrites" => list}
   defp response(list), do: %{"direction" => "response", "rewrites" => list}
@@ -73,7 +80,7 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   end
 
   describe "Rewrite types" do
-    test "on the request: every head type Transform.Head applies" do
+    test "on the request: every head type it applies" do
       for type <- ~w(rewrite_host headers rewrite query) do
         assert {:ok, _} = Rewrite.init(request([%{"type" => type}])), type
       end
@@ -190,44 +197,33 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   end
 
   describe "head phases" do
-    test "a request Rewrite does what Transform.Head does, header case kept" do
+    test "a request Rewrite adds a header, the client's header case kept" do
       request = %{method: "GET", host: "api.example.com", headers: %{"Accept" => "*/*"}}
-      {:ok, opts} = Rewrite.init(request([@header]))
 
-      expected = Head.apply_request(request, Head.prepare([@header]))
+      %Runner.Result{status: :cont, message: message} =
+        Runner.run_request(pipeline(:on_receive, request([@header])), request)
 
-      assert {:cont, ^expected, %{summary: summary}} = Rewrite.request(request, opts, @context)
-      assert expected.headers["X-Env"] == "staging"
-      assert summary.rewrites == [@header]
+      assert message.headers == %{"Accept" => "*/*", "X-Env" => "staging"}
     end
 
-    test "a response Rewrite does what Transform.Head does" do
+    test "a response Rewrite removes a header" do
       response = %{status: 200, headers: %{"Server" => "nginx", "Content-Type" => "text/plain"}}
-      {:ok, opts} = Rewrite.init(response([@response_header]))
 
-      expected = Head.apply_response(response, Head.prepare([@response_header]))
+      %Runner.Result{status: :cont, message: message} =
+        Runner.run_response(
+          [pipeline(:on_send, response([@response_header]))],
+          response,
+          Runner.exchange(%{headers: %{}})
+        )
 
-      assert {:cont, ^expected, _} =
-               Rewrite.response(response, opts, %{@context | phase: :response})
-
-      refute Map.has_key?(expected.headers, "Server")
+      assert message.headers == %{"Content-Type" => "text/plain"}
     end
 
-    test "init prepares the rewrites once; the stored ones stay for the summary" do
+    test "init keeps the rewrites as stored, each with its place in the list" do
       {:ok, opts} = Rewrite.init(request([@header, @path]))
 
       assert opts.rewrites == [@header, @path]
-
-      assert [{:headers, %{"X-Env" => "staging"}, nil, nil, nil}, {:other, "rewrite", @path}] =
-               opts.prepared
-    end
-
-    test "settings prepared before :prepared existed still apply" do
-      request = %{method: "GET", host: "api.example.com", headers: %{"Accept" => "*/*"}}
-      {:ok, opts} = Rewrite.init(request([@header]))
-
-      assert Rewrite.request(request, Map.delete(opts, :prepared), @context) ==
-               Rewrite.request(request, opts, @context)
+      assert opts.indexed == [{@header, 0}, {@path, 1}]
     end
 
     test "a response struct keeps list-valued headers" do
@@ -238,10 +234,13 @@ defmodule AlterneraProxy.Plugins.TransformTest do
       }
 
       add = %{"type" => "headers", "add" => %{"X-Seen" => "${method}"}, "remove" => ["Server"]}
-      {:ok, opts} = Rewrite.init(response([add]))
 
-      assert {:cont, %AlterneraProxy.Proxy.Response{headers: headers}, _} =
-               Rewrite.response(response, opts, %{@context | phase: :response})
+      %Runner.Result{status: :cont, message: %AlterneraProxy.Proxy.Response{headers: headers}} =
+        Runner.run_response(
+          [pipeline(:on_send, response([add]))],
+          response,
+          Runner.exchange(%{method: "GET", headers: %{}})
+        )
 
       assert headers == %{"X-Seen" => ["GET"]}
     end
@@ -265,14 +264,17 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   end
 
   describe "requirements/1: one phase, by direction" do
-    test "Rewrite: the request head always, the response head when it has work" do
-      {:ok, request_empty} = Rewrite.init(request([]))
-      {:ok, response_empty} = Rewrite.init(response([]))
-      {:ok, response_head} = Rewrite.init(response([@response_header]))
-
-      assert Rewrite.requirements(request_empty) == [:request]
-      assert Rewrite.requirements(response_empty) == []
-      assert Rewrite.requirements(response_head) == [:response]
+    # A call/3 step's phase comes from its signature (`Plugin.Shape`): the
+    # head of its side, with rewrites or without.
+    test "Rewrite: the head of its side" do
+      for {settings, phase} <- [
+            {request([]), :request},
+            {response([]), :response},
+            {response([@response_header]), :response}
+          ] do
+        {:ok, opts} = Rewrite.init(settings)
+        assert Shape.requirements(Rewrite, opts, Shape.extras(Rewrite, settings)) == [phase]
+      end
     end
 
     test "Transform: the body of its side, only when it has work" do

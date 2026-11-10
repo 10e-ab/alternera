@@ -350,7 +350,7 @@ defmodule AlterneraProxy.Plugin.LocationTest do
                  v
                )
 
-      assert {:error, "only a named header can be removed" <> _} =
+      assert {:error, "only a named header or query parameter" <> _} =
                Location.write(parse!(%{"in" => "vars", "name" => "n"}), :remove, v)
 
       assert {:error, "content-length frames the body" <> _} =
@@ -452,6 +452,106 @@ defmodule AlterneraProxy.Plugin.LocationTest do
     test "nil is not a value" do
       assert {:error, "no value to write"} =
                Location.write(parse!(%{"in" => "vars", "name" => "v"}), nil, view())
+    end
+  end
+
+  describe "write/3 ops" do
+    @front %{
+      method: "GET",
+      url: "https://front.example/x?debug=1&a=b&a=c",
+      path: "/x",
+      query_string: "debug=1&a=b&a=c",
+      host: "front.example",
+      port: 443,
+      scheme: "https",
+      headers: %{"host" => "front.example", "Accept" => "*/*", "x-env" => "old"}
+    }
+
+    defp front, do: %{Location.empty_view() | request: @front}
+
+    defp write!(view, settings, value) do
+      {:ok, view} = Location.write(parse!(settings), value, view)
+      view
+    end
+
+    test "a query parameter: removed, set only where present, appended" do
+      v =
+        front()
+        |> write!(%{"in" => "query", "name" => "a"}, :remove)
+        |> write!(%{"in" => "query", "name" => "debug"}, {:put_if_present, "0"})
+        |> write!(%{"in" => "query", "name" => "z"}, {:put_if_present, "1"})
+        |> write!(%{"in" => "query", "name" => "v"}, {:append, "2"})
+
+      assert v.request.query_string == "debug=0&v=2"
+      assert v.request.url == "https://front.example/x?debug=0&v=2"
+    end
+
+    test "a header: appended to a comma list, set only where present, in the client's spelling" do
+      v =
+        front()
+        |> write!(%{"in" => "request_headers", "name" => "X-Env"}, {:append, "new"})
+        |> write!(%{"in" => "request_headers", "name" => "accept"}, {:put_if_present, "a/b"})
+        |> write!(%{"in" => "request_headers", "name" => "x-none"}, {:put_if_present, "1"})
+
+      assert v.request.headers == %{
+               "Accept" => "a/b",
+               "host" => "front.example",
+               "x-env" => "old, new"
+             }
+    end
+  end
+
+  describe "write/3 to the URL" do
+    test "a host with a port and a path: the parts and the URL rebuilt" do
+      v =
+        front()
+        |> write!(%{"in" => "url", "name" => "host"}, "backend.example:8443")
+        |> write!(%{"in" => "url", "name" => "path"}, "/api/x")
+
+      assert Map.take(v.request, [:host, :port, :scheme, :path, :url]) == %{
+               host: "backend.example",
+               port: 8443,
+               scheme: "https",
+               path: "/api/x",
+               url: "https://backend.example:8443/api/x?debug=1&a=b&a=c"
+             }
+    end
+
+    test "the whole URL, an IPv6 host kept in brackets" do
+      v = write!(front(), %{"in" => "url"}, "http://[::1]:8080/p?q=1")
+
+      assert Map.take(v.request, [:host, :port, :scheme, :path, :query_string, :url]) == %{
+               host: "[::1]",
+               port: 8080,
+               scheme: "http",
+               path: "/p",
+               query_string: "q=1",
+               url: "http://[::1]:8080/p?q=1"
+             }
+
+      assert Location.read(parse!(%{"in" => "url", "name" => "host"}), v) == {:ok, "::1"}
+    end
+
+    test "the query and the port removed, the scheme switched" do
+      v =
+        front()
+        |> write!(%{"in" => "url", "name" => "query"}, :remove)
+        |> write!(%{"in" => "url", "name" => "port"}, :remove)
+        |> write!(%{"in" => "url", "name" => "scheme"}, "http")
+
+      assert Map.take(v.request, [:port, :query_string, :url]) ==
+               %{port: nil, query_string: "", url: "http://front.example/x"}
+    end
+
+    test "refuses what would break the request line, and the response side" do
+      assert {:error, "URL host: " <> _} =
+               Location.write(parse!(%{"in" => "url", "name" => "host"}), "a@b", front())
+
+      assert {:error, "URL path: " <> _} =
+               Location.write(parse!(%{"in" => "url", "name" => "path"}), "x y", front())
+
+      assert {:error, _} =
+               Location.allowed(parse!(%{"in" => "url", "name" => "path"}), :response, :write)
     end
   end
 end

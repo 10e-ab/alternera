@@ -272,7 +272,7 @@ defmodule AlterneraProxy.Integration.Pipelines.PortRoutingTest do
 
       {:ok, transformed, _applied} = Pipelines.Engine.apply_pipelines(request, tenant_id)
 
-      assert transformed.host == "localhost:8112"
+      assert transformed.host == "localhost"
       assert transformed.port == 8112
 
       assert transformed.scheme == "https",

@@ -479,7 +479,10 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       assert {:error, _} = read(%{"in" => "upstream", "name" => "url"}, nil)
     end
 
-    test "parsed strictly, read only, request side, each kind a masking part" do
+    # The URL is written only by a plugin with `writes_url: true` (the runner
+    # checks that) and only on the request; the method and the upstream are
+    # read only.
+    test "parsed strictly, request side, each kind a masking part" do
       assert {:error, _} = Location.parse(%{"in" => "url", "name" => "fragment"})
       assert {:error, _} = Location.parse(%{"in" => "upstream"})
       assert {:error, _} = Location.parse(%{"in" => "method", "name" => "x"})
@@ -492,11 +495,17 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
         location = loc(settings)
         assert Location.to_settings(location) == settings
         assert Location.side(location) == :request
-        assert {:error, _} = Location.allowed(location, :request, :write)
         assert :ok = Location.allowed(location, :response, :read)
-        assert {:error, _} = Location.write(location, "x", Location.empty_view())
+        assert {:error, _} = Location.allowed(location, :response, :write)
         assert Analysis.location_part(settings["in"]) == :url
+
+        if settings["in"] != "url" do
+          assert {:error, _} = Location.allowed(location, :request, :write)
+          assert {:error, _} = Location.write(location, "x", Location.empty_view())
+        end
       end
+
+      assert :ok = Location.allowed(loc(%{"in" => "url"}), :request, :write)
     end
   end
 

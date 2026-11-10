@@ -1,14 +1,21 @@
 defmodule AlterneraProxy.Pipelines.QueryParamTransformationTest do
   use AlterneraProxy.DataCase, async: true
 
-  alias AlterneraProxy.Plugins.Transform
+  alias AlterneraProxy.Pipelines.Runner
 
-  # Applies each map's `request_transformations` in turn, prepared the way a
-  # Rewrite step prepares them (`Transform.Head.prepare/1`).
+  # Each map's `request_transformations` as one Rewrite step, the steps in
+  # turn in one pipeline, run as the runner runs it.
   defp apply_request_rules(request, rules) do
-    Enum.reduce(rules, request, fn rule, acc ->
-      Transform.Head.apply_request(acc, Transform.Head.prepare(rule.request_transformations))
-    end)
+    steps =
+      for rule <- rules, rewrites = rule.request_transformations, rewrites not in [nil, []] do
+        %{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}
+      end
+
+    pipeline =
+      Map.merge(%{id: "p", name: "q", tenant_id: nil}, Runner.prepare(%{on_receive: steps}))
+
+    %Runner.Result{status: :cont, message: request} = Runner.run_request(pipeline, request)
+    request
   end
 
   describe "query parameter transformations" do

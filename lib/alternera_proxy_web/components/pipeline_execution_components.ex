@@ -2263,6 +2263,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             )}
           </div>
         </div>
+        <.step_changes
+          :if={row.changes != []}
+          id={"#{@id}-#{row.position}-changes"}
+          changes={row.changes}
+        />
         <%!-- The variables, the context the step wrote (spec 063, each as
              `context.<name>`) and the values it left for the later steps
              of its pipeline (`Plugin.StepOutputs`): `step_values/1`. --%>
@@ -2512,6 +2517,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       skipped: List.wrap(detail(step, :skipped_entries)),
       response: response,
       bodies: bodies,
+      changes: shown_changes(step, assigns.vars_scope, marks),
       vars:
         step
         |> shown_vars(assigns.vars_scope, marks)
@@ -2763,6 +2769,48 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       {Enum.find_index(@outcome_order, &(&1 == outcome)) || length(@outcome_order), outcome}
     end)
   end
+
+  # The step's Changes record (`Pipelines.Runner`), every phase's in order:
+  # each write that changed what its location held, as a row naming the
+  # location, the operation and the values before and after, masked under
+  # `scope` when one is given (`StepVars.shown_change/5`).
+  defp shown_changes(step, scope, marks) do
+    {tenant_id, scope} =
+      cond do
+        scope == nil -> {nil, :unmasked}
+        is_binary(scope) -> {scope, scope}
+        true -> {nil, scope}
+      end
+
+    [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
+    |> Enum.filter(&is_map/1)
+    |> Enum.flat_map(&List.wrap(detail(&1, :written)))
+    |> Enum.flat_map(fn change ->
+      at = detail(change, :at)
+
+      case is_map(at) && Location.parse(at) do
+        {:ok, location} ->
+          shown = &(&1 |> StepVars.shown_change(at, tenant_id, scope, marks) |> change_text())
+
+          [
+            %{
+              label: Location.describe(location),
+              op: to_string(detail(change, :op)),
+              old: shown.(detail(change, :old)),
+              new: shown.(detail(change, :new))
+            }
+          ]
+
+        _unknown ->
+          []
+      end
+    end)
+  end
+
+  defp change_text(nil), do: nil
+  defp change_text(%{"bytes" => bytes}) when is_integer(bytes), do: "#{bytes} bytes"
+  defp change_text(value) when is_binary(value), do: value
+  defp change_text(value), do: summary_text(value)
 
   # The variables after the step's last phase that wrote them, sorted by
   # name, as text: masked under `scope` when one is given.
@@ -3064,6 +3112,40 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         headers={value.headers}
         attrs={%{@data => value.name, "#{@data}-kind" => "headers"}}
       />
+    </div>
+    """
+  end
+
+  # What a step changed (`shown_changes/3`), one line each: where, then the
+  # value before and after. A value set where there was none reads as
+  # added, a removal by the value it took away.
+  attr :id, :string, required: true
+  attr :changes, :list, required: true
+
+  defp step_changes(assigns) do
+    assigns = assign(assigns, :indexed, Enum.with_index(assigns.changes))
+
+    ~H"""
+    <div id={@id} class="mt-1 ml-4 text-xs min-w-0">
+      <span class="text-gray-600 dark:text-gray-300">Changes</span>
+      <div
+        :for={{change, index} <- @indexed}
+        id={"#{@id}-#{index}"}
+        data-change={change.label}
+        data-change-op={change.op}
+        class="ml-1 break-all text-gray-600 dark:text-gray-300"
+      >
+        <span class="font-medium">{change.label}</span>
+        <%= cond do %>
+          <% change.new == nil -> %>
+            removed <span :if={change.old} class="font-mono line-through">{change.old}</span>
+          <% change.old == nil -> %>
+            added <span class="font-mono">{change.new}</span>
+          <% true -> %>
+            <span class="font-mono line-through">{change.old}</span>
+            → <span class="font-mono">{change.new}</span>
+        <% end %>
+      </div>
     </div>
     """
   end
@@ -3535,9 +3617,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   def outcome_class(_outcome),
     do: "alternera-pill-gray"
 
-  # What one step's plugin recorded. A Rewrite step records its rewrites
-  # (`transformations` on executions recorded before the Rewrite plugin), a
-  # Configuration step its overrides.
+  # What one step's plugin recorded. A Rewrite step recorded its rewrites
+  # before it became a call/3 plugin (`transformations` before the Rewrite
+  # plugin existed); it now records its writes as `written` (`step_changes/1`). A
+  # Configuration step records its overrides.
   defp render_step_summary(_id, key, details)
        when key in ["rewrites", "transformations"] and is_list(details) do
     assigns = %{details: details, key: key}

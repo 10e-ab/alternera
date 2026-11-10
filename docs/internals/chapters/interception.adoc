@@ -566,11 +566,8 @@ reads; it is not in `HttpUtils.request_facts/0`, which every script's
 so a step that reads the list twice pays twice.
 
 The request is the one the reading step sees, after earlier pipelines'
-Before steps. A response-side Rewrite resolves its values against the
-response with only `path`, `method`, `request_id` and `client_ip` of the
-forwarded request merged in (`Transform.Head`), so `${allowed_methods}`
-there is empty; Respond and Script read the view's request and get it in
-every section.
+Before steps. Rewrite, Respond and Script read the view's request and get
+it in every section.
 
 [[body-matching]]
 === Matching on the request body
@@ -1097,57 +1094,48 @@ does not name `sdk:`.
   the shape and hands each entry to the plugin's check; a message names
   the direction, the entry's noun and its 1-based position
   (`request rewrite 2: …`, `response action 1: …`). A request
-  Rewrite step takes the types `Plugins.Transform.Head` applies
-  (`protocol`, `rewrite_host`, `rewrite_url`, `headers`, `path`,
-  `rewrite`, `query`), a response one `headers` only; the type is checked
-  first, then the entry by `Plugins.Transform.Transformation.changeset/2`,
+  Rewrite step takes the types `protocol`, `rewrite_host`, `rewrite_url`,
+  `headers`, `path`, `rewrite` and `query`, a response one `headers`
+  only; the type is checked first, then that each text field is text,
   then the head grammar above; a `rewrite_url` target must also be an
   absolute `http` or `https` URL with a host and no space or control
   character, a `protocol` rewrite's `target_protocol` one of
-  `Transform.Head.protocols/0` and a `path` rewrite's `action` one of
-  `Transform.Head.path_actions/0`, since any other would do nothing. A Transform action is refused when it
-  carries a `type` and checked by `Plugins.Transform.Body.validate/1`.
-  Rewrite exports `request/3` and `response/3`, which run
-  `Plugins.Transform.Head`, and its `requirements/1` names `:request` for
-  a request step and `:response` for a response step with a
-  transformation. Its `init/1` keeps the stored `rewrites`, which the
-  step's summary records, and adds them prepared by `Head.prepare/1`
-  under `:prepared`: a `headers` rewrite split into its `add`, `set`,
-  `remove` and `modify` values, any other type with its stored map, so a
-  request looks no key up twice. Options prepared before `:prepared`
-  existed, embedded in a module compiled then, are prepared per request
-  until the tenant recompiles. A header value goes through
-  `HttpUtils.resolve_variables/2` (`${client_ip}`, `${request_id}`,
-  `${timestamp}`, `${method}`, `${path}`, and `${var.<name>}`, the
-  exchange variable from the data's `:pipeline_vars`, a non-string value
-  as JSON text and an unset one as nothing, or `${var.<name>.<path>}`,
-  the value at a dot path inside it: one regex, `@exchange_variable`,
-  takes the name and an optional tail after the first dot, which a name
-  cannot hold, and `JsonPath.dig/2` reads it, text decoded as JSON first,
-  a plain map walked by key, a path that leads nowhere as nothing; and
-  `${allowed_methods}`, see <<allowed-methods>>), which
-  returns a value without `${` as it is. On the response the request
-  facts `${path}`, `${method}`, `${request_id}`, `${client_ip}`,
-  `${client_cert.<field>}` and `${caller.<field>}` (read from its
-  `auth_info`) come
-  from the view's request, the request as forwarded, which
-  `Head.apply_response/6` puts beside the response for the resolve and
-  takes off again; a response step asks for the view only when a value
-  names one of them or a `${var.` (`Rewrite.exchange?/1`), so the step
-  without one stays on the plain path, and a value read without a view
-  gets `HttpUtils.request_fact/2`'s fallbacks (`/`, `GET`, a fresh request
-  id, `unknown`). Respond, Fail and a Script on the response read the
-  same request. The path costs a template
-  without one nothing measurable: the `${var.` short cut and the single
-  pass stay. On the request the variables ride on the request
-  (<<the-exchange>>); on the response `Rewrite.response/3` passes the
-  view's variables to `Transform.Head.apply_response/3`, and
-  `exchange?/1` asks for the view only for a response step one of whose
-  values names `${var.`. Context (spec 063) is not on the request: a
-  step of either side one of whose values names `${context.` asks for
-  the view, and `Rewrite` puts the view's context on the request (on the
-  response, with the request facts, as `:pipeline_context`) for the
-  resolve and takes it off again. Transform takes two more optional keys, `source`
+  `Rewrite.protocols/0` and a `path` rewrite's `action` one of
+  `Rewrite.path_actions/0`, since any other would do nothing. A Transform
+  action is refused when it carries a `type` and checked by
+  `Plugins.Transform.Body.validate/1`.
+  Rewrite is a `call/3` plugin (xref:plugins.adoc#plugin-sdk-call-shape[Inputs in, writes out])
+  with `writes_url: true`. Its `init/1` keeps the stored `rewrites` and
+  `indexed`, each with its place in the list, the place its templates
+  have in the signature. `call/3` turns each rewrite in order into
+  writes: a header added or set as its value, removed as `:remove`,
+  modified as `{:put_if_present, value}`; a query parameter added or
+  modified as its value, removed as `:remove`; a path computed from the
+  `url.path` it reads, given a leading `/`; a `rewrite_host` target as
+  `url.host` (with its port, or `url.port` removed when it names none)
+  and, for an internal name (`localhost`, `.internal`, `.local`) on a
+  TLS port (443 or one above 8000 ending in 443), `url.scheme` `https`,
+  any other scheme kept; a `rewrite_url` target as the whole `url`; a
+  `protocol` rewrite as `url.scheme`, a port that was the old scheme's
+  default (80, 443) moved to the new one's, except on a reverse site
+  (`upstream.url` reads other than the request's URL), where the port is
+  the client's and the scheme alone changes. Each rewrite sees the URL the
+  ones before it wrote (`Inputs.with_write/3`); nothing in the step reads
+  a header or query parameter back, so those skip the scratch. A header rewrite leaves
+  `Content-Length` and `Transfer-Encoding` to the proxy: it writes
+  neither and names them in its summary's `skipped`. The runner applies
+  the writes, makes the `Host` header follow a moved host or port, and
+  records the step's `written`. A header or query value is a template of
+  the signature at `["rewrites", index, key, name]`, resolved by
+  `Inputs.resolve/2` against the view as a Respond's is
+  (`Plugin.Template`: the request facts, `${var.…}`, `${context.…}`,
+  `${client_cert.…}`, `${caller.…}`, `${allowed_methods}`, the tenant's
+  variables); its secrecy is `:upstream`, so a secret reference resolves
+  on the request and is refused on the response, where the value goes to
+  the client. On the response the request facts are those of the request
+  as forwarded, the view's request. A step with a rewrite gets the view
+  (`Signature.exchange?/1`), and runs in its side's head phase, with
+  rewrites or without. Transform takes two more optional keys, `source`
   and `target`, `Plugin.Location` objects that default to the
   direction's whole body, and refuses one the direction may not read or
   write (`Location.allowed/3`). With both defaults (`in_place?`) it is the
@@ -3722,9 +3710,10 @@ splits a text on references first (`TenantVars.split/1`), resolves them
 in `data[:tenant_vars]`, and applies the `${…}` placeholders to the
 literal parts only, so a value is never read as a template;
 `Template.resolve/3` passes `allow_secret?: false` for Respond and Fail,
-and `Transform.Head.apply_response/5` for every response header. Rewrite
-query values and Transform action values resolve references only
-(`TenantVars.resolve!/4`), without `${…}`. The Request step tokenises its
+and for a response Rewrite's values (their secrecy is `:upstream`).
+A Rewrite's header and query values are templates of its signature, so
+both take `${…}` and references; Transform action values resolve
+references only (`TenantVars.resolve!/4`), without `${…}`. The Request step tokenises its
 path on both syntaxes and percent-encodes each value, so a secret
 reference in its URL goes out as `%7B%7Bsecret.NAME.TOKEN%7D%7D` (the
 step's summary shows it as the setting writes it, `shown_url`, and its
@@ -3736,7 +3725,7 @@ reference text. A reference that does not resolve raises
 `Plugin.UnresolvedVariableError` (Lua raises a tagged error the host maps
 the same way); `Runner.apply_plugin/3`, which every phase call and a
 task-run step go through, turns it into the step's failure of type
-`unresolved_variable`, and `Transform.Head`'s rescue re-raises it rather
+`unresolved_variable`, a Rewrite's included: it fails the step rather
 than skipping the rewrite.
 
 *Conditions.* `Matcher.condition_variables/2` gives a match, branch or
