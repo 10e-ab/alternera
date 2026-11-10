@@ -315,6 +315,24 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
       assert id == to_string(exchange.id)
     end
 
+    test "the host filter compares the URL's host only", ctx do
+      orders = mock(ctx, "orders")
+      ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://shop.test/orders?token=abc"})
+      ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://other.test/abc"})
+      changes = [%{test: "orders", text: text(ctx, orders)}]
+
+      assert {:ok, %{replayed: 1}} =
+               run(ctx, :replay_test_changes, %{changes: changes, host: "shop"})
+
+      assert {:ok, %{replayed: 0}} =
+               run(ctx, :replay_test_changes, %{changes: changes, host: "abc"})
+
+      assert {:error, message} =
+               run(ctx, :replay_test_changes, %{changes: changes, host: "shop.test/orders?token"})
+
+      assert Exception.message(message) =~ "not a URL"
+    end
+
     test "a masked reader cannot replay a row on a masked header", ctx do
       mock(ctx, "orders")
       viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)

@@ -641,7 +641,10 @@ after the change, and lists by id the exchanges that reach another test
 or the same mock with other answer fields. It reads no body, so a change
 with a request-body row is refused, and a caller who reads masked cannot
 replay a row on a header or query parameter the tenant masks, or on a
-URL's query string.
+URL's query string. Its `host` filter compares only the URL's authority
+(a SQL `substring` up to the first `/`, `?` or `#`) and refuses a value
+holding one of those, so the count it returns cannot probe a path or a
+query value.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while

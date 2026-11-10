@@ -157,7 +157,7 @@ defmodule AlterneraProxy.Mcp.TestRefactorTools do
       end
 
       argument :host, :string do
-        description "Only exchanges whose URL contains this"
+        description "Only exchanges whose URL's host (and port) contains this"
       end
 
       run fn input, context -> replay(input.arguments, context) end

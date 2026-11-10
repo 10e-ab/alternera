@@ -6,8 +6,9 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   them, and the exchanges where that differs.
 
   The exchanges are the tenant's newest (`exchanges`, at most #{200}) in
-  the last `hours`, optionally only those whose URL contains `host`, read
-  as the caller. Each request is matched as the matcher matches it
+  the last `hours`, optionally only those whose URL's host (and port)
+  contains `host`, read as the caller; the path and query are not
+  compared, so the count tells nothing about them. Each request is matched as the matcher matches it
   (`TestMatcher.matches?/2`: the host pattern, then every enabled
   condition row, variables substituted): the first enabled mock in
   priority order, else the first enabled spy. A request's test-id header is
@@ -53,7 +54,8 @@ defmodule AlterneraProxy.Mcp.TestReplay do
     scope = Explore.scope(Map.get(context, :actor), to_string(context.tenant))
     changed = Enum.filter(entries, & &1.changed)
 
-    with :ok <- readable(changed, scope),
+    with :ok <- host_filter(Keyword.get(opts, :host)),
+         :ok <- readable(changed, scope),
          {:ok, tests} <- Explore.read_tests(to_string(context.tenant), Map.get(context, :actor)),
          {:ok, exchanges} <- exchanges(context, count, hours, Keyword.get(opts, :host)) do
       before = candidates(tests)
@@ -267,7 +269,30 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   end
 
   defp by_host(query, blank) when blank in [nil, ""], do: query
-  defp by_host(query, host), do: Ash.Query.filter(query, contains(url, ^host))
+
+  # Only the URL's authority (between `://` and the first `/`, `?` or `#`)
+  # is compared, so the filter's count cannot probe a path or a masked
+  # query value.
+  defp by_host(query, host) do
+    pattern = "%" <> String.replace(host, ~w(\\ % _), &("\\" <> &1)) <> "%"
+
+    # The regex goes in as a parameter: a `?` in the fragment's text is
+    # read as a placeholder.
+    authority = "^[^:/?#]+://([^/?#]*)"
+
+    Ash.Query.filter(
+      query,
+      fragment("substring(? from ?) ILIKE ?", url, ^authority, ^pattern)
+    )
+  end
+
+  defp host_filter(blank) when blank in [nil, ""], do: :ok
+
+  defp host_filter(host) do
+    if String.match?(host, ~r{[/?#\s]}),
+      do: {:error, "host is a host name (and port), not a URL: leave out /, ? and #"},
+      else: :ok
+  end
 
   defp request(exchange) do
     uri = URI.parse(exchange.url || "")
