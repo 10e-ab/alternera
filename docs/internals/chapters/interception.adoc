@@ -1766,7 +1766,11 @@ guard pushed onto the exchange's `guards` (innermost first) and puts the
 list back after them, so a step's context carries every guard around it
 (`run_step_ready/6`), and a callee of a Call, For each or a script's
 `pipeline.call` inherits them, since its frame shares the exchange.
-Two steps read the list. `Plugins.Request` calls out, and its
+Three kinds of step read the list. A plugin's call out
+(`Plugin.Provisional.Outbound.call/3`, `Pipelines.OutboundCall.request/3`)
+passes it once per call, as one attempt below
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]).
+`Plugins.Request` calls out, and its
 `follow/6` passes each attempt and each redirect hop through
 `Guards.enter/3` before `ForwardCall.request/2` and reports what came back
 with `Guards.leave/2`, waiting no longer than the step's time left. A

@@ -329,7 +329,15 @@ whose step runs, the context's `plugin`, which the runner sets to the step's
 module; another plugin's id is refused with `invalid_request`. It builds the
 call with `opts[:timeout_ms]`, else the step's `time_left_ms`, else 10 s, the
 `send_traceparent` choice (`:tenant` by default) and the cap, else
-`ForwardCall.max_response_bytes/0`. `Outbound.recorded_body/2` reads a body
+`ForwardCall.max_response_bytes/0`. The call then passes the guards of the
+containers around the step, the context's `guards`
+(xref:index.adoc#guard-containers[Throttle and circuit breaker]):
+`Guards.enter/3` within its timeout, the time spent waiting taken off the
+call's, `Guards.leave/2` with what came back, and a refusal returned as
+`{:error, "throttled" | "circuit_open", message}` without the call being
+sent; a call whose time ran out while waiting gives its passes back as not
+sent and fails `timeout`, and so does a forward call that raises or exits,
+whose raise then goes on (`sent/3`). `Outbound.recorded_body/2` reads a body
 of a recorded exchange through `RecordedBody`, an exchange without one as
 empty.
 

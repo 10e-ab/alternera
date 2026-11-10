@@ -8,12 +8,21 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.ReservedUpstreamTestPlugin, as: TestPlugin
+
+  defmodule FailingCall do
+    def request(_call, _opts), do: {:error, "connection", "refused"}
+  end
+
+  defmodule RaisingCall do
+    def request(_call, _opts), do: raise("forward call crashed")
+  end
 
   defmodule StubCall do
     def request(call, opts) do
@@ -161,5 +170,71 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
 
   test "a recorded body: none reads as empty, a reason passes through" do
     assert Outbound.recorded_body(%{id: Uniq.UUID.uuid7()}, :request) == {:ok, ""}
+  end
+
+  describe "inside Throttle and Circuit breaker containers" do
+    defp guard(kind, settings) do
+      %{
+        kind: kind,
+        tenant_id: "tenant-outbound-guards",
+        name: "#{kind}-#{System.unique_integer([:positive])}",
+        settings: Guards.settings(kind, settings)
+      }
+    end
+
+    defp guarded(guards), do: Map.put(context(), :guards, guards)
+
+    test "an open breaker refuses the call circuit_open and nothing is sent" do
+      open = guard(:circuit_breaker, %{"failures" => 1, "open_ms" => 10_000})
+      {:ok, passes} = Guards.enter([open], 100)
+      Guards.leave(passes, {:response, 500, []})
+
+      assert {:error, "circuit_open", _message} =
+               Outbound.call(guarded([open]), request(), as: {:proxy_user, "user"})
+
+      refute_received {:forward_call, _call, _opts}
+    end
+
+    test "a call's outcome counts towards the breaker around it" do
+      breaker = guard(:circuit_breaker, %{"failures" => 1, "open_ms" => 10_000})
+      Application.put_env(:alternera_proxy, :forward_call, FailingCall)
+
+      assert {:error, "connection", _message} =
+               Outbound.call(guarded([breaker]), request(), as: {:proxy_user, "user"})
+
+      assert {:error, "circuit_open", _message, _retry_in_ms} = Guards.enter([breaker], 100)
+    end
+
+    test "a full throttle refuses the call throttled, and a free one lets it through" do
+      full = guard(:throttle, %{"max_concurrent" => 1, "max_wait_ms" => 50})
+      {:ok, holding} = Guards.enter([full], 100)
+
+      assert {:error, "throttled", _message} =
+               Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+
+      refute_received {:forward_call, _call, _opts}
+      Guards.leave(holding, {:response, 200, []})
+
+      assert {:ok, %{status: 204}} =
+               Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+
+      assert_received {:forward_call, call, _opts}
+      assert call.timeout_ms in 1..1_234
+      # The call gave its turn back.
+      assert {:ok, passes} = Guards.enter([full], 100)
+      Guards.leave(passes, {:response, 200, []})
+    end
+
+    test "a call that raises gives its turn back and the raise goes on" do
+      full = guard(:throttle, %{"max_concurrent" => 1, "max_wait_ms" => 50})
+      Application.put_env(:alternera_proxy, :forward_call, RaisingCall)
+
+      assert_raise RuntimeError, "forward call crashed", fn ->
+        Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
+      end
+
+      assert {:ok, passes} = Guards.enter([full], 100)
+      Guards.leave(passes, {:response, 200, []})
+    end
   end
 end
