@@ -281,14 +281,12 @@ defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
     assert %{count: 1, timed_out: false} = Grep.search([document], regex)
   end
 
-  test "a search past its time budget stops, saying so" do
+  test "a search past its time budget stops, saying so, within a document too" do
     {:ok, regex} = Grep.compile("x")
+    document = %{pipeline: "p", pipeline_id: "1", kind: :pipeline, text: "x\nx\nx"}
 
-    documents =
-      for i <- 1..3, do: %{pipeline: "p#{i}", pipeline_id: "#{i}", kind: :pipeline, text: "x"}
-
-    assert %{timed_out: true, count: count} = Grep.search(documents, regex, time_budget_ms: -1)
-    assert count < 3
+    assert %{timed_out: true, count: 0} = Grep.search([document], regex, time_budget_ms: -1)
+    assert %{timed_out: false, count: 3} = Grep.search([document], regex)
   end
 
   test "a pattern that does not compile, and an unknown kind, are refused", ctx do

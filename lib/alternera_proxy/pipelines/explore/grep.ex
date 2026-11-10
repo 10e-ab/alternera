@@ -65,18 +65,14 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
     limit = Keyword.get(opts, :limit, 100)
     deadline = now() + Keyword.get(opts, :time_budget_ms, @time_budget_ms)
 
-    {found, timed_out} =
-      Enum.reduce_while(documents, {[], false}, fn document, {acc, false} ->
-        if now() > deadline,
-          do: {:halt, {acc, true}},
-          else: {:cont, {[document_hits(document, regex, context) | acc], false}}
-      end)
+    # The deadline is checked before each line: a pattern that backtracks
+    # costs up to `@match_limit` steps on every line it tries.
+    {late, found} =
+      documents
+      |> Enum.flat_map(&document_hits(&1, regex, context, deadline))
+      |> Enum.split_with(&Map.get(&1, :late))
 
-    {skipped, hits} =
-      found
-      |> Enum.reverse()
-      |> List.flatten()
-      |> Enum.split_with(&Map.get(&1, :skipped))
+    {skipped, hits} = Enum.split_with(found, &Map.get(&1, :skipped))
 
     %{
       matches: Enum.take(hits, limit),
@@ -87,18 +83,18 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
       skipped_lines: length(skipped),
       # The search stopped at its time budget: the documents after it
       # were not searched.
-      timed_out: timed_out
+      timed_out: late != []
     }
   end
 
   defp now, do: System.monotonic_time(:millisecond)
 
-  defp document_hits(%{text: text} = document, regex, context) do
+  defp document_hits(%{text: text} = document, regex, context, deadline) do
     lines = String.split(text, "\n")
     places = places(lines, document.kind)
     indexed = lines |> Enum.with_index() |> Enum.zip(places)
 
-    for {{line, index}, place} <- indexed, hit = match(regex, line), hit != false do
+    for {{line, index}, place} <- indexed, hit = match(regex, line, deadline), hit != false do
       base = %{
         pipeline: document.pipeline,
         pipeline_id: document.pipeline_id,
@@ -114,7 +110,11 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
     end
   end
 
-  defp match(regex, line) do
+  defp match(regex, line, deadline) do
+    if now() > deadline, do: :late, else: run(regex, line)
+  end
+
+  defp run(regex, line) do
     case :re.run(head(line), regex.re_pattern, [
            {:match_limit, @match_limit},
            {:capture, :none},
@@ -140,6 +140,7 @@ defmodule AlterneraProxy.Pipelines.Explore.Grep do
   end
 
   defp mark(hit, :skipped), do: Map.put(hit, :skipped, true)
+  defp mark(hit, :late), do: Map.put(hit, :late, true)
   defp mark(hit, true), do: hit
 
   defp with_context(hit, _lines, _index, 0), do: hit
