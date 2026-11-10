@@ -142,7 +142,12 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   # would otherwise keep the turn until the exchange's process goes. Counted
   # as not sent, so a crash on our side never trips a breaker.
   defp sent(call, cap, passes) do
-    forward_call().request(call, cap: cap)
+    case forward_call().request(call, cap: cap) do
+      # A plugin gets the type and message; the exchange a failed call
+      # was recorded under is the Request step's (`ForwardCall.request/2`).
+      {:error, type, message, _call} -> {:error, type, message}
+      result -> result
+    end
   catch
     kind, reason ->
       CallAdapter.leave_all(passes, :not_sent, %{})

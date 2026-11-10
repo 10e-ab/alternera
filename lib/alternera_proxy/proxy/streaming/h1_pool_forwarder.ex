@@ -3056,6 +3056,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       client_cert: client_cert_of(state),
       body: <<>>,
       call_depth: Map.get(parsed, :call_depth, 0),
+      # A Request step's call: when its pipelines must be done
+      # (`Proxy.ForwardCall`), which bounds every step's time left.
+      call_deadline: call_deadline(state),
       # What the head declares, for the `has_request_body` condition: a
       # Content-Length above zero or a chunked transfer coding. The body
       # itself has not arrived, and a chunked one may still turn out empty.
@@ -3064,6 +3067,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     |> with_no_upstream(state)
     |> with_upstream_url(state)
   end
+
+  defp call_deadline(%{forward_call: %{deadline: deadline}}) when is_integer(deadline),
+    do: deadline
+
+  defp call_deadline(_state), do: nil
 
   defp client_cert_of(%{auth_info: %{client_cert: cert}}), do: cert
   defp client_cert_of(_state), do: nil

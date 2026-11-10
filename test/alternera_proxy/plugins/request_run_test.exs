@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxy.Plugins.Transform
@@ -23,19 +24,26 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
       [test | _] = Process.get(:"$callers")
       send(test, {:called, call})
 
-      {status, body} =
+      next =
         Agent.get_and_update(__MODULE__, fn
           [next | rest] -> {next, rest}
           [] -> {{200, ~s({"text":"hej"})}, []}
         end)
 
-      {:ok,
-       %{
-         status: status,
-         headers: [{"content-type", "application/json"}, {"x-trace", "t1"}],
-         body: body,
-         exchange_id: "call-exchange-1"
-       }}
+      case next do
+        # A call the forward side took and failed, as `ForwardCall` says it.
+        {:error, type, message, exchange_id} ->
+          {:error, type, message, %{exchange_id: exchange_id}}
+
+        {status, body} ->
+          {:ok,
+           %{
+             status: status,
+             headers: [{"content-type", "application/json"}, {"x-trace", "t1"}],
+             body: body,
+             exchange_id: "call-exchange-1"
+           }}
+      end
     end
   end
 
@@ -701,6 +709,39 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
                 {%{in: :vars, name: "status"}, 304},
                 {%{in: :vars, name: "type"}, "application/json"}
               ], %{status: 304}, _record} = Request.replay_recorded(opts, exchange)
+    end
+  end
+
+  describe "a call that does not come back with a response" do
+    test "stays on the failed step, with the exchange the forward side recorded it under" do
+      script([
+        {:error, "forward_pipeline_failed", "spin: the step was stopped", "call-exchange-9"}
+      ])
+
+      result = run([step("a", settings())], %{})
+
+      assert result.status == :error
+      assert %{type: "forward_pipeline_failed", status: 502} = result.error
+
+      assert %{outcome: :failed, summary: %{calls: [call], outbound_us: outbound_us}} =
+               outcome(result, "a")
+
+      assert %{exchange_id: "call-exchange-9", status: nil, attempt: 1, method: "POST"} = call
+      assert outbound_us == call.time_us
+      # Recorded on the step, not twice on its error.
+      refute Map.has_key?(Error.summary(result.error), :calls)
+    end
+
+    test "is given less than the step's time, so it ends before the step is stopped" do
+      script([{200, ~s({"text":"hej"})}])
+
+      run([step("a", settings())], %{})
+
+      assert_received {:called, call}
+      time_left = Runner.default_timeout_ms()
+      assert call.timeout_ms <= time_left - Request.call_reserve_ms(time_left)
+      assert Request.call_reserve_ms(10_000) == 500
+      assert Request.call_reserve_ms(1_000) == 100
     end
   end
 

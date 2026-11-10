@@ -2296,6 +2296,25 @@ with no budget left fails with `deadline` without running. The budgets
 ride from the request phase to the later ones in the request's
 `:pipeline_state` and the codec's exchange.
 
+An exchange that is a Request step's call has a wall-clock limit as
+well. `ForwardCall` gives its handler a `deadline` 250 ms before the
+call's own (a tenth of the call's time when that is less,
+`ForwardCall.handler_deadline/2`), the H1 forwarder puts it on the
+request as `call_deadline` (monotonic milliseconds) and `Runner.exchange/1`
+keeps it on the exchange for every phase. `run_step/3` takes
+`time_left_ms` as the least of the timeout, the budget and the time to
+that deadline (`call_left_us/1`); a step that would start past it fails
+with `deadline` without running. A slow step on the called side
+therefore fails there, the exchange is answered and recorded with its
+execution, and `ForwardCall` returns the failure before it would kill the
+handler. The Request step gives its calls less than its own time for
+the same reason: they end `Request.call_reserve_ms/1` (a tenth of the
+step's time left, at most 500 ms) before it, so the runner does not stop
+the step's task, and the handler linked to it, mid-call. The wait for
+the called side's upstream is not bounded this way: a call that runs out
+of time there still ends with the handler killed, its exchange row
+possibly incomplete.
+
 The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
 three ways. Script stops itself: its sandbox's wall clock is
@@ -2736,7 +2755,7 @@ dial, the pool, the recording.
 
 The handler's `:forward_call` option is `%{exchange_id,
 parent_exchange_id, trace_id, trace_flags, tracestate, secret_token,
-secrets, report: {pid, ref}}`, nil on every client connection:
+secrets, report: {pid, ref}, deadline}`, nil on every client connection:
 
 * `exchange_id` is the id the call's exchange is recorded under, minted
   by `ForwardCall` and used by the first request of the connection
@@ -2766,8 +2785,17 @@ secrets, report: {pid, ref}}`, nil on every client connection:
   `ForwardCall` waits for the handler to exit (the call's time left,
   at least 100 ms and at most 1,000 ms; a handler still running then is
   killed, with a warning when a response had been read), takes the
-  report and returns `{:error, type, message}`. Without one, the
-  response read to the close is the result, whatever its status.
+  report and returns `{:error, type, message, %{exchange_id: id}}`: the
+  handler took the call, so the failure has an exchange, which the
+  Request step's `calls` entry links to and which the step keeps on its
+  summary when it fails (`Runner.Error`'s `calls`). A failure before the
+  handler started (depth, URL, headers, grant) is `{:error, type,
+  message}`, and `Pipelines.OutboundCall` gives a plugin's call that
+  shape always. Without a report, the response read to the close is
+  the result, whatever its status.
+* `deadline` is when the forward side's pipelines must be done
+  (<<pipeline-time>>): the forwarder puts it on the request as
+  `call_deadline`.
 * `retry_permitted?/2` answers false: the step's retry policy wraps the
   call, and the forward side does not retry it again.
 

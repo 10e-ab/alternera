@@ -72,7 +72,16 @@ defmodule AlterneraProxy.Plugins.Request do
   not retry a call again (one level).
 
   The summary carries `calls` (each call's exchange id, method, URL,
-  status, time and attempt) and `attempts` (FR-050).
+  status, time and attempt) and `attempts` (FR-050). A failed step keeps
+  its `calls` on its summary too (`error.calls`), and a call that failed
+  after the forward side took it names the exchange it was recorded under,
+  so what the called side did is found from the step either way.
+
+  The calls end a moment before the step's own time (`call_reserve_ms/1`):
+  the forward side's pipelines get less still (`Proxy.ForwardCall`), so a
+  slow step there fails there and the call comes back as a failure with
+  its exchange, instead of the runner stopping this step with the call
+  unrecorded.
 
   ## The trace
 
@@ -947,7 +956,8 @@ defmodule AlterneraProxy.Plugins.Request do
 
   defp call(opts, context) do
     view = Map.get(context, :view) || Location.empty_view()
-    deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
+    time_left = Map.get(context, :time_left_ms, 10_000)
+    deadline = System.monotonic_time(:millisecond) + time_left - call_reserve_ms(time_left)
 
     with {:ok, request} <- resolve_call(opts, context, view),
          {:ok, sent, profile, token_us} <- with_token(request, opts, nil) do
@@ -963,9 +973,10 @@ defmodule AlterneraProxy.Plugins.Request do
         |> renewed(request, sent, opts, profile, deadline, token_us)
 
       outbound_us = outbound_us(calls) + token_us
+      calls = Enum.reverse(calls)
 
       summary = %{
-        calls: Enum.reverse(calls),
+        calls: calls,
         attempts: length(calls),
         fingerprint: fingerprint(request),
         outbound_us: outbound_us
@@ -989,7 +1000,8 @@ defmodule AlterneraProxy.Plugins.Request do
             |> Map.merge(%{
               request: call_details(request),
               response: response_details(response),
-              outbound_us: outbound_us
+              outbound_us: outbound_us,
+              calls: calls
             })
 
           {:error, type, message, extra}
@@ -998,13 +1010,22 @@ defmodule AlterneraProxy.Plugins.Request do
         # again (`CallAdapter.enter_all/2`).
         {:error, type, message, %{} = refusal} ->
           {:error, type, message,
-           Map.merge(refusal, %{request: call_details(request), outbound_us: outbound_us})}
+           Map.merge(refusal, %{
+             request: call_details(request),
+             outbound_us: outbound_us,
+             calls: calls
+           })}
 
         # A failure without a response (`connection`, `timeout`, …) carries
         # the call it was making, and its status when it has one.
         {:error, type, message, status} ->
           {:error, type, message,
-           %{status: status, request: call_details(request), outbound_us: outbound_us}}
+           %{
+             status: status,
+             request: call_details(request),
+             outbound_us: outbound_us,
+             calls: calls
+           }}
       end
     else
       {:error, "auth_failed", message, request} ->
@@ -1351,12 +1372,14 @@ defmodule AlterneraProxy.Plugins.Request do
         case result do
           {:ok, response} -> settle(response, request, opts, deadline, attempt, hops, calls)
           {:error, type, message} -> {{:error, type, message, error_status(type)}, calls}
+          {:error, type, message, %{}} -> {{:error, type, message, error_status(type)}, calls}
         end
     end
   end
 
   defp guard_outcome({:ok, response}), do: {:response, response.status, response.headers}
   defp guard_outcome({:error, type, _message}), do: {:error, type}
+  defp guard_outcome({:error, type, _message, _call}), do: {:error, type}
 
   # The pause a 429 or 503 asks for before the next attempt; 0 for any other.
   defp retry_after_ms({:error, "http_status", _message, status, response}),
@@ -1666,6 +1689,7 @@ defmodule AlterneraProxy.Plugins.Request do
     {status, exchange_id} =
       case result do
         {:ok, response} -> {response.status, response.exchange_id}
+        {:error, _type, _message, %{exchange_id: exchange_id}} -> {nil, exchange_id}
         {:error, _type, _message} -> {nil, nil}
       end
 
@@ -1685,6 +1709,15 @@ defmodule AlterneraProxy.Plugins.Request do
   defp outbound_us(calls), do: calls |> Enum.map(&Map.get(&1, :time_us, 0)) |> Enum.sum()
 
   defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  # How long before the step's own time is up its calls must be done: a
+  # tenth of that time, at most `@call_reserve_ms`, for the step to read
+  # what came back and return before the runner stops it.
+  @call_reserve_ms 500
+
+  @doc false
+  @spec call_reserve_ms(non_neg_integer()) :: non_neg_integer()
+  def call_reserve_ms(time_left_ms), do: min(@call_reserve_ms, div(time_left_ms, 10))
 
   ## The editor and the reference
 
