@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Plugins.TransformTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.{Rewrite, Transform}
   alias AlterneraProxy.Plugins.Transform.Body
 
@@ -38,6 +39,16 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   defp response(list), do: %{"direction" => "response", "rewrites" => list}
   defp request_actions(list), do: %{"direction" => "request", "actions" => list}
   defp response_actions(list), do: %{"direction" => "response", "actions" => list}
+
+  # A Transform step's phase follows from its signature (`Plugin.Shape`).
+  defp transform_phase(settings) do
+    {:ok, opts} = Transform.init(settings)
+    Shape.requirements(Transform, opts, Shape.extras(Transform, settings))
+  end
+
+  # A body phase run as the runner runs a held body (`Plugin.Shape`).
+  defp run_body(settings, phase, body),
+    do: PluginTest.run_step(PluginTest.step!(Transform, settings), phase, body)
 
   describe "settings shared by both plugins" do
     test "accept the stored list form; a missing list is empty" do
@@ -249,17 +260,14 @@ defmodule AlterneraProxy.Plugins.TransformTest do
       refute function_exported?(Rewrite, :request_body, 3)
       refute function_exported?(Rewrite, :response_body, 3)
 
-      {:ok, in_body} = Transform.init(%{"direction" => "request", "actions" => [@request_body]})
-      assert Transform.requirements(in_body) == [:request_body]
+      assert transform_phase(%{"direction" => "request", "actions" => [@request_body]}) ==
+               [:request_body]
 
-      {:ok, head_only} =
-        Transform.init(%{
-          "direction" => "request",
-          "source" => %{"in" => "request_headers", "name" => "X-A"},
-          "target" => %{"in" => "vars", "name" => "a"}
-        })
-
-      assert Transform.requirements(head_only) == [:request]
+      assert transform_phase(%{
+               "direction" => "request",
+               "source" => %{"in" => "request_headers", "name" => "X-A"},
+               "target" => %{"in" => "vars", "name" => "a"}
+             }) == [:request]
     end
   end
 
@@ -277,35 +285,36 @@ defmodule AlterneraProxy.Plugins.TransformTest do
       end
     end
 
+    # A step with no work touches nothing: it runs in its side's head phase,
+    # holding no body, and writes nothing.
     test "Transform: the body of its side, only when it has work" do
-      {:ok, none} = Transform.init(request_actions([]))
-      {:ok, request_body} = Transform.init(request_actions([@request_body]))
-      {:ok, response_body} = Transform.init(response_actions([@response_body]))
+      assert transform_phase(request_actions([])) == [:request]
+      assert transform_phase(request_actions([@request_body])) == [:request_body]
+      assert transform_phase(response_actions([@response_body])) == [:response_body]
 
-      assert Transform.requirements(none) == []
-      assert Transform.requirements(request_body) == [:request_body]
-      assert Transform.requirements(response_body) == [:response_body]
+      assert {:cont, %{}, %{writes: []}} =
+               PluginTest.run_step(
+                 PluginTest.step!(Transform, request_actions([])),
+                 :request,
+                 %{headers: %{}}
+               )
     end
   end
 
   describe "body phases" do
     test "apply Transform.Body" do
-      {:ok, request_opts} = Transform.init(request_actions([@request_body]))
-      {:ok, response_opts} = Transform.init(response_actions([@response_body]))
-
       assert {:ok, "hello!", %{}} =
-               Transform.request_body("hello", request_opts, %{@context | phase: :request_body})
+               run_body(request_actions([@request_body]), :request_body, "hello")
 
       assert {:ok, "new", %{}} =
-               Transform.response_body("old", response_opts, %{@context | phase: :response_body})
+               run_body(response_actions([@response_body]), :response_body, "old")
     end
 
     test "a transformation the body cannot take is reported, the body kept" do
       json_set = %{"action" => "json_set", "field" => "a", "value" => "1"}
-      {:ok, opts} = Transform.init(request_actions([json_set]))
 
       assert {:ok, "not json", %{skipped: [_ | _]}} =
-               Transform.request_body("not json", opts, %{@context | phase: :request_body})
+               run_body(request_actions([json_set]), :request_body, "not json")
     end
   end
 
@@ -346,7 +355,7 @@ defmodule AlterneraProxy.Plugins.TransformTest do
                Transform.stream_init(typed, %{@context | phase: :request_body})
     end
 
-    test "holds for another action, a From or To, a secret in a value, or no actions" do
+    test "holds for another action, a From or To, or a secret in a value" do
       regex = %{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}
       {:ok, opts} = Transform.init(request_actions([@request_body, regex]))
       assert {:holds, reason} = Transform.streams?(opts)
@@ -363,8 +372,9 @@ defmodule AlterneraProxy.Plugins.TransformTest do
       {:ok, secreted} = Transform.init(request_actions([secret]))
       assert {:holds, "a value names a secret"} = Transform.streams?(secreted)
 
+      # Without actions a step on its own body passes it on as it streams.
       {:ok, empty} = Transform.init(request_actions([]))
-      assert {:holds, "no actions"} = Transform.streams?(empty)
+      assert Transform.streams?(empty) == true
 
       # An atom-keyed action is read the same way.
       atom_keyed = %{secreted | actions: [%{action: "append", value: "{{secret.KEY}}"}]}
@@ -383,9 +393,7 @@ defmodule AlterneraProxy.Plugins.TransformTest do
       for list <- lists, cut <- [["body"], ["bo", "dy"], ["", "b", "ody", ""]] do
         actions = Enum.map(list, &%{"action" => &1, "value" => values[&1]})
         {:ok, opts} = Transform.init(request_actions(actions))
-
-        {:ok, whole, _summary} =
-          Transform.request_body("body", opts, %{@context | phase: :request_body})
+        {:ok, whole, _summary} = run_body(request_actions(actions), :request_body, "body")
 
         {streamed, summary} = filter_run(opts, cut)
         assert streamed == whole, "#{inspect(list)} over #{inspect(cut)}"
@@ -413,15 +421,15 @@ defmodule AlterneraProxy.Plugins.TransformTest do
     end
 
     test "goes with the body the step writes" do
-      {:ok, opts} = Transform.init(typed(response_actions([@response_body]), "text/plain"))
-
       assert {:ok, "new", %{skipped: []}, %{content_type: "text/plain"}} =
-               Transform.response_body("old", opts, %{@context | phase: :response_body})
-
-      {:ok, plain} = Transform.init(response_actions([@response_body]))
+               run_body(
+                 typed(response_actions([@response_body]), "text/plain"),
+                 :response_body,
+                 "old"
+               )
 
       assert {:ok, "new", %{skipped: []}} =
-               Transform.response_body("old", plain, %{@context | phase: :response_body})
+               run_body(response_actions([@response_body]), :response_body, "old")
     end
 
     test "describe/1 names it" do

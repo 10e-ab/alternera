@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Transform
 
   defp step(settings), do: %{"plugin" => "transform", "settings" => settings}
@@ -65,10 +66,11 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
     end
 
     test "source and target default to the direction's whole body" do
-      {:ok, opts} = Transform.init(%{"direction" => "response", "actions" => []})
+      settings = %{"direction" => "response", "actions" => []}
+      {:ok, opts} = Transform.init(settings)
       assert opts.source == %{in: :response_body, path: nil}
       assert opts.target == opts.source
-      refute Transform.exchange?(opts)
+      refute Shape.flag(Transform, :exchange?, opts, Shape.extras(Transform, settings))
     end
 
     test "the direction bounds them" do
@@ -89,15 +91,16 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
     end
 
     test "a response step reading the request body keeps it" do
-      {:ok, opts} =
-        Transform.init(%{
-          "direction" => "response",
-          "source" => %{"in" => "request_body", "path" => "id"},
-          "target" => %{"in" => "response_headers", "name" => "X-Id"}
-        })
+      settings = %{
+        "direction" => "response",
+        "source" => %{"in" => "request_body", "path" => "id"},
+        "target" => %{"in" => "response_headers", "name" => "X-Id"}
+      }
 
-      assert Transform.keeps_request_body?(opts)
-      assert Transform.requirements(opts) == [:response]
+      {:ok, opts} = Transform.init(settings)
+      extras = Shape.extras(Transform, settings)
+      assert Shape.flag(Transform, :keeps_request_body?, opts, extras)
+      assert Shape.requirements(Transform, opts, extras) == [:response]
     end
   end
 
@@ -298,5 +301,48 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
       assert %Result{status: :error, body: "plain", outcomes: [[%{outcome: :failed}]]} =
                Runner.run_body([p], :request_body, "plain", nil, Runner.exchange(@request))
     end)
+  end
+
+  # `writes_url: true`: a request step may write the URL, the Host header
+  # following a new host (`Pipelines.Runner`).
+  test "a request step writes a part of the URL" do
+    p =
+      pipeline(:on_receive, [
+        %{
+          "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+          "target" => %{"in" => "url", "name" => "path"},
+          "actions" => [%{"action" => "prepend", "value" => "/users/"}]
+        }
+      ])
+
+    request = Map.merge(@request, %{scheme: "http", host: "h", port: 80, path: "/p"})
+
+    assert %Result{status: :cont, message: message} = Runner.run_request(p, request)
+    assert message.path == "/users/42"
+    assert message.url == "http://h/users/42?page=2"
+  end
+
+  test "a step that reads the request body cannot write the URL" do
+    assert {:error,
+            ["Transform: a step that reads the request body cannot write the URL path" <> _]} =
+             Transform.init(%{
+               "direction" => "request",
+               "source" => %{"in" => "request_body", "path" => "id"},
+               "target" => %{"in" => "url", "name" => "path"}
+             })
+  end
+
+  test "an action's value takes ${…} references, resolved as the step runs" do
+    p =
+      pipeline(:on_receive, [
+        %{
+          "source" => %{"in" => "request_headers", "name" => "X-User-Id"},
+          "target" => %{"in" => "vars", "name" => "user"},
+          "actions" => [%{"action" => "append", "value" => "@${path}"}]
+        }
+      ])
+
+    request = Map.put(@request, :path, "/p")
+    assert %Result{exchange: %{vars: %{"user" => "42@/p"}}} = Runner.run_request(p, request)
   end
 end

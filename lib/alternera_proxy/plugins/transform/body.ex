@@ -48,12 +48,12 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   A JSON transformation of a body that is not a JSON object, a `json_set`
   through an array index that does not exist, a `json_rename` of a field
   that does not exist, a `regex_replace` whose
-  pattern does not compile, or one that exceeds `RegexCache`'s backtracking
+  pattern does not compile, or one that exceeds `Transform.Regex`'s backtracking
   limit is skipped, and reported (`apply/2`).
   """
 
   alias AlterneraProxy.Plugin.JsonPath
-  alias AlterneraProxy.RegexCache
+  alias AlterneraProxy.Plugins.Transform.Regex, as: SafeRegex
   alias Jason.OrderedObject
 
   @actions ~w(replace append prepend regex_replace json_set json_remove json_rename json_merge)
@@ -88,6 +88,10 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   end
 
   @streaming ~w(replace append prepend)
+
+  @doc "An action's name as text, from either key form."
+  @spec action_name(map()) :: String.t()
+  def action_name(action), do: to_string(Map.get(action, "action") || Map.get(action, :action))
 
   @doc "The actions that can work on a body as it passes (`filter/1`)."
   @spec streaming_actions() :: [String.t()]
@@ -134,7 +138,7 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
         {:error, "regex_replace needs a pattern"}
 
       pattern ->
-        case RegexCache.compile(to_string(pattern)) do
+        case SafeRegex.compile(to_string(pattern)) do
           {:ok, _regex} ->
             :ok
 
@@ -176,14 +180,14 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   defp apply_one("append", body, t), do: {:ok, body <> value(t)}
   defp apply_one("prepend", body, t), do: {:ok, value(t) <> body}
 
-  # Through `RegexCache.safe_replace/3`: the pattern is tenant-authored and
+  # Through `Transform.Regex.safe_replace/3`: the pattern is tenant-authored and
   # runs on whole bodies, so it gets the same backtracking limit as every
   # other user pattern.
   defp apply_one("regex_replace", body, t) do
     pattern = to_string(Map.get(t, "pattern") || "")
     replacement = to_string(Map.get(t, "replacement") || "")
 
-    case RegexCache.safe_replace(pattern, body, replacement) do
+    case SafeRegex.safe_replace(pattern, body, replacement) do
       {:ok, new_body} ->
         {:ok, new_body}
 

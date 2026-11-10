@@ -181,8 +181,11 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   defp body_call(module, body, opts, extras, context) do
     inputs = Inputs.new(Map.get(context, :view), extras.signature)
+    body_result(module, inputs, body, module.call(inputs, opts, context), extras, context)
+  end
 
-    case module.call(inputs, opts, context) do
+  defp body_result(module, inputs, body, result, extras, context) do
+    case result do
       {:ok, writes} ->
         written(module, inputs, writes, fn -> {:ok, body, %{}, %{writes: writes}} end)
 
@@ -197,7 +200,37 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       other ->
         common(module, inputs, other, extras)
     end
+    |> content_typed(context)
   end
+
+  # The one header a body step writes is the message's `Content-Type`: the
+  # head goes out with the body's content type, which the runner checks
+  # and the codec writes (as a stream's start writes it), so the write
+  # becomes the body's `content_type`, the last one winning.
+  defp content_typed({:ok, body, summary, %{writes: [_ | _] = writes} = extras}, context) do
+    headers = body_headers(Map.get(context, :phase))
+
+    case Enum.split_with(writes, &content_type_write?(&1, headers)) do
+      {[], _writes} ->
+        {:ok, body, summary, extras}
+
+      {typed, writes} ->
+        {_location, type} = List.last(typed)
+        {:ok, body, summary, Map.merge(extras, %{writes: writes, content_type: type})}
+    end
+  end
+
+  defp content_typed(result, _context), do: result
+
+  defp body_headers(:request_body), do: :request_headers
+  defp body_headers(:response_body), do: :response_headers
+  defp body_headers(_phase), do: nil
+
+  defp content_type_write?({%{in: kind, name: name}, value}, kind)
+       when is_binary(name) and byte_size(name) == 12 and is_binary(value),
+       do: String.downcase(name) == "content-type"
+
+  defp content_type_write?(_write, _headers), do: false
 
   # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`
   # or both, and nothing else.
@@ -648,10 +681,18 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     # cap per piece, the reasons of a whole body): `body_held?` says so.
     context = Map.put(context, :body_held?, true)
 
-    case started(module, module.call(inputs, opts, context)) do
-      {:ok, first, filter} -> held_feed(body, first, filter, nil)
-      {:ok, first, filter, %{content_type: type}} -> held_feed(body, first, filter, type)
-      other -> other
+    # Its call/3 may answer as any body step does, for settings that do
+    # not stream (`stream_hold/1`): only a stream is fed the body.
+    case module.call(inputs, opts, context) do
+      {:stream, _first, _filter, _writes} = stream ->
+        case started(module, stream) do
+          {:ok, first, filter} -> held_feed(body, first, filter, nil)
+          {:ok, first, filter, %{content_type: type}} -> held_feed(body, first, filter, type)
+          other -> other
+        end
+
+      other ->
+        body_result(module, inputs, body, other, extras, context)
     end
   end
 

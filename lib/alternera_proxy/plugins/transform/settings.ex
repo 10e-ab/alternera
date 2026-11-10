@@ -216,10 +216,4 @@ defmodule AlterneraProxy.Plugins.Transform.Settings do
       :error -> Map.get(map, atom_key)
     end
   end
-
-  @doc "The errors of a changeset as one line (`field message, …`)."
-  @spec format_changeset_errors(Ecto.Changeset.t()) :: String.t()
-  def format_changeset_errors(changeset) do
-    Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
-  end
 end

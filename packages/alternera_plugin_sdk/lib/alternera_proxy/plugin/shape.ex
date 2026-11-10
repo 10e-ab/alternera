@@ -121,14 +121,12 @@ defmodule AlterneraProxy.Plugin.Shape do
     cond do
       of(module) == :phases -> Enum.filter(@phases, &function_exported?(module, &1, 3))
       holds?(module) -> [:request]
-      streams?(module) -> [:request_body, :response_body]
+      # A streaming plugin's phase follows from its signature too: a step on
+      # its own body streams, one of its settings that touches no body
+      # (Transform's header to a variable) runs in a head phase.
       true -> @phases
     end
   end
-
-  # A streaming plugin (`use AlterneraProxy.Plugin, streams: true`) works on
-  # its own body only.
-  defp streams?(module), do: of(module) == :call and Map.get(module.__call__(), :streams?, false)
 
   @doc "Whether the plugin may run in `phase`."
   @spec phase?(module(), atom()) :: boolean()

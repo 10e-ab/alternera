@@ -15,6 +15,8 @@ defmodule AlterneraProxy.RegexCallSitesTest do
 
   @own_patterns %{
     "lib/alternera_proxy/regex_cache.ex" => "the helper itself",
+    "lib/alternera_proxy/plugins/transform/regex.ex" =>
+      "Transform's own helper, under RegexCache's match limit",
     "lib/alternera_proxy_web/ash_json_api_router.ex" => "a literal on the following line",
     "lib/alternera_proxy_web/user_docs/" => "the guide's own patterns; a search token is escaped",
     "lib/alternera_proxy_web/live/proxy_monitor/web_socket_messages_tab.ex" =>

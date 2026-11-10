@@ -464,7 +464,18 @@ invalid), and a skip keeps it. `use` generates the host's form,
 `streams?/1`, `stream_init/2`, `stream_chunk/2`, `stream_finish/1` and
 `stream_abort/2` (xref:index.adoc#streaming-steps[streaming steps]). An
 optional `stream_hold(opts)` returns a reason the step must hold the body
-with these opts, or `nil`.
+with these opts, or `nil`. A step that holds may answer `call/3` as any
+step does (`{:ok, writes, …}`, a skip, a failure) instead of a stream:
+only a stream is fed the body (Transform's step with a source or target
+elsewhere than its body). A streaming plugin runs in whichever phase its
+signature gives it, a head phase included, where it answers as any step
+does.
+
+A body step's write of its own message's `Content-Type` header
+(<<plugin-sdk-call-shape>>) is the body's content type: `CallAdapter`
+takes it out of the step's writes and hands it on as such, which the
+runner checks (`Plugin.check_content_type/1`) and the codec writes into
+the head, as a stream's start writes it; the last one wins.
 
 The signature does not add the plugin's own body: a streaming plugin
 reads and writes it, and says so in `signature/2` with

@@ -28,58 +28,78 @@ defmodule AlterneraProxy.Plugins.Transform do
 
   The direction bounds them (`Location.allowed/3`): a request step reads
   and writes the request and the variables; a response step reads
-  everything and writes the response and the variables. The actions work
-  on text: a value that is not a string (a JSON value read by path, a
+  everything and writes the response and the variables. A request step
+  may write the URL (`writes_url: true`), unless it reads the request
+  body, which arrives after the request line is set. The actions work on
+  text: a value that is not a string (a JSON value read by path, a
   variable) is handed to them as JSON and read back as JSON when it still
-  is. A source with nothing there skips the step, saying which. A variable,
-  context name or outer pipeline parameter written from a header is marked
-  as that header (`header_vars`, `Pipelines.StepVars`), all of the variable
-  when the target is a path inside it, and so is the `body` output
-  (`header_outputs`).
+  is. A source with nothing there skips the step, saying which. A
+  variable, context name or outer pipeline parameter written from a
+  header is marked as that header (`header_vars`, `Pipelines.StepVars`),
+  all of the variable when the target is a path inside it, and so is the
+  `body` output (`header_outputs`).
 
-  ## Phases
+  ## The plugin model
 
-  A step whose source or target is its direction's body runs in that body
-  phase, `request_body/3` or `response_body/3`, on the decoded body: a
-  codec holds a body only for a step that asks, and whether it is held at
-  all is the tenant's `body_transformations_enabled`, within
-  `body_inspect_max_bytes` (`Proxy.Streaming.BodyRewrite`). Any other step
+  The step is a `call/3` step. Its signature (`Plugin.Signature`) reads
+  `source` and writes `target`, both from the schema's roles; a default
+  (absent) one is its direction's body, which `signature/2` adds. The
+  action values are templates. So the phase follows from the signature: a
+  step that reads or writes its direction's body runs in that body phase,
+  on the decoded body, held only when the tenant's
+  `body_transformations_enabled` allows it, within
+  `body_inspect_max_bytes` (`Proxy.Streaming.BodyRewrite`); any other step
   runs in the head phase of its direction and holds no body. A response
-  step that reads the request body has it kept until the response
-  (`keeps_request_body?/1`). A step that changes nothing (its source is
-  its target and it has no actions) runs in no phase.
+  step that reads the request body has it kept until the response.
+
+  A step on its own whole body streams through `Transform.Filter`
+  (`Plugin.BodyFilter`): `replace`, `append` and `prepend` go before and
+  after the body, which passes as it comes. Any other action needs the
+  whole body, and so does a value naming a secret (a held request body has
+  its secret references resolved as it leaves the proxy, a streamed one
+  would not): `stream_hold/1` says why, and the filter applies the actions
+  at its finish. A step with a source or target elsewhere holds too, and
+  answers writes: the result goes out as its `body` output, which the
+  step's To row (its `target`) writes; a step without a `target` writes
+  its direction's body itself.
 
   ## Content type
 
   `content_type` names the `Content-Type` the message goes on with once
   the step has written its direction's body, for a step whose actions
   change the body's format (a `replace` that puts JSON in place of XML).
-  It is handed to the runner as the Script's second return value is
-  (`Runner`'s `extra_content_type/2`), checked the same way
-  (`AlterneraProxy.Plugin.check_content_type/1`), and the codec writes it
-  into the head (`Proxy.Streaming.BodyRewrite.put_content_type/2`). A
-  step whose target is not its direction's body ignores it, as the Script
-  does for any other target. Without one the header stays as it was.
+  It is the one header a body step writes: a stream's start writes it, and
+  a held step's write of it becomes the body's content type
+  (`Plugin.CallAdapter`), checked with
+  `AlterneraProxy.Plugin.check_content_type/1`, which the codec writes into
+  the head (`Proxy.Streaming.BodyRewrite.put_content_type/2`). A step whose
+  target is not its direction's body ignores it. Without one the header
+  stays as it was.
   """
 
   use AlterneraProxy.Plugin,
     id: "transform",
     directional: true,
+    streams: true,
+    writes_url: true,
     name: "Transform",
     description:
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",
     feature: nil
 
-  alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Transform.Body
+  alias AlterneraProxy.Plugins.Transform.Filter
   alias AlterneraProxy.Plugins.Transform.Settings
 
   @shape %{name: "Transform", key: :actions, noun: "action"}
   @location_keys ["source", "target"]
   @own_keys @location_keys ++ ["content_type"]
+  # The keys of an action that hold a value it writes: its templates.
+  @value_keys ~w(value replacement)
 
   @impl true
   def outputs do
@@ -95,6 +115,9 @@ defmodule AlterneraProxy.Plugins.Transform do
     ]
   end
 
+  # The prepared settings keep the actions as stored, and `indexed`, each
+  # with its place in the stored list: the place its templates have in the
+  # step's signature (`["actions", index, "value"]`).
   @impl true
   def init(settings) when is_map(settings) do
     with {:ok, settings} <- single_target(settings) do
@@ -103,7 +126,7 @@ defmodule AlterneraProxy.Plugins.Transform do
       case Settings.init(rest, @shape, &problem/2) do
         {:ok, opts} ->
           case put_own(opts, own) do
-            {:ok, opts} -> {:ok, opts}
+            {:ok, opts} -> {:ok, indexed(opts, Enum.with_index(opts.actions))}
             {:error, message} -> {:error, [message]}
           end
 
@@ -115,24 +138,43 @@ defmodule AlterneraProxy.Plugins.Transform do
 
   def init(settings), do: Settings.init(settings, @shape, &problem/2)
 
-  # A stored step: the actions `init/1` would refuse are skipped and named.
-  # A source or target it cannot use, or a content type that is not one
-  # header value, refuses the step: reading or writing elsewhere than its
-  # settings say, or sending a header the codec cannot, would be worse
-  # than not running.
+  # A stored step: the actions `init/1` would refuse are skipped and named,
+  # the others kept at their stored places. A source or target it cannot
+  # use, or a content type that is not one header value, refuses the step:
+  # reading or writing elsewhere than its settings say, or sending a header
+  # the codec cannot, would be worse than not running.
   @impl true
   def load(settings) when is_map(settings) do
     with {:ok, settings} <- single_target(settings),
          {own, rest} = split_own(settings),
          {:ok, opts, skipped} <- Settings.load(rest, @shape, &problem/2) do
+      stored =
+        rest
+        |> Settings.value("actions", :actions)
+        |> List.wrap()
+        |> Enum.with_index()
+        |> Enum.filter(fn {action, _index} -> is_map(action) and problem(action, nil) == nil end)
+
       case put_own(opts, own) do
-        {:ok, opts} -> {:ok, opts, skipped}
+        {:ok, opts} -> {:ok, indexed(opts, stored), skipped}
         {:error, message} -> {:error, [message]}
       end
     end
   end
 
   def load(settings), do: Settings.load(settings, @shape, &problem/2)
+
+  # Each action with its stored place and the keys whose value holds a
+  # reference: only those are resolved as the step runs.
+  defp indexed(opts, indexed) do
+    Map.put(
+      opts,
+      :indexed,
+      for {action, index} <- indexed do
+        {action, index, for(key <- @value_keys, references?(Map.get(action, key)), do: key)}
+      end
+    )
+  end
 
   # A one-row To list is the target it names (`Targets.single_target/2`).
   defp single_target(settings) do
@@ -148,11 +190,31 @@ defmodule AlterneraProxy.Plugins.Transform do
     {Map.take(settings, @own_keys), Map.drop(settings, @own_keys)}
   end
 
+  # `routed?`: the settings name a target, which is the step's To row: the
+  # host writes the `body` output there (`Plugin.CallAdapter`). Without one
+  # the step writes its direction's body itself.
   defp put_own(opts, own) do
     with {:ok, opts} <- put_locations(opts, Map.take(own, @location_keys)),
          {:ok, content_type} <- content_type(Map.get(own, "content_type")) do
-      {:ok, Map.put(opts, :content_type, content_type)}
+      opts = Map.merge(opts, %{content_type: content_type, routed?: Map.has_key?(own, "target")})
+
+      {:ok,
+       Map.merge(opts, %{
+         in_place?: in_place?(opts),
+         summary: summary(opts),
+         content_type_writes: content_type_writes(opts)
+       })}
     end
+  end
+
+  # What every run of a step with a source or target says (`marked/3`),
+  # its skipped actions added as it runs.
+  defp summary(%{source: source, target: target}) do
+    marked(
+      %{source: Location.describe(source), target: Location.describe(target)},
+      source,
+      target
+    )
   end
 
   defp content_type(nil), do: {:ok, nil}
@@ -171,10 +233,21 @@ defmodule AlterneraProxy.Plugins.Transform do
     with {:ok, source} <- location(locations, "source", direction),
          {:ok, target} <- location(locations, "target", direction),
          :ok <- allowed(source, access, :read),
-         :ok <- allowed(target, access, :write) do
+         :ok <- allowed(target, access, :write),
+         :ok <- url_after_body(source, target) do
       {:ok, Map.merge(opts, %{source: source, target: target})}
     end
   end
+
+  # A step that reads the request body runs in its body phase, after the
+  # request line was sent on its way.
+  defp url_after_body(%{in: :request_body}, %{in: :url} = target),
+    do:
+      {:error,
+       "Transform: a step that reads the request body cannot write the " <>
+         "#{Location.describe(target)}: the request line is set before the body is read"}
+
+  defp url_after_body(_source, _target), do: :ok
 
   defp location(locations, key, direction) do
     case Map.fetch(locations, key) do
@@ -199,104 +272,94 @@ defmodule AlterneraProxy.Plugins.Transform do
   defp own_body(:request), do: :request_body
   defp own_body(:response), do: :response_body
 
+  defp own_headers(:request), do: :request_headers
+  defp own_headers(:response), do: :response_headers
+
   # The step every Transform was before source and target: its direction's
   # whole body in, the same body out.
   defp in_place?(%{direction: direction, source: source, target: target}),
     do: source == target and source == %{in: own_body(direction), path: nil}
 
-  # Before source and target: a step prepared (and embedded by a compile)
-  # without them works on its direction's whole body.
-  defp in_place?(_opts), do: true
+  # What the step reads and writes beside what its schema derives: a source
+  # or target left out is its direction's whole body, and a content type is
+  # a write of the message's `Content-Type` when the step writes that body.
+  # A step on its own body with no action changes nothing and reads
+  # nothing: it runs in its side's head phase, holding no body.
+  @impl AlterneraProxy.Plugin
+  def signature(settings, derived) do
+    side = Location.phase_side(derived.direction || :request)
+    own = %{in: Location.own_body(side), path: nil}
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+    target = stored_target(settings)
+    source? = Map.has_key?(settings, "source")
+    actions? = settings |> Map.get("actions") |> List.wrap() != []
 
-  @impl true
-  def requirements(%{direction: direction, actions: actions} = opts) do
-    own = own_body(direction)
+    reads = if source? or (target == :none and not actions?), do: [], else: [own]
+    writes = if target != :none or (not source? and not actions?), do: [], else: [own]
+    target = if target == :none, do: own, else: target
 
-    cond do
-      Map.get(opts, :source, :default) == Map.get(opts, :target, :default) and actions == [] ->
-        []
+    %{
+      derived
+      | reads: derived.reads ++ Enum.map(reads, &%{location: &1, at: []}),
+        writes:
+          derived.writes ++
+            Enum.map(writes, &%{location: &1, at: []}) ++
+            content_type_entry(settings, target, own, side)
+    }
+  end
 
-      in_place?(opts) or Location.body(opts.source) == own or Location.body(opts.target) == own ->
-        [own]
-
-      true ->
-        [direction]
+  # The stored target, from a one-row To list or `"target"`: a location,
+  # `:none` when there is none, nil when it does not parse.
+  defp stored_target(settings) do
+    with {:ok, settings} <- Targets.single_target(settings, outputs()),
+         {:ok, target} <- Map.fetch(settings, "target"),
+         {:ok, location} <- Location.parse(target) do
+      location
+    else
+      :error -> :none
+      {:error, _message} -> nil
     end
   end
 
-  def requirements(_opts), do: []
+  defp content_type_entry(settings, target, own, side) do
+    case Map.get(settings, "content_type") do
+      type when is_binary(type) and type != "" ->
+        if target != nil and Location.body(target) == own.in,
+          do: [%{location: content_type_header(side), at: ["content_type"]}],
+          else: []
 
-  # A Transform from anything but its body to a variable can run in either
-  # phase of its side (`neutral?/1`).
-  @impl true
-  def neutral?(%{direction: direction, target: %{in: :vars}} = opts),
-    do: requirements(opts) == [direction]
+      _none ->
+        []
+    end
+  end
 
-  def neutral?(_opts), do: false
+  defp content_type_header(side), do: %{in: own_headers(side), name: "Content-Type"}
 
-  # A phase-neutral Transform that reads a step output or a variable runs
-  # after the body step before it (`AlterneraProxy.Plugin`'s `follows?/1`).
-  @impl true
-  def follows?(opts),
-    do: neutral?(opts) and match?(%{source: %{in: kind}} when kind in [:steps, :vars], opts)
-
-  @impl true
-  def exchange?(opts), do: not in_place?(opts)
-
-  @impl true
-  def keeps_request_body?(%{direction: :response, source: source}),
-    do: Location.body(source) == :request_body
-
-  def keeps_request_body?(_opts), do: false
-
-  # A step on its own whole body whose actions are all replace, append and
-  # prepend streams (`AlterneraProxy.Plugin`'s "Streaming steps"): the values
-  # go before and after the body, which passes as it comes. A value naming
-  # a secret holds: a held request body has its secret references resolved
-  # as it leaves the proxy (`BodyRewrite`), a streamed one would not.
-  @impl true
-  def streams?(%{actions: [_ | _] = actions} = opts) do
+  # A step on its own whole body streams unless an action or a value
+  # needs the body whole (`AlterneraProxy.Plugin`'s "Streaming steps"); the
+  # filter then works on it held.
+  @doc "Why a step must hold its body; nil when it streams."
+  @spec stream_hold(map()) :: String.t() | nil
+  def stream_hold(%{actions: actions} = opts) do
     cond do
       not in_place?(opts) ->
-        {:holds, "a From or To needs the whole body"}
+        "a From or To needs the whole body"
 
-      holding = Enum.find(actions, &(action_name(&1) not in Body.streaming_actions())) ->
-        {:holds, "#{action_name(holding)} needs the whole body"}
+      holding = Enum.find(actions, &(Body.action_name(&1) not in Body.streaming_actions())) ->
+        "#{Body.action_name(holding)} needs the whole body"
 
       Enum.any?(actions, &names_secret?/1) ->
-        {:holds, "a value names a secret"}
+        "a value names a secret"
 
       true ->
-        true
+        nil
     end
   end
 
-  def streams?(_opts), do: {:holds, "no actions"}
+  def stream_hold(_opts), do: nil
 
-  @impl true
-  def stream_init(%{actions: stored} = opts, context) do
-    filter = stored |> resolve_actions(context) |> Body.filter()
-
-    case opts do
-      %{content_type: type} when is_binary(type) ->
-        {:ok, filter.prefix, filter, %{content_type: type}}
-
-      _ ->
-        {:ok, filter.prefix, filter}
-    end
-  end
-
-  @impl true
-  def stream_chunk(chunk, %{keep?: true} = filter), do: {:ok, chunk, filter}
-  def stream_chunk(_chunk, filter), do: {:ok, [], filter}
-
-  @impl true
-  def stream_finish(filter), do: {:ok, filter.suffix, %{skipped: []}}
-
-  defp action_name(action), do: to_string(Map.get(action, "action") || Map.get(action, :action))
-
-  # Either key form, as `action_name/1` reads them: an atom-keyed action
-  # must not slip past the check.
+  # Either key form, as `Body.action_name/1` reads them: an atom-keyed
+  # action must not slip past the check.
   defp names_secret?(action) do
     Enum.any?([{"value", :value}, {"replacement", :replacement}], fn {key, atom} ->
       value = Map.get(action, key) || Map.get(action, atom)
@@ -304,83 +367,47 @@ defmodule AlterneraProxy.Plugins.Transform do
     end)
   end
 
+  # On its own whole body, in a body phase, the step is a stream
+  # (`Transform.Filter`); a step without actions there passes the body on.
+  # Elsewhere it reads its source, applies the actions and answers the
+  # result as its `body` output.
   @impl true
-  def request(request, opts, context), do: head(request, opts, context)
+  def call(inputs, %{indexed: indexed} = opts, context) do
+    actions = resolve_actions(inputs, indexed)
 
-  @impl true
-  def response(response, opts, context), do: head(response, opts, context)
+    cond do
+      not opts.in_place? ->
+        transform_source(inputs, opts, actions)
 
-  @impl true
-  def request_body(body, opts, context), do: body(body, opts, context)
+      Map.get(context, :phase) in [:request_body, :response_body] ->
+        {first, state} = Filter.new(actions)
+        {:stream, first, {Filter, state}, opts.content_type_writes}
 
-  @impl true
-  def response_body(body, opts, context), do: body(body, opts, context)
-
-  defp body(body, %{actions: stored} = opts, context) do
-    actions = resolve_actions(stored, context)
-
-    if in_place?(opts) do
-      {:ok, new_body, summary} = run(body, actions)
-
-      # The new body is the step's `body` output: the runner keeps it.
-      case extras(opts, %{}) do
-        extras when extras == %{} -> {:ok, new_body, summary}
-        extras -> {:ok, new_body, summary, extras}
-      end
-    else
-      case transform_source(opts, context) do
-        {:ok, value, summary} ->
-          {:ok, body, summary,
-           extras(opts, %{writes: [{opts.target, value}], values: %{"body" => value}})}
-
-        {:skip, reason} ->
-          {:skip, reason}
-      end
+      true ->
+        {:ok, [], %{skipped: []}}
     end
   end
 
   # The content type goes with a write of the direction's body, whole or at
   # a path in it; a step pointed elsewhere ignores it.
-  defp extras(%{content_type: content_type, target: target, direction: direction}, extras)
-       when is_binary(content_type) do
+  defp content_type_writes(%{content_type: type, target: target, direction: direction})
+       when is_binary(type) do
     if Location.body(target) == own_body(direction),
-      do: Map.put(extras, :content_type, content_type),
-      else: extras
+      do: [{content_type_header(direction), type}],
+      else: []
   end
 
-  defp extras(_opts, extras), do: extras
+  defp content_type_writes(_opts), do: []
 
-  defp head(message, opts, context) do
-    case transform_source(opts, context) do
-      {:ok, value, summary} ->
-        {:cont, message,
-         %{summary: summary, writes: [{opts.target, value}], values: %{"body" => value}}}
-
-      {:skip, reason} ->
-        {:skip, reason}
-    end
-  end
-
-  # The source's value with the actions applied: `{:ok, value, summary}`,
-  # or `{:skip, reason}` when there is nothing to read.
-  defp transform_source(%{source: source, target: target, actions: actions}, context) do
-    actions = resolve_actions(actions, context)
-
-    # A phase the settings do not ask for is called without a view.
-    case Location.read(source, Map.get(context, :view) || Location.empty_view()) do
+  # The source's value with the actions applied, as the step's `body`
+  # output; `{:skip, reason}` when there is nothing to read.
+  defp transform_source(inputs, %{source: source, target: target} = opts, actions) do
+    case Inputs.read(inputs, source) do
       {:ok, value} ->
         {value, skipped} = apply_actions(value, actions)
-
-        {:ok, value,
-         marked(
-           %{
-             skipped: skipped,
-             source: Location.describe(source),
-             target: Location.describe(target)
-           },
-           source,
-           target
-         )}
+        summary = Map.put(opts.summary, :skipped, skipped)
+        own = if opts.routed?, do: [], else: [{target, value}]
+        {:ok, own ++ opts.content_type_writes, summary, %{outputs: %{"body" => value}}}
 
       :missing ->
         {:skip, "the #{Location.describe(source)} is not there"}
@@ -412,59 +439,28 @@ defmodule AlterneraProxy.Plugins.Transform do
 
   defp marked(summary, _source, _target), do: summary
 
-  # The values an action writes take the tenant's variables (`{{NAME}}`,
-  # `{{secret.NAME}}`), resolved as the step runs; nothing else of an
-  # action does (a pattern, a field path). A reference that does not
-  # resolve fails the step (`Plugin.UnresolvedVariableError`).
-  defp resolve_actions(actions, context) do
-    case Map.get(context, :tenant_vars) do
-      nil ->
-        if Enum.any?(actions, &(action_templates(&1) != [])),
-          do: Enum.map(actions, &resolve_action(&1, nil)),
-          else: actions
+  # The values an action writes are templates (`Inputs.resolve/2`, by their
+  # stored place): `${…}` and the tenant's variables, `{{NAME}}` and
+  # `{{secret.NAME}}`, resolved as the step runs; nothing else of an action
+  # is (a pattern, a field path). A reference that does not resolve fails
+  # the step (`Plugin.UnresolvedVariableError`). A value without a
+  # reference is taken as it is.
+  defp resolve_actions(inputs, indexed) do
+    Enum.map(indexed, fn
+      {action, _index, []} ->
+        action
 
-      scope ->
-        Enum.map(actions, &resolve_action(&1, scope))
-    end
-  end
-
-  @value_keys ~w(value replacement)
-
-  defp resolve_action(%{} = action, scope) do
-    Enum.reduce(@value_keys, action, fn key, acc ->
-      case Map.get(acc, key) do
-        value when is_binary(value) -> Map.put(acc, key, TenantVars.resolve!(value, scope))
-        _ -> acc
-      end
+      {action, index, keys} ->
+        Enum.reduce(keys, action, fn key, action ->
+          Map.put(action, key, Inputs.resolve(inputs, ["actions", index, key]))
+        end)
     end)
   end
 
-  defp resolve_action(action, _scope), do: action
+  defp references?(value) when is_binary(value),
+    do: String.contains?(value, "${") or String.contains?(value, "{{")
 
-  defp action_templates(%{} = action) do
-    for key <- @value_keys,
-        value = Map.get(action, key),
-        is_binary(value) and TenantVars.references?(value),
-        do: value
-  end
-
-  defp action_templates(_action), do: []
-
-  # The values an action writes take references, secrets included on both
-  # sides: what a step writes may feed a Request step's call, and a
-  # reference that reaches the client instead goes as `{{secret.NAME}}`,
-  # never a value nor the exchange's token (`Pipelines.WireSecrets`
-  # resolves toward the upstream only and unstamps toward the client).
-  @impl true
-  def templates(settings) when is_map(settings) do
-    for %{} = action <- List.wrap(Map.get(settings, "actions")),
-        key <- @value_keys,
-        value = Map.get(action, key),
-        is_binary(value),
-        do: {value, :secret}
-  end
-
-  def templates(_settings), do: []
+  defp references?(_value), do: false
 
   defp apply_actions(value, []), do: {value, []}
   defp apply_actions(value, actions) when is_binary(value), do: Body.apply(value, actions)
@@ -512,14 +508,17 @@ defmodule AlterneraProxy.Plugins.Transform do
   def settings_schema do
     [
       Settings.direction_field(),
-      Location.schema_field(
-        "source",
+      # The place the step reads (`Plugin.Signature`); its target is the
+      # To list's single-row form, which the `targets` field's role reads.
+      "source"
+      |> Location.schema_field(
         "Where the step reads the value its actions work on. Defaults to the whole body of its direction. A request step reads the request and the variables; a response step reads every location.",
         false
-      ),
+      )
+      |> Map.put(:role, :location),
       Location.schema_field(
         "target",
-        "Where the step writes the result. Defaults to the whole body of its direction. A request step writes the request and the variables; a response step the response and the variables.",
+        "Where the step writes the result. Defaults to the whole body of its direction. A request step writes the request, its URL included unless it reads the request body, and the variables; a response step the response and the variables.",
         false
       ),
       Targets.schema_field(outputs(), "A Transform step takes one row."),
@@ -570,8 +569,9 @@ defmodule AlterneraProxy.Plugins.Transform do
          key: "replacement",
          type: :string,
          required: false,
+         role: :template,
          description:
-           "The replacement; `\\1` refers to a group. Tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it. Empty when absent."
+           "The replacement; `\\1` refers to a group. `${…}` references (`${var.<name>}`, `${steps.<id>.<output>}`, `${path}`, …) and tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it. Empty when absent."
        }
      ]}
   end
@@ -584,8 +584,9 @@ defmodule AlterneraProxy.Plugins.Transform do
          key: "value",
          type: :string,
          required: false,
+         role: :template,
          description:
-           "Read as JSON (`42` is a number, `\"42\"` a string); text that is not JSON is set as a string. Tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve first."
+           "Read as JSON (`42` is a number, `\"42\"` a string); text that is not JSON is set as a string. `${…}` references (`${var.<name>}`, `${steps.<id>.<output>}`, `${path}`, …) and tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve first."
        }
      ]}
   end
@@ -614,8 +615,9 @@ defmodule AlterneraProxy.Plugins.Transform do
          key: "value",
          type: :string,
          required: true,
+         role: :template,
          description:
-           "A JSON object, as text; tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it first."
+           "A JSON object, as text; `${…}` references and tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it first."
        }
      ]}
   end
@@ -625,9 +627,10 @@ defmodule AlterneraProxy.Plugins.Transform do
       key: "value",
       type: :string,
       required: false,
+      role: :template,
       description:
         description <>
-          " Tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it. Empty when absent."
+          " `${…}` references (`${var.<name>}`, `${steps.<id>.<output>}`, `${path}`, …) and tenant variables (`{{NAME}}`, on the request `{{secret.NAME}}`) resolve in it. Empty when absent."
     }
 
   defp json_field do
@@ -638,11 +641,6 @@ defmodule AlterneraProxy.Plugins.Transform do
       description:
         "A dot path of object keys (`user.address.city`, a leading `$.` ignored); a number addresses an array element."
     }
-  end
-
-  defp run(body, actions) do
-    {new_body, skipped} = Body.apply(body, actions)
-    {:ok, new_body, %{skipped: skipped}}
   end
 
   defp problem(action, _direction) do

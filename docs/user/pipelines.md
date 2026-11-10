@@ -1817,7 +1817,11 @@ read: a string as it is, any other JSON value as JSON text, read back
 as JSON when it still is. A source with nothing there skips the step,
 saying which. A step that names its section's body runs on the body,
 which the proxy then holds; any other runs on the head and holds none.
-A header written to a variable, a context name or an outer pipeline
+On the request the To may also be a part of the URL (`in: url`, with
+`name` `path`, `query`, `host`, `port` or `scheme`, or none for the
+whole URL), unless the From is the request body: the request line is
+set before the body is read. The `Host` header follows a new host or
+port. A header written to a variable, a context name or an outer pipeline
 parameter is treated as that header wherever it is recorded or shown, and
 so is the step's **Result** output. When the To is a path inside a
 variable the whole variable is treated as that header, and all the
@@ -1857,6 +1861,10 @@ stored one keeps working and editing.
 | JSON remove   | Field  | Removes the field |
 | JSON rename   | Field, new field | Renames the field, or moves it: the new field is a path written the same way (`user.name` to `user.full_name`). Within one object the key keeps its place among the others, and a key of the new name already there is replaced; to any other path the value is removed and set there as JSON set does. A field that is not in the body makes the action skip |
 | JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
+
+A value and a replacement take `${…}` references (`${var.user}`,
+`${steps.lookup.body}`, `${path}`) and tenant variables, resolved as
+the step runs. A reference that does not resolve fails the step.
 
 Keys keep their order and only what the transformation names changes in
 meaning, but a JSON action writes the whole body again: whitespace goes,
