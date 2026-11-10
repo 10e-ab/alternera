@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.Pipelines.PluginHost do
+defmodule AlterneraProxy.Plugins.PluginHost do
   @moduledoc """
-  The pipelines' side of `AlterneraProxy.Plugin.Host`: tenant variables from
+  The proxy's side of `AlterneraProxy.Plugin.Host`: tenant variables from
   `Pipelines.TenantVars`, allowed methods from `Pipelines.AllowedMethods`, the
   in-memory limit from `Settings.Defaults`, the reads of
   `Plugin.Provisional.Reads`, the caches of `Pipelines.PluginCache`, a step's
@@ -8,8 +8,11 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   `Proxy.RecordedBody`, and the saved-output fingerprint key and copy limit of
   `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`, and a
   step's flow checks with `Pipelines.FlowCheck`'s conditions and cache
-  settings and `Store.CacheKey`, and a step's rate on
-  `Proxy.CallerLimits.Rate`.
+  settings and `Store.CacheKey`, a step's rate on
+  `Proxy.CallerLimits.Rate`, a request's credentials from the tenant's auth
+  profiles (`PluginHost.Credentials`) and the signed-in caller's assertion
+  (`PluginHost.Identity`). It sits in the Plugins boundary, which reaches
+  the auth profiles of `Testing`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -24,6 +27,8 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Plugins.PluginHost.Credentials
+  alias AlterneraProxy.Plugins.PluginHost.Identity
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
@@ -92,6 +97,15 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
       {:refuse, retry_ms, _state} -> {:refuse, retry_ms}
     end
   end
+
+  @impl true
+  defdelegate authorization(context, target_url, request_url), to: Credentials
+
+  @impl true
+  defdelegate caller_claims(context, audience, lifetime_seconds), to: Identity
+
+  @impl true
+  defdelegate sign_caller(context, claims), to: Identity
 
   @impl true
   def recorded_body(exchange, side) do

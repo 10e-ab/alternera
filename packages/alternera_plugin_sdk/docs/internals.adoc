@@ -193,9 +193,10 @@ check settings with `Shape.init/2`.
   value}` pairs that the runner writes, as it writes the `writes` a
   phase's extras carry, holding them to the tenant's limits; the step
   never returns a changed message;
-* `{:ok, writes, summary, %{outputs: values}}`: the same, with the step's
-  outputs, a map of names its `outputs/0` registers to values
-  (<<plugin-sdk-call-outputs>>);
+* `{:ok, writes, summary, extra}`: the same, with `extra` holding
+  `outputs`, the step's outputs, a map of names its `outputs/0` registers
+  to values (<<plugin-sdk-call-outputs>>), `directives`
+  (<<plugin-sdk-call-directives>>), or both, and nothing else;
 * `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
   the step answers the exchange;
 * `{:hold, state}` or `{:hold, state, summary}`, for a holding plugin
@@ -206,19 +207,43 @@ check settings with `Shape.init/2`.
   value}`;
 * a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
-  values, target: text, on_purpose: true}}`, each key optional: the
-  status (100..599) the error answer takes, the step's outputs as the
-  step failed, what in the request the error is about (`error.target`,
-  text or nil) and that the pipeline's author raised it (Fail), so the
-  error answer passes its message and status on. These are the keys a
-  failure's map holds today (`CallAdapter.failure_keys/0`); the runner
-  reads more (`outbound_us`, `request`, …) from the plugins of phases,
-  and each joins the list with the first plugin that needs it.
+  values, target: text, on_purpose: true, outbound_us: us}}`, each key
+  optional: the status (100..599) the error answer takes, the step's
+  outputs as the step failed, what in the request the error is about
+  (`error.target`, text or nil), that the pipeline's author raised it
+  (Fail), so the error answer passes its message and status on, and the
+  µs the step waited on a service outside the proxy before it failed
+  (Authorize's token fetch; a whole number, 0 or more). These are the
+  keys a failure's map holds today (`CallAdapter.failure_keys/0`); the
+  runner reads more (`request`, …) from the plugins of phases, and each
+  joins the list with the first plugin that needs it.
 
 `CallAdapter.head/5` and `body/5` make a head phase's `{:cont, message,
 %{writes: …}}` or a body phase's `{:ok, body, summary, %{writes: …}}` of
 the first, a phase's `{:respond, answer, %{writes: …}}` of the second.
 The Set step is written so (`Plugins.Set`).
+
+[[plugin-sdk-call-directives]]
+==== Directives
+
+A step asks something of the rest of the exchange with `directives` in
+its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
+keys are atoms, those `CallAdapter.directive_keys/0` lists, sixteen:
+Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
+`protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
+`record_exchange`, `record_execution`, `response_decompression`,
+`send_server_timing`, `pipeline_calls_send_traceparent`, the four
+redaction lists `redact_headers`, `redact_query_params`,
+`redact_request_body`, `redact_response_body`, and `error_detail`) and
+`authorization_renewal`, which `Provisional.Credentials` hands Authorize.
+`CallAdapter` checks the keys only, and that the step runs in the request
+head (`context.phase` is `:request`): directives anywhere else fail
+`invalid_result`, where a plugin of phases' directives outside the
+request phase are dropped. It passes them on as the phase's
+`directives`, which the runner merges as it merges a plugin of phases'
+(xref:index.adoc#interception[Interception]): the earliest step wins a
+key, and the redaction lists are unioned. Configuration, Authorize and
+Assert caller set them.
 
 [[plugin-sdk-call-outputs]]
 ==== Outputs and the To list
@@ -230,7 +255,7 @@ and never writes its own rows: a schema field of role `:targets`
 `:target`s, so the rows' places are in the signature, and `Shape.extras/2`
 parses the stored rows into the step's `targets` (none when they do not
 parse, as `init/1` refuses them). `CallAdapter` checks that `outputs` is
-the extra's one key, a map, and that every name is one `outputs/0`
+a map, and that every name is one `outputs/0`
 registers, then writes the rows (`Targets.writes/2`) after the step's own
 writes, both through the write check below, and hands the runner the
 outputs as the phase's `values`, which it keeps on the step's outcome. A
@@ -547,7 +572,7 @@ proxy dispatches to with `function_exported?/3`.
 
 `Plugin.Host` is the behaviour the SDK reaches the running proxy through.
 `Plugin.Host.impl/0` reads `:alternera_plugin_sdk, :host` on every call: the
-proxy's `config.exs` names `Pipelines.PluginHost`, and the SDK's own default,
+proxy's `config.exs` names `Plugins.PluginHost`, and the SDK's own default,
 in its `.app`, is `Plugin.Test.Host`, so a plugin's tests in a project with no
 proxy run against the stand-in. Its callbacks are the tenant variables
 (`tenant_var_references?/1`, `resolve_tenant_vars!/4`, `tenant_var_value/4`),
@@ -558,12 +583,20 @@ named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_delete/4`, `store_entries/3`), the node's cache (`cache_get/2`,
 `cache_put/4`), an outbound call and a recorded body (`outbound_call/3`,
 `recorded_body/2`, <<plugin-sdk-outbound>>), the key a saved output's
-fingerprint is made with (`fingerprint_key/0`), and a step's rate
-(`rate_check/4`, `Provisional.Rate`).
+fingerprint is made with (`fingerprint_key/0`), a step's rate
+(`rate_check/4`, `Provisional.Rate`), a request's credentials
+(`authorization/3`, `Provisional.Credentials`) and the signed-in caller
+(`caller_claims/3`, `sign_caller/2`, `Provisional.Identity`). The proxy's
+host sits in its Plugins boundary, which reaches the auth profiles of
+`Testing` that the Pipelines boundary does not.
 
 `Plugin.Test.Host` keeps what it holds in the calling process's dictionary: a
 store, a cache, the stub `Plugin.Test.stub_outbound/1` set for outbound
-calls (without one a call fails `unavailable`), and it reads a recorded body
+calls (without one a call fails `unavailable`), the stub
+`Plugin.Test.stub_authorization/1` set for credentials (without one none
+apply) and the caller `Plugin.Test.sign_in/1` signed in (anonymous
+without one; a signature is `test-assertion.` and the claims as
+`key=value` pairs), and it reads a recorded body
 from the exchange map's `request_body` or `response_body`. Its limits are the
 proxy's defaults; its fingerprint key is a fixed string. The proxy's
 `test/alternera_proxy/plugin/test_host_test.exs` checks that it answers every
@@ -612,7 +645,7 @@ callback `Plugin.Host` declares.
   `:response`, each answered `"condition <n>: …"`),
   `cache_settings_errors/1` (a cache's key, `ttl`, `wait_ms`, `store`,
   `response` rules and `limits`, the vocabulary a cache container around
-  Upstream shares) and `cache_key_reads_body?/1`. `Pipelines.PluginHost`
+  Upstream shares) and `cache_key_reads_body?/1`. `Plugins.PluginHost`
   answers them from `FlowCheck.condition_list_errors/2`,
   `FlowCheck.cache_settings_errors/1` and `Store.CacheKey.reads_body?/1`,
   the code the container's own checks run; the test host checks a
@@ -655,6 +688,21 @@ callback `Plugin.Host` declares.
   counts. The proxy answers it with the usage plans' counter
   (<<rate-limit-plugin>>); `Plugin.Test.Host`
   counts the same way in the calling process.
+* `Provisional.Credentials` asks for the `Authorization` value of the
+  tenant's credentials for the URL a request goes to,
+  `authorization(context, target_url, request_url)`, through the host's
+  `authorization/3`: `{:ok, %{value:, profile:, directives:,
+  outbound_us:}}`, `{:token_request, profile}` for the profile's own
+  token request, `{:error, message}` when none apply, or `{:error,
+  message, outbound_us}` when the token could not be fetched. The host
+  reads the tenant, the trace and `dry_run?` from the context. The proxy
+  answers it with its auth profiles (`Plugins.PluginHost.Credentials`).
+* `Provisional.Identity` is the exchange's signed-in caller:
+  `caller(context, audience, lifetime_seconds)` answers an assertion's
+  claims (string keys, `"sub"` the caller) or `:anonymous`, and
+  `sign(context, claims)` a token signed with the tenant's key, through
+  the host's `caller_claims/3` and `sign_caller/2`. The proxy answers them
+  with `Proxy.CallerAssertion` (`Plugins.PluginHost.Identity`).
 * `Provisional.Calls` runs a pipeline of the tenant from inside a step
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
@@ -685,7 +733,7 @@ as a child of the running exchange and in its trace. It names exactly one of
 meets, and `upstream: %{plugin: module, protocol: :http1 | :http2,
 headers: [...]}`, a name the plugin claims. Anything else, and a
 `plugin` that is not a plugin module, raises `ArgumentError` before the host
-is asked; the module becomes its `__plugin__/0` id. `Pipelines.PluginHost`
+is asked; the module becomes its `__plugin__/0` id. `Plugins.PluginHost`
 hands the call to `Pipelines.OutboundCall.request/3`, which the Request step
 shares for the exchange's parts (`context_fields/1`: tenant, parent exchange,
 trace, the secret token, the token fetch, the signed-in caller, the depth).

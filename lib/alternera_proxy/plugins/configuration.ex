@@ -25,8 +25,9 @@ defmodule AlterneraProxy.Plugins.Configuration do
   unreadable value or an unknown key is skipped, logged and recorded on the
   step's outcome, and the readable overrides apply.
 
-  The plugin never changes the message. Its request phase hands the parsed
-  values to the forwarder and the recorder as directives; when several
+  The plugin is written as `call/3` and writes nothing: it answers the
+  parsed values as directives (`{:ok, [], summary, %{directives: …}}`),
+  which the forwarder and the recorder read; when several
   steps set the same key, the earliest wins, except the four redaction
   lists, which are unioned (`Pipelines.Runner.merge_directives/1`). It is gated on its licence feature: the runner
   does not call it on an installation without the feature.
@@ -88,9 +89,11 @@ defmodule AlterneraProxy.Plugins.Configuration do
 
   def load(settings), do: init(settings)
 
+  # It reads and writes nothing, so it runs in the request head (its
+  # side's), and hands its overrides on as directives.
   @impl true
-  def request(request, overrides, _context),
-    do: {:cont, request, %{directives: overrides, summary: %{overrides: overrides}}}
+  def call(_inputs, overrides, _context),
+    do: {:ok, [], %{overrides: overrides}, %{directives: overrides}}
 
   @impl true
   def editor, do: {:builtin, :configuration}

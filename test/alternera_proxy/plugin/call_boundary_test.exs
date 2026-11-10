@@ -128,11 +128,11 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
 
   @settings %{"to" => %{"in" => "vars", "name" => "a"}, "value" => "v", "shown" => "s"}
 
-  defp run(module \\ Echo, result, settings \\ @settings) do
+  defp run(module \\ Echo, result, settings \\ @settings, phase \\ :request) do
     Process.put(:boundary_result, result)
     extras = Shape.extras(module, settings)
     view = %{Location.empty_view() | request: %{headers: %{}, url: "http://a.test/"}}
-    Shape.run(module, :request, %{headers: %{}}, settings, extras, %{view: view})
+    Shape.run(module, :request, %{headers: %{}}, settings, extras, %{view: view, phase: phase})
   end
 
   defp loc(settings) do
@@ -152,6 +152,18 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       assert {:error, "bad", "no"} = run({:error, "bad", "no"})
       assert {:error, "bad", "no", %{status: 418}} = run({:error, "bad", "no", %{status: 418}})
       assert {:error, "busy", "later", %{status: 503}} = run({:refuse, "busy", "later", 10})
+    end
+
+    test "directives in the request head, beside outputs or alone, every key the model lists" do
+      directives = Map.new(CallAdapter.directive_keys(), &{&1, true})
+
+      assert {:cont, _message, %{directives: ^directives, writes: [], summary: %{}}} =
+               run({:ok, [], %{}, %{directives: directives}})
+
+      assert {:cont, _message, %{directives: %{redact_headers: ["x"]}, values: %{}}} =
+               run({:ok, [], %{}, %{directives: %{redact_headers: ["x"]}, outputs: %{}}})
+
+      assert length(CallAdapter.directive_keys()) == 16
     end
   end
 
@@ -197,7 +209,7 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       assert {:error, "bad", "no", %{target: "q", on_purpose: true}} =
                run({:error, "bad", "no", %{target: "q", on_purpose: true}})
 
-      assert CallAdapter.failure_keys() == [:status, :outputs, :target, :on_purpose]
+      assert CallAdapter.failure_keys() == [:status, :outputs, :target, :on_purpose, :outbound_us]
     end
 
     # The step registers no outputs (`outputs/0`), so any name is unknown.
@@ -227,6 +239,35 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
                run({:error, "bad", "no", %{status: 400, outputs: %{}}})
 
       assert extra == %{status: 400}
+    end
+
+    test "directives of a key the model does not list, that are no map, or outside the request head" do
+      capture_log(fn ->
+        assert {:error, "invalid_result", message} =
+                 run({:ok, [], %{}, %{directives: %{retry: 3}}})
+
+        assert message =~ ":retry"
+
+        assert {:error, "invalid_result", _} =
+                 run({:ok, [], %{}, %{directives: %{"timeout_ms" => 1}}})
+
+        assert {:error, "invalid_result", _} = run({:ok, [], %{}, %{directives: [1]}})
+
+        assert {:error, "invalid_result", message} =
+                 run(Echo, {:ok, [], %{}, %{directives: %{timeout_ms: 1}}}, @settings, :response)
+
+        assert message =~ "request head only"
+      end)
+    end
+
+    test "a failure's outbound_us that is no whole number of µs" do
+      capture_log(fn ->
+        assert {:error, "invalid_result", _} = run({:error, "bad", "no", %{outbound_us: -1}})
+        assert {:error, "invalid_result", _} = run({:error, "bad", "no", %{outbound_us: 1.5}})
+      end)
+
+      assert {:error, "bad", "no", %{outbound_us: 12}} =
+               run({:error, "bad", "no", %{outbound_us: 12}})
     end
 
     test "a refusal of a type refuses: does not declare" do

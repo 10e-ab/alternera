@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   its secret parts, its auth profile) and takes the parts that come from the
   running exchange from `context_fields/1`. A plugin from another project
   calls `AlterneraProxy.Plugin.Provisional.Outbound.call/3`, which reaches
-  `request/3` here through `Pipelines.PluginHost`.
+  `request/3` here through `Plugins.PluginHost`.
 
   The forward call module is `config :alternera_proxy, :forward_call`, which
   tests point at a stub.

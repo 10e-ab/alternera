@@ -11,6 +11,8 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
   use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.Accounts.CallerSigningKey
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.AssertCaller
   alias AlterneraProxy.Proxy.CallerAssertion
 
@@ -21,9 +23,29 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
     {:ok, tenant_id: tenant.id}
   end
 
-  defp opts(settings \\ %{}) do
-    {:ok, opts} = AssertCaller.init(Map.merge(%{"audience" => "orders-service"}, settings))
-    opts
+  defp opts(settings \\ %{}), do: Map.merge(%{"audience" => "orders-service"}, settings)
+
+  # The step as the runner runs it (`call/3` through the kit), its writes
+  # applied to the request: `{:cont, request, extras}` as a phase answers.
+  defp run(request, settings, context) do
+    step = PluginTest.step!(AssertCaller, settings)
+
+    context =
+      PluginTest.context(Map.merge(%{side: :request, exchange_request: request}, context))
+
+    case PluginTest.run_step(step, :request, request, context) do
+      {:cont, _request, extras} -> {:cont, written(request, extras.writes), extras}
+      other -> other
+    end
+  end
+
+  defp written(request, writes) do
+    view = %{Location.empty_view() | request: request}
+
+    Enum.reduce(writes, view, fn {location, value}, view ->
+      {:ok, view} = Location.write(location, value, view)
+      view
+    end).request
   end
 
   defp request(auth_info, headers \\ %{"accept" => "application/json"}),
@@ -95,7 +117,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
   describe "request/3" do
     test "a proxy user's assertion verifies against the key set and names it", ctx do
       assert {:cont, request, extras} =
-               AssertCaller.request(request(@proxy_user), opts(), %{tenant_id: ctx.tenant_id})
+               run(request(@proxy_user), opts(), %{tenant_id: ctx.tenant_id})
 
       token = request.headers["alternera-caller"]
       claims = verify!(ctx.tenant_id, token)
@@ -117,7 +139,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
 
     test "a token caller mapped to no one is named by its token's subject and scopes", ctx do
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(@unmapped), opts(%{"lifetime_seconds" => 10}), %{
+               run(request(@unmapped), opts(%{"lifetime_seconds" => 10}), %{
                  tenant_id: ctx.tenant_id
                })
 
@@ -134,7 +156,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
 
     test "a caller that signed in itself has no act", ctx do
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(@proxy_user), opts(), %{tenant_id: ctx.tenant_id})
+               run(request(@proxy_user), opts(), %{tenant_id: ctx.tenant_id})
 
       refute Map.has_key?(verify!(ctx.tenant_id, request.headers["alternera-caller"]), "act")
     end
@@ -143,7 +165,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       call = forward_call("acting-user", CallerAssertion.on_behalf_of(@unmapped))
 
       assert {:cont, request, extras} =
-               AssertCaller.request(request(call), opts(), %{tenant_id: ctx.tenant_id})
+               run(request(call), opts(), %{tenant_id: ctx.tenant_id})
 
       claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
 
@@ -162,7 +184,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       second = forward_call("second-user", CallerAssertion.on_behalf_of(first))
 
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(second), opts(), %{tenant_id: ctx.tenant_id})
+               run(request(second), opts(), %{tenant_id: ctx.tenant_id})
 
       claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
 
@@ -178,7 +200,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       first = forward_call("first-user", nil)
 
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(first), opts(), %{tenant_id: ctx.tenant_id})
+               run(request(first), opts(), %{tenant_id: ctx.tenant_id})
 
       claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
       assert claims["sub"] == "first-user"
@@ -189,7 +211,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       second = forward_call("second-user", CallerAssertion.on_behalf_of(first))
 
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(second), opts(), %{tenant_id: ctx.tenant_id})
+               run(request(second), opts(), %{tenant_id: ctx.tenant_id})
 
       claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
       assert claims["sub"] == "first-user"
@@ -200,12 +222,17 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       headers = %{"Alternera-Caller" => "forged", "accept" => "*/*"}
 
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(@proxy_user, headers), opts(), %{
+               run(request(@proxy_user, headers), opts(), %{
                  tenant_id: ctx.tenant_id
                })
 
-      refute Map.has_key?(request.headers, "Alternera-Caller")
-      assert request.headers["alternera-caller"] != "forged"
+      # One spelling is left, the client's, holding the step's assertion.
+      assert [{"Alternera-Caller", token}] =
+               Enum.filter(request.headers, fn {key, _value} ->
+                 String.downcase(key) == "alternera-caller"
+               end)
+
+      assert token != "forged"
     end
 
     test "an anonymous caller fails the step, or goes on without the header", ctx do
@@ -213,10 +240,10 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       headers = %{"alternera-caller" => "forged"}
 
       assert {:error, "unauthenticated", _message, %{status: 401}} =
-               AssertCaller.request(request(nil, headers), opts(), context)
+               run(request(nil, headers), opts(), context)
 
       assert {:cont, request, %{summary: %{caller: :anonymous}}} =
-               AssertCaller.request(
+               run(
                  request(%{method: :api_key}, headers),
                  opts(%{"anonymous" => "skip"}),
                  context
@@ -227,7 +254,7 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
 
     test "a preview signs nothing and makes no key", ctx do
       assert {:cont, request, _extras} =
-               AssertCaller.request(request(@proxy_user), opts(), %{
+               run(request(@proxy_user), opts(), %{
                  tenant_id: ctx.tenant_id,
                  dry_run?: true
                })

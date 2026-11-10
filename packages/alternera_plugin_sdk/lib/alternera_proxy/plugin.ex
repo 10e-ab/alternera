@@ -65,7 +65,9 @@ defmodule AlterneraProxy.Plugin do
   through:
 
     * `call/3`'s results (`c:call/3`) are only added to, never removed or
-      changed: `{:ok, writes[, summary[, %{outputs: values}]]}`,
+      changed: `{:ok, writes[, summary[, extra]]}`, with `extra` holding
+      `outputs` (the step's outputs), `directives` (in the request head,
+      the keys `Plugin.CallAdapter.directive_keys/0` lists) or both,
       `{:respond, answer, writes[, summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
       type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
       `{:return, value}` and a failure (`t:call_failure/0`), whose map
@@ -236,7 +238,9 @@ defmodule AlterneraProxy.Plugin do
   describes them in its summary and does not act. `:exchange_request` and
   `:plugin` are the host's, not the step's to read: the exchange's request
   head, which `Plugin.Provisional.Outbound` takes a call's parent exchange,
-  trace and secret token from whether or not the step uses the exchange (a
+  trace and secret token from, `Plugin.Provisional.Credentials` a token
+  fetch's trace and `Plugin.Provisional.Identity` the sign-in, whether or
+  not the step uses the exchange (a
   step reads the exchange through `:view`, `exchange?/1`), and the module
   whose step runs, the only plugin whose upstream its calls may reach.
 
@@ -571,7 +575,9 @@ defmodule AlterneraProxy.Plugin do
   the request the error is about (`error.target`, the error answer's
   `target`; text, nil for none, from Fail); and `on_purpose: true`, an
   error the pipeline's author raised, whose message and status the error
-  answer passes on to the client (from Fail). Each later key lands with
+  answer passes on to the client (from Fail); and `outbound_us`, the µs
+  the step waited on a service outside the proxy before it failed (from
+  Authorize's token fetch). Each later key lands with
   the first plugin that needs it, listed here then; any other key, and
   any other shape, fails the step `invalid_result` (`Plugin.CallAdapter`).
   """
@@ -582,7 +588,8 @@ defmodule AlterneraProxy.Plugin do
                optional(:status) => 100..599,
                optional(:outputs) => outputs(),
                optional(:target) => String.t() | nil,
-               optional(:on_purpose) => true
+               optional(:on_purpose) => true,
+               optional(:outbound_us) => non_neg_integer()
              }}
 
   @typedoc """
@@ -802,7 +809,8 @@ defmodule AlterneraProxy.Plugin do
   @callback call(AlterneraProxy.Plugin.Inputs.t(), opts(), context()) ::
               {:ok, writes()}
               | {:ok, writes(), map()}
-              | {:ok, writes(), map(), %{outputs: outputs()}}
+              | {:ok, writes(), map(),
+                 %{optional(:outputs) => outputs(), optional(:directives) => map()}}
               | {:respond, answer(), writes()}
               | {:respond, answer(), writes(), map()}
               | {:hold, term()}

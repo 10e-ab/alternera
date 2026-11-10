@@ -21,6 +21,11 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   A step's flow checks (`Plugin.Provisional.Checks`) see each condition's
   shape only, no cache setting is wrong and no cache key reads the body. A
   rate (`Plugin.Provisional.Rate`) is counted in the calling process too.
+  Credentials (`Plugin.Provisional.Credentials`) come from the function
+  `AlterneraProxy.Plugin.Test.stub_authorization/1` set, and none apply
+  without one. The signed-in caller (`Plugin.Provisional.Identity`) is the
+  one `AlterneraProxy.Plugin.Test.sign_in/1` set, anonymous without one, and
+  a signed assertion is `test-assertion.` and its claims as `key=value` pairs.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -198,6 +203,43 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @doc false
   def put_outbound_stub(stub) when is_function(stub, 3),
     do: Process.put({__MODULE__, :outbound}, stub)
+
+  @impl true
+  def authorization(context, target_url, request_url) do
+    case Process.get({__MODULE__, :authorization}) do
+      stub when is_function(stub, 3) ->
+        stub.(context, target_url, request_url)
+
+      nil ->
+        {:error, "no credentials are stubbed in this test (Plugin.Test.stub_authorization/1)"}
+    end
+  end
+
+  @doc false
+  def put_authorization_stub(stub) when is_function(stub, 3),
+    do: Process.put({__MODULE__, :authorization}, stub)
+
+  # The caller `Plugin.Test.sign_in/1` set, its subject in `"sub"`.
+  @impl true
+  def caller_claims(_context, audience, lifetime_seconds) do
+    case Process.get({__MODULE__, :caller}) do
+      nil ->
+        :anonymous
+
+      subject ->
+        {:ok, %{"sub" => subject, "aud" => audience, "lifetime" => lifetime_seconds}}
+    end
+  end
+
+  @impl true
+  def sign_caller(_context, claims) do
+    text = claims |> Enum.sort() |> Enum.map_join(";", fn {key, value} -> "#{key}=#{value}" end)
+    {:ok, "test-assertion." <> text}
+  end
+
+  @doc false
+  def put_caller(subject) when is_binary(subject) or is_nil(subject),
+    do: Process.put({__MODULE__, :caller}, subject)
 
   defp cached(name), do: Process.get({__MODULE__, :cache, name}, %{})
 

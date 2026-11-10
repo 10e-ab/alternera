@@ -1,11 +1,11 @@
 defmodule AlterneraProxy.Plugin.TestHostTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.PluginHost
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Provisional.Cache
   alias AlterneraProxy.Plugin.Test.Host
   alias AlterneraProxy.Plugin.UnresolvedVariableError
+  alias AlterneraProxy.Plugins.PluginHost
   alias AlterneraProxy.Settings.Defaults
 
   defmodule Resolves do
@@ -113,5 +113,31 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
 
     assert {:error, "unresolved_variable", _message} =
              Plugin.Test.run(Resolves, :request, %{}, [], context)
+  end
+
+  test "credentials come from the stub, none without one" do
+    assert {:error, "no credentials are stubbed" <> _} =
+             Host.authorization(%{}, "https://a.test/", nil)
+
+    Plugin.Test.stub_authorization(fn _context, "https://a.test/", _request_url ->
+      {:ok, %{value: "Bearer t", profile: "A", directives: %{}, outbound_us: 0}}
+    end)
+
+    assert {:ok, %{value: "Bearer t"}} = Host.authorization(%{}, "https://a.test/", nil)
+  end
+
+  test "the caller is the one signed in, anonymous without one; a signature names its claims" do
+    assert Host.caller_claims(%{}, "orders", 60) == :anonymous
+
+    Plugin.Test.sign_in("user-1")
+
+    assert {:ok, %{"sub" => "user-1", "aud" => "orders"} = claims} =
+             Host.caller_claims(%{}, "orders", 60)
+
+    assert {:ok, "test-assertion." <> text} = Host.sign_caller(%{}, claims)
+    assert text =~ "sub=user-1"
+
+    Plugin.Test.sign_in(nil)
+    assert Host.caller_claims(%{}, "orders", 60) == :anonymous
   end
 end

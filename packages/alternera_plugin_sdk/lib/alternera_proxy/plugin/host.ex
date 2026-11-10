@@ -7,7 +7,10 @@ defmodule AlterneraProxy.Plugin.Host do
   proxy (`Plugin.Provisional.Outbound`) goes through the application's forward
   side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
   keyed with the application's secret. A rate (`Plugin.Provisional.Rate`)
-  is counted by the application's counter. A step's settings checked against the
+  is counted by the application's counter. The credentials a request is
+  sent with (`Plugin.Provisional.Credentials`) and the signed-in caller an
+  upstream is told of (`Plugin.Provisional.Identity`) are the
+  application's. A step's settings checked against the
   flow (`Plugin.Provisional.Checks`) are checked with the application's own
   conditions and cache vocabulary. The SDK asks
   through this behaviour, so it names no module of the application. The
@@ -53,6 +56,19 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback cache_key_reads_body?(term()) :: boolean()
   @callback rate_check(String.t() | nil, String.t(), String.t(), map()) ::
               :ok | {:refuse, pos_integer()}
+  @callback authorization(map(), String.t() | nil, String.t() | nil) ::
+              {:ok,
+               %{
+                 value: String.t(),
+                 profile: String.t(),
+                 directives: map(),
+                 outbound_us: non_neg_integer()
+               }}
+              | {:token_request, String.t()}
+              | {:error, String.t()}
+              | {:error, String.t(), non_neg_integer()}
+  @callback caller_claims(map(), String.t(), pos_integer()) :: {:ok, map()} | :anonymous
+  @callback sign_caller(map(), map()) :: {:ok, String.t()} | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

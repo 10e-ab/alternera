@@ -47,6 +47,28 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   @doc """
+  Sets what the test host answers for credentials
+  (`Plugin.Provisional.Credentials.authorization/3`) in the calling process:
+  `stub` gets the context, the target URL and the request URL and answers as
+  the host would. Without one no credentials apply.
+  """
+  @spec stub_authorization((map(), String.t() | nil, String.t() | nil -> term())) :: :ok
+  def stub_authorization(stub) when is_function(stub, 3) do
+    TestHost.put_authorization_stub(stub)
+    :ok
+  end
+
+  @doc """
+  Signs `subject` in as the exchange's caller in the calling process, for
+  `Plugin.Provisional.Identity`; `nil` signs it out (anonymous, the default).
+  """
+  @spec sign_in(String.t() | nil) :: :ok
+  def sign_in(subject) when is_binary(subject) or is_nil(subject) do
+    TestHost.put_caller(subject)
+    :ok
+  end
+
+  @doc """
   A context like the one the runner hands a phase (`t:AlterneraProxy.Plugin.context/0`):
   nil tenant and pipeline ids, a step path, the phase `:request`, an empty
   view under `:view`; `overrides` are merged on top.

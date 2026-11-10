@@ -1237,28 +1237,38 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. Its request
-  phase never changes the message: it returns the parsed values as
-  directives and as `summary.overrides`.
+  After. A failure no step raised carries none. It is written as
+  `call/3` and its signature touches nothing, so it runs in the request
+  head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
+  overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
+  passes to the runner as the phase's `directives`.
 * *Authorize* (`authorize`, feature `auth_profiles`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
-  `init/1` accepts `%{}` and refuses anything else. Its `request/3`
-  builds the URL the request goes to: on a reverse site the site's
-  upstream, which both doors put on the pipeline request as
-  `upstream_url` (`with_upstream_url/2`, from `fixed_upstream`; the
+  `init/1` accepts `%{}` and refuses anything else. It is written as
+  `call/3` with `exchange: true`; its `signature/2` adds the reads
+  `upstream.url` and the URL's `scheme`, `host`, `port` and `path`, and
+  the write of the `Authorization` request header, so it runs in the
+  request head. `upstream.url` is where the request goes: on a reverse
+  site the site's upstream, which both doors put on the pipeline request
+  as `upstream_url` (`with_upstream_url/2`, from `fixed_upstream`; the
   request's own scheme, host and port are the client-facing ones there),
-  elsewhere the request as it stands at the step (`scheme://host:port/`
-  from the request map, so an earlier Rewrite counts, else its `url`);
-  it asks `Testing.AuthHostMatcher.match_url/2` for
-  the tenant's profile. A request to that profile's own token URL
-  (scheme, host, port and path; the URL's `{{NAME}}` resolved from global
-  variables) goes on unchanged with `summary.token_request`: the token
-  fetch goes out through the forward door (`Testing.AuthTokenFetcher`),
-  so with the token endpoint on the API's host it meets the step, which
-  would otherwise wait on its own fetch in `AuthTokenCache` until the
-  internal client's timeout. Any other request gets the token in its headers with
-  `Testing.AuthTokenCache.authorize/5` (environment `nil`, so the
-  profile's `{{NAME}}` resolve from global variables). The matcher's list
+  elsewhere the request's URL as it stands at the step. The URL's parts
+  make the request's own URL (`scheme://host:port` and the path, `/` for
+  none). It asks `Plugin.Provisional.Credentials.authorization/3` with
+  both, which the proxy answers in `Plugins.PluginHost.Credentials`: it
+  asks `Testing.AuthHostMatcher.match_url/2` for the tenant's profile for
+  the target. A request to that profile's own token URL (scheme, host,
+  port and path; the URL's `{{NAME}}` resolved from global variables) is
+  `{:token_request, name}`, and the step writes nothing, with
+  `summary.token_request`: the token fetch goes out through the forward
+  door (`Testing.AuthTokenFetcher`), so with the token endpoint on the
+  API's host it meets the step, which would otherwise wait on its own
+  fetch in `AuthTokenCache` until the internal client's timeout. Any
+  other request gets the header's value from
+  `Testing.AuthTokenCache.authorize_timed/5` (environment `nil`, so the
+  profile's `{{NAME}}` resolve from global variables), and the step
+  writes it to the `Authorization` header, which keeps the spelling of
+  one the request already has. The matcher's list
   and the token cache are per node, so `AuthProfile` broadcasts a committed
   change on `auth_profiles:changes` and `AuthTokenCache` drops the copies on
   every node: the tokens and the list on a change, the list alone on a
@@ -1268,22 +1278,21 @@ does not name `sdk:`.
   that missed a message. A refresh-token fetch holds a per-profile advisory
   lock from reading the row to saving its successor, in a transaction with
   a 30-second `lock_timeout`, so two nodes never present one token. The
-  authorize call returns the
-  `Authorization` key, in the case the headers carry it, as a
-  `redact_headers` directive, the one a Configuration step's list
+  step's directives hold `redact_headers: ["Authorization"]` (redaction
+  compares names in any case), the one a Configuration step's list
   produces, so the recording redacts the header whether or not the
-  tenant redacts, and `summary.auth_profile`, the profile's name, with
-  `summary.outbound_us` when a token was fetched
-  (`AuthTokenCache.authorize_timed/5`; a cached token or a remembered
-  failure adds none). In a
-  preview (`dry_run?` in the context) it fetches no token and writes
-  `(token of auth profile "<name>")` instead. No
+  tenant redacts; its summary holds `auth_profile`, the profile's name,
+  with `outbound_us` when a token was fetched (a cached token or a
+  remembered failure adds none). In a
+  preview (`dry_run?` in the context) the host fetches no token and
+  answers `(token of auth profile "<name>")` instead. No
   profile (`:nomatch`) is `{:error, "auth_failed", message}`, and no
-  token the same with `%{outbound_us: time}` as a fourth element,
-  the message naming the profile or the URL's scheme, host and port
-  only, so the request is not forwarded without its token. The fetch joins
-  the exchange's trace (`trace_id`, else the request's id). Outside a
-  preview it also returns the directive `authorization_renewal`
+  token the same with `%{outbound_us: time}` as a fourth element (a
+  failure key of the model), the message naming the profile or the
+  URL's scheme, host and port only, so the request is not forwarded
+  without its token. The fetch joins the exchange's trace (the trace id
+  of the context's `exchange_request`, else its id). Outside a preview
+  the host's answer also carries the directive `authorization_renewal`
   (`Proxy.AuthRenewal.directive/2`), by which the door renews the token
   when the upstream answers 401 and sends the request again
   (<<streaming-path>>).
@@ -3425,7 +3434,10 @@ since `header_vars` marks whole variables. A Variable condition's `path`
 (`Matcher`) reads the same way, checked as text at save. A write keeps a header's existing spelling and value
 shape (a list on a `Proxy.Response` or where the value already is one),
 drops its other spellings, refuses `Content-Length` and
-`Transfer-Encoding` and a value with a control character but a tab; a
+`Transfer-Encoding` and a value with a control character but a tab;
+the value `:remove` (Assert caller's, for a skipped anonymous caller)
+drops a named request or response header in every spelling and is
+refused at any other location; a
 query write replaces the parameter where it first stands, drops its
 repeats, appends a new one, and rewrites `:url` to match; a body path
 write goes through `JsonPath.put/3` (an empty body starts as an object);

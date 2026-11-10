@@ -1038,10 +1038,28 @@ defmodule AlterneraProxy.Plugin.Location do
   Writes `value` to a location: `{:ok, view}` with the view changed, or
   `{:error, reason}` (a body that is not held or not JSON, a header value
   with a line break, a variable over its limits). `nil` is not a value:
-  the caller leaves the location as it is.
+  the caller leaves the location as it is. `:remove` is not a value
+  either: written to a named request or response header it removes the
+  header, every spelling of it, and is refused anywhere else.
   """
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
+
+  def write(%{in: kind, name: name}, :remove, view)
+      when kind in [:request_headers, :response_headers] and is_binary(name) do
+    with :ok <- check_not_framing(name),
+         {:ok, head} <- head_for_write(view, kind) do
+      wanted = String.downcase(name)
+
+      headers =
+        Map.reject(head.headers || %{}, &(String.downcase(to_string(elem(&1, 0))) == wanted))
+
+      {:ok, put_head(view, kind, %{head | headers: headers})}
+    end
+  end
+
+  def write(location, :remove, _view),
+    do: {:error, "only a named header can be removed, not the #{describe(location)}"}
 
   def write(%{in: kind} = location, _value, _view) when kind in @read_only,
     do: {:error, "the #{describe(location)} is read only"}

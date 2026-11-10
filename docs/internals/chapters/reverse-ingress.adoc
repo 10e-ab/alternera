@@ -935,10 +935,16 @@ certificate.
 ==== Telling the upstream who the caller is
 
 The `assert_caller` step (`Plugins.AssertCaller`, a plugin of the
-`client_auth` feature, request side) writes a JWT that
-`Proxy.CallerAssertion` signs with the tenant's key into the header it
-names, `alternera-caller` by default, after removing every spelling of
-that header the client sent. The claims are `iss`
+`client_auth` feature, request side, written as `call/3`) writes a JWT
+that `Proxy.CallerAssertion` signs with the tenant's key into the header
+it names, `alternera-caller` by default. The write replaces every
+spelling of that header the client sent, keeping the client's spelling;
+a step that skips an anonymous caller writes `:remove` there, which
+drops them all. It asks through `Plugin.Provisional.Identity`, which the
+proxy answers in `Plugins.PluginHost.Identity`: the claims from the
+`auth_info` of the context's `exchange_request`
+(`CallerAssertion.claims/4`), then the signature
+(`CallerAssertion.sign/2`). The claims are `iss`
 (`CallerAssertion.issuer/1`: the web endpoint's public URL,
 `EndpointConfig.url/1`, plus `/.well-known/alternera/<tenant_id>`), `aud`
 (the step's `audience`), `sub` (`proxy_user_id`, else the token's
@@ -961,7 +967,8 @@ proxy user.
 A request with neither a proxy user nor a subject is anonymous: the step
 fails with `unauthenticated` and status 401, or with `anonymous: skip`
 goes on without the header. The header goes into the exchange's
-`redact_headers` directive. A preview (`dry_run?`) writes a description
+`redact_headers` directive, which the step answers in its result's
+`directives`. A preview (`dry_run?`) writes a description
 instead of a token and makes no key.
 
 The key is an `Accounts.CallerSigningKey`: one per tenant with no

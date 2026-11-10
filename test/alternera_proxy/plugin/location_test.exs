@@ -331,6 +331,36 @@ defmodule AlterneraProxy.Plugin.LocationTest do
       assert v.request.headers["X-New"] == "5"
     end
 
+    test ":remove drops a named header, every spelling, and nothing else" do
+      v = view(%{request: %{headers: %{"X-Caller" => "a", "x-caller" => "b", "Accept" => "*/*"}}})
+
+      assert {:ok, v} =
+               Location.write(
+                 parse!(%{"in" => "request_headers", "name" => "x-caller"}),
+                 :remove,
+                 v
+               )
+
+      assert v.request.headers == %{"Accept" => "*/*"}
+
+      assert {:ok, ^v} =
+               Location.write(
+                 parse!(%{"in" => "request_headers", "name" => "x-gone"}),
+                 :remove,
+                 v
+               )
+
+      assert {:error, "only a named header can be removed" <> _} =
+               Location.write(parse!(%{"in" => "vars", "name" => "n"}), :remove, v)
+
+      assert {:error, "content-length frames the body" <> _} =
+               Location.write(
+                 parse!(%{"in" => "request_headers", "name" => "content-length"}),
+                 :remove,
+                 v
+               )
+    end
+
     test "a response header stays a list" do
       response = %Response{status: 200, headers: %{"content-type" => ["text/plain"]}}
 

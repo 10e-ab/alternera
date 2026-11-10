@@ -64,7 +64,27 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @on_refusal ~w(fail skip_to_after)
 
   # What a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`).
-  @failure_keys [:status, :outputs, :target, :on_purpose]
+  @failure_keys [:status, :outputs, :target, :on_purpose, :outbound_us]
+
+  # What a step's `directives` may name (`directive_keys/0`).
+  @directive_keys [
+    :retry_policy,
+    :timeout_ms,
+    :protocol_preference,
+    :spool_threshold_bytes,
+    :large_body_recording,
+    :record_exchange,
+    :record_execution,
+    :response_decompression,
+    :send_server_timing,
+    :pipeline_calls_send_traceparent,
+    :redact_headers,
+    :redact_query_params,
+    :redact_request_body,
+    :redact_response_body,
+    :error_detail,
+    :authorization_renewal
+  ]
 
   @doc "What a step that refuses does with a refusal: fail, or skip to After."
   @spec on_refusal_values() :: [String.t()]
@@ -134,8 +154,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         end)
 
       {:ok, writes, %{} = summary, extra} ->
-        with_outputs(module, inputs, writes, extra, extras, fn writes, values ->
-          {:cont, message, %{summary: summary, writes: writes, values: values}}
+        with_extra(module, inputs, writes, extra, extras, context, fn writes, more ->
+          {:cont, message, Map.merge(%{summary: summary, writes: writes}, more)}
         end)
 
       other ->
@@ -168,8 +188,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         written(module, inputs, writes, fn -> {:ok, body, summary, %{writes: writes}} end)
 
       {:ok, writes, %{} = summary, extra} ->
-        with_outputs(module, inputs, writes, extra, extras, fn writes, values ->
-          {:ok, body, summary, %{writes: writes, values: values}}
+        with_extra(module, inputs, writes, extra, extras, context, fn writes, more ->
+          {:ok, body, summary, Map.merge(%{writes: writes}, more)}
         end)
 
       other ->
@@ -177,24 +197,54 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     end
   end
 
-  # `{:ok, writes, summary, %{outputs: values}}`: the step's outputs (its
-  # `outputs/0`), which the runner keeps as `steps.<id>.*` (`values`), and
-  # which the step's To rows (`extras.targets`, `Shape.extras/2`) turn into
-  # writes after the step's own. `outputs` is the one key the map takes.
-  defp with_outputs(module, inputs, writes, extra, extras, result) do
-    case outputs(module, extra, extras) do
-      {:ok, values, routed} ->
-        # Writes that are no list fail the check, routed or not.
-        writes = if is_list(writes), do: writes ++ routed, else: writes
-        written(module, inputs, writes, fn -> result.(writes, values) end)
-
-      {:error, message} ->
-        invalid(module, message)
+  # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`
+  # or both, and nothing else.
+  #
+  # `outputs` are the step's outputs (its `outputs/0`), which the runner
+  # keeps as `steps.<id>.*` (`values`), and which the step's To rows
+  # (`extras.targets`, `Shape.extras/2`) turn into writes after the step's
+  # own.
+  #
+  # `directives` are what the step asks of the rest of the exchange
+  # (`directive_keys/0`), only in the request head; the runner merges them,
+  # earliest step first.
+  defp with_extra(module, inputs, writes, extra, extras, context, result) do
+    with :ok <- extra_keys(extra),
+         {:ok, more, routed} <- extra_outputs(module, extra, extras),
+         {:ok, more} <- extra_directives(extra, more, context) do
+      # Writes that are no list fail the check, routed or not.
+      writes = if is_list(writes), do: writes ++ routed, else: writes
+      written(module, inputs, writes, fn -> result.(writes, more) end)
+    else
+      {:error, message} -> invalid(module, message)
     end
   end
 
-  defp outputs(module, %{outputs: values} = extra, extras)
-       when map_size(extra) == 1 and is_map(values) do
+  defp extra_keys(extra) when is_map(extra) do
+    case Map.keys(extra) -- [:outputs, :directives] do
+      [] ->
+        :ok
+
+      other ->
+        {:error,
+         "an {:ok, writes, summary, extra} holds only :outputs and :directives in extra, " <>
+           "not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
+    end
+  end
+
+  defp extra_keys(extra),
+    do: {:error, "an {:ok, writes, summary, extra} takes a map as extra, not #{shape(extra)}"}
+
+  defp extra_outputs(module, %{outputs: values}, extras) do
+    case outputs(module, values, extras) do
+      {:ok, values, routed} -> {:ok, %{values: values}, routed}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  defp extra_outputs(_module, _extra, _extras), do: {:ok, %{}, []}
+
+  defp outputs(module, values, extras) when is_map(values) do
     registered = for output <- module.outputs(), do: output.name
 
     case Map.keys(values) -- registered do
@@ -208,11 +258,51 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     end
   end
 
-  defp outputs(_module, extra, _extras) when is_map(extra),
-    do: {:error, "an {:ok, writes, summary, extra} holds only :outputs, a map, in extra"}
+  defp outputs(_module, values, _extras),
+    do: {:error, "the outputs in extra are a map, not #{shape(values)}"}
 
-  defp outputs(_module, extra, _extras),
-    do: {:error, "an {:ok, writes, summary, extra} takes a map as extra, not #{shape(extra)}"}
+  defp extra_directives(%{directives: directives}, more, context) do
+    cond do
+      not is_map(directives) ->
+        {:error, "the directives in extra are a map, not #{shape(directives)}"}
+
+      Map.keys(directives) -- @directive_keys != [] ->
+        unknown = Map.keys(directives) -- @directive_keys
+
+        {:error,
+         "directives #{Enum.map_join(unknown, ", ", &inspect/1)} are none of " <>
+           "#{Enum.map_join(@directive_keys, ", ", &inspect/1)}"}
+
+      Map.get(context, :phase) != :request ->
+        {:error,
+         "directives are set in the request head only, not in the " <>
+           "#{Map.get(context, :phase) || "unknown"} phase"}
+
+      true ->
+        {:ok, Map.put(more, :directives, directives)}
+    end
+  end
+
+  defp extra_directives(_extra, more, _context), do: {:ok, more}
+
+  @doc """
+  The directives a step may set (`{:ok, writes, summary, %{directives: map}}`),
+  each an atom key; the SDK checks the keys, the runner the values:
+
+    * Configuration's overrides, last step wins: `retry_policy`,
+      `timeout_ms`, `protocol_preference`, `spool_threshold_bytes`,
+      `large_body_recording`, `record_exchange`, `record_execution`,
+      `response_decompression`, `send_server_timing`,
+      `pipeline_calls_send_traceparent` and `error_detail`;
+    * the recording's redactions, a list of names unioned over every
+      step: `redact_headers`, `redact_query_params`, `redact_request_body`
+      and `redact_response_body`;
+    * `authorization_renewal`, what the door renews an `Authorization` it
+      sent by when the upstream answers `401` (the host's
+      `Plugin.Provisional.Credentials` gives it).
+  """
+  @spec directive_keys() :: [atom()]
+  def directive_keys, do: @directive_keys
 
   # What a step answers the same way in a head and a body phase: the
   # model's other results, each checked; anything else is `invalid_result`.
@@ -253,7 +343,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   outputs as `{:ok, writes, summary, %{outputs: values}}` gives them,
   which the step's To rows pick from for the error's `outputs`
   (`Plugin.Targets.selected/2`); `target`, what in the request the error
-  is about; and `on_purpose: true`, an error the pipeline's author raised.
+  is about; `on_purpose: true`, an error the pipeline's author raised; and
+  `outbound_us`, the time the step waited on a service outside the proxy
+  before it failed (a token fetch), as a summary's `outbound_us` is.
   """
   @spec failure_keys() :: [atom()]
   def failure_keys, do: @failure_keys
@@ -270,6 +362,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
           Map.get(extra, :on_purpose, true) != true ->
             invalid(module, "a failure's on_purpose is true or left out")
+
+          not outbound_us?(Map.get(extra, :outbound_us)) ->
+            invalid(module, "a failure's outbound_us is a whole number of µs, 0 or more")
 
           Map.has_key?(extra, :outputs) ->
             failed_with_outputs(module, result, extra, extras)
@@ -294,8 +389,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
        when not is_map(outputs),
        do: invalid(module, "a failure's outputs are a map, not #{shape(outputs)}")
 
-  defp failed_with_outputs(module, {:error, type, message, _extra}, extra, extras) do
-    case outputs(module, Map.take(extra, [:outputs]), extras) do
+  defp failed_with_outputs(
+         module,
+         {:error, type, message, _extra},
+         %{outputs: outputs} = extra,
+         extras
+       ) do
+    case outputs(module, outputs, extras) do
       {:ok, values, _routed} ->
         selected = Targets.selected(Map.get(extras, :targets, []), values)
         extra = Map.delete(extra, :outputs)
@@ -306,6 +406,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         invalid(module, reason)
     end
   end
+
+  defp outbound_us?(us), do: is_nil(us) or (is_integer(us) and us >= 0)
 
   defp status?(_status, false), do: true
   defp status?(status, true), do: is_integer(status) and status in 100..599
