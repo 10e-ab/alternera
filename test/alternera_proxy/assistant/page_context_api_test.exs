@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Assistant.PageContextApiTest do
 
     assert PageContext.api_message(context, "hello") ==
              "[Where the user is in the proxy's web UI: tenant t-1, page pipelines, " <>
-               "pipeline p-1. Read that pipeline with get_pipeline_text, not get_pipeline.]\n\nhello"
+               "pipeline p-1. Read that pipeline with get_pipeline_text.]\n\nhello"
   end
 
   test "the recipes that may fit ride on the bracketed line, and the prompt stays as it was" do

@@ -58,6 +58,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Mcp.PipelineTestsText
+  alias AlterneraProxy.Pipelines.Changes.ValidateSections
   alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Explore
   alias AlterneraProxy.Pipelines.Pipeline
@@ -732,19 +733,19 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   # The pipeline the tests run on: the stored one with the text's fields
   # over it, or a new one.
   defp run_owner(fields, arguments, context) do
-    given =
-      for {key, value} <- fields,
-          not is_nil(value),
-          into: %{},
-          do: {String.to_existing_atom(key), value}
-
     case arguments[:pipeline_id] do
       nil ->
+        given =
+          for {key, value} <- fields,
+              not is_nil(value),
+              into: %{},
+              do: {String.to_existing_atom(key), value}
+
         {:ok, PipelineTestsText.new_pipeline(given, context.tenant), nil}
 
       id ->
         with {:ok, pipeline} <- stored(id, context),
-             do: {:ok, pipeline |> PipelineTests.stored_form() |> Map.merge(given), pipeline}
+             do: {:ok, unsaved(pipeline, fields), pipeline}
     end
   end
 
@@ -838,6 +839,36 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   end
 
   @doc """
+  `text` read and checked as a save over the stored pipeline `pipeline_id`
+  would check it (`Mcp.PipelineChangeSet`): `{:ok, fields, warnings}`, or
+  the reason, each problem on its line, saying nothing was saved.
+  """
+  @spec read_checked(String.t(), String.t(), map(), map()) ::
+          {:ok, map(), [String.t()]} | {:error, String.t()}
+  def read_checked(text, pipeline_id, context, pending \\ %{}),
+    do:
+      read_and_check(
+        %{text: text, pipeline_id: pipeline_id, pending_pipelines: pending},
+        context,
+        "saved"
+      )
+
+  @doc """
+  `stored` (a pipeline) in the form the tests run it
+  (`PipelineTests.stored_form/1`) with the fields a text gives over it.
+  """
+  @spec unsaved(map(), map()) :: map()
+  def unsaved(stored, fields) do
+    given =
+      for {key, value} <- fields,
+          not is_nil(value),
+          into: %{},
+          do: {String.to_existing_atom(key), value}
+
+    stored |> PipelineTests.stored_form() |> Map.merge(given)
+  end
+
+  @doc """
   `text` read and checked as a save over `pipeline_id` (nil: a new
   pipeline) would check it, for `apply_editing_text`: `{:ok, fields,
   warnings}`, or the reason, each problem on its line, saying nothing was
@@ -850,11 +881,21 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   defp read_and_check(arguments, context, done \\ "saved") do
     text = arguments[:text] || ""
-    names = context |> pipelines() |> Map.new(&{&1.name, to_string(&1.id)})
+
+    # A change set's pipelines as they will be: a Call may name one by the
+    # name it is created or renamed with in the same set.
+    names =
+      context
+      |> pipelines()
+      |> Map.new(&{&1.name, to_string(&1.id)})
+      |> Map.merge(
+        Map.new(arguments[:pending_pipelines] || %{}, fn {id, pending} -> {pending.name, id} end)
+      )
 
     with {:ok, stored} <- stored_or_new(arguments[:pipeline_id], context),
          {:ok, fields} <- read(text, names, done),
-         {:ok, warnings} <- save_check(text, fields, stored, context, done),
+         {:ok, warnings} <-
+           save_check(text, fields, stored, context, done, arguments[:pending_pipelines]),
          do: {:ok, fields, warnings}
   end
 
@@ -878,14 +919,15 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
       else: ""
   end
 
-  defp save_check(text, fields, stored, context, done) do
+  defp save_check(text, fields, stored, context, done, pending) do
     result =
       fields
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> Validation.validate(
         tenant_id: context.tenant,
         pipeline: stored,
-        actor: Map.get(context, :actor)
+        actor: Map.get(context, :actor),
+        context: pending_context(pending)
       )
 
     diagnostics = PipelineText.diagnostics(text, result)
@@ -900,6 +942,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
        "The pipeline does not pass the save check; nothing was #{done}.\n" <> lines(errors)}
     end
   end
+
+  defp pending_context(pending) when pending in [nil, %{}], do: %{}
+  defp pending_context(pending), do: %{ValidateSections.pending_key() => pending}
 
   # `tests_follow`: the save checked the tenant's needs-test rule itself
   # (`needs_test/2`), so create_pipeline does not check it again.

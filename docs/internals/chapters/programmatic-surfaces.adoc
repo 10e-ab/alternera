@@ -233,9 +233,13 @@ give the sections `before`, `implementation` and `after` and
 `Flow.default_implementation/1` for where the pipeline's host comes in
 (`SiteUpstream.site/3`: `[Upstream]` forward, `[Continue]` on a reverse
 site with an upstream, `[]` on an answer-only one), as the JSON:API
-create does (`Changes.DefaultFlow`). `list_pipelines` names each
-pipeline's `pivot` (`continue`, `upstream` or `none`) and labels each
-section's steps, and `match_test_pipelines` says what each matched
+create does (`Changes.DefaultFlow`). `list_pipelines` gives one short
+row per pipeline: its `pivot` (`continue`, `upstream` or `none`), flags,
+the number of its steps and the plugins they use, with `total` and
+`truncated` beside `count`, so a list cut at `limit` (default 500) says
+so; with `detail` each row also labels each section's steps with their
+settings, which made a tenant of 108 pipelines a 66 KB answer, read by
+agents only to choose a pipeline. `match_test_pipelines` says what each matched
 pipeline's Implementation did (`implementation`: `continues`,
 `calls_upstream`, `ends_here`). `PipelineGuideTest` compares the text
 the server sends with the guide and checks that it names every plugin,
@@ -346,7 +350,153 @@ templates and `tenant.secret("NAME")` calls in a step's settings for a
 secret. Kind `pipeline` and `step` also read the tests and the call
 stubs' `pipeline_id` and `step_id`, for the tests that mock a step's call.
 Without a name each kind gives every name with its counts; for pipelines,
-each one's callers and calls.
+each one's callers and calls. `lint_pipelines` (`Explore.Lint`) reads the
+same and reports, each finding with a severity: private pipelines
+nothing calls, enabled pipelines that call a disabled one, stores read and
+never written (`error`: every read misses) or written and never read,
+call mocks whose step or pipeline is gone, input parameters no step
+reads (skipped for a pipeline with a place that may read any input),
+enabled public pipelines without tests, and four checks of its own. A
+pipeline is `shadowed` when an enabled public one with a lower priority
+number, no match conditions and an Implementation that does not Continue
+matches every host it does (`HostPattern.parse/1`: any host, the same
+exact host, or a `*.suffix` around its host or suffix); equal priorities
+are not judged. `duplicate_steps` keys every run of 2 to 8 nodes in each
+list of nodes, at any depth, by the nodes without their ids, leaves out
+runs holding a pivot, and reports each run found in more than one
+pipeline once, longest first, skipping a group whose places a longer
+reported run covers. `no_traffic` and `unreached_step` read
+`Explore.LintTraffic` for the last `days` (default 30), loaded only when
+one of them runs: the exchanges each pipeline matched, summed from
+`pipeline_metric_snapshots` by the tenant's `(tenant_id, id)` index (nil,
+and no finding, when the tenant has no snapshot in the window), and the
+tenant's newest 2,000 executions in the window, each pipeline's count
+and the ids its `summary.steps` ran (any outcome but `skipped` and
+`disabled`, at any depth). `no_traffic` names an enabled public pipeline
+older than the window with no match; `unreached_step` a step outside On
+error, not a pivot, that none of at least 20 sampled executions ran.
+The `unused_private`, `unused_parameter` and `stale_mock` findings carry
+a `fix`, which `check_pipeline_changes` and `save_pipeline_changes` take
+back as `lint_fixes` (`Mcp.PipelineLintFix`): lint runs again on the
+stored pipelines and a fix it no longer gives refuses the whole set;
+then the private pipeline is deleted, the input's declaration dropped,
+or the mock deleted (a set of mock deletions alone has no pipeline to
+read or test). `create_pipeline_tests_from_traffic`
+(`Mcp.PipelineTestsFromTraffic`) saves, for each pipeline named or each
+`untested` finding (at most 50 a call), a test from the newest of its
+exchanges (`Mcp.PipelineReplay.exchange_ids/3`, ten tried) that
+`PipelineTestApi.create_from_exchange/2` accepts, `per_pipeline` of
+them; it answers the tests' names and exchanges, no recorded value, and
+the pipelines it skipped with the last refusal.
+
+Three tools read what steps cost (`Mcp.PipelinePerformanceTools`), each
+step's figures as `Explore.StepCosts` walks an execution's
+`summary.steps`: a node's `time_us` and `reductions` are its entry's plus
+its later-phase sub-entries' (`request_body`, `response`,
+`response_body`), a Call step's callee nodes (`calls`) carry their own
+and the Call step records 0, so `total_time_us` and `total_reductions`
+add them, and a Request step's `summary.outbound_us` and its calls'
+method, status, attempt, time and `exchange_id` are kept, never their
+URL. `explain_exchange_performance` reads an exchange's executions by
+`exchange_id` from an hour before the exchange's own UUIDv7 time
+(`TrafficQuery.id_floor_for/1`), leaves out nodes that cost nothing and
+did not fail (counted in `not_shown`), and follows the exchanges the
+Request steps made through the proxy breadth first, at most 10 of them
+and 3 deep; `top_reductions` and `top_time` rank the five costliest nodes
+of all of them by path. `get_pipeline_performance` ranks
+`PerformanceMetrics.get_pipeline_metrics/2` over the last `hours` (24 by
+default, at most 720), with `reductions_total` and `time_total_us` as
+the averages times `matched`. When that is empty (metrics off or not
+licensed) it ranks `Explore.ExecutionCosts.by_pipeline/2` instead, one
+grouped query over the matched `pipeline_executions` of the window
+(`source: "executions"`, `matched` then counting the executions written).
+With `pipeline` it also aggregates the nodes of that pipeline's newest
+`sample` (200 by default) matched executions in the window per path, and
+those of the executions of the exchanges their Request steps made through
+the proxy (one level, at most 200 exchanges), each under the Request
+step's path: runs, time and reductions avg, p95 and max, the share of all
+their reductions, the 30 costliest.
+`find_costly_exchanges` sorts the matched executions of the last `hours`
+(at most 168) by `reductions` or `step_time_us`. None returns an
+execution's `error_message`, which may quote a value: the failed step's
+path stands in for it.
+
+Four tools change several pipelines as one
+(`Mcp.PipelineRefactorTools`). A change set (`Mcp.PipelineChangeSet`) is a
+list of `{pipeline, text}`, kept nowhere between calls.
+`check_pipeline_changes` reads and checks each text as
+`check_pipeline_text` does (`PipelineTextTools.read_checked/4`), with the
+other pipelines of the set as they will be: the save check's call check
+takes them from the changeset context
+(`ValidateSections.pending_key/0`, `%{id => %{name, parameters}}`) before
+the stored rows, so a caller that passes the input its callee is renamed
+to declare in the same set passes. Each pipeline answers its changed
+lines (`diff`, both sides rendered by `PipelineText.render/2`, at most 60
+lines) and `removes`; then the enabled tests of every changed pipeline
+and of every pipeline that calls one, at any depth, run with all the
+changes in place (`PipelineTestsText.with_unsaved/2` and
+`run_tests_of/4`). `save_pipeline_changes` checks the same way, refuses
+when a test fails (unless `allow_failing_tests`) or a draft is open
+(`DraftGuard`, unless `force`), and updates every pipeline inside one
+`Ash.transact/2`, each against the `updated_at` it was read at (or the
+one given), with `Pipelines.in_transaction_context/0` so caches are
+cleared and changes announced after the commit; the first refusal rolls
+all of them back. `rename_in_pipelines` (`Mcp.PipelineRename`) and
+`replace_in_pipelines` (`Mcp.PipelineReplace`) build a change set and
+answer its check, saving nothing; `save_pipeline_changes` takes their
+arguments as `rename` or `replace` and builds it again from the stored
+pipelines, so the assistant's card is on the one tool that writes. A
+rename of a store goes through every pipeline (`Refs.rename/5`, Lua
+included); a var or step through the one `pipeline`, a step's id with
+it and the call mocks that answer it (`PipelineTestStub.step_id`, run
+renamed in the check and updated in the same transaction); an input,
+inner or context name through the declaring `pipeline`'s declaration and
+own reads, and the other pipelines `Editing.RenamePlan.plan/3` gives, as
+the editor's save-time wizard does. A `step_output` rename moves a key of
+`step`'s `output` (default `outputs`) in the one pipeline
+(`Refs.rename/5` with `scope: {step, output}`, the step's own text,
+declaration and To rows included). A `pipeline` rename changes the
+pipeline's name, every Call and For each step that names it by name
+(one naming it by id needs nothing), and every script's
+`pipeline.call("<name>")` (`StepAnalysis.rename/4`, kind `:pipeline`),
+refused when another pipeline has the name; a script it cannot rewrite
+is listed under `left`. A replace runs the pattern line by
+line over each pipeline's text under the match limit
+(`RegexCache.replace/3`).
+
+A change in the set may also create a pipeline (`create: true`, the
+`pipeline` its new name, an id given or generated) or delete one
+(`delete: true`); a Call in the set may name a pipeline the set creates
+or renames (`pending_pipelines`), and a deletion is refused while a
+pipeline that stays still calls it, by id or by name. The save writes
+creates, then updates, then deletes, and answers an `undo`: each
+pipeline's revision before and after (nil for one created or deleted)
+and the call mocks it moved, as they were. Given back as `undo`,
+`Mcp.PipelineUndo` builds the set that restores them from
+`Pipelines.Revisions.fetch_whole/3` (a deleted pipeline comes back with
+its id, its tests do not), refused for a pipeline whose revision is no
+longer the one the save left. `extract_pipeline` and `inline_pipeline`
+(`Mcp.PipelineExtract`) build a set the same way. An extract moves a
+contiguous run of one section's steps into a new private pipeline (the
+caller's host, the steps in its Before) that a Call step in their place
+runs: the variables they read become inputs the Call passes
+(`Refs.retarget/4`), and it is refused when the rest of the caller would
+need something back (a variable written inside, a step output, context,
+or a Lua read it cannot follow). An inline puts the callee's Before,
+Implementation steps and After in place of the Call, after a Set step
+that writes its inputs as variables, prefixing clashing step ids;
+refused when the call has targets or the callee answers, declares inner
+parameters or reads context. Both move the call mocks with the steps.
+
+`check_pipeline_changes` with `replay: N` (at most 20) also runs each
+updated pipeline, as stored and as changed, on the last N exchanges it
+matched (`Mcp.PipelineReplay`: its `PipelineExecution` rows, one per
+exchange, in the tenant's default traffic window) through
+`ApiActions.preview/3`, and lists the exchanges whose preview differs:
+final status, match, request method or URL, header names whose value
+differs, whether a body differs, and each step whose outcome differs. No
+recorded value is answered. A changed callee runs as stored in its
+callers' replays.
 
 The pipeline's tests travel with its text (`Mcp.PipelineTestsText`).
 `get_pipeline_text` with `exchange_id` starts from a recorded exchange:

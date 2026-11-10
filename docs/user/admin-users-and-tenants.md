@@ -904,7 +904,9 @@ here, and a shared API backend spends the installation's key.
   **Default** picks Compact when the address is on the proxy's machine or
   a private network (a loopback, private, shared or link-local address,
   `localhost`, `host.docker.internal`, or a name ending in `.local`,
-  `.localhost`, `.internal` or `.lan`), and All tools otherwise.
+  `.localhost`, `.internal` or `.lan`), and All tools otherwise. The
+  Anthropic API backend also lists **Deferred**: Compact's tools up
+  front, the rest sent unread and found by the API's own tool search.
 - **Context window**, on the OpenAI-compatible backend, is the model's
   context in tokens, as its server runs it (the proxy cannot ask it).
   When set, old tool results are cleared once what the assistant sends

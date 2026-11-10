@@ -496,11 +496,10 @@ defmodule AlterneraProxy.Assistant.PageContext do
       context.review_item &&
         " Read the open review item with get_review_item (item = that value)."
 
-    # A bare id makes get_pipeline the obvious first call; the text is the
-    # same pipeline in a quarter of the bytes, in the form a save takes.
+    # The text is the form a save takes, with the pipeline's tests.
     pipeline =
       context.pipeline_id &&
-        " Read that pipeline with get_pipeline_text, not get_pipeline."
+        " Read that pipeline with get_pipeline_text."
 
     # A Workbench tab in front covers the page: the hints say how to read
     # what the user is looking at, so the page's own give way to the tab's,
@@ -780,7 +779,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "settings. Call describe_pipelines only with plugin set: without it, it " <>
         "returns the whole catalogue.",
       "Before you create a mock or a spy, read get_test_guide.",
-      "To create a pipeline or change one, read it with get_pipeline_text (not get_pipeline); " <>
+      "To create a pipeline or change one, read it with get_pipeline_text; " <>
         "it returns its tests too. From an exchange, call it with exchange_id: a test of its " <>
         "real request and answer. " <>
         "Write a test of what the user asked for (a request and what " <>

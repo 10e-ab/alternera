@@ -75,6 +75,17 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   @import_key :pipeline_import
   @warnings_key :flow_warnings
 
+  @pending_key :pending_pipelines
+
+  @doc """
+  The changeset context key under which a write saved together with other
+  pipelines gives them as they will be, `%{id => %{name, parameters}}`, so
+  its calls are checked against those and not the stored versions
+  (`Mcp.PipelineChangeSet`).
+  """
+  @spec pending_key() :: atom()
+  def pending_key, do: @pending_key
+
   @doc "The changeset context key the warnings of an accepted write go under."
   @spec warnings_key() :: atom()
   def warnings_key, do: @warnings_key
@@ -470,6 +481,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       known =
         tenant_id
         |> known_pipelines()
+        # Pipelines saved with this one, as they will be (a change set).
+        |> Map.merge(Map.get(changeset.context, @pending_key, %{}))
         |> then(fn known ->
           if own_id,
             do:

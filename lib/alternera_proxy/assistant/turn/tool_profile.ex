@@ -20,6 +20,13 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   telemetry and the MCP call see the real tool, and the history keeps the
   call as the model made it.
 
+  The deferred profile (`tools: "deferred"`, the Anthropic API only)
+  offers the same core and area tools loaded, and every other tool too,
+  marked `defer_loading: true`: the API keeps those out of the model's
+  context until its own tool search (`Agent.AnthropicApi`) finds one,
+  and appends what it finds to the history, so the cached prefix holds.
+  The model calls a found tool by its own name; there is no `call_tool`.
+
   The page the user sends from adds the tools of its area to the core
   (`area/1`, `area_tools/1`): the traffic tools on the monitor and search,
   a pipeline's tests and releases on the pipelines page, a tab's own tools
@@ -31,14 +38,17 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   alias AlterneraProxy.Assistant.PageContext
 
   @find "find_tools"
+  @deferred "deferred"
   @call "call_tool"
 
   # Reading and changing pipelines, mocks (tests) and variables, and the
-  # user guide: what the assistant eval's tasks need. Everything else is a
-  # find_tools away. A pipeline is read and written as text here:
-  # get_pipeline, create_pipeline, update_pipeline and validate_pipeline
-  # (14 KB of definitions, the JSON way to do the same) are left to
-  # find_tools. The draft tools are too: the system prompt joins a draft
+  # user guide: what the assistant eval's tasks need, and the searches
+  # over every pipeline (grep_pipelines, find_pipeline_references) that
+  # replace a list and a read of each. Everything else is a
+  # find_tools away. A pipeline is read and written as text: the JSON
+  # tools (get_pipeline, create_pipeline, update_pipeline,
+  # validate_pipeline) are not offered to the assistant at all
+  # (`ToolScope`). The draft tools are a find_tools away: the system prompt joins a draft
   # only when the user asks for one.
   #
   # The user guide (search_user_docs, get_user_doc) is a find_tools away
@@ -46,7 +56,7 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   # pipeline guide's recipes say the same in a few hundred bytes.
   @core ~w(
     get_pipeline_guide describe_pipelines
-    list_pipelines
+    list_pipelines grep_pipelines find_pipeline_references
     get_pipeline_text check_pipeline_text save_pipeline_text
     preview_pipeline
     list_tests get_test get_test_guide create_test update_test
@@ -64,6 +74,8 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
     pipelines: ~w(
       list_pipeline_tests get_pipeline_test create_pipeline_test run_pipeline_tests
       list_pipeline_executions list_pipeline_releases
+      lint_pipelines rename_in_pipelines check_pipeline_changes save_pipeline_changes
+      explain_exchange_performance get_pipeline_performance find_costly_exchanges
     ),
     review: ~w(list_review_items get_review_item join_review_session propose_review_verdict),
     reverse_sites:
@@ -122,16 +134,43 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   def offer(tools, profile, area \\ nil)
 
   def offer(tools, "compact", area) do
-    core = Enum.filter(tools, &(&1.name in @core))
-    extra = area_tools(area)
-    # In the area's own order, after the core: the core is the fixed prefix.
-    by_name = Map.new(tools, &{&1.name, &1})
-    page = for name <- extra, name not in @core, tool = by_name[name], do: tool
+    # The area's tools in its own order, after the core: the core is the
+    # fixed prefix.
     names = MapSet.new(tools, & &1.name)
-    {core ++ page ++ [find_tool(), call_tool()], MapSet.union(names, MapSet.new([@find, @call]))}
+
+    {loaded_for(tools, area) ++ [find_tool(), call_tool()],
+     MapSet.union(names, MapSet.new([@find, @call]))}
+  end
+
+  def offer(tools, @deferred, area) do
+    loaded = loaded_for(tools, area)
+    loaded_names = MapSet.new(loaded, & &1.name)
+
+    deferred =
+      tools
+      |> Enum.reject(&MapSet.member?(loaded_names, &1.name))
+      |> Enum.sort_by(& &1.name)
+      |> Enum.map(&Map.put(&1, :defer_loading, true))
+
+    {loaded ++ deferred, MapSet.new(tools, & &1.name)}
   end
 
   def offer(tools, _profile, _area), do: {tools, MapSet.new(tools, & &1.name)}
+
+  # The core, then the area's tools in the area's order.
+  defp loaded_for(tools, area) do
+    by_name = Map.new(tools, &{&1.name, &1})
+    core = Enum.filter(tools, &(&1.name in @core))
+    page = for name <- area_tools(area), name not in @core, tool = by_name[name], do: tool
+    core ++ page
+  end
+
+  @doc """
+  The tools of an offer the model reads up front: all but those marked
+  `defer_loading` (the deferred profile's), which load only when found.
+  """
+  @spec loaded([map()]) :: [map()]
+  def loaded(tools), do: Enum.reject(tools, &Map.get(&1, :defer_loading, false))
 
   @doc """
   The area of the page the user sends from, whose tools the compact
@@ -163,6 +202,16 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
       "Your tool list holds the tools most tasks need, not all of them. For anything else " <>
         "(recorded traffic, certificates, reverse-proxy sites, settings, users, stores, " <>
         "releases), call find_tools with a few words of what you need, then call_tool."
+
+    if system_prompt in [nil, ""], do: note, else: system_prompt <> "\n\n" <> note
+  end
+
+  def prompt(system_prompt, @deferred) do
+    note =
+      "Your tool list holds the tools most tasks need, not all of them. For anything else " <>
+        "(recorded traffic, certificates, reverse-proxy sites, settings, users, stores, " <>
+        "releases, refactoring several pipelines), search for a tool with " <>
+        "tool_search_tool_bm25 and a few words of what you need, then call it."
 
     if system_prompt in [nil, ""], do: note, else: system_prompt <> "\n\n" <> note
   end

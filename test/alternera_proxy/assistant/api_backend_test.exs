@@ -182,7 +182,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
           ctx,
           "openai_api",
           [
-            {:tool, "call_tool", %{"name" => "get_pipeline", "arguments" => %{}}},
+            {:tool, "call_tool", %{"name" => "get_pipeline_text", "arguments" => %{}}},
             {:tool, "call_tool", %{"name" => "no_such_tool", "arguments" => %{}}},
             {:text, "Done."}
           ],
@@ -203,6 +203,54 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
       assert %{outcome: :success} = await_turn()
       [first] = FakeModelApi.requests(fake)
       refute "find_tools" in Enum.map(first["tools"], & &1["function"]["name"])
+    end
+  end
+
+  describe "the deferred tool profile (Anthropic)" do
+    test "loads the core, defers the rest behind the API's search; a found tool runs",
+         ctx do
+      {conversation, server, fake} =
+        open(
+          ctx,
+          "anthropic_api",
+          [
+            {:search, "pipeline plugins", ["list_pipeline_plugins"]},
+            {:tool, "list_pipeline_plugins", %{}},
+            {:text, "Done."}
+          ],
+          %{tools: "deferred"}
+        )
+
+      :ok = ConversationServer.send_message(server, "which plugins are there?", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [first, second, third] = FakeModelApi.requests(fake)
+      {deferred, loaded} = Enum.split_with(first["tools"], &(&1["defer_loading"] == true))
+      loaded_names = Enum.map(loaded, & &1["name"])
+
+      assert "tool_search_tool_bm25" in loaded_names
+      assert (loaded_names -- ["tool_search_tool_bm25"]) -- ToolProfile.core() == []
+      assert "list_pipeline_plugins" in Enum.map(deferred, & &1["name"])
+      refute Enum.any?(deferred, &Map.has_key?(&1, "cache_control"))
+      assert first["system"] |> hd() |> Map.fetch!("text") =~ "tool_search_tool_bm25"
+
+      # The same list on every request, so the cached prefix holds.
+      assert second["tools"] == first["tools"] and third["tools"] == first["tools"]
+
+      # The pause is asked again with the search blocks as they came, the
+      # query parsed and no result sent for the server's call.
+      assert [_user, %{"role" => "assistant", "content" => [search, found]}] =
+               second["messages"]
+
+      assert %{"type" => "server_tool_use", "input" => %{"query" => "pipeline plugins"}} =
+               search
+
+      refute Map.has_key?(search, "partial_json")
+      assert found["type"] == "tool_search_tool_result"
+
+      assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+      assert tool.tool_name == "mcp__alternera_proxy__list_pipeline_plugins"
+      assert tool.is_error == false
     end
   end
 

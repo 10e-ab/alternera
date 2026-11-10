@@ -17,7 +17,9 @@ defmodule Mix.Tasks.Assistant.Eval do
 
     * `--model` — the model id (required to run).
     * `--tools compact` — offer `Turn.ToolProfile`'s compact profile
-      instead of every tool.
+      instead of every tool; `--tools deferred` (the `anthropic_api`
+      backend) its deferred profile, the rest found by the API's tool
+      search.
     * `--effort` — the reasoning level sent with every call (the
       backend's `reasoning_effort` or `effort`); `none` turns a local
       model's thinking off. Unset, the model's default applies.
@@ -34,6 +36,9 @@ defmodule Mix.Tasks.Assistant.Eval do
     * `--notes FILE` — the eval tenant's notes for the assistant
       (`Assistant.TenantSettings`), read from FILE: to see what notes
       cost the tasks.
+    * `--disable-tools NAMES` — tools turned off for the eval tenant,
+      comma-separated (`Assistant.ContextOverrides`): to score the tasks
+      without a tool, as a baseline for it.
     * `--report FILE` — summarise a results file instead of running.
 
   Each task runs in a test of its own (`test/assistant_eval/`, tag
@@ -65,6 +70,7 @@ defmodule Mix.Tasks.Assistant.Eval do
     runs: :integer,
     turn_timeout: :integer,
     notes: :string,
+    disable_tools: :string,
     report: :string
   ]
 
@@ -90,20 +96,17 @@ defmodule Mix.Tasks.Assistant.Eval do
 
     results = Path.join("tmp/assistant_eval", run_id <> ".jsonl")
 
-    env = [
-      {"MIX_ENV", "test"},
-      {"MIX_TEST_PARTITION", "_assistant_eval"},
-      {"ASSISTANT_EVAL_MODEL", opts[:model]},
-      {"ASSISTANT_EVAL_EFFORT", opts[:effort] || ""},
-      {"ASSISTANT_EVAL_TOOLS", opts[:tools] || ""},
-      {"ASSISTANT_EVAL_BACKEND", opts[:backend] || "openai_api"},
-      {"ASSISTANT_EVAL_BASE_URL", opts[:base_url] || ""},
-      {"ASSISTANT_EVAL_TASKS", opts[:tasks] || ""},
-      {"ASSISTANT_EVAL_RESULTS", Path.expand(results)},
-      {"ASSISTANT_EVAL_RUN_ID", run_id},
-      {"ASSISTANT_EVAL_TURN_TIMEOUT_MS", to_string((opts[:turn_timeout] || 900) * 1000)},
-      {"ASSISTANT_EVAL_NOTES", notes_path(opts[:notes])}
-    ]
+    env =
+      [
+        {"MIX_ENV", "test"},
+        {"MIX_TEST_PARTITION", "_assistant_eval"},
+        {"ASSISTANT_EVAL_MODEL", opts[:model]},
+        {"ASSISTANT_EVAL_BACKEND", opts[:backend] || "openai_api"},
+        {"ASSISTANT_EVAL_RESULTS", Path.expand(results)},
+        {"ASSISTANT_EVAL_RUN_ID", run_id},
+        {"ASSISTANT_EVAL_TURN_TIMEOUT_MS", to_string((opts[:turn_timeout] || 900) * 1000)},
+        {"ASSISTANT_EVAL_NOTES", notes_path(opts[:notes])}
+      ] ++ text_options_env(opts)
 
     for run <- 1..(opts[:runs] || 1) do
       Mix.shell().info("Assistant eval #{run_id}, run #{run}")
@@ -121,6 +124,18 @@ defmodule Mix.Tasks.Assistant.Eval do
     end
 
     report(results)
+  end
+
+  # The options passed through as text, empty when not given.
+  defp text_options_env(opts) do
+    for {var, key} <- [
+          {"ASSISTANT_EVAL_EFFORT", :effort},
+          {"ASSISTANT_EVAL_TOOLS", :tools},
+          {"ASSISTANT_EVAL_BASE_URL", :base_url},
+          {"ASSISTANT_EVAL_TASKS", :tasks},
+          {"ASSISTANT_EVAL_DISABLE_TOOLS", :disable_tools}
+        ],
+        do: {var, opts[key] || ""}
   end
 
   defp notes_path(nil), do: ""

@@ -18,6 +18,9 @@ defmodule AlterneraProxy.FakeModelApi do
     * `{:truncated, text}` — `{:text, text}` with the stream ending before
       its finish (no `message_stop`, no `finish_reason`), as a dropped
       connection leaves it;
+    * `{:search, query, found}` — Anthropic only: a run of the API's own
+      tool search, `server_tool_use` and `tool_search_tool_result` blocks
+      naming the tools `found`, the answer stopped by `pause_turn`;
     * `{:http, status, body}` — an error answer;
     * `{:delay, ms, step}` — `step`, after `ms` milliseconds (a request
       still on its way).
@@ -182,6 +185,44 @@ defmodule AlterneraProxy.FakeModelApi do
             end) ++
             [sse("content_block_stop", %{"type" => "content_block_stop", "index" => 1})]
 
+        {:search, query, found} ->
+          id = "srvtoolu_" <> Integer.to_string(System.unique_integer([:positive]))
+
+          [
+            sse("content_block_start", %{
+              "type" => "content_block_start",
+              "index" => 0,
+              "content_block" => %{
+                "type" => "server_tool_use",
+                "id" => id,
+                "name" => "tool_search_tool_bm25"
+              }
+            }),
+            sse("content_block_delta", %{
+              "type" => "content_block_delta",
+              "index" => 0,
+              "delta" => %{
+                "type" => "input_json_delta",
+                "partial_json" => Jason.encode!(%{"query" => query})
+              }
+            }),
+            sse("content_block_stop", %{"type" => "content_block_stop", "index" => 0}),
+            sse("content_block_start", %{
+              "type" => "content_block_start",
+              "index" => 1,
+              "content_block" => %{
+                "type" => "tool_search_tool_result",
+                "tool_use_id" => id,
+                "content" => %{
+                  "type" => "tool_search_tool_search_result",
+                  "tool_references" =>
+                    Enum.map(found, &%{"type" => "tool_reference", "tool_name" => &1})
+                }
+              }
+            }),
+            sse("content_block_stop", %{"type" => "content_block_stop", "index" => 1})
+          ]
+
         {:tool, name, input} ->
           json = Jason.encode!(input)
           {first, second} = String.split_at(json, div(String.length(json), 2))
@@ -211,7 +252,12 @@ defmodule AlterneraProxy.FakeModelApi do
           ]
       end
 
-    stop = if match?({:tool, _, _}, step), do: "tool_use", else: "end_turn"
+    stop =
+      case step do
+        {:tool, _, _} -> "tool_use"
+        {:search, _, _} -> "pause_turn"
+        _other -> "end_turn"
+      end
 
     [
       sse("message_start", %{

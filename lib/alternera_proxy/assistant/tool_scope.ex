@@ -76,6 +76,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # run's failing values and an update's diff are recorded values.
     :get_pipeline_test,
     :create_pipeline_test,
+    # The same, for every untested pipeline, from the exchanges it ran on.
+    :create_pipeline_tests_from_traffic,
     :update_pipeline_test,
     :run_pipeline_tests,
     :run_pipeline_tests_on_draft,
@@ -87,6 +89,16 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   ]
 
   @never_for_assistant [
+    # A pipeline as JSON: the assistant reads and writes the same pipeline
+    # as text (get_pipeline_text, check_pipeline_text, save_pipeline_text),
+    # the only form whose check runs its tests and its callers' tests and
+    # says what a save would remove. Offering both had models pick the
+    # JSON read (the assistant eval) and cost four definitions in every
+    # list. External MCP clients keep them.
+    :get_pipeline,
+    :create_pipeline,
+    :update_pipeline,
+    :validate_pipeline,
     # The tenant's recipes reach the assistant through get_pipeline_guide
     # (the recipes topic and its query), and deleting one is a person's
     # call, in the tenant's Recipes tab: two tools fewer in every list.
@@ -162,11 +174,23 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :propose_form_values,
     # Pipelines, drafts and their versions
     :list_pipelines,
-    :get_pipeline,
     # Search and references across every pipeline: configuration, and
     # tests as get_pipeline_text shows them (no recorded answer).
     :grep_pipelines,
     :find_pipeline_references,
+    :lint_pipelines,
+    # Where pipelines spend time and reductions, per step: counts, times,
+    # step ids and exchange ids, never a recorded value.
+    :explain_exchange_performance,
+    :get_pipeline_performance,
+    :find_costly_exchanges,
+    # Several pipelines as one: previews save nothing; the save asks.
+    :check_pipeline_changes,
+    :rename_in_pipelines,
+    :replace_in_pipelines,
+    :extract_pipeline,
+    :inline_pipeline,
+    :save_pipeline_changes,
     # Pipeline tests (spec 067) that answer no recorded value.
     :list_pipeline_tests,
     :list_pipeline_releases,
@@ -185,10 +209,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :set_pipeline_test_schedule,
     :update_pipeline_test_schedule,
     :delete_pipeline_test_schedule,
-    :create_pipeline,
-    :update_pipeline,
     :delete_pipeline,
-    :validate_pipeline,
     :describe_pipelines,
     :list_pipeline_plugins,
     :get_pipeline_guide,
@@ -369,9 +390,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       # Pipeline saves: while the tenant runs interpreted (the default) a
       # saved pipeline serves traffic at once. Edits inside a draft
       # (apply_editing_ops) stay pre-approved; only the save goes live.
-      :create_pipeline,
-      :update_pipeline,
       :save_pipeline_text,
+      :save_pipeline_changes,
       :commit_editing_session,
       :create_pipeline_release,
       :activate_pipeline_release,
@@ -394,6 +414,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       # Pipeline test writes (spec 067): a test, its verdicts, its saved
       # answers and its schedules. A run only stores its result: no card.
       :create_pipeline_test,
+      :create_pipeline_tests_from_traffic,
       :update_pipeline_test,
       :accept_pipeline_test_result,
       :ignore_pipeline_test_field,
