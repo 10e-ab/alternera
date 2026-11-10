@@ -66,8 +66,10 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       differ =
         for exchange <- exchanges,
             request = request(exchange),
-            old = winner(before, request),
-            new = winner(later, request),
+            # A generator, not `old = winner(...)`: a bare match is a
+            # filter, and a nil winner (no test reached) would drop the
+            # exchange a new mock now catches.
+            {old, new} <- [{winner(before, request), winner(later, request)}],
             found = differences(old, new, old_by_id, new_by_id),
             found != [] do
           %{

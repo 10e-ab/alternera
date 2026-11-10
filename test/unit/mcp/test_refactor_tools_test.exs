@@ -315,6 +315,28 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
       assert id == to_string(exchange.id)
     end
 
+    test "a new mock that catches unmatched exchanges is reported", ctx do
+      mock(ctx, "orders")
+      exchange = ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://shop.test/users"})
+
+      text = """
+      name: users
+      type: mock
+      conditions:
+        - type: path
+          operator: equals
+          pattern: /users
+      status_code: 200
+      """
+
+      assert {:ok, replay} =
+               run(ctx, :replay_test_changes, %{changes: [%{text: text, create: true}]})
+
+      assert [%{exchange_id: id, before: nil, after: %{test: "users"}}] = replay.differ
+      assert id == to_string(exchange.id)
+      assert replay.same == 0
+    end
+
     test "the host filter compares the URL's host only", ctx do
       orders = mock(ctx, "orders")
       ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://shop.test/orders?token=abc"})
