@@ -40,8 +40,8 @@ defmodule AlterneraProxy.Mcp.TestReplay do
                     response_script response_delay_ms response_content_type)a
 
   @doc "The most exchanges one replay reads."
-  @spec max() :: pos_integer()
-  def max, do: @max
+  @spec max_exchanges() :: pos_integer()
+  def max_exchanges, do: @max
 
   @doc """
   `entries` replayed on the newest `count` exchanges of the last `hours`
