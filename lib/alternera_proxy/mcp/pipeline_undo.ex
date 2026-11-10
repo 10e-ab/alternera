@@ -299,7 +299,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
         do: ["Pipelines the change deleted come back with their ids; their tests do not."],
         else: []
       ),
-      if(missing > 0, do: ["#{missing} test mocks the change moved are gone since."], else: []),
+      if(missing > 0, do: ["#{missing} test mocks the change moved or renamed are gone since."], else: []),
       if(is_integer(not_restored) and not_restored > 0,
         do: ["#{not_restored} test mocks the change deleted do not come back."],
         else: []
