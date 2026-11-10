@@ -1,11 +1,13 @@
 defmodule AlterneraProxy.Mcp.TestReplay do
+  @max 200
+
   @moduledoc """
   A change set of mocks and spies (`Mcp.TestChangeSet`) replayed on recent
   recorded exchanges (`replay_test_changes`): which test each exchange's
   request would reach, with the tests as they are and as the change leaves
   them, and the exchanges where that differs.
 
-  The exchanges are the tenant's newest (`exchanges`, at most #{200}) in
+  The exchanges are the tenant's newest (`exchanges`, at most #{@max}) in
   the last `hours`, optionally only those whose URL's host (and port)
   contains `host`, read as the caller; the path and query are not
   compared, so the count tells nothing about them. Each request is
@@ -37,7 +39,6 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.Testing.TestMatcher
 
-  @max 200
   @answer_fields ~w(status_code response_headers response_text_body response_binary_body
                     response_script response_delay_ms response_content_type)a
 
