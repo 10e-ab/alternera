@@ -262,6 +262,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
     # The field's role (`Plugin.Signature`): what the field is to
     # the step, a location it reads, a target it writes, a template.
     |> maybe_update(:role, &Atom.to_string/1)
+    # Whether a template may name a secret: `plain` ones go to a client.
+    |> maybe_update(:secrecy, &Atom.to_string/1)
     |> maybe_update(:range, fn {min, max} -> %{min: min, max: max} end)
     |> maybe_update(:item, &item/1)
   end

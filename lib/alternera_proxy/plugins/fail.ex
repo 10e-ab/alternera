@@ -19,7 +19,9 @@ defmodule AlterneraProxy.Plugins.Fail do
   plain variables only, like `message`, and an empty result is no target.
 
   It fails wherever the walk reaches it, in either phase of its section
-  (`any_phase?/1`).
+  (`any_phase: true`). It is written as `call/3`: its schema's roles
+  (`message` and `error_target` plain templates) give its
+  `Plugin.Signature`, and it answers with the failure.
   """
 
   use AlterneraProxy.Plugin,
@@ -28,7 +30,9 @@ defmodule AlterneraProxy.Plugins.Fail do
     name: "Fail",
     description:
       "Raises an error of a chosen type, with a message and optionally a status, for a try's catch or On error to handle.",
-    feature: nil
+    feature: nil,
+    any_phase: true,
+    exchange: true
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
 
@@ -37,8 +41,7 @@ defmodule AlterneraProxy.Plugins.Fail do
   def produces_response?(_settings), do: true
 
   alias AlterneraProxy.Plugin.Error
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Template
+  alias AlterneraProxy.Plugin.Inputs
 
   @keys ~w(type message status error_target)
   @max_message_bytes 2_000
@@ -84,7 +87,7 @@ defmodule AlterneraProxy.Plugins.Fail do
   defp message(nil), do: {:ok, "failed on purpose"}
 
   defp message(message) when is_binary(message) and byte_size(message) <= @max_message_bytes,
-    do: {:ok, message}
+    do: {:ok, {:template, message}}
 
   defp message(message) when is_binary(message),
     do: {:error, "the message is over #{@max_message_bytes} bytes"}
@@ -115,66 +118,25 @@ defmodule AlterneraProxy.Plugins.Fail do
 
   defp status(status), do: {:error, "status #{inspect(status)} is not in 100..599"}
 
+  # The message reaches the error, the logs and the client, and the target
+  # the error answer: plain variables only, never a secret (`secrecy:
+  # :plain`). On purpose: the error answer passes the message and status on
+  # (`Pipelines.ErrorAnswer`).
   @impl true
-  def requirements(_opts), do: [:request, :response]
+  def call(inputs, opts, _context) do
+    message = resolved(inputs, opts.message, ["message"])
+    target = if opts.target, do: Inputs.resolve(inputs, ["error_target"])
 
-  @impl true
-  def exchange?(_opts), do: true
+    extra =
+      %{target: target, on_purpose: true}
+      |> then(&if(opts.status, do: Map.put(&1, :status, opts.status), else: &1))
 
-  @impl true
-  def any_phase?(_opts), do: true
-
-  @impl true
-  def stoppable?(_opts), do: false
-
-  @impl true
-  def request(_request, opts, context), do: fail(opts, context)
-
-  @impl true
-  def response(_response, opts, context), do: fail(opts, context)
-
-  @impl true
-  def request_body(_body, opts, context), do: fail(opts, context)
-
-  @impl true
-  def response_body(_body, opts, context), do: fail(opts, context)
-
-  defp fail(opts, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-    # The message reaches the error, the logs and the client: plain
-    # variables only, never a secret.
-    message = Template.resolve(opts.message, view, allow_secret?: false)
-
-    # On purpose: the error answer passes its message and status on
-    # (`Pipelines.ErrorAnswer`).
-    target =
-      case Map.get(opts, :target) do
-        nil -> nil
-        target -> Template.resolve(target, view, allow_secret?: false)
-      end
-
-    {:error, opts.type, message, %{status: opts.status, target: target, on_purpose: true}}
+    {:error, opts.type, message, extra}
   end
 
-  @impl true
-  def templates(settings) when is_map(settings) do
-    for key <- ["message", "error_target"],
-        template = Map.get(settings, key),
-        is_binary(template),
-        do: {template, :plain}
-  end
-
-  def templates(_settings), do: []
-
-  @impl true
-  def exchange_templates(settings) when is_map(settings) do
-    for {key, label} <- [{"message", "message"}, {"error_target", "error target"}],
-        template = Map.get(settings, key),
-        is_binary(template),
-        do: {label, template}
-  end
-
-  def exchange_templates(_settings), do: []
+  # A message the settings hold is a template; the default is not.
+  defp resolved(inputs, {:template, _text}, at), do: Inputs.resolve(inputs, at)
+  defp resolved(_inputs, text, _at) when is_binary(text), do: text
 
   @impl true
   def editor, do: {:builtin, :fail}
@@ -192,6 +154,9 @@ defmodule AlterneraProxy.Plugins.Fail do
       %{
         key: "message",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "message",
         required: false,
         description:
           "The error message, a template (`${var.<name>}`, `${var.<name>.<path>}`, `${error.<name>}`, `${path}`, a plain tenant variable `{{NAME}}`; never a secret), at most #{@max_message_bytes} bytes."
@@ -207,6 +172,9 @@ defmodule AlterneraProxy.Plugins.Fail do
       %{
         key: "error_target",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "error target",
         required: false,
         description:
           "What in the request the error is about, a template (`q`, `${var.field}`; never a secret), at most #{@max_target_bytes} bytes: `error.target`, and the `target` of the error answer the client gets when nothing answers. Empty is none."

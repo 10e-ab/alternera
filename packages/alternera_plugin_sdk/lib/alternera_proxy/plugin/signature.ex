@@ -10,8 +10,12 @@ defmodule AlterneraProxy.Plugin.Signature do
     * `:target`: a `Plugin.Location` the step writes;
     * `:template`: text with `${…}` the step resolves against the exchange
       (a value that is not text is not a template). `secrecy` (`:secret`, the
-      default, or `:plain`) is what `templates/1` answers for it, and
-      `label_suffix` is added to its label in `exchange_templates/1`;
+      default, or `:plain`) is what `templates/1` answers for it and what
+      `Plugin.Inputs.resolve/2` allows: a `:plain` template refuses a
+      secret. In a list item it is labelled by the item (`item_label`)
+      with `label_suffix` added in `exchange_templates/1`; elsewhere by
+      `template_label`, and without one it is left out there (a body
+      that may carry JavaScript's own `${…}`);
     * `:targets`: a To list (`Plugin.Targets.schema_field/2`), walked as a
       list whose rows' `to` are `:target`s; a `call/3` plugin's outputs go
       through its rows (`Plugin.CallAdapter`).
@@ -174,11 +178,17 @@ defmodule AlterneraProxy.Plugin.Signature do
       text: text,
       at: at,
       secrecy: Map.get(field, :secrecy, :secret),
-      label: label && label <> Map.get(field, :label_suffix, "")
+      label: template_label(field, label)
     }
 
     %{acc | templates: [template | acc.templates]}
   end
+
+  # An item's template is labelled by its item (`"Set value 2"`) and the
+  # field's `label_suffix`; any other by the field's `template_label`, or
+  # not at all.
+  defp template_label(field, nil), do: Map.get(field, :template_label)
+  defp template_label(field, label), do: label <> Map.get(field, :label_suffix, "")
 
   defp items(%{type: :list, item: %{fields: fields}} = field, items, at, acc) do
     items

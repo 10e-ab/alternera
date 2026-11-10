@@ -8,7 +8,8 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   `Proxy.RecordedBody`, and the saved-output fingerprint key and copy limit of
   `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`, and a
   step's flow checks with `Pipelines.FlowCheck`'s conditions and cache
-  settings and `Store.CacheKey`.
+  settings and `Store.CacheKey`, and a step's rate on
+  `Proxy.CallerLimits.Rate`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -23,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
@@ -80,6 +82,16 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
 
   @impl true
   defdelegate outbound_call(request, context, opts), to: OutboundCall, as: :request
+
+  # A step's rate (`Plugin.Provisional.Rate`), on the counter a usage
+  # plan's rate uses, keyed apart under the tenant and the step's bucket.
+  @impl true
+  def rate_check(tenant_id, bucket, key, rate) do
+    case Rate.check({tenant_id, bucket, key}, rate, Rate.now()) do
+      {:ok, _state} -> :ok
+      {:refuse, retry_ms, _state} -> {:refuse, retry_ms}
+    end
+  end
 
   @impl true
   def recorded_body(exchange, side) do

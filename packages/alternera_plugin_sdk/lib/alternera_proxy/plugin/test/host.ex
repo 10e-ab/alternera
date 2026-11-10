@@ -19,7 +19,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   body is its `:request_body` or `:response_body`. Fingerprints are keyed with
   a fixed test key, and a saved body copy keeps 64 KiB, as the proxy's does.
   A step's flow checks (`Plugin.Provisional.Checks`) see each condition's
-  shape only, no cache setting is wrong and no cache key reads the body.
+  shape only, no cache setting is wrong and no cache key reads the body. A
+  rate (`Plugin.Provisional.Rate`) is counted in the calling process too.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -199,6 +200,24 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     do: Process.put({__MODULE__, :outbound}, stub)
 
   defp cached(name), do: Process.get({__MODULE__, :cache, name}, %{})
+
+  # The proxy's counter, in the calling process: a key's theoretical arrival
+  # time, in monotonic microseconds (generic cell rate).
+  @impl true
+  def rate_check(tenant, bucket, key, %{requests: n, per_seconds: s, burst: burst}) do
+    now = System.monotonic_time(:microsecond)
+    interval = div(s * 1_000_000, n)
+    tolerance = interval * (burst - 1)
+    slot = {__MODULE__, :rate, tenant, bucket, key}
+    tat = max(Process.get(slot, now), now)
+
+    if tat - tolerance <= now do
+      Process.put(slot, tat + interval)
+      :ok
+    else
+      {:refuse, max(div(tat - tolerance - now + 999, 1000), 1)}
+    end
+  end
 
   defp stored(tenant, name), do: Process.get({__MODULE__, tenant, name}, %{})
 

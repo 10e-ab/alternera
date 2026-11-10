@@ -79,12 +79,14 @@ defmodule AlterneraProxy.Plugin do
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
       `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
-      `body_handles:` and `exchange:` today, each `false` by default);
+      `body_handles:` and `exchange:` today, each `false` by default;
+      `previews:` is `:skip` for a holding plugin and `:enter` for any
+      other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets
       no option;
     * the schema keys a `Plugin.Signature` is derived from (`role`, with
       the roles `:location`, `:target`, `:template` and `:targets`, `secrecy`,
-      `label_suffix`, `item_label`) are only added to, and so are the
+      `label_suffix`, `item_label`, `template_label`) are only added to, and so are the
       part entries `Plugin.Signature.part_entry/1` takes;
     * `Plugin.Inputs`' `read/2`, `resolve/2` (by the template's settings
       path) and `with_write/3` keep their arguments and results; a new
@@ -563,17 +565,25 @@ defmodule AlterneraProxy.Plugin do
   @typedoc """
   How a `call/3` step fails: a type (`Pipelines.Runner.Error`'s, or the
   plugin's own) and a message, and with a map only these keys:
-  `status`, the HTTP status the error answer takes (100..599), and
+  `status`, the HTTP status the error answer takes (100..599);
   `outputs`, the step's outputs (`t:outputs/0`), which its To rows pick
-  from for the error's `outputs` (`${error.outputs.…}`). Each later key
-  lands with the first plugin that needs it, listed here then; any other
-  key, and any other shape, fails the step `invalid_result`
-  (`Plugin.CallAdapter`).
+  from for the error's `outputs` (`${error.outputs.…}`); `target`, what in
+  the request the error is about (`error.target`, the error answer's
+  `target`; text, nil for none, from Fail); and `on_purpose: true`, an
+  error the pipeline's author raised, whose message and status the error
+  answer passes on to the client (from Fail). Each later key lands with
+  the first plugin that needs it, listed here then; any other key, and
+  any other shape, fails the step `invalid_result` (`Plugin.CallAdapter`).
   """
   @type call_failure ::
           {:error, atom() | String.t(), String.t()}
           | {:error, atom() | String.t(), String.t(),
-             %{optional(:status) => 100..599, optional(:outputs) => outputs()}}
+             %{
+               optional(:status) => 100..599,
+               optional(:outputs) => outputs(),
+               optional(:target) => String.t() | nil,
+               optional(:on_purpose) => true
+             }}
 
   @typedoc """
   A `call/3` step's outputs: each name one its `outputs/0` registers, with
@@ -875,7 +885,12 @@ defmodule AlterneraProxy.Plugin do
     feature = Keyword.get(opts, :feature)
     directional = Keyword.get(opts, :directional, false)
     refuses = Keyword.get(opts, :refuses, quote(do: %{}))
-    previews = Keyword.get(opts, :previews, :skip)
+    previews = Keyword.get(opts, :previews)
+
+    unless previews in [nil, :skip, :enter] do
+      raise ArgumentError, "use AlterneraProxy.Plugin: previews: is :skip or :enter"
+    end
+
     streams = Keyword.get(opts, :streams, false)
     sdk = Keyword.get(opts, :sdk, @sdk_version)
 
@@ -1069,7 +1084,7 @@ defmodule AlterneraProxy.Plugin do
     meta = %{
       holds?: holds?,
       refuses: refuses,
-      previews: Module.get_attribute(env.module, :alternera_plugin_previews),
+      previews: previews(Module.get_attribute(env.module, :alternera_plugin_previews), holds?),
       streams?: Module.get_attribute(env.module, :alternera_plugin_streams) == true,
       traits: Module.get_attribute(env.module, :alternera_plugin_traits) || %{}
     }
@@ -1105,6 +1120,12 @@ defmodule AlterneraProxy.Plugin do
         {[], []}
     end
   end
+
+  # A step that holds skips a preview unless it says otherwise; any other
+  # runs in one unless it says `previews: :skip`.
+  defp previews(nil, true), do: :skip
+  defp previews(nil, false), do: :enter
+  defp previews(previews, _holds?), do: previews
 
   defp defaults(phases) do
     text_defaults() ++ behaviour_defaults(phases)

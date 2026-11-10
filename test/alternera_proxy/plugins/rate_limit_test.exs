@@ -10,6 +10,8 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.RateLimit
   alias AlterneraProxy.Proxy.CallerLimits.Rate
 
@@ -110,17 +112,51 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
   end
 
   test "a dry run and a pipeline test count nothing", ctx do
-    opts = %{rate: %{requests: 1, per_seconds: 60, burst: 1}, key: "k"}
-    context = %{tenant_id: ctx.tenant, pipeline_id: "p", step: "limit"}
+    step =
+      PluginTest.step!(RateLimit, %{"requests" => 1, "per_seconds" => 60, "key" => "k"})
+
+    context =
+      PluginTest.context(%{
+        tenant_id: ctx.tenant,
+        pipeline_id: "p",
+        step: "limit",
+        phase: :request,
+        side: :request
+      })
+
+    run = fn context -> PluginTest.run_step(step, :request, %{}, context) end
 
     for _ <- 1..3 do
-      assert {:cont, %{}} = RateLimit.request(%{}, opts, Map.put(context, :dry_run?, true))
-      assert {:cont, %{}} = RateLimit.request(%{}, opts, Map.put(context, :test_run?, true))
+      assert {:cont, %{}, _} = run.(Map.put(context, :dry_run?, true))
+      assert {:cont, %{}, _} = run.(Map.put(context, :test_run?, true))
     end
 
-    assert {:cont, %{}} = RateLimit.request(%{}, opts, context)
+    assert {:cont, %{}, _} = run.(context)
 
-    assert {:error, "rate_limited", _message, %{status: 429}} =
-             RateLimit.request(%{}, opts, context)
+    assert {:error, "rate_limited", _message, %{status: 429, retry_after_ms: 60_000}} =
+             run.(context)
+  end
+
+  test "settings carry on_refusal: skip_to_after answers the refusal at once" do
+    assert {:ok, _opts} =
+             Shape.init(RateLimit, %{
+               "requests" => 1,
+               "per_seconds" => 1,
+               "on_refusal" => "skip_to_after"
+             })
+
+    assert RateLimit.raises(%{"requests" => 1, "on_refusal" => "skip_to_after"}) == []
+    assert RateLimit.raises(%{"requests" => 1}) == ["rate_limited"]
+  end
+
+  test "an empty key, or none, counts by the caller's key" do
+    for settings <- [%{"key" => ""}, %{}] do
+      settings = Map.merge(%{"requests" => 1, "per_seconds" => 60}, settings)
+      assert {"${caller.key}", :plain} in RateLimit.templates(settings)
+    end
+
+    assert RateLimit.exchange_templates(%{"requests" => 1, "key" => "${path}"}) == [
+             {"key", "${path}"}
+           ]
   end
 end

@@ -6,7 +6,8 @@ defmodule AlterneraProxy.Plugin.Host do
   Reading a body needs the application's in-memory limit. A call out of the
   proxy (`Plugin.Provisional.Outbound`) goes through the application's forward
   side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
-  keyed with the application's secret. A step's settings checked against the
+  keyed with the application's secret. A rate (`Plugin.Provisional.Rate`)
+  is counted by the application's counter. A step's settings checked against the
   flow (`Plugin.Provisional.Checks`) are checked with the application's own
   conditions and cache vocabulary. The SDK asks
   through this behaviour, so it names no module of the application. The
@@ -50,6 +51,8 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback condition_errors([term()], :request | :response) :: [String.t()]
   @callback cache_settings_errors(map()) :: [String.t()]
   @callback cache_key_reads_body?(term()) :: boolean()
+  @callback rate_check(String.t() | nil, String.t(), String.t(), map()) ::
+              :ok | {:refuse, pos_integer()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

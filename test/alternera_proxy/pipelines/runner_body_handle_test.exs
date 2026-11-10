@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings
 
   defmodule Burner do
@@ -542,6 +543,11 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         module: AlterneraProxy.Plugins.Return,
         feature: nil,
         opts: %{from: from, value: nil, direction: :request},
+        shape:
+          Shape.extras(AlterneraProxy.Plugins.Return, %{
+            "from" => %{"in" => "request_body"},
+            "direction" => "request"
+          }),
         error: nil,
         needs: [:request_body],
         any_phase?: true,

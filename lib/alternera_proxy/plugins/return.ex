@@ -18,7 +18,10 @@ defmodule AlterneraProxy.Plugins.Return do
   warns about it (`Changes.ValidateSections`).
 
   It ends the walk wherever the walk reaches it, in either phase of its
-  section (`any_phase?/1`), like Fail.
+  section (`any_phase: true`), like Fail. It is written as `call/3`: its
+  schema's roles (`from` a location, `value` a plain template) give its
+  `Plugin.Signature`, and a `from` on its side's own body places it in
+  that body's phase.
   """
 
   use AlterneraProxy.Plugin,
@@ -28,10 +31,12 @@ defmodule AlterneraProxy.Plugins.Return do
     name: "Return",
     description:
       "Ends a called pipeline's flow: its value (a template, or a place it reads) is the result of the Call step that ran the pipeline. Outside a call it ends the current side's steps.",
-    feature: nil
+    feature: nil,
+    any_phase: true,
+    exchange: true
 
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Template
 
   @keys ~w(from value direction)
   @max_value_bytes 8_000
@@ -86,43 +91,10 @@ defmodule AlterneraProxy.Plugins.Return do
   defp source(_settings, _direction),
     do: {:error, "Return needs from (a place) or value (a template)"}
 
-  # A body it reads is held: the step runs in that body's phase.
-  @impl true
-  def requirements(%{from: %{} = from}) do
-    case Location.body(from) do
-      nil -> [:request, :response]
-      body -> [body]
-    end
-  end
-
-  def requirements(_opts), do: [:request, :response]
-
-  @impl true
-  def exchange?(_opts), do: true
-
-  @impl true
-  def any_phase?(_opts), do: true
-
-  @impl true
-  def stoppable?(_opts), do: false
-
-  @impl true
-  def request(_request, opts, context), do: result(opts, context)
-
-  @impl true
-  def response(_response, opts, context), do: result(opts, context)
-
-  @impl true
-  def request_body(_body, opts, context), do: result(opts, context)
-
-  @impl true
-  def response_body(_body, opts, context), do: result(opts, context)
-
   # `{:return, value}`: the runner ends the walk with it (`Pipelines.Runner`).
-  defp result(%{from: %{} = from}, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-
-    case Location.read(from, view) do
+  @impl true
+  def call(inputs, %{from: %{} = from}, _context) do
+    case Inputs.read(inputs, from) do
       {:ok, value} ->
         {:return, value}
 
@@ -134,20 +106,10 @@ defmodule AlterneraProxy.Plugins.Return do
     end
   end
 
-  defp result(%{value: template}, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-    # The result may reach the client (a Call that answers with it): plain
-    # variables only, never a secret, as a Fail message.
-    {:return, Template.resolve(template, view, allow_secret?: false)}
-  end
-
-  @impl true
-  def templates(%{"value" => value}) when is_binary(value), do: [{value, :plain}]
-  def templates(_settings), do: []
-
-  @impl true
-  def exchange_templates(%{"value" => value}) when is_binary(value), do: [{"value", value}]
-  def exchange_templates(_settings), do: []
+  # The result may reach the client (a Call that answers with it): plain
+  # variables only, never a secret, as a Fail message (`secrecy: :plain`).
+  def call(inputs, %{value: _template}, _context),
+    do: {:return, Inputs.resolve(inputs, ["value"])}
 
   @impl true
   def editor, do: {:builtin, :return}
@@ -155,14 +117,21 @@ defmodule AlterneraProxy.Plugins.Return do
   @impl true
   def settings_schema do
     [
-      Location.schema_field(
-        "from",
-        "The place whose value is the result, instead of `value`.",
-        false
+      Map.put(
+        Location.schema_field(
+          "from",
+          "The place whose value is the result, instead of `value`.",
+          false
+        ),
+        :role,
+        :location
       ),
       %{
         key: "value",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "value",
         required: false,
         description:
           "The result as a template (`${input.<name>}`, `${steps.<id>.<output>}`, `${var.<name>}`, …), instead of `from`; at most #{@max_value_bytes} bytes."

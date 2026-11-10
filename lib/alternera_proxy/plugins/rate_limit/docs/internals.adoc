@@ -11,19 +11,29 @@ holds nothing, so it needs no Close.
 
 `init/1` takes `requests` (1 to 1,000,000), `per_seconds` (1 to 3,600),
 `burst` (the requests when left out) and `key`, a template of at most 256
-bytes, `${caller.key}` when left out; an unknown key is refused. The step is
-an `exchange?/1` step, so its context carries the exchange's view, and the
-key is resolved against it per request with plain variables only
-(`Template.resolve/3`, `allow_secret?: false`). An empty key is a key like
-any other, shared by every request it resolves empty for: a caller that did
-not sign in has no `${caller.key}`.
+bytes, `${caller.key}` when left out or empty; an unknown key is refused.
+It is written as `call/3` with `exchange: true`, so its context carries the
+exchange's view, and the key is a `:plain` template resolved per request
+(`Inputs.resolve/2`, which refuses a secret). The schema declares a
+`key` the settings hold; the default comes from `signature/2`, at the
+settings path `[]`, since no setting holds it. An empty key is a key like
+any other, shared by every request it resolves empty for: a caller that
+did not sign in has no `${caller.key}`.
 
-The counter's key is `{tenant_id, "step:<pipeline_id>/<step_id>", key}`.
-The bucket names the step, so two steps never share counts, and none
-shares a usage plan's (`site:<id>` or `forward`). Over the rate the step
-fails `rate_limited` with `status: 429` and `retry_after_ms` rounded up to
-whole seconds; `Pipelines.ErrorAnswer` keeps the 429 for that type and
-sends `Retry-After`, and a try's catch or On error may answer instead. A
-dry run (`dry_run?`) or a pipeline test (`test_run?`) passes without
-counting. The counter is per node, and its rows go when their arrival time
-has passed (the minute sweep) or the table's owner restarts.
+It counts through `Plugin.Provisional.Rate.check/3`, which the proxy's
+host answers with `Proxy.CallerLimits.Rate.check/4`
+(`Pipelines.PluginHost.rate_check/4`). The counter's key is
+`{tenant_id, "step:<pipeline_id>/<step_id>", key}`, the bucket built by
+`Provisional.Rate` from the context, so a plugin names only the key: two
+steps never share counts, and none shares a usage plan's (`site:<id>` or
+`forward`). Over the rate `call/3` refuses with `{:refuse,
+"rate_limited", message, retry_in_ms}`, the wait rounded up to whole
+seconds, and `refuses: %{"rate_limited" => 429}` makes that a failure
+with `status: 429` and `retry_after_ms` (`on_refusal` `fail`, the
+default) or an answer that skips to After (`skip_to_after`).
+`Pipelines.ErrorAnswer` keeps the 429 for that type and sends
+`Retry-After`, and a try's catch or On error may answer instead. With
+`previews: :skip` a dry run (`dry_run?`) or a pipeline test (`test_run?`)
+does not call `call/3`: the step passes without counting. The counter is
+per node, and its rows go when their arrival time has passed (the minute
+sweep) or the table's owner restarts.

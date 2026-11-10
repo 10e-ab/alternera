@@ -206,12 +206,14 @@ check settings with `Shape.init/2`.
   value}`;
 * a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
-  values}}`, either key optional, with the status (100..599) the error
-  answer takes and the step's outputs as the step failed. `status` and
-  `outputs` are the keys a failure's map holds today
-  (`CallAdapter.failure_keys/0`); the runner reads more (`outbound_us`,
-  `request`, `target`, …) from the plugins of phases, and each joins the
-  list with the first plugin that needs it.
+  values, target: text, on_purpose: true}}`, each key optional: the
+  status (100..599) the error answer takes, the step's outputs as the
+  step failed, what in the request the error is about (`error.target`,
+  text or nil) and that the pipeline's author raised it (Fail), so the
+  error answer passes its message and status on. These are the keys a
+  failure's map holds today (`CallAdapter.failure_keys/0`); the runner
+  reads more (`outbound_us`, `request`, …) from the plugins of phases,
+  and each joins the list with the first plugin that needs it.
 
 `CallAdapter.head/5` and `body/5` make a head phase's `{:cont, message,
 %{writes: …}}` or a body phase's `{:ok, body, summary, %{writes: …}}` of
@@ -259,9 +261,11 @@ derived from the stored settings by `Signature.derive/3`, which walks the
 plugin's `settings_schema/0`. A schema field takes an optional `role`:
 `:location` (a `Plugin.Location` the step reads), `:target` (one it
 writes), `:template` (text with `${…}` it resolves; `secrecy`,
-`:secret` by default or `:plain`, and `label_suffix` are what
-`templates/1` and `exchange_templates/1` answer for it) or `:targets` (a
-To list, <<plugin-sdk-call-outputs>>). A `:list` field
+`:secret` by default or `:plain`, is what `templates/1` answers for it
+and what `Inputs.resolve/2` allows, and its label in
+`exchange_templates/1` is its item's with `label_suffix`, or
+`template_label` outside a list, or none, which leaves it out there) or
+`:targets` (a To list, <<plugin-sdk-call-outputs>>). A `:list` field
 whose `item` holds `fields` is walked item by item, each item named by
 its `item_label`; a directional plugin's `"direction"` is read too. Each
 entry carries `at`, the settings path it came from. A value that does not
@@ -418,13 +422,15 @@ wraps the rest of the exchange up to its Close in After.
   fails the step `invalid_result`: it lands below the Close, past where
   they would apply.
 
-`previews:` (`:skip`, the default, or `:enter`) says whether a holding
-step runs in a dry run or a pipeline test (`dry_run?`,
-`Hold.test_run?/1`). With `:skip` the adapter does not call `call/3`:
-the step holds `:none`, with the summary `%{entered: false}`, and
-`leave/3` is not called, so its Close closes it as on traffic. With
-`:enter` (a cache, which reads in a preview), `call/3` runs and reads
-those keys itself. Either way a preview of an exchange the step refused
+`previews:` (`:skip` or `:enter`) says whether a step runs in a dry run
+or a pipeline test (`dry_run?`, `Hold.test_run?/1`); a holding step
+skips by default, any other enters. With `:skip` the adapter does not
+call `call/3`: a holding step holds `:none`, with the summary
+`%{entered: false}`, and `leave/3` is not called, so its Close closes it
+as on traffic; any other step passes and writes nothing
+(`CallAdapter.previewed/4`; Rate limit, whose counts a preview must not
+spend). With `:enter` (a cache, which reads in a preview), `call/3` runs
+and reads those keys itself. Either way a preview of an exchange the step refused
 refuses it again from the recording (`Hold.recorded_refusal/1`). The
 adapter puts `owner` (`Hold.owner/1`) in the context, and
 `time_left_ms`, 10000 when the runner gave none.
@@ -551,8 +557,9 @@ limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
 named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_delete/4`, `store_entries/3`), the node's cache (`cache_get/2`,
 `cache_put/4`), an outbound call and a recorded body (`outbound_call/3`,
-`recorded_body/2`, <<plugin-sdk-outbound>>), and the key a saved output's
-fingerprint is made with (`fingerprint_key/0`).
+`recorded_body/2`, <<plugin-sdk-outbound>>), the key a saved output's
+fingerprint is made with (`fingerprint_key/0`), and a step's rate
+(`rate_check/4`, `Provisional.Rate`).
 
 `Plugin.Test.Host` keeps what it holds in the calling process's dictionary: a
 store, a cache, the stub `Plugin.Test.stub_outbound/1` set for outbound
@@ -640,6 +647,14 @@ callback `Plugin.Host` declares.
 * `Provisional.Reads`, `Store` and `Cache` read the proxy beyond templates,
   the tenant's named stores and a per-node cache of compiled values, each
   through the host.
+* `Provisional.Rate` counts a rate per key, `check(context, key, rate)`
+  answering `:ok` or `{:refuse, retry_in_ms}` through the host's
+  `rate_check/4`, under the tenant and a bucket it builds from the
+  context's pipeline and step (`"step:<pipeline_id>/<step_id>"`), so a
+  plugin names only the key and never another step's or a usage plan's
+  counts. The proxy answers it with the usage plans' counter
+  (<<rate-limit-plugin>>); `Plugin.Test.Host`
+  counts the same way in the calling process.
 * `Provisional.Calls` runs a pipeline of the tenant from inside a step
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the

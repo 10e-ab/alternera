@@ -35,11 +35,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       its `init/1` sees the settings (`Plugin.Shape.init/2`): `"fail"` (the
       default) fails the step with the refusal, `"skip_to_after"` answers
       with it and skips to After below the step's Close; `raises/1` follows;
-    * with `previews: :skip` (the default), a dry run or a pipeline test does
-      not call a holding plugin's `call/3`: its traffic is not the
-      partner's, so the step holds nothing and `leave/3` is not called; with
-      `previews: :enter` (a cache's, which reads in a preview but writes
-      nothing), `call/3` runs and reads `context.dry_run?` and
+    * with `previews: :skip` (a holding plugin's default), a dry run or a
+      pipeline test does not call `call/3`: a holding step's traffic is not
+      the partner's, so it holds nothing and `leave/3` is not called, and
+      any other step (a rate limit, whose counts a preview must not spend)
+      passes, writing nothing. With `previews: :enter` (the default for a
+      plugin that does not hold, and a cache's, which reads in a preview
+      but writes nothing), `call/3` runs and reads `context.dry_run?` and
       `context.test_run?` itself. Either way a preview of an exchange the
       step refused refuses it again from the recording;
     * a holding plugin's context carries `owner` (`Hold.owner/1`) and
@@ -62,7 +64,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @on_refusal ~w(fail skip_to_after)
 
   # What a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`).
-  @failure_keys [:status, :outputs]
+  @failure_keys [:status, :outputs, :target, :on_purpose]
 
   @doc "What a step that refuses does with a refusal: fail, or skip to After."
   @spec on_refusal_values() :: [String.t()]
@@ -91,9 +93,32 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc false
   def head(module, message, opts, extras, context) do
-    if module.__call__().holds?,
-      do: hold(module, message, opts, extras, context),
-      else: head_call(module, message, opts, extras, context)
+    cond do
+      module.__call__().holds? -> hold(module, message, opts, extras, context)
+      skips_preview?(module, context) -> previewed(module, extras, context, {:cont, message, %{}})
+      true -> head_call(module, message, opts, extras, context)
+    end
+  end
+
+  defp preview?(context), do: Map.get(context, :dry_run?) == true or Hold.test_run?(context)
+
+  # A step that does not hold, with `previews: :skip`, in a dry run or a test.
+  defp skips_preview?(module, context),
+    do: module.__call__().previews == :skip and preview?(context)
+
+  # It refuses again what the recording says it refused, else passes.
+  defp previewed(module, extras, context, passed) do
+    refuses = module.__call__().refuses
+
+    case Hold.recorded_refusal(context) do
+      %{"type" => type} = recorded when is_map_key(refuses, type) ->
+        text = Map.get(recorded, "message") || "#{type} when the exchange was recorded"
+        on_refusal = Map.get(extras, :on_refusal, "fail")
+        refused(refuses, on_refusal, type, text, Map.get(recorded, "retry_after_ms"))
+
+      _none ->
+        passed
+    end
   end
 
   defp head_call(module, message, opts, extras, context) do
@@ -120,9 +145,16 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc false
   def body(module, body, opts, extras, context) do
-    if Map.get(module.__call__(), :streams?, false),
-      do: held_stream(module, body, opts, extras, context),
-      else: body_call(module, body, opts, extras, context)
+    cond do
+      Map.get(module.__call__(), :streams?, false) ->
+        held_stream(module, body, opts, extras, context)
+
+      skips_preview?(module, context) ->
+        previewed(module, extras, context, {:ok, body, %{}, %{writes: []}})
+
+      true ->
+        body_call(module, body, opts, extras, context)
+    end
   end
 
   defp body_call(module, body, opts, extras, context) do
@@ -217,10 +249,11 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc """
   The keys a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`):
-  `status`, the HTTP status of the error answer, and `outputs`, the
-  step's outputs as `{:ok, writes, summary, %{outputs: values}}` gives
-  them, which the step's To rows pick from for the error's `outputs`
-  (`Plugin.Targets.selected/2`).
+  `status`, the HTTP status of the error answer; `outputs`, the step's
+  outputs as `{:ok, writes, summary, %{outputs: values}}` gives them,
+  which the step's To rows pick from for the error's `outputs`
+  (`Plugin.Targets.selected/2`); `target`, what in the request the error
+  is about; and `on_purpose: true`, an error the pipeline's author raised.
   """
   @spec failure_keys() :: [atom()]
   def failure_keys, do: @failure_keys
@@ -231,6 +264,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         cond do
           not status?(Map.get(extra, :status), Map.has_key?(extra, :status)) ->
             invalid(module, "a failure's status is an HTTP status, 100..599")
+
+          not (is_binary(Map.get(extra, :target)) or is_nil(Map.get(extra, :target))) ->
+            invalid(module, "a failure's target is text or nil")
+
+          Map.get(extra, :on_purpose, true) != true ->
+            invalid(module, "a failure's on_purpose is true or left out")
 
           Map.has_key?(extra, :outputs) ->
             failed_with_outputs(module, result, extra, extras)
@@ -317,7 +356,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # A holding step, in the request head.
   defp hold(module, message, opts, extras, context) do
     meta = module.__call__()
-    preview? = Map.get(context, :dry_run?) == true or Hold.test_run?(context)
+    preview? = preview?(context)
     call? = not preview? or meta.previews == :enter
     on_refusal = Map.get(extras, :on_refusal, "fail")
 

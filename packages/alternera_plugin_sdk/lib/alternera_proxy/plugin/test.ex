@@ -314,10 +314,10 @@ defmodule AlterneraProxy.Plugin.Test do
   def plain_data?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> plain_data?()
   def plain_data?(_other), do: true
 
-  # `role`, `secrecy`, `label_suffix` and `item_label` are the signature's
+  # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
   # (`Plugin.Signature`).
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
-                [:role, :secrecy, :label_suffix, :item_label]
+                [:role, :secrecy, :label_suffix, :item_label, :template_label]
 
   @doc """
   What is wrong with a `settings_schema/0` field (`t:AlterneraProxy.Plugin.schema_field/0`),

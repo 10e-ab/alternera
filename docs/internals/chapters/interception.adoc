@@ -1639,7 +1639,7 @@ step per request.
   `body` and `content_type`, the last one set winning, and the `stop`
   in its exchange as `run_response/3` does.
 
-A Respond or Fail step (`any_phase?/1`) runs in the head phase of its
+A Respond or Fail step (`any_phase: true`) runs in the head phase of its
 section unless an earlier step of its side runs in the body phase; it
 then runs in the body phase, after that step. `Prepare` reads this flag
 and the step's other traits (`stoppable?`, `run_in_task?`,
@@ -2448,7 +2448,7 @@ so the callee's body steps read what its head steps made.
 The callee is walked with `walk_nodes/2`, which passes on a status
 `walk/2` turns into the end of the section: `{:return, value, frame}`,
 from a Return step (`Plugins.Return`, any-phase, `{:return, value}` from
-each callback; `returned/3`), which stops every container around it. A
+its `call/3`; `returned/3`), which stops every container around it. A
 Return in a pipeline that is not being called therefore ends its side's
 walk: in Before the pivot still runs, among an Implementation's own steps
 `building` holds what the steps before it wrote. The call's result is the
@@ -3447,7 +3447,8 @@ the view into Lua tables in the call process, read by the script or not,
 so all of them count, not only those the source names.
 
 A plugin opts in with `exchange?/1` (the default, from `use
-AlterneraProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
+AlterneraProxy.Plugin`, is false; a `call/3` plugin's signature answers it,
+or its `exchange: true`, as Return, Fail, Respond and Rate limit say): `Runner.prepare_with/5` stores it, and
 `keeps_request_body?/1` when the plugin has one, on the prepared step as
 `exchange?` and `keeps_request_body?`, so the compiler embeds both. Only
 a step with `exchange?: true` gets `:view` in its context, built per call.
@@ -5631,7 +5632,7 @@ wrote. The kinds:
   `{:skip, reason}`; otherwise the phase runs with an empty body and
   `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
   skipped with the reason, a Respond or Fail placed in the body phase
-  (`any_phase?/1`) answers or fails, and on the request side a step whose
+  (`any_phase: true`) answers or fails, and on the request side a step whose
   plugin says the body is required (`body_required: true` or
   `body_required?/1`, Validate, read once by `Prepare` through
   `Plugin.Shape.flag/4` onto the step) runs
