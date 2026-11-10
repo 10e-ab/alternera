@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.ItemMappingFixture
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
   alias AlterneraProxy.Plugins.Script
 
@@ -33,6 +34,20 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
     %{map: map, script: script}
   end
 
+  # A held body, as the proxy runs a step of either shape (`Plugin.Shape`).
+  defp held(MapPlugin, body, opts),
+    do:
+      Shape.run(
+        MapPlugin,
+        :response_body,
+        body,
+        opts,
+        Shape.extras(MapPlugin, ItemMappingFixture.map_settings()),
+        @context
+      )
+
+  defp held(plugin, body, opts), do: plugin.response_body(body, opts, @context)
+
   test "the fixture is the 30-field mapping, its field names as given" do
     mapping = ItemMappingFixture.mapping()
     assert length(mapping) == 30
@@ -47,7 +62,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
     body = ItemMappingFixture.input(@items)
     expected = ItemMappingFixture.expected(@items)
 
-    assert {:ok, map_out, %{items: @items}} = MapPlugin.response_body(body, ctx.map, @context)
+    assert {:ok, map_out, %{items: @items}} = held(MapPlugin, body, ctx.map)
     assert {:ok, script_out, %{time_us: _}} = Script.response_body(body, ctx.script, @context)
 
     assert Jason.decode!(map_out, objects: :ordered_objects) == expected
@@ -56,7 +71,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
 
   test "an item missing fields keeps their keys with null", ctx do
     body = ItemMappingFixture.input(7)
-    {:ok, out, _} = MapPlugin.response_body(body, ctx.map, @context)
+    {:ok, out, _} = held(MapPlugin, body, ctx.map)
     seventh = out |> Jason.decode!(objects: :ordered_objects) |> List.last()
 
     assert Enum.map(seventh.values, &elem(&1, 0)) ==
@@ -73,7 +88,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
     body = ItemMappingFixture.input(1)
 
     for {plugin, opts} <- [{MapPlugin, ctx.map}, {Script, ctx.script}] do
-      assert {:ok, out, _} = plugin.response_body(body, opts, @context)
+      assert {:ok, out, _} = held(plugin, body, opts)
       assert [%{"company_code" => 100}] = Jason.decode!(out)
     end
   end

@@ -93,6 +93,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.VarRefs
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Template
 
@@ -2107,7 +2108,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           ),
         else: settings
 
-    case plugin.init(settings) do
+    case Shape.init(plugin, settings) do
       {:ok, _opts} ->
         if stored?(step, ctx), do: :ok, else: exchange_templates(plugin, settings)
 

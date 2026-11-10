@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
 
   @context %{
@@ -27,9 +28,20 @@ defmodule AlterneraProxy.Plugins.MapTest do
     opts
   end
 
-  defp run(settings, body) do
-    MapPlugin.response_body(body, init!(settings), @context)
-  end
+  # A held body, as the proxy runs the step (`Plugin.Shape`): the same
+  # filter as the streamed path, fed the whole body.
+  defp run(settings, body), do: held(settings, :response_body, body)
+
+  defp held(settings, phase, body),
+    do:
+      Shape.run(
+        MapPlugin,
+        phase,
+        body,
+        init!(settings),
+        Shape.extras(MapPlugin, settings),
+        @context
+      )
 
   defp run!(settings, body) do
     assert {:ok, out, summary} = run(settings, body)
@@ -83,8 +95,12 @@ defmodule AlterneraProxy.Plugins.MapTest do
       assert {:error, [~s(Map direction must be request or response, got "both")]} =
                MapPlugin.init(%{"direction" => "both"})
 
-      assert MapPlugin.requirements(init!(%{"direction" => "request"})) == [:request_body]
-      assert MapPlugin.requirements(init!(%{"direction" => "response"})) == [:response_body]
+      for {direction, phase} <- [{"request", :request_body}, {"response", :response_body}] do
+        settings = %{"direction" => direction}
+
+        assert Shape.requirements(MapPlugin, init!(settings), Shape.extras(MapPlugin, settings)) ==
+                 [phase]
+      end
     end
 
     test "refuses a bad output, missing mode or unknown setting" do
@@ -364,11 +380,31 @@ defmodule AlterneraProxy.Plugins.MapTest do
     assert {:skip, :not_json} = run(settings([]), "")
   end
 
-  test "the request phase maps the same way" do
-    {:ok, opts} =
-      MapPlugin.init(%{"direction" => "request", "fields" => [%{"to" => "x", "from" => "X"}]})
+  describe "each over the root array, on a held body" do
+    @each_root %{"each" => "$"}
 
-    assert {:ok, ~s({"x":1}), %{}} = MapPlugin.request_body(~s({"X": 1}), opts, @context)
+    test "skips as the whole body would: not JSON, or JSON that is no array" do
+      each = settings(@fields, @each_root)
+      assert {:skip, :not_json} = run(each, "nope")
+      assert {:skip, :not_json} = run(each, "")
+      assert {:skip, :not_json} = run(each, ~s([{"Id": 1}] trailing))
+      assert {:skip, :not_json} = run(each, ~s([{"Id": 1}, nope]))
+      assert {:skip, :not_json} = run(each, ~s([{"Id": 1}))
+      assert {:skip, :each_not_an_array} = run(each, ~s({"Id": 1}))
+    end
+
+    test "maps an element over the 16 MB a stream allows" do
+      blob = String.duplicate("x", 17 * 1024 * 1024)
+      body = ~s([{"Id": 1, "Name": "#{blob}"}])
+
+      assert {:ok, out, %{items: 1}} = run(settings(@fields, @each_root), body)
+      assert byte_size(out) > 17 * 1024 * 1024
+    end
+  end
+
+  test "the request phase maps the same way" do
+    settings = %{"direction" => "request", "fields" => [%{"to" => "x", "from" => "X"}]}
+    assert {:ok, ~s({"x":1}), %{}} = held(settings, :request_body, ~s({"X": 1}))
   end
 
   # `each` over the root array streams (`AlterneraProxy.Plugin`'s "Streaming
@@ -395,6 +431,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
         {out, state} ->
           case MapPlugin.stream_finish(state) do
             {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
+            {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
             {:error, _type, _message} = error -> error
           end
       end
@@ -424,7 +461,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
         ~s( [ {"Id":1,"Name":"a]"} , {"Id":2} , 7 , {"Id":"x\\"","Name":null,"Id":3} ] )
 
       opts = init!(settings(@fields, %{"each" => ""}))
-      {:ok, whole, %{items: 4}} = MapPlugin.response_body(body, opts, @context)
+      {:ok, whole, %{items: 4}} = run(settings(@fields, %{"each" => ""}), body)
 
       for pieces <- cut_three(body) do
         assert {:ok, ^whole, %{items: 4}} = stream_run(opts, pieces), inspect(pieces)
@@ -442,12 +479,11 @@ defmodule AlterneraProxy.Plugins.MapTest do
       opts = init!(settings(@fields, %{"each" => ""}))
       body = ~s( {"Id":1} )
 
-      assert {:skip, :each_not_an_array} = MapPlugin.response_body(body, opts, @context)
+      assert {:skip, :each_not_an_array} = run(settings(@fields, %{"each" => ""}), body)
 
-      assert {:ok, ^body, %{skipped: "each_not_an_array"}} =
-               stream_run(opts, [" ", "{\"Id\":1} "])
+      assert {:skip, ^body, :each_not_an_array} = stream_run(opts, [" ", "{\"Id\":1} "])
 
-      assert {:ok, "", %{skipped: "not_json"}} = stream_run(opts, [""])
+      assert {:skip, "", :not_json} = stream_run(opts, [""])
     end
 
     # Elements already went out: the body cannot be skipped any more.
@@ -463,6 +499,42 @@ defmodule AlterneraProxy.Plugins.MapTest do
           ] do
         assert {:error, :malformed_body, message} = stream_run(opts, [body])
         assert message == "the body stopped being a JSON array (#{reason})"
+      end
+    end
+
+    # Held, nothing went out yet: the step skips and the body goes on as it
+    # came, where streamed it fails (the one difference, documented).
+    # Held, the body is not out yet: it skips as a whole body that is no
+    # JSON does (`Mapper.run/2`), where a stream fails `malformed_body`.
+    test "held, an array that breaks off skips the step as not JSON" do
+      settings = settings(@fields, %{"each" => ""})
+
+      for body <- [~s([{"Id":1},{"Id" 2}]), ~s([{"Id":1},]), ~s([{"Id":1})] do
+        assert {:skip, :not_json} = run(settings, body)
+      end
+    end
+
+    # Held and streamed give the same body for the same input: the same
+    # filter, fed the whole body or in pieces. A skip's reason is the whole
+    # body's when held (no JSON is `not_json`), the first bytes' streamed.
+    test "held and streamed agree on the outcome" do
+      settings = settings(@fields, %{"each" => ""})
+      opts = init!(settings)
+
+      for body <- [
+            ~s([{"Id":1},{"Id":2,"Name":"b"}]),
+            "[]",
+            ~s({"Id":1}),
+            "<html>no</html>",
+            "",
+            ~s(  [ 7 , {"Name":null} ]  )
+          ] do
+        streamed = stream_run(opts, [body])
+
+        case run(settings, body) do
+          {:ok, out, summary} -> assert {:ok, ^out, ^summary} = streamed, body
+          {:skip, _reason} -> assert {:skip, ^body, _reason} = streamed, body
+        end
       end
     end
   end

@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings.Defaults
 
   # The order a step's phases run in for one exchange.
@@ -95,7 +96,13 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
        "name" => "a context name: letters, digits and _, at most 64, not starting with a digit",
        "path" => "optional: a JSON dot path inside it (read only; a write is whole)"
      },
-     "A context value: written once by the pipeline that declares it, from a Before step on the request head; read by it, the pipelines inside it and the pipelines they call; missing when not written."}
+     "A context value: written once by the pipeline that declares it, from a Before step on the request head; read by it, the pipelines inside it and the pipelines they call; missing when not written."},
+    {"url", %{in: :url, name: nil},
+     %{"name" => "optional: one of scheme, host, port, path or query; the whole URL without one"},
+     "The request's URL as it stands at the step, an earlier rewrite included (read only); query is the query string without its ?, missing when empty."},
+    {"method", %{in: :method}, %{}, "The request's method (read only)."},
+    {"upstream", %{in: :upstream, name: "url"}, %{"name" => "url"},
+     "Where the request will be sent (read only): a reverse site's upstream (scheme, host and port), the URL itself on the forward proxy."}
   ]
 
   @doc "The plugins and the vocabulary: what `describe_pipelines` returns."
@@ -201,7 +208,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   @spec stoppable?(module()) :: boolean()
   def stoppable?(plugin) do
     Code.ensure_loaded!(plugin)
-    function_exported?(plugin, :stoppable?, 1) and plugin.stoppable?(%{}) == true
+    Shape.flag(plugin, :stoppable?, %{}, nil)
   end
 
   @doc """
@@ -218,7 +225,10 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   @spec phases(module()) :: [String.t()]
   def phases(plugin) do
     Code.ensure_compiled!(plugin)
-    for {fun, arity, label} <- @phases, function_exported?(plugin, fun, arity), do: label
+
+    for {fun, _arity, label} <- @phases,
+        Shape.phase?(plugin, fun),
+        do: label
   end
 
   @doc """
@@ -249,6 +259,11 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   defp field(field) do
     field
     |> Map.update!(:type, &Atom.to_string/1)
+    # The field's role (`Plugin.Signature`): what the field is to
+    # the step, a location it reads, a target it writes, a template.
+    |> maybe_update(:role, &Atom.to_string/1)
+    # Whether a template may name a secret: `plain` ones go to a client.
+    |> maybe_update(:secrecy, &Atom.to_string/1)
     |> maybe_update(:range, fn {min, max} -> %{min: min, max: max} end)
     |> maybe_update(:item, &item/1)
   end

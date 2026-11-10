@@ -9,16 +9,18 @@ defmodule AlterneraProxy.Pipelines.Guards do
   which the containers reach them.
 
   A Throttle or Circuit breaker container (`type: throttle |
-  circuit_breaker`) does not gate its body: it is a scope. The runner hands
-  the guards of every container around a step to the step
-  (`context.guards`, innermost first, `Pipelines.Runner`), across Call and
-  For each, and a step that calls out (`Plugins.Request`) passes each
-  outbound attempt through them: `enter/3` before the call, `leave/2` with
-  what came back. `Pipelines.FlowCheck` checks a container's settings with
-  the vocabulary (`setting_keys/1`, `setting_errors/2`), and
-  `Runner.Prepare` prepares them (`settings/2`).
+  circuit_breaker`) does not gate its body: it is a scope. `Runner.Prepare`
+  prepares its settings (`settings/2`) and its kind's step plugin, an
+  around plugin, as its wrapper; the runner hands the wrappers of every
+  container around a step to the step (`context.guards`, innermost first,
+  `Pipelines.Runner`), across Call and For each, and a step that calls out
+  (`Plugins.Request`, `Pipelines.OutboundCall`) enters them around each
+  outbound attempt (`Plugin.CallAdapter.enter_all/2` and `leave_all/3`).
+  `Pipelines.FlowCheck` checks a container's settings with the vocabulary
+  (`setting_keys/1`, `setting_errors/2`).
 
-  The order across the two kinds is the facade's: `enter/3` asks every
+  `enter/3`, `leave/2` and `refusal/2` are not on that path. Their order
+  across the two kinds is the one the plugins' ranks give: `enter/3` asks every
   breaker first, so an open circuit refuses before a throttle spends a turn
   on the call, then waits on every throttle in turn, in the time left; a
   throttle's refusal gives the breakers' passes back as not sent. A pass is

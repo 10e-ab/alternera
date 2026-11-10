@@ -15,11 +15,13 @@ pipelines name, so neither changed when it was renamed and moved.
 `on_invalid`, `targets`), a schema that is not a JSON object, one over
 262,144 bytes as JSON and one `JsonSchema.check/1` cannot build, each with
 a message that names the step. The schema is kept in the prepared settings
-as given, plain data the compiler can embed. The step asks for its side's
-body (`requirements/1`), says the body is required (`body_required?/1`) and
-cannot be stopped mid-body (`stoppable?/1` is false); how the runner runs
-such a step when the body is not held is in
-xref:index.adoc#interception[Interception].
+as given, plain data the compiler can embed. It is a `call/3` step
+(xref:plugins.adoc#plugin-sdk-shapes[The plugin model]): its
+`signature/2` adds a read of its side's own body, which puts it in that
+side's body phase, `call/3` reads the body through `Inputs.read/2`, and
+`use … body_required: true` says the body is required; it is not
+`stoppable`. How the runner runs such a step when the body is not held is
+in xref:index.adoc#interception[Interception].
 
 It registers two outputs, `valid` and `errors` (`:value`, no default),
 takes a To list (`targets`) and `on_invalid`, `:fail` by default.
@@ -29,19 +31,20 @@ most 2,000 bytes) and the list the `errors` output holds
 (`error_entries/1`: `%{"path", "message"}`, at most 50, each message at
 most 500 bytes, plus one counting the rest); a body that is not JSON or
 not held (`context.unheld`) is invalid with one entry naming why. A match,
-and a mismatch under `:continue`, write the rows (`Targets.writes/2`) and
-apply; a mismatch under `:fail` fails with `validation` and the 400 or 502
-status, and hands the rows' values over as `%{status:, outputs:}`
-(`Runner.Error`'s `outputs`) when there are any, the bare status
-otherwise. A step prepared before outputs has no `targets` and fails as
-it always did.
+and a mismatch under `:continue`, answer `{:ok, [], summary, %{outputs:
+values}}`; a mismatch under `:fail` fails with `validation`, `%{status:,
+outputs:}`, 400 on the request and 502 on the response. The step never
+writes its own To rows: the SDK writes them from the outputs, and from a
+failure's `outputs` keeps what the rows pick, the `outputs` of the
+runner's error (xref:plugins.adoc#plugin-sdk-call-outputs[Outputs and the
+To list]).
 
-It answers what it writes for the proxy's secret analysis itself
-(`Plugin.Provisional.Analysis`): `writes/2` gives the parts its To rows
-name and the variables, and `secret_references?/1` is false, since its
-schema resolves no template. `Pipelines.SecretParts` therefore stamps a
-reference in those parts only when the step's settings reference a secret
-or their references cannot be read, as its own rule for the id did before.
+What it writes, for the proxy's secret analysis, is its signature's: the
+parts its To rows name, nothing besides, as for a Call step, since its
+outputs reach the exchange only through the rows. Its schema resolves no
+template, so `Pipelines.SecretParts` stamps a reference in those parts
+only when the step's settings reference a secret or their references
+cannot be read.
 
 [[validate-plugin-schema]]
 === The JSON Schema checks

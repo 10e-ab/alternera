@@ -10,6 +10,8 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
   """
   use AlterneraProxy.DataCase, async: false
 
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Authorize
   alias AlterneraProxy.Test.StubInternalHttpClient, as: Stub
   alias AlterneraProxy.Testing.AuthHostMatcher
@@ -57,6 +59,27 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
       headers: headers
     }
 
+  # The step as the runner runs it (`call/3` through the kit), its writes
+  # applied to the request: `{:cont, request, extras}` as a phase answers.
+  defp authorize(request, _opts, context) do
+    context =
+      PluginTest.context(Map.merge(%{side: :request, exchange_request: request}, context))
+
+    case PluginTest.run_step(PluginTest.step!(Authorize, %{}), :request, request, context) do
+      {:cont, _request, extras} -> {:cont, written(request, extras.writes), extras}
+      other -> other
+    end
+  end
+
+  defp written(request, writes) do
+    view = %{Location.empty_view() | request: request}
+
+    Enum.reduce(writes, view, fn {location, value}, view ->
+      {:ok, view} = Location.write(location, value, view)
+      view
+    end).request
+  end
+
   defp context(tenant_id),
     do: %{
       tenant_id: tenant_id,
@@ -76,7 +99,7 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
     Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-1", "expires_in" => 3600}) end)
 
     assert {:cont, request, extras} =
-             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+             authorize(request("erp.example.test"), %{}, context(tenant_id))
 
     assert request.headers["Authorization"] == "Bearer tok-1"
     assert request.headers["accept"] == "application/json"
@@ -95,12 +118,12 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
     Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-1", "expires_in" => 3600}) end)
 
     assert {:cont, _request, %{summary: %{outbound_us: fetched}}} =
-             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+             authorize(request("erp.example.test"), %{}, context(tenant_id))
 
     assert fetched > 0
 
     assert {:cont, _request, %{summary: summary}} =
-             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+             authorize(request("erp.example.test"), %{}, context(tenant_id))
 
     assert summary == %{auth_profile: "ERP"}
   end
@@ -113,13 +136,13 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
     end)
 
     assert {:error, "auth_failed", _message, %{outbound_us: fetched}} =
-             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+             authorize(request("erp.example.test"), %{}, context(tenant_id))
 
     assert fetched > 0
     Stub.stub(fn _req -> flunk("a remembered failure fetched again") end)
 
     assert {:error, "auth_failed", _message, %{outbound_us: 0}} =
-             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+             authorize(request("erp.example.test"), %{}, context(tenant_id))
   end
 
   test "keeps the case of an Authorization header the request already has", %{
@@ -128,19 +151,20 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
     Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-2", "expires_in" => 3600}) end)
 
     assert {:cont, request, extras} =
-             Authorize.request(
+             authorize(
                request("erp.example.test", %{"authorization" => "Basic old"}),
                %{},
                context(tenant_id)
              )
 
     assert request.headers == %{"authorization" => "Bearer tok-2"}
-    assert extras.directives.redact_headers == ["authorization"]
+    # Redaction compares names in any case (`DataRedactor`).
+    assert extras.directives.redact_headers == ["Authorization"]
   end
 
   test "a host no profile applies to fails with auth_failed", %{tenant_id: tenant_id} do
     assert {:error, "auth_failed", message} =
-             Authorize.request(request("other.example.test"), %{}, context(tenant_id))
+             authorize(request("other.example.test"), %{}, context(tenant_id))
 
     assert message == "no enabled auth profile applies to https://other.example.test:443"
   end
@@ -154,7 +178,7 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
 
     # The failed fetch's time is outbound time too.
     assert {:error, "auth_failed", message, %{outbound_us: _time}} =
-             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+             authorize(request("erp.example.test"), %{}, context(tenant_id))
 
     assert message =~ ~s(no token from auth profile "ERP")
     refute message =~ "s3cret"
@@ -164,7 +188,7 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
     Stub.stub(fn _req -> flunk("the preview fetched a token") end)
 
     assert {:cont, request, extras} =
-             Authorize.request(
+             authorize(
                request("erp.example.test"),
                %{},
                Map.put(context(tenant_id), :dry_run?, true)
@@ -188,8 +212,8 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
       basic = %{"authorization" => "Basic ZGVtbzpzM2NyZXQ="}
       request = token_request("erp.example.test", "/token", basic)
 
-      assert {:cont, ^request, extras} = Authorize.request(request, %{}, context(tenant_id))
-      assert extras == %{summary: %{auth_profile: "ERP", token_request: true}}
+      assert {:cont, ^request, extras} = authorize(request, %{}, context(tenant_id))
+      assert extras == %{summary: %{auth_profile: "ERP", token_request: true}, writes: []}
     end
 
     test "is told by scheme, host, port and path, case aside", %{tenant_id: tenant_id} do
@@ -200,14 +224,14 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
         |> token_request("/token", %{})
         |> Map.put(:scheme, "HTTPS")
 
-      assert {:cont, ^request, _extras} = Authorize.request(request, %{}, context(tenant_id))
+      assert {:cont, ^request, _extras} = authorize(request, %{}, context(tenant_id))
     end
 
     test "another path on the host gets the token", %{tenant_id: tenant_id} do
       Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-p", "expires_in" => 3600}) end)
 
       assert {:cont, request, _extras} =
-               Authorize.request(
+               authorize(
                  token_request("erp.example.test", "/token/other", %{}),
                  %{},
                  context(tenant_id)
@@ -237,7 +261,7 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
       AuthHostMatcher.invalidate(tenant_id)
       request = token_request("erp.example.test", "/realm/token", %{})
 
-      assert {:cont, ^request, _extras} = Authorize.request(request, %{}, context(tenant_id))
+      assert {:cont, ^request, _extras} = authorize(request, %{}, context(tenant_id))
     end
   end
 
@@ -251,13 +275,13 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
       |> request()
       |> Map.put(:upstream_url, "https://erp.example.test:443/")
 
-    assert {:cont, request, _extras} = Authorize.request(reverse, %{}, context(tenant_id))
+    assert {:cont, request, _extras} = authorize(reverse, %{}, context(tenant_id))
     assert request.headers["Authorization"] == "Bearer tok-r"
   end
 
   test "an IPv6 host is written in brackets in the message", %{tenant_id: tenant_id} do
     assert {:error, "auth_failed", message} =
-             Authorize.request(
+             authorize(
                %{headers: %{}, url: "https://[::1]:8443/x"},
                %{},
                context(tenant_id)
@@ -268,7 +292,7 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
 
   test "a request with no tenant says so" do
     assert {:error, "auth_failed", message} =
-             Authorize.request(request("erp.example.test"), %{}, context(nil))
+             authorize(request("erp.example.test"), %{}, context(nil))
 
     assert message == "the request belongs to no tenant, so no auth profile applies"
   end

@@ -125,6 +125,7 @@ defmodule AlterneraProxy.Plugins.Request do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
@@ -994,7 +995,7 @@ defmodule AlterneraProxy.Plugins.Request do
           {:error, type, message, extra}
 
         # A call the guards refused carries its status and when to try
-        # again (`Guards.refusal/2`).
+        # again (`CallAdapter.enter_all/2`).
         {:error, type, message, %{} = refusal} ->
           {:error, type, message,
            Map.merge(refusal, %{request: call_details(request), outbound_us: outbound_us})}
@@ -1306,16 +1307,18 @@ defmodule AlterneraProxy.Plugins.Request do
         {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
 
       left ->
-        case Guards.enter(Map.get(opts, :guards, []), left) do
+        case CallAdapter.enter_all(Map.get(opts, :guards, []), guard_context(opts, left)) do
           {:ok, passes} ->
             waited_us = System.monotonic_time(:microsecond) - started
             send_attempt(request, opts, deadline, attempt, hops, calls, passes, waited_us)
 
-          {:error, type, message, retry_in_ms} ->
-            {{:error, type, message, Guards.refusal(type, retry_in_ms)}, calls}
+          {:error, type, message, %{} = refusal} ->
+            {{:error, type, message, refusal}, calls}
         end
     end
   end
+
+  defp guard_context(opts, left), do: %{tenant_id: Map.get(opts, :tenant_id), time_left_ms: left}
 
   # One attempt, past the guards of the containers around the step
   # (`Pipelines.Guards`): what came back is reported to them, and the
@@ -1323,7 +1326,7 @@ defmodule AlterneraProxy.Plugins.Request do
   defp send_attempt(request, opts, deadline, attempt, hops, calls, passes, waited_us) do
     case remaining(deadline) do
       0 ->
-        Guards.leave(passes, :not_sent)
+        CallAdapter.leave_all(passes, :not_sent, %{})
         {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
 
       left ->
@@ -1334,7 +1337,7 @@ defmodule AlterneraProxy.Plugins.Request do
             cap: opts.response_cap
           )
 
-        Guards.leave(passes, guard_outcome(result))
+        CallAdapter.leave_all(passes, guard_outcome(result), %{})
         time_us = System.monotonic_time(:microsecond) - started
         record = call_record(request, result, attempt, time_us)
 

@@ -1,0 +1,49 @@
+[[set-plugin]]
+== Set
+
+`packages/alternera_plugin_set` holds the Set step plugin
+(`Plugins.Set`) and its editor (`Plugins.Set.Editor`). It depends on the
+SDK and the editor contract alone. Set is written in the plugin model
+(xref:plugins.adoc#plugin-sdk-shapes[The plugin model]): it defines
+`call/3` and nothing the signature answers.
+
+A step's settings are a `"values"` list of at most 64 rows, each with a
+`"to"` (a `Plugin.Location` it writes) and either a `"from"` (one it
+reads, with an optional `"default"`) or a `"value"`. A `"value"` or
+`"default"` that is text is a template; any other JSON is written as it
+is, at most 65,536 bytes as JSON, and null is refused. `init/1` checks
+every row against the step's direction (`Location.allowed/3`), refuses a
+header copied into a variable path (a header goes to a whole variable,
+which `header_vars` marks), and refuses a step that has a row on its own
+body and a row writing the query (request) or the response status
+(response), since a body phase runs after those are settled.
+
+The schema's roles give the signature (`Plugin.Signature`): `to` is a
+`:target`, `from` a `:location`, `value` and `default` `:template`s,
+labelled per row as `Set value N` (`Set value N (default)` for a
+default). From it the adapter answers the phase (the direction's body
+phase when a row reads or writes its own body, else its head phase),
+`neutral?`, `follows?`, `keeps_request_body?`, `templates/1`,
+`exchange_templates/1` and the parts the step writes (`writes/2`).
+
+`call/3` runs the rows in order. Each row's value is read
+(`Inputs.read/2`) or resolved (`Inputs.resolve/2`), then written into the
+step's inputs (`Inputs.with_write/3`), so a later row reads what an
+earlier one wrote; the step returns every row's `{location, value}` pair
+and the runner makes the writes under the tenant's limits. A write the
+inputs refuse ends the rows there; the runner refuses it again and fails
+the step with nothing written. A `from` with nothing there and no
+default fails `missing_value`, one that cannot be read as asked (a body
+that is not JSON, a path through a value that is not an object)
+`unreadable_value`, and none of the rows take effect; `raises/1` names
+the two while a row may fail. A new Set step starts with go on
+(`on_error/0` is `:continue`).
+
+The summary lists the places written (`set`), and marks every variable,
+context name or outer pipeline parameter a header row wrote
+(`header_vars`, `Location.mark_key/1`), so the recording and the masking
+treat it as that header (`Pipelines.StepVars`).
+
+The package's own `test/` checks the contract with the SDK's kit; the
+behavioural tests run the step through the runner and stay in the
+proxy's `test/alternera_proxy/plugins/set_test.exs`.

@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Plugins.SetTest do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Set
 
   defp header(name), do: %{"in" => "request_headers", "name" => name}
@@ -34,6 +35,17 @@ defmodule AlterneraProxy.Plugins.SetTest do
     {:ok, opts} = init(direction, rows)
     opts
   end
+
+  # What the step's shape answers (`Plugin.Shape`): a `call/3` plugin's
+  # phases and flags come from its signature, not from callbacks of its own.
+  defp shape(direction, rows),
+    do: Shape.extras(Set, %{"direction" => direction, "values" => rows})
+
+  defp needs(direction, rows),
+    do: Shape.requirements(Set, opts(direction, rows), shape(direction, rows))
+
+  defp flag(name, direction, rows),
+    do: Shape.flag(Set, name, opts(direction, rows), shape(direction, rows))
 
   @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
 
@@ -162,13 +174,13 @@ defmodule AlterneraProxy.Plugins.SetTest do
   end
 
   describe "phases" do
-    test "no rows asks for no phase" do
-      assert Set.requirements(opts("request", [])) == []
+    test "no rows runs in its side's head phase, as a step that touches nothing does" do
+      assert needs("request", []) == [:request]
+      assert needs("response", []) == [:response]
     end
 
     test "a step off the body runs in the head phase" do
-      assert Set.requirements(opts("request", [%{"to" => header("A"), "value" => "x"}])) ==
-               [:request]
+      assert needs("request", [%{"to" => header("A"), "value" => "x"}]) == [:request]
     end
 
     test "one row on the body moves the step to the body phase" do
@@ -177,52 +189,46 @@ defmodule AlterneraProxy.Plugins.SetTest do
         %{"to" => var("b"), "from" => body_field("b")}
       ]
 
-      assert Set.requirements(opts("request", rows)) == [:request_body]
+      assert needs("request", rows) == [:request_body]
     end
 
     test "writing only variables off the body is neutral" do
-      assert Set.neutral?(opts("request", [%{"to" => var("a"), "value" => "x"}]))
-      refute Set.neutral?(opts("request", [%{"to" => header("A"), "value" => "x"}]))
-      refute Set.neutral?(opts("request", [%{"to" => var("a"), "from" => body_field("a")}]))
+      assert flag(:neutral?, "request", [%{"to" => var("a"), "value" => "x"}])
+      refute flag(:neutral?, "request", [%{"to" => header("A"), "value" => "x"}])
+      refute flag(:neutral?, "request", [%{"to" => var("a"), "from" => body_field("a")}])
     end
 
     test "a neutral step that reads a step output follows, by a location or a template" do
       steps = %{"in" => "steps", "id" => "a", "output" => "body"}
 
-      assert Set.follows?(opts("request", [%{"to" => var("a"), "from" => steps}]))
-      assert Set.follows?(opts("request", [%{"to" => var("a"), "value" => "${steps.a.body}"}]))
+      assert flag(:follows?, "request", [%{"to" => var("a"), "from" => steps}])
+      assert flag(:follows?, "request", [%{"to" => var("a"), "value" => "${steps.a.body}"}])
 
-      assert Set.follows?(
-               opts("request", [
-                 %{"to" => var("a"), "from" => header("A"), "default" => "${steps.a.body}"}
-               ])
-             )
+      assert flag(:follows?, "request", [
+               %{"to" => var("a"), "from" => header("A"), "default" => "${steps.a.body}"}
+             ])
 
-      refute Set.follows?(opts("request", [%{"to" => var("a"), "value" => "x"}]))
+      refute flag(:follows?, "request", [%{"to" => var("a"), "value" => "x"}])
     end
 
     test "writing an outer pipeline parameter from a step output follows, as a Script does" do
       steps = %{"in" => "steps", "id" => "a", "output" => "outputs", "key" => "hello"}
       rows = [%{"to" => %{"in" => "outer", "name" => "hello"}, "from" => steps}]
 
-      assert Set.neutral?(opts("response", rows))
-      assert Set.follows?(opts("response", rows))
+      assert flag(:neutral?, "response", rows)
+      assert flag(:follows?, "response", rows)
     end
 
     test "an answer step that makes the response from a step output follows" do
       steps = %{"in" => "steps", "id" => "a", "output" => "body"}
 
-      assert Set.follows?(
-               opts("answer", [%{"to" => %{"in" => "response_body"}, "from" => steps}])
-             )
+      assert flag(:follows?, "answer", [%{"to" => %{"in" => "response_body"}, "from" => steps}])
     end
 
     test "a response step reading the request body keeps it" do
       rows = [%{"to" => %{"in" => "response_headers", "name" => "X"}, "from" => body_field("a")}]
-      opts = opts("response", rows)
-
-      assert Set.keeps_request_body?(opts)
-      assert Set.requirements(opts) == [:response]
+      assert flag(:keeps_request_body?, "response", rows)
+      assert needs("response", rows) == [:response]
     end
   end
 
@@ -408,21 +414,22 @@ defmodule AlterneraProxy.Plugins.SetTest do
     test "a variable over the floor but within the tenant's cap passes the step's own copy" do
       big = String.duplicate("x", 70_000)
 
-      {:ok, opts} =
-        Set.init(%{
-          "direction" => "request",
-          "values" => [
-            %{"to" => var("big"), "from" => header("X-Big")},
-            %{"to" => header("X-Next"), "value" => "after"}
-          ]
-        })
+      rows = [
+        %{"to" => var("big"), "from" => header("X-Big")},
+        %{"to" => header("X-Next"), "value" => "after"}
+      ]
+
+      {:ok, opts} = Set.init(%{"direction" => "request", "values" => rows})
 
       view = %{
         Location.empty_view()
         | request: %{headers: %{"X-Big" => big}}
       }
 
-      assert {:cont, _message, %{writes: [_, _]}} = Set.request(%{}, opts, %{view: view})
+      shape = Shape.extras(Set, %{"direction" => "request", "values" => rows})
+
+      assert {:cont, _message, %{writes: [_, _]}} =
+               Shape.run(Set, :request, %{}, opts, shape, %{view: view})
     end
   end
 

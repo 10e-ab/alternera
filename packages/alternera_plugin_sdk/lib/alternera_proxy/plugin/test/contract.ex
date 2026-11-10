@@ -16,7 +16,8 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
   `settings` lists settings the plugin needs to mean anything, besides the
   bare ones every plugin is tried with (`%{}`, and each direction for a
   directional plugin); every one `init/1` accepts is run through each
-  exported phase.
+  exported phase. `stream_bodies` adds bodies a streaming step is fed to
+  check that a skip sends the body as it came.
   """
 
   defmacro __using__(_opts) do
@@ -25,24 +26,37 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
     end
   end
 
-  @doc "The contract tests for `plugin`; `settings:` adds settings to try."
+  @doc "The contract tests for `plugin`; `settings:` adds settings to try, `stream_bodies:` bodies."
   # The branches and the length credo counts are the bodies of the tests
   # the macro writes, one `describe` of ten; splitting the quote would
   # scatter them.
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defmacro plugin_contract(plugin, opts \\ []) do
     settings = Keyword.get(opts, :settings, [])
+    stream_bodies = Keyword.get(opts, :stream_bodies, [])
 
     # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
-    quote bind_quoted: [plugin: plugin, extra_settings: settings] do
+    quote bind_quoted: [plugin: plugin, extra_settings: settings, stream_bodies: stream_bodies] do
       alias AlterneraProxy.Plugin.Error, as: PluginError
       alias AlterneraProxy.Plugin.MigrationGuides, as: PluginMigrationGuides
       alias AlterneraProxy.Plugin.Recipes, as: PluginRecipes
+      alias AlterneraProxy.Plugin.Shape, as: PluginShape
       alias AlterneraProxy.Plugin.Test, as: PluginTest
 
       @contract_plugin plugin
       @contract_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}] ++
                            extra_settings
+
+      # Bodies a streaming step may well skip, besides the plugin's own.
+      @contract_stream_bodies [
+                                "",
+                                "   ",
+                                "<html>not json</html>",
+                                ~s({"a": [1, 2]}),
+                                ~s(  "text"  ),
+                                "[1, 2",
+                                ~s([{"a": 1}, {"b": "]"}])
+                              ] ++ stream_bodies
 
       describe "#{inspect(plugin)} keeps the plugin contract:" do
         test "declares an id, a name, a description and the SDK major" do
@@ -76,9 +90,10 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
         test "requirements name only phases the plugin exports" do
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
-              phase <- PluginTest.call(@contract_plugin, :requirements, [opts]) do
+              shape = PluginShape.extras(@contract_plugin, settings),
+              phase <- PluginShape.requirements(@contract_plugin, opts, shape) do
             assert phase in PluginTest.phases()
-            assert function_exported?(@contract_plugin, phase, 3)
+            assert PluginShape.phase?(@contract_plugin, phase)
           end
         end
 
@@ -94,19 +109,28 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
-            if function_exported?(@contract_plugin, :request, 3) do
-              result = PluginTest.run(@contract_plugin, :request, request, opts)
+            shape = PluginShape.extras(@contract_plugin, settings)
+
+            in_phase =
+              &PluginTest.context(%{phase: &1, side: PluginTest.side_of(&1), shape: shape})
+
+            if PluginShape.phase?(@contract_plugin, :request) do
+              result =
+                PluginTest.run(@contract_plugin, :request, request, opts, in_phase.(:request))
+
               assert PluginTest.head_result?(result), inspect(result)
             end
 
-            if function_exported?(@contract_plugin, :response, 3) do
-              result = PluginTest.run(@contract_plugin, :response, response, opts)
+            if PluginShape.phase?(@contract_plugin, :response) do
+              result =
+                PluginTest.run(@contract_plugin, :response, response, opts, in_phase.(:response))
+
               assert PluginTest.head_result?(result), inspect(result)
             end
 
             for phase <- [:request_body, :response_body],
-                function_exported?(@contract_plugin, phase, 3) do
-              result = PluginTest.run(@contract_plugin, phase, "body", opts)
+                PluginShape.phase?(@contract_plugin, phase) do
+              result = PluginTest.run(@contract_plugin, phase, "body", opts, in_phase.(phase))
               assert PluginTest.body_result?(result), inspect(result)
             end
           end
@@ -163,6 +187,19 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
               {:holds, reason} ->
                 assert is_binary(reason) and reason != ""
             end
+          end
+        end
+
+        # A filter that skips must have passed its input on unchanged
+        # (`Plugin.BodyFilter`): the held walk sends the body as it came, so
+        # a streamed skip that changed a byte would differ from it.
+        test "a streaming step that skips sent the body as it came" do
+          for settings <- @contract_settings,
+              {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
+              AlterneraProxy.Plugin.streams(@contract_plugin, opts) == true,
+              body <- @contract_stream_bodies do
+            assert PluginTest.skip_passes_through?(@contract_plugin, opts, body),
+                   "a skip changed #{inspect(body)} with #{inspect(settings)}"
           end
         end
 

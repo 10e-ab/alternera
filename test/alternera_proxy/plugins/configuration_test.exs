@@ -6,15 +6,9 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Configuration
-
-  @context %{
-    tenant_id: "00000000-0000-0000-0000-000000000000",
-    pipeline_id: "00000000-0000-0000-0000-000000000001",
-    pipeline_name: "configuration",
-    step: 0,
-    phase: :request
-  }
 
   test "is gated on its licence feature" do
     assert Configuration.__plugin__().feature == Configuration.Overrides.feature()
@@ -90,19 +84,22 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
     end
   end
 
-  test "request/3 leaves the request alone and returns the overrides as directives" do
+  test "call/3 writes nothing and returns the overrides as directives" do
     request = %{method: "GET", host: "example.com", headers: %{"A" => "b"}}
-    {:ok, opts} = Configuration.init(%{"timeout_ms" => 30_000})
+    step = PluginTest.step!(Configuration, %{"timeout_ms" => 30_000})
 
-    assert {:cont, ^request, %{directives: %{timeout_ms: 30_000}, summary: summary}} =
-             Configuration.request(request, opts, @context)
+    assert {:cont, _request, %{directives: %{timeout_ms: 30_000}, summary: summary, writes: []}} =
+             PluginTest.run_step(step, :request, request)
 
     assert summary.overrides == %{timeout_ms: 30_000}
   end
 
-  test "runs in the request phase only, needing no body" do
-    {:ok, opts} = Configuration.init(%{"timeout_ms" => 30_000})
-    assert Configuration.requirements(opts) == [:request]
+  test "touches nothing, so it runs in the request head, needing no body" do
+    settings = %{"timeout_ms" => 30_000}
+    {:ok, opts} = Configuration.init(settings)
+
+    assert Shape.requirements(Configuration, opts, Shape.extras(Configuration, settings)) ==
+             [:request]
   end
 
   describe "load/1" do

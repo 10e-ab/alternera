@@ -143,6 +143,133 @@ defmodule AlterneraProxy.Plugins.StoreTest do
 
       assert {:error, [_ | _]} =
                init(%{"operation" => "get", "store" => "s", "key" => "k", "ttl" => -1})
+
+      assert {:error, ["initial must be text or JSON"]} =
+               init(%{
+                 "operation" => "update",
+                 "store" => "s",
+                 "key" => "k",
+                 "mode" => "increment",
+                 "create_if_missing" => true,
+                 "initial" => {:not, :json}
+               })
+    end
+  end
+
+  describe "its signature" do
+    alias AlterneraProxy.Plugin.Shape
+    alias AlterneraProxy.Plugins.Store, as: StorePlugin
+
+    test "its templates are plain, labelled by field, an invalidate's inputs by name" do
+      settings = %{
+        "operation" => "put",
+        "store" => "s",
+        "key" => "${path}",
+        "value" => "seen ${method}"
+      }
+
+      assert StorePlugin.templates(settings) == [{"${path}", :plain}, {"seen ${method}", :plain}]
+
+      assert StorePlugin.exchange_templates(settings) == [
+               {"key", "${path}"},
+               {"value", "seen ${method}"}
+             ]
+
+      invalidate = %{
+        "operation" => "invalidate",
+        "cache" => "c",
+        "inputs" => %{"path" => "/x/${var.id}"}
+      }
+
+      assert StorePlugin.exchange_templates(invalidate) == [{"input path", "/x/${var.id}"}]
+
+      # A JSON value is no template.
+      assert StorePlugin.templates(%{settings | "value" => %{"a" => 1}}) == [{"${path}", :plain}]
+    end
+
+    test "from is a read, and a single target a write, as a To row's is" do
+      settings = %{
+        "operation" => "put",
+        "store" => "s",
+        "key" => "k",
+        "from" => %{"in" => "request_body"},
+        "direction" => "request"
+      }
+
+      %{signature: signature} = Shape.extras(StorePlugin, settings)
+      assert [%{location: %{in: :request_body}, at: ["from"]}] = signature.reads
+      assert {:ok, opts} = StorePlugin.init(settings)
+
+      assert Shape.requirements(StorePlugin, opts, Shape.extras(StorePlugin, settings)) == [
+               :request_body
+             ]
+
+      get = %{
+        "operation" => "get",
+        "store" => "s",
+        "key" => "k",
+        "target" => %{"in" => "vars", "name" => "got"}
+      }
+
+      %{signature: signature} = Shape.extras(StorePlugin, get)
+      assert [%{location: %{in: :vars, name: "got"}, at: ["target"]}] = signature.writes
+
+      assert Shape.requirements(
+               StorePlugin,
+               elem(StorePlugin.init(get), 1),
+               Shape.extras(StorePlugin, get)
+             ) == [:request]
+    end
+
+    @tag :tmp_dir
+    test "a get of a cached response shows its file body as nil with its size, never the path",
+         %{tenant: t, tmp_dir: dir} do
+      path = Path.join(dir, "body")
+      File.write!(path, "hello")
+
+      :ok =
+        Store.put(t, {:named, "x"}, "$cache/c/k", %{"status" => 200, "body" => {:file, path, 5}},
+          kind: :response
+        )
+
+      get =
+        step("get", to_var(%{"operation" => "get", "store" => "x", "key" => "$cache/c/k"}, "got"))
+
+      result = run(t, [get])
+      assert result.status == :cont
+      assert %{"body" => nil, "body_bytes" => 5, "status" => 200} = vars(result)["got"]
+    end
+
+    test "a cache target the host cannot use fails store_invalid_value, not a crash" do
+      alias AlterneraProxy.Plugin.Inputs
+
+      {:ok, opts} = StorePlugin.init(%{"operation" => "invalidate", "cache" => "c"})
+      opts = Map.put(opts, :cache_target, %{not: :a_target})
+
+      %{signature: signature} =
+        Shape.extras(StorePlugin, %{"operation" => "invalidate", "cache" => "c"})
+
+      assert {:error, "store_invalid_value", message} =
+               StorePlugin.call(Inputs.new(nil, signature), opts, %{tenant_id: "t"})
+
+      assert message =~ "is not a cache container of this pipeline"
+    end
+
+    test "a secret reference in a key is refused: a store outlives the exchange", %{tenant: t} do
+      put =
+        step("put", %{
+          "operation" => "put",
+          "store" => "s",
+          "key" => "{{secret.TOKEN}}",
+          "value" => "v"
+        })
+
+      result = run(t, [put])
+
+      assert result.status == :error
+      assert outcome(result, "put").outcome == :failed
+      assert outcome(result, "put").error =~ "secret"
+      assert :miss = Store.get(t, {:named, "s"}, "{{secret.TOKEN}}")
     end
   end
 

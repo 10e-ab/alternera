@@ -6,7 +6,11 @@ defmodule AlterneraProxy.Plugin.Host do
   Reading a body needs the application's in-memory limit. A call out of the
   proxy (`Plugin.Provisional.Outbound`) goes through the application's forward
   side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
-  keyed with the application's secret. A step's settings checked against the
+  keyed with the application's secret. A rate (`Plugin.Provisional.Rate`)
+  is counted by the application's counter. The credentials a request is
+  sent with (`Plugin.Provisional.Credentials`) and the signed-in caller an
+  upstream is told of (`Plugin.Provisional.Identity`) are the
+  application's. A step's settings checked against the
   flow (`Plugin.Provisional.Checks`) are checked with the application's own
   conditions and cache vocabulary. The SDK asks
   through this behaviour, so it names no module of the application. The
@@ -34,11 +38,16 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback store_put(String.t(), String.t(), String.t(), term(), keyword()) ::
               :ok | {:error, atom()}
   @callback store_update(String.t(), String.t(), String.t(), term(), keyword()) ::
-              {:ok, term()} | {:error, atom()}
+              {:ok, term(), %{created: boolean()}} | {:error, atom()}
   @callback store_delete(String.t(), String.t(), String.t(), keyword()) ::
               {:ok, boolean()} | {:error, atom()}
   @callback store_entries(String.t(), String.t(), keyword()) ::
               {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
+  @callback store_valid_name?(term()) :: boolean()
+  @callback store_plain?(term()) :: boolean()
+  @callback store_secret?(String.t(), String.t()) :: boolean()
+  @callback store_invalidate(map(), term(), %{String.t() => String.t()}, keyword()) ::
+              {:ok, %{deleted: boolean(), key: String.t()}} | :unresolved | {:error, atom()}
   @callback cache_get(String.t(), term()) :: {:ok, term()} | :miss
   @callback cache_put(String.t(), term(), term(), pos_integer()) :: :ok
   @callback outbound_call(map(), map(), keyword()) ::
@@ -50,6 +59,21 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback condition_errors([term()], :request | :response) :: [String.t()]
   @callback cache_settings_errors(map()) :: [String.t()]
   @callback cache_key_reads_body?(term()) :: boolean()
+  @callback rate_check(String.t() | nil, String.t(), String.t(), map()) ::
+              :ok | {:refuse, pos_integer()}
+  @callback authorization(map(), String.t() | nil, String.t() | nil) ::
+              {:ok,
+               %{
+                 value: String.t(),
+                 profile: String.t(),
+                 directives: map(),
+                 outbound_us: non_neg_integer()
+               }}
+              | {:token_request, String.t()}
+              | {:error, String.t()}
+              | {:error, String.t(), non_neg_integer()}
+  @callback caller_claims(map(), String.t(), pos_integer()) :: {:ok, map()} | :anonymous
+  @callback sign_caller(map(), map()) :: {:ok, String.t()} | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

@@ -25,6 +25,16 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
+  A `call/3` plugin states what its signature cannot derive with six
+  trait options, each `true` or `false` (the default): `any_phase:` (the
+  step runs wherever the walk reaches it, a bodiless body phase included),
+  `body_required:` (it runs, to fail, on a body that could not be held),
+  `stoppable:` (it stops itself in time, so no watchdog is armed),
+  `run_in_task:` (it runs in a task the runner can kill), `body_handles:`
+  (a body held in a file reaches it as a handle) and `exchange:` (it reads
+  the exchange as a whole, beyond its signature). The step's phase,
+  `neutral?` and `follows?` come from its signature and have no option; a
+  step whose signature touches nothing runs in its side's head phase.
   `sdk` is the major version of this contract the plugin was written
   against (`sdk_version/0`). It defaults to the SDK the plugin compiles
   with, for a plugin of the proxy's own. A plugin in another Mix project
@@ -49,18 +59,53 @@ defmodule AlterneraProxy.Plugin do
 
   ## Compatibility
 
-  The contract changes only in ways a plugin written against an earlier
-  minor keeps working through:
+  The contract is the plugin model: `call/3`, with `leave/3` for a step
+  that holds and `signature/2` for what a schema cannot declare. It changes
+  only in ways a plugin written against an earlier minor keeps working
+  through:
 
-    * a key is only ever added to `t:context/0`, `t:extras/0`,
-      `t:body_extras/0`, `t:directives/0`, `t:metadata/0` and the view
-      (`t:AlterneraProxy.Plugin.Location.view/0`); none is renamed,
-      removed or changes its type;
-    * a new callback is optional and its absence means what every plugin
-      did before it existed (a new trait defaults to false); a callback
-      that the runner stops reading keeps being accepted;
-    * a phase result shape is never removed; a new one is added beside
-      the old ones;
+    * `call/3`'s results (`c:call/3`) are only added to, never removed or
+      changed: `{:ok, writes[, summary[, extra]]}`, with `extra` holding
+      `outputs` (the step's outputs), `directives` (in the request head,
+      the keys `Plugin.CallAdapter.directive_keys/0` lists) or both,
+      `{:respond, answer, writes[, summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
+      type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
+      `{:return, value}` and a failure (`t:call_failure/0`), whose map
+      takes only the keys listed there. Any other result fails the step
+      `invalid_result`, and so does a write of a kind the step's signature
+      does not write, checked on every result in every mode;
+    * `leave/3`'s results are only added to, and so are the
+      `Plugin.BodyObserver` callbacks (a new one optional), whose end is
+      called once;
+    * a `use AlterneraProxy.Plugin` option is only added, and a new one
+      defaults to what plugins did before it existed (`directional:`,
+      `refuses:`, `previews:`, `streams:` and the trait options
+      `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
+      `body_handles:` and `exchange:` today, each `false` by default;
+      `previews:` is `:skip` for a holding plugin and `:enter` for any
+      other);
+      what the signature derives (the phase, `neutral?`, `follows?`) gets
+      no option;
+    * the schema keys a `Plugin.Signature` is derived from (`role`, with
+      the roles `:location`, `:target`, `:template` and `:targets`, `secrecy`,
+      `label_suffix`, `item_label`, `template_label`) are only added to, and so are the
+      part entries `Plugin.Signature.part_entry/1` takes;
+    * `Plugin.Inputs`' `read/2`, `resolve/2` (by the template's settings
+      path) and `with_write/3` keep their arguments and results; a new
+      function is added beside them;
+    * the `Plugin.Location` kinds are only added to; a read-only kind may
+      become writable;
+    * a key is only ever added to `t:context/0`, `t:metadata/0` and the view
+      (`t:AlterneraProxy.Plugin.Location.view/0`), and none is renamed,
+      removed or changes its type. A `call/3` plugin may rely on
+      `tenant_id`, `pipeline_id`, `pipeline_name`, `step`, `phase`,
+      `time_left_ms` and `dry_run?`, a `body_required:` one on `unheld`
+      (why its body was not held, when it was not), and a holding one on `owner` and
+      `per_call?` besides, and in `leave/3` on `inputs`, the exchange at
+      its Close; it reads the exchange through `Plugin.Inputs`,
+      never the view itself;
+    * a new callback is optional, and its absence means what every plugin
+      did before it existed;
     * a plugin's module name is part of its identity: compiled pipelines
       are stored as bytecode that names the module and embeds its prepared
       settings, so renaming the module, or changing the shape `init/1`
@@ -68,7 +113,12 @@ defmodule AlterneraProxy.Plugin do
       module stamps the SDK major it was built under, and the evaluator
       refuses one built under another).
 
-  Anything that cannot be done within those rules is a new major.
+  `Plugin.Shape` and `Plugin.CallAdapter` are the host's, not the
+  contract. The phase callbacks (`request/3` and its siblings, the trait
+  callbacks, the `stream_*` ones) are what plugins not yet ported to the
+  model still use; they go before the first release, the one exception to
+  these rules. Anything else that cannot be done within them is a new
+  major.
 
   ## Trust
 
@@ -183,12 +233,17 @@ defmodule AlterneraProxy.Plugin do
   phase runs on the head only to decide whether the body must be read; a
   step with effects outside the exchange returns `needs_body: true` in its
   summary instead of acting, and runs in the pass that decides,
-  `Pipelines.BodyMatch.body_needed?/1`). `:dry_run?` is true in a preview
+  `Pipelines.BodyMatch.body_needed?/1`). `:body_held?` is true when a
+  `streams: true` plugin's `call/3` runs on a body held whole, which the
+  adapter feeds through its filter (no cap per piece is needed there).
+  `:dry_run?` is true in a preview
   (`Pipelines.Preview`): a step with effects outside the exchange (a call)
   describes them in its summary and does not act. `:exchange_request` and
   `:plugin` are the host's, not the step's to read: the exchange's request
   head, which `Plugin.Provisional.Outbound` takes a call's parent exchange,
-  trace and secret token from whether or not the step uses the exchange (a
+  trace and secret token from, `Plugin.Provisional.Credentials` a token
+  fetch's trace and `Plugin.Provisional.Identity` the sign-in, whether or
+  not the step uses the exchange (a
   step reads the exchange through `:view`, `exchange?/1`), and the module
   whose step runs, the only plugin whose upstream its calls may reach.
 
@@ -359,6 +414,12 @@ defmodule AlterneraProxy.Plugin do
       state}`.
     * `stream_finish(state)`: after the last piece; returns `{:ok, last,
       summary}`, `summary` what the step's outcome records.
+    * `stream_abort(reason, state)` (optional): the stream ended before
+      `stream_finish/1`, for `reason` (a filter that failed, a client gone,
+      an upstream that broke off), so the filter frees what it holds. It
+      is called at most once, and never after a `stream_finish/1` that
+      answered `:ok` or a skip (one that failed is aborted with
+      `"failed"`); nothing depends on it: one that raises is logged.
 
   `stream_chunk/2` and `stream_finish/1` may also return `{:error, type,
   message}` when the filter cannot go on: `malformed_body` for a body
@@ -456,12 +517,14 @@ defmodule AlterneraProxy.Plugin do
           optional(:body_max_bytes) => non_neg_integer() | nil,
           optional(:provisional?) => boolean(),
           optional(:dry_run?) => boolean(),
+          optional(:unheld) => String.t(),
           optional(:directives) => directives(),
           optional(:error) => struct() | nil,
           optional(:content_type) => String.t() | nil,
           optional(:view) => AlterneraProxy.Plugin.Location.view(),
           optional(:exchange_request) => map() | nil,
-          optional(:plugin) => module() | nil
+          optional(:plugin) => module() | nil,
+          optional(:body_held?) => boolean()
         }
 
   @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
@@ -506,6 +569,41 @@ defmodule AlterneraProxy.Plugin do
                optional(:outbound_us) => non_neg_integer(),
                optional(:retry_after_ms) => pos_integer() | nil
              }}
+
+  @typedoc """
+  How a `call/3` step fails: a type (`Pipelines.Runner.Error`'s, or the
+  plugin's own) and a message, and with a map only these keys:
+  `status`, the HTTP status the error answer takes (100..599);
+  `outputs`, the step's outputs (`t:outputs/0`), which its To rows pick
+  from for the error's `outputs` (`${error.outputs.…}`); `target`, what in
+  the request the error is about (`error.target`, the error answer's
+  `target`; text, nil for none, from Fail); and `on_purpose: true`, an
+  error the pipeline's author raised, whose message and status the error
+  answer passes on to the client (from Fail); and `outbound_us`, the µs
+  the step waited on a service outside the proxy before it failed (from
+  Authorize's token fetch). Each later key lands with
+  the first plugin that needs it, listed here then; any other key, and
+  any other shape, fails the step `invalid_result` (`Plugin.CallAdapter`).
+  """
+  @type call_failure ::
+          {:error, atom() | String.t(), String.t()}
+          | {:error, atom() | String.t(), String.t(),
+             %{
+               optional(:status) => 100..599,
+               optional(:outputs) => outputs(),
+               optional(:target) => String.t() | nil,
+               optional(:on_purpose) => true,
+               optional(:outbound_us) => non_neg_integer()
+             }}
+
+  @typedoc """
+  A `call/3` step's outputs: each name one its `outputs/0` registers, with
+  the value this run produced (a keyed output's value is a map of key to
+  value). The runner keeps them as `steps.<id>.*`, and the step's To list
+  (`Plugin.Targets`, a schema field with `role: :targets`) writes them
+  where its rows say, after the step's own writes.
+  """
+  @type outputs :: %{String.t() => term()}
 
   @typedoc """
   The results of a step that opens the rest of the exchange and of its
@@ -559,6 +657,7 @@ defmodule AlterneraProxy.Plugin do
           {:ok, binary(), map()}
           | {:ok, binary(), map(), body_extras()}
           | {:skip, atom() | String.t()}
+          | {:skip, atom() | String.t(), %{content_type: String.t()}}
           | {:respond, answer(), map()}
           | {:return, term()}
           | failure()
@@ -692,6 +791,7 @@ defmodule AlterneraProxy.Plugin do
               {:ok, iodata(), term()} | {:error, atom() | String.t(), String.t()}
   @callback stream_finish(term()) ::
               {:ok, iodata(), map()} | {:error, atom() | String.t(), String.t()}
+  @callback stream_abort(reason :: String.t(), term()) :: :ok
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
@@ -702,8 +802,57 @@ defmodule AlterneraProxy.Plugin do
   @callback raises(settings()) :: raises()
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
   @callback on_error() :: :fail | :continue
+  @doc """
+  The step's work, inputs in and writes out (`Plugin.CallAdapter`): it reads
+  through `Plugin.Inputs` and returns the `{location, value}` pairs the
+  runner writes, an answer, a hold (a plugin with `leave/3`) or a refusal
+  (one of the types `refuses:` declares). A plugin that defines it gets its
+  phase, and the callbacks its `Plugin.Signature` answers, from `use
+  AlterneraProxy.Plugin`, and may define none of them.
+  """
+  @callback call(AlterneraProxy.Plugin.Inputs.t(), opts(), context()) ::
+              {:ok, writes()}
+              | {:ok, writes(), map()}
+              | {:ok, writes(), map(),
+                 %{optional(:outputs) => outputs(), optional(:directives) => map()}}
+              | {:respond, answer(), writes()}
+              | {:respond, answer(), writes(), map()}
+              | {:hold, term()}
+              | {:hold, term(), map()}
+              | {:refuse, String.t(), String.t(), pos_integer() | nil}
+              | {:skip, atom() | String.t()}
+              | {:return, term()}
+              | call_failure()
 
-  @optional_callbacks body_required?: 1,
+  @doc """
+  What a plugin adds to its derived `Plugin.Signature` for these stored
+  settings (`Plugin.Signature.extend/2` checks it): reads, writes and
+  templates its schema cannot name, a write it can name only at run time as
+  a part entry (`Plugin.Signature.part_entry/1`). It never removes what the
+  schema's roles declare and never changes the direction; the phase follows
+  from the result. Optional: without it the signature is the derived one.
+  """
+  @callback signature(settings(), AlterneraProxy.Plugin.Signature.t()) ::
+              AlterneraProxy.Plugin.Signature.t()
+
+  @doc """
+  What `call/3` held, given back exactly once with how the exchange ended,
+  at the step's Close in After (`Plugin.CallAdapter`); `{:observe_body,
+  {module, state}, summary}` asks to see the response body as it leaves,
+  `module` a `Plugin.BodyObserver`. The context's `inputs` reads the
+  exchange as it stands at the Close (the response head, the request, the
+  variables), over the step's signature; a hold given back where the
+  exchange ended before its Close reads an empty exchange.
+  A plugin that defines it holds: its step stands in Before and runs in the
+  request head.
+  """
+  @callback leave(term(), AlterneraProxy.Plugin.Provisional.Hold.outcome(), map()) ::
+              :ok | {:ok, map()} | {:observe_body, {module(), term()}, map()}
+
+  @optional_callbacks call: 3,
+                      leave: 3,
+                      signature: 2,
+                      body_required?: 1,
                       request: 3,
                       response: 3,
                       request_body: 3,
@@ -720,6 +869,7 @@ defmodule AlterneraProxy.Plugin do
                       stream_init: 2,
                       stream_chunk: 2,
                       stream_finish: 1,
+                      stream_abort: 2,
                       replay_recorded: 2,
                       templates: 1,
                       exchange_templates: 1,
@@ -746,11 +896,21 @@ defmodule AlterneraProxy.Plugin do
     description = Keyword.fetch!(opts, :description)
     feature = Keyword.get(opts, :feature)
     directional = Keyword.get(opts, :directional, false)
+    refuses = Keyword.get(opts, :refuses, quote(do: %{}))
+    previews = Keyword.get(opts, :previews)
+
+    unless previews in [nil, :skip, :enter] do
+      raise ArgumentError, "use AlterneraProxy.Plugin: previews: is :skip or :enter"
+    end
+
+    streams = Keyword.get(opts, :streams, false)
     sdk = Keyword.get(opts, :sdk, @sdk_version)
 
     unless is_integer(sdk) and sdk > 0 do
       raise ArgumentError, "use AlterneraProxy.Plugin: sdk: must be a positive integer major"
     end
+
+    traits = traits!(opts)
 
     # Each file is read once, here, and embedded: a plugin from another Mix
     # project carries its texts in its module, with no file at run time.
@@ -777,6 +937,11 @@ defmodule AlterneraProxy.Plugin do
 
       @behaviour AlterneraProxy.Plugin
       @before_compile AlterneraProxy.Plugin
+      @alternera_plugin_directional unquote(directional)
+      @alternera_plugin_refuses unquote(refuses)
+      @alternera_plugin_previews unquote(previews)
+      @alternera_plugin_streams unquote(streams)
+      @alternera_plugin_traits unquote(Macro.escape(traits))
 
       @impl AlterneraProxy.Plugin
       def __plugin__ do
@@ -791,6 +956,36 @@ defmodule AlterneraProxy.Plugin do
         }
       end
     end
+  end
+
+  @trait_options [
+    any_phase: :any_phase?,
+    body_required: :body_required?,
+    stoppable: :stoppable?,
+    run_in_task: :run_in_task?,
+    body_handles: :body_handles?,
+    exchange: :exchange?
+  ]
+
+  @doc false
+  # The trait options a `call/3` plugin declares, by the name `Plugin.Shape`
+  # answers them under (`any_phase:` is `:any_phase?`). Each is a literal
+  # boolean and defaults to false; only the ones set to true are kept.
+  def trait_options, do: @trait_options
+
+  defp traits!(opts) do
+    for {option, flag} <- @trait_options,
+        Keyword.has_key?(opts, option),
+        trait!(option, Keyword.fetch!(opts, option)),
+        into: %{},
+        do: {flag, true}
+  end
+
+  defp trait!(_option, value) when is_boolean(value), do: value
+
+  defp trait!(option, other) do
+    raise ArgumentError,
+          "use AlterneraProxy.Plugin: #{option}: must be true or false, not #{Macro.to_string(other)}"
   end
 
   # A recipes or migration guides file that the proxy could not index
@@ -875,15 +1070,74 @@ defmodule AlterneraProxy.Plugin do
   # `outputs/0` registers none, and the four texts (`user_doc/0`,
   # `guide/0`, `recipes/0`, `migration_guides/0`) are nil.
   defmacro __before_compile__(env) do
+    {call_definitions, generated} = call_adapter(env)
+
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
     definitions =
       for {function, definition} <- defaults(phases),
+          function not in generated,
           not Module.defines?(env.module, function),
           do: definition
 
-    {:__block__, [], definitions}
+    {:__block__, [], call_definitions ++ definitions}
   end
+
+  # A plugin written as `call/3` (`Plugin.CallAdapter`): what it may not
+  # define itself, and the definitions the adapter brings. `leave/3` makes it
+  # a holding plugin; `refuses:` gives it `on_refusal`.
+  defp call_adapter(env) do
+    alias AlterneraProxy.Plugin.CallAdapter
+
+    call? = Module.defines?(env.module, {:call, 3}, :def)
+    holds? = Module.defines?(env.module, {:leave, 3}, :def)
+    refuses = Module.get_attribute(env.module, :alternera_plugin_refuses)
+
+    meta = %{
+      holds?: holds?,
+      refuses: refuses,
+      previews: previews(Module.get_attribute(env.module, :alternera_plugin_previews), holds?),
+      streams?: Module.get_attribute(env.module, :alternera_plugin_streams) == true,
+      traits: Module.get_attribute(env.module, :alternera_plugin_traits) || %{}
+    }
+
+    cond do
+      call? ->
+        generated = CallAdapter.generated(meta)
+
+        for function <- generated ++ CallAdapter.refused(),
+            Module.defines?(env.module, function) do
+          {name, arity} = function
+
+          raise CompileError,
+            file: env.file,
+            description:
+              "#{inspect(env.module)} defines call/3, so it may not define #{name}/#{arity}: " <>
+                "the call adapter derives it from the step's signature or wraps its opts"
+        end
+
+        directional? = Module.get_attribute(env.module, :alternera_plugin_directional) == true
+        {[CallAdapter.definitions(meta, directional?)], generated}
+
+      holds? or refuses != %{} or meta.streams? or meta.traits != %{} or
+          Module.defines?(env.module, {:signature, 2}) ->
+        raise CompileError,
+          file: env.file,
+          description:
+            "#{inspect(env.module)} defines leave/3 or signature/2, or declares refuses:, " <>
+              "streams: or a trait option (#{Enum.map_join(@trait_options, ", ", &"#{elem(&1, 0)}:")}), " <>
+              "which are call/3's"
+
+      true ->
+        {[], []}
+    end
+  end
+
+  # A step that holds skips a preview unless it says otherwise; any other
+  # runs in one unless it says `previews: :skip`.
+  defp previews(nil, true), do: :skip
+  defp previews(nil, false), do: :enter
+  defp previews(previews, _holds?), do: previews
 
   defp defaults(phases) do
     text_defaults() ++ behaviour_defaults(phases)

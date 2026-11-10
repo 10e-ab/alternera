@@ -12,7 +12,9 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings
 
   defmodule Burner do
@@ -108,6 +110,68 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
 
     def editor, do: __MODULE__
     def describe(_settings), do: "hog"
+  end
+
+  # A plugin of the model (`call/3`) that reads its own body through its
+  # inputs: with `body_handles: true` it is handed the handle unread, without
+  # it the bytes, read where the step runs.
+  defmodule CallReader do
+    use AlterneraProxy.Plugin,
+      sdk: 1,
+      id: "call_body_reader",
+      name: "Call body reader",
+      description: "Reads its own body through its inputs and tells the test.",
+      body_handles: true
+
+    @impl true
+    def settings_schema, do: []
+    @impl true
+    def init(settings), do: {:ok, settings}
+    @impl true
+    def describe(_settings), do: "call body reader"
+    @impl true
+    def editor, do: __MODULE__
+
+    @own_body %{in: :request_body, path: nil}
+
+    @impl AlterneraProxy.Plugin
+    def signature(_settings, derived),
+      do: %{derived | reads: derived.reads ++ [%{location: @own_body, at: []}]}
+
+    @impl true
+    def call(inputs, %{test: pid}, _context) do
+      send(pid, {:call_read, self(), Inputs.read(inputs, @own_body)})
+      {:ok, []}
+    end
+  end
+
+  defmodule CallBytes do
+    use AlterneraProxy.Plugin,
+      sdk: 1,
+      id: "call_body_bytes",
+      name: "Call body bytes",
+      description: "Reads its own body through its inputs and tells the test."
+
+    @impl true
+    def settings_schema, do: []
+    @impl true
+    def init(settings), do: {:ok, settings}
+    @impl true
+    def describe(_settings), do: "call body bytes"
+    @impl true
+    def editor, do: __MODULE__
+
+    @own_body %{in: :request_body, path: nil}
+
+    @impl AlterneraProxy.Plugin
+    def signature(_settings, derived),
+      do: %{derived | reads: derived.reads ++ [%{location: @own_body, at: []}]}
+
+    @impl true
+    def call(inputs, %{test: pid}, _context) do
+      send(pid, {:call_read, self(), Inputs.read(inputs, @own_body)})
+      {:ok, []}
+    end
   end
 
   setup do
@@ -489,6 +553,11 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         module: AlterneraProxy.Plugins.Return,
         feature: nil,
         opts: %{from: from, value: nil, direction: :request},
+        shape:
+          Shape.extras(AlterneraProxy.Plugins.Return, %{
+            "from" => %{"in" => "request_body"},
+            "direction" => "request"
+          }),
         error: nil,
         needs: [:request_body],
         any_phase?: true,
@@ -534,6 +603,39 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       assert result.status == :cont
       assert result.body == body
       assert File.exists?(path)
+    end
+  end
+
+  describe "a call/3 step reading its own body" do
+    defp call_step(module) do
+      step =
+        Runner.prepare_with(module, %{}, "on_receive/0", %{pipeline_name: "Handles"})
+
+      %{step | opts: Map.put(step.opts, :test, self())}
+    end
+
+    test "with body_handles: true gets the handle, unread, in its own process", %{dir: dir} do
+      body = file_body(dir, @large)
+      step = call_step(CallReader)
+      assert %{body_handles?: true, needs: [:request_body]} = step
+
+      result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, body)
+
+      assert_received {:call_read, pid, {:ok, ^body}}
+      refute pid == self()
+      assert result.status == :cont
+      assert result.body == body
+    end
+
+    test "without it gets the bytes", %{dir: dir} do
+      body = file_body(dir, @large)
+      step = call_step(CallBytes)
+      refute step.body_handles?
+
+      result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, body)
+
+      assert_received {:call_read, _pid, {:ok, @large}}
+      assert result.body == body
     end
   end
 end

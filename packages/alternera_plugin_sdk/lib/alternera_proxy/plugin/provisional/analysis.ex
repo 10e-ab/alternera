@@ -168,13 +168,24 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
                       output_renames: 2,
                       warnings: 1
 
+  # `outer` and `context` are held with the variables: an outer pipeline
+  # parameter inside `vars` (`Location.outer_key/0`), a context name in
+  # the step outcome's `context` beside its `vars`, which the recording
+  # keeps and masks as values like the variables
+  # (`Pipelines.StepOutcomes`). The URL kinds (`url`, `method`, `upstream`)
+  # are read only today; they are the request line, the `:url` part.
   @location_parts %{
     "query" => :url,
+    "url" => :url,
+    "method" => :url,
+    "upstream" => :url,
     "request_headers" => :request_headers,
     "request_body" => :request_body,
     "response_headers" => :response_headers,
     "response_body" => :response_body,
-    "vars" => :variables
+    "vars" => :variables,
+    "outer" => :variables,
+    "context" => :variables
   }
 
   @response_kinds ~w(response_body response_status response_headers)
@@ -186,7 +197,8 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
 
   @doc """
   The part a location of kind `in` (`Plugin.Location`, as stored: `"vars"`,
-  `"response_body"`) writes, or nil for one that writes no part (a status).
+  `"response_body"`) writes, or nil for one that writes no part (a status,
+  the error, a step output, an input, a path parameter).
   """
   @spec location_part(String.t()) :: part() | nil
   def location_part(kind), do: Map.get(@location_parts, kind)

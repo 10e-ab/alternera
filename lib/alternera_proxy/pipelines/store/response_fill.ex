@@ -57,7 +57,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
 
   @file_mode 0o600
 
-  defstruct [:fills, :head, :tee, :claim, :cap, :dir, trailers: [], dropped: nil]
+  defstruct [:fills, :head, :tee, :claim, :cap, :dir, trailers: [], dropped: nil, observers: []]
 
   @type t :: %__MODULE__{}
 
@@ -76,9 +76,25 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   each is stored under its own limit.
   """
   @spec open([map()], head()) :: t() | nil
-  def open([], _head), do: nil
+  def open(fills, head) do
+    # A holding step's body observer (`Plugin.BodyObserver`,
+    # `%{observer: {module, state}, once: ref}`) sees the head the door
+    # opened the copy with (`open/2`, when it has one), each piece as the copy does,
+    # read-only, and its end, once (`ended/3`): `finish/2` with the
+    # trailers on a clean end or `abort/2` with why on any other.
+    {observers, fills} = Enum.split_with(fills, &is_map_key(&1, :observer))
+    observers = Enum.map(observers, &opened(&1, head))
 
-  def open([first | _] = fills, head) do
+    case open_fills(fills, head) do
+      nil when observers == [] -> nil
+      nil -> %__MODULE__{fills: [], head: head, observers: observers}
+      fill -> %{fill | observers: observers}
+    end
+  end
+
+  defp open_fills([], _head), do: nil
+
+  defp open_fills([first | _] = fills, head) do
     cap = fills |> Enum.map(&max_body_bytes/1) |> Enum.max()
     threshold = fills |> Enum.map(&spill_threshold/1) |> Enum.min() |> min(cap)
     dir = cache_dir(first.tenant)
@@ -127,9 +143,18 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   @doc "Adds a piece of the upstream's body. Past the body limit the copy is dropped."
   @spec feed(t() | nil, iodata()) :: t() | nil
   def feed(nil, _bytes), do: nil
-  def feed(%__MODULE__{dropped: reason} = fill, _bytes) when is_binary(reason), do: fill
 
-  def feed(%__MODULE__{} = fill, bytes) do
+  def feed(%__MODULE__{observers: [_ | _] = observers} = fill, bytes) do
+    observers = Enum.map(observers, &observed(&1, :chunk, bytes))
+    feed_copy(%{fill | observers: observers}, bytes)
+  end
+
+  def feed(fill, bytes), do: feed_copy(fill, bytes)
+
+  defp feed_copy(%__MODULE__{fills: []} = fill, _bytes), do: fill
+  defp feed_copy(%__MODULE__{dropped: reason} = fill, _bytes) when is_binary(reason), do: fill
+
+  defp feed_copy(%__MODULE__{} = fill, bytes) do
     tee = BodyTee.capture(fill.tee, bytes)
 
     if tee.total_size > fill.cap,
@@ -155,6 +180,13 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   """
   @spec finalize(t() | nil) :: :ok | {:bypass, String.t()}
   def finalize(nil), do: :ok
+
+  def finalize(%__MODULE__{observers: [_ | _] = observers} = fill) do
+    Enum.each(observers, &ended(&1, :finish, fill.trailers))
+    finalize(%{fill | observers: []})
+  end
+
+  def finalize(%__MODULE__{fills: []}), do: :ok
   def finalize(%__MODULE__{dropped: reason}) when is_binary(reason), do: {:bypass, reason}
 
   # The memory claim is given back once the body is stored: the store's
@@ -194,6 +226,13 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   """
   @spec discard(t() | nil, String.t()) :: :ok
   def discard(nil, _reason), do: :ok
+
+  def discard(%__MODULE__{observers: [_ | _] = observers} = fill, reason) do
+    Enum.each(observers, &ended(&1, :abort, reason))
+    discard(%{fill | observers: []}, reason)
+  end
+
+  def discard(%__MODULE__{fills: []}, _reason), do: :ok
   def discard(%__MODULE__{dropped: dropped}, _reason) when is_binary(dropped), do: :ok
 
   def discard(%__MODULE__{} = fill, reason) do
@@ -214,6 +253,83 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
     |> Enum.reduce(open, &feed(&2, &1))
     |> trailers(Map.get(response, :trailers) || [])
     |> finalize()
+  end
+
+  @doc """
+  Feeds a body held whole (an answer made on the request side) to a
+  body observer, and finishes it.
+  """
+  @spec observe_whole(map(), binary() | Body.t()) :: :ok
+  def observe_whole(%{observer: _observer} = observing, body) do
+    observing = opened(observing, Map.get(observing, :head))
+    observing = body |> chunks() |> Enum.reduce(observing, &observed(&2, :chunk, &1))
+    ended(observing, :finish, [])
+    :ok
+  end
+
+  @doc """
+  Ends a body observer whose body no door opened (the exchange ended
+  before it did): `abort/2` with `reason`, unless it already ended.
+  """
+  @spec abandon(map(), String.t()) :: :ok
+  def abandon(%{observer: _observer} = observing, reason) do
+    ended(observing, :abort, reason)
+    :ok
+  end
+
+  defp opened(observing, nil), do: observing
+
+  defp opened(%{observer: {module, _state}} = observing, head) do
+    if function_exported?(module, :open, 2),
+      do: observed(observing, :open, head),
+      else: observing
+  end
+
+  defp opened(observing, _head), do: observing
+
+  # An observer that has ended (a cleanup that abandoned the exchange got
+  # there first, as when a later response step answered) is not called
+  # again: no open or chunk follows its end.
+  defp observed(observing, call, arg) do
+    if ended?(Map.get(observing, :once)),
+      do: %{observing | observer: nil},
+      else: %{observing | observer: observe(observing.observer, call, arg)}
+  end
+
+  # The end is called once for each observer, whichever process gets
+  # there first (`once`, an `:atomics` the runner made with it): a door
+  # that finished it and the cleanup that abandons the exchange after
+  # (`Runner.abandon_response_fills/1`) both reach it.
+  defp ended(%{observer: nil}, _call, _arg), do: :ok
+
+  defp ended(observing, call, arg) do
+    if first_end?(Map.get(observing, :once)), do: observe(observing.observer, call, arg)
+    :ok
+  end
+
+  defp ended?(nil), do: false
+  defp ended?(once), do: :atomics.get(once, 1) == 1
+
+  defp first_end?(nil), do: true
+  defp first_end?(once), do: :atomics.compare_exchange(once, 1, 0, 1) == :ok
+
+  # An observer that raises is logged and dropped: what the client gets
+  # never depends on it.
+  defp observe(nil, _call, _arg), do: nil
+
+  defp observe({module, state}, call, arg) do
+    case apply(module, call, [arg, state]) do
+      {:ok, state} -> {module, state}
+      _done -> {module, state}
+    end
+  catch
+    kind, reason ->
+      Logger.error(
+        "Pipeline body observer #{inspect(module)} failed on #{call}: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      nil
   end
 
   defp chunks(body) when is_binary(body), do: [body]

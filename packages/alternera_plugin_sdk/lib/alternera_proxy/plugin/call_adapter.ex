@@ -1,0 +1,966 @@
+defmodule AlterneraProxy.Plugin.CallAdapter do
+  @moduledoc """
+  The plugin model: one callback, `call(inputs, opts, context)`, inputs in
+  and writes out, and `leave/3` for a plugin whose step holds something for
+  the rest of the exchange. The host runs a step through `Plugin.Shape`,
+  which calls `head/5`, `body/5` and `release/4` here; their results are
+  the runner's own (a phase's result, a hold, `{:answer_below_close, …}`).
+  The step's opts are the plugin's own, and its `Plugin.Signature` (and
+  `on_refusal`) the host's, kept beside them on the step
+  (`Plugin.Shape.extras/2`).
+
+  `call/3` answers:
+
+    * `{:ok, writes}` or `{:ok, writes, summary}`: `writes` are `{location,
+      value}` pairs the runner writes, held to the tenant's limits; the step
+      never returns a changed message;
+    * `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
+      the step answers the exchange. A holding plugin's answer (a cache hit)
+      lands below its Close, as a stack unwinds, and writes nothing;
+    * `{:hold, state}` or `{:hold, state, summary}`, for a plugin that
+      defines `leave/3`: the rest of the exchange runs inside the step, and
+      `leave/3` gets `state` back exactly once with how the exchange ended
+      (`t:Provisional.Hold.outcome/0`), at the step's Close in After;
+    * `{:refuse, type, message, retry_in_ms}`, for a plugin that declares
+      `refuses: %{type => status}`: the step refuses the exchange with that
+      status;
+    * what a phase may answer besides: `{:skip, reason}`, `{:return,
+      value}`, a failure.
+
+  What the adapter does so that the plugin does not:
+
+    * the phase follows from the signature (`Plugin.Signature`), and a
+      holding plugin runs in the request head, on the request side;
+    * a plugin with `refuses:` takes an `on_refusal` setting, popped before
+      its `init/1` sees the settings (`Plugin.Shape.init/2`): `"fail"` (the
+      default) fails the step with the refusal, `"skip_to_after"` answers
+      with it and skips to After below the step's Close; `raises/1` follows;
+    * with `previews: :skip` (a holding plugin's default), a dry run or a
+      pipeline test does not call `call/3`: a holding step's traffic is not
+      the partner's, so it holds nothing and `leave/3` is not called, and
+      any other step (a rate limit, whose counts a preview must not spend)
+      passes, writing nothing. With `previews: :enter` (the default for a
+      plugin that does not hold, and a cache's, which reads in a preview
+      but writes nothing), `call/3` runs and reads `context.dry_run?` and
+      `context.test_run?` itself. Either way a preview of an exchange the
+      step refused refuses it again from the recording, when the host put
+      that refusal in the context (`Hold.recorded_refusal/1`; the proxy
+      does for a holding step's);
+    * a holding plugin's context carries `owner` (`Hold.owner/1`) and
+      `time_left_ms`.
+
+  `enter_all/2` and `leave_all/3` are the container form: the same holding
+  plugins, entered around each outbound call.
+  """
+
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Provisional.Hold
+  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.Signature
+  alias AlterneraProxy.Plugin.Targets
+
+  require Logger
+
+  @on_refusal ~w(fail skip_to_after)
+
+  # What a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`).
+  @failure_keys [:status, :outputs, :target, :on_purpose, :outbound_us]
+
+  # What a step's `directives` may name (`directive_keys/0`).
+  @directive_keys [
+    :retry_policy,
+    :timeout_ms,
+    :protocol_preference,
+    :spool_threshold_bytes,
+    :large_body_recording,
+    :record_exchange,
+    :record_execution,
+    :response_decompression,
+    :send_server_timing,
+    :pipeline_calls_send_traceparent,
+    :redact_headers,
+    :redact_query_params,
+    :redact_request_body,
+    :redact_response_body,
+    :error_detail,
+    :authorization_renewal
+  ]
+
+  @doc "What a step that refuses does with a refusal: fail, or skip to After."
+  @spec on_refusal_values() :: [String.t()]
+  def on_refusal_values, do: @on_refusal
+
+  @doc false
+  # The settings without `on_refusal`, with string keys, and the value.
+  def pop_on_refusal(settings) when is_map(settings) do
+    settings
+    |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    |> Map.pop("on_refusal", "fail")
+  end
+
+  # No settings are empty settings, here and not in the plugin: a plugin's
+  # own `init(nil) -> init(%{})` would call the wrapped `init/1` again.
+  def pop_on_refusal(nil), do: {"fail", %{}}
+  def pop_on_refusal(settings), do: {"fail", settings}
+
+  @doc false
+  def on_refusal_errors(value) when value in @on_refusal, do: []
+
+  def on_refusal_errors(_value),
+    do: ["on_refusal is #{Enum.map_join(@on_refusal, " or ", &inspect/1)}"]
+
+  ## A step
+
+  @doc false
+  def head(module, message, opts, extras, context) do
+    cond do
+      module.__call__().holds? -> hold(module, message, opts, extras, context)
+      skips_preview?(module, context) -> previewed(module, extras, context, {:cont, message, %{}})
+      true -> head_call(module, message, opts, extras, context)
+    end
+  end
+
+  defp preview?(context), do: Map.get(context, :dry_run?) == true or Hold.test_run?(context)
+
+  # A step that does not hold, with `previews: :skip`, in a dry run or a test.
+  defp skips_preview?(module, context),
+    do: module.__call__().previews == :skip and preview?(context)
+
+  # It refuses again what the recording says it refused, else passes.
+  defp previewed(module, extras, context, passed) do
+    refuses = module.__call__().refuses
+
+    case Hold.recorded_refusal(context) do
+      %{"type" => type} = recorded when is_map_key(refuses, type) ->
+        text = Map.get(recorded, "message") || "#{type} when the exchange was recorded"
+        on_refusal = Map.get(extras, :on_refusal, "fail")
+        refused(refuses, on_refusal, type, text, Map.get(recorded, "retry_after_ms"))
+
+      _none ->
+        passed
+    end
+  end
+
+  defp head_call(module, message, opts, extras, context) do
+    inputs = Inputs.new(Map.get(context, :view), extras.signature)
+
+    case module.call(inputs, opts, context) do
+      {:ok, writes} ->
+        written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
+
+      {:ok, writes, %{} = summary} ->
+        written(module, inputs, writes, fn ->
+          {:cont, message, %{summary: summary, writes: writes}}
+        end)
+
+      {:ok, writes, %{} = summary, extra} ->
+        with_extra(module, inputs, writes, extra, extras, context, fn writes, more ->
+          {:cont, message, Map.merge(%{summary: summary, writes: writes}, more)}
+        end)
+
+      other ->
+        common(module, inputs, other, extras)
+    end
+  end
+
+  @doc false
+  def body(module, body, opts, extras, context) do
+    cond do
+      Map.get(module.__call__(), :streams?, false) ->
+        held_stream(module, body, opts, extras, context)
+
+      skips_preview?(module, context) ->
+        previewed(module, extras, context, {:ok, body, %{}, %{writes: []}})
+
+      true ->
+        body_call(module, body, opts, extras, context)
+    end
+  end
+
+  defp body_call(module, body, opts, extras, context) do
+    inputs = Inputs.new(Map.get(context, :view), extras.signature)
+
+    case module.call(inputs, opts, context) do
+      {:ok, writes} ->
+        written(module, inputs, writes, fn -> {:ok, body, %{}, %{writes: writes}} end)
+
+      {:ok, writes, %{} = summary} ->
+        written(module, inputs, writes, fn -> {:ok, body, summary, %{writes: writes}} end)
+
+      {:ok, writes, %{} = summary, extra} ->
+        with_extra(module, inputs, writes, extra, extras, context, fn writes, more ->
+          {:ok, body, summary, Map.merge(%{writes: writes}, more)}
+        end)
+
+      other ->
+        common(module, inputs, other, extras)
+    end
+  end
+
+  # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`
+  # or both, and nothing else.
+  #
+  # `outputs` are the step's outputs (its `outputs/0`), which the runner
+  # keeps as `steps.<id>.*` (`values`), and which the step's To rows
+  # (`extras.targets`, `Shape.extras/2`) turn into writes after the step's
+  # own.
+  #
+  # `directives` are what the step asks of the rest of the exchange
+  # (`directive_keys/0`), only in the request head; the runner merges them,
+  # earliest step first.
+  defp with_extra(module, inputs, writes, extra, extras, context, result) do
+    with :ok <- extra_keys(extra),
+         {:ok, more, routed} <- extra_outputs(module, extra, extras),
+         {:ok, more} <- extra_directives(extra, more, context) do
+      # Writes that are no list fail the check, routed or not.
+      writes = if is_list(writes), do: writes ++ routed, else: writes
+      written(module, inputs, writes, fn -> result.(writes, more) end)
+    else
+      {:error, message} -> invalid(module, message)
+    end
+  end
+
+  defp extra_keys(extra) when is_map(extra) do
+    case Map.keys(extra) -- [:outputs, :directives] do
+      [] ->
+        :ok
+
+      other ->
+        {:error,
+         "an {:ok, writes, summary, extra} holds only :outputs and :directives in extra, " <>
+           "not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
+    end
+  end
+
+  defp extra_keys(extra),
+    do: {:error, "an {:ok, writes, summary, extra} takes a map as extra, not #{shape(extra)}"}
+
+  defp extra_outputs(module, %{outputs: values}, extras) do
+    case outputs(module, values, extras) do
+      {:ok, values, routed} -> {:ok, %{values: values}, routed}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  defp extra_outputs(_module, _extra, _extras), do: {:ok, %{}, []}
+
+  defp outputs(module, values, extras) when is_map(values) do
+    registered = for output <- module.outputs(), do: output.name
+
+    case Map.keys(values) -- registered do
+      [] ->
+        {:ok, values, Targets.writes(Map.get(extras, :targets, []), values)}
+
+      unknown ->
+        {:error,
+         "it returned outputs #{Enum.map_join(Enum.sort(unknown), ", ", &inspect/1)}, " <>
+           "which its outputs/0 does not register"}
+    end
+  end
+
+  defp outputs(_module, values, _extras),
+    do: {:error, "the outputs in extra are a map, not #{shape(values)}"}
+
+  defp extra_directives(%{directives: directives}, more, context) do
+    cond do
+      not is_map(directives) ->
+        {:error, "the directives in extra are a map, not #{shape(directives)}"}
+
+      Map.keys(directives) -- @directive_keys != [] ->
+        unknown = Map.keys(directives) -- @directive_keys
+
+        {:error,
+         "directives #{Enum.map_join(unknown, ", ", &inspect/1)} are none of " <>
+           "#{Enum.map_join(@directive_keys, ", ", &inspect/1)}"}
+
+      Map.get(context, :phase) != :request ->
+        {:error,
+         "directives are set in the request head only, not in the " <>
+           "#{Map.get(context, :phase) || "unknown"} phase"}
+
+      true ->
+        {:ok, Map.put(more, :directives, directives)}
+    end
+  end
+
+  defp extra_directives(_extra, more, _context), do: {:ok, more}
+
+  @doc """
+  The directives a step may set (`{:ok, writes, summary, %{directives: map}}`),
+  each an atom key; the SDK checks the keys, the runner the values:
+
+    * Configuration's overrides, last step wins: `retry_policy`,
+      `timeout_ms`, `protocol_preference`, `spool_threshold_bytes`,
+      `large_body_recording`, `record_exchange`, `record_execution`,
+      `response_decompression`, `send_server_timing`,
+      `pipeline_calls_send_traceparent` and `error_detail`;
+    * the recording's redactions, a list of names unioned over every
+      step: `redact_headers`, `redact_query_params`, `redact_request_body`
+      and `redact_response_body`;
+    * `authorization_renewal`, what the door renews an `Authorization` it
+      sent by when the upstream answers `401` (the host's
+      `Plugin.Provisional.Credentials` gives it).
+  """
+  @spec directive_keys() :: [atom()]
+  def directive_keys, do: @directive_keys
+
+  # What a step answers the same way in a head and a body phase: the
+  # model's other results, each checked; anything else is `invalid_result`.
+  defp common(module, inputs, result, extras) do
+    case result do
+      {:respond, %{} = answer, writes} ->
+        written(module, inputs, writes, fn -> {:respond, answer, %{writes: writes}} end)
+
+      {:respond, %{} = answer, writes, %{} = summary} ->
+        written(module, inputs, writes, fn ->
+          {:respond, answer, %{summary: summary, writes: writes}}
+        end)
+
+      {:refuse, type, message, retry_in_ms} ->
+        refusal(module, extras, type, message, retry_in_ms)
+
+      {:skip, reason} when is_binary(reason) or is_atom(reason) ->
+        result
+
+      {:return, _value} ->
+        result
+
+      {:error, type, message} when (is_binary(type) or is_atom(type)) and is_binary(message) ->
+        result
+
+      {:error, type, message, %{} = extra}
+      when (is_binary(type) or is_atom(type)) and is_binary(message) ->
+        failure(module, result, extra, extras)
+
+      other ->
+        invalid(module, "call/3 answered #{shape(other)}, which is no result of the plugin model")
+    end
+  end
+
+  @doc """
+  The keys a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`):
+  `status`, the HTTP status of the error answer; `outputs`, the step's
+  outputs as `{:ok, writes, summary, %{outputs: values}}` gives them,
+  which the step's To rows pick from for the error's `outputs`
+  (`Plugin.Targets.selected/2`); `target`, what in the request the error
+  is about; `on_purpose: true`, an error the pipeline's author raised; and
+  `outbound_us`, the time the step waited on a service outside the proxy
+  before it failed (a token fetch), as a summary's `outbound_us` is.
+  """
+  @spec failure_keys() :: [atom()]
+  def failure_keys, do: @failure_keys
+
+  defp failure(module, result, extra, extras) do
+    case Map.keys(extra) -- @failure_keys do
+      [] ->
+        cond do
+          not status?(Map.get(extra, :status), Map.has_key?(extra, :status)) ->
+            invalid(module, "a failure's status is an HTTP status, 100..599")
+
+          not (is_binary(Map.get(extra, :target)) or is_nil(Map.get(extra, :target))) ->
+            invalid(module, "a failure's target is text or nil")
+
+          Map.get(extra, :on_purpose, true) != true ->
+            invalid(module, "a failure's on_purpose is true or left out")
+
+          not outbound_us?(Map.get(extra, :outbound_us)) ->
+            invalid(module, "a failure's outbound_us is a whole number of µs, 0 or more")
+
+          Map.has_key?(extra, :outputs) ->
+            failed_with_outputs(module, result, extra, extras)
+
+          true ->
+            result
+        end
+
+      extra_keys ->
+        invalid(
+          module,
+          "a failure's map holds only #{Enum.map_join(@failure_keys, ", ", &inspect/1)}, " <>
+            "not #{Enum.map_join(Enum.sort(extra_keys), ", ", &inspect/1)}"
+        )
+    end
+  end
+
+  # The error carries what the To rows pick from the outputs, as the
+  # runner's error does for a plugin of phases (`outputs`), or no
+  # `outputs` when they pick nothing.
+  defp failed_with_outputs(module, _result, %{outputs: outputs}, _extras)
+       when not is_map(outputs),
+       do: invalid(module, "a failure's outputs are a map, not #{shape(outputs)}")
+
+  defp failed_with_outputs(
+         module,
+         {:error, type, message, _extra},
+         %{outputs: outputs} = extra,
+         extras
+       ) do
+    case outputs(module, outputs, extras) do
+      {:ok, values, _routed} ->
+        selected = Targets.selected(Map.get(extras, :targets, []), values)
+        extra = Map.delete(extra, :outputs)
+        extra = if selected == %{}, do: extra, else: Map.put(extra, :outputs, selected)
+        {:error, type, message, extra}
+
+      {:error, reason} ->
+        invalid(module, reason)
+    end
+  end
+
+  defp outbound_us?(us), do: is_nil(us) or (is_integer(us) and us >= 0)
+
+  defp status?(_status, false), do: true
+  defp status?(status, true), do: is_integer(status) and status in 100..599
+
+  # The writes a result carries, checked against the step's signature in
+  # every mode (`Inputs.check_writes/2`) before the result goes to the runner.
+  defp written(module, inputs, writes, result) do
+    case Inputs.check_writes(inputs, writes) do
+      :ok -> result.()
+      {:error, message} -> invalid(module, message)
+    end
+  end
+
+  # A result outside the model: the step fails `invalid_result`, logged.
+  # The message names the result's shape, never a value (a value may hold
+  # a secret).
+  defp invalid(module, message) do
+    Logger.error("Plugin #{inspect(module)} returned an invalid result: #{message}")
+    {:error, "invalid_result", message}
+  end
+
+  @doc false
+  # A term's shape in words, without its values.
+  def shape(term) when is_tuple(term) and tuple_size(term) > 0 do
+    case elem(term, 0) do
+      tag when is_atom(tag) -> "a #{tuple_size(term)}-tuple tagged #{inspect(tag)}"
+      _other -> "a #{tuple_size(term)}-tuple"
+    end
+  end
+
+  def shape(term) when is_atom(term), do: inspect(term)
+  def shape(term) when is_list(term), do: "a list"
+  def shape(term) when is_map(term), do: "a map"
+  def shape(term) when is_binary(term), do: "a string"
+  def shape(_term), do: "a value of another kind"
+
+  defp refusal(module, extras, type, message, retry_in_ms) do
+    refuses = module.__call__().refuses
+
+    if is_map_key(refuses, type),
+      do: refused(refuses, Map.get(extras, :on_refusal, "fail"), type, message, retry_in_ms),
+      else: undeclared_refusal(module, type)
+  end
+
+  defp undeclared_refusal(module, type),
+    do: invalid(module, "it refused with #{inspect(type)}, which its refuses: does not declare")
+
+  # A holding step, in the request head.
+  defp hold(module, message, opts, extras, context) do
+    meta = module.__call__()
+    preview? = preview?(context)
+    call? = not preview? or meta.previews == :enter
+    on_refusal = Map.get(extras, :on_refusal, "fail")
+
+    case {call?, preview? and Hold.recorded_refusal(context)} do
+      {_call?, %{"type" => type} = recorded} when is_map_key(meta.refuses, type) ->
+        text = Map.get(recorded, "message") || "#{type} when the exchange was recorded"
+        refused(meta.refuses, on_refusal, type, text, Map.get(recorded, "retry_after_ms"))
+
+      {false, _none} ->
+        {:hold, :none, %{entered: false}}
+
+      {true, _none} ->
+        context =
+          context
+          |> Map.put(:owner, Hold.owner(context))
+          |> Map.put_new(:time_left_ms, 10_000)
+
+        inputs = Inputs.new(Map.get(context, :view), extras.signature)
+
+        case module.call(inputs, opts, context) do
+          {:hold, state} ->
+            {:hold, {:entered, state}, %{}}
+
+          {:hold, state, %{} = summary} ->
+            {:hold, {:entered, state}, summary}
+
+          {:ok, writes} ->
+            written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
+
+          {:ok, writes, %{} = summary} ->
+            written(module, inputs, writes, fn ->
+              {:cont, message, %{summary: summary, writes: writes}}
+            end)
+
+          {:respond, %{} = answer, []} ->
+            {:answer_below_close, answer, %{}}
+
+          {:respond, %{} = answer, [], %{} = summary} ->
+            {:answer_below_close, answer, summary}
+
+          {:respond, _answer, _writes} ->
+            written_answer(module)
+
+          {:respond, _answer, _writes, _summary} ->
+            written_answer(module)
+
+          {:refuse, type, text, retry_in_ms} when is_map_key(meta.refuses, type) ->
+            refused(meta.refuses, on_refusal, type, text, retry_in_ms)
+
+          other ->
+            common(module, inputs, other, extras)
+        end
+    end
+  end
+
+  defp written_answer(module),
+    do: invalid(module, "a holding step's answer lands below its Close and writes nothing")
+
+  defp refused(refuses, "skip_to_after", type, message, retry_in_ms),
+    do: {:skip_to_after, type, message, refusal_answer(refuses, type, retry_in_ms)}
+
+  defp refused(refuses, _fail, type, message, retry_in_ms),
+    do: {:error, type, message, refusal_answer(refuses, type, retry_in_ms)}
+
+  defp refusal_answer(refuses, type, retry_in_ms),
+    do: %{status: Map.fetch!(refuses, type), retry_after_ms: retry_in_ms}
+
+  @doc false
+  # `leave/3` reads the exchange as it stands at the Close through
+  # `context.inputs`, over the step's signature: the host puts the view in
+  # `view` there, and the step's signature in `signature`; a hold given
+  # back anywhere else (the exchange ended before its Close) has an empty
+  # view. Neither raw key reaches the plugin.
+  def release(module, {:entered, state}, outcome, context) do
+    {view, context} = Map.pop(context, :view)
+    {signature, context} = Map.pop(context, :signature)
+    inputs = Inputs.new(view, signature || %Signature{})
+    module.leave(state, outcome, Map.put(context, :inputs, inputs))
+  end
+
+  def release(_module, :none, _outcome, _context), do: :ok
+
+  ## A streaming step (`use AlterneraProxy.Plugin, streams: true`)
+
+  # The size of the pieces a held body is fed in, the codec's own.
+  @held_chunk_bytes 65_536
+
+  @doc false
+  # Whether a step streams: true unless the plugin's optional
+  # `stream_hold/1` names a reason it must hold the body with these opts.
+  def streams(module, opts) do
+    case function_exported?(module, :stream_hold, 1) && module.stream_hold(opts) do
+      reason when is_binary(reason) -> {:holds, reason}
+      _none -> true
+    end
+  end
+
+  @doc false
+  # The stream's start, in the runner's `stream_init/2` form: the filter
+  # `{module, state}` is the state the runner carries.
+  def stream_init(module, opts, context) do
+    # The step's signature rides in the context's `shape` (the host's
+    # `Shape.extras/2`), as a held body's extras carry it.
+    {shape, context} = Map.pop(context, :shape)
+    signature = (is_map(shape) && Map.get(shape, :signature)) || %Signature{}
+    inputs = Inputs.new(Map.get(context, :view), signature)
+    started(module, module.call(inputs, opts, context))
+  end
+
+  defp started(module, {:stream, first, {filter, state}, writes}) when is_atom(filter) do
+    case start_writes(writes) do
+      {:ok, nil} -> {:ok, first, {filter, state}}
+      {:ok, type} -> {:ok, first, {filter, state}, %{content_type: type}}
+      {:error, message} -> invalid(module, message)
+    end
+  end
+
+  defp started(_module, {:skip, reason} = skip) when is_binary(reason) or is_atom(reason),
+    do: skip
+
+  defp started(_module, {:error, type, message} = error)
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: error
+
+  defp started(module, other),
+    do:
+      invalid(
+        module,
+        "a streaming step's call/3 answers {:stream, first, {module, state}, writes}, " <>
+          "not #{shape(other)}"
+      )
+
+  # The writes a stream's start may make: the message's `Content-Type`.
+  defp start_writes([]), do: {:ok, nil}
+
+  defp start_writes([{%{in: kind, name: name}, value}])
+       when kind in [:request_headers, :response_headers] and is_binary(name) do
+    if String.downcase(name) == "content-type",
+      do: {:ok, value},
+      else: start_writes(:other)
+  end
+
+  defp start_writes(_other),
+    do: {:error, "a streaming step's start writes only the message's Content-Type"}
+
+  @doc false
+  def stream_chunk(bytes, {filter, state}) do
+    case filter.chunk(bytes, state) do
+      {:ok, out, state} -> {:ok, out, {filter, state}}
+      other -> other
+    end
+  end
+
+  @doc false
+  # `{:skip, last, reason}` goes to the runner as it is: the step is
+  # recorded as skipped (`Pipelines.Runner.stream_outcomes/2`).
+  def stream_finish({filter, state}), do: filter.finish(state)
+
+  @doc false
+  # The stream ended before its finish: the filter's optional `abort/2`
+  # frees what it holds (`Plugin.BodyFilter`). Nothing depends on it, so
+  # one that raises is logged.
+  def stream_abort(reason, {filter, state}) do
+    if Code.ensure_loaded?(filter) and function_exported?(filter, :abort, 2),
+      do: filter.abort(reason, state)
+
+    :ok
+  rescue
+    error ->
+      Logger.error(
+        "Body filter #{inspect(filter)} raised in abort/2: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      :ok
+  end
+
+  # Held: the same filter, fed the held body in the codec's pieces. Nothing
+  # went out yet, so a body the filter cannot read skips the step and goes
+  # on as it came, where a streamed one fails it.
+  defp held_stream(module, body, opts, extras, context) do
+    inputs = Inputs.new(Map.get(context, :view), extras.signature)
+
+    # The plugin may treat a body held whole otherwise than a stream (no
+    # cap per piece, the reasons of a whole body): `body_held?` says so.
+    context = Map.put(context, :body_held?, true)
+
+    case started(module, module.call(inputs, opts, context)) do
+      {:ok, first, filter} -> held_feed(body, first, filter, nil)
+      {:ok, first, filter, %{content_type: type}} -> held_feed(body, first, filter, type)
+      other -> other
+    end
+  end
+
+  defp held_feed(body, first, filter, content_type) do
+    body
+    |> Body.wrap()
+    |> Body.stream(@held_chunk_bytes)
+    |> Enum.reduce_while({:ok, [first], filter}, fn piece, {:ok, out, filter} ->
+      case stream_chunk(piece, filter) do
+        {:ok, more, filter} ->
+          {:cont, {:ok, [out, more], filter}}
+
+        error ->
+          # It never gets to its finish: it frees what it holds.
+          stream_abort("failed", filter)
+          {:halt, error}
+      end
+    end)
+    |> held_finish(content_type)
+  end
+
+  defp held_finish({:ok, out, filter}, content_type) do
+    case stream_finish(filter) do
+      {:ok, last, summary} ->
+        result = IO.iodata_to_binary([out, last])
+
+        if content_type,
+          do: {:ok, result, summary, %{content_type: content_type}},
+          else: {:ok, result, summary}
+
+      {:skip, _last, reason} ->
+        held_skip(reason, content_type)
+
+      error ->
+        # A finish that failed is aborted, as the runner aborts a streamed
+        # one: it frees what it holds.
+        stream_abort("failed", filter)
+        held_failure(error, content_type)
+    end
+  end
+
+  defp held_finish(error, content_type), do: held_failure(error, content_type)
+
+  defp held_failure({:error, type, _message}, content_type)
+       when type in [:malformed_body, "malformed_body"],
+       do: held_skip(:malformed_body, content_type)
+
+  defp held_failure(error, _content_type), do: error
+
+  # The held body goes on as it came, never what the filter passed through
+  # (a filter that skips passed its input on unchanged, a
+  # `Plugin.BodyFilter` rule); the content type its start set stays, as it
+  # does when the body streams.
+  defp held_skip(reason, nil), do: {:skip, reason}
+  defp held_skip(reason, type), do: {:skip, reason, %{content_type: type}}
+
+  ## The container form
+
+  @doc """
+  The container form, per outbound call: calls every holding `{module,
+  opts}` around a call, ordered by its `exchange_opener/0` rank (a breaker
+  before a throttle, so an open circuit refuses before a turn is spent), in
+  the time left, with `per_call?: true` in the context. `{:ok, entered}`,
+  which `leave_all/3` must follow, or the first refusal with its answer
+  (`%{status, retry_after_ms}`, the status the refusing plugin's `refuses:`
+  gives its type), after the ones entered before it left with `:not_sent`,
+  innermost first, as a stack unwinds. A plugin that answers `{:ok, _}`
+  holds nothing for the call.
+  """
+  @spec enter_all([{module(), term()}], map()) ::
+          {:ok, [{module(), term()}]}
+          | {:error, String.t(), String.t(),
+             %{status: 100..599, retry_after_ms: pos_integer() | nil}}
+  def enter_all([], _context), do: {:ok, []}
+
+  def enter_all(wrappers, context) do
+    deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
+    context = context |> Map.put(:owner, Hold.owner(context)) |> Map.put(:per_call?, true)
+    inputs = Inputs.new(nil, %Signature{})
+
+    wrappers
+    |> Enum.sort_by(fn {module, _opts} -> rank(module) end)
+    |> Enum.reduce_while({:ok, []}, fn {module, opts}, {:ok, entered} ->
+      left = max(deadline - System.monotonic_time(:millisecond), 0)
+
+      case module.call(inputs, opts, Map.put(context, :time_left_ms, left)) do
+        {:hold, state} ->
+          {:cont, {:ok, [{module, state} | entered]}}
+
+        {:hold, state, _summary} ->
+          {:cont, {:ok, [{module, state} | entered]}}
+
+        {:ok, []} ->
+          {:cont, {:ok, entered}}
+
+        {:ok, [], %{}} ->
+          {:cont, {:ok, entered}}
+
+        {:refuse, type, message, retry_in_ms} ->
+          leave_all(entered, :not_sent, context)
+          {:halt, container_refusal(module, type, message, retry_in_ms)}
+
+        other ->
+          leave_all(entered, :not_sent, context)
+          {:halt, container_failure(module, other)}
+      end
+    end)
+  end
+
+  defp container_refusal(module, type, message, retry_in_ms) do
+    refuses = module.__call__().refuses
+
+    if is_map_key(refuses, type),
+      do: {:error, type, message, refusal_answer(refuses, type, retry_in_ms)},
+      else: container_failure(module, undeclared_refusal(module, type))
+  end
+
+  # A failure around an outbound call, in `enter_all/2`'s form: the
+  # plugin's own failure, or `invalid_result` for anything else (writes
+  # included: the container form has no exchange to write to), as a 500.
+  defp container_failure(_module, {:error, type, message} = _failure)
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: {:error, to_string(type), message, %{status: 500, retry_after_ms: nil}}
+
+  defp container_failure(module, {:error, type, message, %{} = extra} = failure)
+       when (is_binary(type) or is_atom(type)) and is_binary(message) do
+    case failure(module, failure, extra, %{}) do
+      {:error, type, message, extra} ->
+        {:error, to_string(type), message,
+         %{status: Map.get(extra, :status, 500), retry_after_ms: nil}}
+
+      invalid ->
+        container_failure(module, invalid)
+    end
+  end
+
+  defp container_failure(module, other),
+    do:
+      container_failure(
+        module,
+        invalid(module, "around an outbound call, call/3 answered #{shape(other)}")
+      )
+
+  @doc "Gives back what `enter_all/2` entered, innermost first, with the call's outcome."
+  @spec leave_all([{module(), term()}], Hold.outcome(), map()) :: :ok
+  def leave_all(entered, outcome, context) do
+    Enum.each(entered, fn {module, state} -> module.leave(state, outcome, context) end)
+  end
+
+  defp rank(module) do
+    if function_exported?(module, :exchange_opener, 0),
+      do: Map.get(module.exchange_opener(), :rank, 100),
+      else: 100
+  end
+
+  ## What `use AlterneraProxy.Plugin` brings a plugin
+
+  @doc false
+  def raises(_refuses, %{"on_refusal" => "skip_to_after"}), do: []
+  def raises(refuses, _settings), do: refuses |> Map.keys() |> Enum.sort()
+
+  # What the adapter defines; a plugin may not define it itself.
+  @doc false
+  def generated(%{holds?: holds?, refuses: refuses} = meta) do
+    [{:templates, 1}, {:exchange_templates, 1}, {:writes, 2}, {:secret_references?, 1}] ++
+      if(refuses == %{}, do: [], else: [{:raises, 1}, {:load, 1}]) ++
+      if(holds?, do: [{:sides, 0}], else: []) ++
+      if Map.get(meta, :streams?, false),
+        do: [
+          {:streams?, 1},
+          {:stream_init, 2},
+          {:stream_chunk, 2},
+          {:stream_finish, 1},
+          {:stream_abort, 2}
+        ],
+        else: []
+  end
+
+  # What a `call/3` plugin may not define: the shape answers it
+  # (`Plugin.Shape`), or it takes opts and the shape's answer needs more.
+  @doc false
+  def refused do
+    [
+      {:request, 3},
+      {:response, 3},
+      {:request_body, 3},
+      {:response_body, 3},
+      {:release, 3},
+      {:enter, 3},
+      {:requirements, 1},
+      {:exchange?, 1},
+      {:neutral?, 1},
+      {:follows?, 1},
+      {:keeps_request_body?, 1},
+      {:stoppable?, 1},
+      {:any_phase?, 1},
+      {:body_required?, 1},
+      {:run_in_task?, 1},
+      {:body_handles?, 1},
+      {:streams?, 1},
+      {:calls, 1}
+    ]
+  end
+
+  @doc false
+  def definitions(%{refuses: refuses, holds?: holds?} = meta, directional?) do
+    streams? = Map.get(meta, :streams?, false)
+
+    quote do
+      @doc false
+      def __call__, do: unquote(Macro.escape(meta))
+
+      @impl AlterneraProxy.Plugin
+      def templates(settings),
+        do: Signature.templates(__signature__(settings))
+
+      @impl AlterneraProxy.Plugin
+      def exchange_templates(settings),
+        do: Signature.exchange_templates(__signature__(settings))
+
+      @doc false
+      def writes(settings, _direction),
+        do: Signature.parts(__signature__(settings))
+
+      @doc false
+      def secret_references?(_settings), do: false
+
+      @doc false
+      def __signature__(settings),
+        do:
+          CallAdapter.signature(
+            __MODULE__,
+            settings,
+            unquote(directional?),
+            unquote(refuses != %{})
+          )
+
+      unquote(
+        if refuses != %{} do
+          quote do
+            @impl AlterneraProxy.Plugin
+            def raises(settings),
+              do:
+                CallAdapter.raises(
+                  unquote(Macro.escape(refuses)),
+                  settings
+                )
+
+            @impl AlterneraProxy.Plugin
+            def load(settings), do: Shape.load(__MODULE__, settings)
+          end
+        end
+      )
+
+      unquote(
+        if holds? do
+          quote do
+            @impl AlterneraProxy.Plugin
+            def sides, do: [:request]
+          end
+        end
+      )
+
+      unquote(
+        if streams? do
+          quote do
+            @impl AlterneraProxy.Plugin
+            def streams?(opts), do: CallAdapter.streams(__MODULE__, opts)
+
+            @impl AlterneraProxy.Plugin
+            def stream_init(opts, context),
+              do: CallAdapter.stream_init(__MODULE__, opts, context)
+
+            @impl AlterneraProxy.Plugin
+            def stream_chunk(bytes, filter), do: CallAdapter.stream_chunk(bytes, filter)
+
+            @impl AlterneraProxy.Plugin
+            def stream_finish(filter), do: CallAdapter.stream_finish(filter)
+
+            @impl AlterneraProxy.Plugin
+            def stream_abort(reason, filter), do: CallAdapter.stream_abort(reason, filter)
+          end
+        end
+      )
+    end
+  end
+
+  @doc false
+  # The step's signature, the one derivation path (`__signature__/1`, which
+  # `Plugin.Shape.extras/2`, `templates/1`, `exchange_templates/1` and
+  # `writes/2` all go through): derived from the schema over the settings
+  # without `on_refusal`, then what the plugin's own `signature/2` adds,
+  # checked (`Signature.extend/2`). A `signature/2` that breaks the rules
+  # raises. A streaming plugin adds its own body there, read and written,
+  # for the settings that stream (`use AlterneraProxy.Plugin, streams: true`).
+  def signature(module, settings, directional?, refuses?) do
+    settings = if refuses?, do: settings |> pop_on_refusal() |> elem(1), else: settings
+    derived = Signature.derive(module.settings_schema(), settings, directional?)
+
+    if function_exported?(module, :signature, 2) do
+      case Signature.extend(derived, module.signature(settings, derived)) do
+        {:ok, signature} ->
+          signature
+
+        {:error, message} ->
+          raise ArgumentError, "#{inspect(module)}.signature/2: #{message}"
+      end
+    else
+      derived
+    end
+  end
+end

@@ -10,9 +10,9 @@ defmodule AlterneraProxy.Plugin.Provisional.ChecksTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.FlowCheck
-  alias AlterneraProxy.Pipelines.PluginHost
   alias AlterneraProxy.Plugin.Provisional.Checks
   alias AlterneraProxy.Plugin.Test.Host
+  alias AlterneraProxy.Plugins.PluginHost
 
   defmodule Checked do
     use AlterneraProxy.Plugin,

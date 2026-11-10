@@ -74,17 +74,14 @@ defmodule AlterneraProxy.Plugin.JsonArrayStream do
         seen_whitespace(st, bytes)
 
       <<"[", rest::binary>> ->
-        scan(rest, %{st | phase: :elements, seen: [], current_bytes: 0}, nil, [])
+        resume(rest, %{st | phase: :elements, seen: [], current_bytes: 0})
 
       _other ->
         {:not_array, IO.iodata_to_binary([st.seen, bytes])}
     end
   end
 
-  def feed(%__MODULE__{phase: :elements} = st, bytes) do
-    seg = if st.started?, do: bytes
-    scan(bytes, st, seg, [])
-  end
+  def feed(%__MODULE__{phase: :elements} = st, bytes), do: resume(bytes, st)
 
   def feed(%__MODULE__{phase: :done, trailing: :pass} = st, bytes),
     do: {:ok, [], %{st | tail: [st.tail, bytes]}}
@@ -125,11 +122,103 @@ defmodule AlterneraProxy.Plugin.JsonArrayStream do
   def finish(%__MODULE__{phase: :start}), do: :not_array
   def finish(%__MODULE__{}), do: {:error, :array_not_closed}
 
-  # `seg` is the rest of the piece where the current element's text in
-  # this piece began (nil while between elements).
-  defp scan(<<>>, st, nil, elements), do: {:ok, Enum.reverse(elements), st}
+  ## The scan
+  #
+  # One piece is walked as a binary match, its state in the arguments: the
+  # rest of the piece, the depth (1 inside the array, more inside an
+  # element), the piece itself and `from`, where the current element's text
+  # began in it (the text of earlier pieces is in `current`). The struct
+  # is written only
+  # where a piece ends or an element completes: `started?` (an element's
+  # text has begun), `depth`, `string?` and `escape?` carry the scan into
+  # the next piece.
 
-  defp scan(<<>>, st, seg, elements) do
+  defp resume(bin, %{started?: false} = st), do: seek(bin, bin, st, [])
+
+  defp resume(<<>>, %{escape?: true} = st), do: {:ok, [], st}
+
+  defp resume(<<_escaped, rest::binary>> = bin, %{escape?: true} = st),
+    do: in_string(rest, st.depth, bin, 0, %{st | escape?: false, string?: false}, [])
+
+  defp resume(bin, %{string?: true} = st),
+    do: in_string(bin, st.depth, bin, 0, %{st | string?: false}, [])
+
+  defp resume(bin, st), do: in_element(bin, st.depth, bin, 0, st, [])
+
+  # Between elements: whitespace, then an element's first byte.
+  defp seek(<<byte, rest::binary>>, bin, st, elements) when byte in @ws,
+    do: seek(rest, bin, st, elements)
+
+  defp seek(<<>>, _bin, st, elements), do: {:ok, Enum.reverse(elements), st}
+
+  defp seek(<<?], _rest::binary>>, _bin, %{after_comma?: true}, _elements),
+    do: {:error, :empty_element}
+
+  defp seek(<<?], rest::binary>>, _bin, st, elements),
+    do: close(rest, %{st | current: [], current_bytes: 0}, elements)
+
+  defp seek(<<?,, _rest::binary>>, _bin, _st, _elements), do: {:error, :empty_element}
+  defp seek(<<?}, _rest::binary>>, _bin, _st, _elements), do: {:error, :bad_nesting}
+
+  defp seek(rest, bin, st, elements),
+    do: in_element(rest, 1, bin, at(bin, rest), %{st | started?: true}, elements)
+
+  # Inside an element, outside a string.
+  defp in_element(<<>>, depth, bin, from, st, elements),
+    do: carry(bin, from, %{st | depth: depth}, elements)
+
+  defp in_element(<<?", rest::binary>>, depth, bin, from, st, elements),
+    do: in_string(rest, depth, bin, from, st, elements)
+
+  defp in_element(<<open, rest::binary>>, depth, bin, from, st, elements)
+       when open in [?[, ?{],
+       do: in_element(rest, depth + 1, bin, from, st, elements)
+
+  defp in_element(<<?,, rest::binary>> = here, 1, bin, from, st, elements) do
+    with {:ok, elements} <- flush(st, part(bin, from, at(bin, here)), elements) do
+      st = %{st | current: [], current_bytes: 0, started?: false, after_comma?: true}
+      seek(rest, bin, st, elements)
+    end
+  end
+
+  defp in_element(<<?], rest::binary>> = here, 1, bin, from, st, elements) do
+    with {:ok, elements} <- flush(st, part(bin, from, at(bin, here)), elements) do
+      close(rest, %{st | current: [], current_bytes: 0}, elements)
+    end
+  end
+
+  defp in_element(<<?}, _rest::binary>>, 1, _bin, _from, _st, _elements),
+    do: {:error, :bad_nesting}
+
+  defp in_element(<<close, rest::binary>>, depth, bin, from, st, elements)
+       when close in [?], ?}],
+       do: in_element(rest, depth - 1, bin, from, st, elements)
+
+  defp in_element(<<_byte, rest::binary>>, depth, bin, from, st, elements),
+    do: in_element(rest, depth, bin, from, st, elements)
+
+  # Inside a string: only its closing quote and an escape matter.
+  defp in_string(<<?", rest::binary>>, depth, bin, from, st, elements),
+    do: in_element(rest, depth, bin, from, st, elements)
+
+  defp in_string(<<?\\, _escaped, rest::binary>>, depth, bin, from, st, elements),
+    do: in_string(rest, depth, bin, from, st, elements)
+
+  defp in_string(<<?\\>>, depth, bin, from, st, elements),
+    do: carry(bin, from, %{st | depth: depth, string?: true, escape?: true}, elements)
+
+  defp in_string(<<_byte, rest::binary>>, depth, bin, from, st, elements),
+    do: in_string(rest, depth, bin, from, st, elements)
+
+  defp in_string(<<>>, depth, bin, from, st, elements),
+    do: carry(bin, from, %{st | depth: depth, string?: true}, elements)
+
+  # Where `rest` begins in `bin`, the piece it is the end of.
+  defp at(bin, rest), do: byte_size(bin) - byte_size(rest)
+
+  # The piece ended inside an element: its text so far is kept.
+  defp carry(bin, from, st, elements) do
+    seg = part(bin, from, byte_size(bin))
     bytes = st.current_bytes + byte_size(seg)
 
     if bytes > st.max,
@@ -138,93 +227,31 @@ defmodule AlterneraProxy.Plugin.JsonArrayStream do
         {:ok, Enum.reverse(elements), %{st | current: [st.current, seg], current_bytes: bytes}}
   end
 
-  defp scan(rest, %{string?: true, escape?: true} = st, seg, elements) do
-    <<_byte, rest::binary>> = rest
-    scan(rest, %{st | escape?: false}, seg, elements)
-  end
+  defp close(rest, st, elements) do
+    st = %{st | phase: :done, started?: false, string?: false, escape?: false}
 
-  defp scan(rest, %{string?: true} = st, seg, elements) do
-    case :binary.match(rest, ["\"", "\\"]) do
-      :nomatch ->
-        scan(<<>>, st, seg, elements)
-
-      {at, 1} ->
-        <<_skipped::binary-size(^at), mark, after_mark::binary>> = rest
-
-        case mark do
-          ?" -> scan(after_mark, %{st | string?: false}, seg, elements)
-          ?\\ -> scan(after_mark, %{st | escape?: true}, seg, elements)
-        end
-    end
-  end
-
-  defp scan(<<byte, after_byte::binary>> = rest, st, seg, elements) do
     cond do
-      byte in @ws and not st.started? ->
-        scan(after_byte, st, seg, elements)
-
-      st.depth == 1 and byte in [?], ?}, ?,] ->
-        top_level(byte, after_byte, rest, st, seg, elements)
-
-      true ->
-        scan(after_byte, element_byte(st, byte), seg || rest, elements)
-    end
-  end
-
-  defp element_byte(st, byte),
-    do: %{st | started?: true, depth: depth(st.depth, byte), string?: byte == ?"}
-
-  # A byte that shapes the array itself: its closing bracket, a comma
-  # between elements, or a `}` that closes nothing (without this the depth
-  # would drop below the array and the rest of the body would be buffered).
-  defp top_level(?], after_byte, rest, st, seg, elements),
-    do: close(after_byte, st, slice(seg, rest), elements)
-
-  defp top_level(?}, _after_byte, _rest, _st, _seg, _elements), do: {:error, :bad_nesting}
-
-  defp top_level(?,, after_byte, rest, st, seg, elements) do
-    with {:ok, elements} <- flush(st, slice(seg, rest), elements) do
-      scan(
-        after_byte,
-        %{st | current: [], current_bytes: 0, started?: false, after_comma?: true},
-        nil,
-        elements
-      )
-    end
-  end
-
-  defp close(rest, st, text, elements) do
-    result =
-      if st.started? or st.after_comma?,
-        do: flush(st, text, elements),
-        else: {:ok, elements}
-
-    with {:ok, elements} <- result do
-      st = %{st | phase: :done, current: [], current_bytes: 0, started?: false}
-
-      cond do
-        st.trailing == :pass -> {:ok, Enum.reverse(elements), %{st | tail: [st.tail, rest]}}
-        skip_ws(rest) == <<>> -> {:ok, Enum.reverse(elements), st}
-        true -> {:error, :text_after_array}
-      end
+      st.trailing == :pass -> {:ok, Enum.reverse(elements), %{st | tail: [st.tail, rest]}}
+      skip_ws(rest) == <<>> -> {:ok, Enum.reverse(elements), st}
+      true -> {:error, :text_after_array}
     end
   end
 
   defp flush(st, text, elements) do
-    case [st.current, text] |> IO.iodata_to_binary() |> trim_trailing_ws() do
+    element =
+      case st.current do
+        [] -> text
+        current -> IO.iodata_to_binary([current, text])
+      end
+
+    case trim_trailing_ws(element) do
       "" -> {:error, :empty_element}
       element when byte_size(element) > st.max -> {:error, :element_too_large}
       element -> {:ok, [element | elements]}
     end
   end
 
-  defp depth(depth, byte) when byte in [?[, ?{], do: depth + 1
-  defp depth(depth, byte) when byte in [?], ?}], do: depth - 1
-  defp depth(depth, _byte), do: depth
-
-  # The element's text in this piece: from where it began to `rest`.
-  defp slice(nil, _rest), do: <<>>
-  defp slice(seg, rest), do: binary_part(seg, 0, byte_size(seg) - byte_size(rest))
+  defp part(bin, from, to), do: binary_part(bin, from, to - from)
 
   defp skip_ws(<<byte, rest::binary>>) when byte in @ws, do: skip_ws(rest)
   defp skip_ws(rest), do: rest

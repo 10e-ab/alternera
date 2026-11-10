@@ -140,6 +140,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate stream_finish(filters), to: Runner
   @impl true
+  defdelegate stream_abort(filters, reason), to: Runner
+  @impl true
   defdelegate stream_outcomes(outcomes, summaries), to: Runner
   @impl true
   defdelegate stream_failed(outcomes, failure), to: Runner

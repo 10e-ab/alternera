@@ -55,6 +55,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
 
   @phases [:request, :response, :request_body, :response_body]
@@ -911,8 +912,58 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
          name: name,
          settings: Guards.settings(kind, node)
        },
+       wrapper: guard_wrapper(kind, node, name),
        steps: steps
      }, passed}
+  end
+
+  # The container is its kind's around plugin (`Plugin.CallAdapter`),
+  # prepared from the container's settings with the name resolved
+  # here, and entered around each outbound call inside it. The save check
+  # passed the settings, so a refusal here is the plugin and the check
+  # disagreeing: the container then refuses every call rather than letting
+  # them through ungated. The container form has no exchange
+  # (`CallAdapter.enter_all/2` gives `call/3` empty inputs), so a plugin
+  # whose signature reads, resolves or writes anything of it cannot be a
+  # container's: it is refused the same way.
+  defp guard_wrapper(kind, node, name) do
+    settings =
+      for key <- Guards.setting_keys(kind),
+          value = node_get(node, key),
+          value != nil,
+          into: %{},
+          do: {key, value}
+
+    settings = Map.put(settings, "name", name)
+
+    with {:ok, module} <- PluginRegistry.fetch(Atom.to_string(kind)),
+         :ok <- without_exchange(module, settings),
+         {:ok, opts} <- module.init(settings) do
+      {module, opts}
+    else
+      error ->
+        Logger.error(
+          "[Prepare] the #{kind} container #{inspect(Node.id(node))} has no plugin to enter: " <>
+            inspect(error)
+        )
+
+        {AlterneraProxy.Pipelines.Guards.Unprepared, kind}
+    end
+  end
+
+  # A container has no exchange: its plugin may neither touch one (its
+  # signature) nor ask for one (`exchange: true`, `Shape.flag/4`).
+  defp without_exchange(module, settings) do
+    case Shape.extras(module, settings) do
+      %{signature: _signature} = extras ->
+        if Shape.flag(module, :exchange?, %{}, extras),
+          do:
+            {:error, "#{inspect(module)} reads or writes the exchange, which a container has not"},
+          else: :ok
+
+      nil ->
+        :ok
+    end
   end
 
   defp integer_setting(value) when is_integer(value) and value >= 0, do: value
@@ -1189,15 +1240,20 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       case load(module, settings) do
         {:ok, opts, skipped} ->
           log_skipped(skipped, label(path, step_id, id), identity)
-          exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
-          any_phase? = optional_flag(module, :any_phase?, opts)
-          neutral? = not any_phase? and optional_flag(module, :neutral?, opts)
+          # The shape's data beside the plugin's own opts (`Plugin.Shape`):
+          # a `call/3` plugin's signature, an around one's
+          # `on_refusal`. Every answer below goes through the shape.
+          shape = Shape.extras(module, settings)
+          optional_flag = &Shape.flag(module, &1, opts, shape)
+          exported = Enum.filter(@phases, &Shape.phase?(module, &1))
+          any_phase? = optional_flag.(:any_phase?)
+          neutral? = not any_phase? and optional_flag.(:neutral?)
 
           follows? =
-            not any_phase? and optional_flag(module, :follows?, opts) and reads_late?(ctx, passed)
+            not any_phase? and optional_flag.(:follows?) and reads_late?(ctx, passed)
 
           needs =
-            module.requirements(opts)
+            Shape.requirements(module, opts, shape)
             |> Enum.filter(&(&1 in exported))
             |> within_direction(ctx.direction)
             |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, passed.body_seen?)
@@ -1219,6 +1275,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             module: module,
             feature: feature,
             opts: opts,
+            shape: shape,
             error: nil,
             skipped: skipped,
             contexts:
@@ -1227,26 +1284,28 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
                 &{&1, context(identity, path, step_id, &1, {ctx.section, ctx.side})}
               ),
             needs: needs,
-            exchange?: optional_flag(module, :exchange?, opts),
+            exchange?: optional_flag.(:exchange?),
             # The templates its settings hold, for a preview to resolve
             # (`Runner`'s `traced_templates/2`).
             templates: templates(settings),
-            keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
+            keeps_request_body?: optional_flag.(:keeps_request_body?),
             any_phase?: any_phase?,
             neutral?: neutral?,
             # Placed in the body phase after the body step it reads, though
             # it reads no body itself (`holds_body?/2`).
             follows?: follows?,
-            stoppable?: optional_flag(module, :stoppable?, opts),
-            run_in_task?: optional_flag(module, :run_in_task?, opts),
-            body_handles?: optional_flag(module, :body_handles?, opts),
+            stoppable?: optional_flag.(:stoppable?),
+            run_in_task?: optional_flag.(:run_in_task?),
+            # The codec runs the step's body phase for a body it could not
+            # hold, for the step to fail (`Runner`'s `body_required?/1`).
+            body_required?: optional_flag.(:body_required?),
+            body_handles?: optional_flag.(:body_handles?),
             # `true`, or `{:holds, reason}`: whether the step can filter its
             # body as it passes (`plan_body/3`).
             streams?: AlterneraProxy.Plugin.streams(module, opts),
             # Whether the step reads the tenant's variables: a reference in
             # a setting that takes one, or a name only known at run time.
-            tenant_vars?:
-              not TenantVars.none?(refs) or optional_flag(module, :tenant_vars?, opts),
+            tenant_vars?: not TenantVars.none?(refs) or optional_flag.(:tenant_vars?),
             # The parts of the exchange the step can leave a stamped secret
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
@@ -1353,12 +1412,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp played_step?(identity, step_id),
     do: is_binary(step_id) and Map.get(identity, :run_step_id) == step_id
 
-  # An optional plugin callback answering yes or no for the prepared
-  # settings; false when the plugin does not define it.
-  defp optional_flag(module, callback, opts) do
-    function_exported?(module, callback, 1) and apply(module, callback, [opts]) == true
-  end
-
   @doc """
   The tenant-variable references a step's stored `settings` hold in the
   settings its plugin says take them (`templates/1`), by kind.
@@ -1388,7 +1441,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     if function_exported?(module, :load, 1) do
       module.load(settings)
     else
-      with {:ok, opts} <- module.init(settings), do: {:ok, opts, []}
+      with {:ok, opts} <- Shape.init(module, settings), do: {:ok, opts, []}
     end
   end
 

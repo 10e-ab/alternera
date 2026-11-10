@@ -131,7 +131,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     ]
 
     case Store.update(access.tenant_id, store, key, mode, args) do
-      {:ok, value} -> to_lua(value, st)
+      {:ok, value, _meta} -> to_lua(value, st)
       {:error, :store_key_not_found} -> {[false, "store_key_not_found"], st}
       {:error, reason} -> store_error(reason, "store.update", store, st)
     end

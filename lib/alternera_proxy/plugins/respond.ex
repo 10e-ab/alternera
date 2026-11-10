@@ -33,6 +33,14 @@ defmodule AlterneraProxy.Plugins.Respond do
 
   The answer's headers, content type and status are checked by the runner
   (`Pipelines.Runner.check_answer/1`): no line breaks, no framing headers.
+
+  It is written as `call/3`: its schema's roles (`status`, `body` and
+  `content_type` plain templates, `body_from` a location) and its
+  `signature/2` (each header's value, labelled by its name) give its
+  `Plugin.Signature`. Its section gives it a direction (`directional:
+  true`), so a `body_from` on its side's own body runs it in that body
+  phase, and one on the request's body from a response section keeps that
+  body.
   """
 
   use AlterneraProxy.Plugin,
@@ -41,7 +49,10 @@ defmodule AlterneraProxy.Plugins.Respond do
     name: "Respond",
     description:
       "Answers the exchange with a status, headers and a body. In Before: answers early, the upstream is not contacted. In the Implementation's own steps: the response the pipeline makes. In After: replaces the response that came back. In a catch or On error: answers the error.",
-    feature: nil
+    feature: nil,
+    directional: true,
+    any_phase: true,
+    exchange: true
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
 
@@ -49,11 +60,11 @@ defmodule AlterneraProxy.Plugins.Respond do
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def produces_response?(_settings), do: true
 
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
-  @keys ~w(status headers body body_from content_type)
+  @keys ~w(status headers body body_from content_type direction)
   @max_body_bytes 1_048_576
 
   @impl true
@@ -109,7 +120,7 @@ defmodule AlterneraProxy.Plugins.Respond do
             {:halt, {:error, "header #{name}'s value holds a line break or a control character"}}
 
           true ->
-            {:cont, {:ok, [{name, value} | acc]}}
+            {:cont, {:ok, [{name, length(acc)} | acc]}}
         end
 
       other, _acc ->
@@ -133,7 +144,7 @@ defmodule AlterneraProxy.Plugins.Respond do
   end
 
   defp body(%{"body" => body}) when is_binary(body) and byte_size(body) <= @max_body_bytes,
-    do: {:ok, {:text, body}}
+    do: {:ok, {:text, :template}}
 
   defp body(%{"body" => body}) when is_binary(body),
     do: {:error, "the body is over #{@max_body_bytes} bytes"}
@@ -161,57 +172,27 @@ defmodule AlterneraProxy.Plugins.Respond do
 
   defp content_type(_value), do: {:error, "content_type: the content type is not a string"}
 
-  # A body read from a body location waits for the body phase.
+  # The answer goes to the client: every template is plain, never a secret
+  # (`secrecy: :plain`), resolved by its settings path (`Inputs.resolve/2`).
   @impl true
-  def requirements(%{body: {:from, location}}) do
-    if Location.body(location), do: [:request_body, :response_body], else: [:request, :response]
-  end
-
-  def requirements(_opts), do: [:request, :response]
-
-  @impl true
-  def exchange?(_opts), do: true
-
-  @impl true
-  def keeps_request_body?(%{body: {:from, %{in: :request_body}}}), do: true
-  def keeps_request_body?(_opts), do: false
-
-  @impl true
-  def any_phase?(_opts), do: true
-
-  @impl true
-  def stoppable?(_opts), do: false
-
-  @impl true
-  def request(_request, opts, context), do: answer(opts, context)
-
-  @impl true
-  def response(_response, opts, context), do: answer(opts, context)
-
-  @impl true
-  def request_body(_body, opts, context), do: answer(opts, context)
-
-  @impl true
-  def response_body(_body, opts, context), do: answer(opts, context)
-
-  defp answer(opts, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-
-    with {:ok, status} <- resolve_status(opts.status, view),
-         {:ok, body} <- resolve_body(opts.body, view),
-         {:ok, content_type} <- resolve_content_type(opts.content_type, view) do
+  def call(inputs, opts, _context) do
+    with {:ok, status} <- resolve_status(opts.status, inputs),
+         {:ok, body} <- resolve_body(opts.body, inputs),
+         {:ok, content_type} <- resolve_content_type(opts.content_type, inputs) do
       headers =
-        Enum.map(opts.headers, fn {name, value} -> {name, resolve(value, view)} end)
+        Enum.map(opts.headers, fn {name, index} ->
+          {name, Inputs.resolve(inputs, ["headers", index, "value"])}
+        end)
 
-      {:respond, %{status: status, headers: headers, body: body, content_type: content_type},
-       %{summary: %{status: status}}}
+      {:respond, %{status: status, headers: headers, body: body, content_type: content_type}, [],
+       %{status: status}}
     end
   end
 
-  defp resolve_content_type(nil, _view), do: {:ok, nil}
+  defp resolve_content_type(nil, _inputs), do: {:ok, nil}
 
-  defp resolve_content_type(template, view) do
-    case template |> resolve(view) |> String.trim(" ") do
+  defp resolve_content_type(template, inputs) do
+    case inputs |> Inputs.resolve(["content_type"]) |> String.trim(" ") do
       "" ->
         {:ok, nil}
 
@@ -221,31 +202,32 @@ defmodule AlterneraProxy.Plugins.Respond do
             {:ok, resolved}
 
           {:error, reason} ->
-            {:error, :invalid_result,
+            {:error, "invalid_result",
              "the content type #{inspect(template)} resolved to #{inspect(resolved)}: #{reason}"}
         end
     end
   end
 
-  defp resolve_status(status, _view) when is_integer(status), do: {:ok, status}
+  defp resolve_status(status, _inputs) when is_integer(status), do: {:ok, status}
 
-  defp resolve_status(template, view) do
-    resolved = template |> resolve(view) |> String.trim()
+  defp resolve_status(template, inputs) do
+    resolved = inputs |> Inputs.resolve(["status"]) |> String.trim()
 
     case Integer.parse(resolved) do
       {status, ""} when status in 100..599 ->
         {:ok, status}
 
       _other ->
-        {:error, :invalid_result,
+        {:error, "invalid_result",
          "the status #{inspect(template)} resolved to #{inspect(resolved)}, not 100..599"}
     end
   end
 
-  defp resolve_body({:text, text}, view), do: {:ok, resolve(text, view)}
+  defp resolve_body({:text, :template}, inputs), do: {:ok, Inputs.resolve(inputs, ["body"])}
+  defp resolve_body({:text, text}, _inputs), do: {:ok, text}
 
-  defp resolve_body({:from, location}, view) do
-    case Location.read(location, view) do
+  defp resolve_body({:from, location}, inputs) do
+    case Inputs.read(inputs, location) do
       {:ok, text} when is_binary(text) ->
         {:ok, text}
 
@@ -256,47 +238,31 @@ defmodule AlterneraProxy.Plugins.Respond do
         {:ok, ""}
 
       {:error, reason} ->
-        {:error, :invalid_result, "cannot read the #{Location.describe(location)}: #{reason}"}
+        {:error, "invalid_result", "cannot read the #{Location.describe(location)}: #{reason}"}
     end
   end
 
-  # The answer goes to the client: plain variables only, never a secret.
-  defp resolve(template, view), do: Template.resolve(template, view, allow_secret?: false)
-
-  # The status, the header values, the body and the content type take plain
-  # tenant variables.
+  # A header's value is a template labelled by the header's name, which the
+  # schema's roles cannot say; not the body, which a page or script it
+  # serves may fill with JavaScript's own `${…}` (no `template_label`).
   @impl true
-  def templates(settings) when is_map(settings) do
-    status = Map.get(settings, "status")
-    body = Map.get(settings, "body")
-    content_type = Map.get(settings, "content_type")
-
+  def signature(settings, derived) when is_map(settings) do
     headers =
-      for %{"value" => value} <- List.wrap(Map.get(settings, "headers")),
-          is_binary(value),
-          do: value
+      for {%{"name" => name, "value" => value}, index} <-
+            Enum.with_index(List.wrap(Map.get(settings, "headers"))),
+          is_binary(name) and is_binary(value) do
+        %{
+          text: value,
+          at: ["headers", index, "value"],
+          secrecy: :plain,
+          label: "header #{String.trim(name)}"
+        }
+      end
 
-    ([status, body, content_type] ++ headers)
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&{&1, :plain})
+    %{derived | templates: derived.templates ++ headers}
   end
 
-  def templates(_settings), do: []
-
-  # Not the body: a page or script it serves may hold JavaScript's own `${…}`.
-  @impl true
-  def exchange_templates(settings) when is_map(settings) do
-    headers =
-      for %{"name" => name, "value" => value} <- List.wrap(Map.get(settings, "headers")),
-          is_binary(value),
-          do: {"header #{name}", value}
-
-    [{"status", Map.get(settings, "status")}, {"content type", Map.get(settings, "content_type")}]
-    |> Enum.filter(fn {_label, text} -> is_binary(text) end)
-    |> Kernel.++(headers)
-  end
-
-  def exchange_templates(_settings), do: []
+  def signature(_settings, derived), do: derived
 
   @impl true
   def editor, do: {:builtin, :respond}
@@ -307,6 +273,9 @@ defmodule AlterneraProxy.Plugins.Respond do
       %{
         key: "status",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "status",
         required: false,
         description:
           "The status, 100..599 (default 200), or a template that resolves to one, such as `${error.status}`, `${var.status}` or a tenant variable `{{NAME}}`."
@@ -327,18 +296,27 @@ defmodule AlterneraProxy.Plugins.Respond do
       %{
         key: "body",
         type: :string,
+        role: :template,
+        secrecy: :plain,
         required: false,
         description:
           "The body, a template (plain tenant variables `{{NAME}}` included, never a secret), at most #{@max_body_bytes} bytes. Leave it out for an empty body."
       },
-      Location.schema_field(
-        "body_from",
-        "Reads the body from a location instead of `body`.",
-        false
+      Map.put(
+        Location.schema_field(
+          "body_from",
+          "Reads the body from a location instead of `body`.",
+          false
+        ),
+        :role,
+        :location
       ),
       %{
         key: "content_type",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "content type",
         required: false,
         description:
           "The answer's Content-Type, added when the headers have none: a content type or a template that resolves to one, such as `${error.answer.content_type}` (never a secret). A template that resolves to empty adds none."

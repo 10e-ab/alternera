@@ -732,7 +732,7 @@ config :alternera_proxy, :web_endpoint, AlterneraProxyWeb.Endpoint
 config :alternera_proxy, :user_guide, AlterneraProxyWeb.UserDocs
 
 # What the plugin SDK asks of the pipelines (`AlterneraProxy.Plugin.Host`).
-config :alternera_plugin_sdk, :host, AlterneraProxy.Pipelines.PluginHost
+config :alternera_plugin_sdk, :host, AlterneraProxy.Plugins.PluginHost
 
 # Who else is in a step's settings, on a plugin editor's Configuration line
 # (`AlterneraProxy.Plugin.Editor.section_toggle/1`).

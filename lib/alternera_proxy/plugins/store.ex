@@ -63,6 +63,15 @@ defmodule AlterneraProxy.Plugins.Store do
   In a preview, dry run or match test the writes do not happen: the step
   returns the outputs the write would have given and records
   `skipped: "dry_run"`. A get reads the store for real.
+
+  It is written as `call/3`, with `exchange: true`, on
+  `Plugin.Provisional.Store` alone: its templates are `:plain` (a store
+  outlives the exchange, so a secret reference, a stamp tied to this
+  exchange's token, is refused), `from` is a read of its signature, and its
+  outputs go through its To rows (`Plugin.CallAdapter`). An invalidate
+  asks the host to make the container's key and remove its entries
+  (`Provisional.Store.invalidate/4`), with the target the host gave the
+  step when it prepared the pipeline (`:cache_target`).
   """
 
   use AlterneraProxy.Plugin,
@@ -72,15 +81,15 @@ defmodule AlterneraProxy.Plugins.Store do
     name: "Store",
     description:
       "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores (a local store's entries are kept in memory on this proxy instance; a synchronized or persistent store's are shared by every instance), or invalidates a cache container's entry; a missing key on get fails with store_key_not_found unless a default is given.",
-    feature: nil
+    feature: nil,
+    exchange: true
 
-  alias AlterneraProxy.Pipelines.StepVars
-  alias AlterneraProxy.Pipelines.Store
-  alias AlterneraProxy.Pipelines.Store.CacheKey
-  alias AlterneraProxy.Pipelines.Store.Limits
+  require Logger
+
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugin.Targets
-  alias AlterneraProxy.Plugin.Template
 
   @operations ~w(get put update delete list invalidate)
   @modes ~w(replace increment merge)
@@ -209,7 +218,7 @@ defmodule AlterneraProxy.Plugins.Store do
         if opts[:required], do: {:error, "a Store step needs a #{field}"}, else: {:ok, nil}
 
       value when is_binary(value) and value != "" and byte_size(value) <= @max_template_bytes ->
-        {:ok, value}
+        {:ok, [field]}
 
       value when is_binary(value) and value != "" ->
         {:error, "the #{field} is over #{@max_template_bytes} bytes"}
@@ -243,6 +252,7 @@ defmodule AlterneraProxy.Plugins.Store do
   defp operation_opts(:update, settings, direction) do
     with {:ok, mode} <- mode(settings),
          {:ok, create} <- boolean(settings, "create_if_missing"),
+         :ok <- initial(Map.get(settings, "initial")),
          {:ok, update} <- update_opts(mode, settings, direction) do
       {:ok,
        Map.merge(update, %{
@@ -263,7 +273,7 @@ defmodule AlterneraProxy.Plugins.Store do
 
         {cache, %{} = inputs} ->
           if Enum.all?(inputs, fn {name, value} -> is_binary(name) and is_binary(value) end),
-            do: {:ok, %{cache: cache, inputs: inputs}},
+            do: {:ok, %{cache: cache, inputs: Map.keys(inputs)}},
             else: {:error, "inputs must be an object of key placeholder to text (a template)"}
 
         _other ->
@@ -282,6 +292,10 @@ defmodule AlterneraProxy.Plugins.Store do
           {:error, "limit must be a whole number from 1 to 1000"}
       end
     end
+  end
+
+  defp initial(value) do
+    if Store.plain?(value), do: :ok, else: {:error, "initial must be text or JSON"}
   end
 
   defp no_key(%{"key" => _key}),
@@ -310,7 +324,8 @@ defmodule AlterneraProxy.Plugins.Store do
     end
   end
 
-  # `{:template, text}`, `{:json, value}`, `{:from, location}` or nil.
+  # `{:template, at}` (where the signature holds it), `{:json, value}`,
+  # `{:from, location}` or nil.
   defp value_source(settings, value_key, from_key, direction) do
     value = Map.get(settings, value_key)
     from = if from_key, do: Map.get(settings, from_key)
@@ -332,13 +347,12 @@ defmodule AlterneraProxy.Plugins.Store do
   defp literal(value, key) when is_binary(value) and byte_size(value) > @max_template_bytes,
     do: {:error, "the #{key} is over #{@max_template_bytes} bytes"}
 
-  defp literal(value, _key) when is_binary(value), do: {:ok, {:template, value}}
+  defp literal(value, key) when is_binary(value), do: {:ok, {:template, [key]}}
 
   defp literal(value, key) do
-    case Store.plain(value) do
-      :ok -> {:ok, {:json, value}}
-      {:error, _reason} -> {:error, "the #{key} must be text or JSON"}
-    end
+    if Store.plain?(value),
+      do: {:ok, {:json, value}},
+      else: {:error, "the #{key} must be text or JSON"}
   end
 
   defp from_source(from, from_key, direction) do
@@ -369,34 +383,33 @@ defmodule AlterneraProxy.Plugins.Store do
 
   # -- running ----------------------------------------------------------------
 
+  # The `inputs` of an invalidate are a map of templates, which a schema
+  # field cannot walk: each is added at `["inputs", name]`, labelled
+  # `input <name>`, `:plain` as the others are.
   @impl true
-  def requirements(_opts), do: [:request, :response]
+  def signature(settings, derived) do
+    case is_map(settings) && Map.get(settings, "inputs") do
+      %{} = inputs ->
+        added =
+          for {name, text} <- Enum.sort(inputs), is_binary(name) and is_binary(text) do
+            %{text: text, at: ["inputs", name], secrecy: :plain, label: "input #{name}"}
+          end
+
+        %{derived | templates: derived.templates ++ added}
+
+      _none ->
+        derived
+    end
+  end
 
   @impl true
-  def exchange?(_opts), do: true
-
-  @impl true
-  def stoppable?(_opts), do: false
-
-  @impl true
-  def request(request, opts, context), do: run(request, opts, context)
-
-  @impl true
-  def response(response, opts, context), do: run(response, opts, context)
-
-  defp run(message, opts, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-
+  def call(inputs, opts, context) do
     with {:ok, tenant} <- tenant(context),
-         {:ok, key} <- resolve_key(opts.key, view),
+         {:ok, key} <- resolve_key(inputs, opts.key),
          :ok <- writable(opts.operation, key, opts),
-         {:ok, values, summary} <- operate(opts.operation, tenant, key, opts, view, context) do
+         {:ok, values, summary} <- operate(opts.operation, tenant, key, opts, inputs, context) do
       summary = Map.merge(%{operation: opts.operation, store: opts.store}, summary)
-
-      case Targets.writes(Map.get(opts, :targets, []), values) do
-        [] -> {:cont, message, %{summary: summary, values: values}}
-        writes -> {:cont, message, %{summary: summary, values: values, writes: writes}}
-      end
+      {:ok, [], summary, %{outputs: values}}
     end
   end
 
@@ -412,36 +425,29 @@ defmodule AlterneraProxy.Plugins.Store do
     end
   end
 
-  # A store outlives the exchange, so a secret reference (a stamp tied to
-  # this exchange's token) is refused in its key and values.
-  defp resolve(template, view), do: {:ok, Template.resolve(template, view, allow_secret?: false)}
-
-  # A cache container keeps its entries in a named store under `$cache/`
-  # (`CacheKey.entry_key/3`): a Store step reads or deletes them, never
-  # writes one.
-  defp writable(operation, key, opts) when operation in [:put, :update] do
-    if CacheKey.reserved?(key),
-      do:
-        {:error, "store_invalid_value",
-         "the key #{inspect(key)} is in the space cache containers keep their entries in " <>
-           "store #{opts.store}: keys that start with $cache/ are not written by a Store step"},
-      else: :ok
-  end
+  # A cache container keeps its entries in a named store under `$cache/`:
+  # a Store step reads or deletes them, never writes one. The host refuses
+  # such a key (`:store_reserved_key`); the step says why first.
+  defp writable(operation, "$cache/" <> _rest = key, opts) when operation in [:put, :update],
+    do:
+      {:error, "store_invalid_value",
+       "the key #{inspect(key)} is in the space cache containers keep their entries in " <>
+         "store #{opts.store}: keys that start with $cache/ are not written by a Store step"}
 
   defp writable(_operation, _key, _opts), do: :ok
 
-  # A list takes no key.
-  defp resolve_key(nil, _view), do: {:ok, nil}
-  defp resolve_key(template, view), do: resolve(template, view)
+  # A list and an invalidate take no key.
+  defp resolve_key(_inputs, nil), do: {:ok, nil}
+  defp resolve_key(inputs, at), do: {:ok, Inputs.resolve(inputs, at)}
 
-  defp operate(:get, tenant, key, opts, view, _context) do
-    case Store.get(tenant, {:named, opts.store}, key) do
-      {:ok, value, %{age_s: age}} ->
+  defp operate(:get, tenant, key, opts, inputs, _context) do
+    case Store.get(tenant, opts.store, key) do
+      {:ok, %{value: value, age_s: age}} ->
         {:ok, %{"value" => value, "found" => true, "age" => age},
          secret(%{found: true}, tenant, opts)}
 
       :miss when opts.default != nil ->
-        with {:ok, default} <- source_value(opts.default, view) do
+        with {:ok, default} <- source_value(opts.default, inputs) do
           {:ok, %{"value" => default, "found" => false}, %{found: false, defaulted: true}}
         end
 
@@ -453,32 +459,32 @@ defmodule AlterneraProxy.Plugins.Store do
     end
   end
 
-  defp operate(:put, tenant, key, opts, view, context) do
-    with {:ok, value} <- source_value(opts.source, view) do
-      if dry_run?(context) do
-        dry_put(tenant, key, opts)
-      else
-        case Store.put(tenant, {:named, opts.store}, key, value,
-               ttl: opts.ttl,
-               if_absent: opts.if_absent
-             ) do
-          :ok -> {:ok, %{"written" => true}, %{written: true}}
-          {:error, reason} -> store_error(reason, opts, key)
-        end
+  defp operate(:put, tenant, key, opts, inputs, context) do
+    with {:ok, value} <- source_value(opts.source, inputs) do
+      result =
+        Store.put(tenant, opts.store, key, value,
+          ttl: opts.ttl,
+          if_absent: opts.if_absent,
+          dry_run?: dry_run?(context)
+        )
+
+      case result do
+        :ok -> {:ok, %{"written" => true}, skipped(%{written: true}, context)}
+        {:error, reason} -> store_error(reason, opts, key)
       end
     end
   end
 
-  defp operate(:update, tenant, key, opts, view, context) do
-    with {:ok, mode} <- mode_value(opts, view) do
-      args = [ttl: opts.ttl, create_if_missing: opts.create_if_missing, initial: opts.initial]
+  defp operate(:update, tenant, key, opts, inputs, context) do
+    with {:ok, mode} <- mode_value(opts, inputs) do
+      args = [
+        ttl: opts.ttl,
+        create_if_missing: opts.create_if_missing,
+        initial: opts.initial,
+        dry_run?: dry_run?(context)
+      ]
 
-      result =
-        if dry_run?(context),
-          do: Store.preview_update(tenant, {:named, opts.store}, key, mode, args),
-          else: Store.update(tenant, {:named, opts.store}, key, mode, args)
-
-      case result do
+      case Store.update(tenant, opts.store, key, mode, args) do
         {:ok, value, %{created: created}} ->
           {:ok, %{"value" => value, "created" => created}, skipped(%{created: created}, context)}
 
@@ -488,14 +494,14 @@ defmodule AlterneraProxy.Plugins.Store do
     end
   end
 
-  defp operate(:list, tenant, _key, opts, view, _context) do
+  defp operate(:list, tenant, _key, opts, inputs, _context) do
     prefix =
       case opts.prefix do
         nil -> ""
-        template -> Template.resolve(template, view, allow_secret?: false)
+        at -> Inputs.resolve(inputs, at)
       end
 
-    case Store.entries(tenant, {:named, opts.store}, prefix: prefix, limit: opts.limit) do
+    case Store.entries(tenant, opts.store, prefix: prefix, limit: opts.limit) do
       {:ok, entries, %{truncated: truncated}} ->
         listed = Enum.map(entries, &%{"key" => &1.key, "value" => &1.value, "age" => &1.age_s})
 
@@ -508,138 +514,54 @@ defmodule AlterneraProxy.Plugins.Store do
   end
 
   # The key the container would use, made on this exchange with the inputs
-  # in place of what the exchange has (`Store.CacheKey`). A response cache
-  # keeps one entry per Accept-Encoding, its key followed by a line break
-  # and the codings (`Runner.response_key/5`): the key is made as the
-  # lookup makes it, with no codings, and every entry it starts is removed.
-  defp operate(:invalidate, tenant, _key, opts, view, context) do
+  # in place of what the exchange has, by the host
+  # (`Provisional.Store.invalidate/4`).
+  defp operate(:invalidate, _tenant, _key, opts, inputs, context) do
     case Map.get(opts, :cache_target) do
-      %{ref: ref, key: template} = target when not is_nil(ref) ->
-        inputs =
-          Map.new(opts.inputs, fn {name, value} ->
-            {name, Template.resolve(value, view, allow_secret?: false)}
-          end)
+      nil ->
+        {:error, "store_invalid_value",
+         "cache #{inspect(opts.cache)} is not a cache container of this pipeline"}
 
-        response? = Map.get(target, :response?) == true
+      target ->
+        values = Map.new(opts.inputs, &{&1, Inputs.resolve(inputs, ["inputs", &1])})
 
-        {template, inputs} =
-          if response?,
-            do: {template <> "\n${accept_encoding}", Map.put(inputs, "accept_encoding", "")},
-            else: {template, inputs}
+        case Store.invalidate(context, target, values,
+               cache: opts.cache,
+               dry_run?: dry_run?(context)
+             ) do
+          {:ok, %{deleted: deleted, key: shown}} ->
+            {:ok, %{"deleted" => deleted, "key" => shown},
+             skipped(%{deleted: deleted, key: shown}, context)}
 
-        case CacheKey.resolve(template, key_data(view), inputs) do
           :unresolved ->
             {:ok, %{"deleted" => false}, %{deleted: false, reason: "key_unresolved"}}
 
-          {:ok, key} when response? ->
-            invalidate_variants(tenant, ref, key, opts, context)
-
-          {:ok, key} ->
-            invalidate(tenant, ref, key, opts, context)
+          {:error, reason} ->
+            store_error(reason, %{opts | store: opts.cache}, nil)
         end
-
-      _none ->
-        {:error, "store_invalid_value",
-         "cache #{inspect(opts.cache)} is not a cache container of this pipeline"}
     end
   end
 
-  defp operate(:delete, tenant, key, opts, _view, context) do
-    if dry_run?(context) do
-      deleted = match?({:ok, _value, _meta}, Store.get(tenant, {:named, opts.store}, key))
-      {:ok, %{"deleted" => deleted}, skipped(%{deleted: deleted}, context)}
-    else
-      case Store.delete(tenant, {:named, opts.store}, key) do
-        {:ok, deleted} -> {:ok, %{"deleted" => deleted}, %{deleted: deleted}}
-        {:error, reason} -> store_error(reason, opts, key)
-      end
+  defp operate(:delete, tenant, key, opts, _inputs, context) do
+    case Store.delete(tenant, opts.store, key, dry_run?: dry_run?(context)) do
+      {:ok, deleted} -> {:ok, %{"deleted" => deleted}, skipped(%{deleted: deleted}, context)}
+      {:error, reason} -> store_error(reason, opts, key)
     end
-  end
-
-  defp invalidate(tenant, ref, key, opts, context) do
-    shown = if match?({:named, _}, ref) and Limits.secret?(tenant, ref), do: "[secret]", else: key
-    entry_key = CacheKey.entry_key(ref, opts.cache, key)
-
-    if dry_run?(context) do
-      deleted = match?({:ok, _entry}, Store.lookup(tenant, ref, entry_key))
-
-      {:ok, %{"deleted" => deleted, "key" => shown},
-       skipped(%{deleted: deleted, key: shown}, context)}
-    else
-      case Store.delete(tenant, ref, entry_key) do
-        {:ok, deleted} ->
-          {:ok, %{"deleted" => deleted, "key" => shown}, %{deleted: deleted, key: shown}}
-
-        {:error, reason} ->
-          store_error(reason, %{opts | store: opts.cache}, key)
-      end
-    end
-  end
-
-  # `prefix` is the response key with its line break: the `key` output
-  # shows it without.
-  defp invalidate_variants(tenant, ref, prefix, opts, context) do
-    key = String.trim_trailing(prefix, "\n")
-    shown = if match?({:named, _}, ref) and Limits.secret?(tenant, ref), do: "[secret]", else: key
-    prefix = CacheKey.entry_key(ref, opts.cache, prefix)
-
-    result =
-      if dry_run?(context) do
-        case Store.entries(tenant, ref, prefix: prefix, limit: 1) do
-          {:ok, found, _meta} -> {:ok, found != []}
-          {:error, _reason} = error -> error
-        end
-      else
-        with {:ok, count} <- Store.delete_prefix(tenant, ref, prefix), do: {:ok, count > 0}
-      end
-
-    case result do
-      {:ok, deleted} ->
-        {:ok, %{"deleted" => deleted, "key" => shown},
-         skipped(%{deleted: deleted, key: shown}, context)}
-
-      {:error, reason} ->
-        store_error(reason, %{opts | store: opts.cache}, key)
-    end
-  end
-
-  defp key_data(view) do
-    request = Map.get(view, :request) || %{}
-
-    %{
-      request: request,
-      vars: Map.get(view, :vars) || %{},
-      steps: Map.get(view, :steps) || %{},
-      input: Map.get(view, :input),
-      path_params: Map.get(request, :path_params) || %{},
-      tenant_vars: Map.get(view, :tenant_vars)
-    }
   end
 
   # A value read from a store marked secret is recorded as a placeholder:
   # the variables the step writes carry the secret mark, and its `value`
-  # output is redacted (`Pipelines.StepVars`).
+  # output is redacted (`Provisional.Store`).
   defp secret(summary, tenant, opts) do
-    if Limits.secret?(tenant, {:named, opts.store}) do
+    if Store.secret?(tenant, opts.store) do
       vars =
         for %{to: %{in: :vars, name: name}} <- Map.get(opts, :targets, []),
             into: %{},
-            do: {name, StepVars.secret_mark()}
+            do: {name, Store.secret_mark()}
 
       Map.merge(summary, %{secret_outputs: true, header_vars: vars})
     else
       summary
-    end
-  end
-
-  # A dry run's put: what the write would have said, the if_absent check
-  # included.
-  defp dry_put(tenant, key, opts) do
-    if opts.if_absent and
-         match?({:ok, _value, _meta}, Store.get(tenant, {:named, opts.store}, key)) do
-      store_error(:store_key_exists, opts, key)
-    else
-      {:ok, %{"written" => true}, %{written: true, skipped: "dry_run"}}
     end
   end
 
@@ -651,10 +573,10 @@ defmodule AlterneraProxy.Plugins.Store do
   defp dry_run?(context),
     do: Map.get(context, :dry_run?) == true and is_nil(Map.get(context, :store_tenant))
 
-  defp mode_value(%{mode: :increment, by: by}, _view), do: {:ok, {:increment, by}}
+  defp mode_value(%{mode: :increment, by: by}, _inputs), do: {:ok, {:increment, by}}
 
-  defp mode_value(%{mode: mode, source: source}, view) do
-    with {:ok, value} <- source_value(source, view) do
+  defp mode_value(%{mode: mode, source: source}, inputs) do
+    with {:ok, value} <- source_value(source, inputs) do
       case {mode, value} do
         {:merge, %Jason.OrderedObject{values: values}} -> {:ok, {:merge, Map.new(values)}}
         {:merge, %{} = map} when not is_struct(map) -> {:ok, {:merge, map}}
@@ -664,14 +586,12 @@ defmodule AlterneraProxy.Plugins.Store do
     end
   end
 
-  defp source_value(nil, _view), do: {:ok, nil}
-  defp source_value({:json, value}, _view), do: {:ok, value}
+  defp source_value(nil, _inputs), do: {:ok, nil}
+  defp source_value({:json, value}, _inputs), do: {:ok, value}
+  defp source_value({:template, at}, inputs), do: {:ok, Inputs.resolve(inputs, at)}
 
-  defp source_value({:template, template}, view),
-    do: {:ok, Template.resolve(template, view, allow_secret?: false)}
-
-  defp source_value({:from, location}, view) do
-    case Location.read(location, view) do
+  defp source_value({:from, location}, inputs) do
+    case Inputs.read(inputs, location) do
       {:ok, value} ->
         {:ok, value}
 
@@ -679,10 +599,23 @@ defmodule AlterneraProxy.Plugins.Store do
         {:ok, nil}
 
       {:error, reason} ->
+        Logger.warning("Store step could not read the #{Location.describe(location)}: #{reason}")
+
         {:error, "unavailable",
          "the Store step could not read the #{Location.describe(location)}: #{reason}"}
     end
   end
+
+  # The host's own refusals of a name or a key are this step's
+  # `store_invalid_value`; the init and `writable/3` checked both first.
+  defp store_error(reason, opts, key) when reason in [:store_invalid_name, :store_reserved_key],
+    do: store_error(:store_invalid_value, opts, key)
+
+  # A cache target the host cannot use is no container of this pipeline.
+  defp store_error(:store_no_cache, opts, _key),
+    do:
+      {:error, "store_invalid_value",
+       "cache #{inspect(opts.cache)} is not a cache container of this pipeline"}
 
   defp store_error(reason, opts, key) do
     {:error, Atom.to_string(reason), describe_error(reason, opts.store, key)}
@@ -710,45 +643,6 @@ defmodule AlterneraProxy.Plugins.Store do
     do: "store #{store} did not answer on this instance"
 
   # -- metadata -----------------------------------------------------------------
-
-  @impl true
-  def templates(settings) when is_map(settings) do
-    inputs =
-      case Map.get(settings, "inputs") do
-        %{} = inputs -> for {_name, value} <- inputs, is_binary(value), do: {value, :plain}
-        _none -> []
-      end
-
-    for(
-      field <- ["key", "value", "default", "prefix"],
-      value = Map.get(settings, field),
-      is_binary(value),
-      do: {value, :plain}
-    ) ++ inputs
-  end
-
-  def templates(_settings), do: []
-
-  @impl true
-  def exchange_templates(settings) when is_map(settings) do
-    inputs =
-      case Map.get(settings, "inputs") do
-        %{} = inputs ->
-          for {name, value} <- inputs, is_binary(value), do: {"input #{name}", value}
-
-        _none ->
-          []
-      end
-
-    for(
-      field <- ["key", "value", "default", "prefix"],
-      value = Map.get(settings, field),
-      is_binary(value),
-      do: {field, value}
-    ) ++ inputs
-  end
-
-  def exchange_templates(_settings), do: []
 
   @impl true
   def settings_schema do
@@ -785,6 +679,9 @@ defmodule AlterneraProxy.Plugins.Store do
       %{
         key: "key",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "key",
         required: false,
         description:
           "The key, a template (`${path}`, `${var.<name>}`, …); every operation but list needs one. Keys over 1024 bytes are stored under their SHA-256."
@@ -792,18 +689,25 @@ defmodule AlterneraProxy.Plugins.Store do
       %{
         key: "value",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "value",
         required: false,
         description:
           "put, update replace and merge: the value, a template, or JSON written as it is (merge needs an object). Instead of `from`."
       },
-      Location.schema_field(
-        "from",
+      "from"
+      |> Location.schema_field(
         "put, update replace and merge: the place whose value is written, instead of `value`.",
         false
-      ),
+      )
+      |> Map.put(:role, :location),
       %{
         key: "default",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "default",
         required: false,
         description:
           "get: the value when the key is missing (a template or JSON; not written back). Without it a missing key fails with store_key_not_found."
@@ -854,6 +758,9 @@ defmodule AlterneraProxy.Plugins.Store do
       %{
         key: "prefix",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "prefix",
         required: false,
         description:
           "list: only keys that start with this text, a template. Without it every key."

@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # for itself (`Plugin.Provisional.Analysis.writes/2`), or writes every part
   # (fail-safe); `SecretPartsTest` fails for an installed plugin that does
   # neither, until someone decides its parts.
-  @known ~w(rewrite transform set script map request respond fail configuration authorize assert_caller call for_each return throttle rate_limit circuit_breaker close continue upstream store)
+  @known ~w(rewrite transform script map request respond fail configuration authorize assert_caller call for_each return throttle rate_limit circuit_breaker close continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -225,15 +225,6 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
     Enum.uniq(List.flatten(own) ++ row_parts(settings) ++ [:variables])
   end
 
-  # Each row names the place it writes (`Plugins.Set`).
-  defp writes("set", settings, _direction) do
-    for %{"to" => %{"in" => kind}} <- List.wrap(Map.get(settings, "values")),
-        part = Analysis.location_part(kind),
-        part != nil,
-        uniq: true,
-        do: part
-  end
-
   defp writes(id, settings, _direction) when id in ["request", "store"],
     do: Enum.uniq(row_parts(settings) ++ [:variables])
 
@@ -271,6 +262,9 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   @source_parts %{
     query: :url,
     path: :url,
+    url: :url,
+    method: :url,
+    upstream: :url,
     request_headers: :request_headers,
     request_body: :request_body,
     response_headers: :response_headers,

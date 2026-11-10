@@ -60,6 +60,22 @@ defmodule AlterneraProxy.Plugin.Location do
 
           {"in": "input", "name": "item_number"}
 
+    * `url` — the request's URL as it stands at the step, an earlier
+      rewrite included, read only: without a `name` the whole URL, with
+      one a part of it, `scheme`, `host` (the name alone, never with a
+      port), `port` (an integer), `path` or
+      `query` (the query string, without its `?`; missing when empty);
+
+          {"in": "url", "name": "host"}
+
+    * `method` — the request's method, read only;
+    * `upstream` — where the request will be sent, read only, by `name`
+      `url`: on a reverse site its upstream (scheme, host and port), on the
+      forward door the same as `url`. It is never missing while there is a
+      request.
+
+          {"in": "upstream", "name": "url"}
+
     * `outer` — an inner parameter of the pipelines around this one (an
       Outer pipeline parameter, spec 063 D6), write only, by `name`: held
       in the variables under `outer_key/0`, all of them together counted
@@ -128,10 +144,17 @@ defmodule AlterneraProxy.Plugin.Location do
     :path,
     :input,
     :outer,
-    :context
+    :context,
+    :url,
+    :method,
+    :upstream
   ]
   @kind_names Enum.map(@kinds, &Atom.to_string/1)
   @bodies [:request_body, :response_body]
+  # The kinds no step writes: the request line is written by the URL
+  # writes still to come, never through these.
+  @read_only [:error, :steps, :path, :input, :url, :method, :upstream]
+  @url_parts ~w(scheme host port path query)
 
   @framing_headers ["content-length", "transfer-encoding"]
   @max_name_bytes 256
@@ -160,6 +183,9 @@ defmodule AlterneraProxy.Plugin.Location do
           | :input
           | :outer
           | :context
+          | :url
+          | :method
+          | :upstream
 
   @typedoc """
   A parsed location: `name` for a query parameter, a header or a variable,
@@ -183,6 +209,9 @@ defmodule AlterneraProxy.Plugin.Location do
               path: JsonPath.segments() | nil
             }
           | %{in: :path, name: String.t()}
+          | %{in: :url, name: String.t() | nil}
+          | %{in: :method}
+          | %{in: :upstream, name: String.t()}
           | %{
               required(:in) => :input | :outer | :context,
               required(:name) => String.t(),
@@ -297,6 +326,38 @@ defmodule AlterneraProxy.Plugin.Location do
 
       {extra, _name} ->
         {:error, "path takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
+  def parse(%{"in" => "method"} = settings) do
+    case Map.keys(settings) -- ["in"] do
+      [] -> {:ok, %{in: :method}}
+      extra -> {:error, "method takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
+  def parse(%{"in" => "url"} = settings) do
+    case {Map.keys(settings) -- ["in", "name"], Map.get(settings, "name")} do
+      {[], name} when name in [nil, ""] ->
+        {:ok, %{in: :url, name: nil}}
+
+      {[], name} when name in @url_parts ->
+        {:ok, %{in: :url, name: name}}
+
+      {[], name} ->
+        {:error,
+         "url reads the whole URL or one of #{Enum.join(@url_parts, ", ")}, not #{inspect(name)}"}
+
+      {extra, _name} ->
+        {:error, "url takes no #{Enum.join(Enum.sort(extra), ", ")}"}
+    end
+  end
+
+  def parse(%{"in" => "upstream"} = settings) do
+    case {Map.keys(settings) -- ["in", "name"], Map.get(settings, "name")} do
+      {[], "url"} -> {:ok, %{in: :upstream, name: "url"}}
+      {[], name} -> {:error, "upstream reads its url, not #{inspect(name)}"}
+      {extra, _name} -> {:error, "upstream takes no #{Enum.join(Enum.sort(extra), ", ")}"}
     end
   end
 
@@ -481,6 +542,7 @@ defmodule AlterneraProxy.Plugin.Location do
   @doc "A parsed location back in its stored form."
   @spec to_settings(t()) :: map()
   def to_settings(%{in: :response_status}), do: %{"in" => "response_status"}
+  def to_settings(%{in: :method}), do: %{"in" => "method"}
   def to_settings(%{in: :error, name: name}), do: %{"in" => "error", "name" => name}
 
   def to_settings(%{in: :steps, id: id, output: output} = location) do
@@ -506,8 +568,9 @@ defmodule AlterneraProxy.Plugin.Location do
   or `:exchange` for a variable, the error, a step output and an input.
   """
   @spec side(t()) :: :request | :response | :exchange
-  def side(%{in: kind}) when kind in [:query, :request_headers, :request_body, :path],
-    do: :request
+  def side(%{in: kind})
+      when kind in [:query, :request_headers, :request_body, :path, :url, :method, :upstream],
+      do: :request
 
   def side(%{in: kind}) when kind in [:response_headers, :response_body, :response_status],
     do: :response
@@ -541,9 +604,8 @@ defmodule AlterneraProxy.Plugin.Location do
   """
   @spec allowed(t(), :request | :response | :answer, :read | :write) ::
           :ok | {:error, String.t()}
-  def allowed(%{in: kind} = location, _direction, :write)
-      when kind in [:error, :steps, :path, :input],
-      do: {:error, "the #{describe(location)} is read only"}
+  def allowed(%{in: kind} = location, _direction, :write) when kind in @read_only,
+    do: {:error, "the #{describe(location)} is read only"}
 
   def allowed(%{in: :outer, name: name} = location, _direction, :read),
     do:
@@ -653,6 +715,10 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   def describe(%{in: :path, name: name}), do: "path parameter #{name}"
+  def describe(%{in: :url, name: nil}), do: "URL"
+  def describe(%{in: :url, name: part}), do: "URL #{part}"
+  def describe(%{in: :method}), do: "method"
+  def describe(%{in: :upstream}), do: "upstream URL"
   def describe(%{in: :request_body, path: nil}), do: "request body"
   def describe(%{in: :response_body, path: nil}), do: "response body"
 
@@ -685,7 +751,8 @@ defmodule AlterneraProxy.Plugin.Location do
       "of the pipeline, passed by a caller or, for an inner parameter, written by the " <>
       "pipelines inside it), the parameter's `name` and an optional `path` inside it; for " <>
       "`outer` (write only: an inner parameter of the pipelines around this one, " <>
-      "which they read as `input` after their Continue), the parameter's `name`."
+      "which they read as `input` after their Continue), the parameter's `name`; " <>
+      "`url`, `method` and `upstream` read the request line (see the location kinds)."
   end
 
   ## Reading
@@ -704,6 +771,13 @@ defmodule AlterneraProxy.Plugin.Location do
 
       response ->
         if is_integer(status_of(response)), do: {:ok, status_of(response)}, else: :missing
+    end
+  end
+
+  def read(%{in: kind} = location, view) when kind in [:url, :method, :upstream] do
+    case view.request do
+      nil -> {:error, "the request is not available"}
+      request -> request_line(location, request)
     end
   end
 
@@ -813,6 +887,66 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
+  # The request line as the request stands: its own fields, which a rewrite
+  # keeps in step with its `:url` (the host read without the port a rewrite
+  # may leave on `:host`), else the URL's parts.
+  defp request_line(%{in: :method}, request), do: present(Map.get(request, :method))
+  defp request_line(%{in: :url, name: nil}, request), do: present(Map.get(request, :url))
+
+  defp request_line(%{in: :url, name: "port"}, request) do
+    case Map.get(request, :port) || uri(request).port do
+      port when is_integer(port) -> {:ok, port}
+      _none -> :missing
+    end
+  end
+
+  defp request_line(%{in: :url, name: "scheme"}, request),
+    do: present(Map.get(request, :scheme) || uri(request).scheme)
+
+  defp request_line(%{in: :url, name: "host"}, request),
+    do: present(bare_host(Map.get(request, :host)) || uri(request).host)
+
+  defp request_line(%{in: :url, name: "path"}, request),
+    do: present(Map.get(request, :path) || uri(request).path)
+
+  defp request_line(%{in: :url, name: "query"}, request),
+    do: present(Map.get(request, :query_string) || uri(request).query)
+
+  # On a reverse site the door sets `:upstream_url`; elsewhere the request
+  # goes where its URL says.
+  defp request_line(%{in: :upstream}, request) do
+    case Map.get(request, :upstream_url) do
+      url when is_binary(url) and url != "" -> {:ok, url}
+      _none -> request_line(%{in: :url, name: nil}, request)
+    end
+  end
+
+  # A rewrite to a port that is not the scheme's default keeps the port on
+  # `:host` (`backend:8080`, as the `Host` header carries it); the host is
+  # the name alone, an IPv6 address without its brackets, as the URL's.
+  defp bare_host(host) when is_binary(host) do
+    case Regex.run(~r/^\[([^\]]+)\](?::\d+)?$/, host) do
+      [_whole, address] -> address
+      nil -> Regex.replace(~r/^([^:]+):\d+$/, host, "\\1")
+    end
+  end
+
+  defp bare_host(_host), do: nil
+
+  defp uri(request) do
+    case Map.get(request, :url) do
+      url when is_binary(url) -> URI.parse(url)
+      _none -> %URI{}
+    end
+  end
+
+  defp present(value) when is_binary(value) and value != "", do: {:ok, value}
+
+  defp present(value) when is_atom(value) and value not in [nil, true, false],
+    do: {:ok, Atom.to_string(value)}
+
+  defp present(_none), do: :missing
+
   defp read_path(body, path) do
     case JsonPath.decode(body) do
       {:ok, json} ->
@@ -918,12 +1052,30 @@ defmodule AlterneraProxy.Plugin.Location do
   Writes `value` to a location: `{:ok, view}` with the view changed, or
   `{:error, reason}` (a body that is not held or not JSON, a header value
   with a line break, a variable over its limits). `nil` is not a value:
-  the caller leaves the location as it is.
+  the caller leaves the location as it is. `:remove` is not a value
+  either: written to a named request or response header it removes the
+  header, every spelling of it, and is refused anywhere else.
   """
   @spec write(t(), term(), view()) :: {:ok, view()} | {:error, String.t()}
   def write(_location, nil, _view), do: {:error, "no value to write"}
 
-  def write(%{in: kind} = location, _value, _view) when kind in [:error, :steps, :path, :input],
+  def write(%{in: kind, name: name}, :remove, view)
+      when kind in [:request_headers, :response_headers] and is_binary(name) do
+    with :ok <- check_not_framing(name),
+         {:ok, head} <- head_for_write(view, kind) do
+      wanted = String.downcase(name)
+
+      headers =
+        Map.reject(head.headers || %{}, &(String.downcase(to_string(elem(&1, 0))) == wanted))
+
+      {:ok, put_head(view, kind, %{head | headers: headers})}
+    end
+  end
+
+  def write(location, :remove, _view),
+    do: {:error, "only a named header can be removed, not the #{describe(location)}"}
+
+  def write(%{in: kind} = location, _value, _view) when kind in @read_only,
     do: {:error, "the #{describe(location)} is read only"}
 
   # The values written to Outer pipeline parameters count as one variable

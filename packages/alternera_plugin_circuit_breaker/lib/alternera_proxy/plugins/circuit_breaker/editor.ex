@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker.Editor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.CircuitBreaker
   alias AlterneraProxy.Plugins.CircuitBreaker.Gate
 
@@ -122,7 +123,7 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker.Editor do
       value == "fail" ->
         changed(socket, settings, Map.delete(settings, "on_refusal"))
 
-      value in CircuitBreaker.on_refusal_values() ->
+      value in CallAdapter.on_refusal_values() ->
         changed(socket, settings, Map.put(settings, "on_refusal", value))
 
       true ->
@@ -335,10 +336,10 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker.Editor do
 
   # A stored value the save refuses (`CircuitBreaker.init/1`), said here.
   defp on_refusal_errors(%{"on_refusal" => value}) do
-    if value in CircuitBreaker.on_refusal_values(),
+    if value in CallAdapter.on_refusal_values(),
       do: [],
       else: [
-        "on_refusal is #{Enum.map_join(CircuitBreaker.on_refusal_values(), " or ", &inspect/1)}"
+        "on_refusal is #{Enum.map_join(CallAdapter.on_refusal_values(), " or ", &inspect/1)}"
       ]
   end
 

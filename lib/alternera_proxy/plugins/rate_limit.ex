@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Plugins.RateLimit do
         "settings" => %{"requests" => 10, "per_seconds" => 1, "burst" => 20,
                         "key" => "${caller.key}"}}
 
-  `key` is a template (`${caller.key}` by default; `${client_ip}`,
+  `key` is a plain template (`${caller.key}` by default; `${client_ip}`,
   `${path}`, `${var.<name>}` for a header a Set step read, a plain tenant
   variable), resolved per request; a key that resolves empty is one key
   that every such request shares, so callers with no caller key (the
@@ -16,12 +16,17 @@ defmodule AlterneraProxy.Plugins.RateLimit do
   own, `step:<pipeline_id>/<step_id>`, so two steps never share counts,
   and a usage plan's counts are apart from every step's.
 
-  Over the rate the step fails `rate_limited`, error.status 429, and the
-  answer's `Retry-After` says when the key may pass again; a try's catch
-  or On error may answer otherwise. A dry run, a preview and a pipeline
-  test count nothing and pass.
+  Over the rate the step refuses `rate_limited` (`refuses:`), status 429,
+  and the answer's `Retry-After` says when the key may pass again: with
+  `on_refusal` `fail` (the default) the step fails, and a try's catch or
+  On error may answer otherwise; with `skip_to_after` it answers the
+  refusal at once, early, as a Respond step in Before does (it has no
+  Close for After to run from below). A dry run, a preview and a pipeline test count nothing
+  and pass (`previews: :skip`).
 
-  The rate is counted per node.
+  It is written as `call/3` and counts through `Plugin.Provisional.Rate`,
+  which the proxy answers with `Proxy.CallerLimits.Rate`. The rate is
+  counted per node.
   """
 
   use AlterneraProxy.Plugin,
@@ -30,12 +35,14 @@ defmodule AlterneraProxy.Plugins.RateLimit do
     name: "Rate limit",
     description:
       "Refuses a request at once (429, Retry-After) when its key, the caller by default, is over a rate of requests per period.",
-    feature: nil
+    feature: nil,
+    refuses: %{"rate_limited" => 429},
+    previews: :skip,
+    exchange: true
 
-  alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Proxy.CallerLimits.Fields
-  alias AlterneraProxy.Proxy.CallerLimits.Rate
+  alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Provisional.Rate
 
   @keys ~w(requests per_seconds burst key)
   @default_key "${caller.key}"
@@ -55,7 +62,10 @@ defmodule AlterneraProxy.Plugins.RateLimit do
       {:ok,
        %{
          rate: %{requests: requests, per_seconds: per_seconds, burst: burst || requests},
-         key: key
+         key: key,
+         # Where its template is in the signature: the settings', or the
+         # default's (`signature/2`).
+         key_at: if(key == Map.get(settings, "key"), do: ["key"], else: [])
        }}
     else
       {:error, message} -> {:error, [message]}
@@ -96,54 +106,39 @@ defmodule AlterneraProxy.Plugins.RateLimit do
   defp key(_key), do: {:error, "the key must be text"}
 
   @impl true
-  def requirements(_opts), do: [:request]
-
-  @impl true
   def sides, do: [:request]
 
-  # The key template reads the exchange (`${caller.key}`, `${var.…}`), so
-  # the context carries its view.
+  # The key is a plain template (never a secret): the one the settings
+  # hold, or, for none or an empty one, the default, which the schema
+  # cannot say. It comes from no setting, so its `at` is `[]`.
   @impl true
-  def exchange?(_opts), do: true
+  def signature(settings, derived) do
+    case is_map(settings) && Map.get(settings, "key") do
+      key when is_binary(key) and key != "" ->
+        derived
 
-  @impl true
-  def request(request, _opts, %{dry_run?: true}), do: {:cont, request}
-  def request(request, _opts, %{test_run?: true}), do: {:cont, request}
-
-  def request(request, opts, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-    key = Template.resolve(opts.key, view, allow_secret?: false)
-    bucket = "step:#{Map.get(context, :pipeline_id)}/#{Map.get(context, :step)}"
-
-    case Rate.check({Map.get(context, :tenant_id), bucket, key}, opts.rate, Rate.now()) do
-      {:ok, _state} ->
-        {:cont, request}
-
-      {:refuse, retry_ms, _state} ->
-        {:error, "rate_limited", "over the rate of #{describe_rate(opts.rate)}",
-         %{status: 429, retry_after_ms: Fields.seconds(retry_ms) * 1000}}
+      _none ->
+        default = %{text: @default_key, at: [], secrecy: :plain, label: nil}
+        %{derived | templates: derived.templates ++ [default]}
     end
   end
 
+  # A dry run, a preview and a pipeline test count nothing and pass
+  # (`previews: :skip`): `call/3` runs on traffic only.
   @impl true
-  def templates(settings) when is_map(settings) do
-    case Map.get(settings, "key") do
-      key when is_binary(key) and key != "" -> [{key, :plain}]
-      _ -> []
+  def call(inputs, opts, context) do
+    key = Inputs.resolve(inputs, opts.key_at)
+
+    case Rate.check(context, key, opts.rate) do
+      :ok ->
+        {:ok, []}
+
+      {:refuse, retry_ms} ->
+        # Retry-After is whole seconds; the refusal says when, rounded up.
+        {:refuse, "rate_limited", "over the rate of #{describe_rate(opts.rate)}",
+         max(div(retry_ms + 999, 1000), 1) * 1000}
     end
   end
-
-  def templates(_settings), do: []
-
-  @impl true
-  def exchange_templates(settings) when is_map(settings) do
-    case Map.get(settings, "key") do
-      key when is_binary(key) -> [{"key", key}]
-      _ -> []
-    end
-  end
-
-  def exchange_templates(_settings), do: []
 
   @impl true
   def editor, do: {:builtin, :rate_limit}
@@ -175,6 +170,9 @@ defmodule AlterneraProxy.Plugins.RateLimit do
       %{
         key: "key",
         type: :string,
+        role: :template,
+        secrecy: :plain,
+        template_label: "key",
         required: false,
         description:
           "What is counted apart, a template (`${caller.key}` by default, `${client_ip}`, `${var.<name>}`; never a secret), at most #{@max_key_bytes} bytes. A key that resolves empty is one key shared by every such request."
@@ -183,7 +181,11 @@ defmodule AlterneraProxy.Plugins.RateLimit do
   end
 
   @impl true
+  # The settings as stored carry `on_refusal`, which the SDK takes off
+  # before `init/1` sees them (`Plugin.CallAdapter.pop_on_refusal/1`).
   def describe(settings) when is_map(settings) do
+    {_on_refusal, settings} = CallAdapter.pop_on_refusal(settings)
+
     case init(settings) do
       {:ok, %{rate: rate, key: key}} -> "Rate limit: #{describe_rate(rate)} per #{key}"
       {:error, _errors} -> "Rate limit"
@@ -196,7 +198,4 @@ defmodule AlterneraProxy.Plugins.RateLimit do
     base = "#{n} per #{s} s"
     if b == n, do: base, else: base <> ", burst #{b}"
   end
-
-  @impl true
-  def raises(_settings), do: ["rate_limited"]
 end

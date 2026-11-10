@@ -999,7 +999,7 @@ error is listed as a request step, as `FlowCheck` checks it.
 `Pipelines.PluginRegistry` is the registry: two compiled-in lists and one
 configured list. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
-`Plugins.Set`, `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
+`Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
@@ -1039,10 +1039,10 @@ match. The core has no clause for such a plugin's editor, so its
 `editor/0` returns its LiveComponent module, and
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
 `{:builtin, id}` it has no clause for would fail there, which is why the
-boot check refuses it first. `Plugins.Map` and `Plugins.Validate` do the
-same, because their editors are in their packages, and so do
-`Plugins.Script` and `Plugins.Set`, whose editors sit beside them under
-`lib/alternera_proxy/plugins/` and name no web module (`assets/css/app.css`
+boot check refuses it first. `Plugins.Map`, `Plugins.Validate` and
+`Plugins.Set` do the same, because their editors are in their packages,
+and so does `Plugins.Script`, whose editor sits beside it under
+`lib/alternera_proxy/plugins/` and names no web module (`assets/css/app.css`
 has a `@source` line for `plugins/*/editor.ex`, since Tailwind scans
 `lib/alternera_proxy_web` and the packages). What such an
 editor tells the pipeline editor beyond its settings, and the editor
@@ -1237,28 +1237,38 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. Its request
-  phase never changes the message: it returns the parsed values as
-  directives and as `summary.overrides`.
+  After. A failure no step raised carries none. It is written as
+  `call/3` and its signature touches nothing, so it runs in the request
+  head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
+  overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
+  passes to the runner as the phase's `directives`.
 * *Authorize* (`authorize`, feature `auth_profiles`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
-  `init/1` accepts `%{}` and refuses anything else. Its `request/3`
-  builds the URL the request goes to: on a reverse site the site's
-  upstream, which both doors put on the pipeline request as
-  `upstream_url` (`with_upstream_url/2`, from `fixed_upstream`; the
+  `init/1` accepts `%{}` and refuses anything else. It is written as
+  `call/3` with `exchange: true`; its `signature/2` adds the reads
+  `upstream.url` and the URL's `scheme`, `host`, `port` and `path`, and
+  the write of the `Authorization` request header, so it runs in the
+  request head. `upstream.url` is where the request goes: on a reverse
+  site the site's upstream, which both doors put on the pipeline request
+  as `upstream_url` (`with_upstream_url/2`, from `fixed_upstream`; the
   request's own scheme, host and port are the client-facing ones there),
-  elsewhere the request as it stands at the step (`scheme://host:port/`
-  from the request map, so an earlier Rewrite counts, else its `url`);
-  it asks `Testing.AuthHostMatcher.match_url/2` for
-  the tenant's profile. A request to that profile's own token URL
-  (scheme, host, port and path; the URL's `{{NAME}}` resolved from global
-  variables) goes on unchanged with `summary.token_request`: the token
-  fetch goes out through the forward door (`Testing.AuthTokenFetcher`),
-  so with the token endpoint on the API's host it meets the step, which
-  would otherwise wait on its own fetch in `AuthTokenCache` until the
-  internal client's timeout. Any other request gets the token in its headers with
-  `Testing.AuthTokenCache.authorize/5` (environment `nil`, so the
-  profile's `{{NAME}}` resolve from global variables). The matcher's list
+  elsewhere the request's URL as it stands at the step. The URL's parts
+  make the request's own URL (`scheme://host:port` and the path, `/` for
+  none). It asks `Plugin.Provisional.Credentials.authorization/3` with
+  both, which the proxy answers in `Plugins.PluginHost.Credentials`: it
+  asks `Testing.AuthHostMatcher.match_url/2` for the tenant's profile for
+  the target. A request to that profile's own token URL (scheme, host,
+  port and path; the URL's `{{NAME}}` resolved from global variables) is
+  `{:token_request, name}`, and the step writes nothing, with
+  `summary.token_request`: the token fetch goes out through the forward
+  door (`Testing.AuthTokenFetcher`), so with the token endpoint on the
+  API's host it meets the step, which would otherwise wait on its own
+  fetch in `AuthTokenCache` until the internal client's timeout. Any
+  other request gets the header's value from
+  `Testing.AuthTokenCache.authorize_timed/5` (environment `nil`, so the
+  profile's `{{NAME}}` resolve from global variables), and the step
+  writes it to the `Authorization` header, which keeps the spelling of
+  one the request already has. The matcher's list
   and the token cache are per node, so `AuthProfile` broadcasts a committed
   change on `auth_profiles:changes` and `AuthTokenCache` drops the copies on
   every node: the tokens and the list on a change, the list alone on a
@@ -1268,22 +1278,21 @@ does not name `sdk:`.
   that missed a message. A refresh-token fetch holds a per-profile advisory
   lock from reading the row to saving its successor, in a transaction with
   a 30-second `lock_timeout`, so two nodes never present one token. The
-  authorize call returns the
-  `Authorization` key, in the case the headers carry it, as a
-  `redact_headers` directive, the one a Configuration step's list
+  step's directives hold `redact_headers: ["Authorization"]` (redaction
+  compares names in any case), the one a Configuration step's list
   produces, so the recording redacts the header whether or not the
-  tenant redacts, and `summary.auth_profile`, the profile's name, with
-  `summary.outbound_us` when a token was fetched
-  (`AuthTokenCache.authorize_timed/5`; a cached token or a remembered
-  failure adds none). In a
-  preview (`dry_run?` in the context) it fetches no token and writes
-  `(token of auth profile "<name>")` instead. No
+  tenant redacts; its summary holds `auth_profile`, the profile's name,
+  with `outbound_us` when a token was fetched (a cached token or a
+  remembered failure adds none). In a
+  preview (`dry_run?` in the context) the host fetches no token and
+  answers `(token of auth profile "<name>")` instead. No
   profile (`:nomatch`) is `{:error, "auth_failed", message}`, and no
-  token the same with `%{outbound_us: time}` as a fourth element,
-  the message naming the profile or the URL's scheme, host and port
-  only, so the request is not forwarded without its token. The fetch joins
-  the exchange's trace (`trace_id`, else the request's id). Outside a
-  preview it also returns the directive `authorization_renewal`
+  token the same with `%{outbound_us: time}` as a fourth element (a
+  failure key of the model), the message naming the profile or the
+  URL's scheme, host and port only, so the request is not forwarded
+  without its token. The fetch joins the exchange's trace (the trace id
+  of the context's `exchange_request`, else its id). Outside a preview
+  the host's answer also carries the directive `authorization_renewal`
   (`Proxy.AuthRenewal.directive/2`), by which the door renews the token
   when the upstream answers 401 and sends the request again
   (<<streaming-path>>).
@@ -1639,11 +1648,17 @@ step per request.
   `body` and `content_type`, the last one set winning, and the `stop`
   in its exchange as `run_response/3` does.
 
-A Respond or Fail step (`any_phase?/1`) runs in the head phase of its
+A Respond or Fail step (`any_phase: true`) runs in the head phase of its
 section unless an earlier step of its side runs in the body phase; it
-then runs in the body phase, after that step. One side's sections run as
-one list, so `prepare_sections/2` hands what the walk of one section
-passed (`body_seen?`, `late_vars`) to the next: Before to an
+then runs in the body phase, after that step. `Prepare` reads this flag
+and the step's other traits (`stoppable?`, `run_in_task?`,
+`body_required?`, `body_handles?`, `exchange?`) through
+`Plugin.Shape.flag/4`, which answers them for a `call/3` plugin from its
+`use` options (`any_phase: true`, …,
+xref:plugins.adoc#plugin-sdk-call-shape[the plugin model]); such a plugin's
+step whose signature touches nothing runs in its side's head phase. One
+side's sections run as one list, so `prepare_sections/2` hands what the
+walk of one section passed (`body_seen?`, `late_vars`) to the next: Before to an
 Implementation of own steps, and in a called pipeline on to After. A
 Respond of the Implementation that reads what a Before body step wrote
 waits for it. A phase-neutral step
@@ -1761,22 +1776,35 @@ A `throttle` and a `circuit_breaker` gate no phase. `prepare_guard/5`
 prepares their steps as a try's body and builds the container's `guard`:
 the tenant, the name (the container's `name`, or `"<pipeline id>/<node id
 or path>"` when it has none) and its settings with their defaults
-(`Pipelines.Guards.settings/2`). `visit_guard/2` walks the steps with the
-guard pushed onto the exchange's `guards` (innermost first) and puts the
-list back after them, so a step's context carries every guard around it
-(`run_step_ready/6`), and a callee of a Call, For each or a script's
-`pipeline.call` inherits them, since its frame shares the exchange.
+(`Pipelines.Guards.settings/2`), and its `wrapper`: the plugin of its kind
+(`PluginRegistry.fetch/1` of `"throttle"` or `"circuit_breaker"`), a
+holding plugin (xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and
+`leave/3`]), prepared by its `init/1` from the container's settings with
+the name resolved, as `{module, opts}` (`guard_wrapper/3`). When that
+fails, which the save's check should have prevented, it is logged and the
+wrapper is `{Pipelines.Guards.Unprepared, kind}`, which refuses every call
+with its kind's refusal, so the container never lets a call through
+ungated. `visit_guard/2` walks the steps with the wrapper pushed onto the
+exchange's `guards` (innermost first) and puts the list back after them,
+so a step's context carries every guard around it (`run_step_ready/6`),
+and a callee of a Call, For each or a script's `pipeline.call` inherits
+them, since its frame shares the exchange.
 Three kinds of step read the list. A plugin's call out
 (`Plugin.Provisional.Outbound.call/3`, `Pipelines.OutboundCall.request/3`)
 passes it once per call, as one attempt below
 (xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]).
 `Plugins.Request` calls out, and its
 `follow/6` passes each attempt and each redirect hop through
-`Guards.enter/3` before `ForwardCall.request/2` and reports what came back
-with `Guards.leave/2`, waiting no longer than the step's time left. A
-call refused there fails `throttled` (status 429) or `circuit_open`
-(503), with `retry_after_ms` (`Guards.refusal/2`), and is not sent; the time spent waiting goes on the call's record as
-`waited_ms`. Apart from the guards, the step's own retry waits at least
+`CallAdapter.enter_all/2` before `ForwardCall.request/2` and reports what
+came back with `CallAdapter.leave_all/3`, waiting no longer than the
+step's time left. `enter_all/2` enters the wrappers in the order of their
+plugins' `exchange_opener/0` `rank`, so every breaker (1) before any
+throttle (2) and an open circuit refuses before a throttle spends a turn,
+with `per_call?: true` in the context, and on a refusal gives back what it
+entered as `:not_sent`. A call refused there fails `throttled` (status
+429) or `circuit_open` (503), the status the refusing plugin's `refuses:`
+gives, with `retry_after_ms`, and is not sent; the time spent waiting goes
+on the call's record as `waited_ms`. Apart from the guards, the step's own retry waits at least
 the `Retry-After` of a 429 or 503 before the next attempt, and stops
 retrying when that runs past its deadline.
 
@@ -1799,14 +1827,15 @@ and keeps the map in `:persistent_term`. Before that, at compile time (the
 MCP tool descriptions list a container's fields) or in a task that does
 not start the application, the configured modules answer unchecked.
 
-The facade keeps its signatures, so the containers and the
+The facade keeps its signatures, so the containers' checks and the
 editors call it as before: `setting_keys/1`, `setting_errors/2` and
 `settings/2` dispatch on the kind; `default/1` and `limit/1` ask each
 kind for the key (the two kinds' keys are apart but for `name`, which has
 neither); `failure_kinds/0` and `default_failures/0` ask the breaker; and
 `refusal/2` asks the kind that refuses with the type (`throttled`,
-`circuit_open`). The order across the kinds is the facade's own:
-`enter/3` splits the guards by kind, asks the breaker's gate for every
+`circuit_open`). Its `enter/3`, `leave/2` and `refusal/2` are no longer
+on the traffic path, which enters the containers' plugins instead (above),
+and keep the same order across the kinds: `enter/3` splits the guards by kind, asks the breaker's gate for every
 breaker first, so an open circuit refuses before a throttle spends a
 turn, then the throttle's gate for every throttle in the time left, and
 when a throttle refuses it leaves the breakers' passes `:not_sent`, which
@@ -1836,9 +1865,31 @@ below; a raise there is logged with the step and the plugin and adds
 nothing, since nothing the client gets depends on the release, and the
 plugin's `{:ok, summary}` goes on the Close's outcome.
 
-The Throttle and Circuit breaker steps in Before are such plugins
-(xref:plugins.adoc#throttle-step[Throttle],
+A plugin of the model that defines `leave/3` holds too: its adapter answers the hold
+(`{:hold, {:entered, state}, summary}`, or `:none` for a preview it does
+not call) and hands `state` to the plugin's `leave/3` on release
+(`Plugin.Shape.release/4`). The Throttle and Circuit breaker steps in
+Before are such plugins (xref:plugins.adoc#throttle-step[Throttle],
 xref:plugins.adoc#circuit-breaker-step[Circuit breaker]).
+
+A holding step that answers in its `call/3` returns
+`{:answer_below_close, answer, summary}` to the runner, and
+`answered_below_close/4` answers with it as a refusal that skips to After
+does: the summary carries `skipped_to`, its Close's path; with no Close
+it is an ordinary answer. At the Close, its `leave/3` may ask to see the
+response body (`{:observe_body, {module, state}, summary}`, which only
+`closing_hold/3` accepts; elsewhere it is logged and its summary kept):
+`observe_body/3` keeps the observer in the exchange's `decisions` as
+`{:body_observer, …}` with `once`, an `:atomics` of its own, and `local?`
+when the answer was made on the request side, with that answer's `head`
+as it reached the Close (`answer_head/1`); it rides the response cache's
+fills (<<response-fill-observers>>). A release at a Close reads the
+exchange there: `closing_view/1` is the response-side view
+(`head_view/2`), which `release_hold/4` puts in the context as `view`,
+and the hold carries the step's signature from `held/5`, so the
+plugin's `leave/3` gets `inputs` over them
+(xref:plugins.adoc#plugin-sdk-around-shape[the plugin model]); a release
+anywhere else has no view.
 
 Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
 id}`), which returns `{:release, of}` on the response head; `released/3`
@@ -1879,7 +1930,9 @@ answers with the error's answer (`fail_closed_answer/3`: 429 or 503 and
 pipeline's own (`own_answer?/1`), so `answered_own` is set as for an
 Implementation's answer, and `answered_below` carries the Close's path:
 `side_nodes/2` walks only the After steps below it, for the head and the
-body phase alike. A step with no Close to land below fails instead. The
+body phase alike. A step with no Close to land below (a Rate limit, which
+holds nothing) answers early instead, as a Respond step in Before does,
+with no `skipped_to`. The
 pipelines outside it run their response sides as on any answer.
 
 Holds whose Close did not run are given back (`release_holds/2`,
@@ -1891,7 +1944,10 @@ nothing:
   request side's answer: the On error that answered and those inside
   it, or all when none answered, as `:not_sent`;
 * in `abandon_response_fills/1`, which the doors call on every way out,
-  as `:not_sent`.
+  as `:not_sent`. It also aborts every body observer still in the
+  exchange's `decisions` with `"abandoned"` (`ResponseFill.abandon/2`);
+  one a door already finished or aborted is not called again
+  (<<response-fill-observers>>).
 
 A turn whose owner exits is given back on its `:DOWN`, so a connection
 that closes ends what it held.
@@ -2403,7 +2459,7 @@ so the callee's body steps read what its head steps made.
 The callee is walked with `walk_nodes/2`, which passes on a status
 `walk/2` turns into the end of the section: `{:return, value, frame}`,
 from a Return step (`Plugins.Return`, any-phase, `{:return, value}` from
-each callback; `returned/3`), which stops every container around it. A
+its `call/3`; `returned/3`), which stops every container around it. A
 Return in a pipeline that is not being called therefore ends its side's
 walk: in Before the pivot still runs, among an Implementation's own steps
 `building` holds what the steps before it wrote. The call's result is the
@@ -3345,7 +3401,12 @@ and written as one of 100..599) and `%{in: :error, name: field}` (the
 error a catch or On error handles, `type`, `message`, `step_id`,
 `status`, `target`, `attempt`, `step`, `request`, `response` or `answer`;
 read only, missing
-elsewhere), stored as `{"in",
+elsewhere), and the request line, read only: `%{in: :url, name: part |
+nil}` (the whole `:url`, or its `scheme`, `host`, `port`, `path` or
+`query`, read from the request's own fields, which a rewrite keeps in
+step with `:url`, else from the parsed URL), `%{in: :method}` and
+`%{in: :upstream, name: "url"}` (the door's `:upstream_url` on a reverse
+site, else `:url`), stored as `{"in",
 "name" | "path"}` and checked by `Location.parse/1`: a header name must be a token (`H1Grammar.token?/1`),
 a variable name `[A-Za-z_][A-Za-z0-9_]{0,63}`, a name at most 256 bytes,
 and any other key is refused. `Location.allowed/3` bounds a location by
@@ -3375,7 +3436,10 @@ since `header_vars` marks whole variables. A Variable condition's `path`
 (`Matcher`) reads the same way, checked as text at save. A write keeps a header's existing spelling and value
 shape (a list on a `Proxy.Response` or where the value already is one),
 drops its other spellings, refuses `Content-Length` and
-`Transfer-Encoding` and a value with a control character but a tab; a
+`Transfer-Encoding` and a value with a control character but a tab;
+the value `:remove` (Assert caller's, for a skipped anonymous caller)
+drops a named request or response header in every spelling and is
+refused at any other location; a
 query write replaces the parameter where it first stands, drops its
 repeats, appends a new one, and rewrites `:url` to match; a body path
 write goes through `JsonPath.put/3` (an empty body starts as an object);
@@ -3397,7 +3461,8 @@ the view into Lua tables in the call process, read by the script or not,
 so all of them count, not only those the source names.
 
 A plugin opts in with `exchange?/1` (the default, from `use
-AlterneraProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
+AlterneraProxy.Plugin`, is false; a `call/3` plugin's signature answers it,
+or its `exchange: true`, as Return, Fail, Respond and Rate limit say): `Runner.prepare_with/5` stores it, and
 `keeps_request_body?/1` when the plugin has one, on the prepared step as
 `exchange?` and `keeps_request_body?`, so the compiler embeds both. Only
 a step with `exchange?: true` gets `:view` in its context, built per call.
@@ -3884,7 +3949,7 @@ door, a mock's response steps included) in `Runner`'s `responded/4`
 response body in `Runner.run_body/6`, whose result
 `BodyRewrite.rewrite/7` both encodes for the client and reports as the
 decoded body to record; what a streamed response step writes before and
-after the body in `Runner`'s `plan_filter/5` and `stream_finish/1`
+after the body in `Runner`'s `plan_filter/6` and `stream_finish/1`
 (the body between passes as it came); a response header value a step
 wrote in `ResponsePipelineTransforms.apply_recorded/4`, the upstream's
 own values left as they came. The exchange's `response` keeps the
@@ -4183,9 +4248,10 @@ failed condition is `false, err`. A real failure raises
 step error of that type. `env_state/4` gives each run
 `%{tenant_id, dry_run?}` through a private slot.
 
-*Secret stores.* A get from a store whose StoreConfig says `secret`
-marks the variables it writes with `"$secret"` in `header_vars` and sets
-`secret_outputs: true` in its summary. `StepVars` then records and shows
+*Secret stores.* A get or a list from a store whose StoreConfig says
+`secret` (`Provisional.Store.secret?/2`) marks the variables its To rows
+write with `"$secret"` (`Provisional.Store.secret_mark/0`) in
+`header_vars` and sets `secret_outputs: true` in its summary. `StepVars` then records and shows
 those variables and the step's `value` output as `[secret store value]`.
 A Lua read is not marked.
 
@@ -4320,11 +4386,14 @@ flight to its lead time, or to the monitor when the connection closes.
 
 *Invalidating.* A Store step with `operation: "invalidate"` names a
 container of its pipeline. `prepare/2` gives it the container's key
-template and store ref (`cache_target` in its options); the step
-resolves the key on its own exchange with its `inputs` in place of the
-placeholders they name (`CacheKey.resolve/3`) and deletes the entry,
-under `CacheKey.entry_key/3` with the container's id. In
-a dry run it only looks. A response cache (`Flow.pivot_cache?/1`) is
+template and store ref (`cache_target` in its options). The step
+resolves its `inputs` (plain templates) and asks the host
+(`Provisional.Store.invalidate/4`, answered by
+`PluginStore.invalidate/4`), which resolves the key on the step's view
+with the inputs in place of the placeholders they name
+(`CacheKey.resolve/3`) and deletes the entry, under
+`CacheKey.entry_key/3` with the container's id. In a dry run it only
+looks. A response cache (`Flow.pivot_cache?/1`) is
 marked `response?` there, and the step resolves the key
 with the line break the lookup puts before the `Accept-Encoding`, and
 `Store.delete_prefix/3` removes every entry that starts with it, one
@@ -4490,6 +4559,34 @@ fill under its own limit: an inline body as a binary; a file under a
 hard link of its own,
 `tenants/<tenant>/cache/<hash of the store ref>/<n>.body`, the copy's
 name removed after.
+
+[[response-fill-observers]]
+The body observers of holding steps (<<guard-containers>>) ride the same
+copy: `Runner.response_fills/1` returns them, those not `local?`, after
+the fills, and `ResponseFill.open/2` keeps them apart, opening a fill
+without a tee when there are observers but no fills. `open/2` calls each
+observer's `open(head, state)`, when its module exports one, with the
+head the door opened the copy with (the upstream's, header names in
+their own case). `feed/2` hands each piece to every observer
+(`module.chunk(bytes, state)`, whose `{:ok, state}` is kept, any other
+answer keeping the state it had) before the copy takes it, `finalize/1`
+calls `finish(trailers, state)` and `discard/2` `abort(reason, state)`;
+an observer that raises is logged and dropped, and the client's stream
+goes on. An observer of an answer made on the request side is opened
+with that answer's head as it reached the Close, then fed its body
+whole, in pieces, then finished (`Runner.store_local_fills/2`,
+`ResponseFill.observe_whole/2`). An exchange that ends before the door
+opened the copy aborts its observers in `abandon_response_fills/1`
+(`ResponseFill.abandon/2`). The end is called once per observer
+(`ended/3`): its `once` is an `:atomics` the runner made with it, and
+the first `finish` or `abort` to claim it is the only one called. The
+doors call `abandon_response_fills/1` on every way out, after a clean end
+too, and a bridge feeds and ends the copy in a process of its own, so
+the claim has to hold across processes. The H1 door calls it with the
+exchange the response steps left (`on_response_head/7` and
+`recv_phase_continue/7`, each in an `after`, so a raise mid-body ends
+the copy too), not only with the request's in `claim_and_forward/5`,
+which holds no response-side observer.
 
 The entry is a `:response` value of plain data,
 `%{"status", "headers" => [[name, value]], "body", "trailers"}`, the
@@ -5557,8 +5654,10 @@ wrote. The kinds:
   `{:skip, reason}`; otherwise the phase runs with an empty body and
   `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
   skipped with the reason, a Respond or Fail placed in the body phase
-  (`any_phase?/1`) answers or fails, and on the request side a step whose
-  plugin says the body is required (`body_required?/1`, Validate) runs
+  (`any_phase: true`) answers or fails, and on the request side a step whose
+  plugin says the body is required (`body_required: true` or
+  `body_required?/1`, Validate, read once by `Prepare` through
+  `Plugin.Shape.flag/4` onto the step) runs
   with `:unheld` in its context and fails. A bodiless response
   (`run_body/6`'s `bodiless: true`) does not check a Validate.
 * `:size`, a body over the tenant's `body_inspect_max_bytes` or a
@@ -6246,7 +6345,8 @@ transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 ==== Streaming steps
 
 A plugin says per step whether it can work on a body as it passes:
-`streams?/1` answers `true` or `{:holds, reason}`, and
+`streams?/1` answers `true` or `{:holds, reason}` (a `call/3` plugin's
+optional `stream_hold/1` names the reason, `CallAdapter.streams/2`), and
 `AlterneraProxy.Plugin.streams/2` gives `{:holds, "not streamable"}` for a
 plugin that does not export it. A streaming step is a filter of three
 callbacks: `stream_init/2` (the body step's context without the bodies;
@@ -6269,7 +6369,7 @@ any other type for the step's own failure (a record Script's `each` that
 raised, `script_error`; its time, `timeout`). `Runner.stream_start/1`,
 `stream_chunk/2` and `stream_finish/1` then fail the step: they build its
 `Runner.Error` from the step and pipeline the filter was planned for
-(`plan_filter/5` keeps them on the filter as `step`), log it with
+(`plan_filter/6` keeps them on the filter as `step`), log it with
 the pipeline's failure level and the `[:alternera_proxy, :pipelines, :step, :error]`
 event exactly as a held step's failure is logged (`log_failure/2`), and
 return `{:error, %{key: key, error: error}}`. Neither On error nor the
@@ -6309,6 +6409,41 @@ What the client sees:
 A filter decides what it can before it sends anything: Map sends nothing
 until it has seen the array's opening bracket, so a body that is not an
 array goes on as it came.
+
+A `call/3` plugin's stream starts with
+`{:stream, first, {filter, state}, writes}`, and `writes` may set only the
+message's `Content-Type` (`CallAdapter.start_writes/1`; any other write
+makes the step invalid). The head goes out before the body, so that is
+all a start can still change; the plan carries the type on the filter's
+`:streamed` outcome summary (`plan_filter/6`). A finish that answers
+`{:skip, last, reason}` keeps the type in both walks: streamed, the
+outcome's summary keeps `content_type` beside `reason`
+(`streamed_outcome/2`); held, `CallAdapter.held_skip/2` returns
+`{:skip, reason, %{content_type: type}}` and `call_held_body/3` sets it on
+the frame and records it the same way. A filter that skips must have
+passed its input on unchanged, and the SDK's contract kit checks that by
+comparing bytes (`Plugin.Test.skip_passes_through?/4`).
+
+A stream that ends before its finish aborts its filters: each filter's
+optional `abort(reason, state)` (`Plugin.BodyFilter`) is called once,
+through the generated `stream_abort/2`, so a filter frees what it holds
+(a spool, a port). `Runner.stream_abort/2` calls it for each filter it is
+given, logs a filter that raises and returns `:ok`; nothing depends on it.
+The runner aborts on its own when a filter fails: on a piece, every filter
+of the chain with `"failed"`, the failed one included; at the finish, the
+failed filter and those after it (the ones before it finished). The doors
+abort the filters of a body they abandon:
+
+* H1 (`H1PoolForwarder`): an upstream response body that breaks off, a
+  client request body whose read or chunked decoding fails, and a send
+  to the client or the upstream that fails, with
+  `"the body broke off: <reason>"` (`aborting/2`, `aborting_head/2`); a
+  filter failure is already aborted by the runner. A mock answer's body
+  fed through `BodySpool.feed` aborts on any failure (`MockResponseSteps`).
+* H2 (`H2HolderCodec`): `stream_failed/5` drops the failed side's filters
+  before the release; `release_stream/3` aborts any filters still on the
+  entry with `"the stream ended before its body did"` (a client or
+  upstream reset), and `cleanup_streams/2` with `"the connection closed"`.
 
 Before it holds a side's body, each codec asks
 `BodyRewrite.stream_or_hold/6`. It holds a coded body (there is no

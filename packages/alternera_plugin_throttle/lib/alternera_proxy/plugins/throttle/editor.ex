@@ -40,6 +40,7 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Throttle
   alias AlterneraProxy.Plugins.Throttle.Gate
 
@@ -91,7 +92,7 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
       value == "fail" ->
         changed(socket, settings, Map.delete(settings, "on_refusal"))
 
-      value in Throttle.on_refusal_values() ->
+      value in CallAdapter.on_refusal_values() ->
         changed(socket, settings, Map.put(settings, "on_refusal", value))
 
       true ->
@@ -262,9 +263,11 @@ defmodule AlterneraProxy.Plugins.Throttle.Editor do
 
   # A stored value the save refuses (`Throttle.init/1`), said here.
   defp on_refusal_errors(%{"on_refusal" => value}) do
-    if value in Throttle.on_refusal_values(),
+    if value in CallAdapter.on_refusal_values(),
       do: [],
-      else: ["on_refusal is #{Enum.map_join(Throttle.on_refusal_values(), " or ", &inspect/1)}"]
+      else: [
+        "on_refusal is #{Enum.map_join(CallAdapter.on_refusal_values(), " or ", &inspect/1)}"
+      ]
   end
 
   defp on_refusal_errors(_settings), do: []

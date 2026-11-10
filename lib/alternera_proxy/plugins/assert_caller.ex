@@ -21,6 +21,12 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
   exchange's `redact_headers`, so the recording keeps the redaction marker,
   not the token. In the editor's preview it signs nothing: the header
   names the audience instead. The step needs the `client_auth` licence.
+
+  It is written as `call/3`: the caller and the signature come through
+  `Plugin.Provisional.Identity`, which the proxy answers from the request's
+  sign-in (`Plugins.PluginHost.Identity`, `Proxy.CallerAssertion`), and it
+  writes its header, or removes the client's (`:remove`) when it skips an
+  anonymous caller.
   """
 
   use AlterneraProxy.Plugin,
@@ -31,7 +37,7 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
       "Adds a short-lived JWT the tenant signs, naming the signed-in caller (proxy user or token subject, groups, scopes), for an upstream to check against the tenant's key set; fails with unauthenticated for an anonymous caller unless told to skip.",
     feature: :client_auth
 
-  alias AlterneraProxy.Proxy.CallerAssertion
+  alias AlterneraProxy.Plugin.Provisional.Identity
 
   @keys ~w(audience lifetime_seconds header anonymous)
   @default_header "alternera-caller"
@@ -146,65 +152,65 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
   defp anonymous("skip"), do: {:ok, :skip}
   defp anonymous(other), do: {:error, "anonymous #{inspect(other)} is neither fail nor skip"}
 
+  # The header it writes, named by the settings (or the default, which the
+  # schema cannot say: its `at` is `[]`).
   @impl true
-  def requirements(_opts), do: [:request]
+  def signature(settings, derived) do
+    raw = if is_map(settings), do: Map.get(settings, "header"), else: nil
+
+    {name, at} =
+      case header(raw) do
+        {:ok, name} when is_binary(raw) and raw != "" -> {name, ["header"]}
+        {:ok, name} -> {name, []}
+        {:error, _message} -> {@default_header, []}
+      end
+
+    %{derived | writes: derived.writes ++ [%{location: header_location(name), at: at}]}
+  end
+
+  defp header_location(name), do: %{in: :request_headers, name: name}
 
   @impl true
-  def request(request, opts, context) do
+  def call(_inputs, opts, context) do
     case Map.get(context, :tenant_id) do
       nil ->
         {:error, "unauthenticated", "the request belongs to no tenant, so no key signs for it",
          %{status: 401}}
 
-      tenant_id ->
-        assert(request, tenant_id, opts, context)
+      _tenant_id ->
+        assert(opts, context)
     end
   end
 
-  defp assert(request, tenant_id, opts, context) do
-    headers = drop_header(Map.get(request, :headers) || %{}, opts.header)
+  # The header the client sent goes whatever happens, every spelling of
+  # it, so the upstream sees only the one the step writes, or none.
+  defp assert(opts, context) do
+    header = header_location(opts.header)
 
-    claims =
-      CallerAssertion.claims(
-        Map.get(request, :auth_info),
-        tenant_id,
-        opts.audience,
-        opts.lifetime
-      )
+    case {Identity.caller(context, opts.audience, opts.lifetime), opts.anonymous} do
+      {:anonymous, :skip} ->
+        {:ok, [{header, :remove}], %{caller: :anonymous}}
 
-    case {claims, opts.anonymous} do
-      {nil, :skip} ->
-        {:cont, Map.put(request, :headers, headers), %{summary: %{caller: :anonymous}}}
-
-      {nil, :fail} ->
+      {:anonymous, :fail} ->
         {:error, "unauthenticated", "no signed-in caller to assert", %{status: 401}}
 
-      {claims, _anonymous} ->
-        with {:ok, token} <- token(tenant_id, claims, opts, context) do
-          {:cont, Map.put(request, :headers, Map.put(headers, opts.header, token)),
-           %{
-             directives: %{redact_headers: [opts.header]},
-             summary: %{caller: claims["sub"], audience: opts.audience}
-           }}
+      {{:ok, claims}, _anonymous} ->
+        with {:ok, token} <- token(claims, opts, context) do
+          {:ok, [{header, token}], %{caller: claims["sub"], audience: opts.audience},
+           %{directives: %{redact_headers: [opts.header]}}}
         end
     end
   end
 
   # A preview signs nothing: the header says what it would hold.
-  defp token(_tenant_id, _claims, opts, %{dry_run?: true}),
+  defp token(_claims, opts, %{dry_run?: true}),
     do: {:ok, "(caller assertion for #{inspect(opts.audience)})"}
 
-  defp token(tenant_id, claims, _opts, _context) do
-    case CallerAssertion.sign(tenant_id, claims) do
+  defp token(claims, _opts, context) do
+    case Identity.sign(context, claims) do
       {:ok, token} -> {:ok, token}
       {:error, detail} -> {:error, "assertion_failed", detail}
     end
-  end
-
-  # Every spelling of the header the client sent goes, so the upstream
-  # sees only the one the step writes, or none.
-  defp drop_header(headers, name) do
-    Map.reject(headers, fn {key, _value} -> String.downcase(to_string(key)) == name end)
   end
 
   @impl true

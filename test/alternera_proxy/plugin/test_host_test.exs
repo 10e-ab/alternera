@@ -1,11 +1,11 @@
 defmodule AlterneraProxy.Plugin.TestHostTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.PluginHost
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Provisional.Cache
   alias AlterneraProxy.Plugin.Test.Host
   alias AlterneraProxy.Plugin.UnresolvedVariableError
+  alias AlterneraProxy.Plugins.PluginHost
   alias AlterneraProxy.Settings.Defaults
 
   defmodule Resolves do
@@ -83,12 +83,44 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     assert :ok = Host.store_put("t", "s", "k", 1, [])
     assert {:error, :store_key_exists} = Host.store_put("t", "s", "k", 2, if_absent: true)
     assert {:ok, %{value: 1}} = Host.store_get("t", "s", "k")
-    assert {:ok, 3} = Host.store_update("t", "s", "k", {:increment, 2}, [])
-    assert {:ok, 4} = Host.store_update("t", "s", "k", {:increment, 1}, dry_run?: true)
+    assert {:ok, 3, %{created: false}} = Host.store_update("t", "s", "k", {:increment, 2}, [])
+
+    assert {:ok, 4, %{created: false}} =
+             Host.store_update("t", "s", "k", {:increment, 1}, dry_run?: true)
+
     assert {:ok, [%{key: "k", value: 3}], %{truncated: false}} = Host.store_entries("t", "s", [])
     assert {:ok, true} = Host.store_delete("t", "s", "k", dry_run?: true)
     assert {:ok, true} = Host.store_delete("t", "s", "k", [])
     assert {:error, :store_key_not_found} = Host.store_update("t", "s", "k", {:replace, 1}, [])
+
+    assert {:ok, 1, %{created: true}} =
+             Host.store_update("t", "s", "k", {:increment, 1}, create_if_missing: true)
+  end
+
+  test "a store's name, its values, its secrecy and a cache's entry" do
+    assert Host.store_valid_name?("tokens.v1")
+    refute Host.store_valid_name?("no spaces")
+    assert Host.store_plain?(%{"a" => [1, "b", nil]})
+    refute Host.store_plain?(%{a: 1})
+    refute Host.store_secret?("t", "s")
+    AlterneraProxy.Plugin.Test.secret_store("t", "s")
+    assert Host.store_secret?("t", "s")
+
+    :ok = Host.store_put("t", "c", "entry", 1, [])
+    context = %{tenant_id: "t"}
+
+    assert {:ok, %{deleted: true, key: "entry"}} =
+             Host.store_invalidate(context, %{store: "c", key: "entry"}, %{}, [])
+
+    assert {:ok, %{deleted: false}} =
+             Host.store_invalidate(context, %{store: "c", key: "entry"}, %{}, [])
+
+    assert {:error, :store_no_cache} = Host.store_invalidate(context, nil, %{}, [])
+
+    :ok = Host.store_put("t", "s", "entry", 1, [])
+
+    assert {:ok, %{deleted: true, key: "[secret]"}} =
+             Host.store_invalidate(context, %{store: "s", key: "entry"}, %{}, [])
   end
 
   test "a cache lives in the calling process, and flushes past its limit" do
@@ -113,5 +145,31 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
 
     assert {:error, "unresolved_variable", _message} =
              Plugin.Test.run(Resolves, :request, %{}, [], context)
+  end
+
+  test "credentials come from the stub, none without one" do
+    assert {:error, "no credentials are stubbed" <> _} =
+             Host.authorization(%{}, "https://a.test/", nil)
+
+    Plugin.Test.stub_authorization(fn _context, "https://a.test/", _request_url ->
+      {:ok, %{value: "Bearer t", profile: "A", directives: %{}, outbound_us: 0}}
+    end)
+
+    assert {:ok, %{value: "Bearer t"}} = Host.authorization(%{}, "https://a.test/", nil)
+  end
+
+  test "the caller is the one signed in, anonymous without one; a signature names its claims" do
+    assert Host.caller_claims(%{}, "orders", 60) == :anonymous
+
+    Plugin.Test.sign_in("user-1")
+
+    assert {:ok, %{"sub" => "user-1", "aud" => "orders"} = claims} =
+             Host.caller_claims(%{}, "orders", 60)
+
+    assert {:ok, "test-assertion." <> text} = Host.sign_caller(%{}, claims)
+    assert text =~ "sub=user-1"
+
+    Plugin.Test.sign_in(nil)
+    assert Host.caller_claims(%{}, "orders", 60) == :anonymous
   end
 end

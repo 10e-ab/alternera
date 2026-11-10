@@ -1126,6 +1126,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       stop_pending_phase(stream)
       release_held_claims(stream)
       release_held_bodies(stream)
+      abort_stream_filters(stream, "the connection closed")
 
       unless is_nil(Map.get(stream, :handle)) do
         try do
@@ -2884,10 +2885,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         "#{failure.error.type}: #{failure.error.message}; stream reset"
     )
 
+    # The runner aborted the failed side's filters where they failed; the
+    # release aborts any others still running (`abort_stream_filters/2`).
+    filters_key = if side == :request, do: :request_filters, else: :response_filters
+
     state
-    |> update_stream_entry(sid, &Map.put(&1, :metadata, meta))
+    |> update_stream_entry(sid, &(&1 |> Map.put(:metadata, meta) |> Map.delete(filters_key)))
     |> send_inbound_rst(sid, @h2_internal_error)
     |> release_stream(sid, termination: termination)
+  end
+
+  # Streamed body filters still on a stream that ends: they never got to
+  # their finish (`finish_streamed_request/3` and
+  # `finish_streamed_response/4` drop them when they do), so they free what
+  # they hold (`Runner.stream_abort/2`).
+  defp abort_stream_filters(stream, reason) do
+    for key <- [:request_filters, :response_filters],
+        filters = Map.get(stream, key),
+        is_list(filters),
+        do: PipelineHook.stream_abort(filters, reason)
+
+    :ok
   end
 
   # One DATA payload of a streamed request: recorded as the client sent it,
@@ -13190,6 +13208,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         # cache's fill not stored by now is given up (S3).
         release_cache_flights(stream_record_id(state, sid))
         PipelineHook.abandon_response_fills(stream_exchange(state, sid))
+        abort_stream_filters(stream, "the stream ended before its body did")
         opts = with_answered_failure(opts, stream)
         stop_head_timer(stream)
         state = stop_pending_decision(state, stream)

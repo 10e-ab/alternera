@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Plugin.Test do
 
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
   alias AlterneraProxy.Plugin.UnresolvedVariableError
 
@@ -42,6 +43,38 @@ defmodule AlterneraProxy.Plugin.Test do
   @spec stub_outbound((map(), map(), keyword() -> term())) :: :ok
   def stub_outbound(stub) when is_function(stub, 3) do
     TestHost.put_outbound_stub(stub)
+    :ok
+  end
+
+  @doc """
+  Sets what the test host answers for credentials
+  (`Plugin.Provisional.Credentials.authorization/3`) in the calling process:
+  `stub` gets the context, the target URL and the request URL and answers as
+  the host would. Without one no credentials apply.
+  """
+  @spec stub_authorization((map(), String.t() | nil, String.t() | nil -> term())) :: :ok
+  def stub_authorization(stub) when is_function(stub, 3) do
+    TestHost.put_authorization_stub(stub)
+    :ok
+  end
+
+  @doc """
+  Signs `subject` in as the exchange's caller in the calling process, for
+  `Plugin.Provisional.Identity`; `nil` signs it out (anonymous, the default).
+  """
+  @spec sign_in(String.t() | nil) :: :ok
+  def sign_in(subject) when is_binary(subject) or is_nil(subject) do
+    TestHost.put_caller(subject)
+    :ok
+  end
+
+  @doc """
+  Marks store `name` of `tenant` secret in the calling process, for
+  `Plugin.Provisional.Store.secret?/2`.
+  """
+  @spec secret_store(String.t(), String.t()) :: :ok
+  def secret_store(tenant, name) when is_binary(tenant) and is_binary(name) do
+    TestHost.put_secret_store(tenant, name)
     :ok
   end
 
@@ -87,24 +120,74 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   @doc """
+  A step as the host prepares one: the plugin, its opts from `load/1`, and
+  the shape's data beside them (`Plugin.Shape.extras/2`), for `run_step/4`,
+  whatever the plugin's shape. Raises when the plugin refuses the settings.
+  """
+  @spec step!(module(), map()) :: %{module: module(), opts: term(), shape: term()}
+  def step!(plugin, settings) do
+    %{
+      module: plugin,
+      opts: prepare!(plugin, settings),
+      shape: Shape.extras(plugin, settings)
+    }
+  end
+
+  @doc "Runs a prepared step (`step!/2`) in one phase, as `run/5` does."
+  @spec run_step(map(), Plugin.phase(), map() | binary(), map() | nil) :: term()
+  def run_step(%{module: plugin, opts: opts, shape: shape}, phase, message, context \\ nil) do
+    context = context || context(%{phase: phase, side: side_of(phase)})
+    run(plugin, phase, message, opts, Map.put(context, :shape, shape))
+  end
+
+  @doc "Gives back what a step held, as the host does at its Close (`Plugin.Shape.release/4`)."
+  @spec release(module() | map(), term(), term()) :: term()
+  def release(%{module: plugin}, held, outcome), do: release(plugin, held, outcome)
+
+  def release(plugin, held, outcome),
+    do: Shape.release(plugin, held, outcome, context())
+
+  @doc "Checks settings as the host does, the shape's own keys included (`Plugin.Shape.init/2`)."
+  @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
+  def init(plugin, settings), do: Shape.init(plugin, settings)
+
+  @doc """
   Calls one phase on `message` (a head map or a body binary) with the
   prepared settings and a context (`context/1` with `phase` set, unless
   one is given), the way the runner does: an
   `AlterneraProxy.Plugin.UnresolvedVariableError` the plugin raises is the
   step's `unresolved_variable` failure, not a crash. Returns what the
   phase returned.
+
+  A plugin of the model (`call/3`) runs through `Plugin.Shape`, with the
+  model's data in `context.shape` (`Plugin.Shape.extras/2` of the step's
+  settings), or that of empty settings when the context has none. It reads
+  the exchange from `context.view`, as the runner hands it one: `message`
+  goes into the view's slot for the phase (`request`, `response`,
+  `request_body` or `response_body`) when the slot is empty.
   """
   @spec run(module(), Plugin.phase(), map() | binary(), Plugin.opts(), map() | nil) :: term()
   def run(plugin, phase, message, opts, context \\ nil) when phase in @phases do
     context = context || context(%{phase: phase, side: side_of(phase)})
-    apply(plugin, phase, [message, opts, context])
+    context = with_message(context, phase, message)
+    shape = Map.get(context, :shape) || Shape.extras(plugin, %{})
+    Shape.run(plugin, phase, message, opts, shape, context)
   rescue
     error in UnresolvedVariableError ->
       {:error, UnresolvedVariableError.type(), Exception.message(error)}
   end
 
-  defp side_of(phase) when phase in [:request, :request_body], do: :request
-  defp side_of(_phase), do: :response
+  defp with_message(%{view: %{} = view} = context, phase, message) do
+    if Map.get(view, phase) == nil,
+      do: %{context | view: Map.put(view, phase, message)},
+      else: context
+  end
+
+  defp with_message(context, _phase, _message), do: context
+
+  @doc false
+  def side_of(phase) when phase in [:request, :request_body], do: :request
+  def side_of(_phase), do: :response
 
   # ── the contract, as predicates ────────────────────────────────────────
 
@@ -134,7 +217,77 @@ defmodule AlterneraProxy.Plugin.Test do
   def body_result?({:ok, body, %{}}) when is_binary(body), do: true
   def body_result?({:ok, body, %{}, %{}}) when is_binary(body), do: true
   def body_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
+
+  # A streaming step's skip at its finish, keeping its start's content type.
+  def body_result?({:skip, reason, %{content_type: type}})
+      when (is_binary(reason) or is_atom(reason)) and is_binary(type),
+      do: true
+
   def body_result?(other), do: stop?(other)
+
+  @doc """
+  Streams `body` through a streaming step (`stream_init/2`, then
+  `stream_chunk/2` on pieces of at most `piece_bytes`, then
+  `stream_finish/1`), as the proxy does when the body streams. Returns
+  `{:ok, out}` with every byte the step sent, `{:skip, out, reason}` when
+  it skipped at its start or its finish, or the failure.
+  """
+  @spec stream(module(), Plugin.opts(), binary(), Plugin.phase(), pos_integer()) ::
+          {:ok, binary()} | {:skip, binary(), term()} | term()
+  def stream(plugin, opts, body, phase \\ :response_body, piece_bytes \\ 7) do
+    context = context(%{phase: phase, side: side_of(phase)})
+
+    case plugin.stream_init(opts, context) do
+      {:ok, first, state} ->
+        stream_pieces(plugin, pieces(body, piece_bytes), [first], state)
+
+      {:ok, first, state, _extras} ->
+        stream_pieces(plugin, pieces(body, piece_bytes), [first], state)
+
+      {:skip, reason} ->
+        {:skip, body, reason}
+
+      other ->
+        other
+    end
+  end
+
+  defp stream_pieces(plugin, [], out, state) do
+    case plugin.stream_finish(state) do
+      {:ok, last, _summary} -> {:ok, IO.iodata_to_binary([out, last])}
+      {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
+      other -> other
+    end
+  end
+
+  defp stream_pieces(plugin, [piece | rest], out, state) do
+    case plugin.stream_chunk(piece, state) do
+      {:ok, more, state} -> stream_pieces(plugin, rest, [out, more], state)
+      other -> other
+    end
+  end
+
+  defp pieces(<<>>, _size), do: []
+
+  defp pieces(body, size) when byte_size(body) <= size, do: [body]
+
+  defp pieces(body, size) do
+    <<piece::binary-size(^size), rest::binary>> = body
+    [piece | pieces(rest, size)]
+  end
+
+  @doc """
+  Whether a streaming step that skips passes its input on unchanged (a
+  `Plugin.BodyFilter` rule): when streaming `body` skips (`stream/5`),
+  every byte it sent is `body`'s. True when it does not skip.
+  """
+  @spec skip_passes_through?(module(), Plugin.opts(), binary(), Plugin.phase()) :: boolean()
+  def skip_passes_through?(plugin, opts, body, phase \\ :response_body) do
+    case stream(plugin, opts, body, phase) do
+      {:skip, out, _reason} -> out == body
+      _other -> true
+    end
+  end
 
   @doc """
   Whether `result` ends the walk the way the contract allows: an answer, a
@@ -193,7 +346,10 @@ defmodule AlterneraProxy.Plugin.Test do
   def plain_data?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> plain_data?()
   def plain_data?(_other), do: true
 
-  @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item]
+  # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
+  # (`Plugin.Signature`).
+  @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
+                [:role, :secrecy, :label_suffix, :item_label, :template_label]
 
   @doc """
   What is wrong with a `settings_schema/0` field (`t:AlterneraProxy.Plugin.schema_field/0`),

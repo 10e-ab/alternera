@@ -165,6 +165,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
@@ -1633,6 +1634,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
           step: map()
         }
 
+  # The key a filter's `{:skip, last, reason}` leaves in its summary.
+  @stream_skip :__stream_skip__
+
   @typedoc """
   A streamed step that could not go on (`stream_start/1`, `stream_chunk/2`,
   `stream_finish/1`): its filter's key and the step's error.
@@ -1690,8 +1694,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # Two passes: the first asks each step the walk reaches whether it
+  # streams, calling no plugin, and stops at the first that holds; only a
+  # walk that streams throughout is walked again to start the filters
+  # (`stream_init/2`, a `call/3` plugin's `call/3`), so a step's start never
+  # runs for a body that is then held and run again (`run_body/6`).
   defp plan_stream(pipelines, phase, exchange, content_type) do
-    exchange = exchange |> fresh_phase() |> Map.put(:stream_plan, [])
+    case walk_plan(pipelines, phase, exchange, content_type, true) do
+      {:hold, reason} -> {:hold, reason}
+      {:stream, _probe} -> walk_plan(pipelines, phase, exchange, content_type, false)
+    end
+  end
+
+  defp walk_plan(pipelines, phase, exchange, content_type, probe?) do
+    exchange =
+      exchange |> fresh_phase() |> Map.merge(%{stream_plan: [], stream_probe?: probe?})
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -1699,6 +1716,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       end)
 
     {plan, exchange} = Map.pop(result.exchange, :stream_plan)
+    exchange = Map.delete(exchange, :stream_probe?)
 
     case {result.status, plan} do
       {_status, {:hold, reason}} ->
@@ -1726,28 +1744,35 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec stream_start([stream_filter()]) ::
           {binary(), [stream_filter()]} | {:error, stream_failure()}
   def stream_start(filters) do
-    filters
-    |> Enum.reduce_while({[], <<>>}, fn filter, {done, input} ->
-      case feed(filter, input) do
-        {:error, _reason} = error ->
-          {:halt, error}
+    chain(filters, <<>>, [], fn filter, input ->
+      with {mid, filter} <- feed(filter, input) do
+        out = IO.iodata_to_binary([filter.first, mid])
 
-        {mid, filter} ->
-          out = IO.iodata_to_binary([filter.first, mid])
+        filter = %{
+          filter
+          | first: [],
+            bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)
+        }
 
-          filter = %{
-            filter
-            | first: [],
-              bytes_out: filter.bytes_out + byte_size(out) - byte_size(mid)
-          }
-
-          {:cont, {[filter | done], out}}
+        {out, filter}
       end
     end)
-    |> then(fn
-      {:error, _reason} = error -> error
-      {done, out} -> {out, Enum.reverse(done)}
-    end)
+  end
+
+  # The filters in order, each one's output the next one's input. A filter
+  # that cannot go on ends the stream: every filter of the chain is aborted
+  # (`stream_abort/2`), the failed one too, since none will finish.
+  defp chain([], out, done, _step), do: {out, Enum.reverse(done)}
+
+  defp chain([filter | rest] = left, input, done, step) do
+    case step.(filter, input) do
+      {:error, _failure} = error ->
+        stream_abort(Enum.reverse(done, left), "failed")
+        error
+
+      {out, filter} ->
+        chain(rest, out, [filter | done], step)
+    end
   end
 
   @doc """
@@ -1760,19 +1785,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec stream_chunk([stream_filter()], binary()) ::
           {binary(), [stream_filter()]} | {:error, stream_failure()}
-  def stream_chunk(filters, chunk) do
-    filters
-    |> Enum.reduce_while({[], chunk}, fn filter, {done, input} ->
-      case feed(filter, input) do
-        {:error, _reason} = error -> {:halt, error}
-        {out, filter} -> {:cont, {[filter | done], out}}
-      end
-    end)
-    |> then(fn
-      {:error, _reason} = error -> error
-      {done, out} -> {out, Enum.reverse(done)}
-    end)
-  end
+  def stream_chunk(filters, chunk), do: chain(filters, chunk, [], &feed/2)
 
   @doc """
   Finishes the filters: what goes out after the body (each filter's last
@@ -1785,29 +1798,57 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec stream_finish([stream_filter()]) ::
           {binary(), %{term() => map()}} | {:error, stream_failure()}
-  def stream_finish(filters) do
-    filters
-    |> Enum.reduce_while({[], <<>>}, fn filter, {summaries, input} ->
-      with {mid, filter} <- feed(filter, input),
-           {:ok, last, summary, finish} <- finish_filter(filter) do
-        last = filter |> client_piece(last) |> IO.iodata_to_binary()
+  def stream_finish(filters), do: finish_chain(filters, <<>>, [])
 
-        summary =
-          Map.merge(summary, %{
-            bytes_in: filter.bytes_in,
-            bytes_out: filter.bytes_out + byte_size(last),
-            time_us: filter.time_us + finish.us,
-            reductions: filter.reductions + finish.reductions
-          })
+  # The filters finished in order. One that cannot finish ends the stream:
+  # it and the filters after it, which never got to their finish, are
+  # aborted (`stream_abort/2`); the ones before it finished.
+  defp finish_chain([], out, summaries), do: {out, Map.new(summaries)}
 
-        {:cont, {[{filter.key, summary} | summaries], mid <> last}}
-      else
-        {:error, _reason} = error -> {:halt, error}
+  defp finish_chain([filter | rest] = left, input, summaries) do
+    with {mid, filter} <- feed(filter, input),
+         {:ok, last, summary, finish} <- finish_filter(filter) do
+      last = filter |> client_piece(last) |> IO.iodata_to_binary()
+
+      summary =
+        Map.merge(summary, %{
+          bytes_in: filter.bytes_in,
+          bytes_out: filter.bytes_out + byte_size(last),
+          time_us: filter.time_us + finish.us,
+          reductions: filter.reductions + finish.reductions
+        })
+
+      finish_chain(rest, mid <> last, [{filter.key, summary} | summaries])
+    else
+      {:error, _failure} = error ->
+        stream_abort(left, "failed")
+        error
+    end
+  end
+
+  @doc """
+  Ends `filters` that will not finish, for `reason` (a filter that failed,
+  a client gone, an upstream that broke off): each streaming step's
+  `stream_abort/2`, when its plugin exports one, so a filter frees what it
+  holds. The doors call it for a stream they drop before
+  `stream_finish/1`; `stream_start/1`, `stream_chunk/2` and
+  `stream_finish/1` call it themselves for a filter that fails. Nothing
+  depends on it: an abort that raises is logged and the next one runs.
+  """
+  @spec stream_abort([stream_filter()], String.t()) :: :ok
+  def stream_abort(filters, reason) when is_list(filters) do
+    Enum.each(filters, fn %{module: module, state: state} = filter ->
+      if Code.ensure_loaded?(module) and function_exported?(module, :stream_abort, 2) do
+        try do
+          module.stream_abort(reason, state)
+        catch
+          kind, error ->
+            Logger.error(
+              "Pipeline step #{inspect(filter.step.step_id)} (#{inspect(module)}) raised in " <>
+                "stream_abort/2: #{Exception.format_banner(kind, error, __STACKTRACE__)}"
+            )
+        end
       end
-    end)
-    |> then(fn
-      {:error, _reason} = error -> error
-      {summaries, out} -> {out, Map.new(summaries)}
     end)
   end
 
@@ -1824,7 +1865,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     outcome
     |> Map.delete(:stream_key)
-    |> Map.update!(:summary, &Map.merge(&1, Map.delete(summary, :reductions)))
+    |> streamed_outcome(summary)
     |> put_time(Map.get(summary, :time_us))
     |> put_reductions(Map.get(summary, :reductions))
   end
@@ -1833,6 +1874,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: %{outcome | steps: stream_outcomes(steps, summaries)}
 
   def stream_outcomes(outcome, _summaries), do: outcome
+
+  # A skip at the finish keeps what the start wrote, its content type,
+  # as the held walk does.
+  defp streamed_outcome(outcome, %{@stream_skip => reason}) do
+    kept = Map.take(outcome.summary, [:content_type])
+    %{outcome | outcome: :skipped, summary: Map.put(kept, :reason, reason)}
+  end
+
+  defp streamed_outcome(outcome, summary),
+    do: Map.update!(outcome, :summary, &Map.merge(&1, Map.delete(summary, :reductions)))
 
   @doc """
   The outcomes of `plan_body/4` for a body whose filter failed
@@ -1916,8 +1967,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
       :timer.tc(fn -> Reductions.measure(fn -> filter.module.stream_finish(filter.state) end) end)
 
     case result do
-      {:ok, last, summary} -> {:ok, last, summary, %{us: us, reductions: reductions}}
-      {:error, type, message} -> {:error, stream_failure(filter, type, message)}
+      {:ok, last, summary} ->
+        {:ok, last, summary, %{us: us, reductions: reductions}}
+
+      # The filter took no part: the body went on as it came, and the step
+      # is recorded as skipped (`stream_outcomes/2`), as it would be held.
+      {:skip, last, reason} ->
+        {:ok, last, %{@stream_skip => reason}, %{us: us, reductions: reductions}}
+
+      {:error, type, message} ->
+        {:error, stream_failure(filter, type, message)}
     end
   end
 
@@ -2643,11 +2702,71 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # is logged and adds nothing, since nothing the client gets depends on
   # it.
   @spec release_hold(map(), Hold.outcome()) :: map()
-  defp release_hold(%{plugin: module, held: held, context: context}, outcome) do
-    case module.release(held, outcome, context) do
-      :ok -> %{}
-      {:ok, %{} = summary} -> summary
-      other -> raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
+  # At a Close, a hold's plugin may ask to see the response body as it
+  # leaves (`{:observe_body, observer, summary}`,
+  # `Plugin.CallAdapter`); anywhere else there is no body to see.
+  defp closing_hold(hold, outcome, view) do
+    case release_hold(hold, outcome, true, view) do
+      {:observe_body, observer, summary} -> {summary, observer}
+      summary -> {summary, nil}
+    end
+  end
+
+  # The observer goes to the door with the fills (`response_fills/1`), or,
+  # for an answer made on the request side, is fed that answer's body whole
+  # (`store_local_fills/2`).
+  # An answer made on the request side has no door to open its body: the
+  # observer sees that answer's head, as it reached the Close, in place of
+  # the door's (`ResponseFill.observe_whole/2`). `once` makes its end
+  # happen once, whichever process gets there (`ResponseFill.abandon/2`).
+  defp observe_body(frame, _of, nil), do: frame
+
+  defp observe_body(frame, of, {module, state}) do
+    local? = is_binary(frame.ex.answered_at)
+    observer = %{observer: {module, state}, local?: local?, once: :atomics.new(1, [])}
+    observer = if local?, do: Map.put(observer, :head, answer_head(frame.msg)), else: observer
+    put_in(frame.ex.decisions[{:observer, frame.position, of}], {:body_observer, observer})
+  end
+
+  defp answer_head(%{status: status} = response) do
+    headers =
+      for {name, value} <- Map.get(response, :headers) || [],
+          value <- List.wrap(value),
+          do: {to_string(name), to_string(value)}
+
+    %{status: status, headers: headers}
+  end
+
+  defp answer_head(_none), do: nil
+
+  # `view`, the exchange at a Close, goes to the plugin's `leave/3` as
+  # its inputs (`Plugin.CallAdapter.release/4`); anywhere else it has none.
+  defp release_hold(hold, outcome, observe? \\ false, view \\ nil)
+
+  defp release_hold(%{plugin: module, held: held, context: context}, outcome, observe?, view) do
+    context = if view, do: Map.put(context, :view, view), else: context
+
+    case Shape.release(module, held, outcome, context) do
+      :ok ->
+        %{}
+
+      {:ok, %{} = summary} ->
+        summary
+
+      {:observe_body, {observer, _state} = observing, %{} = summary} when is_atom(observer) ->
+        if observe? do
+          {:observe_body, observing, summary}
+        else
+          Logger.warning(
+            "Pipeline step #{Map.get(context, :step)} (#{inspect(module)}) asked to observe " <>
+              "a body on #{inspect(outcome, limit: 5)}, which has none"
+          )
+
+          summary
+        end
+
+      other ->
+        raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
     end
   catch
     kind, reason ->
@@ -3578,7 +3697,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp visit_guard(node, frame) do
     around = Map.get(frame.ex, :guards, [])
-    result = node.steps |> walk_nodes(put_guards(frame, [node.guard | around])) |> walk_result()
+    result = node.steps |> walk_nodes(put_guards(frame, [node.wrapper | around])) |> walk_result()
     put_result_frame(result, put_guards(result_frame(result), around))
   end
 
@@ -4417,9 +4536,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec response_fills(map() | nil) :: [map()]
   def response_fills(%{decisions: decisions}) when is_map(decisions) do
-    for {_key, {:response_fill, %{active?: true} = fill}} <- decisions,
-        not Map.get(fill, :local?, false),
-        do: fill
+    fills =
+      for {_key, {:response_fill, %{active?: true} = fill}} <- decisions,
+          not Map.get(fill, :local?, false),
+          do: fill
+
+    # The body observers of around steps ride the same tee
+    # (`Store.ResponseFill`).
+    observers =
+      for {_key, {:body_observer, %{local?: false} = observer}} <- decisions, do: observer
+
+    fills ++ observers
   end
 
   def response_fills(_exchange), do: []
@@ -4434,6 +4561,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec store_local_fills(map() | nil, binary() | AlterneraProxy.Plugin.Body.t()) :: map() | nil
   def store_local_fills(%{decisions: decisions} = exchange, body) when is_map(decisions) do
+    {observers, decisions} =
+      Map.split_with(decisions, &match?({_key, {:body_observer, %{local?: true}}}, &1))
+
+    for {_key, {:body_observer, observer}} <- observers,
+        do: ResponseFill.observe_whole(observer, body)
+
     {local, kept} =
       Map.split_with(decisions, &match?({_key, {:response_fill, %{local?: true}}}, &1))
 
@@ -4473,6 +4606,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def abandon_response_fills(%{decisions: decisions} = exchange) when is_map(decisions) do
     for {_key, {:response_fill, %{flight: {flight_key, leader}}}} <- decisions,
         do: Flight.abandon(flight_key, leader)
+
+    # A body observer whose body no door finished ends here, aborted
+    # (`ResponseFill.abandon/2`); one a door finished or aborted is not
+    # called again (its `once`).
+    for {_key, {:body_observer, observer}} <- decisions,
+        do: ResponseFill.abandon(observer, "abandoned")
 
     # A step whose Close never ran gives what it holds back too.
     release_holds(exchange, :not_sent)
@@ -4588,8 +4727,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp step_needs(%{needs: needs}), do: needs
 
-  defp step_needs(%{module: module, opts: opts}) when is_atom(module) and not is_nil(module),
-    do: Enum.filter(module.requirements(opts), &function_exported?(module, &1, 3))
+  defp step_needs(%{module: module, opts: opts} = step)
+       when is_atom(module) and not is_nil(module),
+       do:
+         Enum.filter(
+           Shape.requirements(module, opts, Map.get(step, :shape)),
+           &Shape.phase?(module, &1)
+         )
 
   defp step_needs(_step), do: []
 
@@ -4599,7 +4743,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         context
 
       _ ->
-        if function_exported?(step.module, phase, 3) do
+        if Shape.phase?(step.module, phase) do
           Prepare.context(
             pipeline_identity(frame.pipeline),
             Map.get(step, :path),
@@ -4933,22 +5077,30 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # a spooled body no step changed is never copied back.
   defp run_materialized(%{body_handles?: true} = step, phase, [body | rest])
        when phase in [:request_body, :response_body],
-       do: apply_plugin(step.module, phase, [Body.wrap(body) | rest])
+       do: run_plugin(step, phase, [Body.wrap(body) | rest])
 
   defp run_materialized(%{body_handles?: true} = step, phase, args),
-    do: apply_plugin(step.module, phase, args)
+    do: run_plugin(step, phase, args)
 
   defp run_materialized(step, phase, [body | rest])
        when phase in [:request_body, :response_body] do
     read = materialize(body)
 
-    step.module
-    |> apply_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
+    step
+    |> run_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
     |> same_body(read, body)
   end
 
   defp run_materialized(step, phase, args),
-    do: apply_plugin(step.module, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+    do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+
+  # The step's plugin in its shape (`Plugin.Shape`): its own opts,
+  # and beside them the shape's data Prepare kept (`step.shape`).
+  defp run_plugin(step, phase, [arg, opts, context]) do
+    Shape.run(step.module, phase, arg, opts, Map.get(step, :shape), context)
+  rescue
+    error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
+  end
 
   defp materialize(body) when is_tuple(body), do: Body.read(body)
   defp materialize(body), do: body
@@ -5333,6 +5485,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:skip_to_after, type, message, %{} = refusal} when frame.phase == :request ->
         skipped_to_after(step, frame, type, message, refusal)
 
+      {:answer_below_close, answer, %{} = summary} when frame.phase == :request ->
+        answered_below_close(step, frame, answer, summary)
+
       {:release, of} when is_binary(of) and frame.phase == :response ->
         released(step, frame, of)
 
@@ -5380,29 +5535,62 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @hold_context ~w(tenant_id pipeline_id pipeline_name step path owner dry_run? test_run?)a
 
   defp held(step, context, frame, held, summary) do
-    hold = %{plugin: step.module, held: held, context: Map.take(context, @hold_context)}
+    # The step's signature goes with the hold, for `leave/3`'s inputs at
+    # the Close (`Plugin.CallAdapter.release/4` takes it off again).
+    context =
+      context
+      |> Map.take(@hold_context)
+      |> Map.put(:signature, step |> Map.get(:shape) |> held_signature())
+
+    hold = %{plugin: step.module, held: held, context: context}
     frame = put_in(frame.ex.decisions[hold_key(frame.position, step.id)], {:hold, hold})
     {:applied, frame, outcome(step, frame, :applied, summary, nil)}
   end
 
-  # A Throttle or Circuit breaker step that refused with `on_refusal:
-  # skip_to_after`: the exchange is answered with the refusal's error
-  # answer (429 or 503, `Retry-After`, `fail_closed_answer/3`) as the
-  # pipeline's own, and its After runs from below the step's Close
-  # (`skipped_to/1`, `side_nodes/2`). With no Close to land below (a save
-  # check refuses that), the refusal fails as with `fail`.
+  defp held_signature(%{signature: signature}), do: signature
+  defp held_signature(_shape), do: nil
+
+  # A step that refused with `on_refusal: skip_to_after`: the exchange is
+  # answered with the refusal's error answer (429 or 503, `Retry-After`,
+  # `fail_closed_answer/3`) as the pipeline's own. A Throttle or Circuit
+  # breaker step's After runs from below its Close (`skipped_to/1`,
+  # `side_nodes/2`); a step with no Close (a Rate limit) answers early, as
+  # a Respond step in Before does.
   defp skipped_to_after(step, frame, type, message, refusal) do
     error = step |> plugin_error(frame, type, message, refusal) |> with_error_detail(frame)
+    request = frame.ex.request
+    answer = fail_closed_answer(error, request, fail_closed_type(request, request, nil))
+    summary = %{refused: type, status: answer.status}
 
-    case close_path(frame.pipeline, step.id) do
-      nil ->
-        {:failed, error, frame}
+    summary =
+      case close_path(frame.pipeline, step.id) do
+        nil -> summary
+        path -> Map.put(summary, :skipped_to, path)
+      end
 
-      path ->
-        request = frame.ex.request
-        answer = fail_closed_answer(error, request, fail_closed_type(request, request, nil))
-        summary = %{refused: type, skipped_to: path, status: answer.status}
+    {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
+  end
+
+  # An around step (`Plugin.CallAdapter`) that answers in its
+  # `enter/3` (a cache hit) answers the exchange, and After runs from below
+  # its Close, as a Response cache step's hit does (`looked_up/3`) and a
+  # refusal that skips to After (`skipped_to_after/5`). With no Close to
+  # land below, the answer is an ordinary one.
+  defp answered_below_close(step, frame, answer, summary) do
+    case check_answer(answer) do
+      {:ok, answer} ->
+        summary = Map.put_new(summary, :status, answer.status)
+
+        summary =
+          case close_path(frame.pipeline, step.id) do
+            nil -> summary
+            path -> Map.put(summary, :skipped_to, path)
+          end
+
         {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
+
+      {:error, reason} ->
+        {:failed, step_error(step, frame, "invalid_result", "invalid answer: #{reason}"), frame}
     end
   end
 
@@ -5507,8 +5695,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {{:hold, hold}, decisions} ->
         response = Map.get(frame, :arrived) || frame.msg || %{}
         status = Map.get(response, :status)
-        summary = release_hold(hold, {:response, status, Map.get(response, :headers, %{})})
+
+        {summary, observer} =
+          closing_hold(
+            hold,
+            {:response, status, Map.get(response, :headers, %{})},
+            closing_view(frame)
+          )
+
         frame = %{frame | ex: %{frame.ex | decisions: decisions}}
+        frame = observe_body(frame, of, observer)
 
         {:applied, frame,
          outcome(step, frame, :applied, Map.merge(summary, %{released: of, status: status}), nil)}
@@ -5517,6 +5713,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:skip, frame, outcome(step, frame, :skipped, %{reason: "#{of} holds nothing"}, nil)}
     end
   end
+
+  # The exchange as it stands at a Close, for the holding plugin's
+  # `leave/3`: the response head as the Close sees it, the request, the
+  # variables.
+  defp closing_view(%{phase: :response, msg: %{} = response} = frame),
+    do: head_view(frame, response)
+
+  defp closing_view(_frame), do: nil
 
   # A Response cache step's Close: the response head as it reached the
   # Close goes through the response rules and `store_when`
@@ -5938,11 +6142,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp call_plan_body(step, context, frame, plan) do
     case Map.get(step, :streams?) || AlterneraProxy.Plugin.streams(step.module, step.opts) do
+      true when frame.ex.stream_probe? ->
+        {:applied, frame, outcome(step, frame, :streamed, %{}, nil)}
+
       true ->
+        # A `call/3` plugin's start reads its inputs through its step's
+        # signature, as a held body's does (`CallAdapter.stream_init/3`
+        # takes `shape` off again).
         context =
           context
           |> Map.put(:content_type, frame.content_type)
           |> with_view(step, fn -> body_view(frame, nil) end)
+          |> Map.put(:shape, Map.get(step, :shape))
 
         {us, {reductions, started}} =
           :timer.tc(fn ->
@@ -5968,7 +6179,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp planned({:ok, first, state, %{content_type: type}}, step, frame, plan, init) do
     case AlterneraProxy.Plugin.check_content_type(type) do
       :ok ->
-        plan_filter(step, %{frame | content_type: type}, plan, first, state, init)
+        frame = %{frame | content_type: type}
+        plan_filter(step, frame, plan, first, state, Map.put(init, :content_type, type))
 
       {:error, reason} ->
         {:failed, step_error(step, frame, "invalid_content_type", reason), frame}
@@ -5999,8 +6211,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     filter = %{filter | first: client_piece(filter, first)}
 
+    # The content type its start set goes on the outcome, which a skip at
+    # the finish keeps (`streamed_outcome/2`).
+    summary = Map.take(init, [:content_type])
+
     out =
-      step |> outcome(frame, :streamed, %{}, nil) |> Map.put(:stream_key, filter.key)
+      step |> outcome(frame, :streamed, summary, nil) |> Map.put(:stream_key, filter.key)
 
     {:applied, put_stream_plan(frame, [filter | plan]), out}
   end
@@ -6170,9 +6386,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp caching_body?(_pipeline, _phase), do: false
 
-  defp body_required?(%{module: module, opts: opts}) do
-    Code.ensure_loaded?(module) and function_exported?(module, :body_required?, 1) and
-      module.body_required?(opts) == true
+  # Read from the prepared step (`Prepare`, through `Plugin.Shape.flag/4`);
+  # a step prepared before it carried the flag asks the shape.
+  defp body_required?(%{body_required?: required?}), do: required? == true
+
+  defp body_required?(%{module: module, opts: opts} = step) do
+    Code.ensure_loaded?(module) and
+      Shape.flag(module, :body_required?, opts, Map.get(step, :shape))
   end
 
   defp body_required?(_step), do: false
@@ -6188,7 +6408,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> with_view(step, fn -> body_view(frame, body) end)
 
     result =
-      step |> invoke(frame.phase, [body, step.opts, context], context) |> outside(step, context)
+      step
+      |> invoke(frame.phase, [body, step.opts, context], context)
+      |> outside(step, context)
+      |> skip_keeping()
 
     case result do
       {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
@@ -6202,8 +6425,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       when Body.is_body(new_body) ->
         applied_body(step, frame, Body.wrap(new_body), summary, extras)
 
-      {:skip, reason} ->
-        {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+      {:skip, reason, %{} = kept} ->
+        held_skip(step, frame, reason, kept)
 
       {:respond, answer, %{} = extras} ->
         responded(step, frame, answer, extras)
@@ -6229,6 +6452,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
+  end
+
+  # A skip keeps nothing, or (a streaming step's skip at its finish after
+  # its start set the content type) the content type: it stays, as it does
+  # when the body streams (`streamed_outcome/2`), and the outcome records it.
+  defp skip_keeping({:skip, reason}), do: {:skip, reason, %{}}
+  defp skip_keeping(result), do: result
+
+  defp held_skip(step, frame, reason, %{content_type: type}) do
+    case extra_content_type(type, frame.content_type) do
+      {:ok, type} ->
+        summary = %{reason: reason, content_type: type}
+        {:skip, %{frame | content_type: type}, outcome(step, frame, :skipped, summary, nil)}
+
+      {:error, error_type, message} ->
+        {:failed, step_error(step, frame, error_type, message), frame}
+    end
+  end
+
+  defp held_skip(step, frame, reason, kept) when kept == %{},
+    do: {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+
+  defp held_skip(step, frame, _reason, kept) do
+    message = "invalid result a skip keeping #{inspect(Map.keys(kept))}"
+    {:failed, step_error(step, frame, "invalid_result", message), frame}
   end
 
   # A step that set a content type or wrote other locations: the content
@@ -7392,7 +7640,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp asks_for?(%{needs: needs}, phase), do: phase in needs
 
   defp asks_for?(step, phase) do
-    function_exported?(step.module, phase, 3) and phase in step.module.requirements(step.opts)
+    Shape.phase?(step.module, phase) and
+      phase in Shape.requirements(step.module, step.opts, Map.get(step, :shape))
   end
 
   defp callee_needs?(_step, _phase, depth) when depth >= @max_call_depth, do: false
