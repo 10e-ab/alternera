@@ -7564,8 +7564,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:halt, {:error, "invalid write #{inspect(other, limit: 3)}"}}
     end)
     |> case do
-      {:ok, written, changes} -> {:ok, url_followed(written, writes), Enum.reverse(changes)}
-      {:error, reason} -> {:error, reason}
+      {:ok, written, changes} ->
+        with {:ok, followed} <- url_followed(written, writes),
+             do: {:ok, followed, Enum.reverse(changes)}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -7624,7 +7628,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp unindexed(%{header_names: _} = message), do: Map.delete(message, :header_names)
   defp unindexed(message), do: message
 
-  defp follow_host(view, _writes, false), do: view
+  defp follow_host(view, _writes, false), do: {:ok, view}
 
   defp follow_host(%{request: request} = view, writes, true) do
     wrote_host? =
@@ -7638,13 +7642,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
       end)
 
     if wrote_host? do
-      view
+      {:ok, view}
     else
-      # In the spelling the request has it.
+      # In the spelling the request has it. A Host the header cannot carry
+      # fails the step as any refused write does.
       name = Location.header_key(request, "host")
-      {:ok, view} = Location.write(%{in: :request_headers, name: name}, authority(request), view)
-
-      view
+      Location.write(%{in: :request_headers, name: name}, authority(request), view)
     end
   end
 
