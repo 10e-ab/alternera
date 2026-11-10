@@ -122,7 +122,8 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
       assert ids == Enum.map(Catalogue.plugins(), & &1.id)
 
       rewrite = Enum.find(rows, &(&1.id == "rewrite"))
-      assert %{source: "built_in", app: "alternera_proxy", licensed: true} = rewrite
+      # Shipped with the proxy, from its own package.
+      assert %{source: "built_in", app: "alternera_plugin_rewrite", licensed: true} = rewrite
       assert is_binary(rewrite.version)
 
       # The test suite installs the experimental Map plugin, from its package.
