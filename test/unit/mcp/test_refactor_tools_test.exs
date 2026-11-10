@@ -362,6 +362,25 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
       assert Exception.message(message) =~ "not a URL"
     end
 
+    test "a row on who signed in is refused", ctx do
+      mock(ctx, "orders")
+
+      text = """
+      name: members
+      type: mock
+      conditions:
+        - type: caller_group
+          operator: equals
+          value: partners
+      status_code: 200
+      """
+
+      assert {:error, message} =
+               run(ctx, :replay_test_changes, %{changes: [%{text: text, create: true}]})
+
+      assert Exception.message(message) =~ "caller_group"
+    end
+
     test "a masked reader cannot replay a url row that reads the query", ctx do
       mock(ctx, "orders")
       viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)

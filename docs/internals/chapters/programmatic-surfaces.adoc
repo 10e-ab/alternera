@@ -638,9 +638,10 @@ any test saved again since. `replay_test_changes` (`Mcp.TestReplay`)
 matches the newest exchanges of the last `hours` (at most 200) with
 `TestMatcher.matches?/2` against the enabled mocks, then spies, before and
 after the change, and lists by id the exchanges that reach another test
-or the same mock with other answer fields. It reads no body, so a change
-with a request-body row is refused, and a caller who reads masked cannot
-replay a row on a header or query parameter the tenant masks, or one
+or the same mock with other answer fields. It reads no body and no
+signed-in caller, so a change with a request-body, `proxy_user`,
+`caller_group` or `caller_scope` row is refused, and a caller who
+reads masked cannot replay a row on a header or query parameter the tenant masks, or one
 that can reach a URL's query string (a `url` row other than an
 `equals_without_query`, or an `equals` or `starts_with` whose pattern
 stops before any `?`; a `path` row's `equals_with_query`). Its `host`

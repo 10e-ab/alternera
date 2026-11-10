@@ -8,12 +8,14 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   The exchanges are the tenant's newest (`exchanges`, at most #{200}) in
   the last `hours`, optionally only those whose URL's host (and port)
   contains `host`, read as the caller; the path and query are not
-  compared, so the count tells nothing about them. Each request is matched as the matcher matches it
-  (`TestMatcher.matches?/2`: the host pattern, then every enabled
-  condition row, variables substituted): the first enabled mock in
-  priority order, else the first enabled spy. A request's test-id header is
-  not followed, and a body is not read: a change whose rows compare a
-  request body is refused.
+  compared, so the count tells nothing about them. Each request is
+  matched as the matcher matches it (`TestMatcher.matches?/2`: the host
+  pattern, then every enabled condition row, variables substituted): the
+  first enabled mock in priority order, else the first enabled spy. A
+  request's test-id header is not followed, and neither a body nor the
+  signed-in proxy user's groups and scopes are read: a change whose rows
+  compare a request body, a proxy user, a caller group or a caller scope
+  is refused.
 
   Only what differs is reported, and by name: the exchange's id, the test
   it reached before and after, and for the same mock the answer fields the
@@ -116,6 +118,10 @@ defmodule AlterneraProxy.Mcp.TestReplay do
 
   defp unreadable(%{"type" => "request_body" <> _rest = type}, _scope),
     do: "a #{type} row compares the request body, which replay does not read"
+
+  defp unreadable(%{"type" => type}, _scope)
+       when type in ["proxy_user", "caller_group", "caller_scope"],
+       do: "a #{type} row compares who signed in, which a recorded exchange does not keep"
 
   defp unreadable(_row, :unmasked), do: nil
 
