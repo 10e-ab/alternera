@@ -165,6 +165,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
@@ -2643,11 +2644,50 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # is logged and adds nothing, since nothing the client gets depends on
   # it.
   @spec release_hold(map(), Hold.outcome()) :: map()
-  defp release_hold(%{plugin: module, held: held, context: context}, outcome) do
-    case module.release(held, outcome, context) do
-      :ok -> %{}
-      {:ok, %{} = summary} -> summary
-      other -> raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
+  # At a Close, a hold's plugin may ask to see the response body as it
+  # leaves (`{:observe_body, observer, summary}`,
+  # `Plugin.CallAdapter`); anywhere else there is no body to see.
+  defp closing_hold(hold, outcome) do
+    case release_hold(hold, outcome, true) do
+      {:observe_body, observer, summary} -> {summary, observer}
+      summary -> {summary, nil}
+    end
+  end
+
+  # The observer goes to the door with the fills (`response_fills/1`), or,
+  # for an answer made on the request side, is fed that answer's body whole
+  # (`store_local_fills/2`).
+  defp observe_body(frame, _of, nil), do: frame
+
+  defp observe_body(frame, of, {module, state}) do
+    observer = %{observer: {module, state}, local?: is_binary(frame.ex.answered_at)}
+    put_in(frame.ex.decisions[{:observer, frame.position, of}], {:body_observer, observer})
+  end
+
+  defp release_hold(hold, outcome, observe? \\ false)
+
+  defp release_hold(%{plugin: module, held: held, context: context}, outcome, observe?) do
+    case Shape.release(module, held, outcome, context) do
+      :ok ->
+        %{}
+
+      {:ok, %{} = summary} ->
+        summary
+
+      {:observe_body, {observer, _state} = observing, %{} = summary} when is_atom(observer) ->
+        if observe? do
+          {:observe_body, observing, summary}
+        else
+          Logger.warning(
+            "Pipeline step #{Map.get(context, :step)} (#{inspect(module)}) asked to observe " <>
+              "a body on #{inspect(outcome, limit: 5)}, which has none"
+          )
+
+          summary
+        end
+
+      other ->
+        raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
     end
   catch
     kind, reason ->
@@ -3578,7 +3618,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp visit_guard(node, frame) do
     around = Map.get(frame.ex, :guards, [])
-    result = node.steps |> walk_nodes(put_guards(frame, [node.guard | around])) |> walk_result()
+    result = node.steps |> walk_nodes(put_guards(frame, [node.wrapper | around])) |> walk_result()
     put_result_frame(result, put_guards(result_frame(result), around))
   end
 
@@ -4417,9 +4457,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec response_fills(map() | nil) :: [map()]
   def response_fills(%{decisions: decisions}) when is_map(decisions) do
-    for {_key, {:response_fill, %{active?: true} = fill}} <- decisions,
-        not Map.get(fill, :local?, false),
-        do: fill
+    fills =
+      for {_key, {:response_fill, %{active?: true} = fill}} <- decisions,
+          not Map.get(fill, :local?, false),
+          do: fill
+
+    # The body observers of around steps ride the same tee
+    # (`Store.ResponseFill`).
+    observers =
+      for {_key, {:body_observer, %{local?: false} = observer}} <- decisions, do: observer
+
+    fills ++ observers
   end
 
   def response_fills(_exchange), do: []
@@ -4434,6 +4482,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec store_local_fills(map() | nil, binary() | AlterneraProxy.Plugin.Body.t()) :: map() | nil
   def store_local_fills(%{decisions: decisions} = exchange, body) when is_map(decisions) do
+    {observers, decisions} =
+      Map.split_with(decisions, &match?({_key, {:body_observer, %{local?: true}}}, &1))
+
+    for {_key, {:body_observer, observer}} <- observers,
+        do: ResponseFill.observe_whole(observer, body)
+
     {local, kept} =
       Map.split_with(decisions, &match?({_key, {:response_fill, %{local?: true}}}, &1))
 
@@ -4588,8 +4642,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp step_needs(%{needs: needs}), do: needs
 
-  defp step_needs(%{module: module, opts: opts}) when is_atom(module) and not is_nil(module),
-    do: Enum.filter(module.requirements(opts), &function_exported?(module, &1, 3))
+  defp step_needs(%{module: module, opts: opts} = step)
+       when is_atom(module) and not is_nil(module),
+       do:
+         Enum.filter(
+           Shape.requirements(module, opts, Map.get(step, :shape)),
+           &Shape.phase?(module, &1)
+         )
 
   defp step_needs(_step), do: []
 
@@ -4599,7 +4658,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         context
 
       _ ->
-        if function_exported?(step.module, phase, 3) do
+        if Shape.phase?(step.module, phase) do
           Prepare.context(
             pipeline_identity(frame.pipeline),
             Map.get(step, :path),
@@ -4933,22 +4992,30 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # a spooled body no step changed is never copied back.
   defp run_materialized(%{body_handles?: true} = step, phase, [body | rest])
        when phase in [:request_body, :response_body],
-       do: apply_plugin(step.module, phase, [Body.wrap(body) | rest])
+       do: run_plugin(step, phase, [Body.wrap(body) | rest])
 
   defp run_materialized(%{body_handles?: true} = step, phase, args),
-    do: apply_plugin(step.module, phase, args)
+    do: run_plugin(step, phase, args)
 
   defp run_materialized(step, phase, [body | rest])
        when phase in [:request_body, :response_body] do
     read = materialize(body)
 
-    step.module
-    |> apply_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
+    step
+    |> run_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
     |> same_body(read, body)
   end
 
   defp run_materialized(step, phase, args),
-    do: apply_plugin(step.module, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+    do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+
+  # The step's plugin in its shape (`Plugin.Shape`): its own opts,
+  # and beside them the shape's data Prepare kept (`step.shape`).
+  defp run_plugin(step, phase, [arg, opts, context]) do
+    Shape.run(step.module, phase, arg, opts, Map.get(step, :shape), context)
+  rescue
+    error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
+  end
 
   defp materialize(body) when is_tuple(body), do: Body.read(body)
   defp materialize(body), do: body
@@ -5333,6 +5400,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:skip_to_after, type, message, %{} = refusal} when frame.phase == :request ->
         skipped_to_after(step, frame, type, message, refusal)
 
+      {:answer_below_close, answer, %{} = summary} when frame.phase == :request ->
+        answered_below_close(step, frame, answer, summary)
+
       {:release, of} when is_binary(of) and frame.phase == :response ->
         released(step, frame, of)
 
@@ -5403,6 +5473,29 @@ defmodule AlterneraProxy.Pipelines.Runner do
         answer = fail_closed_answer(error, request, fail_closed_type(request, request, nil))
         summary = %{refused: type, skipped_to: path, status: answer.status}
         {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
+    end
+  end
+
+  # An around step (`Plugin.CallAdapter`) that answers in its
+  # `enter/3` (a cache hit) answers the exchange, and After runs from below
+  # its Close, as a Response cache step's hit does (`looked_up/3`) and a
+  # refusal that skips to After (`skipped_to_after/5`). With no Close to
+  # land below, the answer is an ordinary one.
+  defp answered_below_close(step, frame, answer, summary) do
+    case check_answer(answer) do
+      {:ok, answer} ->
+        summary = Map.put_new(summary, :status, answer.status)
+
+        summary =
+          case close_path(frame.pipeline, step.id) do
+            nil -> summary
+            path -> Map.put(summary, :skipped_to, path)
+          end
+
+        {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
+
+      {:error, reason} ->
+        {:failed, step_error(step, frame, "invalid_result", "invalid answer: #{reason}"), frame}
     end
   end
 
@@ -5507,8 +5600,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {{:hold, hold}, decisions} ->
         response = Map.get(frame, :arrived) || frame.msg || %{}
         status = Map.get(response, :status)
-        summary = release_hold(hold, {:response, status, Map.get(response, :headers, %{})})
+
+        {summary, observer} =
+          closing_hold(hold, {:response, status, Map.get(response, :headers, %{})})
+
         frame = %{frame | ex: %{frame.ex | decisions: decisions}}
+        frame = observe_body(frame, of, observer)
 
         {:applied, frame,
          outcome(step, frame, :applied, Map.merge(summary, %{released: of, status: status}), nil)}
@@ -7392,7 +7489,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp asks_for?(%{needs: needs}, phase), do: phase in needs
 
   defp asks_for?(step, phase) do
-    function_exported?(step.module, phase, 3) and phase in step.module.requirements(step.opts)
+    Shape.phase?(step.module, phase) and
+      phase in Shape.requirements(step.module, step.opts, Map.get(step, :shape))
   end
 
   defp callee_needs?(_step, _phase, depth) when depth >= @max_call_depth, do: false

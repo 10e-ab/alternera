@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings.Defaults
 
   # The order a step's phases run in for one exchange.
@@ -218,7 +219,10 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   @spec phases(module()) :: [String.t()]
   def phases(plugin) do
     Code.ensure_compiled!(plugin)
-    for {fun, arity, label} <- @phases, function_exported?(plugin, fun, arity), do: label
+
+    for {fun, _arity, label} <- @phases,
+        Shape.phase?(plugin, fun),
+        do: label
   end
 
   @doc """
@@ -249,6 +253,9 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   defp field(field) do
     field
     |> Map.update!(:type, &Atom.to_string/1)
+    # The field's role (`Plugin.Signature`): what the field is to
+    # the step, a location it reads, a target it writes, a template.
+    |> maybe_update(:role, &Atom.to_string/1)
     |> maybe_update(:range, fn {min, max} -> %{min: min, max: max} end)
     |> maybe_update(:item, &item/1)
   end

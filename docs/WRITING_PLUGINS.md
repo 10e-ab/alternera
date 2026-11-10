@@ -31,17 +31,35 @@ defmodule MyPlugin do
     sdk: 1,
     id: "my_plugin",
     name: "My plugin",
-    description: "What the step does, for the Add step picker.",
-    directional: true
+    description: "Copies one place of the exchange to another."
+
+  alias AlterneraProxy.Plugin.{Inputs, Location}
 
   @impl true
-  def init(settings), do: {:ok, settings}
+  def settings_schema,
+    do: [
+      Map.put(Location.schema_field("from", "The place to read."), :role, :location),
+      Map.put(Location.schema_field("to", "The place to write."), :role, :target)
+    ]
 
   @impl true
-  def requirements(_opts), do: [:response_body]
+  def init(%{"from" => from, "to" => to}) do
+    case {Location.parse(from), Location.parse(to)} do
+      {{:ok, from}, {:ok, to}} -> {:ok, %{from: from, to: to}}
+      {from, to} -> {:error, for({:error, message} <- [from, to], do: message)}
+    end
+  end
+
+  def init(_settings), do: {:error, ["from and to are required"]}
 
   @impl true
-  def response_body(body, _opts, _context), do: {:ok, body, %{}}
+  def call(inputs, opts, _context) do
+    case Inputs.read(inputs, opts.from) do
+      {:ok, value} -> {:ok, [{opts.to, value}]}
+      :missing -> {:skip, "nothing to copy"}
+      {:error, message} -> {:error, "unreadable_value", message}
+    end
+  end
 
   @impl true
   def editor, do: MyPlugin.Editor
@@ -55,6 +73,56 @@ end
 written against, and the proxy refuses to boot on another one.
 `AlterneraProxy.Plugin` documents the callbacks, and
 `AlterneraProxy.Plugin.Editor` the step editor. An editor is a LiveComponent.
+
+## Inputs in, writes out
+
+A step is `call/3`: it reads through the inputs and returns what to write, and
+the proxy writes it. Give the settings fields a `role` in `settings_schema/0`
+(`:location` for a place the step reads, `:target` for one it writes,
+`:template` for text with `${…}`). The step's phase, and what the editor and the
+save's checks ask about it, follow from the roles, so you define none of
+`requirements/1`, `exchange?/1`, `neutral?/1`, `follows?/1`,
+`keeps_request_body?/1` or `templates/1`.
+
+`call/3` answers `{:ok, writes}` (or with a summary for the execution row),
+`{:respond, answer, writes}` to answer the exchange, or `{:refuse, type,
+message, retry_in_ms}` with a type `refuses: %{type => status}` declares. A
+plugin with `refuses:` gets an `on_refusal` setting on each step: fail, or
+answer with the refusal and skip to After.
+
+In tests (`config :alternera_plugin_sdk, :strict_inputs, true`) a read, a
+template or a write the roles do not declare raises, so a schema that
+under-declares shows up in your own suite. `AlterneraProxy.Plugins.Set` is
+written this way.
+
+## Holding the rest of the exchange
+
+A step that stands in Before and wraps what follows (a gate, a cache) also
+defines `leave/3`. Its `call/3` answers `{:hold, state}` to let the rest run
+inside it, and `leave/3` gets `state` back exactly once with how the exchange
+ended, at the step's Close in After. `{:respond, answer, []}` answers the
+exchange itself, and After runs from below the Close. The SDK leaves such a step
+out of a dry run and a pipeline test (`previews: :enter` runs it there too) and
+answers `sides/0`.
+
+```elixir
+  use AlterneraProxy.Plugin, ..., refuses: %{"throttled" => 429}
+
+  @impl true
+  def call(_inputs, opts, context), do: {:hold, take(opts, context.time_left_ms)}
+
+  @impl true
+  def leave(taken, _outcome, _context), do: give_back(taken)
+```
+
+`leave/3` may also answer `{:observe_body, {module, state}, summary}` to see
+the response body as it goes to the client (`module.chunk/2`, `finish/2`,
+`abort/2`). The Throttle and Circuit breaker packages are written this way;
+the proxy's Throttle and Circuit breaker containers call the same plugins
+around each outbound call inside them.
+
+`AlterneraProxy.Plugin.Test.step!/2` and `run_step/4` run a step as the proxy
+does, and `release/3` gives back what it held.
 
 Three optional files go beside the module, each a path relative to the
 plugin's file, read at compile time and embedded in it:
@@ -101,7 +169,7 @@ processes where it says, recorded as exchanges of their own.
 ## Testing it
 
 The SDK runs with no proxy around. `AlterneraProxy.Plugin.Test` holds a context
-and a way to run one phase, `AlterneraProxy.Plugin.Test.Contract` checks the
+and a way to run a step, `AlterneraProxy.Plugin.Test.Contract` checks the
 contract, and `AlterneraProxy.Plugin.Test.Host` answers what would ask the proxy,
 with no setup. An outbound call goes to the function
 `AlterneraProxy.Plugin.Test.stub_outbound/1` set; nothing leaves the test.
@@ -111,7 +179,13 @@ defmodule MyPluginTest do
   use ExUnit.Case, async: true
   use AlterneraProxy.Plugin.Test.Contract
 
-  plugin_contract MyPlugin, settings: [%{"direction" => "response"}]
+  plugin_contract MyPlugin,
+    settings: [
+      %{
+        "from" => %{"in" => "request_headers", "name" => "X-User"},
+        "to" => %{"in" => "vars", "name" => "user"}
+      }
+    ]
 end
 ```
 
@@ -153,7 +227,9 @@ hex-tarball`, so building the proxy needs no Gleam compiler.
 
 ## What is promised
 
-- **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`.
+- **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`:
+  `call/3` with the schema's roles and `AlterneraProxy.Plugin.Inputs`, and
+  `leave/3` for a step that holds.
 - **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`, such as
   the tenant's stores (`Store`), pipeline calls (`Calls`), a cache for what a
   plugin compiled (`Cache`), HTTP calls out of the proxy (`Outbound`), host

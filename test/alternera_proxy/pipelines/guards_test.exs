@@ -571,7 +571,7 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       {:ok, holding} = Guards.enter([guard_of(p, "turn")], 100)
 
       assert %Result{status: :cont} = first = Runner.run_request(p, @request)
-      assert [%{id: "turn", outcome: :applied, summary: %{held: 0}}] = first.outcomes
+      assert [%{id: "turn", outcome: :applied, summary: %{entered: false}}] = first.outcomes
 
       back = response_back(p, first, 200)
       assert %{outcome: :applied, summary: %{released: "turn"}} = close_outcome(back, "turn")

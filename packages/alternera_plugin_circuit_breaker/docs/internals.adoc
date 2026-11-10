@@ -10,8 +10,9 @@ contract alone, and not on the Throttle's package
 (xref:plugins.adoc#throttle-plugin[Throttle]): what the two had in common,
 the step logic and most of the editor, is written out in each package, by
 decision, so either can change or leave without the other. The proxy
-reaches the gate through `Pipelines.Guards`, a behaviour it declares and
-a facade over the module the `:circuit_breaker` key of `config
+enters the gate through the step plugin, a container's wrapper too, and
+reaches the rest of it (the settings vocabulary) through
+`Pipelines.Guards`, a behaviour it declares and a facade over the module the `:circuit_breaker` key of `config
 :alternera_proxy, :guards` names (xref:index.adoc#guard-containers[the
 containers]); the package implements the callbacks without naming the
 behaviour, a breaker's `failure_kinds/0` and `default_failures/0`
@@ -28,8 +29,9 @@ starts.
 
 `Gate.enter/3` asks every breaker it is given for a pass, without
 waiting, and gives back the passes it took, as not sent, when a later one
-refuses. It sees only breakers: the proxy's facade asks every breaker
-before any throttle, so an open circuit spends no throttle turn
+refuses. It sees only breakers: a call's containers are entered by
+their ranks (`exchange_opener/0`, `CallAdapter.enter_all/2`), every
+breaker before any throttle, so an open circuit spends no throttle turn
 (xref:index.adoc#guard-containers[the containers]). The state of each
 breaker is one `CircuitBreaker.Server` process per tenant and name,
 registered in `Plugins.CircuitBreaker.Registry` under `{tenant_id, name}`
@@ -60,34 +62,41 @@ anything else.
 [[circuit-breaker-step]]
 === The step
 
-A Circuit breaker step in Before holds its pass for the rest of the
-exchange, on `Plugin.Provisional.Hold`
-(xref:index.adoc#guard-containers[how the runner keeps a hold]). `init/1`
-takes the container's settings and `on_refusal`, refusing an unknown key
-by name, and builds its own guard, named as a container's
-(`"<pipeline id>/<step id>"` when it has no name). It enters it with
-`owner:` the request's `pipeline_owner` (the door's process, since the
-step runs in a decision task that exits; `Hold.owner/1`) and `hold?:
-true`, and holds the passes with `held:` their count; a dry run or a
-pipeline test (`Hold.test_run?/1`) enters none and holds an empty list,
-so its Close closes it as on traffic. Its `release/3` is `Gate.leave/2`.
-A held pass is kept even while closed, with its owner monitored, so its
-first report counts and any later one is a no-op. A preview of an
-exchange the step refused refuses it again: the proxy hands the recorded
-refusal to the step as `:recorded_refusal` (`Hold.recorded_refusal/1`).
+`Plugins.CircuitBreaker` is a holding plugin (`use AlterneraProxy.Plugin,
+refuses: %{"circuit_open" => 503}`,
+xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and `leave/3`]), and
+the same plugin is both the step and a container's wrapper. `init/1`
+takes the container's settings, refusing an unknown key by name, into
+`%{kind: :circuit_breaker, name:, settings:}`; `on_refusal` is the
+adapter's, taken off before. `call/3` builds the guard, named as a
+container's (`"<pipeline id>/<step id>"` when it has no name), and enters
+it with `owner:` the context's `owner` (the request's `pipeline_owner`
+for a step, the door's process, since the step runs in a decision task
+that exits; `Hold.owner/1`), in `time_left_ms`, and `hold?: true` for a
+step but false around one outbound call (`per_call?` in the context),
+answering `{:hold, passes, %{held: count}}` or the gate's refusal as
+`{:refuse, …}`. A Circuit breaker step in Before so holds its pass for the
+rest of the exchange (xref:index.adoc#guard-containers[how the runner
+keeps a hold]). Its `leave/3` is `Gate.leave/2`. A dry run, a pipeline
+test and the preview of a refused exchange are the adapter's (`previews:
+:skip`): it enters nothing, or refuses again from the recording. A held
+pass is kept even while closed, with its owner monitored, so its
+first report counts and any later one is a no-op.
 
 It exports `exchange_opener/0` (`Plugin.Provisional.Analysis`) with rank
 1, before a Throttle's 2, so the proxy's save warns about a breaker after
-a throttle. `on_refusal` (`"fail"` or `"skip_to_after"`) picks between
-failing `circuit_open` and answering the refusal and skipping to After
-below the Close; `raises/1` lists `circuit_open` only for the first.
+a throttle, and `enter_all/2` enters it before any throttle. `on_refusal`
+(`"fail"` or `"skip_to_after"`) picks between failing `circuit_open` and
+answering the refusal and skipping to After below the Close; `raises/1`,
+the adapter's, lists `circuit_open` only for the first.
 
 `Plugins.CircuitBreaker.Editor` is the step's Configuration section, a
 `Phoenix.LiveComponent` on `Plugin.Editor`: the container's fields, read
 and checked with the gate's vocabulary (`default/1`, `limit/1`,
 `failure_kinds/0`, `setting_errors/1`) and written with the editor
 package's `put_text/3` and `put_number/3`, the outcomes counted as
-failures as checkboxes, and On refusal, whose status comes from
+failures as checkboxes, and On refusal
+(`CallAdapter.on_refusal_values/0`), whose status comes from
 `exchange_opener/0`. It sends each change with
 `notify_step_settings_changed/2`. The containers' fields in the proxy's
 editor are the proxy's own (`PipelinesLive.GuardText`), read through the
@@ -97,4 +106,5 @@ The package's own suite (`cd packages/alternera_plugin_circuit_breaker &&
 mix test`) checks the plugin with the SDK's contract kit and the gate on
 its own; the proxy's `test/alternera_proxy/pipelines/guards_test.exs`
 runs the containers, the facade's order across the kinds and the steps
-through the runner.
+through the runner, and `test/alternera_proxy/plugin/holding_container_test.exs` the
+containers' order by rank.

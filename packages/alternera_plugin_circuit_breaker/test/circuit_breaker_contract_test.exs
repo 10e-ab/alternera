@@ -21,13 +21,13 @@ defmodule AlterneraProxy.Plugins.CircuitBreakerContractTest do
   defp name, do: "breaker-#{System.unique_integer([:positive])}"
 
   test "a failure at the Close opens the circuit, which refuses the next exchange" do
-    opts = PluginTest.prepare!(CircuitBreaker, %{"failures" => 1, "name" => name()})
+    step = PluginTest.step!(CircuitBreaker, %{"failures" => 1, "name" => name()})
 
-    assert {:hold, passes, %{}} = PluginTest.run(CircuitBreaker, :request, @request, opts)
-    CircuitBreaker.release(passes, {:response, 502, []}, %{})
+    assert {:hold, passes, %{}} = PluginTest.run_step(step, :request, @request)
+    PluginTest.release(CircuitBreaker, passes, {:response, 502, []})
 
     assert {:error, "circuit_open", message, %{status: 503, retry_after_ms: ms}} =
-             PluginTest.run(CircuitBreaker, :request, @request, opts)
+             PluginTest.run_step(step, :request, @request)
 
     assert message =~ "is open"
     assert is_integer(ms)
@@ -35,13 +35,13 @@ defmodule AlterneraProxy.Plugins.CircuitBreakerContractTest do
 
   test "on_refusal skip_to_after answers the refusal and skips to After" do
     settings = %{"failures" => 1, "on_refusal" => "skip_to_after", "name" => name()}
-    opts = PluginTest.prepare!(CircuitBreaker, settings)
+    step = PluginTest.step!(CircuitBreaker, settings)
 
-    assert {:hold, passes, %{}} = PluginTest.run(CircuitBreaker, :request, @request, opts)
-    CircuitBreaker.release(passes, {:error, "timeout"}, %{})
+    assert {:hold, passes, %{}} = PluginTest.run_step(step, :request, @request)
+    PluginTest.release(CircuitBreaker, passes, {:error, "timeout"})
 
     assert {:skip_to_after, "circuit_open", _message, %{status: 503}} =
-             PluginTest.run(CircuitBreaker, :request, @request, opts)
+             PluginTest.run_step(step, :request, @request)
 
     assert CircuitBreaker.raises(settings) == []
     assert CircuitBreaker.raises(%{}) == ["circuit_open"]

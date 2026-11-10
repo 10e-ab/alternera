@@ -1,0 +1,220 @@
+defmodule AlterneraProxy.Plugin.Signature do
+  @moduledoc """
+  What a step reads, writes and resolves, derived from its stored settings
+  by walking the plugin's `settings_schema/0`.
+
+  A schema field takes an optional `role`, which says what its value means to
+  the exchange:
+
+    * `:location`: a `Plugin.Location` the step reads;
+    * `:target`: a `Plugin.Location` the step writes;
+    * `:template`: text with `${…}` the step resolves against the exchange
+      (a value that is not text is not a template). `secrecy` (`:secret`, the
+      default, or `:plain`) is what `templates/1` answers for it, and
+      `label_suffix` is added to its label in `exchange_templates/1`.
+
+  A `:list` field whose `item` holds `fields` is walked item by item, and its
+  `item_label` names each item (`"Set value"` gives `"Set value 2"`). A field
+  without a role, and a value that does not parse, adds nothing: `init/1`
+  refuses settings, the signature only describes them.
+
+  A directional plugin (`use AlterneraProxy.Plugin, directional: true`) has its
+  `"direction"` read too (`Location.direction/1`).
+
+  Every entry carries `at`, the settings path it came from (`["values", 0,
+  "from"]`), which is what a rename would rewrite.
+  """
+
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Analysis
+
+  @type entry :: %{location: Location.t(), at: [String.t() | non_neg_integer()]}
+  @type template :: %{
+          text: String.t(),
+          at: [String.t() | non_neg_integer()],
+          secrecy: :secret | :plain,
+          label: String.t() | nil
+        }
+
+  @type t :: %__MODULE__{
+          direction: :request | :response | :answer | nil,
+          reads: [entry()],
+          writes: [entry()],
+          templates: [template()]
+        }
+
+  defstruct direction: nil, reads: [], writes: [], templates: []
+
+  @doc "The signature of `settings` under `schema`; `directional?` reads `\"direction\"`."
+  @spec derive([map()], map() | term(), boolean()) :: t()
+  def derive(schema, settings, directional? \\ false)
+
+  def derive(schema, settings, directional?) when is_map(settings) do
+    acc = %__MODULE__{direction: if(directional?, do: direction(settings))}
+
+    schema
+    |> walk(settings, [], nil, acc)
+    |> reverse()
+  end
+
+  def derive(_schema, _settings, _directional?), do: %__MODULE__{}
+
+  defp direction(settings) do
+    case Location.direction(Map.get(settings, "direction")) do
+      {:ok, direction} -> direction
+      _error -> nil
+    end
+  end
+
+  defp walk(fields, settings, at, label, acc) do
+    Enum.reduce(fields, acc, fn field, acc ->
+      key = field.key
+      field_at = at ++ [key]
+
+      case {Map.get(field, :role), Map.fetch(settings, key)} do
+        {_role, :error} ->
+          acc
+
+        {:location, {:ok, value}} ->
+          located(:reads, value, field_at, acc)
+
+        {:target, {:ok, value}} ->
+          located(:writes, value, field_at, acc)
+
+        {:template, {:ok, text}} when is_binary(text) ->
+          template(field, text, field_at, label, acc)
+
+        {nil, {:ok, items}} when is_list(items) ->
+          items(field, items, field_at, acc)
+
+        _other ->
+          acc
+      end
+    end)
+  end
+
+  defp located(kind, value, at, acc) do
+    case Location.parse(value) do
+      {:ok, location} -> Map.update!(acc, kind, &[%{location: location, at: at} | &1])
+      {:error, _message} -> acc
+    end
+  end
+
+  defp template(field, text, at, label, acc) do
+    template = %{
+      text: text,
+      at: at,
+      secrecy: Map.get(field, :secrecy, :secret),
+      label: label && label <> Map.get(field, :label_suffix, "")
+    }
+
+    %{acc | templates: [template | acc.templates]}
+  end
+
+  defp items(%{type: :list, item: %{fields: fields}} = field, items, at, acc) do
+    items
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn
+      {%{} = item, index}, acc ->
+        label = if field[:item_label], do: "#{field.item_label} #{index + 1}"
+        walk(fields, item, at ++ [index], label, acc)
+
+      {_other, _index}, acc ->
+        acc
+    end)
+  end
+
+  defp items(_field, _items, _at, acc), do: acc
+
+  defp reverse(acc),
+    do: %{
+      acc
+      | reads: Enum.reverse(acc.reads),
+        writes: Enum.reverse(acc.writes),
+        templates: Enum.reverse(acc.templates)
+    }
+
+  ## What the runner asks, answered from the signature
+
+  @doc "Whether the step touches the exchange at all."
+  @spec exchange?(t()) :: boolean()
+  def exchange?(%__MODULE__{reads: reads, writes: writes, templates: templates}),
+    do: reads != [] or writes != [] or templates != []
+
+  @doc """
+  The phase the step runs in: its side's body phase when it reads or writes
+  that side's own body, else its side's head phase; none for a step that
+  touches nothing.
+  """
+  @spec requirements(t()) :: [AlterneraProxy.Plugin.phase()]
+  def requirements(%__MODULE__{} = signature) do
+    side = side(signature)
+
+    cond do
+      not exchange?(signature) -> []
+      body_step?(signature) -> [Location.own_body(side)]
+      true -> [side]
+    end
+  end
+
+  @doc "Whether it can run in either phase of its side: it reads no body and writes only variables."
+  @spec neutral?(t()) :: boolean()
+  def neutral?(%__MODULE__{writes: writes} = signature) do
+    writes != [] and requirements(signature) == [side(signature)] and
+      Enum.all?(writes, &(&1.location.in in [:vars, :outer]))
+  end
+
+  @doc """
+  Whether a head step must run after the body step before it: it reads a step
+  output or a variable, and either is neutral or writes only what an
+  Implementation's own steps make (`Location.answer_write?/1`).
+  """
+  @spec follows?(t()) :: boolean()
+  def follows?(%__MODULE__{} = signature) do
+    reads_earlier_step?(signature) and
+      (neutral?(signature) or
+         (requirements(signature) == [side(signature)] and signature.direction == :answer and
+            Enum.all?(signature.writes, &Location.answer_write?(&1.location))))
+  end
+
+  @doc "Whether a response-side step reads the request's body, which must then be kept."
+  @spec keeps_request_body?(t()) :: boolean()
+  def keeps_request_body?(%__MODULE__{direction: :response, reads: reads}),
+    do: Enum.any?(reads, &(Location.body(&1.location) == :request_body))
+
+  def keeps_request_body?(_signature), do: false
+
+  @doc "The templates as `templates/1` answers them."
+  @spec templates(t()) :: [{String.t(), :plain | :secret}]
+  def templates(%__MODULE__{templates: templates}),
+    do: for(t <- templates, do: {t.text, t.secrecy})
+
+  @doc "The labelled templates as `exchange_templates/1` answers them."
+  @spec exchange_templates(t()) :: [{String.t(), String.t()}]
+  def exchange_templates(%__MODULE__{templates: templates}),
+    do: for(%{label: label} = t <- templates, label != nil, do: {label, t.text})
+
+  @doc "The parts it writes (`Provisional.Analysis.part/0`), each once."
+  @spec parts(t()) :: [atom()]
+  def parts(%__MODULE__{writes: writes}) do
+    for %{location: %{in: kind}} <- writes,
+        part = Analysis.location_part(Atom.to_string(kind)),
+        part != nil,
+        uniq: true,
+        do: part
+  end
+
+  defp side(%__MODULE__{direction: direction}), do: Location.phase_side(direction || :request)
+
+  defp body_step?(%__MODULE__{reads: reads, writes: writes} = signature) do
+    own = Location.own_body(side(signature))
+    Enum.any?(reads ++ writes, &(Location.body(&1.location) == own))
+  end
+
+  defp reads_earlier_step?(%__MODULE__{reads: reads, templates: templates}) do
+    Enum.any?(reads, &(&1.location.in in [:steps, :vars])) or
+      Enum.any?(templates, fn %{text: text} ->
+        String.contains?(text, "${steps.") or String.contains?(text, "${var.")
+      end)
+  end
+end

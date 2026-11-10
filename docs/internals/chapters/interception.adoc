@@ -1761,22 +1761,35 @@ A `throttle` and a `circuit_breaker` gate no phase. `prepare_guard/5`
 prepares their steps as a try's body and builds the container's `guard`:
 the tenant, the name (the container's `name`, or `"<pipeline id>/<node id
 or path>"` when it has none) and its settings with their defaults
-(`Pipelines.Guards.settings/2`). `visit_guard/2` walks the steps with the
-guard pushed onto the exchange's `guards` (innermost first) and puts the
-list back after them, so a step's context carries every guard around it
-(`run_step_ready/6`), and a callee of a Call, For each or a script's
-`pipeline.call` inherits them, since its frame shares the exchange.
+(`Pipelines.Guards.settings/2`), and its `wrapper`: the plugin of its kind
+(`PluginRegistry.fetch/1` of `"throttle"` or `"circuit_breaker"`), a
+holding plugin (xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and
+`leave/3`]), prepared by its `init/1` from the container's settings with
+the name resolved, as `{module, opts}` (`guard_wrapper/3`). When that
+fails, which the save's check should have prevented, it is logged and the
+wrapper is `{Pipelines.Guards.Unprepared, kind}`, which refuses every call
+with its kind's refusal, so the container never lets a call through
+ungated. `visit_guard/2` walks the steps with the wrapper pushed onto the
+exchange's `guards` (innermost first) and puts the list back after them,
+so a step's context carries every guard around it (`run_step_ready/6`),
+and a callee of a Call, For each or a script's `pipeline.call` inherits
+them, since its frame shares the exchange.
 Three kinds of step read the list. A plugin's call out
 (`Plugin.Provisional.Outbound.call/3`, `Pipelines.OutboundCall.request/3`)
 passes it once per call, as one attempt below
 (xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]).
 `Plugins.Request` calls out, and its
 `follow/6` passes each attempt and each redirect hop through
-`Guards.enter/3` before `ForwardCall.request/2` and reports what came back
-with `Guards.leave/2`, waiting no longer than the step's time left. A
-call refused there fails `throttled` (status 429) or `circuit_open`
-(503), with `retry_after_ms` (`Guards.refusal/2`), and is not sent; the time spent waiting goes on the call's record as
-`waited_ms`. Apart from the guards, the step's own retry waits at least
+`CallAdapter.enter_all/2` before `ForwardCall.request/2` and reports what
+came back with `CallAdapter.leave_all/3`, waiting no longer than the
+step's time left. `enter_all/2` enters the wrappers in the order of their
+plugins' `exchange_opener/0` `rank`, so every breaker (1) before any
+throttle (2) and an open circuit refuses before a throttle spends a turn,
+with `per_call?: true` in the context, and on a refusal gives back what it
+entered as `:not_sent`. A call refused there fails `throttled` (status
+429) or `circuit_open` (503), the status the refusing plugin's `refuses:`
+gives, with `retry_after_ms`, and is not sent; the time spent waiting goes
+on the call's record as `waited_ms`. Apart from the guards, the step's own retry waits at least
 the `Retry-After` of a 429 or 503 before the next attempt, and stops
 retrying when that runs past its deadline.
 
@@ -1799,14 +1812,15 @@ and keeps the map in `:persistent_term`. Before that, at compile time (the
 MCP tool descriptions list a container's fields) or in a task that does
 not start the application, the configured modules answer unchecked.
 
-The facade keeps its signatures, so the containers and the
+The facade keeps its signatures, so the containers' checks and the
 editors call it as before: `setting_keys/1`, `setting_errors/2` and
 `settings/2` dispatch on the kind; `default/1` and `limit/1` ask each
 kind for the key (the two kinds' keys are apart but for `name`, which has
 neither); `failure_kinds/0` and `default_failures/0` ask the breaker; and
 `refusal/2` asks the kind that refuses with the type (`throttled`,
-`circuit_open`). The order across the kinds is the facade's own:
-`enter/3` splits the guards by kind, asks the breaker's gate for every
+`circuit_open`). Its `enter/3`, `leave/2` and `refusal/2` are no longer
+on the traffic path, which enters the containers' plugins instead (above),
+and keep the same order across the kinds: `enter/3` splits the guards by kind, asks the breaker's gate for every
 breaker first, so an open circuit refuses before a throttle spends a
 turn, then the throttle's gate for every throttle in the time left, and
 when a throttle refuses it leaves the breakers' passes `:not_sent`, which
@@ -1836,9 +1850,24 @@ below; a raise there is logged with the step and the plugin and adds
 nothing, since nothing the client gets depends on the release, and the
 plugin's `{:ok, summary}` goes on the Close's outcome.
 
-The Throttle and Circuit breaker steps in Before are such plugins
-(xref:plugins.adoc#throttle-step[Throttle],
+A plugin of the model that defines `leave/3` holds too: its adapter answers the hold
+(`{:hold, {:entered, state}, summary}`, or `:none` for a preview it does
+not call) and hands `state` to the plugin's `leave/3` on release
+(`Plugin.Shape.release/4`). The Throttle and Circuit breaker steps in
+Before are such plugins (xref:plugins.adoc#throttle-step[Throttle],
 xref:plugins.adoc#circuit-breaker-step[Circuit breaker]).
+
+A holding step that answers in its `call/3` returns
+`{:answer_below_close, answer, summary}` to the runner, and
+`answered_below_close/4` answers with it as a refusal that skips to After
+does: the summary carries `skipped_to`, its Close's path; with no Close
+it is an ordinary answer. At the Close, its `leave/3` may ask to see the
+response body (`{:observe_body, {module, state}, summary}`, which only
+`closing_hold/2` accepts; elsewhere it is logged and its summary kept):
+`observe_body/3` keeps the observer in the exchange's `decisions` as
+`{:body_observer, …}`, `local?` when the answer was made on the request
+side, and it rides the response cache's fills
+(<<response-fill-observers>>).
 
 Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
 id}`), which returns `{:release, of}` on the response head; `released/3`
@@ -4490,6 +4519,22 @@ fill under its own limit: an inline body as a binary; a file under a
 hard link of its own,
 `tenants/<tenant>/cache/<hash of the store ref>/<n>.body`, the copy's
 name removed after.
+
+[[response-fill-observers]]
+The body observers of holding steps (<<guard-containers>>) ride the same
+copy: `Runner.response_fills/1` returns them, those not `local?`, after
+the fills, and `ResponseFill.open/2` keeps them apart, opening a fill
+without a tee when there are observers but no fills. `feed/2` hands each
+piece to every observer (`module.chunk(bytes, state)`, whose `{:ok,
+state}` is kept, any other answer keeping the state it had) before the
+copy takes it, `finalize/1` calls `finish(trailers, state)` and
+`discard/2` `abort(reason, state)`; an observer that raises is logged and
+dropped, and the client's stream goes on. An observer of an answer made on the request
+side is fed that answer's body whole, in pieces, then finished
+(`Runner.store_local_fills/2`, `ResponseFill.observe_whole/2`). An
+exchange that ends before the door opened the copy calls no observer:
+`abandon_response_fills/1` ends the flights and the holds, not the
+observers.
 
 The entry is a `:response` value of plain data,
 `%{"status", "headers" => [[name, value]], "body", "trailers"}`, the

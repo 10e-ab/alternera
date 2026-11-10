@@ -148,6 +148,179 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
 A `{:halt, response, extras}` result and a WebSocket-message phase are
 reserved; the runner treats a halt as an invalid result.
 
+[[plugin-sdk-shapes]]
+=== The plugin model
+
+A plugin defines `call(inputs, opts, context)`: it reads what it needs
+through `Plugin.Inputs` and returns what to write, an answer, a hold or a
+refusal; a plugin whose step holds something for the rest of the exchange
+defines `leave/3` beside it. `Plugin.CallAdapter` turns those answers into
+the results the runner speaks (a phase's result, a hold,
+`{:answer_below_close, …}`). The phase callbacks above are what the
+plugins not yet ported to the model still use; they go before the first
+release. The model is stable, under the behaviour's "Compatibility"
+section, which names what of it is the plugin's (`call/3`, `leave/3`,
+their results, the `use` options, the schema's signature keys and
+`Plugin.Inputs`) and what is the host's (`Plugin.Shape` and
+`Plugin.CallAdapter`).
+
+`use AlterneraProxy.Plugin` records the model in `__call__/0`, `%{holds?,
+refuses, previews}`, for a plugin that defines `call/3`; a plugin that
+defines `leave/3` or declares `refuses:` without it does not compile.
+`Plugin.Shape` is what a host asks of a plugin either way: `of/1`
+(`:call`, or `:phases` for a module without `__call__/0`), `holds?/1`,
+`init/2` and `load/2` in place of the plugin's own, `phases/1` and
+`phase?/2` (the phases it may run in: the exported ones for `:phases`,
+the request head for a holding plugin, all four otherwise),
+`requirements/3`, `flag/4` (a boolean answer such as `exchange?` or
+`follows?`), `run/6` and `release/4`. The step's opts are the plugin's
+own. What the model needs besides is the host's, `extras/2` of the stored
+settings, which `Runner.Prepare` keeps beside the opts as the step's
+`shape` and the runner passes back to `Shape.run/6` (`run_plugin/3`):
+`%{signature: …}`, with `on_refusal: …` for a plugin with `refuses:`, and
+nil for one of phases. `FlowCheck`, `ApiActions` and the editor's draft
+check settings with `Shape.init/2`.
+
+[[plugin-sdk-call-shape]]
+==== Inputs in, writes out
+
+`call/3` answers:
+
+* `{:ok, writes}` or `{:ok, writes, summary}`: `writes` are `{location,
+  value}` pairs that the runner writes, as it writes the `writes` a
+  phase's extras carry, holding them to the tenant's limits; the step
+  never returns a changed message;
+* `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
+  the step answers the exchange;
+* `{:hold, state}` or `{:hold, state, summary}`, for a holding plugin
+  (<<plugin-sdk-around-shape>>);
+* `{:refuse, type, message, retry_in_ms}`, with a type the plugin's
+  `refuses: %{type => status}` declares;
+* what a phase may answer besides: `{:skip, reason}`, `{:return, value}`,
+  a failure.
+
+`CallAdapter.head/5` and `body/5` make a head phase's `{:cont, message,
+%{writes: …}}` or a body phase's `{:ok, body, summary, %{writes: …}}` of
+the first, a phase's `{:respond, answer, %{writes: …}}` of the second.
+The Set step is written so (`Plugins.Set`).
+
+What such a step reads, writes and resolves is its `Plugin.Signature`,
+derived from the stored settings by `Signature.derive/3`, which walks the
+plugin's `settings_schema/0`. A schema field takes an optional `role`:
+`:location` (a `Plugin.Location` the step reads), `:target` (one it
+writes) or `:template` (text with `${…}` it resolves; `secrecy`,
+`:secret` by default or `:plain`, and `label_suffix` are what
+`templates/1` and `exchange_templates/1` answer for it). A `:list` field
+whose `item` holds `fields` is walked item by item, each item named by
+its `item_label`; a directional plugin's `"direction"` is read too. Each
+entry carries `at`, the settings path it came from. A value that does not
+parse adds nothing: `init/1` refuses settings, the signature only
+describes them.
+
+The answers the runner needs follow from the signature, so a plugin
+defines none of them (`use` raises a `CompileError` for one it does,
+`CallAdapter.generated/1` and `refused/0`): `requirements`
+(`Signature.requirements/1`: its side's body phase when it reads or
+writes that side's own body, else its side's head phase, none for a step
+that touches nothing), `exchange?`, `neutral?`, `follows?` and
+`keeps_request_body?`, asked through `Shape.requirements/3` and
+`Shape.flag/4`, and, from `use`, `templates/1`, `exchange_templates/1`,
+`writes/2` and `secret_references?/1` (false: what a step resolves is in
+`templates/1`).
+
+`Inputs.read/2` reads a location, `resolve/2` a template, and
+`with_write/3` gives back inputs whose later reads see a value the step
+is about to write, so rows that build on each other see the earlier ones;
+the exchange gets only what `call/3` returns. In strict mode (`config
+:alternera_plugin_sdk, :strict_inputs, true`, which the proxy's
+`config/test.exs` sets) a read, a template or a write the signature does
+not declare raises `ArgumentError`, so a plugin's own tests show a
+signature that under-declares, which the recording's secret masking
+relies on; outside it the check costs nothing.
+
+A refusal of a declared type fails the step (`{:error, type, message,
+%{status, retry_after_ms}}`) or, with the step's `on_refusal` set to
+`"skip_to_after"`, answers with it and skips to After below the step's
+Close (`{:skip_to_after, …}`, request head only). `on_refusal` (`"fail"`,
+the default, or `"skip_to_after"`, `CallAdapter.on_refusal_values/0`) is
+a setting of every step of a plugin with `refuses:`, which the adapter
+takes off before the plugin's `init/1` sees the settings
+(`Shape.init/2`); `raises/1` and `load/1` follow from it, so such a
+plugin defines neither. A type the plugin did not declare is passed on
+as it is, which the runner fails `invalid_result`.
+
+[[plugin-sdk-around-shape]]
+==== Holding the rest of the exchange
+
+A plugin that defines `leave/3` holds: its step stands in Before
+(`sides/0` is `[:request]`, from `use`), runs in the request head, and
+wraps the rest of the exchange up to its Close in After.
+`CallAdapter.head/5` gives its answers to the runner as:
+
+* `{:hold, state[, summary]}`: a hold, `{:hold, {:entered, state},
+  summary}` (<<plugin-sdk-provisional,`Provisional.Hold`>>), and
+  `leave/3` gets `state` back exactly once with how the exchange ended
+  (`Provisional.Hold.outcome/0`);
+* `{:ok, writes[, summary]}`: the writes, and nothing held, so the Close
+  finds nothing to give back;
+* `{:respond, answer, [][, summary]}`: `{:answer_below_close, answer,
+  summary}`, an answer whose summary carries `skipped_to`, the path of
+  the step's Close in After, as a refusal that skips to After does; with
+  no Close it is an ordinary answer, and an answer that does not pass
+  `check_answer/1` fails the step `invalid_result`. An answer with writes
+  fails the step `invalid_result`: it lands below the Close, past where
+  they would apply.
+
+`previews:` (`:skip`, the default, or `:enter`) says whether a holding
+step runs in a dry run or a pipeline test (`dry_run?`,
+`Hold.test_run?/1`). With `:skip` the adapter does not call `call/3`:
+the step holds `:none`, with the summary `%{entered: false}`, and
+`leave/3` is not called, so its Close closes it as on traffic. With
+`:enter` (a cache, which reads in a preview), `call/3` runs and reads
+those keys itself. Either way a preview of an exchange the step refused
+refuses it again from the recording (`Hold.recorded_refusal/1`). The
+adapter puts `owner` (`Hold.owner/1`) in the context, and
+`time_left_ms`, 10000 when the runner gave none.
+
+At the Close, `leave/3` may answer `{:observe_body, {module, state},
+summary}` to see the response body as it leaves. The runner keeps the
+observer in the exchange's `decisions` (`{:body_observer, …}`), and the
+door hands it to `Store.ResponseFill` with the response cache's fills
+(`Runner.response_fills/1`), which calls `module.chunk(bytes, state)` for
+each piece the client is sent, then `finish(trailers, state)`, or
+`abort(reason, state)` when the body does not end; an observer that
+raises is logged and dropped. An exchange that ends before the door
+opened the copy calls no observer. For an answer made on the request side the
+body is fed whole (`Runner.store_local_fills/2`,
+`ResponseFill.observe_whole/2`). A `{:observe_body, …}` from a release
+anywhere but a Close is logged as a warning and keeps only its summary.
+
+The same plugin wraps a container. `Runner.Prepare` gives a `throttle` or
+`circuit_breaker` container its kind's plugin, prepared by its `init/1`
+from the container's settings with the name resolved (`guard_wrapper/3`),
+as a `wrapper` `{module, opts}`, or `{Pipelines.Guards.Unprepared, kind}`,
+which refuses every call, when that fails (logged). The runner keeps the
+wrappers of every container around a step in the exchange's `guards`,
+innermost first, and a step that calls out enters them per call:
+`CallAdapter.enter_all/2` calls each in the order of its
+`exchange_opener/0` `rank` (100 without one), so a breaker refuses before
+a throttle spends a turn, with `per_call?: true` in the context and the
+time left shrinking across them; a `{:hold, …}` is entered, an `{:ok, …}`
+holds nothing for the call, and on a refusal it leaves the ones already
+entered with `:not_sent`, innermost first, and returns the refusal with
+the status the refusing plugin's `refuses:` gives its type.
+`leave_all/3` gives the rest back with the call's outcome.
+
+The kit runs a step as the host does: `Test.step!/2` (the plugin, its
+opts and `shape`), `run_step/4`, `release/3` and `init/2`; `run/5` puts
+the message it is given in the context's view, in the phase's slot when
+that is empty, so a step reads it as from the runner's view. The Throttle
+and Circuit breaker steps hold, and the proxy's
+`test/alternera_proxy/plugin/holding_container_test.exs` and
+`holding_cache_test.exs` run holding plugins through the runner, the
+latter with `test/support/memo_cache_test_plugin.ex`, a cache written on
+the SDK alone.
+
 [[plugin-sdk-modules]]
 === What a step builds on
 
@@ -157,9 +330,12 @@ rule and the failed-call body cap, which `Runner.Error` delegates to),
 `Input`, `ValueType`, `JsonPath`, `Template`,
 `Variables`, the template language `HttpUtils.resolve_variables/2`
 delegates to, `HeaderCatalogue`, the common request and response headers
-an editor suggests (<<plugin-sdk-header-suggestions>>), and `Test` with `Test.Contract`, the kit a plugin's own
-suite checks the contract with (a context, `run/5` the way the runner
-calls a phase, the result shapes as predicates, and `plugin_contract/2`,
+an editor suggests (<<plugin-sdk-header-suggestions>>), `Shape`,
+`CallAdapter`, `Signature` and `Inputs`, the plugin model
+(<<plugin-sdk-shapes>>), and `Test` with
+`Test.Contract`, the kit a plugin's own suite checks the contract with (a
+context, `run/5` the way the runner calls a phase, `step!/2` and
+`run_step/4` the way it runs a prepared step, the result shapes as predicates, and `plugin_contract/2`,
 the `describe` block of tests the proxy's
 `test/alternera_proxy/plugin_contract_test.exs` runs over its registry
 and `packages/alternera_plugin_map/test`,
@@ -282,8 +458,10 @@ callback `Plugin.Host` declares.
   runner keeps the term without reading it
   (xref:index.adoc#guard-containers[Throttle and circuit breaker]). `owner/1`,
   `test_run?/1` and `recorded_refusal/1` read the three context keys the
-  host puts there for such a step. The Throttle and Circuit breaker steps
-  are on it.
+  host puts there for such a step. A holding plugin's step holds through
+  it, its adapter answering the hold and `release/3`
+  (<<plugin-sdk-around-shape>>); the Throttle and Circuit breaker steps
+  are such plugins.
 * `Provisional.Reads`, `Store` and `Cache` read the proxy beyond templates,
   the tenant's named stores and a per-node cache of compiled values, each
   through the host.
@@ -332,10 +510,10 @@ call with `opts[:timeout_ms]`, else the step's `time_left_ms`, else 10 s, the
 `ForwardCall.max_response_bytes/0`. The call then passes the guards of the
 containers around the step, the context's `guards`
 (xref:index.adoc#guard-containers[Throttle and circuit breaker]):
-`Guards.enter/3` within its timeout, the time spent waiting taken off the
-call's, `Guards.leave/2` with what came back, and a refusal returned as
-`{:error, "throttled" | "circuit_open", message}` without the call being
-sent; a call whose time ran out while waiting gives its passes back as not
+`CallAdapter.enter_all/2` within its timeout, the time spent waiting
+taken off the call's, `CallAdapter.leave_all/3` with what came back, and
+a refusal returned as `{:error, "throttled" | "circuit_open", message}`
+without the call being sent (<<plugin-sdk-around-shape>>); a call whose time ran out while waiting gives its passes back as not
 sent and fails `timeout`, and so does a forward call that raises or exits,
 whose raise then goes on (`sent/3`). `Outbound.recorded_body/2` reads a body
 of a recorded exchange through `RecordedBody`, an exchange without one as

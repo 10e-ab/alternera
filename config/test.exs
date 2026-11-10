@@ -297,3 +297,8 @@ config :alternera_proxy, :caller_limits,
   caller_quota_retention_days: 90,
   plans_autoload: false,
   flusher_tick: false
+
+# A `call/3` plugin's reads, templates and writes outside its signature raise
+# in tests (`AlterneraProxy.Plugin.Inputs`), so a signature that
+# under-declares shows in the plugin's own tests.
+config :alternera_plugin_sdk, :strict_inputs, true

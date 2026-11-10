@@ -21,14 +21,19 @@ defmodule AlterneraProxy.Plugins.Set do
 
   ## Order
 
-  Rows run in order and each sees what the rows before it wrote, so the
-  step keeps a copy of its view, written with `Location.write/3`, and the
-  runner makes the real writes when the phase returns
-  (`AlterneraProxy.Plugin`'s "The exchange"). The copy leaves the variable
-  size out (`@unchecked`): the view a step is handed has no limits, and the
-  runner holds the writes to the tenant's. A write the copy refuses ends
-  the rows there, and the runner's own refusal of it fails the step with
-  nothing written.
+  Set is written as `call/3` (`AlterneraProxy.Plugin`'s shapes): its
+  schema's roles (`to` a target, `from` a location, `value` and `default`
+  templates) give its `Plugin.Signature`, from which `Plugin.CallAdapter`
+  answers its phase, `neutral?/1`, `follows?/1`, `keeps_request_body?/1`,
+  `templates/1`, `exchange_templates/1` and the parts it writes.
+
+  Rows run in order and each sees what the rows before it wrote: a row's
+  write goes into the step's inputs (`Plugin.Inputs.with_write/3`), and
+  the runner makes the real writes when the phase returns
+  (`AlterneraProxy.Plugin`'s "The exchange"). The inputs hold no variable
+  to a size: the runner holds the writes to the tenant's. A write the
+  inputs refuse ends the rows there, and the runner's own refusal of it
+  fails the step with nothing written.
 
   A row with nothing to read and no `default` fails the step with
   `missing_value`, one whose `from` cannot be read (a body that is not
@@ -55,7 +60,8 @@ defmodule AlterneraProxy.Plugins.Set do
   (`Pipelines.Runner`), so `init/1` refuses a step that would.
 
   A value may name a secret on either side, as a Transform's may
-  (`templates/1`): it reaches an upstream resolved and a client as written.
+  (`templates/1`, every template field of the schema is `:secret`): it
+  reaches an upstream resolved and a client as written.
   """
 
   use AlterneraProxy.Plugin,
@@ -69,17 +75,14 @@ defmodule AlterneraProxy.Plugins.Set do
 
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Set.Editor
 
   @keys ~w(direction values)
   @row_keys ~w(to from value default)
   @max_rows 64
   @max_value_bytes 65_536
-  # Above any real limit: only the runner's write holds a variable to one.
-  @unchecked 1_152_921_504_606_846_976
-
   @impl true
   def init(settings) when is_map(settings) do
     with :ok <- known_keys(settings),
@@ -247,81 +250,6 @@ defmodule AlterneraProxy.Plugins.Set do
   defp read_body(%{from: nil}), do: nil
   defp read_body(%{from: from}), do: Location.body(from)
 
-  @impl true
-  def requirements(%{rows: []}), do: []
-
-  def requirements(%{direction: direction} = opts) do
-    if body_step?(opts), do: [own_body(direction)], else: [direction]
-  end
-
-  @impl true
-  def exchange?(_opts), do: true
-
-  @impl true
-  def stoppable?(_opts), do: false
-
-  # A step that writes only exchange-level data (variables, outer pipeline
-  # parameters, as a Script's `neutral?/1` counts them) and touches no body
-  # can run in either phase of its side.
-  @impl true
-  def neutral?(%{direction: direction, rows: rows} = opts),
-    do:
-      rows != [] and requirements(opts) == [direction] and
-        Enum.all?(rows, &(&1.to.in in [:vars, :outer]))
-
-  # A head step that reads a step output or a variable runs after the body
-  # step before it. An Implementation's own steps may also write the response they
-  # make, which is sent only when the request side ends.
-  @impl true
-  def follows?(%{direction: direction, rows: rows} = opts) do
-    Enum.any?(rows, &reads_earlier_step?/1) and
-      (neutral?(opts) or
-         (requirements(opts) == [direction] and opts.answer? and
-            Enum.all?(rows, &Location.answer_write?(&1.to))))
-  end
-
-  defp reads_earlier_step?(%{from: %{in: kind}}) when kind in [:steps, :vars], do: true
-
-  defp reads_earlier_step?(%{value: value, default: default}),
-    do: Enum.any?([value, default], &earlier_template?/1)
-
-  defp earlier_template?({:template, text}),
-    do: String.contains?(text, "${steps.") or String.contains?(text, "${var.")
-
-  defp earlier_template?(_literal), do: false
-
-  @impl true
-  def keeps_request_body?(%{direction: :response, rows: rows}),
-    do: Enum.any?(rows, &(read_body(&1) == :request_body))
-
-  def keeps_request_body?(_opts), do: false
-
-  @impl true
-  def request(request, opts, context), do: head(request, opts, context)
-
-  @impl true
-  def response(response, opts, context), do: head(response, opts, context)
-
-  @impl true
-  def request_body(body, opts, context), do: body(body, opts, context)
-
-  @impl true
-  def response_body(body, opts, context), do: body(body, opts, context)
-
-  defp head(message, opts, context) do
-    case run(opts, context) do
-      {:ok, writes, summary} -> {:cont, message, %{summary: summary, writes: writes}}
-      {failure, reason} -> missing(failure, reason)
-    end
-  end
-
-  defp body(body, opts, context) do
-    case run(opts, context) do
-      {:ok, writes, summary} -> {:ok, body, summary, %{writes: writes}}
-      {failure, reason} -> missing(failure, reason)
-    end
-  end
-
   # A From row with nothing to read (`missing_value`), or whose source
   # cannot be read as the row asks (`unreadable_value`: a body that is not
   # JSON, a path through a value that is not an object), and no If missing
@@ -329,32 +257,32 @@ defmodule AlterneraProxy.Plugins.Set do
   defp missing(:missing, reason), do: {:error, "missing_value", "Set: #{reason}"}
   defp missing(:unreadable, reason), do: {:error, "unreadable_value", "Set: #{reason}"}
 
-  defp run(%{rows: rows}, context) do
-    view =
-      (Map.get(context, :view) || Location.empty_view())
-      |> Map.put(:limits, %{var_bytes: @unchecked})
-
+  # Rows run in order on the step's inputs; a row's write is put in them
+  # (`Inputs.with_write/3`) so the rows after it read it. The writes are
+  # returned, and the runner makes them.
+  @impl true
+  def call(inputs, %{rows: rows}, _context) do
     rows
-    |> Enum.reduce_while({:ok, view, []}, fn row, {:ok, view, writes} ->
-      case value(row, view) do
-        {:ok, value} -> written(row.to, value, view, writes)
+    |> Enum.reduce_while({:ok, inputs, []}, fn row, {:ok, inputs, writes} ->
+      case value(row, inputs) do
+        {:ok, value} -> written(row.to, value, inputs, writes)
         {failure, reason} -> {:halt, {failure, reason}}
       end
     end)
     |> case do
-      {:ok, _view, writes} ->
+      {:ok, _inputs, writes} ->
         writes = Enum.reverse(writes)
         {:ok, writes, summary(rows, writes)}
 
-      failed ->
-        failed
+      {failure, reason} ->
+        missing(failure, reason)
     end
   end
 
-  defp written(to, value, view, writes) do
-    case Location.write(to, value, view) do
-      {:ok, view} -> {:cont, {:ok, view, [{to, value} | writes]}}
-      {:error, _reason} -> {:halt, {:ok, view, [{to, value} | writes]}}
+  defp written(to, value, inputs, writes) do
+    case Inputs.with_write(inputs, to, value) do
+      {:ok, inputs} -> {:cont, {:ok, inputs, [{to, value} | writes]}}
+      {:error, _reason} -> {:halt, {:ok, inputs, [{to, value} | writes]}}
     end
   end
 
@@ -378,55 +306,32 @@ defmodule AlterneraProxy.Plugins.Set do
         do: {Location.mark_key(to), if(name, do: String.downcase(name), else: "*")}
   end
 
-  defp value(%{from: nil, value: value}, view), do: {:ok, resolved(value, view)}
+  defp value(%{from: nil, value: value}, inputs), do: {:ok, resolved(value, inputs)}
 
-  defp value(%{from: from, default: default}, view) do
-    case Location.read(from, view) do
+  defp value(%{from: from, default: default}, inputs) do
+    case Inputs.read(inputs, from) do
       {:ok, value} when not is_nil(value) ->
         {:ok, value}
 
       {:error, reason} ->
         or_default(
           default,
-          view,
+          inputs,
           {:unreadable, "the #{Location.describe(from)} cannot be read: #{reason}"}
         )
 
       _nothing ->
-        or_default(default, view, {:missing, "the #{Location.describe(from)} is not there"})
+        or_default(default, inputs, {:missing, "the #{Location.describe(from)} is not there"})
     end
   end
 
-  defp or_default(nil, _view, failure), do: failure
-  defp or_default(default, view, _failure), do: {:ok, resolved(default, view)}
+  defp or_default(nil, _inputs, failure), do: failure
+  defp or_default(default, inputs, _failure), do: {:ok, resolved(default, inputs)}
 
   # An unresolved reference raises (`Plugin.UnresolvedVariableError`), which
   # fails the step, as in a Transform.
-  defp resolved({:template, text}, view), do: Template.resolve(text, view)
-  defp resolved({:json, value}, _view), do: value
-
-  # Secrets on both sides, as a Transform's values: see the module doc.
-  @impl true
-  def templates(settings) when is_map(settings) do
-    for %{} = row <- List.wrap(Map.get(settings, "values")),
-        key <- ["value", "default"],
-        value = Map.get(row, key),
-        is_binary(value),
-        do: {value, :secret}
-  end
-
-  def templates(_settings), do: []
-
-  @impl true
-  def exchange_templates(settings) when is_map(settings) do
-    for {%{} = row, index} <- Enum.with_index(List.wrap(Map.get(settings, "values")), 1),
-        {key, label} <- [{"value", ""}, {"default", " (default)"}],
-        value = Map.get(row, key),
-        is_binary(value),
-        do: {"Set value #{index}#{label}", value}
-  end
-
-  def exchange_templates(_settings), do: []
+  defp resolved({:template, text}, inputs), do: Inputs.resolve(inputs, text)
+  defp resolved({:json, value}, _inputs), do: value
 
   @impl true
   def editor, do: Editor
@@ -448,6 +353,7 @@ defmodule AlterneraProxy.Plugins.Set do
           "The values to set, in order; each row sees what the rows before it wrote. At most " <>
             "#{@max_rows} rows. A step with a row on its own body cannot write the query or the " <>
             "response status.",
+        item_label: "Set value",
         item: %{fields: row_schema()}
       }
     ]
@@ -455,11 +361,16 @@ defmodule AlterneraProxy.Plugins.Set do
 
   defp row_schema do
     [
-      Location.schema_field("to", "The place to write."),
-      Location.schema_field("from", "The place to read, instead of `value`.", false),
+      Map.put(Location.schema_field("to", "The place to write."), :role, :target),
+      Map.put(
+        Location.schema_field("from", "The place to read, instead of `value`.", false),
+        :role,
+        :location
+      ),
       %{
         key: "value",
         type: :string,
+        role: :template,
         required: false,
         description:
           "The value instead of `from`: text is a template, any other JSON is written as it " <>
@@ -468,6 +379,8 @@ defmodule AlterneraProxy.Plugins.Set do
       %{
         key: "default",
         type: :string,
+        role: :template,
+        label_suffix: " (default)",
         required: false,
         description:
           "With `from`, written when there is nothing to read; the same forms as `value`."

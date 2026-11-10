@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
       alias AlterneraProxy.Plugin.Error, as: PluginError
       alias AlterneraProxy.Plugin.MigrationGuides, as: PluginMigrationGuides
       alias AlterneraProxy.Plugin.Recipes, as: PluginRecipes
+      alias AlterneraProxy.Plugin.Shape, as: PluginShape
       alias AlterneraProxy.Plugin.Test, as: PluginTest
 
       @contract_plugin plugin
@@ -76,9 +77,10 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
         test "requirements name only phases the plugin exports" do
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
-              phase <- PluginTest.call(@contract_plugin, :requirements, [opts]) do
+              shape = PluginShape.extras(@contract_plugin, settings),
+              phase <- PluginShape.requirements(@contract_plugin, opts, shape) do
             assert phase in PluginTest.phases()
-            assert function_exported?(@contract_plugin, phase, 3)
+            assert PluginShape.phase?(@contract_plugin, phase)
           end
         end
 
@@ -94,19 +96,28 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
-            if function_exported?(@contract_plugin, :request, 3) do
-              result = PluginTest.run(@contract_plugin, :request, request, opts)
+            shape = PluginShape.extras(@contract_plugin, settings)
+
+            in_phase =
+              &PluginTest.context(%{phase: &1, side: PluginTest.side_of(&1), shape: shape})
+
+            if PluginShape.phase?(@contract_plugin, :request) do
+              result =
+                PluginTest.run(@contract_plugin, :request, request, opts, in_phase.(:request))
+
               assert PluginTest.head_result?(result), inspect(result)
             end
 
-            if function_exported?(@contract_plugin, :response, 3) do
-              result = PluginTest.run(@contract_plugin, :response, response, opts)
+            if PluginShape.phase?(@contract_plugin, :response) do
+              result =
+                PluginTest.run(@contract_plugin, :response, response, opts, in_phase.(:response))
+
               assert PluginTest.head_result?(result), inspect(result)
             end
 
             for phase <- [:request_body, :response_body],
-                function_exported?(@contract_plugin, phase, 3) do
-              result = PluginTest.run(@contract_plugin, phase, "body", opts)
+                PluginShape.phase?(@contract_plugin, phase) do
+              result = PluginTest.run(@contract_plugin, phase, "body", opts, in_phase.(phase))
               assert PluginTest.body_result?(result), inspect(result)
             end
           end

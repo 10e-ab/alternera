@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   alias AlterneraProxy.Proxy.TrafficQuery
@@ -1010,7 +1011,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         nil -> %{}
       end
 
-    case module.init(settings) do
+    case Shape.init(module, settings) do
       {:ok, opts} ->
         {:ok, opts}
 

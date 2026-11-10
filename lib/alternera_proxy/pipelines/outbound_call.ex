@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Settings
@@ -103,6 +103,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
       guarded(
         call,
         Map.get(context, :guards, []),
+        context,
         Keyword.get(opts, :cap, ForwardCall.max_response_bytes())
       )
     end
@@ -112,24 +113,25 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   # around the step (`context.guards`, `Pipelines.Guards`), as a Request
   # step's attempt is: a refused call is not sent, the time spent waiting for
   # a turn comes off the call's own, and what came back is reported to them.
-  defp guarded(call, guards, cap) do
+  defp guarded(call, guards, context, cap) do
     started = System.monotonic_time(:millisecond)
+    guard_context = %{tenant_id: Map.get(context, :tenant_id), time_left_ms: call.timeout_ms}
 
-    case Guards.enter(guards, call.timeout_ms) do
+    case CallAdapter.enter_all(guards, guard_context) do
       {:ok, passes} ->
         left = call.timeout_ms - (System.monotonic_time(:millisecond) - started)
 
         if left > 0 do
           result = sent(%{call | timeout_ms: left}, cap, passes)
-          Guards.leave(passes, guard_outcome(result))
+          CallAdapter.leave_all(passes, guard_outcome(result), %{})
           result
         else
-          Guards.leave(passes, :not_sent)
+          CallAdapter.leave_all(passes, :not_sent, %{})
           Logger.warning("[OutboundCall] a plugin's call ran out of time waiting for its turn")
           {:error, "timeout", "the call's time ran out waiting for its turn"}
         end
 
-      {:error, type, message, _retry_in_ms} ->
+      {:error, type, message, _refusal} ->
         Logger.warning("[OutboundCall] a plugin's call was refused #{type}: #{message}")
         {:error, type, message}
     end
@@ -143,7 +145,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
     forward_call().request(call, cap: cap)
   catch
     kind, reason ->
-      Guards.leave(passes, :not_sent)
+      CallAdapter.leave_all(passes, :not_sent, %{})
       :erlang.raise(kind, reason, __STACKTRACE__)
   end
 

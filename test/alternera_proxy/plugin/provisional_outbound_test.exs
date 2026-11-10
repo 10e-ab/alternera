@@ -13,6 +13,8 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
+  alias AlterneraProxy.Plugins.CircuitBreaker
+  alias AlterneraProxy.Plugins.Throttle
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.ReservedUpstreamTestPlugin, as: TestPlugin
 
@@ -176,13 +178,20 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
     defp guard(kind, settings) do
       %{
         kind: kind,
-        tenant_id: "tenant-outbound-guards",
+        # The call's tenant (`context/0`): a container's gate is its pipeline's tenant's.
+        tenant_id: "tenant",
         name: "#{kind}-#{System.unique_integer([:positive])}",
         settings: Guards.settings(kind, settings)
       }
     end
 
-    defp guarded(guards), do: Map.put(context(), :guards, guards)
+    # A container hands its steps its around plugin with the opts its
+    # `init/1` prepared (`Runner.Prepare`), the gate's guard less the tenant.
+    defp guarded(guards) do
+      plugins = %{throttle: Throttle, circuit_breaker: CircuitBreaker}
+      wrappers = Enum.map(guards, &{Map.fetch!(plugins, &1.kind), Map.delete(&1, :tenant_id)})
+      Map.put(context(), :guards, wrappers)
+    end
 
     test "an open breaker refuses the call circuit_open and nothing is sent" do
       open = guard(:circuit_breaker, %{"failures" => 1, "open_ms" => 10_000})

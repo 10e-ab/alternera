@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.VarRefs
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   # The direction a step on `side` (`EditorTree.side_of/2`) is prepared
@@ -389,7 +390,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
     case PluginRegistry.fetch(plugin_id) do
       {:ok, plugin} ->
         opts =
-          case plugin.init(editor_settings(plugin_id, settings, section)) do
+          case Shape.init(
+                 plugin,
+                 editor_settings(plugin_id, settings, section)
+               ) do
             {:ok, opts} -> opts
             {:error, _messages} -> %{}
           end
@@ -417,11 +421,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   body step, which holds its side's body.
   """
   def body_step?(plugin_id, settings, section) do
+    shape = AlterneraProxy.Plugin.Shape
+    settings = editor_settings(plugin_id, settings, section)
+
     with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
-         {:ok, opts} <- plugin.init(editor_settings(plugin_id, settings, section)) do
+         {:ok, opts} <- shape.init(plugin, settings) do
       Enum.any?(
-        plugin.requirements(opts),
-        &(&1 in [:request_body, :response_body] and function_exported?(plugin, &1, 3))
+        shape.requirements(plugin, opts, shape.extras(plugin, settings)),
+        &(&1 in [:request_body, :response_body] and shape.phase?(plugin, &1))
       )
     else
       _ -> false

@@ -1,0 +1,155 @@
+defmodule AlterneraProxy.Plugin.Shape do
+  @moduledoc """
+  What a host asks of a plugin whatever its shape. A plugin is written in
+  the plugin model, `call/3` (`Plugin.CallAdapter`), with `leave/3` when its
+  step holds something for the rest of the exchange; `:phases`, the phase
+  callbacks, is what plugins not yet ported to it still use, and goes once
+  none does.
+
+  The step's opts are the plugin's own. What the model needs besides is the
+  host's, kept beside them on the step: `extras/2`, from the stored
+  settings, gives `%{signature: …}`, with `on_refusal: …` for a plugin that
+  declares `refuses:`, and nil for a plugin of phases. The host passes those
+  extras back to `run/6` and the answers below, and `init/2` or the
+  plugin's `load/1` checks settings with the model's own keys taken off.
+  """
+
+  alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Signature
+
+  @phases [:request, :request_body, :response, :response_body]
+  @signature_flags [:exchange?, :neutral?, :follows?, :keeps_request_body?]
+
+  @type extras ::
+          nil | %{required(:signature) => Signature.t(), optional(:on_refusal) => String.t()}
+
+  @doc "The plugin's shape."
+  @spec of(module()) :: :phases | :call
+  def of(module) do
+    if function_exported?(module, :__call__, 0), do: :call, else: :phases
+  end
+
+  @doc "Whether the plugin's steps hold something for the rest of the exchange (`leave/3`)."
+  @spec holds?(module()) :: boolean()
+  def holds?(module), do: of(module) == :call and module.__call__().holds?
+
+  defp refuses?(module), do: of(module) == :call and module.__call__().refuses != %{}
+
+  @doc "The model's data for a step with these stored settings."
+  @spec extras(module(), term()) :: extras()
+  def extras(module, settings) do
+    cond do
+      of(module) == :phases ->
+        nil
+
+      refuses?(module) ->
+        {on_refusal, rest} = CallAdapter.pop_on_refusal(settings)
+        %{signature: signature(module, rest), on_refusal: on_refusal}
+
+      true ->
+        %{signature: signature(module, settings)}
+    end
+  end
+
+  defp signature(module, settings),
+    do:
+      Signature.derive(
+        module.settings_schema(),
+        settings,
+        Map.get(module.__plugin__(), :directional, false) == true
+      )
+
+  @doc """
+  The plugin's `init/1` over the settings without the model's own keys,
+  those checked here: what a host that validates settings calls in place
+  of `init/1`.
+  """
+  @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
+  def init(module, settings) do
+    if refuses?(module) do
+      {on_refusal, rest} = CallAdapter.pop_on_refusal(settings)
+
+      case {module.init(rest), CallAdapter.on_refusal_errors(on_refusal)} do
+        {{:ok, opts}, []} -> {:ok, opts}
+        {{:ok, _opts}, errors} -> {:error, errors}
+        {{:error, errors}, more} -> {:error, List.wrap(errors) ++ more}
+      end
+    else
+      module.init(settings)
+    end
+  end
+
+  @doc "A refusing plugin's `load/1`: `init/2`, in `load/1`'s form."
+  @spec load(module(), term()) :: {:ok, term(), [map()]} | {:error, [String.t()]}
+  def load(module, settings), do: Plugin.load_via_init(init(module, settings))
+
+  @doc "The phases the plugin may run in."
+  @spec phases(module()) :: [atom()]
+  def phases(module) do
+    cond do
+      of(module) == :phases -> Enum.filter(@phases, &function_exported?(module, &1, 3))
+      holds?(module) -> [:request]
+      true -> @phases
+    end
+  end
+
+  @doc "Whether the plugin may run in `phase`."
+  @spec phase?(module(), atom()) :: boolean()
+  def phase?(module, phase), do: phase in phases(module)
+
+  @doc "The phases the step needs, from its signature (or a plugin of phases' opts)."
+  @spec requirements(module(), term(), extras()) :: [atom()]
+  def requirements(module, opts, extras) do
+    cond do
+      of(module) == :phases -> module.requirements(opts)
+      holds?(module) -> [:request]
+      match?(%{signature: _}, extras) -> Signature.requirements(extras.signature)
+      true -> []
+    end
+  end
+
+  @doc """
+  A boolean answer of the step (`exchange?`, `neutral?`, `follows?`,
+  `keeps_request_body?`, `any_phase?`, `stoppable?`, …): from the signature
+  for a `call/3` plugin where it answers one, else the plugin's own
+  callback, false when it has none.
+  """
+  @spec flag(module(), atom(), term(), extras()) :: boolean()
+  def flag(module, name, opts, extras) do
+    case {of(module), extras} do
+      {:call, %{signature: signature}} when name in @signature_flags ->
+        apply(Signature, name, [signature]) == true
+
+      {:call, nil} when name in @signature_flags ->
+        false
+
+      _other ->
+        function_exported?(module, name, 1) and apply(module, name, [opts]) == true
+    end
+  end
+
+  @doc "Runs the step in `phase`: a head or a body, its opts, its extras, its context."
+  @spec run(module(), atom(), term(), term(), extras(), map()) :: term()
+  def run(module, phase, arg, opts, extras, context) do
+    case of(module) do
+      :phases ->
+        apply(module, phase, [arg, opts, context])
+
+      :call ->
+        extras = extras || extras(module, %{})
+
+        if phase in [:request, :response],
+          do: CallAdapter.head(module, arg, opts, extras, context),
+          else: CallAdapter.body(module, arg, opts, extras, context)
+    end
+  end
+
+  @doc "Gives back what a step held (`Plugin.Provisional.Hold`)."
+  @spec release(module(), term(), term(), map()) :: :ok | {:ok, map()} | tuple()
+  def release(module, held, outcome, context) do
+    if of(module) == :call,
+      do: CallAdapter.release(module, held, outcome, context),
+      else: module.release(held, outcome, context)
+  end
+end

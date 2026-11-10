@@ -61,6 +61,15 @@ defmodule AlterneraProxy.Plugin do
       that the runner stops reading keeps being accepted;
     * a phase result shape is never removed; a new one is added beside
       the old ones;
+    * the plugin model is the contract: `call/3`, with `leave/3` for a
+      step that holds (`use` with `refuses:` and `previews:`), their
+      results, the schema keys `role`, `secrecy`, `label_suffix` and
+      `item_label` that a `Plugin.Signature` is derived from, and
+      `Plugin.Inputs`' `read/2`, `resolve/2` and `with_write/3`.
+      `Plugin.Shape` and `Plugin.CallAdapter` are the host's. The phase
+      callbacks (`request/3` and the others) are what plugins not yet
+      ported to the model still use; they go before the first release,
+      the one exception to these rules;
     * a plugin's module name is part of its identity: compiled pipelines
       are stored as bytecode that names the module and embeds its prepared
       settings, so renaming the module, or changing the shape `init/1`
@@ -702,8 +711,39 @@ defmodule AlterneraProxy.Plugin do
   @callback raises(settings()) :: raises()
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
   @callback on_error() :: :fail | :continue
+  @doc """
+  The step's work, inputs in and writes out (`Plugin.CallAdapter`): it reads
+  through `Plugin.Inputs` and returns the `{location, value}` pairs the
+  runner writes, an answer, a hold (a plugin with `leave/3`) or a refusal
+  (one of the types `refuses:` declares). A plugin that defines it gets its
+  phase, and the callbacks its `Plugin.Signature` answers, from `use
+  AlterneraProxy.Plugin`, and may define none of them.
+  """
+  @callback call(AlterneraProxy.Plugin.Inputs.t(), opts(), context()) ::
+              {:ok, writes()}
+              | {:ok, writes(), map()}
+              | {:respond, answer(), writes()}
+              | {:respond, answer(), writes(), map()}
+              | {:hold, term()}
+              | {:hold, term(), map()}
+              | {:refuse, String.t(), String.t(), pos_integer() | nil}
+              | {:skip, atom() | String.t()}
+              | {:return, term()}
+              | failure()
 
-  @optional_callbacks body_required?: 1,
+  @doc """
+  What `call/3` held, given back exactly once with how the exchange ended,
+  at the step's Close in After (`Plugin.CallAdapter`); `{:observe_body,
+  {module, state}, summary}` asks to see the response body as it leaves.
+  A plugin that defines it holds: its step stands in Before and runs in the
+  request head.
+  """
+  @callback leave(term(), AlterneraProxy.Plugin.Provisional.Hold.outcome(), map()) ::
+              :ok | {:ok, map()} | {:observe_body, {module(), term()}, map()}
+
+  @optional_callbacks call: 3,
+                      leave: 3,
+                      body_required?: 1,
                       request: 3,
                       response: 3,
                       request_body: 3,
@@ -746,6 +786,8 @@ defmodule AlterneraProxy.Plugin do
     description = Keyword.fetch!(opts, :description)
     feature = Keyword.get(opts, :feature)
     directional = Keyword.get(opts, :directional, false)
+    refuses = Keyword.get(opts, :refuses, quote(do: %{}))
+    previews = Keyword.get(opts, :previews, :skip)
     sdk = Keyword.get(opts, :sdk, @sdk_version)
 
     unless is_integer(sdk) and sdk > 0 do
@@ -777,6 +819,9 @@ defmodule AlterneraProxy.Plugin do
 
       @behaviour AlterneraProxy.Plugin
       @before_compile AlterneraProxy.Plugin
+      @alternera_plugin_directional unquote(directional)
+      @alternera_plugin_refuses unquote(refuses)
+      @alternera_plugin_previews unquote(previews)
 
       @impl AlterneraProxy.Plugin
       def __plugin__ do
@@ -875,14 +920,62 @@ defmodule AlterneraProxy.Plugin do
   # `outputs/0` registers none, and the four texts (`user_doc/0`,
   # `guide/0`, `recipes/0`, `migration_guides/0`) are nil.
   defmacro __before_compile__(env) do
+    {call_definitions, generated} = call_adapter(env)
+
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
     definitions =
       for {function, definition} <- defaults(phases),
+          function not in generated,
           not Module.defines?(env.module, function),
           do: definition
 
-    {:__block__, [], definitions}
+    {:__block__, [], call_definitions ++ definitions}
+  end
+
+  # A plugin written as `call/3` (`Plugin.CallAdapter`): what it may not
+  # define itself, and the definitions the adapter brings. `leave/3` makes it
+  # a holding plugin; `refuses:` gives it `on_refusal`.
+  defp call_adapter(env) do
+    alias AlterneraProxy.Plugin.CallAdapter
+
+    call? = Module.defines?(env.module, {:call, 3}, :def)
+    holds? = Module.defines?(env.module, {:leave, 3}, :def)
+    refuses = Module.get_attribute(env.module, :alternera_plugin_refuses)
+
+    meta = %{
+      holds?: holds?,
+      refuses: refuses,
+      previews: Module.get_attribute(env.module, :alternera_plugin_previews)
+    }
+
+    cond do
+      call? ->
+        generated = CallAdapter.generated(meta)
+
+        for function <- generated ++ CallAdapter.refused(),
+            Module.defines?(env.module, function) do
+          {name, arity} = function
+
+          raise CompileError,
+            file: env.file,
+            description:
+              "#{inspect(env.module)} defines call/3, so it may not define #{name}/#{arity}: " <>
+                "the call adapter derives it from the step's signature or wraps its opts"
+        end
+
+        directional? = Module.get_attribute(env.module, :alternera_plugin_directional) == true
+        {[CallAdapter.definitions(meta, directional?)], generated}
+
+      holds? or refuses != %{} ->
+        raise CompileError,
+          file: env.file,
+          description:
+            "#{inspect(env.module)} defines leave/3 or declares refuses:, which are call/3's"
+
+      true ->
+        {[], []}
+    end
   end
 
   defp defaults(phases) do
