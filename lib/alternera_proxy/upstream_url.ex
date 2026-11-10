@@ -18,7 +18,8 @@ defmodule AlterneraProxy.UpstreamUrl do
     * neither: the site's upstream as configured.
 
   A request with no basis (the forward door, an answer-only site) is left as
-  it is.
+  it is, and one whose client-facing host was absent when it was seeded
+  (an HTTP/2 stream without `:authority`) keeps the site's upstream.
   """
 
   alias AlterneraProxy.HttpUtils
@@ -49,7 +50,11 @@ defmodule AlterneraProxy.UpstreamUrl do
 
     dial =
       cond do
-        current.host == nil ->
+        # No client host to compare with (an HTTP/2 stream without
+        # `:authority`, routed by the connection's site): the door dials the
+        # site's upstream as configured whatever a step writes
+        # (`H2HolderCodec.upstream_target/3`), so nothing here moves it.
+        client.host == nil or current.host == nil ->
           upstream
 
         current.host != client.host or current.port != client.port ->

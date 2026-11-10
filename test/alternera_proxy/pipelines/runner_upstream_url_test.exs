@@ -34,19 +34,14 @@ defmodule AlterneraProxy.Pipelines.RunnerUpstreamUrlTest do
 
   # The request as the HTTP/2 door builds it for a reverse site whose
   # client-facing address is `site.test:8443` over TLS.
-  defp site_request do
+  defp site_request(authority \\ [{":authority", "site.test:8443"}]) do
     H2HolderCodec.build_pipeline_request(
       %{reverse: %{fixed_upstream: @site}, tenant_id: nil},
-      [
-        {":method", "GET"},
-        {":scheme", "https"},
-        {":authority", "site.test:8443"},
-        {":path", "/orders"}
-      ]
+      [{":method", "GET"}, {":scheme", "https"}] ++ authority ++ [{":path", "/orders"}]
     )
   end
 
-  defp run(rewrites) do
+  defp run(rewrites, request \\ site_request()) do
     prepared =
       Runner.prepare(%{
         "on_receive" => [%{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}]
@@ -69,7 +64,7 @@ defmodule AlterneraProxy.Pipelines.RunnerUpstreamUrlTest do
         update_in(prepared, [:flow, :request], &(&1 ++ [capture]))
       )
 
-    Runner.run_request(pipeline, site_request())
+    Runner.run_request(pipeline, request)
     assert_receive {:upstream_url, url}
     url
   end
@@ -97,5 +92,14 @@ defmodule AlterneraProxy.Pipelines.RunnerUpstreamUrlTest do
              %{"type" => "protocol", "target_protocol" => "http"},
              %{"type" => "protocol", "target_protocol" => "https"}
            ]) == "https://10.0.0.5:8080/"
+  end
+
+  # The HTTP/2 door dials the site's upstream for a stream without
+  # `:authority`, whatever a step writes (`H2HolderCodec.upstream_target/3`).
+  test "a stream without :authority keeps the site's upstream after a host rewrite" do
+    request = site_request([])
+
+    assert run([%{"type" => "rewrite_host", "target_host" => "other.test:9443"}], request) ==
+             "https://10.0.0.5:8080/"
   end
 end
