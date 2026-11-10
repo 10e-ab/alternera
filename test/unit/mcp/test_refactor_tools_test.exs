@@ -341,7 +341,14 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
       orders = mock(ctx, "orders")
       ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://shop.test/orders?token=abc"})
       ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://other.test/abc"})
+      ListFixtures.create_http_exchange(ctx.tenant, %{url: "https://bob:secret@third.test/"})
       changes = [%{test: "orders", text: text(ctx, orders)}]
+
+      assert {:ok, %{replayed: 0}} =
+               run(ctx, :replay_test_changes, %{changes: changes, host: "secret"})
+
+      assert {:ok, %{replayed: 1}} =
+               run(ctx, :replay_test_changes, %{changes: changes, host: "third"})
 
       assert {:ok, %{replayed: 1}} =
                run(ctx, :replay_test_changes, %{changes: changes, host: "shop"})

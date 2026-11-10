@@ -183,7 +183,7 @@ defmodule AlterneraProxy.Mcp.TestReplay do
         |> Map.merge(%{
           id: id,
           tenant_id: tenant,
-          type: String.to_existing_atom(doc["type"]),
+          type: type_of(doc["type"]),
           inserted_at: DateTime.utc_now()
         })
       end
@@ -198,9 +198,12 @@ defmodule AlterneraProxy.Mcp.TestReplay do
     Enum.filter(sorted, &(type(&1) == :mock)) ++ Enum.filter(sorted, &(type(&1) == :spy))
   end
 
-  defp type(test),
-    do: if(is_binary(test.type), do: String.to_existing_atom(test.type), else: test.type)
+  defp type(test), do: type_of(test.type)
 
+  # `TestChangeSet` refuses any type but mock or spy before a replay, and a
+  # stored test's type is already an atom.
+  defp type_of(type) when type in [:mock, "mock"], do: :mock
+  defp type_of(type) when type in [:spy, "spy"], do: :spy
   defp order(%DateTime{} = at), do: DateTime.to_unix(at, :microsecond)
   defp order(_none), do: 0
 
@@ -295,15 +298,15 @@ defmodule AlterneraProxy.Mcp.TestReplay do
 
   defp by_host(query, blank) when blank in [nil, ""], do: query
 
-  # Only the URL's authority (between `://` and the first `/`, `?` or `#`)
-  # is compared, so the filter's count cannot probe a path or a masked
-  # query value.
+  # Only the URL's host and port (after `://` and any `user:pass@`, up to
+  # the first `/`, `?` or `#`) are compared, so the filter's count cannot
+  # probe credentials, a path or a masked query value.
   defp by_host(query, host) do
     pattern = "%" <> String.replace(host, ~w(\\ % _), &("\\" <> &1)) <> "%"
 
     # The regex goes in as a parameter: a `?` in the fragment's text is
     # read as a placeholder.
-    authority = "^[^:/?#]+://([^/?#]*)"
+    authority = "^[^:/?#]+://(?:[^/?#@]*@)?([^/?#]*)"
 
     Ash.Query.filter(
       query,
