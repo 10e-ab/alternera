@@ -790,7 +790,7 @@ defmodule AlterneraProxy.Mcp.PipelineExtract do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines for a refactor", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end

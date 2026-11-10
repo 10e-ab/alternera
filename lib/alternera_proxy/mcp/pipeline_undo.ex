@@ -78,13 +78,24 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp entry(entry) when is_map(entry) do
     id = to_string(field(entry, :pipeline_id))
 
-    with {:ok, revision} <- revision(id, :revision, field(entry, :revision)),
+    with :ok <- pipeline_id(id),
+         {:ok, revision} <- revision(id, :revision, field(entry, :revision)),
          {:ok, saved} <- revision(id, :saved_revision, field(entry, :saved_revision)) do
       {:ok, %{id: id, revision: revision, saved_revision: saved}}
     end
   end
 
   defp entry(other), do: {:error, "Not an undo entry: #{inspect(other)}"}
+
+  defp pipeline_id(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, _uuid} ->
+        :ok
+
+      :error ->
+        {:error, "Each undo entry needs the pipeline_id the save returned, not #{inspect(id)}"}
+    end
+  end
 
   # One entry per pipeline, and none with neither revision: a save leaves
   # a pipeline it changed or created with a revision, so both null is not
@@ -306,7 +317,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines to undo a change", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end

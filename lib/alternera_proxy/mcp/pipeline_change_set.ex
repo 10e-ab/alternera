@@ -846,7 +846,7 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines for a change set", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end

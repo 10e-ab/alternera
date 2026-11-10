@@ -133,7 +133,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsFromTraffic do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines to test from traffic", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end

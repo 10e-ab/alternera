@@ -127,7 +127,7 @@ defmodule AlterneraProxy.Mcp.PipelineReplace do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines to replace in", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end

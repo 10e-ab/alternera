@@ -299,6 +299,13 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
 
       assert Exception.message(error) =~ "more than once"
 
+      no_id = Map.delete(first, "pipeline_id")
+
+      assert {:error, error} =
+               run(ctx, :check_pipeline_changes, %{undo: Map.put(json, "pipelines", [no_id])})
+
+      assert Exception.message(error) =~ "needs the pipeline_id"
+
       neither = %{first | "revision" => nil, "saved_revision" => nil}
 
       assert {:error, error} =

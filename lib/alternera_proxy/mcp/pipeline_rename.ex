@@ -299,7 +299,7 @@ defmodule AlterneraProxy.Mcp.PipelineRename do
 
         {:error, error} ->
           ErrorLog.log("plan a rename across pipelines", error)
-          {:error, "The other pipelines could not be read: #{inspect(error)}"}
+          {:error, "The other pipelines could not be read"}
       end
     end
   end
@@ -514,7 +514,7 @@ defmodule AlterneraProxy.Mcp.PipelineRename do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines to rename in", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end

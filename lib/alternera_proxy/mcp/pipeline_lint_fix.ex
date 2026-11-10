@@ -152,7 +152,7 @@ defmodule AlterneraProxy.Mcp.PipelineLintFix do
 
       {:error, error} ->
         ErrorLog.log("read the pipelines a lint fix changes", error)
-        {:error, "Could not read the pipelines: #{inspect(error)}"}
+        {:error, "Could not read the pipelines"}
     end
   end
 end
