@@ -355,6 +355,31 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
       assert Exception.message(message) =~ "not a URL"
     end
 
+    test "a masked reader cannot replay a url row that reads the query", ctx do
+      mock(ctx, "orders")
+      viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+
+      create = fn operator, pattern ->
+        text = """
+        name: by-url
+        type: mock
+        conditions:
+          - type: url
+            operator: #{operator}
+            pattern: #{pattern}
+        status_code: 200
+        """
+
+        run(%{ctx | actor: viewer}, :replay_test_changes, %{
+          changes: [%{text: text, create: true}]
+        })
+      end
+
+      assert {:error, message} = create.("contains", "token=abc")
+      assert Exception.message(message) =~ "query string"
+      assert {:ok, _replay} = create.("starts_with", "https://shop.test/orders")
+    end
+
     test "a masked reader cannot replay a row on a masked header", ctx do
       mock(ctx, "orders")
       viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)

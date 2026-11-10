@@ -127,7 +127,7 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       kind && is_binary(name) && TestMasking.masked_key?(kind, name, scope) ->
         "a #{type} row compares #{name}, whose value you read masked"
 
-      type in ["url", "path"] and String.contains?(to_string(row["pattern"] || row["value"]), "?") ->
+      reads_query?(type, row) ->
         "a #{type} row compares a query string, which you read masked"
 
       true ->
@@ -136,6 +136,29 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   end
 
   defp unreadable(_row, _scope), do: nil
+
+  # Whether a row's comparison can reach the query string. The matcher
+  # builds a url row's actual value with the query (except under
+  # `equals_without_query`), so only an equals or starts_with whose pattern
+  # stops before any `?` is blind to it; a contains, ends_with or regex is
+  # not, `?` or no `?`. A path row sees the query only under
+  # `equals_with_query`.
+  defp reads_query?("url", row) do
+    pattern = to_string(row["pattern"] || row["value"])
+
+    case row["operator"] || "equals" do
+      "equals_without_query" -> false
+      operator when operator in ["equals", "starts_with"] -> String.contains?(pattern, "?")
+      _other -> true
+    end
+  end
+
+  defp reads_query?("path", row) do
+    row["operator"] == "equals_with_query" and
+      String.contains?(to_string(row["pattern"] || row["value"]), "?")
+  end
+
+  defp reads_query?(_type, _row), do: false
 
   # ── the tests before and after ────────────────────────────────────────
 
