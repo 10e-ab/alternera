@@ -289,6 +289,23 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
         assert Exception.message(error) =~ "revision must be a whole number or null"
       end
 
+      # The same pipeline twice, or an entry with neither revision.
+      [first | _] = json["pipelines"]
+
+      assert {:error, error} =
+               run(ctx, :check_pipeline_changes, %{
+                 undo: Map.put(json, "pipelines", [first, first])
+               })
+
+      assert Exception.message(error) =~ "more than once"
+
+      neither = %{first | "revision" => nil, "saved_revision" => nil}
+
+      assert {:error, error} =
+               run(ctx, :check_pipeline_changes, %{undo: Map.put(json, "pipelines", [neither])})
+
+      assert Exception.message(error) =~ "both null"
+
       # Mocks not as the save returned them are refused, not crashed on.
       for bad <- [["x"], [%{"step_id" => "a"}], "x"] do
         assert {:error, error} =

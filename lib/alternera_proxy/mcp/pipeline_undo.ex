@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
         |> Enum.map(&entry/1)
         |> then(fn results ->
           case for({:error, message} <- results, do: message) do
-            [] -> {:ok, for({:ok, entry} <- results, do: entry)}
+            [] -> results |> Enum.map(&elem(&1, 1)) |> distinct()
             errors -> {:error, Enum.join(errors, "\n") <> "\nNothing was undone."}
           end
         end)
@@ -83,6 +83,29 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   end
 
   defp entry(other), do: {:error, "Not an undo entry: #{inspect(other)}"}
+
+  # One entry per pipeline, and none with neither revision: a save leaves
+  # a pipeline it changed or created with a revision, so both null is not
+  # an entry it wrote (it would read as created, and plan a delete).
+  defp distinct(entries) do
+    dupes = entries |> Enum.frequencies_by(& &1.id) |> Enum.filter(&(elem(&1, 1) > 1))
+    neither = Enum.filter(entries, &(is_nil(&1.revision) and is_nil(&1.saved_revision)))
+
+    cond do
+      dupes != [] ->
+        {:error,
+         "undo names a pipeline more than once: #{Enum.map_join(dupes, ", ", &elem(&1, 0))}. " <>
+           "Nothing was undone."}
+
+      neither != [] ->
+        {:error,
+         "#{Enum.map_join(neither, ", ", & &1.id)}: revision and saved_revision are both null. " <>
+           "Nothing was undone."}
+
+      true ->
+        {:ok, entries}
+    end
+  end
 
   # A revision is a whole number, or null (absent) for a pipeline the save
   # created (`revision`) or deleted (`saved_revision`). Anything else is
@@ -197,7 +220,7 @@ defmodule AlterneraProxy.Mcp.PipelineUndo do
   defp read_mocks(mocks, context) do
     ids = Enum.map(mocks, &to_string(field(&1, :id)))
 
-    case Ash.read(PipelineTestStub, tenant: context.tenant, authorize?: false) do
+    case Ash.read(PipelineTestStub, actor: Map.get(context, :actor), tenant: context.tenant) do
       {:ok, stubs} ->
         by_id =
           stubs |> Enum.filter(&(to_string(&1.id) in ids)) |> Map.new(&{to_string(&1.id), &1})

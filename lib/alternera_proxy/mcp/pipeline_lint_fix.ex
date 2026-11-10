@@ -131,7 +131,7 @@ defmodule AlterneraProxy.Mcp.PipelineLintFix do
 
       ids ->
         PipelineTestStub
-        |> Ash.read(tenant: context.tenant, authorize?: false)
+        |> Ash.read(actor: Map.get(context, :actor), tenant: context.tenant)
         |> case do
           {:ok, stubs} ->
             {:ok, Enum.filter(stubs, &(to_string(&1.id) in ids))}

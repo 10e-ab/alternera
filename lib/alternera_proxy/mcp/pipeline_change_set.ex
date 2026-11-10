@@ -660,7 +660,13 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
   defp write_stubs({:ok, written}, %{updates: updates, deletes: deletes}, context) do
     updated =
       Enum.reduce_while(updates, :ok, fn %{stub: stub, attrs: attrs}, :ok ->
-        case Ash.update(stub, attrs, action: :edit, tenant: context.tenant, authorize?: false) do
+        # As the caller: the stub's own policy (tenant or test admin)
+        # holds for mocks a change set moves, whatever named them.
+        case Ash.update(stub, attrs,
+               action: :edit,
+               actor: Map.get(context, :actor),
+               tenant: context.tenant
+             ) do
           {:ok, _stub} ->
             {:cont, :ok}
 
@@ -679,7 +685,7 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
 
   defp delete_stubs(stubs, context) do
     Enum.reduce_while(stubs, :ok, fn stub, :ok ->
-      case Ash.destroy(stub, tenant: context.tenant, authorize?: false) do
+      case Ash.destroy(stub, actor: Map.get(context, :actor), tenant: context.tenant) do
         :ok ->
           {:cont, :ok}
 
