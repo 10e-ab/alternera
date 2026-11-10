@@ -341,8 +341,9 @@ the `describe` block of tests the proxy's
 and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_throttle/test`,
 `packages/alternera_plugin_circuit_breaker/test`,
-`packages/alternera_plugin_response_cache/test` and
-`packages/alternera_plugin_validate/test` over their own plugins
+`packages/alternera_plugin_response_cache/test`,
+`packages/alternera_plugin_validate/test` and
+`packages/alternera_plugin_set/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change (keys

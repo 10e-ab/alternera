@@ -999,7 +999,7 @@ error is listed as a request step, as `FlowCheck` checks it.
 `Pipelines.PluginRegistry` is the registry: two compiled-in lists and one
 configured list. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
-`Plugins.Set`, `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
+`Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
@@ -1039,10 +1039,10 @@ match. The core has no clause for such a plugin's editor, so its
 `editor/0` returns its LiveComponent module, and
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
 `{:builtin, id}` it has no clause for would fail there, which is why the
-boot check refuses it first. `Plugins.Map` and `Plugins.Validate` do the
-same, because their editors are in their packages, and so do
-`Plugins.Script` and `Plugins.Set`, whose editors sit beside them under
-`lib/alternera_proxy/plugins/` and name no web module (`assets/css/app.css`
+boot check refuses it first. `Plugins.Map`, `Plugins.Validate` and
+`Plugins.Set` do the same, because their editors are in their packages,
+and so does `Plugins.Script`, whose editor sits beside it under
+`lib/alternera_proxy/plugins/` and names no web module (`assets/css/app.css`
 has a `@source` line for `plugins/*/editor.ex`, since Tailwind scans
 `lib/alternera_proxy_web` and the packages). What such an
 editor tells the pipeline editor beyond its settings, and the editor
