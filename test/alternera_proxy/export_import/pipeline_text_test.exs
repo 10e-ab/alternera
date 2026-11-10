@@ -334,4 +334,81 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
       assert implementation == line_of.(~r/^implementation:/)
     end
   end
+
+  describe "removals/2" do
+    @stored %{
+      before: [
+        %{"id" => "tag", "plugin" => "set", "settings" => %{}},
+        %{
+          "id" => "guard",
+          "type" => "try",
+          "steps" => [%{"id" => "call", "plugin" => "request", "settings" => %{}}],
+          "catches" => []
+        }
+      ],
+      implementation: [%{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}],
+      after: [],
+      on_error: [],
+      conditions: [%{"type" => "path", "operator" => "starts_with", "value" => "/a"}],
+      parameters: [%{"name" => "customer", "type" => "string"}],
+      context: [],
+      labels: %{"team" => "shop", "host" => "a.example"},
+      access_groups: ["staff"]
+    }
+
+    test "names what a text that left lists out would remove" do
+      {:ok, fields} =
+        PipelineText.parse("""
+        name: a
+        host_pattern: a.example
+        before:
+          - id: tag
+            plugin: set
+            configuration: {values: []}
+        labels: {team: shop}
+        """)
+
+      assert PipelineText.removals(@stored, fields) == [
+               "before: guard (try), call (request)",
+               "implementation: upstream (upstream)",
+               "conditions: all 1",
+               "access_groups: staff",
+               "labels: host",
+               "parameters: customer"
+             ]
+    end
+
+    test "is empty for a text that keeps everything" do
+      {:ok, fields} =
+        PipelineText.parse("""
+        name: a
+        host_pattern: a.example
+        conditions:
+          - {type: path, operator: starts_with, value: /b}
+        before:
+          - id: tag
+            plugin: set
+            configuration: {values: []}
+          - id: guard
+            type: try
+            steps:
+              - id: call
+                plugin: request
+                configuration: {}
+            catches:
+              - errors: [timeout]
+                steps: []
+                then: continue
+        implementation:
+          - id: upstream
+            plugin: upstream
+        parameters:
+          - {name: customer, type: string}
+        labels: {team: shop, host: a.example}
+        access_groups: [staff]
+        """)
+
+      assert PipelineText.removals(@stored, fields) == []
+    end
+  end
 end

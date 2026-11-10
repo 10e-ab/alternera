@@ -28,6 +28,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
 
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.YamlText
 
@@ -66,6 +67,80 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
     |> Exporter.pipeline_yaml()
     |> String.replace_prefix("---\n", "")
   end
+
+  @doc """
+  What saving `fields` (a text read by `parse/2`) over `stored` removes
+  from it, one line per list: the nodes of a section whose ids the text no
+  longer has (`implementation: upstream (upstream)`), the parameters and
+  context names, the label keys and the access entries it drops, and the
+  conditions when the text has none left. A list the text leaves out is
+  read as empty and saved empty, so a text that forgot a list removes it
+  whole without a save check saying so: `check_pipeline_text` reports
+  these (a model was handed a pipeline's text without its
+  `implementation`, which `check_pipeline_text` passed).
+  """
+  @spec removals(map(), map()) :: [String.t()]
+  def removals(stored, fields) when is_map(stored) and is_map(fields) do
+    sections =
+      for key <- Flow.keys(),
+          name = Atom.to_string(key),
+          kept = node_ids(Map.get(fields, name) || []),
+          gone = Enum.reject(nodes(Flow.get(stored, key)), &(elem(&1, 0) in kept)),
+          gone != [],
+          do: "#{name}: " <> Enum.map_join(gone, ", ", &elem(&1, 1))
+
+    sections ++
+      Enum.flat_map(@collections, fn name ->
+        collection_removal(name, stored_field(stored, name), Map.get(fields, name))
+      end)
+  end
+
+  defp stored_field(stored, name), do: Map.get(stored, String.to_existing_atom(name))
+
+  # Each node with an id, at any depth, as `{id, "id (plugin or type)"}`.
+  defp nodes(list) when is_list(list) do
+    for {node, _path} <- Node.flatten(list, ""), id = Node.id(node), is_binary(id) do
+      kind = node["plugin"] || node[:plugin] || Node.type(node)
+      {id, "#{id} (#{kind})"}
+    end
+  end
+
+  defp nodes(_other), do: []
+
+  defp node_ids(list), do: list |> nodes() |> Enum.map(&elem(&1, 0))
+
+  defp collection_removal("conditions", [_ | _] = stored, new) when new in [nil, []],
+    do: ["conditions: all #{length(stored)}"]
+
+  defp collection_removal(name, [_ | _] = stored, new) when name in ~w(parameters context) do
+    kept = Enum.map(new || [], &entry_name/1)
+
+    case stored |> Enum.map(&entry_name/1) |> Enum.reject(&(&1 in kept)) do
+      [] -> []
+      gone -> ["#{name}: " <> Enum.join(gone, ", ")]
+    end
+  end
+
+  defp collection_removal("labels", stored, new) when is_map(stored) and map_size(stored) > 0 do
+    case Map.keys(stored) -- Map.keys(new || %{}) do
+      [] -> []
+      gone -> ["labels: " <> Enum.join(Enum.sort(gone), ", ")]
+    end
+  end
+
+  defp collection_removal("access_" <> _ = name, [_ | _] = stored, new) do
+    case Enum.map(stored, &to_string/1) -- Enum.map(new || [], &to_string/1) do
+      [] -> []
+      gone -> ["#{name}: " <> Enum.join(gone, ", ")]
+    end
+  end
+
+  defp collection_removal(_name, _stored, _new), do: []
+
+  defp entry_name(entry) when is_map(entry),
+    do: to_string(entry["name"] || entry[:name] || inspect(entry))
+
+  defp entry_name(entry), do: to_string(entry)
 
   @doc """
   The text read back as the pipeline's fields and lists (string keys), or

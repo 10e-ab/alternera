@@ -218,6 +218,30 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    # Across every pipeline at once (`Mcp.PipelineExploreTools`): what an
+    # agent would otherwise learn by reading the pipelines one by one.
+    tool :grep_pipelines, AlterneraProxy.Mcp.PipelineExploreTools, :grep_pipelines do
+      description """
+      Regex over every pipeline's YAML text (as get_pipeline_text gives
+      it), like grep: each hit with pipeline, line, field and step. Finds
+      any text at once: a URL, header, secret, store, Lua call.
+      """
+    end
+
+    tool :find_pipeline_references,
+         AlterneraProxy.Mcp.PipelineExploreTools,
+         :find_pipeline_references do
+      description """
+      Where a name is used across all pipelines and tests, Lua included.
+      pipeline: callers (transitive: also through others), calls, tests,
+      tests mocking its steps; no name: every pipeline with its callers
+      and calls (finds private pipelines nothing calls). plugin: its
+      steps. store, context, var, input, inner, step_output: places that
+      read, write or declare it. step: also the tests that mock its call.
+      secret: steps using it. No name: every name of the kind, counted.
+      """
+    end
+
     tool :get_pipeline, AlterneraProxy.Mcp.PipelinesTools, :get_pipeline do
       description """
       Get a specific pipeline by ID.
@@ -1964,6 +1988,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.ProxyTools
     resource AlterneraProxy.Mcp.TestingTools
     resource AlterneraProxy.Mcp.PipelinesTools
+    resource AlterneraProxy.Mcp.PipelineExploreTools
     resource AlterneraProxy.Mcp.EditingTools
     resource AlterneraProxy.Mcp.ReviewTools
     resource AlterneraProxy.Mcp.SessionTools

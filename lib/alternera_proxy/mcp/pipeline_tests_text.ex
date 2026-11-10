@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Pipelines.Conventions
+  alias AlterneraProxy.Pipelines.Explore
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTestDraft
@@ -620,6 +621,64 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
         {:ok, %{passed: Enum.all?(results, &(&1.outcome == :passed)), results: results}}
       end
     end
+  end
+
+  @doc """
+  Runs the enabled tests of every pipeline that calls `owner` (stored
+  form, the unsaved text over it), directly or through others
+  (`Pipelines.Explore.call_graph/1`, so a Script's `pipeline.call` counts),
+  on the tenant's pipelines with `owner` in place of its stored version.
+  `check_pipeline_text` runs its own tests too, and the change of a
+  helper shows only in its callers' tests (the assistant eval's review
+  of a helper that renamed the header its caller's test asserts).
+
+  `{:ok, nil}` when nothing calls `owner`; else `{:ok, %{passed, callers,
+  results}}`, `callers` the names, each result with its `pipeline`.
+  """
+  @spec run_callers(map(), map()) :: {:ok, map() | nil} | {:error, term()}
+  def run_callers(owner, context) do
+    owner_id = to_string(owner.id)
+
+    pipelines =
+      context.tenant
+      |> PipelineTests.tenant_pipelines()
+      |> Enum.reject(&(to_string(&1.id) == owner_id))
+      |> Kernel.++([owner])
+
+    case pipelines |> Explore.call_graph() |> Explore.all_callers(owner_id) do
+      [] ->
+        {:ok, nil}
+
+      caller_ids ->
+        names = Map.new(pipelines, &{to_string(&1.id), &1.name})
+
+        with {:ok, tests} <- caller_tests(caller_ids, context),
+             {:ok, results} <-
+               PipelineTestApi.run_unsaved(Enum.map(tests, &elem(&1, 1)), pipelines, context) do
+          results =
+            tests
+            |> Enum.zip(results)
+            |> Enum.map(fn {{pipeline_id, _test}, result} ->
+              Map.put(result, :pipeline, names[pipeline_id])
+            end)
+
+          {:ok,
+           %{
+             passed: Enum.all?(results, &(&1.outcome == :passed)),
+             callers: Enum.map(caller_ids, &names[&1]),
+             results: results
+           }}
+        end
+    end
+  end
+
+  defp caller_tests(caller_ids, context) do
+    Enum.reduce_while(caller_ids, {:ok, []}, fn id, {:ok, acc} ->
+      case PipelineTestApi.pipeline_tests(id, context) do
+        {:ok, tests} -> {:cont, {:ok, acc ++ for(test <- tests, test.enabled, do: {id, test})}}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
   end
 
   defp to_tests(drafts, owner_id) do

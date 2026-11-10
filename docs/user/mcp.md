@@ -99,7 +99,7 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`       | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -318,14 +318,35 @@ twice is refused, here and in the Text layout, because only one of the
 two would be read, and so is a key a step does not have, such as a
 setting written beside `configuration:` instead of under it, because a
 save would drop it. `preview_pipeline` takes a text as `text`, to
-preview a change before it is saved.
+preview a change before it is saved. Each of the three text tools takes
+`pipeline`, the pipeline's name, in place of `pipeline_id`.
+
+Two tools answer questions about all of your pipelines at once, as
+`grep` and "find references" do in a code editor, instead of reading the
+pipelines one by one. `grep_pipelines` searches every pipeline's text
+(and with `in: tests`, its tests) for a regular expression; each hit
+names the pipeline, the line, and the section and step it is in, and
+`output: pipelines` gives each matching pipeline with its count and where
+its hits are. `find_pipeline_references` finds where a name is used: the
+pipelines that call a pipeline (with `transitive: true`, also those that
+reach it through others), the steps of a plugin, who reads or writes a
+store, context value, variable or parameter, the steps that use a secret,
+and the tests that mock a step. Calls and store use inside a Script count
+when the script names them with a literal. Without a `name` it lists
+every name of the kind with its counts: every pipeline with its callers,
+for example, which shows a private pipeline nothing calls.
 
 The text tools carry the pipeline's tests as well. `get_pipeline_text`
 returns them as `tests`, a YAML list with each test's name, request and
 expectations. `check_pipeline_text` runs the pipeline's stored tests on
 the text you check, and with `tests` the tests you write too, without
 saving anything, and answers `tests_passed` with each test's outcome and
-failing expectations. Write a test of the change you want first, then
+failing expectations. On a stored pipeline it also runs the tests of
+every pipeline that calls it, directly or through others, with the text
+in place of the stored one, and answers `caller_tests_passed` with each
+of those tests' outcome: a change that breaks a caller shows here, not
+after the save. And it lists under `removes` what saving the text would
+delete, such as the steps of a section the text leaves out. Write a test of the change you want first, then
 change the text until it passes:
 
 ```yaml

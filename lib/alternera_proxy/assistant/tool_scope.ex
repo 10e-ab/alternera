@@ -163,6 +163,10 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # Pipelines, drafts and their versions
     :list_pipelines,
     :get_pipeline,
+    # Search and references across every pipeline: configuration, and
+    # tests as get_pipeline_text shows them (no recorded answer).
+    :grep_pipelines,
+    :find_pipeline_references,
     # Pipeline tests (spec 067) that answer no recorded value.
     :list_pipeline_tests,
     :list_pipeline_releases,

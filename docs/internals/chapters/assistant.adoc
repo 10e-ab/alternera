@@ -951,7 +951,16 @@ saves, those a preview or a test run checked since the save before
 task's check judges the outcome only, and these say whether the agent
 knew it was right before it saved. The summary names any tool result of
 20,000 bytes or more, since it rides along in every later request of the
-turn, and each passing task with a pipeline save nothing checked. `AssistantEval.ReferenceTest`, in the suite,
+turn, and each passing task with a pipeline save nothing checked. The `explore` tasks ask questions about the whole
+tenant (who calls a private pipeline, at any depth; who uses a store, a
+secret, a host; which tests mock a step) on one tenant of 108 pipelines
+(`AssistantEval.ExploreFixture`), with some of the answers only inside a
+Script's Lua, and judge the answer's first paragraph, the list the prompt
+asks for, by the names it must and must not give. The `review` tasks
+hand over one of that tenant's pipelines changed in one place, as YAML,
+and judge the verdict line (APPROVE or REJECT), the pipelines and tests a
+right review names, and that nothing was saved; they take no follow-up.
+`AssistantEval.ReferenceTest`, in the suite,
 applies each task's reference solution to show its check fails before it
 and passes after.
 

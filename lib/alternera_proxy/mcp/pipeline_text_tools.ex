@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Mcp.PipelineTestsText
   alias AlterneraProxy.Pipelines.Conventions
+  alias AlterneraProxy.Pipelines.Explore
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
   alias AlterneraProxy.Pipelines.Private
@@ -76,6 +77,27 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
     do: " Tell the user: " <> warning
 
   defp cut_hint(_drawn), do: ""
+
+  @doc """
+  `arguments` with `pipeline_id` taken from `pipeline`, a pipeline's name
+  or id (`Pipelines.Explore.find_pipeline/2`), when no `pipeline_id` is
+  given: an agent that knows a pipeline by its name reads it without
+  listing every pipeline for the id first (the review eval's runs each
+  spent a 64 KB `list_pipelines` on that).
+  """
+  @spec named(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def named(%{pipeline: name} = arguments, context) when is_binary(name) and name != "" do
+    case arguments[:pipeline_id] do
+      blank when blank in [nil, ""] ->
+        with {:ok, pipeline} <- Explore.find_pipeline(pipelines(context), name),
+             do: {:ok, Map.put(arguments, :pipeline_id, to_string(pipeline.id))}
+
+      _id ->
+        {:ok, arguments}
+    end
+  end
+
+  def named(arguments, _context), do: {:ok, arguments}
 
   @doc """
   `get_pipeline_text`: the pipeline `pipeline_id` as text, with its
@@ -395,7 +417,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
     case arguments[:pipeline_id] do
       id when id in [nil, ""] ->
         {:error,
-         "Give pipeline_id to read a pipeline, or exchange_id to start a new pipeline and a " <>
+         "Give pipeline_id (or pipeline, its name) to read a pipeline, or exchange_id to start a new pipeline and a " <>
            "test of it from a recorded exchange (such as the one the user selected)."}
 
       id ->
@@ -475,11 +497,86 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   def check(arguments, context) do
     with {:ok, fields, warnings} <- read_and_check(arguments, context),
          :ok <- not_a_copy(fields, arguments, context, :check),
-         {:ok, tested} <- tested(fields, arguments, context, "run") do
+         {:ok, tested} <- tested(fields, arguments, context, "run"),
+         {:ok, removes} <- removes(fields, arguments, context),
+         {:ok, callers} <- callers_tested(fields, arguments, context) do
+      warnings =
+        warnings ++ name_warnings(tested) ++ removal_warning(removes) ++ caller_warning(callers)
+
       {:ok,
-       Map.merge(%{valid: true, warnings: warnings ++ name_warnings(tested)}, verdict(tested))}
+       %{valid: true, warnings: warnings}
+       |> Map.merge(verdict(tested))
+       |> Map.merge(caller_verdict(callers))
+       |> then(&if(removes == [], do: &1, else: Map.put(&1, :removes, removes)))}
     end
   end
+
+  # What saving the text over the stored pipeline would remove
+  # (`PipelineText.removals/2`): a list the text leaves out is saved empty.
+  defp removes(fields, arguments, context) do
+    case arguments[:pipeline_id] do
+      blank when blank in [nil, ""] ->
+        {:ok, []}
+
+      id ->
+        with {:ok, stored} <- stored(id, context),
+             do: {:ok, PipelineText.removals(stored, fields)}
+    end
+  end
+
+  defp removal_warning([]), do: []
+
+  defp removal_warning(removes) do
+    [
+      "Saving this text removes what the stored pipeline has (see removes): " <>
+        Enum.join(removes, "; ") <>
+        ". A list the text leaves out is saved empty: write it in the text to keep it."
+    ]
+  end
+
+  # The tests of the pipelines that call the stored pipeline, run on the
+  # text (`PipelineTestsText.run_callers/2`). A reader who may check a text
+  # but not run tests gets the check without them.
+  defp callers_tested(fields, arguments, context) do
+    if arguments[:pipeline_id] in [nil, ""] do
+      {:ok, nil}
+    else
+      with {:ok, owner, _stored} <- run_owner(fields, arguments, context) do
+        case PipelineTestsText.run_callers(owner, context) do
+          {:ok, run} ->
+            {:ok, run}
+
+          {:error, %Ash.Error.Forbidden{} = error} ->
+            Logger.info("check_pipeline_text: the caller may not run tests: #{inspect(error)}")
+            {:ok, nil}
+
+          {:error, message} when is_binary(message) ->
+            {:error, message <> "; nothing was run."}
+
+          {:error, error} ->
+            ErrorLog.log("run the callers' tests of a pipeline text", error)
+            {:error, "The callers' tests could not run: #{error_message(error)}"}
+        end
+      end
+    end
+  end
+
+  defp caller_verdict(nil), do: %{}
+
+  defp caller_verdict(%{passed: passed, callers: callers, results: results}),
+    do: %{callers: callers, caller_tests_passed: passed, caller_tests: results}
+
+  defp caller_warning(%{passed: false, results: results}) do
+    failing = for %{outcome: outcome} = result <- results, outcome != :passed, do: result
+
+    [
+      "A test of a pipeline that calls this one fails on this text: " <>
+        Enum.map_join(failing, "; ", &"#{&1.name} (#{&1.pipeline}): #{&1.outcome}") <>
+        ". Saving it breaks that caller, unless its test is changed too."
+    ]
+  end
+
+  defp caller_warning(_callers), do: []
 
   @doc """
   `save_pipeline_text`: the text read, checked and saved, as a new
