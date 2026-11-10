@@ -30,6 +30,8 @@ defmodule AlterneraProxy.RegexCallSitesTest do
       "~r literals around an escaped step id, passed to a helper",
     "lib/alternera_proxy/pipelines/refs/rewrite.ex" =>
       "~r literals around an escaped name, built by a helper",
+    "lib/alternera_proxy/pipelines/refs.ex" =>
+      "a fixed template prefix around an escaped name (retarget)",
     "lib/alternera_proxy/plugins/script/rename.ex" =>
       "~r literals around an escaped name, built by a helper",
     "lib/alternera_proxy/pipelines/store/cache_key.ex" => "module attributes, passed to a helper",

@@ -289,11 +289,14 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
       tools = offered
 
+      # What the model reads up front: a deferred tool is not, until found.
+      loaded = ToolProfile.loaded(tools)
+
       spec =
         Map.put(
           spec,
           :prefix_bytes,
-          byte_size(Jason.encode!(tools)) + byte_size(spec.system_prompt || "")
+          byte_size(Jason.encode!(loaded)) + byte_size(spec.system_prompt || "")
         )
 
       send(
@@ -313,8 +316,9 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         [:alternera_proxy, :assistant, :turn, :start],
         %{
           system_time: System.system_time(),
-          tool_count: length(tools),
-          tools_bytes: byte_size(Jason.encode!(tools)),
+          tool_count: length(loaded),
+          tools_bytes: byte_size(Jason.encode!(loaded)),
+          deferred_count: length(tools) - length(loaded),
           system_bytes: byte_size(spec.system_prompt || "")
         },
         event_metadata(spec, 1)
@@ -560,6 +564,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       Map.merge(event_metadata(spec, step), %{
         stop: answer.stop,
         tool_calls: Enum.map(answer.tool_uses, & &1.name),
+        searches: Map.get(answer, :searches, []),
         usage: usage
       })
     )
@@ -592,6 +597,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       loop(turn, spec, client, tools, messages, step + 1)
     end
   end
+
+  # A server tool (the Anthropic API's tool search) still running: asked
+  # again with the answer so far, which the API continues.
+  defp after_answer(turn, spec, client, tools, messages, %{stop: :pause}, step),
+    do: loop(turn, spec, client, tools, messages, step + 1)
 
   defp after_answer(_turn, _spec, _client, _tools, _messages, %{stop: :end_turn}, step),
     do: {:ok, "success", [], step}

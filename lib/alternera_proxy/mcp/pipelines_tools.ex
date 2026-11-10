@@ -49,20 +49,27 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   actions do
     action :list_pipelines, :map do
       description """
-      List pipelines with optional filtering.
-
-      Supports filtering by:
-      - enabled: true or false
-      - limit: maximum number of results (default 100)
+      List pipelines, one short row each: name, id, host, flags, the plugins
+      its steps use and their count. total says how many there are; with
+      detail: true each row also names its steps with their settings.
       """
 
       argument :enabled, :boolean do
         description "Filter by enabled status"
       end
 
+      argument :private, :boolean do
+        description "Only private (true) or public (false) pipelines"
+      end
+
+      argument :detail, :boolean do
+        description "true: each row also lists its steps per section, with settings"
+        default false
+      end
+
       argument :limit, :integer do
         description "Maximum number of results to return"
-        default 100
+        default 500
         constraints max: 1000, min: 1
       end
 
@@ -72,6 +79,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
           tenant_id = context.tenant
 
           query = build_pipelines_query(input.arguments)
+          detail? = input.arguments[:detail] == true
 
           read_opts =
             if tenant_id do
@@ -82,8 +90,19 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
           case Ash.read(query, read_opts) do
             {:ok, rules} ->
-              results = Enum.map(rules, &format_pipeline/1)
-              {:ok, %{pipelines: results, count: length(results)}}
+              limit = Map.get(input.arguments, :limit) || 500
+              shown = Enum.take(rules, limit)
+              format = if detail?, do: &format_pipeline/1, else: &list_row/1
+
+              {:ok,
+               %{
+                 pipelines: Enum.map(shown, format),
+                 count: length(shown),
+                 # A cut list says so: an agent reading `count` alone takes
+                 # the rows for all of the tenant's pipelines.
+                 total: length(rules),
+                 truncated: length(rules) > limit
+               }}
 
             {:error, error} ->
               ErrorLog.log("list pipelines", error)
@@ -1907,12 +1926,17 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   defp build_pipelines_query(arguments) do
     import Ash.Query
 
-    limit = Map.get(arguments, :limit) || 100
-
     Pipeline
     |> apply_enabled_filter(arguments[:enabled])
+    |> apply_private_filter(arguments[:private])
     |> sort(priority: :asc, name: :asc)
-    |> limit(limit)
+  end
+
+  defp apply_private_filter(query, nil), do: query
+
+  defp apply_private_filter(query, private) do
+    import Ash.Query
+    filter(query, private == ^private)
   end
 
   defp apply_enabled_filter(query, nil), do: query
@@ -2018,6 +2042,42 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       kind -> Atom.to_string(kind)
     end
   end
+
+  @description_cap 200
+
+  # A pipeline in `list_pipelines`: what tells it from the others, not its
+  # contents (`get_pipeline_text`, `grep_pipelines` and
+  # `find_pipeline_references` give those). The steps' settings were most
+  # of each row, and an agent reads the list only to choose pipelines.
+  defp list_row(rule) do
+    steps =
+      Flow.keys()
+      |> Enum.flat_map(&Flow.get(rule, &1))
+      |> AlterneraProxy.Pipelines.Node.flatten("")
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.filter(&(AlterneraProxy.Pipelines.Node.type(&1) == :step))
+
+    %{
+      id: rule.id,
+      name: rule.name,
+      description: cut_description(rule.description),
+      host_pattern: rule.host_pattern,
+      priority: rule.priority,
+      enabled: rule.enabled,
+      private: rule.private,
+      pivot: pivot_name(rule),
+      conditions_count: length(rule.conditions || []),
+      steps: length(steps),
+      plugins:
+        steps |> Enum.map(& &1["plugin"]) |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort(),
+      updated_at: rule.updated_at
+    }
+  end
+
+  defp cut_description(text) when is_binary(text) and byte_size(text) > @description_cap,
+    do: String.slice(text, 0, @description_cap) <> "…"
+
+  defp cut_description(text), do: text
 
   defp format_pipeline(rule) do
     %{

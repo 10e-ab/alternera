@@ -156,14 +156,14 @@ defmodule AlterneraProxy.Assistant.PageContextWorkbenchTest do
 
       # The page's fields are still named, behind the Workbench.
       assert prompt =~ "pipeline #{@other}"
-      refute prompt =~ "Read that pipeline with get_pipeline_text, not get_pipeline."
+      refute prompt =~ "Read that pipeline with get_pipeline_text."
       refute prompt =~ "get_pipeline_text with exchange_id"
       assert prompt =~ "they mean pipeline #{@pipeline}, the one in focus"
     end
 
     test "without a tab in focus the page's hints stay" do
       assert prompt(context(pipeline_id: @other)) =~
-               "Read that pipeline with get_pipeline_text, not get_pipeline."
+               "Read that pipeline with get_pipeline_text."
     end
 
     test "without a tab in focus nothing is said of the Workbench" do

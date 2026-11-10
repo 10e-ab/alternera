@@ -165,13 +165,33 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     assert {:ok, got} = run(:get_pipeline, %{pipeline_id: id}, tenant)
     assert ids(got) == ["transform-1", "rewrite-1", "upstream", "transform-2"]
 
-    assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{}, tenant)
+    assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{detail: true}, tenant)
     assert listed.pivot == "upstream"
     assert [first, _rewrite] = listed.before
     assert [_pivot] = listed.implementation
     assert [response_label] = listed.after
     assert first =~ "transform-1 (transform): "
     assert response_label =~ "transform-2 (transform): "
+
+    # Without detail, a short row: the plugins and the step count.
+    assert {:ok, %{pipelines: [short], count: 1, total: 1, truncated: false}} =
+             run(:list_pipelines, %{}, tenant)
+
+    assert %{steps: 4, plugins: ["rewrite", "transform", "upstream"]} = short
+    refute Map.has_key?(short, :before)
+
+    assert {:ok, %{total: 0}} = run(:list_pipelines, %{private: true}, tenant)
+
+    # A cut list says how many there are.
+    assert {:ok, _} =
+             run(
+               :create_pipeline,
+               %{name: "second", host_pattern: "second.test", implementation: [@header_step]},
+               tenant
+             )
+
+    assert {:ok, %{count: 1, total: 2, truncated: true}} =
+             run(:list_pipelines, %{limit: 1}, tenant)
   end
 
   test "a step's description is stored and read back; an invalid one is the tool's error" do
@@ -222,7 +242,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
 
     refute Map.has_key?(second, "enabled")
 
-    assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{}, tenant)
+    assert {:ok, %{pipelines: [listed]}} = run(:list_pipelines, %{detail: true}, tenant)
     assert [first, other] = listed.implementation
     assert first =~ ~r/^rewrite-1 \(rewrite\): .* \[disabled\]$/
     refute other =~ "[disabled]"

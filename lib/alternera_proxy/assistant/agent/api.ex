@@ -26,8 +26,17 @@ defmodule AlterneraProxy.Assistant.Agent.Api do
           optional(:tools) => String.t() | nil
         }
 
-  @typedoc "A tool the model may call, as `AlterneraProxy.Assistant.McpClient.list_tools/1` lists it."
-  @type tool :: %{name: String.t(), description: String.t(), input_schema: map()}
+  @typedoc """
+  A tool the model may call, as `AlterneraProxy.Assistant.McpClient.list_tools/1` lists it;
+  `defer_loading` marks one a backend's own tool search loads when found
+  (`Turn.ToolProfile`, the deferred profile).
+  """
+  @type tool :: %{
+          required(:name) => String.t(),
+          required(:description) => String.t(),
+          required(:input_schema) => map(),
+          optional(:defer_loading) => boolean()
+        }
 
   @typedoc "A tool call: `input` is nil when the model sent arguments that do not parse."
   @type tool_use :: %{id: String.t(), name: String.t(), input: map() | nil}
@@ -38,14 +47,17 @@ defmodule AlterneraProxy.Assistant.Agent.Api do
   One answer of the model. `messages` are what to append to the history
   (the assistant message as it came). `stop` is `:tool_use` when the model
   waits for tool results, `:end_turn` when it is done, `:max_tokens` when
-  it was cut off and `:refusal` when it declined.
+  it was cut off, `:refusal` when it declined and `:pause` when a server
+  tool is still running and the answer is to be asked again. `searches`
+  are the inputs of a backend's own tool searches in it.
   """
   @type answer :: %{
-          messages: [map()],
-          text: String.t(),
-          tool_uses: [tool_use()],
-          stop: :tool_use | :end_turn | :max_tokens | :refusal | :other,
-          usage: map()
+          required(:messages) => [map()],
+          required(:text) => String.t(),
+          required(:tool_uses) => [tool_use()],
+          required(:stop) => :tool_use | :end_turn | :max_tokens | :refusal | :pause | :other,
+          required(:usage) => map(),
+          optional(:searches) => [map()]
         }
 
   @doc "The history entry for the user's message."

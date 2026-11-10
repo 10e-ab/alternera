@@ -26,6 +26,10 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/export_import/format.ex" => 1,
     "lib/alternera_proxy/export_import/importer.ex" => 4,
     "lib/alternera_proxy/export_import/pipeline_text.ex" => 2,
+    # Not dispatch: the steps extract and inline write. An extract puts a
+    # Call step in place of the steps it moves; an inline writes the Call's
+    # inputs as variables with a Set step. Both are the proxy's own plugins.
+    "lib/alternera_proxy/mcp/pipeline_extract.ex" => 2,
     # The words a recipe hint reads from a stored pipeline's Rewrite,
     # Transform and Set steps (the part of the exchange each changes); a
     # step of any other plugin gives none. A `writes/1` callback naming the

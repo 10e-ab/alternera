@@ -36,6 +36,7 @@ defmodule AlterneraProxy.AssistantEval do
 
   require Logger
 
+  alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
@@ -74,7 +75,12 @@ defmodule AlterneraProxy.AssistantEval do
       results: env("ASSISTANT_EVAL_RESULTS", "tmp/assistant_eval/results.jsonl"),
       run_id: env("ASSISTANT_EVAL_RUN_ID", "manual"),
       turn_timeout_ms: String.to_integer(env("ASSISTANT_EVAL_TURN_TIMEOUT_MS", "900000")),
-      notes: notes(env("ASSISTANT_EVAL_NOTES", nil))
+      notes: notes(env("ASSISTANT_EVAL_NOTES", nil)),
+      disabled_tools:
+        "ASSISTANT_EVAL_DISABLE_TOOLS"
+        |> env("")
+        |> String.split(",", trim: true)
+        |> Enum.map(&String.trim/1)
     }
   end
 
@@ -137,6 +143,10 @@ defmodule AlterneraProxy.AssistantEval do
 
     if config.notes do
       {:ok, _settings} = TenantConfig.put(tenant.id, %{notes: config.notes}, admin)
+    end
+
+    for tool <- config.disabled_tools do
+      {:ok, _switch} = ContextOverrides.disable(tenant.id, "tool:" <> tool, admin)
     end
 
     %{tenant: tenant, admin: admin, actor: TestHelpers.with_api_key(member, :tenant_admin)}
@@ -204,6 +214,7 @@ defmodule AlterneraProxy.AssistantEval do
         effort: config.effort,
         tools: config.tools || "full",
         notes_bytes: byte_size(config.notes || ""),
+        disabled_tools: config.disabled_tools,
         passed: check == :ok,
         reason: if(check == :ok, do: nil, else: elem(check, 1)),
         # A call that never came back sends no telemetry; its row says
@@ -395,6 +406,10 @@ defmodule AlterneraProxy.AssistantEval do
     end
   end
 
+  # The API's tool searches (the deferred profile), by query.
+  defp tool_searches(calls),
+    do: for({_m, %{searches: searches}} <- calls, search <- searches, do: search["query"])
+
   defp costs(events) do
     of = fn kind -> for {^kind, m, md} <- events, do: {m, md} end
     calls = of.([:model_request, :stop])
@@ -412,6 +427,8 @@ defmodule AlterneraProxy.AssistantEval do
 
     %{
       tool_count: prefix[:tool_count],
+      deferred_count: prefix[:deferred_count],
+      tool_searches: tool_searches(calls),
       tools_bytes: prefix[:tools_bytes],
       system_bytes: prefix[:system_bytes],
       model_calls: length(calls),

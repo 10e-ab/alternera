@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Mcp do
         Review,
         SSL,
         Search,
+        Telemetry,
         Testing,
         Workers
       }
@@ -239,6 +240,127 @@ defmodule AlterneraProxy.Mcp do
       steps. store, context, var, input, inner, step_output: places that
       read, write or declare it. step: also the tests that mock its call.
       secret: steps using it. No name: every name of the kind, counted.
+      """
+    end
+
+    tool :lint_pipelines, AlterneraProxy.Mcp.PipelineExploreTools, :lint_pipelines do
+      description """
+      Findings across all pipelines and tests: private pipelines nothing
+      calls, calls to disabled ones, stores read but never written (or the
+      reverse), mocks of steps that are gone, inputs never read, enabled
+      pipelines without tests, pipelines that never run behind an earlier
+      one, pipelines and steps no traffic reached in days, and runs of
+      steps repeated across pipelines. A finding with fix can be applied
+      with save_pipeline_changes lint_fixes.
+      """
+    end
+
+    # Where pipelines spend their time and reductions, per step
+    # (`Mcp.PipelinePerformanceTools`): no recorded value in any answer.
+    tool :explain_exchange_performance,
+         AlterneraProxy.Mcp.PipelinePerformanceTools,
+         :explain_exchange_performance do
+      description """
+      Which steps cost an exchange its time and reductions: each pipeline
+      that ran on it as a step tree with every step's own time (µs),
+      reductions and outbound time, a called pipeline's steps under its
+      Call step, the exchanges its Request steps made through the proxy
+      followed, and the costliest steps ranked. No recorded values.
+      """
+    end
+
+    tool :get_pipeline_performance,
+         AlterneraProxy.Mcp.PipelinePerformanceTools,
+         :get_pipeline_performance do
+      description """
+      The tenant's pipelines ranked by cost over a window (pipeline
+      metrics, else their executions): matched, failed, steps' time,
+      reductions avg/p95/total, step timeouts. With pipeline: also its
+      steps ranked by reductions and time from its newest executions, a
+      called pipeline's steps and the exchanges its Request steps made
+      through the proxy included.
+      """
+    end
+
+    tool :find_costly_exchanges,
+         AlterneraProxy.Mcp.PipelinePerformanceTools,
+         :find_costly_exchanges do
+      description """
+      The pipeline executions with the most reductions or step time in a
+      window, optionally of one pipeline: exchange id, pipeline, reductions,
+      step time, status. Pass an exchange id to explain_exchange_performance.
+      """
+    end
+
+    # Several pipelines changed as one (`Mcp.PipelineRefactorTools`).
+    tool :check_pipeline_changes,
+         AlterneraProxy.Mcp.PipelineRefactorTools,
+         :check_pipeline_changes do
+      description """
+      Check several pipelines' texts together, saving nothing: each one's
+      changed lines and removes, and the tests of every changed pipeline
+      and its callers run with all the changes in place. With undo (an
+      earlier save's), check undoing that save; with lint_fixes, check
+      applying lint findings' fixes. With replay: N, also run
+      each changed pipeline old and new on its last N recorded exchanges
+      and list those answered differently (by name, no values).
+      """
+    end
+
+    tool :rename_in_pipelines, AlterneraProxy.Mcp.PipelineRefactorTools, :rename_in_pipelines do
+      description """
+      Preview a rename everywhere it is used, as check_pipeline_changes:
+      a store (all pipelines, Lua too), a pipeline's var or step (its mocks
+      too) or a key of a step's output, an input, inner or context name
+      pipeline declares (callers and nested pipelines too), or a pipeline's
+      own name (the Calls and scripts that name it). Saves nothing.
+      """
+    end
+
+    tool :replace_in_pipelines, AlterneraProxy.Mcp.PipelineRefactorTools, :replace_in_pipelines do
+      description """
+      Preview a regex replaced per line in every pipeline's text, as
+      check_pipeline_changes. Saves nothing.
+      """
+    end
+
+    tool :extract_pipeline, AlterneraProxy.Mcp.PipelineRefactorTools, :extract_pipeline do
+      description """
+      Preview moving a run of a pipeline's steps into a new private
+      pipeline that a Call step in their place runs (variables they read
+      become its inputs; refused when the caller needs something back),
+      as check_pipeline_changes. Saves nothing.
+      """
+    end
+
+    tool :inline_pipeline, AlterneraProxy.Mcp.PipelineRefactorTools, :inline_pipeline do
+      description """
+      Preview replacing a Call step with the called pipeline's steps (its
+      inputs written to variables first; delete_callee deletes it), as
+      check_pipeline_changes. Saves nothing.
+      """
+    end
+
+    tool :create_pipeline_tests_from_traffic,
+         AlterneraProxy.Mcp.PipelineRefactorTools,
+         :create_pipeline_tests_from_traffic do
+      description """
+      Save a pipeline test from a recent recorded exchange for each
+      pipeline named, or each enabled public pipeline without tests (lint's
+      untested). Names the tests made and the pipelines skipped, with why.
+      """
+    end
+
+    tool :save_pipeline_changes,
+         AlterneraProxy.Mcp.PipelineRefactorTools,
+         :save_pipeline_changes do
+      description """
+      Save several pipelines in one transaction, all or none: changes
+      ([{pipeline, text}], create: true or delete: true too), or rename,
+      replace, extract or inline with the arguments previewed, or
+      lint_fixes (lint findings' fix values). Refused when tests fail
+      unless allow_failing_tests. Returns undo: pass it back as undo to
+      restore what was saved.
       """
     end
 
@@ -1989,6 +2111,8 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.TestingTools
     resource AlterneraProxy.Mcp.PipelinesTools
     resource AlterneraProxy.Mcp.PipelineExploreTools
+    resource AlterneraProxy.Mcp.PipelinePerformanceTools
+    resource AlterneraProxy.Mcp.PipelineRefactorTools
     resource AlterneraProxy.Mcp.EditingTools
     resource AlterneraProxy.Mcp.ReviewTools
     resource AlterneraProxy.Mcp.SessionTools

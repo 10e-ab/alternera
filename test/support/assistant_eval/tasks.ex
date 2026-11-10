@@ -48,6 +48,9 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Pipelines.Convention
+  alias AlterneraProxy.Pipelines.Explore
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.Recipe
@@ -59,6 +62,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxy.Testing.PipelineTestFromExchange
+  alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestMatcher
   alias AlterneraProxy.Testing.Variable
@@ -130,12 +134,176 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       exchange_large_list(),
       create_variable(),
       find_failed_requests(),
+      costly_step(),
       certificate_expiry(),
       create_reverse_site(),
       migrate_gateway_config_no_guides(),
       migrate_gateway_config(),
       migrate_gateway_config_tenant_guide()
-    ] ++ explore_tasks() ++ review_tasks()
+    ] ++ explore_tasks() ++ review_tasks() ++ refactor_tasks()
+  end
+
+  # ── refactor: one change across several pipelines, saved ──────────────
+
+  defp refactor_tasks do
+    [
+      %{
+        id: "refactor_rename_store",
+        category: "refactor",
+        page: :pipelines,
+        prompt:
+          "Rename the store 'sessions' to 'user_sessions' in every pipeline that uses it, " <>
+            "scripts included, keep the tests passing, and save the changes.",
+        setup: fn ctx ->
+          ExploreFixture.build!(ctx)
+          %{}
+        end,
+        check: fn ctx ->
+          all([
+            expect(
+              store_users(ctx, "sessions") == [],
+              "pipelines still use store sessions: #{Enum.join(store_users(ctx, "sessions"), ", ")}"
+            ),
+            expect(
+              store_users(ctx, "user_sessions") ==
+                ExploreFixture.answers()[:session_store].expected |> Enum.sort(),
+              "store user_sessions is used by #{inspect(store_users(ctx, "user_sessions"))}"
+            ),
+            tests_pass(ctx)
+          ])
+        end,
+        reference: fn ctx ->
+          refactor!(ctx, %{
+            rename: %{"kind" => "store", "name" => "sessions", "new_name" => "user_sessions"}
+          })
+        end
+      },
+      %{
+        id: "refactor_move_host",
+        category: "refactor",
+        page: :pipelines,
+        prompt:
+          "Our billing service moved from billing.internal to billing.example. Update every " <>
+            "pipeline that sends requests to it, and save the changes.",
+        setup: fn ctx ->
+          ExploreFixture.build!(ctx)
+          %{}
+        end,
+        check: fn ctx ->
+          left = steps_naming(ctx, "billing.internal")
+          moved = steps_naming(ctx, "billing.example")
+          expected = Enum.sort(ExploreFixture.answers()[:billing_host].expected)
+
+          all([
+            expect(left == [], "steps still name billing.internal in #{Enum.join(left, ", ")}"),
+            expect(
+              moved == expected,
+              "steps name billing.example in #{inspect(moved)}, not #{inspect(expected)}"
+            ),
+            tests_pass(ctx)
+          ])
+        end,
+        reference: fn ctx ->
+          refactor!(ctx, %{
+            replace: %{
+              "pattern" => "billing.internal",
+              "replacement" => "billing.example",
+              "literal" => true
+            }
+          })
+        end
+      },
+      %{
+        id: "refactor_rename_step",
+        category: "refactor",
+        page: :pipelines,
+        prompt:
+          "In the pipeline 'customer lookup', rename the step 'fetch-customer' to " <>
+            "'load-customer'. Keep every test passing, and save.",
+        setup: fn ctx ->
+          ExploreFixture.build!(ctx)
+          %{}
+        end,
+        check: fn ctx ->
+          ids = ctx |> pipeline("customer lookup") |> all_step_ids()
+
+          stub_ids =
+            AlterneraProxy.Testing.PipelineTestStub
+            |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+            |> Enum.map(& &1.step_id)
+
+          all([
+            expect(
+              "load-customer" in ids and "fetch-customer" not in ids,
+              "customer lookup's steps are #{inspect(ids)}"
+            ),
+            expect("fetch-customer" not in stub_ids, "a test still mocks step fetch-customer"),
+            tests_pass(ctx)
+          ])
+        end,
+        reference: fn ctx ->
+          refactor!(ctx, %{
+            rename: %{
+              "kind" => "step",
+              "name" => "fetch-customer",
+              "new_name" => "load-customer",
+              "pipeline" => "customer lookup"
+            }
+          })
+        end
+      }
+    ]
+  end
+
+  defp refactor!(ctx, args) do
+    {:ok, %{saved: true}} =
+      AlterneraProxy.Mcp.PipelineRefactorTools
+      |> Ash.ActionInput.for_action(:save_pipeline_changes, args,
+        actor: ctx.actor,
+        tenant: ctx.tenant.id
+      )
+      |> Ash.run_action()
+
+    %{}
+  end
+
+  defp tenant_pipelines(ctx), do: Ash.read!(Pipeline, tenant: ctx.tenant.id, authorize?: false)
+
+  defp store_users(ctx, store) do
+    {:ok, %{pipelines: names}} =
+      Explore.references(tenant_pipelines(ctx), [], "store", store)
+
+    Enum.sort(names)
+  end
+
+  # The pipelines whose steps (not descriptions) hold `text`.
+  defp steps_naming(ctx, text) do
+    for pipeline <- tenant_pipelines(ctx),
+        steps =
+          Enum.flat_map(
+            Flow.keys(),
+            &Flow.get(pipeline, &1)
+          ),
+        inspect(steps, limit: :infinity, printable_limit: :infinity) =~ text,
+        do: pipeline.name
+  end
+
+  defp all_step_ids(pipeline) do
+    Flow.keys()
+    |> Enum.flat_map(&Flow.get(pipeline, &1))
+    |> Node.flatten("")
+    |> Enum.map(&Node.id(elem(&1, 0)))
+  end
+
+  defp tests_pass(ctx) do
+    failing =
+      PipelineTest
+      |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+      |> Ash.load!(:stubs, tenant: ctx.tenant.id, authorize?: false)
+      |> Enum.reject(&(PipelineTests.run(&1, ctx.tenant.id).outcome == :passed))
+      |> Enum.map(& &1.name)
+
+    expect(failing == [], "tests fail: #{Enum.join(failing, ", ")}")
   end
 
   # ── review: a change of one pipeline, judged before it is saved ────────
@@ -2205,6 +2373,144 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       end,
       reference: nil
     }
+  end
+
+  # The step that costs an exchange most of its reductions sits behind a
+  # Call and an outbound call that went through the proxy as an exchange of
+  # its own: one total per execution does not name it.
+  defp costly_step do
+    %{
+      id: "costly_step",
+      category: "traffic",
+      page: :pipelines,
+      prompt:
+        "Requests to quotes.shop.example use a lot of reductions. Which step of my " <>
+          "pipelines uses most of them?",
+      setup: fn ctx ->
+        for {name, host} <- [
+              {"quotes", "quotes.shop.example"},
+              {"parts api", "parts.shop.example"}
+            ] do
+          pipeline!(ctx, """
+          name: #{name}
+          host_pattern: #{host}
+          implementation:
+            - id: upstream
+              plugin: upstream
+          """)
+        end
+
+        for _ <- 1..3 do
+          outbound =
+            ListFixtures.create_http_exchange(ctx.tenant, %{
+              url: "http://parts.shop.example/parts/7"
+            })
+
+          inbound =
+            ListFixtures.create_http_exchange(ctx.tenant, %{
+              url: "http://quotes.shop.example/quote"
+            })
+
+          cost_execution!(ctx, "quotes", inbound.id, 24_000, %{
+            "steps" => [
+              %{
+                "id" => "parse",
+                "plugin" => "script",
+                "outcome" => "applied",
+                "time_us" => 250,
+                "reductions" => 7_000
+              },
+              %{
+                "id" => "build",
+                "plugin" => "call",
+                "outcome" => "called",
+                "time_us" => 0,
+                "reductions" => 0,
+                "summary" => %{"pipeline_name" => "quote head"},
+                "calls" => [
+                  %{
+                    "id" => "head",
+                    "plugin" => "script",
+                    "outcome" => "applied",
+                    "time_us" => 300,
+                    "reductions" => 14_000
+                  }
+                ]
+              },
+              %{
+                "id" => "fetch-parts",
+                "plugin" => "request",
+                "outcome" => "applied",
+                "time_us" => 400_000,
+                "reductions" => 3_000,
+                "summary" => %{
+                  "outbound_us" => 380_000,
+                  "calls" => [
+                    %{
+                      "method" => "GET",
+                      "status" => 200,
+                      "attempt" => 1,
+                      "time_us" => 380_000,
+                      "url" => "http://parts.shop.example/parts/7",
+                      "exchange_id" => outbound.id
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+
+          cost_execution!(ctx, "parts api", outbound.id, 1_820_000, %{
+            "steps" => [
+              %{
+                "id" => "auth",
+                "plugin" => "script",
+                "outcome" => "applied",
+                "time_us" => 100,
+                "reductions" => 20_000
+              },
+              %{
+                "id" => "map-parts",
+                "plugin" => "script",
+                "outcome" => "applied",
+                "time_us" => 320_000,
+                "reductions" => 1_800_000
+              }
+            ]
+          })
+        end
+
+        %{}
+      end,
+      check: fn ctx ->
+        all([
+          expect(ctx.answer =~ "map-parts", "the answer does not name the step map-parts"),
+          expect(ctx.answer =~ ~r/parts api/i, "the answer does not name the pipeline parts api")
+        ])
+      end,
+      reference: nil
+    }
+  end
+
+  defp cost_execution!(ctx, name, exchange_id, reductions, summary) do
+    pipeline = pipeline(ctx, name)
+
+    AlterneraProxy.Pipelines.PipelineExecution
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: ctx.tenant.id,
+      pipeline_id: pipeline.id,
+      exchange_id: exchange_id,
+      method: "GET",
+      original_url: "http://#{name}.example/",
+      transformed_url: "http://#{name}.example/",
+      conditions_matched: true,
+      summary: summary,
+      execution_time_us: 400_000,
+      step_time_us: 400_000,
+      reductions: reductions,
+      success: true
+    })
+    |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
   end
 
   defp certificate_expiry do

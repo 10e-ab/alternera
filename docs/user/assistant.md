@@ -40,7 +40,10 @@ own machine, which reads the whole prompt anew each turn. Left at
 a private network and **All tools** otherwise. Compact also adds a few
 tools for the page you send from: the traffic tools on the monitor, a
 pipeline's tests and releases on the pipelines page, a settings page's own
-tools on the tenant page. A key is
+tools on the tenant page. The Anthropic API backend also offers
+**Deferred**: the same tools as Compact up front, and every other tool
+sent along unread, which the model finds with the API's own tool search
+when it needs one. A key is
 stored encrypted and never shown again. To keep keys out of the
 database, set them in the proxy's environment instead; a key from the
 environment replaces the stored one, and the card says so.

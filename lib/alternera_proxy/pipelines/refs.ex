@@ -113,6 +113,96 @@ defmodule AlterneraProxy.Pipelines.Refs do
     end
   end
 
+  @doc """
+  `term` (a pipeline's lists) with every place that reads the variable or
+  input `name` (`from`, `:var` or `:input`) reading the `to` of that name
+  instead: what moving steps into a pipeline of their own
+  (`Mcp.PipelineExtract`) or a called pipeline's steps into its caller
+  needs, since a called pipeline's variables are its own and its caller's
+  values reach it as inputs.
+
+  A `{"in": "vars"}` location becomes `{"in": "input"}` and back, a `var`
+  condition an `input` one, a `${var.name}` template `${input.name}`. A
+  script's read (`:lua`) is left, as is a place that may read any name;
+  a Call or For each step's passed inputs are not reads. `{:ok, term,
+  moved}`, or `{:partial, term, moved, left}`.
+  """
+  @spec retarget(map(), :var | :input, :var | :input, String.t()) ::
+          {:ok, map(), [Ref.t()]} | {:partial, map(), [Ref.t()], [Ref.t()]}
+  def retarget(term, from, to, name)
+      when from in [:var, :input] and to in [:var, :input] and from != to and is_binary(name) do
+    found =
+      for ref <- sites(term, from),
+          ref.role == :read,
+          ref.form != :call_input,
+          ref.name in [name, nil],
+          do: ref
+
+    {term, moved, left} =
+      Enum.reduce(found, {term, [], []}, fn ref, {term, moved, left} ->
+        case retarget_at(term, ref, from, to, name) do
+          {:ok, term} -> {term, moved ++ [ref], left}
+          :error -> {term, moved, left ++ [retarget_left(ref)]}
+        end
+      end)
+
+    if left == [], do: {:ok, term, moved}, else: {:partial, term, moved, left}
+  end
+
+  @location_in %{var: "vars", input: "input"}
+  @condition_type %{var: "var", input: "input"}
+
+  defp retarget_at(_term, %Ref{name: nil}, _from, _to, _name), do: :error
+
+  defp retarget_at(term, %Ref{form: :location, path: path}, from, to, _name) do
+    case Walk.fetch(term, path) do
+      {:ok, %{"in" => in_} = map} when in_ == :erlang.map_get(from, @location_in) ->
+        {:ok, Walk.update(term, path, fn _ -> Map.put(map, "in", @location_in[to]) end)}
+
+      _other ->
+        :error
+    end
+  end
+
+  defp retarget_at(term, %Ref{form: :condition, path: path}, from, to, _name) do
+    case Walk.fetch(term, path) do
+      {:ok, %{"type" => type} = map} when type == :erlang.map_get(from, @condition_type) ->
+        {:ok, Walk.update(term, path, fn _ -> Map.put(map, "type", @condition_type[to]) end)}
+
+      _other ->
+        :error
+    end
+  end
+
+  defp retarget_at(term, %Ref{form: :template, path: path}, from, to, name) do
+    {prefix, follow} = template_form(from)
+    {new_prefix, _} = template_form(to)
+    pattern = Regex.compile!("\\$\\{" <> prefix <> "\\." <> Regex.escape(name) <> follow)
+
+    with {:ok, text} when is_binary(text) <- Walk.fetch(term, path),
+         true <- Regex.match?(pattern, text) do
+      moved = Regex.replace(pattern, text, "${" <> new_prefix <> "." <> name)
+      {:ok, Walk.update(term, path, fn _ -> moved end)}
+    else
+      _other -> :error
+    end
+  end
+
+  defp retarget_at(_term, _ref, _from, _to, _name), do: :error
+
+  # The template's word and what may not follow the name: a variable's
+  # name may hold a dash, an input's may not.
+  defp template_form(:var), do: {"var", "(?![A-Za-z0-9_-])"}
+  defp template_form(:input), do: {"input", "(?![A-Za-z0-9_])"}
+
+  defp retarget_left(%Ref{certainty: {:uncertain, _}} = ref), do: ref
+
+  defp retarget_left(%Ref{form: :lua} = ref),
+    do: %{ref | certainty: {:uncertain, "a script's read is not rewritten"}}
+
+  defp retarget_left(ref),
+    do: %{ref | certainty: {:uncertain, "the place could not be rewritten"}}
+
   # The places that name no name: a script reading the scoped output, whose
   # plugin is asked to follow the key, and the rest, left uncertain (a
   # script reading the step whole or any step, a node using any name).

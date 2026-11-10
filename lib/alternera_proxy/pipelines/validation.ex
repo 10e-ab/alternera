@@ -63,7 +63,8 @@ defmodule AlterneraProxy.Pipelines.Validation do
     * `:pipeline` — the stored pipeline; the check is then the update's:
       only the given fields change, and a stored step left as it was is
       exempt as on save;
-    * `:actor` — passed to the changeset (no policy is checked).
+    * `:actor` — passed to the changeset (no policy is checked);
+    * `:context` — set on the changeset (`ValidateSections.pending_key/0`).
 
   The sections and `on_error`: when the check passes, as save would store them
   (the given ones normalized, every node with its id; the others as
@@ -73,7 +74,16 @@ defmodule AlterneraProxy.Pipelines.Validation do
   def validate(attrs, opts) when is_map(attrs) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
     actor = Keyword.get(opts, :actor)
-    changeset = changeset(attrs, Keyword.get(opts, :pipeline), tenant_id, actor)
+
+    changeset =
+      attrs
+      |> changeset(
+        Keyword.get(opts, :pipeline),
+        tenant_id,
+        actor,
+        Keyword.get(opts, :context, %{})
+      )
+
     errors = Enum.map(changeset.errors, &error/1)
 
     unless errors == [] do
@@ -96,15 +106,21 @@ defmodule AlterneraProxy.Pipelines.Validation do
     }
   end
 
-  defp changeset(attrs, nil, tenant_id, actor) do
+  defp changeset(attrs, nil, tenant_id, actor, context) do
     attrs = Map.put(drop_key(attrs, :tenant_id), :tenant_id, tenant_id)
-    Ash.Changeset.for_create(Pipeline, :create, attrs, actor: actor, tenant: tenant_id)
+
+    Ash.Changeset.for_create(Pipeline, :create, attrs,
+      actor: actor,
+      tenant: tenant_id,
+      context: context
+    )
   end
 
-  defp changeset(attrs, %Pipeline{} = pipeline, tenant_id, actor) do
+  defp changeset(attrs, %Pipeline{} = pipeline, tenant_id, actor, context) do
     Ash.Changeset.for_update(pipeline, :update, drop_key(attrs, :tenant_id),
       actor: actor,
-      tenant: tenant_id
+      tenant: tenant_id,
+      context: context
     )
   end
 

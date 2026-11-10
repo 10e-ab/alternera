@@ -32,6 +32,8 @@ defmodule AlterneraProxy.Mcp.PipelineExploreTools do
   alias AlterneraProxy.Mcp.PipelineTestsText
   alias AlterneraProxy.Pipelines.Explore
   alias AlterneraProxy.Pipelines.Explore.Grep
+  alias AlterneraProxy.Pipelines.Explore.Lint
+  alias AlterneraProxy.Pipelines.Explore.LintTraffic
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestStub
@@ -132,6 +134,27 @@ defmodule AlterneraProxy.Mcp.PipelineExploreTools do
 
       run fn input, context -> references(input.arguments, context) end
     end
+
+    action :lint_pipelines, :map do
+      description """
+      What looks wrong or unused across all pipelines and their tests.
+      """
+
+      argument :checks, {:array, :string} do
+        description "Only these checks (default all)"
+      end
+
+      argument :pipeline, :string do
+        description "Only findings about this pipeline (name or id)"
+      end
+
+      argument :days, :integer do
+        description "The window no_traffic and unreached_step read (default 30)"
+        constraints min: 1, max: 365
+      end
+
+      run fn input, context -> lint(input.arguments, context) end
+    end
   end
 
   policies do
@@ -139,7 +162,7 @@ defmodule AlterneraProxy.Mcp.PipelineExploreTools do
       authorize_if always()
     end
 
-    policy action([:grep_pipelines, :find_pipeline_references]) do
+    policy action([:grep_pipelines, :find_pipeline_references, :lint_pipelines]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -295,7 +318,7 @@ defmodule AlterneraProxy.Mcp.PipelineExploreTools do
 
   # Only the kinds that answer with tests read them.
   defp tests_for(kind, context) when kind in ["pipeline", "step"] do
-    with {:ok, tests} <- read_tests(context, stubs: [:kind, :pipeline_id, :step_id]) do
+    with {:ok, tests} <- read_tests(context, stubs: [:id, :kind, :pipeline_id, :step_id]) do
       {:ok,
        Enum.map(tests, fn test ->
          %{
@@ -303,13 +326,56 @@ defmodule AlterneraProxy.Mcp.PipelineExploreTools do
            name: test.name,
            pipeline_id: test.pipeline_id,
            enabled: test.enabled,
-           stubs: Enum.map(List.wrap(test.stubs), &Map.take(&1, [:kind, :pipeline_id, :step_id]))
+           stubs:
+             Enum.map(List.wrap(test.stubs), &Map.take(&1, [:id, :kind, :pipeline_id, :step_id]))
          }
        end)}
     end
   end
 
   defp tests_for(_kind, _context), do: {:ok, []}
+
+  # ── lint_pipelines ────────────────────────────────────────────────────
+
+  @doc false
+  def lint(arguments, context) do
+    checks = arguments[:checks]
+
+    with :ok <- known_checks(checks),
+         {:ok, pipelines} <- read_pipelines(context),
+         {:ok, scope} <- lint_scope(pipelines, arguments[:pipeline]),
+         {:ok, tests} <- tests_for("pipeline", context),
+         {:ok, traffic} <- lint_traffic(checks, arguments[:days] || 30, context) do
+      findings = Lint.run(pipelines, tests, checks: checks, pipeline: scope, traffic: traffic)
+
+      {:ok,
+       %{
+         findings: findings,
+         count: length(findings),
+         by_check: Enum.frequencies_by(findings, & &1.check),
+         checks: checks || Lint.checks()
+       }}
+    end
+  end
+
+  # The traffic the traffic checks read, only when one of them runs.
+  defp lint_traffic(checks, days, context) do
+    if Enum.any?(checks || Lint.checks(), &(&1 in Lint.traffic_checks())),
+      do: LintTraffic.load(to_string(context.tenant), Map.get(context, :actor), days),
+      else: {:ok, nil}
+  end
+
+  defp known_checks(nil), do: :ok
+
+  defp known_checks(checks) do
+    case checks -- Lint.checks() do
+      [] -> :ok
+      unknown -> {:error, "Unknown checks #{inspect(unknown)}: #{Enum.join(Lint.checks(), ", ")}"}
+    end
+  end
+
+  defp lint_scope(_pipelines, blank) when blank in [nil, ""], do: {:ok, nil}
+  defp lint_scope(pipelines, name), do: Explore.find_pipeline(pipelines, name)
 
   # ── reading ───────────────────────────────────────────────────────────
 

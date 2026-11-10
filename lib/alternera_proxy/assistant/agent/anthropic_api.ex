@@ -14,6 +14,13 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
     large tool input streams as it is written. The API then no longer
     checks the input, so it is parsed here; one that does not parse is
     answered with an error result and never run.
+  * **Tool search:** when a tool comes marked `defer_loading` (the
+    deferred profile, `Turn.ToolProfile`), the request adds the API's
+    BM25 tool search (`tool_search_tool_bm25_20251119`), which finds
+    deferred tools for the model on the server. Its `server_tool_use` and
+    `tool_search_tool_result` blocks stay in the history as they came,
+    and are not calls to run here. A `pause_turn` stop (a server tool
+    still running) is asked again with the answer so far (`:pause`).
   * **Prompt caching:** the system prompt is one text block with a
     `cache_control` marker (the tools render before it, so it caches
     both), and a tool loop's request adds top-level `cache_control`, which
@@ -43,6 +50,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
   # The models that take the `"default"` fallback form on the Claude API.
   @fallback_models ~w(claude-fable-5-1 claude-opus-5-5 claude-opus-5 claude-sonnet-5-5)
   @fallback_beta "server-side-fallback-2026-07-01"
+  @tool_search %{"type" => "tool_search_tool_bm25_20251119", "name" => "tool_search_tool_bm25"}
 
   @doc "The model used when the installation names none."
   @spec default_model() :: String.t()
@@ -109,7 +117,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
       }
       |> put_if(system_field(request.system, cache?), "system", & &1)
       # A one-shot request (the Text layout's completion) has no tools.
-      |> put_if(request.tools != [] && Enum.map(request.tools, &tool/1), "tools", & &1)
+      |> put_if(request.tools != [] && tools(request.tools), "tools", & &1)
       # The tool loop's growing history: automatic caching keeps one
       # breakpoint on its last block, so each step reads the steps before.
       # Not on a one-shot request, whose tail is never asked again.
@@ -154,6 +162,14 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
   defp system_field(system, false) when is_binary(system) and system != "", do: system
   defp system_field(_system, _cache?), do: nil
 
+  # The search goes after the loaded tools and before the deferred ones:
+  # the API leaves deferred tools out of the prefix it caches.
+  defp tools(tools) do
+    {deferred, loaded} = Enum.split_with(tools, &Map.get(&1, :defer_loading, false))
+    search = if deferred == [], do: [], else: [@tool_search]
+    Enum.map(loaded, &tool/1) ++ search ++ Enum.map(deferred, &tool/1)
+  end
+
   defp tool(tool) do
     %{
       "name" => tool.name,
@@ -161,6 +177,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
       "input_schema" => tool.input_schema,
       "eager_input_streaming" => true
     }
+    |> put_if(Map.get(tool, :defer_loading, false), "defer_loading", fn _ -> true end)
   end
 
   # ── the stream ──────────────────────────────────────────────────────────
@@ -173,7 +190,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
 
     block =
       case block["type"] do
-        "tool_use" -> Map.put(block, "partial_json", "")
+        type when type in ["tool_use", "server_tool_use"] -> Map.put(block, "partial_json", "")
         _ -> block
       end
 
@@ -242,6 +259,11 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
             block = block |> Map.delete("partial_json") |> Map.put("input", input || %{})
             {block, [%{id: block["id"], name: block["name"], input: input} | uses]}
 
+          # A tool search: run on the server, kept as it came, input parsed.
+          %{"type" => "server_tool_use", "partial_json" => json} = block ->
+            {block |> Map.delete("partial_json") |> Map.put("input", parse_input(json) || %{}),
+             uses}
+
           block ->
             {block, uses}
         end
@@ -257,6 +279,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
       text: text,
       tool_uses: Enum.reverse(tool_uses),
       stop: stop(acc.stop_reason),
+      searches: for(%{"type" => "server_tool_use"} = block <- content, do: block["input"]),
       usage: acc.usage
     }
   end
@@ -279,6 +302,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
   defp stop("stop_sequence"), do: :end_turn
   defp stop("max_tokens"), do: :max_tokens
   defp stop("refusal"), do: :refusal
+  defp stop("pause_turn"), do: :pause
 
   defp stop(other) do
     Logger.warning("[Assistant] Anthropic API stopped for #{inspect(other)}, read as unfinished")

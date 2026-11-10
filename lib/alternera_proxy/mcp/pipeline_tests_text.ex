@@ -638,42 +638,64 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   @spec run_callers(map(), map()) :: {:ok, map() | nil} | {:error, term()}
   def run_callers(owner, context) do
     owner_id = to_string(owner.id)
-
-    pipelines =
-      context.tenant
-      |> PipelineTests.tenant_pipelines()
-      |> Enum.reject(&(to_string(&1.id) == owner_id))
-      |> Kernel.++([owner])
+    pipelines = with_unsaved(context.tenant, [owner])
 
     case pipelines |> Explore.call_graph() |> Explore.all_callers(owner_id) do
       [] ->
         {:ok, nil}
 
       caller_ids ->
-        names = Map.new(pipelines, &{to_string(&1.id), &1.name})
-
-        with {:ok, tests} <- caller_tests(caller_ids, context),
-             {:ok, results} <-
-               PipelineTestApi.run_unsaved(Enum.map(tests, &elem(&1, 1)), pipelines, context) do
-          results =
-            tests
-            |> Enum.zip(results)
-            |> Enum.map(fn {{pipeline_id, _test}, result} ->
-              Map.put(result, :pipeline, names[pipeline_id])
-            end)
-
-          {:ok,
-           %{
-             passed: Enum.all?(results, &(&1.outcome == :passed)),
-             callers: Enum.map(caller_ids, &names[&1]),
-             results: results
-           }}
+        with {:ok, run} <- run_tests_of(caller_ids, pipelines, context) do
+          names = Map.new(pipelines, &{to_string(&1.id), &1.name})
+          {:ok, Map.put(run, :callers, Enum.map(caller_ids, &names[&1]))}
         end
     end
   end
 
-  defp caller_tests(caller_ids, context) do
-    Enum.reduce_while(caller_ids, {:ok, []}, fn id, {:ok, acc} ->
+  @doc """
+  The tenant's pipelines as the tests run them
+  (`PipelineTests.tenant_pipelines/1`), with each of `unsaved` (stored
+  form, an unsaved text over it) in place of its stored version, a new
+  one added, and the pipelines whose ids are `removed` left out.
+  """
+  @spec with_unsaved(String.t(), [map()], [String.t()]) :: [map()]
+  def with_unsaved(tenant_id, unsaved, removed \\ []) do
+    ids = MapSet.new(unsaved, &to_string(&1.id)) |> MapSet.union(MapSet.new(removed))
+
+    tenant_id
+    |> PipelineTests.tenant_pipelines()
+    |> Enum.reject(&MapSet.member?(ids, to_string(&1.id)))
+    |> Kernel.++(unsaved)
+  end
+
+  @doc """
+  Runs the enabled tests of the pipelines `pipeline_ids` on `pipelines`
+  (`with_unsaved/2`): `{:ok, %{passed, results}}`, each result with its
+  `pipeline` (name) and `pipeline_id`, or the read's error. `adjust`
+  changes each test before it runs (a step rename's mocks).
+  """
+  @spec run_tests_of([String.t()], [map()], map(), (map() -> map())) ::
+          {:ok, map()} | {:error, term()}
+  def run_tests_of(pipeline_ids, pipelines, context, adjust \\ & &1) do
+    names = Map.new(pipelines, &{to_string(&1.id), &1.name})
+
+    with {:ok, tests} <- tests_of(pipeline_ids, context),
+         tests = Enum.map(tests, fn {id, test} -> {id, adjust.(test)} end),
+         {:ok, results} <-
+           PipelineTestApi.run_unsaved(Enum.map(tests, &elem(&1, 1)), pipelines, context) do
+      results =
+        tests
+        |> Enum.zip(results)
+        |> Enum.map(fn {{pipeline_id, _test}, result} ->
+          Map.merge(result, %{pipeline: names[pipeline_id], pipeline_id: pipeline_id})
+        end)
+
+      {:ok, %{passed: Enum.all?(results, &(&1.outcome == :passed)), results: results}}
+    end
+  end
+
+  defp tests_of(pipeline_ids, context) do
+    Enum.reduce_while(pipeline_ids, {:ok, []}, fn id, {:ok, acc} ->
       case PipelineTestApi.pipeline_tests(id, context) do
         {:ok, tests} -> {:cont, {:ok, acc ++ for(test <- tests, test.enabled, do: {id, test})}}
         {:error, error} -> {:halt, {:error, error}}

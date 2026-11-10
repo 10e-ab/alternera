@@ -258,8 +258,9 @@ uses both names. `output_renames/2` answers the declared entry renamed
 in place (`DeclaredOutputs.renamed/2`). For the others: `steps.<id>` and
 `steps["<id>"]` (an id that is no Lua name is written indexed),
 `input.<name>`, `context.<name>`, `vars.<name>` and their indexed forms,
-and the literal first argument of `store.get`, `store.list`, `store.put`
-and `store.update`. Luerl's tokens carry a line but no column, so the
+the literal first argument of `store.get`, `store.list`, `store.put`
+and `store.update`, and the literal pipeline name `pipeline.call` is
+given (`:pipeline`, a pipeline's own name renamed). Luerl's tokens carry a line but no column, so the
 rewrite is by pattern, and only a match that starts in code is rewritten:
 a scan of the source marks its strings (quoted and long) and comments
 (line and long), and a match starting in one stays. The answer is
@@ -271,7 +272,8 @@ written there, and when the script read again does not read what it
 read before with the old name turned into the new: `Reads.analyse/1`
 for steps, inputs and context, the same reading `Pipelines.VarRefs`
 makes (outside comments, so a `vars.a` in a string counts) for
-variables, `Reads.store_names/1` for stores. A read the patterns miss (a
+variables, `Reads.store_names/1` for stores, `Reads.call_targets/1` for
+pipelines. A read the patterns miss (a
 long string as the key) fails that check rather than being left behind.
 
 `Plugins.Script.Cache` keeps one prepared state per hash in

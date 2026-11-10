@@ -581,6 +581,21 @@ kind ran. A worker process runs the loop:
   the log. The list stays
   the same at every step, so the prefix cache keeps serving it: about
   30 KB at the masked level against some 170 KB for every tool.
+  With `tools: "deferred"` (the Anthropic API backend only, or `mix
+  assistant.eval --tools deferred`) the same core and area tools go
+  first, loaded, and every other tool the key may use follows, sorted by
+  name and marked `defer_loading: true`. The request then adds the API's
+  BM25 tool search (`Agent.AnthropicApi`, `tool_search_tool_bm25_20251119`)
+  between the two, and the API keeps a deferred tool out of the model's
+  context until a search finds it, appending what it found to the
+  history, so the cached prefix holds. There is no `find_tools` or
+  `call_tool`: the model calls a found tool by its own name. The search's
+  `server_tool_use` and `tool_search_tool_result` blocks go back in the
+  history as they came; a `pause_turn` stop is asked again
+  (`Turn.Api`, `:pause`). `ToolProfile.prompt/2` adds a line telling
+  the model to search. The turn's telemetry counts only the loaded tools
+  in `tool_count` and `tools_bytes` (`ToolProfile.loaded/1`), the rest in
+  `deferred_count`, and each model request carries the searches it made.
 . The history is loaded, the user's message appended, and the model asked
   (`Agent.Api.answer/3`), streaming. The system prompt is
   `ContextOverrides.system_prompt/2`: `PageContext.api_system_prompt/1`,
@@ -960,6 +975,12 @@ asks for, by the names it must and must not give. The `review` tasks
 hand over one of that tenant's pipelines changed in one place, as YAML,
 and judge the verdict line (APPROVE or REJECT), the pipelines and tests a
 right review names, and that nothing was saved; they take no follow-up.
+The `refactor` tasks ask for one change across that tenant (a store
+renamed in every pipeline and script, a host moved, a step renamed with
+the tests' mocks of it) and judge the stored pipelines, the mocks and
+that every test still passes. `--disable-tools` turns tools off for the
+eval tenant (`ContextOverrides.disable/3`, `tool:<name>`), to score
+tasks without a tool as its baseline.
 `AssistantEval.ReferenceTest`, in the suite,
 applies each task's reference solution to show its check fails before it
 and passes after.
@@ -1098,7 +1119,10 @@ recorded value, and the user-guide tools, which read no tenant data), `traffic_t
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
 new tool is classified, and a source scan fails for a tool that puts a
 minted secret into its result without being in the never list. Never
-offered: the tools that return a secret (the auth token fetch, the
+offered: the JSON form of a pipeline (`get_pipeline`, `create_pipeline`,
+`update_pipeline`, `validate_pipeline`), since the assistant reads and
+writes pipelines as text, the only form whose check runs the callers'
+tests and says what a save removes; the tools that return a secret (the auth token fetch, the
 proxy-user password tools, the generated client key, the exports), that
 would widen what the key may read (`update_tenant_masking`, the imports),
 that change who may do what (memberships, roles, accounts, tenants), that

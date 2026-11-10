@@ -170,7 +170,10 @@ defmodule AlterneraProxy.Assistant.Backends do
   server, every tool otherwise. Empty for the coding agent.
   """
   @spec tool_profiles(String.t()) :: [{String.t(), String.t()}]
-  def tool_profiles(id) when id in ["anthropic_api", "openai_api"], do: @tool_profiles
+  def tool_profiles("anthropic_api"),
+    do: @tool_profiles ++ [{"deferred", "Deferred (the API's tool search)"}]
+
+  def tool_profiles("openai_api"), do: @tool_profiles
   def tool_profiles(_id), do: []
 
   @doc """
@@ -529,6 +532,7 @@ defmodule AlterneraProxy.Assistant.Backends do
   # tenant, the address it resolved to) is a local server, where a model
   # reads its whole prompt on a cold cache, and every tool otherwise.
   defp tool_profile("compact", _hosts), do: "compact"
+  defp tool_profile("deferred", _hosts), do: "deferred"
   defp tool_profile("all", _hosts), do: nil
 
   defp tool_profile(_value, hosts),

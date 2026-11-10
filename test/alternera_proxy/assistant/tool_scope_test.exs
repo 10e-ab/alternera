@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Assistant.ToolScopeTest do
     assert ToolScope.card_group(:update_tenant_basic) == :settings
     assert ToolScope.card_group(:create_reverse_site) == :trust
     assert ToolScope.card_group(:run_pipeline_step) == :outbound
-    assert ToolScope.card_group(:create_pipeline) == :writes
+    assert ToolScope.card_group(:save_pipeline_text) == :writes
     assert ToolScope.card_group(:list_pipelines) == nil
   end
 
@@ -73,8 +73,7 @@ defmodule AlterneraProxy.Assistant.ToolScopeTest do
           :set_auth_profile_token,
           :create_auth_profile,
           :update_auth_profile,
-          :create_pipeline,
-          :update_pipeline,
+          :save_pipeline_text,
           :commit_editing_session,
           :run_scenario,
           :run_pipeline_step,

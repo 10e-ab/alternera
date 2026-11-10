@@ -99,7 +99,7 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`       | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `grep_pipelines`, `find_pipeline_references`, `lint_pipelines`, `check_pipeline_changes`, `rename_in_pipelines`, `replace_in_pipelines`, `extract_pipeline`, `inline_pipeline`, `save_pipeline_changes`, `create_pipeline_tests_from_traffic`, `explain_exchange_performance`, `get_pipeline_performance`, `find_costly_exchanges`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -335,6 +335,74 @@ and the tests that mock a step. Calls and store use inside a Script count
 when the script names them with a literal. Without a `name` it lists
 every name of the kind with its counts: every pipeline with its callers,
 for example, which shows a private pipeline nothing calls.
+`lint_pipelines` lists what looks wrong or unused across them: private
+pipelines nothing calls, calls to a disabled pipeline, stores read but
+never written, test mocks of a step that is gone, inputs no step reads,
+enabled pipelines without tests, pipelines that never run because an
+earlier one matches their hosts and does not continue, runs of steps
+repeated in several pipelines (candidates for `extract_pipeline`), and,
+from the last `days` of traffic (30 by default), pipelines nothing
+matched and steps none of their recent executions ran. A finding that
+can be fixed carries a `fix`: pass the ones you want as `lint_fixes` to
+`check_pipeline_changes` to preview them, and to `save_pipeline_changes`
+to apply them (an unused private pipeline deleted, an unread input
+dropped, a stale mock deleted). `create_pipeline_tests_from_traffic`
+saves a test from a recent recorded exchange for each pipeline without
+tests, or for the pipelines you name. `list_pipelines` gives one short
+row per pipeline (its plugins and step count, not the steps themselves)
+and says how many there are in all; `detail: true` adds each section's
+steps.
+
+Three tools say where pipelines spend their time and reductions, step by
+step, with no recorded value in their answers (no URL, header, body or
+step output). `find_costly_exchanges` lists the pipeline executions with
+the most reductions, or with `by: time` the most step time, over the last
+`hours` (24 by default), optionally of one `pipeline`.
+`explain_exchange_performance` takes one exchange id and gives each
+pipeline that ran on it as a tree of its steps, each with its own time,
+reductions and time spent waiting on outbound calls; a called pipeline's
+steps sit under its Call step, and the exchanges a Request step made
+through the proxy are followed and shown with their own pipelines'
+steps. Its `top_reductions` and `top_time` name the costliest steps by
+their path, such as `quote › fetch → parts › map-parts`.
+`get_pipeline_performance` ranks the tenant's pipelines over a window by
+total reductions (or `sort: time`, `p95`, `failed`, `matched`) from the
+pipeline metrics, or from the executions written when metrics are off,
+and with `pipeline` also ranks that pipeline's steps from its newest
+executions, its callees' steps and those of the exchanges its Request
+steps made through the proxy included.
+
+A change that spans pipelines is checked and saved as one.
+`check_pipeline_changes` takes several pipelines' new texts
+(`[{pipeline, text}]`) and checks them together: each one's changed lines
+and what it would remove, and the tests of every changed pipeline and of
+every pipeline that calls one, run with all the changes in place.
+`rename_in_pipelines` previews a rename everywhere it is used: a store in
+every pipeline and script that uses it, a variable or a step in one
+pipeline (a step's test mocks with it), a key of a step's output
+(`kind: step_output`, with `step`), an input, inner or context name a
+pipeline declares, with the callers and nested pipelines that pass or
+read it, or a pipeline's own name (`kind: pipeline`), with the Call steps
+and scripts that call it by name. `replace_in_pipelines` previews a regular expression replaced
+in every pipeline's text, such as a moved host. Neither saves anything;
+`save_pipeline_changes` saves `changes`, or the same arguments as
+`rename` or `replace`, in one go: every pipeline or none, refused while
+a test fails unless you pass `allow_failing_tests`.
+
+A change set can also create a pipeline (`create: true`) or delete one
+(`delete: true`, refused while another pipeline still calls it).
+`extract_pipeline` previews moving a run of a pipeline's steps into a
+new private pipeline that a Call step runs in their place, the variables
+they read passed as its inputs; `inline_pipeline` previews the reverse,
+a Call step replaced by the called pipeline's steps. Pass `replay: 5` to
+`check_pipeline_changes` to also run each changed pipeline, as it is and
+as changed, on the last five recorded exchanges it ran on: it lists the
+exchanges it would answer differently and what differs (status, header
+names, bodies, step outcomes), without showing recorded values. Every
+save answers an `undo`; pass it back to `save_pipeline_changes` (or to
+`check_pipeline_changes` first) to restore the pipelines as they were,
+unless one of them, or a test mock the save moved, was changed again
+since.
 
 The text tools carry the pipeline's tests as well. `get_pipeline_text`
 returns them as `tests`, a YAML list with each test's name, request and

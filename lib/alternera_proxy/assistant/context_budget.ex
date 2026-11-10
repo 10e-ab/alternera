@@ -18,14 +18,28 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # stay off its list. 170 and 206: grep_pipelines and
     # find_pipeline_references, which answer a question about every
     # pipeline in one call where list_pipelines and a read of each took
-    # up to 24 (`docs/PIPELINE_QUERY_RESEARCH.md`).
-    config_only: %{tools: 146_300, count: 170},
-    masked: %{tools: 181_000, count: 206},
+    # up to 24 (`docs/PIPELINE_QUERY_RESEARCH.md`). 171 and 207:
+    # lint_pipelines and the four change-set tools in, the four JSON
+    # pipeline tools (get_pipeline, create_pipeline, update_pipeline,
+    # validate_pipeline) out, the text tools doing their work. 173 and
+    # 209: extract_pipeline and inline_pipeline, which build a change set
+    # an agent otherwise writes by hand across two pipelines and their
+    # mocks. 210 at masked: create_pipeline_tests_from_traffic, which saves
+    # a test from a recorded exchange (recorded values: masked and up) for
+    # each untested pipeline, where an agent read and saved them one by one.
+    # 176 and 213: explain_exchange_performance, get_pipeline_performance
+    # and find_costly_exchanges, which say which step costs the time and
+    # reductions; the execution tools give one total per exchange.
+    config_only: %{tools: 146_300, count: 176},
+    masked: %{tools: 181_000, count: 213},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
     # validate_pipeline, 14 KB) are left to find_tools.
-    compact: %{tools: 22_000, count: 20},
+    # 22 and 23,000 on 2026-11-10: grep_pipelines and
+    # find_pipeline_references in the core, which answer what a list and a
+    # read of each pipeline did (`docs/PIPELINE_QUERY_RESEARCH.md`).
+    compact: %{tools: 23_000, count: 22},
     # The core plus the tools of the page's area (`ToolProfile.area/1`).
     compact_page: %{tools: 34_000},
     # It names the small pieces below, so a model reads those and not

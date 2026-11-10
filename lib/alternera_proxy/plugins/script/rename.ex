@@ -9,7 +9,8 @@ defmodule AlterneraProxy.Plugins.Script.Rename do
       indexed forms;
     * `:var`: `vars.<name>` and `vars["<name>"]`;
     * `:store`: the literal first argument of `store.get`, `store.list`,
-      `store.put` and `store.update`.
+      `store.put` and `store.update`;
+    * `:pipeline`: the literal pipeline name `pipeline.call` is given.
 
   Only code is rewritten: a match that starts in a string or a comment is
   left as it is. The answer is `:unknown`, and the script is left to the
@@ -32,7 +33,14 @@ defmodule AlterneraProxy.Plugins.Script.Rename do
 
   @lua_name ~r/^[A-Za-z_][A-Za-z0-9_]*$/
   @store_name ~r/^[A-Za-z0-9_.-]{1,64}$/
-  @tables %{step: "steps", input: "input", context: "context", var: "vars", store: "store"}
+  @tables %{
+    step: "steps",
+    input: "input",
+    context: "context",
+    var: "vars",
+    store: "store",
+    pipeline: "pipeline"
+  }
 
   @doc "`source` with `old` of `kind` renamed to `new`: `{:ok, source}` or `:unknown`."
   @spec rename(String.t(), atom(), String.t(), String.t()) :: {:ok, String.t()} | :unknown
@@ -198,6 +206,14 @@ defmodule AlterneraProxy.Plugins.Script.Rename do
     end
   end
 
+  defp matches(source, :pipeline, _table, old) do
+    regex = ~r/\bpipeline\s*\.\s*call\s*[(,]\s*(["'])#{Regex.escape(old)}\1/
+
+    for [{start, length}, {quote_at, 1}] <- Regex.scan(regex, source, return: :index) do
+      {quote_at, start + length - quote_at, {:store, binary_part(source, quote_at, 1)}, start}
+    end
+  end
+
   defp matches(source, _kind, table, old) do
     quoted = Regex.escape(old)
     indexed = ~r/(?<![\w.:])#{table}\s*\[\s*(["'])#{quoted}\1\s*\]/
@@ -240,6 +256,11 @@ defmodule AlterneraProxy.Plugins.Script.Rename do
     {reads, writes} = Reads.store_names(source)
     rename = fn names -> Enum.map(names, &if(&1 == old, do: new, else: &1)) end
     Reads.store_names(renamed) == {rename.(reads), rename.(writes)}
+  end
+
+  defp same_reads?(:pipeline, source, renamed, old, new) do
+    Reads.call_targets(renamed) ==
+      source |> Reads.call_targets() |> Enum.map(&if(&1 == old, do: new, else: &1)) |> Enum.uniq()
   end
 
   # `steps.<old>` and `steps.<old>.<output>` with the new name.
