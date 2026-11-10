@@ -78,7 +78,8 @@ defmodule AlterneraProxyWeb.Components.RecordedCallerDetailsTest do
     test "a request that did not sign in shows only the plan it was counted against" do
       html =
         render_component(&HttpExchangeComponents.http_exchange_details/1,
-          exchange: exchange(%{usage_plan_id: @plan_id, usage_plan_name: nil})
+          exchange:
+            exchange(%{usage_plan_id: @plan_id, usage_plan_name: nil, usage_plan_deleted: true})
         )
 
       text = html |> LazyHTML.from_fragment() |> LazyHTML.text()
@@ -130,12 +131,18 @@ defmodule AlterneraProxyWeb.Components.RecordedCallerDetailsTest do
     end
   end
 
-  test "labels: the name, else the key; the plan's name, else deleted" do
+  test "labels: the name, else the key; the plan's name, else deleted or unavailable" do
     assert RecordedCallerFields.caller_label(%{caller_name: nil, caller_key: @key}) == @key
     assert RecordedCallerFields.caller_label(%{caller_name: "", caller_key: nil}) == nil
     assert RecordedCallerFields.plan_label(%{usage_plan_id: nil}) == nil
 
+    assert RecordedCallerFields.plan_label(%{
+             usage_plan_id: @plan_id,
+             usage_plan_name: nil,
+             usage_plan_deleted: true
+           }) == "(deleted plan)"
+
     assert RecordedCallerFields.plan_label(%{usage_plan_id: @plan_id, usage_plan_name: nil}) ==
-             "(deleted plan)"
+             "(plan unavailable)"
   end
 end

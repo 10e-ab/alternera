@@ -67,17 +67,18 @@ defmodule AlterneraProxy.Proxy.RecordedCaller do
   """
   @spec plan_names(String.t() | nil, [String.t() | nil]) :: %{String.t() => String.t()}
   def plan_names(tenant_id, plan_ids) do
-    case plan_ids |> Enum.filter(&is_binary/1) |> Enum.uniq() do
-      [] -> %{}
-      _ids when is_nil(tenant_id) -> %{}
-      ids -> read_plan_names(tenant_id, ids)
+    case fetch_plan_names(tenant_id, plan_ids) do
+      {:ok, names} -> names
+      :error -> %{}
     end
   end
 
   @doc """
   Puts the current name of `record`'s usage plan on it as
-  `usage_plan_name`, for its details: nil when it has no plan or the plan
-  was deleted since (`plan_names/2`).
+  `usage_plan_name`, for its details, and `usage_plan_deleted: true` when
+  the read succeeded and found no such plan. A failed read (logged) or a
+  nil `tenant_id` leaves the name nil without marking the plan deleted, so
+  the details do not claim a deletion they could not see.
   """
   @spec put_plan_name(map(), String.t() | nil) :: map()
   def put_plan_name(record, tenant_id) do
@@ -88,9 +89,31 @@ defmodule AlterneraProxy.Proxy.RecordedCaller do
   @doc "`put_plan_name/2` on every record, with one read for all their plans."
   @spec put_plan_names([map()], String.t() | nil) :: [map()]
   def put_plan_names(records, tenant_id) do
-    names = plan_names(tenant_id, Enum.map(records, &Map.get(&1, :usage_plan_id)))
+    case fetch_plan_names(tenant_id, Enum.map(records, &Map.get(&1, :usage_plan_id))) do
+      {:ok, names} ->
+        Enum.map(records, &put_plan_name_from(&1, names))
 
-    Enum.map(records, &Map.put(&1, :usage_plan_name, Map.get(names, Map.get(&1, :usage_plan_id))))
+      :error ->
+        Enum.map(records, &Map.merge(&1, %{usage_plan_name: nil, usage_plan_deleted: false}))
+    end
+  end
+
+  defp put_plan_name_from(record, names) do
+    plan_id = Map.get(record, :usage_plan_id)
+    name = Map.get(names, plan_id)
+
+    Map.merge(record, %{
+      usage_plan_name: name,
+      usage_plan_deleted: is_binary(plan_id) and is_nil(name)
+    })
+  end
+
+  defp fetch_plan_names(tenant_id, plan_ids) do
+    case plan_ids |> Enum.filter(&is_binary/1) |> Enum.uniq() do
+      [] -> {:ok, %{}}
+      _ids when is_nil(tenant_id) -> :error
+      ids -> read_plan_names(tenant_id, ids)
+    end
   end
 
   defp read_plan_names(tenant_id, ids) do
@@ -100,11 +123,11 @@ defmodule AlterneraProxy.Proxy.RecordedCaller do
     |> Ash.read(tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, plans} ->
-        Map.new(plans, &{&1.id, &1.name})
+        {:ok, Map.new(plans, &{&1.id, &1.name})}
 
       {:error, error} ->
         Logger.error("[RecordedCaller] could not read usage plan names: #{inspect(error)}")
-        %{}
+        :error
     end
   end
 

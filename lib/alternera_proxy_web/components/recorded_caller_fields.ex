@@ -4,8 +4,9 @@ defmodule AlterneraProxyWeb.Components.RecordedCallerFields do
   rows: **Caller** (the name it had then, or its key when it had none),
   **Caller Key** (the key usage plans count it by) and **Usage Plan** (the
   plan's current name, `usage_plan_name`, which the loader puts on with
-  `RecordedCaller.put_plan_name/2`; a plan deleted since reads
-  "(deleted plan)"). Shared by an HTTP exchange's details and a pipeline
+  `RecordedCaller.put_plan_name/2`; a plan that read found deleted
+  since reads "(deleted plan)", one whose name could not be read "(plan
+  unavailable)"). Shared by an HTTP exchange's details and a pipeline
   execution's, which copies its exchange's caller. A caller that did not
   sign in has no Caller rows, only the plan a site counted it against.
   """
@@ -63,13 +64,22 @@ defmodule AlterneraProxyWeb.Components.RecordedCallerFields do
     end
   end
 
-  @doc "The usage plan's current name, \"(deleted plan)\" for one deleted since; nil for none."
+  @doc """
+  The usage plan's current name; "(deleted plan)" for one the loader found
+  deleted since (`usage_plan_deleted`), "(plan unavailable)" when its name
+  could not be read; nil for none.
+  """
   @spec plan_label(map()) :: String.t() | nil
   def plan_label(record) do
     case {Map.get(record, :usage_plan_name), Map.get(record, :usage_plan_id)} do
-      {name, _id} when is_binary(name) -> name
-      {nil, id} when is_binary(id) -> "(deleted plan)"
-      _no_plan -> nil
+      {name, _id} when is_binary(name) ->
+        name
+
+      {nil, id} when is_binary(id) ->
+        if Map.get(record, :usage_plan_deleted), do: "(deleted plan)", else: "(plan unavailable)"
+
+      _no_plan ->
+        nil
     end
   end
 end

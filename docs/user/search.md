@@ -689,7 +689,8 @@ them too.
 An expanded exchange shows them under **Client**, after **Auth IP**:
 **Caller** (the name, else the key), **Caller Key** with a copy button,
 and **Usage Plan**, by the plan's current name, or **(deleted plan)**
-for one deleted since. An expanded execution shows the same rows in its
+for one deleted since (**(plan unavailable)** when the name could not be
+read). An expanded execution shows the same rows in its
 **Caller** group, and the Pipelines page's **Executions** tab has a
 **Caller** column. In advanced mode **Caller** and **Usage Plan** have
 the magnifier buttons of [building conditions from a
