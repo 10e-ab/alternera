@@ -81,6 +81,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.ReservedUpstreams
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.ClientIdentityStore
+  alias AlterneraProxy.UpstreamUrl
 
   alias AlterneraProxy.Proxy.Streaming.{
     BodyRewrite,
@@ -3078,10 +3079,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # Where a reverse site sends the request: its fixed upstream, whose scheme,
   # host and port differ from the client-facing ones the request carries. An
-  # Authorize step picks the auth profile for it (`Plugins.Authorize`).
+  # Authorize step picks the auth profile for it (`Plugins.Authorize`). The
+  # runner refreshes it after each step (`UpstreamUrl.refresh/1`), so a step
+  # after a rewrite that moved the target reads where the door will dial.
   defp with_upstream_url(request, %{reverse: %{fixed_upstream: %{host: host, port: port} = up}})
        when is_binary(host) and is_integer(port),
-       do: Map.put(request, :upstream_url, "#{up.scheme}://#{host}:#{port}/")
+       do: UpstreamUrl.put(request, up)
 
   defp with_upstream_url(request, _state), do: request
 
@@ -6507,7 +6510,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp forward_with_bridge_decision(state, parsed) do
     case reserved_target(state, parsed) do
       %{http2?: http2?} ->
-        outbound_protocol = resolve_outbound_protocol(state, http2?)
+        outbound_protocol = resolve_outbound_protocol(state, parsed, http2?)
         claim_and_forward(state, parsed, :auto, http2?, outbound_protocol)
 
       nil ->
@@ -6542,7 +6545,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # rest), so `bridging?` correctly evaluates false and the plain
       # H1→H1 pool path serves the request.
       bridging? = bridge_setting == :force_on or bridge_required?
-      outbound_protocol = resolve_outbound_protocol(state, bridging?)
+      outbound_protocol = resolve_outbound_protocol(state, parsed, bridging?)
       dispatch_after_policy(state, parsed, bridge_setting, bridging?, outbound_protocol)
     end
   end
@@ -6575,7 +6578,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       )
     end
 
-    outbound_protocol = resolve_outbound_protocol(state, true)
+    outbound_protocol = resolve_outbound_protocol(state, parsed, true)
 
     emit_bridge_decided(state, parsed, outbound_protocol, {:refused, :bridge_not_allowed},
       setting_source: :tenant_flag
@@ -6677,10 +6680,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp resolve_outbound_protocol(%{upstream_scheme: :https}, true), do: :h2
-  defp resolve_outbound_protocol(_state, true), do: :h2c
-  defp resolve_outbound_protocol(%{upstream_scheme: :https}, false), do: :https1
-  defp resolve_outbound_protocol(_state, false), do: :http1
+  # The outbound protocol of the dial this request will make: the scheme
+  # `upstream_scheme_for/2` dials (a step's rewritten scheme included), not
+  # the connection's or the site's configured one, so the tenant's outbound
+  # policy judges what goes on the wire, as on the HTTP/2 door
+  # (`H2HolderCodec.resolve_h2_policy_atom/2`).
+  defp resolve_outbound_protocol(state, parsed, bridging?),
+    do: outbound_protocol_for(upstream_scheme_for(state, parsed), bridging?)
+
+  defp outbound_protocol_for(:https, true), do: :h2
+  defp outbound_protocol_for(_scheme, true), do: :h2c
+  defp outbound_protocol_for(:https, false), do: :https1
+  defp outbound_protocol_for(_scheme, false), do: :http1
 
   # Skip policy enforcement when we have no tenant context — IP auth missed
   # and the legacy parse-reserialize path will run its own checks.
@@ -6831,6 +6842,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp do_forward_via_bridge(state, parsed, _outbound_protocol) do
+    # The bridge dials the scheme the pool path would (`do_forward/2`): an
+    # absolute-form target's, a step's rewritten one, else the connection's
+    # or the site's. The dial tuple, the recorded ALPN and the telemetry
+    # all read it from `state.upstream_scheme` from here on.
+    state = %{state | upstream_scheme: upstream_scheme_for(state, parsed)}
+
     # The bridge sends `parsed.headers` as they are: the reverse Host
     # policy is not applied on this leg.
     parsed = put_forwarded_target(state, parsed, :bridge)

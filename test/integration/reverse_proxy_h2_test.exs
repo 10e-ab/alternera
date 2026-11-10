@@ -427,6 +427,60 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  # A step that changes the scheme alone (a `protocol` rewrite on a request
+  # whose `:authority` names a port that is not the scheme's default, so the
+  # port stays) does not move the target: the site's upstream is dialed, with
+  # the scheme the step set, as on the HTTP/1.1 door. The site's upstream here
+  # is configured as https but speaks plaintext, so only a dial that takes the
+  # step's scheme reaches it.
+  describe "a rule that changes only the scheme of a reverse stream" do
+    setup ctx do
+      host = RP.unique_hostname("h2-scheme-only")
+      {cert, _fixture} = RP.create_server_certificate!(ctx.tenant, hostname: host)
+      plain = start_h1_upstream("scheme-only-plain-body")
+      on_exit(fn -> :gen_tcp.close(plain.listener) end)
+
+      RP.create_reverse_site!(ctx.tenant,
+        hostnames: [host],
+        upstream_scheme: :https,
+        upstream_host: "127.0.0.1",
+        upstream_port: plain.port,
+        server_certificate_id: cert.id
+      )
+
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "h2 scheme only -> http",
+        host_pattern: host,
+        enabled: true,
+        priority: 10,
+        request_transformations: [%{"type" => "protocol", "target_protocol" => "http"}]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      %{scheme_host: host, plain: plain}
+    end
+
+    test "dials the site's upstream with the scheme the step set", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.scheme_host)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", "#{ctx.scheme_host}:#{ctx.tls_port}"},
+          {":path", "/scheme-only"}
+        ])
+
+      {status, body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      :ssl.close(sock)
+
+      assert {status, body} == {"200", "scheme-only-plain-body"}
+      assert :counters.get(ctx.plain.hits, 1) == 1
+    end
+  end
+
   # Rules match the scheme the client reached the site over. `:scheme` is the
   # client's to write, and matched on as written, an `http` claim over the
   # TLS listener skipped every rule written for https (and was recorded, and

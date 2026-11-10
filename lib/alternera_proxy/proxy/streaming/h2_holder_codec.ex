@@ -81,6 +81,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.UpstreamFailure
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.UpstreamUrl
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -6617,10 +6618,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   # Where a reverse site sends the request: its fixed upstream, whose scheme,
   # host and port differ from the client-facing ones the request carries. An
-  # Authorize step picks the auth profile for it (`Plugins.Authorize`).
+  # Authorize step picks the auth profile for it (`Plugins.Authorize`). The
+  # runner refreshes it after each step (`UpstreamUrl.refresh/1`), so a step
+  # after a rewrite that moved the target reads where the door will dial.
   defp with_upstream_url(request, %{reverse: %{fixed_upstream: %{host: host, port: port} = up}})
        when is_binary(host) and is_integer(port),
-       do: Map.put(request, :upstream_url, "#{up.scheme}://#{host}:#{port}/")
+       do: UpstreamUrl.put(request, up)
 
   defp with_upstream_url(request, _state), do: request
 
@@ -10891,10 +10894,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       {_client_target, nil} ->
         {:error, :missing_authority}
 
-      {{client_host, client_port, _}, {host, port, scheme}} ->
-        if String.downcase(host) == String.downcase(client_host) and port == client_port,
-          do: extract_upstream_target(headers, state),
-          else: {:ok, host, port, scheme}
+      {client_target, rule_target} ->
+        reverse_dial_target(state, headers, client_target, rule_target)
     end
   end
 
@@ -10924,6 +10925,38 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp upstream_target(state, _sid, headers), do: extract_upstream_target(headers, state)
+
+  # A rule target whose host or port differs from the client's is a move,
+  # dialed as the rule named it; one whose scheme alone differs is the site's
+  # upstream with the rule's scheme (`with_rewritten_scheme/2`); anything
+  # else is the site's upstream.
+  defp reverse_dial_target(state, headers, {client_host, client_port, client_scheme}, target) do
+    {host, port, scheme} = target
+
+    cond do
+      String.downcase(host) != String.downcase(client_host) or port != client_port ->
+        {:ok, host, port, scheme}
+
+      scheme != client_scheme ->
+        with_rewritten_scheme(extract_upstream_target(headers, state), scheme)
+
+      true ->
+        extract_upstream_target(headers, state)
+    end
+  end
+
+  # A step that changed the scheme alone did not move the target: the site's
+  # upstream is dialed, with the step's scheme, as on the HTTP/1.1 door
+  # (`H1PoolForwarder.upstream_scheme_for/2` honours `:rewritten_scheme` over
+  # the fixed scheme). The dial keeps the site's trust: host and port are
+  # still the ones its configuration names (`reverse_trusted?/3`), and the
+  # scheme says only whether TLS runs over that connection. The client's
+  # `:scheme` is the listener's by then (`pin_reverse_scheme/2`), so a
+  # header-only step, whose rebuilt `:scheme` is the same, is not a change.
+  defp with_rewritten_scheme({:ok, host, port, _fixed_scheme}, scheme),
+    do: {:ok, host, port, scheme}
+
+  defp with_rewritten_scheme(error, _scheme), do: error
 
   # The host, port and scheme a header list's `:authority` and `:scheme`
   # name, or nil when the `:authority` is absent or does not parse.

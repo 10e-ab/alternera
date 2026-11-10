@@ -50,14 +50,17 @@ defmodule AlterneraProxy.Pipelines.StorePersistentConcurrencyTest do
     licensed = Map.put(features, :persistent_store, true)
     limits = Limits.new(%{})
 
+    # Six connections, ten increments each: each task holds a real
+    # connection of the shared test pool (`max_cases + 4`, 12 on a 4-core CI
+    # runner), and twenty at once starved it ("connection not available").
     results =
-      1..20
+      1..6
       |> Enum.map(fn _ ->
         Task.async(fn ->
           Licensing.put_test_override(:features, licensed)
 
           unboxed(fn ->
-            for _ <- 1..5 do
+            for _ <- 1..10 do
               Store.update(tenant, @ref, "n", {:increment, 1},
                 limits: limits,
                 create_if_missing: true
@@ -73,7 +76,7 @@ defmodule AlterneraProxy.Pipelines.StorePersistentConcurrencyTest do
     assert Enum.count(results, &match?({:ok, _count, %{created: true}}, &1)) == 1
 
     Licensing.put_test_override(:features, licensed)
-    assert {:ok, 100, _meta} = unboxed(fn -> Store.get(tenant, @ref, "n") end)
+    assert {:ok, 60, _meta} = unboxed(fn -> Store.get(tenant, @ref, "n") end)
   end
 
   defp unboxed(fun), do: Sandbox.unboxed_run(Repo, fun)
