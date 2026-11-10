@@ -2582,7 +2582,8 @@ connections and the same bytes graph for inbound and outbound
 connections; errors
 and errors by direction, the latter from `Search.TimelineErrorDirections`,
 for SSL errors; succeeded and failed executions, processing time
-(`step_time_us`) and response time (`response_time_us`), all three from
+(`step_time_us`), response time (`response_time_us`) and reductions
+(`reductions`), all four from
 `Search.TimelinePipelineExecutions`, for pipeline executions) and the Metrics tab
 graphs. `Search.Timeline` fills the search chart one bucket at a time, a
 single count query per window, batched several buckets per task to

@@ -30,6 +30,8 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
   Search timeline, Pipeline Executions type:
   - executions: Executions per bucket, succeeded and failed (stacked bar)
   - processing_time, response_time: avg/p95/max, drawn like HTTP's response_time
+  - step_reductions: avg/p95/max reductions per execution, the same three
+    lines labelled as counts
 
   Metrics tab (feature 033, data-model §5):
   - requests_per_sec: average and peak request rate
@@ -332,7 +334,7 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
                 <%!-- Sky and orange, the colour-blind-safe pass/fail pair. --%>
                 <.legend_button series="0" color="bg-[#56B4E9]" label="Succeeded" chart_id={@id} />
                 <.legend_button series="1" color="bg-[#E69F00]" label="Failed" chart_id={@id} />
-              <% graph when graph in ["response_time", "processing_time"] -> %>
+              <% graph when graph in ["response_time", "processing_time", "step_reductions"] -> %>
                 <.legend_button
                   series="0"
                   color="border-[#0072B2]"

@@ -1248,7 +1248,11 @@ Search filters on them (`caller` matches the name or the key, `usage_plan`
 the plan's current name through an `EXISTS` on `usage_plans`,
 `usage_plan_id` the id) and groups the tree by `caller` and `plan`, the
 plan named by `RecordedCaller.plan_names/2`; a plan deleted since groups as
-`(deleted plan)`. Pipeline executions do not carry them yet.
+`(deleted plan)`. The exchange's pipeline executions carry the same three
+columns, copied with the exchange's outcome when their rows are written
+(`PipelineHook.exchange_outcome/1`),
+and Search offers the same fields and levels on them; the advanced
+conditions of both live in `Search.CallerConditions`.
 
 `CallerLimits.Fields` writes what a check found in the shape of the IETF
 draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a

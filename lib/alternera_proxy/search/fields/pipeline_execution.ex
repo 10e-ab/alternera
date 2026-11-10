@@ -13,6 +13,8 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
   of one exchange. `response_time_us`
   and `status_code` are the exchange's, copied onto the row when it is
   written; a row written before that has neither and matches no comparison.
+  So are its caller and usage plan (`Proxy.RecordedCaller`), matched as the
+  HTTP catalogue matches them (`Search.CallerConditions`).
   """
   @behaviour AlterneraProxy.Search.FieldCatalogue
 
@@ -22,10 +24,11 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
   require Logger
 
   alias AlterneraProxy.MaskedSearch
+  alias AlterneraProxy.Search.CallerConditions
   alias AlterneraProxy.Search.FieldOps
   alias AlterneraProxy.Search.QueryBuilder
 
-  @uuid_fields ~w(id pipeline_id exchange_id)
+  @uuid_fields ~w(id pipeline_id exchange_id usage_plan_id)
   @url_fields ~w(original_url transformed_url)
   @millisecond_fields ~w(step_time_us execution_time_us response_time_us)
 
@@ -105,6 +108,21 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
       type: :text,
       operators: [:contains, :not_contains],
       label: "Error Message"
+    },
+    "caller" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Caller"
+    },
+    "usage_plan" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Usage Plan"
+    },
+    "usage_plan_id" => %{
+      type: :string,
+      operators: [:eq, :not_eq, :contains, :not_contains],
+      label: "Usage Plan ID"
     }
   }
 
@@ -180,6 +198,12 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
 
   def apply_condition(query, "error_message", operator, value, negate),
     do: FieldOps.apply_string_field(query, :error_message, operator, value, negate)
+
+  def apply_condition(query, "caller", operator, value, negate),
+    do: CallerConditions.apply_caller(query, operator, value, negate)
+
+  def apply_condition(query, "usage_plan", operator, value, negate),
+    do: CallerConditions.apply_usage_plan(query, operator, value, negate)
 
   def apply_condition(query, field, operator, _value, _negate) do
     Logger.warning(

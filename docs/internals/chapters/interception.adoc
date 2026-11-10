@@ -4881,7 +4881,10 @@ phases summed, called pipelines' steps included), both nil for a row
 without steps. `step_time_us` is the pipeline's own; `execution_time_us`
 is the cascade's engine window, alike on every row of a request. The
 writer puts the exchange's `response_time_us` (nil for a terminated
-exchange) and `status_code` on every record
+exchange) and `status_code`, and its caller (`caller_key`, `caller_name`
+and `usage_plan_id`, the plan id dumped for the raw insert,
+<<recorded-caller,who an exchange's caller was>>),
+on every record
 (`Proxy.Interceptors.PipelineHook.exchange_outcome/1`): the exchange
 buffer once it has built the records of its batch, and
 `save_pipeline_executions/4` from its `outcome` option on the other paths.

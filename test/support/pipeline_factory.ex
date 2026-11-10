@@ -401,7 +401,11 @@ defmodule AlterneraProxy.PipelineFactory do
       pipeline_revision: attrs[:pipeline_revision],
       step_time_us: attrs[:step_time_us],
       response_time_us: attrs[:response_time_us],
-      status_code: attrs[:status_code]
+      status_code: attrs[:status_code],
+      reductions: attrs[:reductions],
+      caller_key: attrs[:caller_key],
+      caller_name: attrs[:caller_name],
+      usage_plan_id: attrs[:usage_plan_id]
     }
   end
 
