@@ -8,20 +8,14 @@ on:
       - 'docs/**'
   pull_request:
     branches: [ "main" ]
-    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - '**.md'
       - 'docs/**'
 
-# One self-hosted runner takes these jobs one at a time. Without this, every
-# push queued another full build while the builds of the commits it replaced
-# still waited their turn, and the queue ran an hour behind. A new push now
-# cancels the older build of the same PR, or of main: only the newest commit
-# is worth testing. `labeled` gets a group of its own: on a same-repository PR
-# its job is skipped, and in the shared group that skipped run would cancel a
-# real build.
+# A new push cancels the older build of the same PR, or of main: only the
+# newest commit is worth testing.
 concurrency:
-  group: elixir-ci-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && '-labeled' || '' }}
+  group: elixir-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -29,92 +23,101 @@ permissions:
   pull-requests: write
   packages: read
 
+# Every job runs on a hosted runner, in parallel. The build used to run on one
+# self-hosted runner, where a single `mix test` took 14-17 minutes (half of it
+# the serial phase of the `async: false` modules) and the jobs of a run queued
+# behind each other for up to 21 minutes. Now `compile` builds _build once and
+# saves it under this commit's key; the test shards restore exactly that and
+# each runs one `mix test --partitions` slice against a Postgres of its own.
+#
+# The shard counts trade Actions minutes for wall time: each shard costs about
+# 1.5 minutes of setup (containers, cache restore, migrations) on top of its
+# slice of the suite.
+env:
+  # Hosted runners have the box to themselves, but `scripts/run_parallel_tests.sh`
+  # and the dev box use these flags too and they stay in step (CLAUDE.md).
+  ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
+
 jobs:
-  # GitHub cannot pool a self-hosted runner with hosted ones: a job names one
-  # set of labels and waits for a runner that has them all. This job does the
-  # pooling by hand. It asks whether the self-hosted runner is online and
-  # idle; if so the build goes there, otherwise to a hosted ubuntu-latest
-  # runner instead of queueing behind the running build. Listing runners needs
-  # Administration: read, which GITHUB_TOKEN cannot have, so it reads a
-  # fine-grained token from RUNNER_STATUS_TOKEN. Without the token (unset, or
-  # a fork PR, which gets no secrets) or on any API error it picks
-  # self-hosted, the old behaviour. MAX_HOSTED_BUILDS caps the hosted builds
-  # of this workflow running at once (they cost Actions minutes); past it a
-  # build queues for self-hosted as before. Two builds starting at the same
-  # instant can both see the same counts, so the cap can be overshot by one
-  # and the idle runner can be picked twice; the loser of that race queues.
-  pick-runner:
-    name: Pick runner
+  compile:
+    name: Compile and checks
     runs-on: ubuntu-latest
-    # The build may run on the self-hosted runner, so it must never execute
-    # code from a pull request nobody here has looked at: a fork PR can change
-    # mix.exs, the test helpers or any script the job runs. Pushes to main and
-    # PRs from branches in this repository run as before. A PR from a fork
-    # runs only at the moment a maintainer adds the `run-ci` label, and for
-    # the commit the PR had at that moment; a later push to the fork does not
-    # re-run it (that is a `synchronize` event, not `labeled`). Remove and
-    # re-add the label to test a newer commit. The `labeled` event is ignored
-    # for same-repository PRs, which already ran on push.
-    if: >-
-      github.event_name == 'push' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.action != 'labeled') ||
-      (github.event.pull_request.head.repo.full_name != github.repository &&
-       github.event.action == 'labeled' &&
-       github.event.label.name == 'run-ci')
-    permissions:
-      actions: read
-    outputs:
-      runner: ${{ steps.pick.outputs.runner }}
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    env:
+      MIX_ENV: test
+
     steps:
-    - id: pick
-      env:
-        GH_TOKEN: ${{ secrets.RUNNER_STATUS_TOKEN }}
-        ACTIONS_TOKEN: ${{ github.token }}
-        REPO: ${{ github.repository }}
-        MAX_HOSTED_BUILDS: 5
-      run: |
-        # Unfinished "Build and test" jobs on ubuntu-latest across the
-        # workflow's in-progress runs. This run's own build does not exist yet.
-        hosted_builds() {
-          local ids id n total=0
-          ids=$(GH_TOKEN=$ACTIONS_TOKEN gh api \
-            "repos/$REPO/actions/workflows/elixir.yml/runs?status=in_progress&per_page=100" \
-            --jq '.workflow_runs[].id') || return 1
-          for id in $ids; do
-            n=$(GH_TOKEN=$ACTIONS_TOKEN gh api "repos/$REPO/actions/runs/$id/jobs" \
-              --jq '[.jobs[] | select(.name == "Build and test" and .status != "completed"
-                     and (.labels | index("ubuntu-latest")))] | length') || return 1
-            total=$((total + n))
-          done
-          echo "$total"
-        }
+    - uses: actions/checkout@v7
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    # The key has to be unique per commit: actions/cache never overwrites an
+    # existing key, so a key of mix.lock alone froze _build at whatever snapshot
+    # was taken the first time that lock file was seen, and every run since
+    # recompiled the whole app. With a per-commit key this job saves a fresh
+    # _build, which the test jobs restore by its exact key, and the
+    # restore-keys fall back to the newest cache for the same deps.
+    - name: Restore dependencies cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          deps
+          _build
+        key: mix-${{ hashFiles('**/mix.lock') }}-${{ github.sha }}
+        restore-keys: |
+          mix-${{ hashFiles('**/mix.lock') }}-
+          mix-
+    - name: Fix cache ownership
+      run: chown -R ci:ci deps _build 2>/dev/null || true
+    - name: Install dependencies
+      run: runuser -u ci -- mix deps.get
+    # The boundary compiler only warns, and `mix test --warnings-as-errors`
+    # does not fail on those warnings, so a forbidden reference (the proxy
+    # calling pipelines or tests by name, the core calling the web layer) needs
+    # this step to fail the build. See "Boundaries" in
+    # docs/internals/chapters/appendix.adoc.
+    - name: Check boundaries and compiler warnings
+      run: runuser -u ci -- mix compile --warnings-as-errors
+    # Two branches that each change a resource both write a snapshot; the
+    # one with the later timestamp wins, and if it was generated without the
+    # other branch's change every page raises Ash.Error.Framework.PendingCodegen
+    # in dev. Refuse that here instead.
+    - name: Check Ash codegen is up to date
+      run: runuser -u ci -- mix ash.codegen --check
+    # A file with a compile-time dependency on a module recompiles whenever
+    # anything that module reaches changes; inside a dependency cycle that is
+    # every file in it. The cycles were taken apart one by one
+    # (docs/COMPILE_DECOUPLING_INVENTORY.md); this keeps a new one out.
+    - name: Check for compile-connected cycles
+      run: runuser -u ci -- mix xref graph --format cycles --label compile-connected --fail-above 0
 
-        runner=self-hosted
-        if [ -z "$GH_TOKEN" ]; then
-          echo "::warning::RUNNER_STATUS_TOKEN is not set; using the self-hosted runner"
-        elif ! idle=$(gh api "repos/$REPO/actions/runners" \
-            --jq '[.runners[] | select(.status == "online" and .busy == false)] | length' 2>&1); then
-          echo "::warning::Could not list runners, using the self-hosted runner: $idle"
-        elif [ "$idle" -gt 0 ]; then
-          echo "Idle self-hosted runners: $idle"
-        elif ! hosted=$(hosted_builds); then
-          echo "::warning::Could not count hosted builds, using the self-hosted runner"
-        elif [ "$hosted" -ge "$MAX_HOSTED_BUILDS" ]; then
-          echo "Self-hosted runner busy and $hosted/$MAX_HOSTED_BUILDS hosted builds running; queueing"
-        else
-          echo "Self-hosted runner busy, $hosted/$MAX_HOSTED_BUILDS hosted builds running"
-          runner=ubuntu-latest
-        fi
-        echo "Building on $runner"
-        echo "runner=$runner" >> "$GITHUB_OUTPUT"
-
-  build:
-    name: Build and test
-    needs: pick-runner
-    runs-on: ${{ needs.pick-runner.outputs.runner }}
-    # The fork-PR guard sits on pick-runner; when it skips that job, this one
-    # is skipped with it.
+  # `--only integration` selects the slow in-process listener tests that the
+  # default run excludes (test/test_helper.exs); they are a run of their own,
+  # split the same way.
+  test:
+    name: Test ${{ matrix.suite }} ${{ matrix.partition }}/${{ matrix.partitions }}
+    needs: compile
+    runs-on: ubuntu-latest
+    strategy:
+      # One failing shard should not cancel the others: the whole list of
+      # failures is worth more than a minute saved.
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: unit, partitions: 8, partition: 1, args: "" }
+          - { suite: unit, partitions: 8, partition: 2, args: "" }
+          - { suite: unit, partitions: 8, partition: 3, args: "" }
+          - { suite: unit, partitions: 8, partition: 4, args: "" }
+          - { suite: unit, partitions: 8, partition: 5, args: "" }
+          - { suite: unit, partitions: 8, partition: 6, args: "" }
+          - { suite: unit, partitions: 8, partition: 7, args: "" }
+          - { suite: unit, partitions: 8, partition: 8, args: "" }
+          - { suite: integration, partitions: 2, partition: 1, args: "--only integration" }
+          - { suite: integration, partitions: 2, partition: 2, args: "--only integration" }
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
       credentials:
@@ -127,16 +130,10 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          # Keep the data directory OUT of /var/lib/postgresql, which the
-          # image declares as a VOLUME. Nothing is bound to that path here, so
-          # Docker mints a fresh ANONYMOUS volume per service container; with
-          # the image default (PGDATA=/var/lib/postgresql/18/docker) initdb
-          # then writes a full ~85 MB cluster into it. Actions removes the
-          # container at job end but never the volume, so every CI run leaked
-          # ~85 MB — 271 orphans / ~23 GB between 2026-07-22 and 2026-08-27,
-          # which is what filled this self-hosted runner's disk. Pointing
-          # PGDATA at a path outside the declared VOLUME puts the cluster in
-          # the container's writable layer, which IS reclaimed with it.
+          # Outside /var/lib/postgresql, which the image declares as a VOLUME:
+          # there Docker mints an anonymous volume per service container that
+          # outlives the job. In the container's writable layer the cluster
+          # goes with the container.
           PGDATA: /tmp/pgdata
         options: >-
           --health-cmd pg_isready
@@ -148,25 +145,16 @@ jobs:
       MIX_ENV: test
       DATABASE_HOST: postgres
       CONFIRM_DATA_LOSS: "yes"
-      # The runner shares its 4 cores with the proxy and with local runs.
-      # BEAM schedulers spin before they sleep, which shows as ~400% CPU in
-      # the gaps between tests and starves everything else on the box; the
-      # three flags make them sleep at once. A little slower, far quieter.
-      ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
+      # `config/test.exs` appends it to every repo's database name.
+      MIX_TEST_PARTITION: ${{ matrix.partition }}
 
     steps:
     - uses: actions/checkout@v7
     - name: Fix workspace ownership
       run: chown -R ci:ci "$GITHUB_WORKSPACE"
-    # The key has to be unique per commit: actions/cache never overwrites an
-    # existing key, so a key of mix.lock alone froze _build at whatever snapshot
-    # was taken the first time that lock file was seen ("Cache hit occurred on
-    # the primary key ..., not saving cache"). Every run since recompiled the
-    # whole app — 577 files, ~84s, inside the "Set up database" step. With a
-    # per-commit key each run saves a fresh _build and the restore-keys fall
-    # back to the newest cache for the same deps.
+    # Restore only: `compile` saved this commit's _build.
     - name: Restore dependencies cache
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       with:
         path: |
           deps
@@ -175,49 +163,21 @@ jobs:
         restore-keys: |
           mix-${{ hashFiles('**/mix.lock') }}-
           mix-
-
     - name: Fix cache ownership
       run: chown -R ci:ci deps _build 2>/dev/null || true
     - name: Install dependencies
       run: runuser -u ci -- mix deps.get
-    # Two branches that each change a resource both write a snapshot; the
-    # one with the later timestamp wins, and if it was generated without the
-    # other branch's change every page raises Ash.Error.Framework.PendingCodegen
-    # in dev. Refuse that here instead.
-    - name: Check Ash codegen is up to date
-      run: runuser -u ci -- mix ash.codegen --check
     - name: Set up database
       run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
-    # The boundary compiler only warns, and `mix test --warnings-as-errors`
-    # does not fail on those warnings, so a forbidden reference (the proxy
-    # calling pipelines or tests by name, the core calling the web layer) needs
-    # this step to fail the build. See "Boundaries" in
-    # docs/internals/chapters/appendix.adoc.
-    - name: Check boundaries and compiler warnings
-      run: runuser -u ci -- mix compile --warnings-as-errors
-    # A file with a compile-time dependency on a module recompiles whenever
-    # anything that module reaches changes; inside a dependency cycle that is
-    # every file in it. The cycles were taken apart one by one
-    # (docs/COMPILE_DECOUPLING_INVENTORY.md); this keeps a new one out.
-    - name: Check for compile-connected cycles
-      run: runuser -u ci -- mix xref graph --format cycles --label compile-connected --fail-above 0
     # The test VM sometimes dies mid-suite with "erl_child_setup closed" and
     # no test failure: the port helper that forks every OS command was
     # killed, and ERTS writes a crash dump and exits 1. The path is set
-    # explicitly so the upload below finds the dump whichever step wrote it.
+    # explicitly so the upload below finds the dump.
     - name: Run tests
-      run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --warnings-as-errors
-    # The plugin packages test themselves with the SDK's kit and no proxy
-    # around; `mix test.changed` does not map a package change to them.
-    - name: Run the plugin packages' own tests
-      run: |
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_map && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_throttle && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_circuit_breaker && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_response_cache && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_validate && mix deps.get && mix test --warnings-as-errors"
-    - name: Run integration tests
-      run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --only integration
+      run: >-
+        ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump"
+        runuser -u ci -- mix test --warnings-as-errors
+        --partitions ${{ matrix.partitions }} ${{ matrix.args }}
     # erl_child_setup prints its own reason before it aborts; dying silently
     # means a signal, from the kernel's OOM killer or from a stray kill. The
     # container's cgroup counters tell those apart: oom_kill > 0 is memory.
@@ -239,10 +199,37 @@ jobs:
       if: failure()
       uses: actions/upload-artifact@v7
       with:
-        name: erl-crash-dump-${{ github.run_id }}-${{ github.run_attempt }}
+        name: erl-crash-dump-${{ matrix.suite }}-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: erl_crash.dump
         if-no-files-found: ignore
         retention-days: 7
+
+  # The plugin packages test themselves with the SDK's kit and no proxy
+  # around; `mix test.changed` does not map a package change to them. Each
+  # package has its own deps and _build, so nothing here waits for `compile`.
+  packages:
+    name: Plugin packages
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    env:
+      MIX_ENV: test
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    - name: Run the plugin packages' own tests
+      run: |
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_map && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_throttle && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_circuit_breaker && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_response_cache && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_validate && mix deps.get && mix test --warnings-as-errors"
 
   # No other job has a plugins file, and everything it drives (the optional
   # import in config.exs, plugin_deps in mix.exs, plugins.lock, the override on
@@ -251,8 +238,7 @@ jobs:
   # build's _build never reaches the cache the other jobs use.
   plugins-file:
     name: Build with a plugins file
-    needs: pick-runner
-    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
       credentials:
@@ -265,7 +251,7 @@ jobs:
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          # Outside the image's VOLUME: see the build job.
+          # Outside the image's VOLUME: see the test job.
           PGDATA: /tmp/pgdata
         options: >-
           --health-cmd pg_isready
@@ -277,7 +263,6 @@ jobs:
       MIX_ENV: test
       DATABASE_HOST: postgres
       CONFIRM_DATA_LOSS: "yes"
-      ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
 
     steps:
     - uses: actions/checkout@v7
@@ -308,14 +293,10 @@ jobs:
     - name: Run it in the proxy
       run: runuser -u ci -- mix test test/alternera_proxy/my_script_proxy_test.exs
 
-  # Credo and Sobelow read the source, not a database, and took ~3.5 minutes
-  # at the end of a hosted build. Here they run beside it. Always on a hosted
-  # runner: on self-hosted they would queue behind the build they shadow. The
-  # MAX_HOSTED_BUILDS cap counts builds only, not this job. needs: pick-runner
-  # carries its fork-PR guard over.
+  # Credo and Sobelow read the source, not a database, so they run beside
+  # the build from the start.
   lint:
     name: Credo and Sobelow
-    needs: pick-runner
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -330,7 +311,7 @@ jobs:
     - uses: actions/checkout@v7
     - name: Fix workspace ownership
       run: chown -R ci:ci "$GITHUB_WORKSPACE"
-    # Restore only: the build saves this commit's cache, and two jobs saving
+    # Restore only: `compile` saves this commit's cache, and two jobs saving
     # the same key race for it.
     - name: Restore dependencies cache
       uses: actions/cache/restore@v6
