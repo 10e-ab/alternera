@@ -4248,9 +4248,10 @@ failed condition is `false, err`. A real failure raises
 step error of that type. `env_state/4` gives each run
 `%{tenant_id, dry_run?}` through a private slot.
 
-*Secret stores.* A get from a store whose StoreConfig says `secret`
-marks the variables it writes with `"$secret"` in `header_vars` and sets
-`secret_outputs: true` in its summary. `StepVars` then records and shows
+*Secret stores.* A get or a list from a store whose StoreConfig says
+`secret` (`Provisional.Store.secret?/2`) marks the variables its To rows
+write with `"$secret"` (`Provisional.Store.secret_mark/0`) in
+`header_vars` and sets `secret_outputs: true` in its summary. `StepVars` then records and shows
 those variables and the step's `value` output as `[secret store value]`.
 A Lua read is not marked.
 
@@ -4385,11 +4386,14 @@ flight to its lead time, or to the monitor when the connection closes.
 
 *Invalidating.* A Store step with `operation: "invalidate"` names a
 container of its pipeline. `prepare/2` gives it the container's key
-template and store ref (`cache_target` in its options); the step
-resolves the key on its own exchange with its `inputs` in place of the
-placeholders they name (`CacheKey.resolve/3`) and deletes the entry,
-under `CacheKey.entry_key/3` with the container's id. In
-a dry run it only looks. A response cache (`Flow.pivot_cache?/1`) is
+template and store ref (`cache_target` in its options). The step
+resolves its `inputs` (plain templates) and asks the host
+(`Provisional.Store.invalidate/4`, answered by
+`PluginStore.invalidate/4`), which resolves the key on the step's view
+with the inputs in place of the placeholders they name
+(`CacheKey.resolve/3`) and deletes the entry, under
+`CacheKey.entry_key/3` with the container's id. In a dry run it only
+looks. A response cache (`Flow.pivot_cache?/1`) is
 marked `response?` there, and the step resolves the key
 with the line break the lookup puts before the `Accept-Encoding`, and
 `Store.delete_prefix/3` removes every entry that starts with it, one

@@ -38,11 +38,16 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback store_put(String.t(), String.t(), String.t(), term(), keyword()) ::
               :ok | {:error, atom()}
   @callback store_update(String.t(), String.t(), String.t(), term(), keyword()) ::
-              {:ok, term()} | {:error, atom()}
+              {:ok, term(), %{created: boolean()}} | {:error, atom()}
   @callback store_delete(String.t(), String.t(), String.t(), keyword()) ::
               {:ok, boolean()} | {:error, atom()}
   @callback store_entries(String.t(), String.t(), keyword()) ::
               {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
+  @callback store_valid_name?(term()) :: boolean()
+  @callback store_plain?(term()) :: boolean()
+  @callback store_secret?(String.t(), String.t()) :: boolean()
+  @callback store_invalidate(map(), term(), %{String.t() => String.t()}, keyword()) ::
+              {:ok, %{deleted: boolean(), key: String.t()}} | :unresolved | {:error, atom()}
   @callback cache_get(String.t(), term()) :: {:ok, term()} | :miss
   @callback cache_put(String.t(), term(), term(), pos_integer()) :: :ok
   @callback outbound_call(map(), map(), keyword()) ::

@@ -1,0 +1,67 @@
+[[store-plugin]]
+== Store
+
+`Plugins.Store` reads and writes the tenant's named stores
+(xref:index.adoc#pipeline-store[The pipeline store]): `get`, `put`,
+`update` (`replace`, `increment`, `merge`), `delete`, `list`, and
+`invalidate`, which removes a cache container's entry. It is written as
+`call/3` with `exchange: true` and is directional, so it runs in the
+head of its section's side, or in that side's body phase when its
+signature touches that side's own body: a `from` that reads it, or a To
+row that writes it (`Signature.requirements/1`). A `from` on the other
+side's body, a response step reading the request's, keeps it in the
+head.
+
+It reaches the stores only through `Plugin.Provisional.Store`
+(<<plugin-sdk-provisional,the provisional modules>>), which the proxy's
+host answers with `Pipelines.PluginStore` on `Pipelines.Store`. `init/1`
+checks the name (`valid_name?/1`) and a JSON `value`, `default` or
+`initial` (`plain?/1`) through it. The tenant is the context's
+`store_tenant`, a pipeline test run's private store, or else its
+`tenant_id`; a request with neither fails `store_invalid_value`.
+
+`key`, `value`, `default` and `prefix` are `:plain` templates (`role:
+:template`, `secrecy: :plain`), resolved by `Inputs.resolve/2`, which
+refuses a secret reference: a store outlives the exchange whose token a
+stamp is tied to. A text `value` or `default` is a template; any other
+value is written as it is. `from` is a location the step reads (`role:
+:location`), checked against the step's direction in `init/1`; it is
+read through `Inputs.read/2`, and a read that fails is logged and fails
+`unavailable`. An invalidate's `inputs` are a map of templates, which no
+schema field walks: `signature/2` adds each at `["inputs", name]`,
+labelled `input <name>`, `:plain` as well.
+
+The outputs (`value`, `found`, `age`, `written`, `created`, `deleted`,
+`key`, `count`, `truncated`) are returned as `%{outputs: values}`, and
+the SDK routes them through the step's To rows, or its single `target`
+(`Plugin.Signature` reads that form as a write too). A put or an update
+of a key under `$cache/` fails `store_invalid_value` before the host is
+asked: those keys hold cache containers' entries; the host would refuse
+them as `:store_reserved_key`, and an unaccepted name as
+`:store_invalid_name`, which the step reports as `store_invalid_value`
+too. Every other host refusal is the error type of the same name.
+
+A dry run (`dry_run?`) with no private store passes `dry_run?: true` to
+every write, which answers what the write would have done and writes
+nothing; the summary says `skipped: "dry_run"`. A get reads the store for
+real. A get answers an entry as `ResponseFill.plain/1` shows it: a
+cached response's body kept in a file is `nil`, its size in
+`"body_bytes"`, never the file's path. A get or a list from a secret store
+(`Provisional.Store.secret?/2`) sets `secret_outputs: true` and marks
+each variable its To rows write with `Provisional.Store.secret_mark/0`
+in `header_vars`, so `Pipelines.StepVars` records them as
+`[secret store value]`.
+
+An invalidate takes no store and no key. `Runner.Prepare` gives the step
+the container's key template, store ref and whether it is a response
+cache as `cache_target` in its options (`with_cache_target/2`, keyed on
+the plugin id `store` and `operation: :invalidate`); a container the
+pipeline does not have leaves it nil, which fails `store_invalid_value`,
+as does a target the host cannot use (`{:error, :store_no_cache}`).
+The step resolves its inputs and calls
+`Provisional.Store.invalidate/4`; `PluginStore.invalidate/4` makes the
+key on the context's view (`CacheKey.resolve/3`), removes the entry or,
+for a response cache, every Accept-Encoding variant
+(`Store.delete_prefix/3`), and shows the key as `[secret]` for a secret
+store. A key that does not resolve is `deleted: false` with `reason:
+"key_unresolved"`.

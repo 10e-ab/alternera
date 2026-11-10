@@ -290,7 +290,9 @@ writes), `:template` (text with `${…}` it resolves; `secrecy`,
 and what `Inputs.resolve/2` allows, and its label in
 `exchange_templates/1` is its item's with `label_suffix`, or
 `template_label` outside a list, or none, which leaves it out there) or
-`:targets` (a To list, <<plugin-sdk-call-outputs>>). A `:list` field
+`:targets` (a To list, <<plugin-sdk-call-outputs>>; without the list,
+the settings' single `"target"`, the form `Targets.parse/3` takes, is a
+write at `["target"]`). A `:list` field
 whose `item` holds `fields` is walked item by item, each item named by
 its `item_label`; a directional plugin's `"direction"` is read too. Each
 entry carries `at`, the settings path it came from. A value that does not
@@ -594,7 +596,9 @@ proxy run against the stand-in. Its callbacks are the tenant variables
 limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
 `script_cache_max_entries/1`, `saved_body_max_bytes/0`), `error_map/1`, the
 named stores (`store_get/3`, `store_put/5`, `store_update/5`,
-`store_delete/4`, `store_entries/3`), the node's cache (`cache_get/2`,
+`store_delete/4`, `store_entries/3`, with `store_valid_name?/1`,
+`store_plain?/1`, `store_secret?/2` and a cache container's entries
+removed by its key, `store_invalidate/4`, `Provisional.Store`), the node's cache (`cache_get/2`,
 `cache_put/4`), an outbound call and a recorded body (`outbound_call/3`,
 `recorded_body/2`, <<plugin-sdk-outbound>>), the key a saved output's
 fingerprint is made with (`fingerprint_key/0`), a step's rate
@@ -608,7 +612,9 @@ host sits in its Plugins boundary, which reaches the auth profiles of
 store, a cache, the stub `Plugin.Test.stub_outbound/1` set for outbound
 calls (without one a call fails `unavailable`), the stub
 `Plugin.Test.stub_authorization/1` set for credentials (without one none
-apply) and the caller `Plugin.Test.sign_in/1` signed in (anonymous
+apply), the stores `Plugin.Test.secret_store/2` marked secret, a cache
+target to invalidate as `%{store: name, key: key}` (nothing resolved on
+the exchange), and the caller `Plugin.Test.sign_in/1` signed in (anonymous
 without one; a signature is `test-assertion.` and the claims as
 `key=value` pairs), and it reads a recorded body
 from the exchange map's `request_body` or `response_body`. Its limits are the
@@ -694,6 +700,20 @@ callback `Plugin.Host` declares.
 * `Provisional.Reads`, `Store` and `Cache` read the proxy beyond templates,
   the tenant's named stores and a per-node cache of compiled values, each
   through the host.
+* `Provisional.Store` reads and writes a named store of the tenant
+  (`get/3` with the entry's age, `put/5`, `update/5` with whether it
+  created the key, `delete/4`, `entries/3`; `:dry_run?` answers what a
+  write would have done). `valid_name?/1` and `plain?/1` check a name and
+  a value as the host will. A secret store (`secret?/2`) is one whose
+  values the recording never shows: a step that hands one on sets
+  `secret_outputs: true` in its summary and marks each variable it wrote
+  with `secret_mark/0` in `header_vars`. A cache container's entries are
+  reached only through `invalidate/4`, with the target the host put in
+  the step's options as `:cache_target` when it prepared a pipeline whose
+  step names the container (`operation: :invalidate`, `cache: id`); the
+  host makes the key on the context's view with the step's inputs in
+  place of what the exchange has and removes the entries. The Store step
+  is on it (<<store-plugin>>).
 * `Provisional.Rate` counts a rate per key, `check(context, key, rate)`
   answering `:ok` or `{:refuse, retry_in_ms}` through the host's
   `rate_check/4`, under the tenant and a bucket it builds from the

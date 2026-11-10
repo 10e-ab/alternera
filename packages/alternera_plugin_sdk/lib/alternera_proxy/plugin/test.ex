@@ -69,6 +69,16 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   @doc """
+  Marks store `name` of `tenant` secret in the calling process, for
+  `Plugin.Provisional.Store.secret?/2`.
+  """
+  @spec secret_store(String.t(), String.t()) :: :ok
+  def secret_store(tenant, name) when is_binary(tenant) and is_binary(name) do
+    TestHost.put_secret_store(tenant, name)
+    :ok
+  end
+
+  @doc """
   A context like the one the runner hands a phase (`t:AlterneraProxy.Plugin.context/0`):
   nil tenant and pipeline ids, a step path, the phase `:request`, an empty
   view under `:view`; `overrides` are merged on top.

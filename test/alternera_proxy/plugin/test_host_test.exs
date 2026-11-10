@@ -83,12 +83,44 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     assert :ok = Host.store_put("t", "s", "k", 1, [])
     assert {:error, :store_key_exists} = Host.store_put("t", "s", "k", 2, if_absent: true)
     assert {:ok, %{value: 1}} = Host.store_get("t", "s", "k")
-    assert {:ok, 3} = Host.store_update("t", "s", "k", {:increment, 2}, [])
-    assert {:ok, 4} = Host.store_update("t", "s", "k", {:increment, 1}, dry_run?: true)
+    assert {:ok, 3, %{created: false}} = Host.store_update("t", "s", "k", {:increment, 2}, [])
+
+    assert {:ok, 4, %{created: false}} =
+             Host.store_update("t", "s", "k", {:increment, 1}, dry_run?: true)
+
     assert {:ok, [%{key: "k", value: 3}], %{truncated: false}} = Host.store_entries("t", "s", [])
     assert {:ok, true} = Host.store_delete("t", "s", "k", dry_run?: true)
     assert {:ok, true} = Host.store_delete("t", "s", "k", [])
     assert {:error, :store_key_not_found} = Host.store_update("t", "s", "k", {:replace, 1}, [])
+
+    assert {:ok, 1, %{created: true}} =
+             Host.store_update("t", "s", "k", {:increment, 1}, create_if_missing: true)
+  end
+
+  test "a store's name, its values, its secrecy and a cache's entry" do
+    assert Host.store_valid_name?("tokens.v1")
+    refute Host.store_valid_name?("no spaces")
+    assert Host.store_plain?(%{"a" => [1, "b", nil]})
+    refute Host.store_plain?(%{a: 1})
+    refute Host.store_secret?("t", "s")
+    AlterneraProxy.Plugin.Test.secret_store("t", "s")
+    assert Host.store_secret?("t", "s")
+
+    :ok = Host.store_put("t", "c", "entry", 1, [])
+    context = %{tenant_id: "t"}
+
+    assert {:ok, %{deleted: true, key: "entry"}} =
+             Host.store_invalidate(context, %{store: "c", key: "entry"}, %{}, [])
+
+    assert {:ok, %{deleted: false}} =
+             Host.store_invalidate(context, %{store: "c", key: "entry"}, %{}, [])
+
+    assert {:error, :store_no_cache} = Host.store_invalidate(context, nil, %{}, [])
+
+    :ok = Host.store_put("t", "s", "entry", 1, [])
+
+    assert {:ok, %{deleted: true, key: "[secret]"}} =
+             Host.store_invalidate(context, %{store: "s", key: "entry"}, %{}, [])
   end
 
   test "a cache lives in the calling process, and flushes past its limit" do

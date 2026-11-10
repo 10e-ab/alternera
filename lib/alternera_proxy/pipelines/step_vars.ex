@@ -39,7 +39,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   alias AlterneraProxy.DataRedactor
 
   @phases [:response, :request_body, :response_body]
-  @secret_mark "$secret"
+  @secret_mark AlterneraProxy.Plugin.Provisional.Store.secret_mark()
   @secret_value "[secret store value]"
   @outer_key AlterneraProxy.Plugin.Location.outer_key()
 

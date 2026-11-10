@@ -17,8 +17,10 @@ defmodule AlterneraProxy.Plugin.Signature do
       `template_label`, and without one it is left out there (a body
       that may carry JavaScript's own `${…}`);
     * `:targets`: a To list (`Plugin.Targets.schema_field/2`), walked as a
-      list whose rows' `to` are `:target`s; a `call/3` plugin's outputs go
-      through its rows (`Plugin.CallAdapter`).
+      list whose rows' `to` are `:target`s, or, without the list, the
+      settings' single `"target"` (the form `Plugin.Targets.parse/3`
+      takes); a `call/3` plugin's outputs go through its rows
+      (`Plugin.CallAdapter`).
 
   A `:list` field whose `item` holds `fields` is walked item by item, and its
   `item_label` names each item (`"Set value"` gives `"Set value 2"`). A field
@@ -145,6 +147,11 @@ defmodule AlterneraProxy.Plugin.Signature do
       field_at = at ++ [key]
 
       case {Map.get(field, :role), Map.fetch(settings, key)} do
+        # A To list's single-row form (`Plugin.Targets.parse/3`): the
+        # settings' `"target"` instead of `"targets"`.
+        {:targets, :error} ->
+          single_target(settings, at, acc)
+
         {_role, :error} ->
           acc
 
@@ -164,6 +171,13 @@ defmodule AlterneraProxy.Plugin.Signature do
           acc
       end
     end)
+  end
+
+  defp single_target(settings, at, acc) do
+    case Map.fetch(settings, "target") do
+      {:ok, value} -> located(:writes, value, at ++ ["target"], acc)
+      :error -> acc
+    end
   end
 
   defp located(kind, value, at, acc) do

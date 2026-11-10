@@ -21,6 +21,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   A step's flow checks (`Plugin.Provisional.Checks`) see each condition's
   shape only, no cache setting is wrong and no cache key reads the body. A
   rate (`Plugin.Provisional.Rate`) is counted in the calling process too.
+  A store is secret when `AlterneraProxy.Plugin.Test.secret_store/2` named
+  it, and a cache target to invalidate is `%{store: name, key: key}`.
   Credentials (`Plugin.Provisional.Credentials`) come from the function
   `AlterneraProxy.Plugin.Test.stub_authorization/1` set, and none apply
   without one. The signed-in caller (`Plugin.Provisional.Identity`) is the
@@ -107,9 +109,14 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     held = stored(tenant, name)
 
     case {held, opts[:create_if_missing]} do
-      {%{^key => value}, _create} -> updated(tenant, name, key, apply_mode(mode, value), opts)
-      {_none, true} -> updated(tenant, name, key, apply_mode(mode, opts[:initial]), opts)
-      _none -> {:error, :store_key_not_found}
+      {%{^key => value}, _create} ->
+        updated(tenant, name, key, apply_mode(mode, value), opts, false)
+
+      {_none, true} ->
+        updated(tenant, name, key, apply_mode(mode, opts[:initial]), opts, true)
+
+      _none ->
+        {:error, :store_key_not_found}
     end
   end
 
@@ -138,6 +145,53 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
     {:ok, entries, %{truncated: length(matching) > limit}}
   end
+
+  @name ~r/\A[A-Za-z0-9_.-]{1,64}\z/
+
+  @impl true
+  def store_valid_name?(name), do: is_binary(name) and Regex.match?(@name, name)
+
+  @impl true
+  def store_plain?(value)
+      when is_binary(value) or is_number(value) or is_boolean(value) or is_nil(value),
+      do: true
+
+  def store_plain?(list) when is_list(list), do: Enum.all?(list, &store_plain?/1)
+
+  def store_plain?(%Jason.OrderedObject{values: values}),
+    do: Enum.all?(values, fn {key, value} -> is_binary(key) and store_plain?(value) end)
+
+  def store_plain?(%{} = map) when not is_struct(map),
+    do: Enum.all?(map, fn {key, value} -> is_binary(key) and store_plain?(value) end)
+
+  def store_plain?(_value), do: false
+
+  # A store `Plugin.Test.secret_store/2` named.
+  @impl true
+  def store_secret?(tenant, name),
+    do: MapSet.member?(Process.get({__MODULE__, :secret_stores}, MapSet.new()), {tenant, name})
+
+  @doc false
+  def put_secret_store(tenant, name) do
+    stores = Process.get({__MODULE__, :secret_stores}, MapSet.new())
+    Process.put({__MODULE__, :secret_stores}, MapSet.put(stores, {tenant, name}))
+  end
+
+  # A cache target here is `%{store: name, key: key}`: the entry is that
+  # key of that store, or `inputs["key"]` when given; nothing is resolved
+  # on the exchange. A secret store's key shows as "[secret]", and any
+  # other target is `:store_no_cache`, as the proxy answers.
+  @impl true
+  def store_invalidate(context, %{store: name, key: key}, inputs, opts) do
+    tenant = Map.get(context, :store_tenant) || Map.get(context, :tenant_id)
+    key = Map.get(inputs, "key", key)
+
+    {:ok, deleted} = store_delete(tenant, name, key, opts)
+    shown = if store_secret?(tenant, name), do: "[secret]", else: key
+    {:ok, %{deleted: deleted, key: shown}}
+  end
+
+  def store_invalidate(_context, _target, _inputs, _opts), do: {:error, :store_no_cache}
 
   @impl true
   def cache_get(name, key) do
@@ -268,9 +322,9 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     :ok
   end
 
-  defp updated(tenant, name, key, value, opts) do
+  defp updated(tenant, name, key, value, opts, created) do
     unless opts[:dry_run?], do: store(tenant, name, Map.put(stored(tenant, name), key, value))
-    {:ok, value}
+    {:ok, value, %{created: created}}
   end
 
   defp apply_mode({:replace, value}, _held), do: value

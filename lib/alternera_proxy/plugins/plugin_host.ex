@@ -80,6 +80,18 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   defdelegate store_entries(tenant, name, opts), to: PluginStore, as: :entries
 
   @impl true
+  defdelegate store_valid_name?(name), to: PluginStore, as: :valid_name?
+
+  @impl true
+  defdelegate store_plain?(value), to: PluginStore, as: :plain?
+
+  @impl true
+  defdelegate store_secret?(tenant, name), to: PluginStore, as: :secret?
+
+  @impl true
+  defdelegate store_invalidate(context, target, inputs, opts), to: PluginStore, as: :invalidate
+
+  @impl true
   defdelegate cache_get(name, key), to: PluginCache, as: :get
 
   @impl true
