@@ -82,7 +82,26 @@ the proxy writes it. Give the settings fields a `role` in `settings_schema/0`
 `:template` for text with `${…}`). The step's phase, and what the editor and the
 save's checks ask about it, follow from the roles, so you define none of
 `requirements/1`, `exchange?/1`, `neutral?/1`, `follows?/1`,
-`keeps_request_body?/1` or `templates/1`.
+`keeps_request_body?/1` or `templates/1`. A step whose settings touch nothing
+(a fixed answer) runs in its side's head phase.
+
+What the roles cannot say about how the step runs, you state as `use` options,
+each `true` or `false` (the default):
+
+```elixir
+use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
+```
+
+- `any_phase:` the step runs wherever the pipeline reaches it, a body phase
+  with no body included (a step that answers or fails).
+- `body_required:` the step runs, to fail, on a body the proxy could not hold.
+- `stoppable:` the step keeps to its time itself, so the proxy's watchdog does
+  not stop it.
+- `run_in_task:` the step runs in a task the proxy can kill.
+- `body_handles:` a body held in a file reaches the step as a handle, not
+  read into memory.
+- `exchange:` the step reads the exchange as a whole, beyond the places its
+  settings name.
 
 `call/3` answers `{:ok, writes}` (or with a summary for the execution row),
 `{:respond, answer, writes}` to answer the exchange, `{:refuse, type,
@@ -249,7 +268,7 @@ hex-tarball`, so building the proxy needs no Gleam compiler.
 ## What is promised
 
 - **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`:
-  `call/3` and its results, `signature/2`, the schema's roles and
+  `call/3` and its results, `signature/2`, the `use` options, the schema's roles and
   `AlterneraProxy.Plugin.Inputs`, and `leave/3` for a step that holds. Its
   "Compatibility" section says what may change.
 - **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`, such as

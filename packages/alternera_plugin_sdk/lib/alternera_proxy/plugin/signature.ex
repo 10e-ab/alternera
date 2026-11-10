@@ -209,18 +209,14 @@ defmodule AlterneraProxy.Plugin.Signature do
 
   @doc """
   The phase the step runs in: its side's body phase when it reads or writes
-  that side's own body, else its side's head phase; none for a step that
-  touches nothing.
+  that side's own body, else its side's head phase. A step that touches
+  nothing (Configuration, a static Return) runs in its side's head phase
+  too, so it runs at all.
   """
   @spec requirements(t()) :: [AlterneraProxy.Plugin.phase()]
   def requirements(%__MODULE__{} = signature) do
     side = side(signature)
-
-    cond do
-      not exchange?(signature) -> []
-      body_step?(signature) -> [Location.own_body(side)]
-      true -> [side]
-    end
+    if body_step?(signature), do: [Location.own_body(side)], else: [side]
   end
 
   @doc "Whether it can run in either phase of its side: it reads no body and writes only variables."

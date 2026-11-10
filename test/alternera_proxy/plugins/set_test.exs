@@ -174,8 +174,9 @@ defmodule AlterneraProxy.Plugins.SetTest do
   end
 
   describe "phases" do
-    test "no rows asks for no phase" do
-      assert needs("request", []) == []
+    test "no rows runs in its side's head phase, as a step that touches nothing does" do
+      assert needs("request", []) == [:request]
+      assert needs("response", []) == [:response]
     end
 
     test "a step off the body runs in the head phase" do

@@ -1641,9 +1641,15 @@ step per request.
 
 A Respond or Fail step (`any_phase?/1`) runs in the head phase of its
 section unless an earlier step of its side runs in the body phase; it
-then runs in the body phase, after that step. One side's sections run as
-one list, so `prepare_sections/2` hands what the walk of one section
-passed (`body_seen?`, `late_vars`) to the next: Before to an
+then runs in the body phase, after that step. `Prepare` reads this flag
+and the step's other traits (`stoppable?`, `run_in_task?`,
+`body_required?`, `body_handles?`, `exchange?`) through
+`Plugin.Shape.flag/4`, which answers them for a `call/3` plugin from its
+`use` options (`any_phase: true`, …,
+xref:plugins.adoc#plugin-sdk-call-shape[the plugin model]); such a plugin's
+step whose signature touches nothing runs in its side's head phase. One
+side's sections run as one list, so `prepare_sections/2` hands what the
+walk of one section passed (`body_seen?`, `late_vars`) to the next: Before to an
 Implementation of own steps, and in a called pipeline on to After. A
 Respond of the Implementation that reads what a Before body step wrote
 waits for it. A phase-neutral step

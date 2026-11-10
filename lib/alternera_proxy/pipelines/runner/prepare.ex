@@ -56,7 +56,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.Shape
-  alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.StepOutputs
 
   @phases [:request, :response, :request_body, :response_body]
@@ -952,10 +951,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     end
   end
 
+  # A container has no exchange: its plugin may neither touch one (its
+  # signature) nor ask for one (`exchange: true`, `Shape.flag/4`).
   defp without_exchange(module, settings) do
     case Shape.extras(module, settings) do
-      %{signature: signature} ->
-        if Signature.exchange?(signature),
+      %{signature: _signature} = extras ->
+        if Shape.flag(module, :exchange?, %{}, extras),
           do:
             {:error, "#{inspect(module)} reads or writes the exchange, which a container has not"},
           else: :ok

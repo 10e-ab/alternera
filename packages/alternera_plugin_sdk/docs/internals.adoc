@@ -166,9 +166,10 @@ context keys a `call/3` plugin may rely on, and `Plugin.Inputs`) and what
 is the host's (`Plugin.Shape` and `Plugin.CallAdapter`).
 
 `use AlterneraProxy.Plugin` records the model in `__call__/0`, `%{holds?,
-refuses, previews, streams?}`, for a plugin that defines `call/3`; a
-plugin that defines `leave/3` or `signature/2`, or declares `refuses:` or
-`streams:`, without it does not compile.
+refuses, previews, streams?, traits}`, for a plugin that defines `call/3`;
+a plugin that defines `leave/3` or `signature/2`, or declares `refuses:`,
+`streams:` or a trait option set to true (below), without it does not
+compile.
 `Plugin.Shape` is what a host asks of a plugin either way: `of/1`
 (`:call`, or `:phases` for a module without `__call__/0`), `holds?/1`,
 `init/2` and `load/2` in place of the plugin's own, `phases/1` and
@@ -259,16 +260,40 @@ settings without `on_refusal`, a streaming plugin's own body, then
 `signature/2`; `Shape.extras/2`, `templates/1`, `exchange_templates/1`
 and `writes/2` all read it.
 
-The answers the runner needs follow from the signature, so a plugin
-defines none of them (`use` raises a `CompileError` for one it does,
-`CallAdapter.generated/1` and `refused/0`): `requirements`
-(`Signature.requirements/1`: its side's body phase when it reads or
-writes that side's own body, else its side's head phase, none for a step
-that touches nothing), `exchange?`, `neutral?`, `follows?` and
-`keeps_request_body?`, asked through `Shape.requirements/3` and
-`Shape.flag/4`, and, from `use`, `templates/1`, `exchange_templates/1`,
-`writes/2` and `secret_references?/1` (false: what a step resolves is in
-`templates/1`).
+The answers the runner needs follow from the signature or from `use`, so
+a plugin defines none of them (`use` raises a `CompileError` for one it
+does, `CallAdapter.generated/1` and `refused/0`). From the signature:
+`requirements` (`Signature.requirements/1`: its side's body phase when it
+reads or writes that side's own body, else its side's head phase), and
+`neutral?`, `follows?` and `keeps_request_body?`, which a plugin cannot
+override. A step that touches nothing (a Configuration, a static Return)
+runs in its side's head phase too; a step with no phase would never run.
+From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
+`secret_references?/1` (false: what a step resolves is in
+`templates/1`), and the six trait options, each a literal `true` or
+`false` that defaults to `false` (anything else raises `ArgumentError`
+at compile time), kept in `__call__/0`'s `traits` when true
+(`Plugin.trait_options/0`):
+
+* `any_phase: true` (`any_phase?`): the step runs wherever the walk
+  reaches it, a body phase with no body included (Return, Fail, Respond);
+* `body_required: true` (`body_required?`): the step runs with an empty
+  body, to fail, when the body could not be held (Validate);
+* `stoppable: true` (`stoppable?`): the step stops itself in time, so
+  the step watchdog does not arm for it (Request, Script, Call, For each);
+* `run_in_task: true` (`run_in_task?`): the runner runs the step in a
+  task it kills (Request);
+* `body_handles: true` (`body_handles?`): the runner passes a body held in
+  a file as its handle, never read into memory, and `Inputs.read/2` of the
+  whole body answers the handle (`Location.read/2`);
+* `exchange: true` (`exchange?`): the step reads the exchange as a whole,
+  beyond what its signature names, so it gets the view and counts as
+  using the exchange (Authorize; a Rate limit keyed on the client
+  address, whose signature touches nothing). `exchange?` is the
+  signature's (`Signature.exchange?/1`) or this option.
+
+`Shape.requirements/3` and `Shape.flag/4` answer all of them;
+`Runner.Prepare` keeps each flag on the prepared step.
 
 `Inputs` is an opaque type. `Inputs.read/2` reads a location;
 `resolve(inputs, at)` resolves the template the settings hold at the path
@@ -356,8 +381,9 @@ The same plugin wraps a container. `Runner.Prepare` gives a `throttle` or
 from the container's settings with the name resolved (`guard_wrapper/3`),
 as a `wrapper` `{module, opts}`, or `{Pipelines.Guards.Unprepared, kind}`,
 which refuses every call, when that fails (logged). It fails too for a
-plugin whose signature over the container's settings touches the exchange
-(`Signature.exchange?/1`): the container form has none to read or write. The runner keeps the
+plugin whose signature over the container's settings touches the exchange,
+or that declares `exchange: true` (`Shape.flag/4`): the container form
+has none to read or write. The runner keeps the
 wrappers of every container around a step in the exchange's `guards`,
 innermost first, and a step that calls out enters them per call:
 `CallAdapter.enter_all/2` calls each in the order of its

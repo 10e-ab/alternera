@@ -25,6 +25,16 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
+  A `call/3` plugin states what its signature cannot derive with six
+  trait options, each `true` or `false` (the default): `any_phase:` (the
+  step runs wherever the walk reaches it, a bodiless body phase included),
+  `body_required:` (it runs, to fail, on a body that could not be held),
+  `stoppable:` (it stops itself in time, so no watchdog is armed),
+  `run_in_task:` (it runs in a task the runner can kill), `body_handles:`
+  (a body held in a file reaches it as a handle) and `exchange:` (it reads
+  the exchange as a whole, beyond its signature). The step's phase,
+  `neutral?` and `follows?` come from its signature and have no option; a
+  step whose signature touches nothing runs in its side's head phase.
   `sdk` is the major version of this contract the plugin was written
   against (`sdk_version/0`). It defaults to the SDK the plugin compiles
   with, for a plugin of the proxy's own. A plugin in another Mix project
@@ -64,8 +74,12 @@ defmodule AlterneraProxy.Plugin do
       does not write, checked on every result in every mode;
     * `leave/3`'s results are only added to;
     * a `use AlterneraProxy.Plugin` option is only added, and a new one
-      defaults to what plugins did before it existed (`refuses:`,
-      `previews:` and `directional:` today);
+      defaults to what plugins did before it existed (`directional:`,
+      `refuses:`, `previews:`, `streams:` and the trait options
+      `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
+      `body_handles:` and `exchange:` today, each `false` by default);
+      what the signature derives (the phase, `neutral?`, `follows?`) gets
+      no option;
     * the schema keys a `Plugin.Signature` is derived from (`role`, with
       the roles `:location`, `:target` and `:template`, `secrecy`,
       `label_suffix`, `item_label`) are only added to, and so are the
@@ -838,6 +852,8 @@ defmodule AlterneraProxy.Plugin do
       raise ArgumentError, "use AlterneraProxy.Plugin: sdk: must be a positive integer major"
     end
 
+    traits = traits!(opts)
+
     # Each file is read once, here, and embedded: a plugin from another Mix
     # project carries its texts in its module, with no file at run time.
     files =
@@ -867,6 +883,7 @@ defmodule AlterneraProxy.Plugin do
       @alternera_plugin_refuses unquote(refuses)
       @alternera_plugin_previews unquote(previews)
       @alternera_plugin_streams unquote(streams)
+      @alternera_plugin_traits unquote(Macro.escape(traits))
 
       @impl AlterneraProxy.Plugin
       def __plugin__ do
@@ -881,6 +898,36 @@ defmodule AlterneraProxy.Plugin do
         }
       end
     end
+  end
+
+  @trait_options [
+    any_phase: :any_phase?,
+    body_required: :body_required?,
+    stoppable: :stoppable?,
+    run_in_task: :run_in_task?,
+    body_handles: :body_handles?,
+    exchange: :exchange?
+  ]
+
+  @doc false
+  # The trait options a `call/3` plugin declares, by the name `Plugin.Shape`
+  # answers them under (`any_phase:` is `:any_phase?`). Each is a literal
+  # boolean and defaults to false; only the ones set to true are kept.
+  def trait_options, do: @trait_options
+
+  defp traits!(opts) do
+    for {option, flag} <- @trait_options,
+        Keyword.has_key?(opts, option),
+        trait!(option, Keyword.fetch!(opts, option)),
+        into: %{},
+        do: {flag, true}
+  end
+
+  defp trait!(_option, value) when is_boolean(value), do: value
+
+  defp trait!(option, other) do
+    raise ArgumentError,
+          "use AlterneraProxy.Plugin: #{option}: must be true or false, not #{Macro.to_string(other)}"
   end
 
   # A recipes or migration guides file that the proxy could not index
@@ -992,7 +1039,8 @@ defmodule AlterneraProxy.Plugin do
       holds?: holds?,
       refuses: refuses,
       previews: Module.get_attribute(env.module, :alternera_plugin_previews),
-      streams?: Module.get_attribute(env.module, :alternera_plugin_streams) == true
+      streams?: Module.get_attribute(env.module, :alternera_plugin_streams) == true,
+      traits: Module.get_attribute(env.module, :alternera_plugin_traits) || %{}
     }
 
     cond do
@@ -1013,12 +1061,14 @@ defmodule AlterneraProxy.Plugin do
         directional? = Module.get_attribute(env.module, :alternera_plugin_directional) == true
         {[CallAdapter.definitions(meta, directional?)], generated}
 
-      holds? or refuses != %{} or meta.streams? or Module.defines?(env.module, {:signature, 2}) ->
+      holds? or refuses != %{} or meta.streams? or meta.traits != %{} or
+          Module.defines?(env.module, {:signature, 2}) ->
         raise CompileError,
           file: env.file,
           description:
-            "#{inspect(env.module)} defines leave/3 or signature/2, or declares refuses: or " <>
-              "streams:, which are call/3's"
+            "#{inspect(env.module)} defines leave/3 or signature/2, or declares refuses:, " <>
+              "streams: or a trait option (#{Enum.map_join(@trait_options, ", ", &"#{elem(&1, 0)}:")}), " <>
+              "which are call/3's"
 
       true ->
         {[], []}

@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Plugin.Shape do
 
   @phases [:request, :request_body, :response, :response_body]
   @signature_flags [:exchange?, :neutral?, :follows?, :keeps_request_body?]
+  @trait_flags [:any_phase?, :body_required?, :stoppable?, :run_in_task?, :body_handles?]
 
   @type extras ::
           nil | %{required(:signature) => Signature.t(), optional(:on_refusal) => String.t()}
@@ -110,23 +111,37 @@ defmodule AlterneraProxy.Plugin.Shape do
 
   @doc """
   A boolean answer of the step (`exchange?`, `neutral?`, `follows?`,
-  `keeps_request_body?`, `any_phase?`, `stoppable?`, …): from the signature
-  for a `call/3` plugin where it answers one, else the plugin's own
-  callback, false when it has none.
+  `keeps_request_body?`, `any_phase?`, `stoppable?`, …). For a `call/3`
+  plugin the signature answers `neutral?`, `follows?` and
+  `keeps_request_body?`, which a plugin cannot override; its trait options
+  answer `any_phase?`, `body_required?`, `stoppable?`, `run_in_task?` and
+  `body_handles?` (`use AlterneraProxy.Plugin, stoppable: true`); and
+  `exchange?` is the signature's or the `exchange: true` option. A plugin
+  of phases answers through its own callback; anything without an answer
+  is false.
   """
   @spec flag(module(), atom(), term(), extras()) :: boolean()
   def flag(module, name, opts, extras) do
     case {of(module), extras} do
+      {:call, extras} when name == :exchange? ->
+        trait?(module, :exchange?) or
+          (match?(%{signature: _}, extras) and Signature.exchange?(extras.signature))
+
       {:call, %{signature: signature}} when name in @signature_flags ->
         apply(Signature, name, [signature]) == true
 
       {:call, nil} when name in @signature_flags ->
         false
 
+      {:call, _extras} when name in @trait_flags ->
+        trait?(module, name)
+
       _other ->
         function_exported?(module, name, 1) and apply(module, name, [opts]) == true
     end
   end
+
+  defp trait?(module, name), do: Map.get(Map.get(module.__call__(), :traits, %{}), name) == true
 
   @doc "Runs the step in `phase`: a head or a body, its opts, its extras, its context."
   @spec run(module(), atom(), term(), term(), extras(), map()) :: term()
