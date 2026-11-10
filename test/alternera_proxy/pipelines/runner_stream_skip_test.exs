@@ -25,14 +25,18 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamSkipTest do
 
     @behaviour AlterneraProxy.Plugin.BodyFilter
 
+    @impl true
     def settings_schema,
       do: [%{key: "direction", type: :enum, required: true, values: ["request", "response"]}]
 
+    @impl true
     def init(%{"direction" => direction} = settings) do
       {:ok, %{direction: String.to_existing_atom(direction), mangle?: settings["mangle"] == true}}
     end
 
+    @impl true
     def describe(_settings), do: "labeler"
+    @impl true
     def editor, do: __MODULE__
 
     @impl AlterneraProxy.Plugin
@@ -48,6 +52,7 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamSkipTest do
       }
     end
 
+    @impl true
     def call(_inputs, opts, _context) do
       side = Location.phase_side(opts.direction)
       type = {%{in: :"#{side}_headers", name: "Content-Type"}, "application/x-labeled"}

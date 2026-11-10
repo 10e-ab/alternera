@@ -123,9 +123,13 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       description: "Reads its own body through its inputs and tells the test.",
       body_handles: true
 
+    @impl true
     def settings_schema, do: []
+    @impl true
     def init(settings), do: {:ok, settings}
+    @impl true
     def describe(_settings), do: "call body reader"
+    @impl true
     def editor, do: __MODULE__
 
     @own_body %{in: :request_body, path: nil}
@@ -134,6 +138,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
     def signature(_settings, derived),
       do: %{derived | reads: derived.reads ++ [%{location: @own_body, at: []}]}
 
+    @impl true
     def call(inputs, %{test: pid}, _context) do
       send(pid, {:call_read, self(), Inputs.read(inputs, @own_body)})
       {:ok, []}
@@ -147,9 +152,13 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       name: "Call body bytes",
       description: "Reads its own body through its inputs and tells the test."
 
+    @impl true
     def settings_schema, do: []
+    @impl true
     def init(settings), do: {:ok, settings}
+    @impl true
     def describe(_settings), do: "call body bytes"
+    @impl true
     def editor, do: __MODULE__
 
     @own_body %{in: :request_body, path: nil}
@@ -158,6 +167,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
     def signature(_settings, derived),
       do: %{derived | reads: derived.reads ++ [%{location: @own_body, at: []}]}
 
+    @impl true
     def call(inputs, %{test: pid}, _context) do
       send(pid, {:call_read, self(), Inputs.read(inputs, @own_body)})
       {:ok, []}

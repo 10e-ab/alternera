@@ -8,8 +8,6 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   """
   use ExUnit.Case, async: true
 
-  require Logger
-
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest

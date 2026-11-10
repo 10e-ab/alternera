@@ -98,7 +98,7 @@ defmodule MyScript.Plugin do
     options = [create_if_missing: true, initial: 0, dry_run?: dry_run?]
 
     case Store.update(scoped || context.tenant_id, store, key, {:increment, 1}, options) do
-      {:ok, _value} -> {:cont, %{state | counted: state.counted + 1}}
+      {:ok, _value, _created} -> {:cont, %{state | counted: state.counted + 1}}
       {:error, why} -> {:halt, {:failed, :store_failed, "count #{store}: #{why}"}}
     end
   end
