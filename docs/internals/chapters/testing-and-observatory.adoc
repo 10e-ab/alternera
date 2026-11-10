@@ -86,7 +86,7 @@ Tests that stop every holder in `H2HolderRegistry` stay serial.
 
 What is left of the serial phase is split by `mix test.parallel`
 (`scripts/run_parallel_tests.sh`), which runs the suite as four BEAMs with
-a database each — `config/test.exs` appends `MIX_TEST_PARTITION` to every
+a database each — `config/runtime.exs` appends `MIX_TEST_PARTITION` to every
 repo's name — and one line of output per partition. About 60s against 95s
 for a single run. Each BEAM sizes its pools from its own scheduler count,
 so the script holds the schedulers down to keep all four inside the

@@ -6,7 +6,7 @@
 # finished, and they dominate the suite's wall time. Partitions split that
 # serial phase N ways: ~60s against ~95s for a single run at N=4.
 #
-# Each partition gets its own database (`config/test.exs` appends
+# Each partition gets its own database (`config/runtime.exs` appends
 # MIX_TEST_PARTITION to every repo's name) and its own reverse-proxy ports.
 #
 # SCHEDULERS is per BEAM, and the default keeps PARTITIONS x SCHEDULERS near

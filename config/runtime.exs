@@ -822,12 +822,20 @@ end
 # In dev.exs these are read at compile time, so Docker .env values
 # are not picked up on restart. This block applies them at runtime.
 if config_env() in [:dev, :test] do
+  # A test partition (`mix test --partitions`) gets a database of its own.
+  # Set here, not in config/test.exs: compile-time config that differs from
+  # the build's makes Mix recompile the whole app.
+  database =
+    System.get_env("DB_NAME") ||
+      if config_env() == :test,
+        do: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}"
+
   db_overrides =
     [
       if(env = System.get_env("DB_USER"), do: {:username, env}),
       if(env = System.get_env("DB_PASSWORD"), do: {:password, env}),
       if(env = System.get_env("DB_HOST"), do: {:hostname, env}),
-      if(env = System.get_env("DB_NAME"), do: {:database, env}),
+      if(database, do: {:database, database}),
       if(val = env_int.("DB_PORT"), do: {:port, val})
     ]
     |> Enum.reject(&is_nil/1)

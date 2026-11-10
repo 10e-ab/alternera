@@ -133,7 +133,10 @@ System.put_env("DISABLE_PROXY_SERVER", "true")
 #
 # The MIX_TEST_PARTITION environment variable can be used
 # to provide built-in test partitioning in CI environment.
-# Run `mix help test` for more information.
+# Run `mix help test` for more information. config/runtime.exs appends it to
+# the database name, not this file: Mix recompiles the whole app when its
+# compile-time config differs from the build's, so a partition named here
+# made every CI shard recompile the _build it had restored.
 # Every sandbox checkout pins one real Postgres backend for the length of the
 # test, so a repo's pool has to cover the tests that check it out CONCURRENTLY
 # — not the whole suite. `Repo` is checked out by every test, so it needs
@@ -171,7 +174,7 @@ config :alternera_proxy, AlterneraProxy.Repo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: db_pool_size
 
@@ -181,7 +184,7 @@ config :alternera_proxy, AlterneraProxy.TrafficRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 6
 
@@ -192,7 +195,7 @@ config :alternera_proxy, AlterneraProxy.SearchRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 2
 
@@ -217,7 +220,7 @@ config :alternera_proxy, AlterneraProxy.ObanRepo,
   username: "postgres",
   password: "postgres",
   hostname: System.get_env("DATABASE_HOST") || System.get_env("DB_HOST") || "localhost",
-  database: "alternera_proxy_test#{System.get_env("MIX_TEST_PARTITION")}",
+  database: "alternera_proxy_test",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 4
 
