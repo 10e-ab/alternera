@@ -98,10 +98,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   each step's duration is subtracted from it, the wait for the upstream
   between the phases is not. A step that starts with no budget left fails
   with `deadline`. A step gets `time_left_ms` (`min(timeout, budget)`) in
-  its context; Script uses it as its sandbox limit. A step that runs in
-  the codec process (every plugin but Script) is not interrupted: when it
-  took longer than its time it fails with `timeout` (or `deadline`) and
-  its result is discarded.
+  its context; Script uses it as its sandbox limit. An exchange that is a
+  Request step's call (`Proxy.ForwardCall`) also has the wall-clock time
+  that call has left (`call_deadline`): it bounds `time_left_ms` too, and
+  a step that starts past it fails with `deadline`, so a slow step of the
+  called side fails there, recorded, before the calling step gives up. A
+  step that runs in the codec process (every plugin but Script) is not
+  interrupted: when it took longer than its time it fails with `timeout`
+  (or `deadline`) and its result is discarded.
 
   ## Pipeline calls
 
@@ -245,7 +249,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   it for the response (`keep_request_body?/1`), the response head once the
   response phase has run, the branches `choice` nodes took
   (`decisions`), each pipeline's budget left in microseconds (`budgets`),
-  the call depth, the error a catch or On error handles, and `stop`, the
+  the call depth and, for a Request step's call, when it must answer
+  (`call_deadline`), the error a catch or On error handles, and `stop`, the
   outcome of a phase that ended the exchange's steps (an answer or an
   uncaught error, `Result.summary/2`), for the codec to act on.
   `path_params` holds the values each applied pipeline's path template
@@ -272,6 +277,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           optional(:decisions) => map(),
           optional(:budgets) => map(),
           optional(:call_depth) => non_neg_integer(),
+          optional(:call_deadline) => integer() | nil,
           optional(:error) => Error.t() | nil,
           optional(:stop) => map() | nil,
           optional(:secrets) => [ExchangeMetadata.secret_part()],
@@ -817,6 +823,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       decisions: %{},
       budgets: %{},
       call_depth: 0,
+      call_deadline: nil,
       error: nil,
       stop: nil,
       secrets: [],
@@ -898,6 +905,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # that made it: the door reads the depth off the request
       # (`Proxy.ForwardCall.depth_header/0`).
       call_depth: Map.get(request, :call_depth, 0),
+      # A Request step's call has until then (monotonic milliseconds) to
+      # answer, the door says (`Proxy.ForwardCall`): no step's time left
+      # reaches past it (`run_step/3`).
+      call_deadline: Map.get(request, :call_deadline),
       error: nil,
       stop: nil,
       # The parts the steps left a stamped secret reference in so far: the
@@ -4759,16 +4770,46 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_step(step, context, frame) do
     timeout_ms = Map.get(step, :timeout_ms, @default_timeout_ms)
     budget_us = budget_left(frame)
+    call_us = call_left_us(frame)
 
-    if budget_us <= 0 do
-      error =
-        step_error(step, frame, "deadline", "the pipeline's deadline was spent before this step")
+    cond do
+      budget_us <= 0 ->
+        error =
+          step_error(
+            step,
+            frame,
+            "deadline",
+            "the pipeline's deadline was spent before this step"
+          )
 
-      fail_step(step, frame, error)
-    else
-      run_step_within(step, context, frame, timeout_ms, budget_us)
+        fail_step(step, frame, error)
+
+      call_us != nil and call_us <= 0 ->
+        error =
+          step_error(
+            step,
+            frame,
+            "deadline",
+            "the Request step that made this call had no time left for this step"
+          )
+
+        fail_step(step, frame, error)
+
+      true ->
+        run_step_within(step, context, frame, timeout_ms, min(budget_us, call_us || budget_us))
     end
   end
+
+  # The time a Request step's call has left to answer in, in microseconds,
+  # or nil for an exchange that is not one (`call_deadline`). It bounds a
+  # step's time left as the pipeline's budget does, so a step that would run
+  # past it fails here, as `deadline`, while the call still waits: its
+  # exchange is answered and recorded, and the calling step sees which step
+  # it was.
+  defp call_left_us(%{ex: %{call_deadline: deadline}}) when is_integer(deadline),
+    do: (deadline - System.monotonic_time(:millisecond)) * 1000
+
+  defp call_left_us(_frame), do: nil
 
   defp run_step_within(step, context, frame, timeout_ms, budget_us) do
     time_left_ms = min(timeout_ms, max(div(budget_us, 1000), 1))
@@ -4947,8 +4988,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
     log_failure(step, frame, error)
 
     # The time a failed step waited on its calls stays outbound time
-    # (`StepOutcomes.outbound_time/1`).
-    summary = if error.outbound_us, do: %{outbound_us: error.outbound_us}, else: %{}
+    # (`StepOutcomes.outbound_time/1`), and the calls stay on the step,
+    # each with the exchange the forward side recorded it under, when it
+    # took the call.
+    summary =
+      %{}
+      |> then(&if(error.outbound_us, do: Map.put(&1, :outbound_us, error.outbound_us), else: &1))
+      |> then(&if(error.calls, do: Map.put(&1, :calls, error.calls), else: &1))
 
     out =
       step
@@ -6654,6 +6700,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         request: present(Map.get(extra, :request)),
         response: present(Map.get(extra, :response)),
         outbound_us: Map.get(extra, :outbound_us),
+        calls: calls(Map.get(extra, :calls)),
         retry_after_ms: retry_after_ms(Map.get(extra, :retry_after_ms))
     }
   end
@@ -6664,6 +6711,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
     status = if is_integer(status) and status in 100..599, do: status
     step_error(step, frame, type, to_string(message), status)
   end
+
+  defp calls([_ | _] = calls), do: calls
+  defp calls(_none), do: nil
 
   defp retry_after_ms(ms) when is_integer(ms) and ms > 0, do: ms
   defp retry_after_ms(_none), do: nil

@@ -125,9 +125,16 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
   @type error_type :: String.t()
 
-  @doc "The call, or its error type and message (see the moduledoc)."
+  @doc """
+  The call, or its error type and message (see the moduledoc). An error
+  after the handler took the call carries the exchange it was recorded
+  under (`exchange_id`): the call reached the forward side, so its row,
+  and the pipelines that ran on it, say what happened there.
+  """
   @callback request(call(), keyword()) ::
-              {:ok, response()} | {:error, error_type(), String.t()}
+              {:ok, response()}
+              | {:error, error_type(), String.t()}
+              | {:error, error_type(), String.t(), %{exchange_id: String.t()}}
 
   @behaviour __MODULE__
 
@@ -161,6 +168,11 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
   # The least it is given, even when the call's deadline has passed.
   @handler_min_grace_ms 100
+
+  # How long before the call's own deadline the forward side's pipelines
+  # must be done (`handler_deadline/2`), at most: a tenth of the call's
+  # time below this.
+  @handler_reserve_ms 250
 
   @doc "The request header that carries a call's depth."
   @spec depth_header() :: String.t()
@@ -481,7 +493,12 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         # A plugin's call to a name it claims: `H1PoolForwarder` compares the
         # name with where the request ends up.
         reserved: reserved(call, uri),
-        report: {self(), ref}
+        report: {self(), ref},
+        # When the forward side's pipelines must be done: before the call's
+        # own deadline, so a step of theirs that runs long fails there, and
+        # the call's exchange and its pipelines' executions are recorded,
+        # instead of ending with the handler when the call gives up.
+        deadline: handler_deadline(deadline, call.timeout_ms)
       }
     ]
 
@@ -501,6 +518,14 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         {:error, "unavailable", "could not start the call's handler: #{inspect(reason)}"}
     end
   end
+
+  @doc false
+  # The forward side's deadline for a call that ends at `deadline` and was
+  # given `timeout_ms`: `@handler_reserve_ms` earlier, or a tenth of the
+  # call's time when that is less (`System.monotonic_time(:millisecond)`).
+  @spec handler_deadline(integer(), pos_integer()) :: integer()
+  def handler_deadline(deadline, timeout_ms),
+    do: deadline - min(@handler_reserve_ms, div(timeout_ms, 10))
 
   defp reserved(%{upstream: upstream}, uri) do
     %{
@@ -654,18 +679,28 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     case {report, result} do
       {{:error, _, _} = error, {:read, spool}} ->
         BodySpool.discard(spool)
-        error
+        with_exchange(error, exchange_id)
 
       {{:error, _, _} = error, _} ->
-        error
+        with_exchange(error, exchange_id)
 
       {nil, {:read, spool}} ->
-        spool |> read_response(exchange_id, method, read) |> with_auth_renewal(renewal)
+        spool
+        |> read_response(exchange_id, method, read)
+        |> with_auth_renewal(renewal)
+        |> with_exchange(exchange_id)
 
       {nil, error} ->
-        error
+        with_exchange(error, exchange_id)
     end
   end
+
+  # The handler took the call, so a failure from here on has an exchange:
+  # the step links to it as it links to a response's.
+  defp with_exchange({:error, type, message}, exchange_id),
+    do: {:error, type, message, %{exchange_id: exchange_id}}
+
+  defp with_exchange(result, _exchange_id), do: result
 
   # Whether the forward side renewed the token of an Authorize step on the
   # call's host after a 401 (`:renewed`), or could not (`:failed`): the

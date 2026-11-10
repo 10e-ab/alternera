@@ -851,7 +851,9 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
 
     assert {502, _} = through_port(ctx, "/port-fail")
 
-    assert {{:error, "forward_pipeline_failed", message}, _} = via_call(ctx, "/call-fail")
+    assert {{:error, "forward_pipeline_failed", message, %{exchange_id: _}}, _} =
+             via_call(ctx, "/call-fail")
+
     assert message =~ "no_key"
     refute_received {:upstream_request, _}
 
@@ -860,10 +862,64 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     assert parity_fields(port_row) == parity_fields(call_row)
   end
 
+  test "a forward-side step that would outlast the call fails there, recorded, " <>
+         "and the call names its exchange",
+       ctx do
+    credentials_pipeline(ctx, [
+      %{
+        "id" => "spin",
+        "plugin" => "script",
+        "settings" => %{
+          "source" => "local i = 0\nwhile true do i = i + 1 end\nreturn i",
+          "target" => %{"in" => "vars", "name" => "n"}
+        }
+      }
+    ])
+
+    started = System.monotonic_time(:millisecond)
+
+    assert {{:error, "forward_pipeline_failed", _message, %{exchange_id: exchange_id}}, _} =
+             via_call(ctx, "/call-spin", %{timeout_ms: 2_000})
+
+    # The forward side's step stopped at its deadline, before the call's own.
+    assert System.monotonic_time(:millisecond) - started < 2_000
+    refute_received {:upstream_request, _}
+
+    [call_row] = row(ctx.tenant.id, "/call-spin")
+    assert call_row.id == exchange_id
+
+    [success, error_message, summary] = await_execution(exchange_id)
+    refute success
+    assert error_message =~ "spin"
+
+    assert [%{"id" => "spin", "outcome" => "failed", "error_type" => "deadline"}] =
+             summary["steps"]
+  end
+
+  defp await_execution(exchange_id, attempts \\ 150) do
+    result =
+      AlterneraProxy.Repo.query(
+        "SELECT success, error_message, summary FROM pipeline_executions WHERE exchange_id = $1",
+        [Ecto.UUID.dump!(exchange_id)]
+      )
+
+    case result do
+      {:ok, %{rows: [row]}} ->
+        row
+
+      _ when attempts > 0 ->
+        Process.sleep(20)
+        await_execution(exchange_id, attempts - 1)
+
+      other ->
+        flunk("no pipeline execution recorded: #{inspect(other)}")
+    end
+  end
+
   test "the SSRF guard refuses both; the call fails blocked", ctx do
     without_ssrf_allowlist(fn ->
       assert {502, _} = through_port(ctx, "/port-ssrf")
-      assert {{:error, "blocked", _}, _} = via_call(ctx, "/call-ssrf")
+      assert {{:error, "blocked", _, %{exchange_id: _}}, _} = via_call(ctx, "/call-ssrf")
     end)
 
     refute_received {:upstream_request, _}
@@ -929,7 +985,9 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
         timeout_ms: 5_000
       }
 
-      assert {:error, "connection", message} = ForwardCall.request(call, cap: 100_000)
+      assert {:error, "connection", message, %{exchange_id: _}} =
+               ForwardCall.request(call, cap: 100_000)
+
       assert message =~ "larger than 100000"
       assert_no_held_files(ctx.scratch)
     end
@@ -1184,7 +1242,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
       {:file, path, _} = body = source_file(ctx, "gone")
       File.rm!(path)
 
-      assert {{:error, "connection", message}, _} =
+      assert {{:error, "connection", message, %{exchange_id: _}}, _} =
                via_call(ctx, "/gone", %{method: "POST", body: body})
 
       assert message =~ "enoent"
@@ -1389,7 +1447,8 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
   # The forward side refuses such an upstream response itself (a 502 the
   # handler reports); ForwardCall's own check guards the bytes it reads.
   test "content-length headers that disagree fail the call connection", ctx do
-    assert {{:error, "connection", _message}, _} = via_call(ctx, "/two-lengths")
+    assert {{:error, "connection", _message, %{exchange_id: _}}, _} =
+             via_call(ctx, "/two-lengths")
   end
 
   test "a refused dial fails connection", ctx do
@@ -1397,13 +1456,16 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     {:ok, dead_port} = :inet.port(dead)
     :gen_tcp.close(dead)
 
-    assert {{:error, "connection", _}, _} =
+    assert {{:error, "connection", _, %{exchange_id: _}}, _} =
              via_call(ctx, "/", %{url: "http://127.0.0.1:#{dead_port}/dead"})
   end
 
   test "no response within the step's timeout fails timeout", ctx do
     started = System.monotonic_time(:millisecond)
-    assert {{:error, "timeout", _}, _} = via_call(ctx, "/slow", %{timeout_ms: 300})
+
+    assert {{:error, "timeout", _, %{exchange_id: _}}, _} =
+             via_call(ctx, "/slow", %{timeout_ms: 300})
+
     assert System.monotonic_time(:millisecond) - started < 2_000
   end
 

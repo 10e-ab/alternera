@@ -318,6 +318,7 @@ defmodule AlterneraProxy.Plugin.Test do
       :request,
       :response,
       :outbound_us,
+      :calls,
       :retry_after_ms
     ]
 

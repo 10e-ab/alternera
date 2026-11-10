@@ -6,7 +6,9 @@ defmodule AlterneraProxy.Pipelines.BudgetTest do
   request and the response phase is not charged. A step that runs past
   its own timeout fails with `timeout` and its result is discarded (an
   in-process step is not interrupted). A step's context carries
-  `time_left_ms`, the lesser of its timeout and the budget left.
+  `time_left_ms`, the lesser of its timeout and the budget left, and on an
+  exchange that is a Request step's call, the time that call has left
+  (`call_deadline`).
   """
   use ExUnit.Case, async: true
 
@@ -148,5 +150,46 @@ defmodule AlterneraProxy.Pipelines.BudgetTest do
 
     assert result.status == :cont
     assert [%{error_type: "deadline"}, %{error_type: "deadline"}] = result.outcomes
+  end
+
+  describe "an exchange that is a Request step's call" do
+    defp call_request(left_ms),
+      do: Map.put(@request, :call_deadline, System.monotonic_time(:millisecond) + left_ms)
+
+    test "a step's time left is no more than the call has left" do
+      result =
+        Runner.run_request(
+          pipeline([sleeper(0, "a", %{timeout_ms: 5_000})], %{deadline_ms: 5_000}),
+          call_request(300)
+        )
+
+      assert [%{summary: %{time_left_ms: left}}] = result.outcomes
+      assert left in 1..300
+    end
+
+    test "a step that would run past the call fails with deadline, and the next does not start" do
+      result =
+        Runner.run_request(
+          pipeline([sleeper(80, "a"), sleeper(0, "b")], %{deadline_ms: 5_000}),
+          call_request(50)
+        )
+
+      assert result.status == :error
+      assert result.error.type == "deadline"
+      assert [%{id: "a", outcome: :failed, error_type: "deadline"}] = result.outcomes
+      refute Map.has_key?(result.message.headers, "a")
+    end
+
+    test "a step that starts past the call's time fails with deadline, naming the call" do
+      result =
+        Runner.run_request(
+          pipeline([sleeper(0, "a")], %{deadline_ms: 5_000}),
+          call_request(-1)
+        )
+
+      assert result.status == :error
+      assert %{type: "deadline", message: message} = result.error
+      assert message =~ "Request step that made this call"
+    end
   end
 end

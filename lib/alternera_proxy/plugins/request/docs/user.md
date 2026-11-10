@@ -158,7 +158,8 @@ A call's exchange links to the exchange whose pipeline made it, and back:
 in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called
 by**, and the exchange that made calls shows **N calls**
 ([recording](recording.md)). The step's execution lists each call with
-its exchange, method, URL, status, time and attempt.
+its exchange, method, URL, status, time and attempt, also when the step
+failed.
 
 ## Authorizing the call with an auth profile
 
@@ -320,8 +321,15 @@ decodes to more than the step can hold.
 ## When the step runs
 
 The step waits on the network, so the proxy stops it when its timeout
-runs out instead of waiting for it, and the call is abandoned. While it
-waits, an HTTP/2 client's other streams on the same connection wait too.
+runs out instead of waiting for it. The call itself ends a little
+earlier, a tenth of the step's time and at most half a second, and the
+pipelines on the forward side get less time still: a step there that
+runs too long fails with `deadline` in that pipeline, which is recorded
+with the call's exchange, and the Request step fails with
+`forward_pipeline_failed`, its execution naming that exchange. A call
+still waiting on its own upstream when the time is up is abandoned. While
+the step waits, an HTTP/2 client's other streams on the same connection
+wait too.
 
 On the request side, when the tenant matches pipelines on request bodies
 ([body conditions](pipelines.md#body-conditions)), the proxy first runs

@@ -312,7 +312,7 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
   test "a proxy user's call to the name is blocked as any client's is", ctx do
     user = create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
 
-    assert {:error, "blocked", _message} =
+    assert {:error, "blocked", _message, %{exchange_id: _}} =
              ForwardCall.request(%{
                method: "GET",
                url: "http://#{@host}:#{ctx.port}/as-user",

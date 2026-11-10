@@ -57,6 +57,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       step set for the exchange before the step failed (`:none`,
       `:pipeline`, `:full`), which the answer uses in place of the
       tenant's `pipeline_error_detail`; nil when none did. Not recorded.
+    * `outbound_us`, `calls` — the time a failed Request step waited on
+      its calls, and those calls (`Plugins.Request`'s summary `calls`).
+      They go on the failed step's own summary, not on the error.
 
   Errors travel as plain data, so a compiled module and the recording can
   carry them.
@@ -79,6 +82,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
             answer: nil,
             cause: nil,
             outbound_us: nil,
+            calls: nil,
             retry_after_ms: nil,
             error_detail: nil
 
@@ -99,6 +103,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
           answer: %{String.t() => term()} | nil,
           cause: t() | nil,
           outbound_us: non_neg_integer() | nil,
+          calls: [map()] | nil,
           retry_after_ms: pos_integer() | nil,
           error_detail: :none | :pipeline | :full | nil
         }
@@ -397,13 +402,14 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     end
   end
 
-  # `outbound_us` goes on the failed step's own summary (`Pipelines.Runner`),
-  # not on its error. `answer`, `on_purpose` and `error_detail` follow from
-  # the rest and the exchange's settings, and are not recorded.
+  # `outbound_us` and `calls` go on the failed step's own summary
+  # (`Pipelines.Runner`), not on its error. `answer`, `on_purpose` and
+  # `error_detail` follow from the rest and the exchange's settings, and
+  # are not recorded.
   defp flat_summary(error) do
     error
     |> Map.from_struct()
-    |> Map.drop([:outbound_us, :answer, :on_purpose, :error_detail])
+    |> Map.drop([:outbound_us, :calls, :answer, :on_purpose, :error_detail])
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end
