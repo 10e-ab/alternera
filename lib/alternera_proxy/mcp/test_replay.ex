@@ -25,7 +25,9 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   or delay differ). No recorded value is returned. A caller who reads the
   tenant's traffic masked (`MaskingAccess`) cannot replay a change whose
   rows compare a header or query value the tenant masks, or a URL's query
-  string: whether such a row matches would tell them the value.
+  string: whether such a row matches would tell them the value. An
+  enabled test the change leaves alone but whose rows replay cannot
+  evaluate so is left out of both sides and named under `left_out_tests`.
   """
 
   require Ash.Query
@@ -59,8 +61,9 @@ defmodule AlterneraProxy.Mcp.TestReplay do
 
     with :ok <- host_filter(Keyword.get(opts, :host)),
          :ok <- readable(changed, scope),
-         {:ok, tests} <- Explore.read_tests(to_string(context.tenant), Map.get(context, :actor)),
+         {:ok, stored} <- Explore.read_tests(to_string(context.tenant), Map.get(context, :actor)),
          {:ok, exchanges} <- exchanges(context, count, hours, Keyword.get(opts, :host)) do
+      {tests, left_out} = leave_out_unreadable(stored, changed, scope)
       before = candidates(tests)
       later = candidates(apply_entries(tests, changed, to_string(context.tenant)))
       old_by_id = Map.new(tests, &{to_string(&1.id), &1})
@@ -81,6 +84,7 @@ defmodule AlterneraProxy.Mcp.TestReplay do
       {:ok,
        %{replayed: read, same: read - length(differ), differ: differ}
        |> put_unless_empty(:skipped_exchanges, skipped)
+       |> put_unless_empty(:left_out_tests, left_out)
        |> put_unless_empty(
          :unevaluable_tests,
          unevaluable(Map.keys(broken), old_by_id, new_by_id)
@@ -140,6 +144,42 @@ defmodule AlterneraProxy.Mcp.TestReplay do
   defp none(result, _exchanges, _hours), do: result
 
   # ── what may be replayed ──────────────────────────────────────────────
+
+  # The enabled tests the change leaves alone but replay cannot evaluate
+  # faithfully (a body, a signed-in caller, or for a masked reader a masked
+  # key or a query string) are left out of both sides, so they neither win
+  # in the wrong place nor tell a masked reader whether their row matched,
+  # and named under `left_out_tests`. The changed tests were checked by
+  # `readable/2`, which refuses the change instead.
+  defp leave_out_unreadable(tests, changed, scope) do
+    changed_ids = MapSet.new(changed, & &1.id)
+
+    reasons =
+      for test <- tests,
+          test.enabled == true,
+          not MapSet.member?(changed_ids, to_string(test.id)),
+          reason = test_unreadable(test, scope),
+          reason != nil,
+          into: %{},
+          do: {to_string(test.id), reason}
+
+    kept = Enum.reject(tests, &Map.has_key?(reasons, to_string(&1.id)))
+
+    left_out =
+      for test <- tests, reason = reasons[to_string(test.id)], reason != nil do
+        %{test: Explore.label(test), test_id: to_string(test.id), reason: reason}
+      end
+
+    {kept, left_out}
+  end
+
+  defp test_unreadable(test, scope) do
+    test
+    |> TestDocument.from_stored()
+    |> Map.get("conditions", [])
+    |> List.wrap()
+    |> Enum.find_value(&(is_map(&1) && unreadable(&1, scope)))
+  end
 
   defp readable(entries, scope) do
     rows =

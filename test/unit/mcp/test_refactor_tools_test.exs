@@ -365,6 +365,42 @@ defmodule AlterneraProxy.Mcp.TestRefactorToolsTest do
                run(ctx, :replay_test_changes, %{changes: changes, host: "bob@third"})
     end
 
+    test "an unchanged test replay cannot evaluate is left out of both sides", ctx do
+      orders = mock(ctx, "orders")
+
+      mock(ctx, "members", %{
+        priority: 1,
+        conditions: %{
+          "0" => %{"type" => "caller_group", "operator" => "equals", "value" => "partners"}
+        }
+      })
+
+      mock(ctx, "guarded", %{
+        priority: 2,
+        conditions: %{
+          "0" => %{
+            "type" => "header",
+            "field" => "Authorization",
+            "operator" => "equals",
+            "value" => "Bearer x"
+          }
+        }
+      })
+
+      changes = [%{test: "orders", text: text(ctx, orders)}]
+
+      assert {:ok, replay} = run(ctx, :replay_test_changes, %{changes: changes})
+      assert [%{test: "members", reason: reason}] = replay.left_out_tests
+      assert reason =~ "caller_group"
+
+      viewer = TestHelpers.member_with_key(ctx.tenant, :test_admin)
+
+      assert {:ok, masked} =
+               run(%{ctx | actor: viewer}, :replay_test_changes, %{changes: changes})
+
+      assert masked.left_out_tests |> Enum.map(& &1.test) |> Enum.sort() == ["guarded", "members"]
+    end
+
     test "a row on who signed in is refused", ctx do
       mock(ctx, "orders")
 
