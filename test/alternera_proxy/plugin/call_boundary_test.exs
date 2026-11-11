@@ -209,7 +209,18 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       assert {:error, "bad", "no", %{target: "q", on_purpose: true}} =
                run({:error, "bad", "no", %{target: "q", on_purpose: true}})
 
-      assert CallAdapter.failure_keys() == [:status, :outputs, :target, :on_purpose, :outbound_us]
+      assert CallAdapter.failure_keys() == [
+               :status,
+               :outputs,
+               :target,
+               :on_purpose,
+               :outbound_us,
+               :header_vars,
+               :request,
+               :response,
+               :calls,
+               :retry_after_ms
+             ]
     end
 
     # The step registers no outputs (`outputs/0`), so any name is unknown.

@@ -9,7 +9,8 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`, and a
   step's flow checks with `Pipelines.FlowCheck`'s conditions and cache
   settings and `Store.CacheKey`, a step's rate on
-  `Proxy.CallerLimits.Rate`, a request's credentials from the tenant's auth
+  `Proxy.CallerLimits.Rate`, a stamped secret reference unstamped by
+  `Pipelines.WireSecrets`, the tenant's `body_inspect_max_bytes`, a request's credentials from the tenant's auth
   profiles (`PluginHost.Credentials`) and the signed-in caller's assertion
   (`PluginHost.Identity`). It sits in the Plugins boundary, which reaches
   the auth profiles of `Testing`.
@@ -27,6 +28,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugins.PluginHost.Credentials
   alias AlterneraProxy.Plugins.PluginHost.Identity
   alias AlterneraProxy.Proxy.CallerLimits.Rate
@@ -112,6 +114,16 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   defdelegate authorization(context, target_url, request_url), to: Credentials
+
+  @impl true
+  defdelegate call_authorization(context, url, opts), to: Credentials, as: :for_call
+
+  @impl true
+  defdelegate unstamp(text), to: WireSecrets
+
+  @impl true
+  def body_inspect_max_bytes(nil), do: nil
+  def body_inspect_max_bytes(tenant_id), do: Settings.get_body_inspect_max_bytes(tenant_id)
 
   @impl true
   defdelegate caller_claims(context, audience, lifetime_seconds), to: Identity

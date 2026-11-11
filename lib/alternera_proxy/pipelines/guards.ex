@@ -33,10 +33,13 @@ defmodule AlterneraProxy.Pipelines.Guards do
   because the containers need their gates. The packages depend on the SDK
   alone, so they implement these callbacks without naming the behaviour;
   `load!/0`, at boot, refuses a kind with no module or a module that is
-  missing one. `retry_after_ms/1` is the proxy's own: the Request step's
-  reading of a partner's Retry-After.
+  missing one. `retry_after_ms/1` reads a partner's Retry-After with the
+  SDK's `Plugin.Provisional.Outbound.retry_after_ms/2`, which the Request
+  step's retry reads too.
   """
   require Logger
+
+  alias AlterneraProxy.Plugin.Provisional.Outbound
 
   @type kind :: :throttle | :circuit_breaker
   @type guard :: %{
@@ -267,39 +270,13 @@ defmodule AlterneraProxy.Pipelines.Guards do
   @doc """
   The pause a 429 or 503 asks for in its Retry-After, in milliseconds
   (the Request step's own retry waits it out, `Plugins.Request`): a
-  delay in seconds or an HTTP date (RFC 9110 §10.2.3). nil when the
-  response asks for none or the header cannot be read.
+  delay in seconds or an HTTP date (RFC 9110 §10.2.3), read by
+  `Plugin.Provisional.Outbound.retry_after_ms/2`. nil when the response
+  asks for none or the header cannot be read.
   """
   @spec retry_after_ms(outcome()) :: non_neg_integer() | nil
-  def retry_after_ms({:response, status, headers}) when status in [429, 503] do
-    Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(name) == "retry-after", do: parse_retry_after(String.trim(value))
-    end)
-  end
+  def retry_after_ms({:response, status, headers}),
+    do: Outbound.retry_after_ms(status, headers)
 
   def retry_after_ms(_outcome), do: nil
-
-  defp parse_retry_after(value) do
-    case Integer.parse(value) do
-      {seconds, ""} when seconds >= 0 ->
-        seconds * 1000
-
-      _other ->
-        with {:ok, at} <- http_date(value) do
-          max(DateTime.diff(at, DateTime.utc_now(), :millisecond), 0)
-        end
-    end
-  end
-
-  defp http_date(value) do
-    case :httpd_util.convert_request_date(String.to_charlist(value)) do
-      {{_y, _m, _d}, {_h, _min, _s}} = erl ->
-        {:ok, erl |> NaiveDateTime.from_erl!() |> DateTime.from_naive!("Etc/UTC")}
-
-      _bad ->
-        nil
-    end
-  rescue
-    _error -> nil
-  end
 end

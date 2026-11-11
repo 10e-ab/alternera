@@ -67,7 +67,18 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @on_refusal ~w(fail skip_to_after)
 
   # What a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`).
-  @failure_keys [:status, :outputs, :target, :on_purpose, :outbound_us]
+  @failure_keys [
+    :status,
+    :outputs,
+    :target,
+    :on_purpose,
+    :outbound_us,
+    :header_vars,
+    :request,
+    :response,
+    :calls,
+    :retry_after_ms
+  ]
 
   # What a step's `directives` may name (`directive_keys/0`).
   @directive_keys [
@@ -233,8 +244,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   defp content_type_write?(_write, _headers), do: false
 
-  # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`
-  # and `calls`, each optional, and nothing else.
+  # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`,
+  # `calls` and `record`, each optional, and nothing else.
   #
   # `outputs` are the step's outputs (its `outputs/0`), which the runner
   # keeps as `steps.<id>.*` (`values`), and which the step's To rows
@@ -248,13 +259,22 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # `calls` is the last `Provisional.Calls` handle of a step that called
   # pipelines while it ran: the runner goes on from the exchange the calls
   # left, the step's writes on top (`Calls.finish/2`).
+  #
+  # `record` is what a step that reaches outside (`side_effect?/0`) did, as
+  # a played preview saves it (Request's call and its response): a map,
+  # which the runner keeps only when the preview played the step.
+  #
+  # A row whose place the step wrote itself is not written again from the
+  # outputs: the step said what goes there (Request writes a whole body as
+  # it came, and keeps the body output as JSON).
   defp with_extra(module, inputs, writes, extra, extras, context, result) do
     with :ok <- extra_keys(extra),
          {:ok, more, routed} <- extra_outputs(module, extra, extras),
          {:ok, more} <- extra_directives(extra, more, context),
-         {:ok, more} <- extra_calls(extra, more) do
+         {:ok, more} <- extra_calls(extra, more),
+         {:ok, more} <- extra_record(extra, more) do
       # Writes that are no list fail the check, routed or not.
-      writes = if is_list(writes), do: writes ++ routed, else: writes
+      writes = if is_list(writes), do: writes ++ unwritten(routed, writes), else: writes
       written(module, inputs, writes, fn -> result.(writes, more) end)
     else
       {:error, message} -> invalid(module, message)
@@ -262,19 +282,34 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   defp extra_keys(extra) when is_map(extra) do
-    case Map.keys(extra) -- [:outputs, :directives, :calls] do
+    case Map.keys(extra) -- [:outputs, :directives, :calls, :record] do
       [] ->
         :ok
 
       other ->
         {:error,
-         "an {:ok, writes, summary, extra} holds only :outputs, :directives and :calls in extra, " <>
-           "not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
+         "an {:ok, writes, summary, extra} holds only :outputs, :directives, :calls and " <>
+           ":record in extra, not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
     end
   end
 
   defp extra_keys(extra),
     do: {:error, "an {:ok, writes, summary, extra} takes a map as extra, not #{shape(extra)}"}
+
+  defp unwritten([], _writes), do: []
+
+  defp unwritten(routed, writes) do
+    own = for {location, _value} <- writes, uniq: true, do: location
+    Enum.reject(routed, fn {location, _value} -> location in own end)
+  end
+
+  defp extra_record(%{record: record}, more) when is_map(record) or is_nil(record),
+    do: {:ok, if(record, do: Map.put(more, :record, record), else: more)}
+
+  defp extra_record(%{record: other}, _more),
+    do: {:error, "the record in extra is a map or nil, not #{shape(other)}"}
+
+  defp extra_record(_extra, more), do: {:ok, more}
 
   defp extra_outputs(module, %{outputs: values}, extras) do
     case outputs(module, values, extras) do
@@ -394,7 +429,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   (`Plugin.Targets.selected/2`); `target`, what in the request the error
   is about; `on_purpose: true`, an error the pipeline's author raised; and
   `outbound_us`, the time the step waited on a service outside the proxy
-  before it failed (a token fetch), as a summary's `outbound_us` is.
+  before it failed (a token fetch), as a summary's `outbound_us` is. A step
+  that calls out (Request) says what of the call failed: `request`, the
+  call as the step sent it, a map; `response`, the response that failed it,
+  a map; `calls`, every attempt's record, a list; `retry_after_ms`, the
+  pause a refusal asked for; and `header_vars`, the variables its rows
+  would have written from headers, marked as those headers for the
+  recording (`summary.header_vars`).
   """
   @spec failure_keys() :: [atom()]
   def failure_keys, do: @failure_keys
@@ -414,6 +455,15 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
           not outbound_us?(Map.get(extra, :outbound_us)) ->
             invalid(module, "a failure's outbound_us is a whole number of µs, 0 or more")
+
+          not optional_map?(extra, [:header_vars, :request, :response]) ->
+            invalid(module, "a failure's header_vars, request and response are maps")
+
+          not (is_list(Map.get(extra, :calls)) or is_nil(Map.get(extra, :calls))) ->
+            invalid(module, "a failure's calls are a list")
+
+          not outbound_us?(Map.get(extra, :retry_after_ms)) ->
+            invalid(module, "a failure's retry_after_ms is a whole number of ms, 0 or more")
 
           Map.has_key?(extra, :outputs) ->
             failed_with_outputs(module, result, extra, extras)
@@ -457,6 +507,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   defp outbound_us?(us), do: is_nil(us) or (is_integer(us) and us >= 0)
+
+  defp optional_map?(extra, keys),
+    do: Enum.all?(keys, &(is_map(Map.get(extra, &1)) or is_nil(Map.get(extra, &1))))
 
   defp status?(_status, false), do: true
   defp status?(status, true), do: is_integer(status) and status in 100..599

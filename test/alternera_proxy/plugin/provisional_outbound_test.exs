@@ -198,7 +198,7 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
       {:ok, passes} = Guards.enter([open], 100)
       Guards.leave(passes, {:response, 500, []})
 
-      assert {:error, "circuit_open", _message} =
+      assert {:error, "circuit_open", _message, %{sent: false, status: 503}} =
                Outbound.call(guarded([open]), request(), as: {:proxy_user, "user"})
 
       refute_received {:forward_call, _call, _opts}
@@ -208,7 +208,7 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
       breaker = guard(:circuit_breaker, %{"failures" => 1, "open_ms" => 10_000})
       Application.put_env(:alternera_proxy, :forward_call, FailingCall)
 
-      assert {:error, "connection", _message} =
+      assert {:error, "connection", _message, %{waited_us: _}} =
                Outbound.call(guarded([breaker]), request(), as: {:proxy_user, "user"})
 
       assert {:error, "circuit_open", _message, _retry_in_ms} = Guards.enter([breaker], 100)
@@ -218,7 +218,7 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
       full = guard(:throttle, %{"max_concurrent" => 1, "max_wait_ms" => 50})
       {:ok, holding} = Guards.enter([full], 100)
 
-      assert {:error, "throttled", _message} =
+      assert {:error, "throttled", _message, %{sent: false, status: 429}} =
                Outbound.call(guarded([full]), request(), as: {:proxy_user, "user"})
 
       refute_received {:forward_call, _call, _opts}

@@ -344,10 +344,15 @@ defmodule AlterneraProxy.Plugin.Signature do
     if body_step?(signature), do: [Location.own_body(side)], else: [side]
   end
 
-  @doc "Whether it can run in either phase of its side: it reads no body and writes only variables."
+  @doc """
+  Whether it can run in either phase of its side: it touches the exchange
+  (`exchange?/1`), reads no body and writes only variables. A step that
+  writes nothing but reads (a call that only sends) is neutral; one that
+  touches nothing (Configuration) is not.
+  """
   @spec neutral?(t()) :: boolean()
   def neutral?(%__MODULE__{writes: writes} = signature) do
-    writes != [] and requirements(signature) == [side(signature)] and
+    exchange?(signature) and requirements(signature) == [side(signature)] and
       Enum.all?(writes, &(&1.location.in in [:vars, :outer]))
   end
 

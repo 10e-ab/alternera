@@ -4,11 +4,10 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   (`Proxy.ForwardCall`), so it is an exchange of its own, recorded with the
   exchange that made it as its parent and in its trace.
 
-  Two callers share it. The Request step builds its own call (its templates,
-  its secret parts, its auth profile) and takes the parts that come from the
-  running exchange from `context_fields/1`. A plugin from another project
-  calls `AlterneraProxy.Plugin.Provisional.Outbound.call/3`, which reaches
-  `request/3` here through `Plugins.PluginHost`.
+  Every plugin, the Request step among them, calls
+  `AlterneraProxy.Plugin.Provisional.Outbound.call/3`, which reaches
+  `request/3` here through `Plugins.PluginHost`; the parts that come from the
+  running exchange are `context_fields/1`.
 
   The forward call module is `config :alternera_proxy, :forward_call`, which
   tests point at a stub.
@@ -16,6 +15,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.ForwardCall
@@ -77,13 +77,18 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   plugin's upstream.
 
   The call passes the guards of the Throttle and Circuit breaker containers
-  around the step (`context.guards`) as a Request step's attempt does: it
-  waits for a turn within its time, and a refused call fails `throttled` or
-  `circuit_open` without being sent. The Request step keeps its own loop
-  (`Plugins.Request`), since it retries and follows redirects per attempt.
+  around the step (`context.guards`): it waits for a turn within its time,
+  and a refused call fails `throttled` or `circuit_open` without being sent
+  (`sent: false`, with the refusal's `status` and `retry_after_ms`). A step
+  that retries or follows redirects (`Plugins.Request`) calls once per
+  attempt, so every attempt passes them. With `references` the call's
+  exchange is told which of its parts may hold the exchange's stamped
+  secret references (`SecretParts.of_call/4`).
   """
   @spec request(map(), map(), keyword()) ::
-          {:ok, ForwardCall.response()} | {:error, String.t(), String.t()}
+          {:ok, ForwardCall.response()}
+          | {:error, String.t(), String.t()}
+          | {:error, String.t(), String.t(), map()}
   def request(request, context, opts) do
     call =
       context
@@ -98,6 +103,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
           send_traceparent?(Keyword.get(opts, :send_traceparent, :tenant), context),
         redact_credentials: Keyword.get(opts, :redact_credentials?, false)
       })
+      |> with_secrets(Keyword.get(opts, :references), context)
 
     with {:ok, call} <- as(call, opts, context) do
       guarded(
@@ -109,33 +115,62 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
     end
   end
 
+  # The parts the call carries the exchange's stamped references in, from
+  # the templates the step built it from (`SecretParts.of_call/4`) and the
+  # parts of the exchange that hold one; a call that names none may carry
+  # them anywhere (`ForwardCall`'s `:unknown`).
+  defp with_secrets(call, %{url: url, header_values: values, source: source}, context),
+    do: Map.put(call, :secrets, SecretParts.of_call(url, values, source, secrets(context)))
+
+  defp with_secrets(call, _none, _context), do: call
+
+  defp secrets(context) do
+    case Map.get(context, :secrets) do
+      parts when is_list(parts) -> parts
+      _none -> []
+    end
+  end
+
   # The call past the guards of the Throttle and Circuit breaker containers
   # around the step (`context.guards`, `Pipelines.Guards`), as a Request
   # step's attempt is: a refused call is not sent, the time spent waiting for
   # a turn comes off the call's own, and what came back is reported to them.
+  # The time waited goes with what came back (`waited_us`), and a call that
+  # never left says so (`sent: false`), with the refusal's status and pause.
   defp guarded(call, guards, context, cap) do
-    started = System.monotonic_time(:millisecond)
+    started = System.monotonic_time(:microsecond)
     guard_context = %{tenant_id: Map.get(context, :tenant_id), time_left_ms: call.timeout_ms}
 
     case CallAdapter.enter_all(guards, guard_context) do
       {:ok, passes} ->
-        left = call.timeout_ms - (System.monotonic_time(:millisecond) - started)
+        waited_us = System.monotonic_time(:microsecond) - started
+        left = call.timeout_ms - div(waited_us, 1000)
 
         if left > 0 do
           result = sent(%{call | timeout_ms: left}, cap, passes)
           CallAdapter.leave_all(passes, guard_outcome(result), %{})
-          result
+          waited(result, waited_us)
         else
           CallAdapter.leave_all(passes, :not_sent, %{})
           Logger.warning("[OutboundCall] a plugin's call ran out of time waiting for its turn")
-          {:error, "timeout", "the call's time ran out waiting for its turn"}
+
+          {:error, "timeout", "the call's time ran out waiting for its turn",
+           %{sent: false, waited_us: waited_us}}
         end
 
-      {:error, type, message, _refusal} ->
+      {:error, type, message, refusal} ->
         Logger.warning("[OutboundCall] a plugin's call was refused #{type}: #{message}")
-        {:error, type, message}
+        {:error, type, message, Map.put(refusal, :sent, false)}
     end
   end
+
+  defp waited({:ok, response}, waited_us), do: {:ok, Map.put(response, :waited_us, waited_us)}
+
+  defp waited({:error, type, message, details}, waited_us),
+    do: {:error, type, message, Map.put(details, :waited_us, waited_us)}
+
+  defp waited({:error, type, message}, waited_us),
+    do: {:error, type, message, %{waited_us: waited_us}}
 
   # The forward call, giving the passes back if it raises or exits: the
   # runner contains a step's crash without ending the process, so a throttle
@@ -143,10 +178,13 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   # as not sent, so a crash on our side never trips a breaker.
   defp sent(call, cap, passes) do
     case forward_call().request(call, cap: cap) do
-      # A plugin gets the type and message; the exchange a failed call
-      # was recorded under is the Request step's (`ForwardCall.request/2`).
-      {:error, type, message, _call} -> {:error, type, message}
-      result -> result
+      # The exchange a failed call was recorded under, when it reached the
+      # forward side (`ForwardCall.request/2`).
+      {:error, type, message, %{} = recorded} ->
+        {:error, type, message, Map.take(recorded, [:exchange_id])}
+
+      result ->
+        result
     end
   catch
     kind, reason ->
@@ -156,6 +194,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
 
   defp guard_outcome({:ok, response}), do: {:response, response.status, response.headers}
   defp guard_outcome({:error, type, _message}), do: {:error, type}
+  defp guard_outcome({:error, type, _message, _details}), do: {:error, type}
 
   @doc "The forward call module: `ForwardCall`, or the stub a test configured."
   @spec forward_call() :: module()

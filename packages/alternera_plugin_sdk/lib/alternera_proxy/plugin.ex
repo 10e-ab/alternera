@@ -68,8 +68,11 @@ defmodule AlterneraProxy.Plugin do
 
     * `call/3`'s results (`c:call/3`) are only added to, never removed or
       changed: `{:ok, writes[, summary[, extra]]}`, with `extra` holding
-      `outputs` (the step's outputs), `directives` (in the request head,
-      the keys `Plugin.CallAdapter.directive_keys/0` lists) or both,
+      `outputs` (the step's outputs; a row whose place the step writes
+      itself is not written again from them), `directives` (in the request
+      head, the keys `Plugin.CallAdapter.directive_keys/0` lists), `calls`
+      (a `Provisional.Calls` handle) and `record` (what a step that reaches
+      outside did, for a played preview to save), each optional,
       `{:respond, answer, writes[, summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
       type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
       `{:return, value}` and a failure (`t:call_failure/0`), whose map
@@ -102,7 +105,14 @@ defmodule AlterneraProxy.Plugin do
       removed or changes its type. A `call/3` plugin may rely on
       `tenant_id`, `pipeline_id`, `pipeline_name`, `step`, `phase`,
       `time_left_ms` and `dry_run?`, a `body_required:` one on `unheld`
-      (why its body was not held, when it was not), and a holding one on `owner` and
+      (why its body was not held, when it was not), one that reaches
+      outside (`side_effect?/0`) on `play?` (the preview plays the step:
+      it runs for real and returns its `record`), `provisional?` (the
+      request phase runs to decide whether the body must be read, and a
+      step that acts outside waits for the deciding pass),
+      `body_max_bytes` (the pipeline's body limit, 0 for none) and
+      `outputs_read` (the step's outputs a later step reads: a list of
+      names, `:all`, or nil for none), and a holding one on `owner` and
       `per_call?` besides, and in `leave/3` on `inputs`, the exchange at
       its Close; it reads the exchange through `Plugin.Inputs`,
       never the view itself;
@@ -521,6 +531,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:body_max_bytes) => non_neg_integer() | nil,
           optional(:provisional?) => boolean(),
           optional(:dry_run?) => boolean(),
+          optional(:play?) => boolean(),
+          optional(:outputs_read) => :all | [String.t()] | nil,
           optional(:unheld) => String.t(),
           optional(:directives) => directives(),
           optional(:error) => struct() | nil,
@@ -598,7 +610,12 @@ defmodule AlterneraProxy.Plugin do
                optional(:outputs) => outputs(),
                optional(:target) => String.t() | nil,
                optional(:on_purpose) => true,
-               optional(:outbound_us) => non_neg_integer()
+               optional(:outbound_us) => non_neg_integer(),
+               optional(:header_vars) => %{String.t() => String.t()},
+               optional(:request) => map(),
+               optional(:response) => map(),
+               optional(:calls) => [map()],
+               optional(:retry_after_ms) => non_neg_integer() | nil
              }}
 
   @typedoc """

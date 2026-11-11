@@ -4,7 +4,7 @@ defmodule AlterneraProxy.Plugin.Inputs do
 
   It wraps the exchange's view (`Plugin.Location`) with the step's
   `Plugin.Signature`. `read/2` reads a location, `resolve/2` the template at
-  a settings path, and `with_write/3` gives back inputs whose later reads see
+  a settings path (`resolve_each/2` each of its references on its own), and `with_write/3` gives back inputs whose later reads see
   a value the step is about to write, so a step whose rows build on each
   other (Set) sees its own earlier rows. That is the step's scratch: what
   the exchange gets is only what `call/3` returns, written by the runner,
@@ -37,6 +37,10 @@ defmodule AlterneraProxy.Plugin.Inputs do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Template
+
+  # A `${…}` reference or a tenant variable (`{{NAME}}`, `{{secret.NAME}}`).
+  @reference ~r/\$\{[^}]*\}|\{\{(?:secret\.)?[A-Z0-9_]+\}\}/
+  @whole_reference ~r/\A(?:\$\{[^}]*\}|\{\{(?:secret\.)?[A-Z0-9_]+\}\})\z/
 
   # Above any real limit: only the runner's write holds a variable to one.
   @unchecked 1_152_921_504_606_846_976
@@ -96,6 +100,38 @@ defmodule AlterneraProxy.Plugin.Inputs do
       nil ->
         raise ArgumentError,
               "Inputs.resolve/2: the settings hold no template at #{inspect(at)} " <>
+                "in the step's signature"
+    end
+  end
+
+  @doc """
+  The template at `at`, as `resolve/2` finds it, with each reference
+  resolved on its own: a list of `{:text, text}` for the text around them
+  and `{:reference, reference, value}` for each `${…}` and tenant variable
+  (`{{NAME}}`, `{{secret.NAME}}`), in order. A step that writes the values
+  into something with a grammar of its own encodes each one (Request's URL,
+  whose values are percent-encoded so they stay data). Joining the texts
+  and values gives what `resolve/2` gives when no value holds a reference
+  of its own.
+  """
+  @spec resolve_each(t(), [String.t() | non_neg_integer()]) ::
+          [{:text, String.t()} | {:reference, String.t(), String.t()}]
+  def resolve_each(%__MODULE__{signature: signature} = inputs, at) when is_list(at) do
+    case Enum.find(signature.templates, &(&1.at == at)) do
+      %{text: text, secrecy: secrecy} ->
+        @reference
+        |> Regex.split(text, include_captures: true, trim: true)
+        |> Enum.map(fn part ->
+          if Regex.match?(@whole_reference, part),
+            do:
+              {:reference, part,
+               Template.resolve(part, inputs.view, allow_secret?: secrecy != :plain)},
+            else: {:text, part}
+        end)
+
+      nil ->
+        raise ArgumentError,
+              "Inputs.resolve_each/2: the settings hold no template at #{inspect(at)} " <>
                 "in the step's signature"
     end
   end

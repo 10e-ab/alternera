@@ -46,11 +46,11 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
     "lib/alternera_proxy/pipelines/preview.ex" => 2,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,
-    # The five the runner had, split by the prepare extraction (2026-11-02),
-    # and the Close a refused step skips to (`close_path/2`): the pairing
-    # of a Throttle or Circuit breaker step with its Close is the runner's.
-    "lib/alternera_proxy/pipelines/runner.ex" => 3,
-    "lib/alternera_proxy/pipelines/runner/prepare.ex" => 3,
+    # The flow's Continue, the Close a refused step skips to (`close_path/2`):
+    # the pairing of a Throttle or Circuit breaker step with its Close is the
+    # runner's, and the Store invalidation prepare pairs with its cache.
+    "lib/alternera_proxy/pipelines/runner.ex" => 2,
+    "lib/alternera_proxy/pipelines/runner/prepare.ex" => 1,
     "lib/alternera_proxy/pipelines/saved_step_outputs.ex" => 1,
     "lib/alternera_proxy/pipelines/step.ex" => 1,
     "lib/alternera_proxy/testing/assertion_suggestions.ex" => 1,

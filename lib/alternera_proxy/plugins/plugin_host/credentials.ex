@@ -18,8 +18,22 @@ defmodule AlterneraProxy.Plugins.PluginHost.Credentials do
   (`Proxy.AuthRenewal.directive/2`), what the door renews the token by when
   the upstream answers `401`. A preview (`dry_run?`) fetches nothing: its
   value names the profile, and it leaves no renewal.
+
+  `for_call/3` answers for a call a step makes itself (a Request step's
+  `authorize`): auth profiles are a licensed feature, so without the
+  licence no profile applies and the step is told why rather than given a
+  profile's name; the profile for the URL is matched as above; and when the
+  exchange is that profile's own token request (`auth_info.token_fetch`,
+  its token endpoint on a host whose pipeline makes this call) the call
+  fails at once: the cache would park it on that very fetch, which waits
+  for this pipeline, until the step's timeout ended both. `renew:` drops
+  the rejected token first (`AuthTokenCache.authorize_timed/5`).
   """
 
+  require Logger
+
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthTokenCache
@@ -39,6 +53,66 @@ defmodule AlterneraProxy.Plugins.PluginHost.Credentials do
       :nomatch ->
         {:error, "no enabled auth profile applies to #{safe_url(target_url)}"}
     end
+  end
+
+  @doc "See `Plugin.Provisional.Credentials.for_call/3`."
+  def for_call(context, url, opts) do
+    fields = OutboundCall.context_fields(context)
+    tenant_id = fields.tenant_id
+
+    with :ok <- licensed(),
+         {:ok, profile} <- call_profile(tenant_id, url),
+         :ok <- not_own_fetch(fields.token_fetch, profile) do
+      case AuthTokenCache.authorize_timed([], tenant_id, profile, nil,
+             renew: Keyword.get(opts, :renew),
+             trace_id: fields.trace_id
+           ) do
+        {{:ok, headers}, outbound_us} ->
+          {:ok,
+           %{
+             value: AuthRenewal.authorization(headers),
+             profile: profile.name,
+             outbound_us: outbound_us
+           }}
+
+        {{:error, detail}, outbound_us} ->
+          Logger.warning(
+            "[Credentials] no token from auth profile #{inspect(profile.name)} for a step's call"
+          )
+
+          {:error, "no token from auth profile #{inspect(profile.name)}: #{detail}", outbound_us}
+      end
+    end
+  end
+
+  defp licensed do
+    if Licensing.feature_enabled?(:auth_profiles),
+      do: :ok,
+      else: {:error, "authorize needs auth profiles, which this installation is not licensed for"}
+  end
+
+  defp call_profile(tenant_id, url) do
+    case AuthHostMatcher.match_url(tenant_id, url) do
+      {:ok, profile} -> {:ok, profile}
+      :nomatch -> {:error, "no enabled auth profile applies to #{call_url(url)}"}
+    end
+  end
+
+  defp not_own_fetch(%{profile_id: id, environment_id: nil}, %{id: id} = profile),
+    do:
+      {:error,
+       "the exchange is auth profile #{inspect(profile.name)}'s own token request, " <>
+         "so a call cannot wait for that token"}
+
+  defp not_own_fetch(_token_fetch, _profile), do: :ok
+
+  # The call's scheme, host, port and path, as its error names the call:
+  # the query may hold a secret.
+  defp call_url(url) do
+    uri = URI.parse(url)
+    host = if uri.host && String.contains?(uri.host, ":"), do: "[#{uri.host}]", else: uri.host
+    port = if is_integer(uri.port), do: ":#{uri.port}", else: ""
+    "#{uri.scheme}://#{host}#{port}#{uri.path || "/"}"
   end
 
   defp token(%{dry_run?: true}, _tenant_id, profile, _url),

@@ -38,7 +38,7 @@ defmodule AlterneraProxy.Plugins.Request do
   redacts them as those headers (`Pipelines.StepVars`).
 
   The call goes to the forward side as the proxy user `proxy_user_id`
-  names, in process (`Proxy.ForwardCall`): forward-side pipelines matched
+  names, in process (`Plugin.Provisional.Outbound`): forward-side pipelines matched
   on the service's host and that user run on it and add the service's
   credentials, so the step holds none (FR-045, FR-047); the outbound
   controls apply (FR-043); the call is recorded as an exchange of its own,
@@ -110,17 +110,44 @@ defmodule AlterneraProxy.Plugins.Request do
   ## Running
 
   The step waits on the network, so it runs in a task of its own
-  (`run_in_task?/1`) that the runner kills at the step's time left
-  (`stoppable?/1`). In a request phase that runs provisionally, to decide
+  (`run_in_task: true`) that the runner kills at the step's time left
+  (`stoppable: true`). In a request phase that runs provisionally, to decide
   from the head whether the body must be read, it sends nothing and asks
   for the deciding pass (FR-057): a Request step in Before costs the
   body read when the tenant matches on bodies.
+
+  ## The plugin model
+
+  The step is a `call/3` step. Its signature reads `source` and writes
+  every To row's place; the URL is a template labelled `URL`, and each
+  header value one labelled `header <name>` (`signature/2`), all of them
+  secret: the call goes to the service. The URL's path and query are
+  resolved a reference at a time (`Plugin.Inputs.resolve_each/2`), so each
+  value is encoded on its own. The step reads the exchange as a whole
+  besides (`exchange: true`, a template may read any of it), a whole-body
+  source as a handle (`body_handles: true`), and may write the URL from a
+  row (`writes_url: true`).
+
+  The call goes out through `Plugin.Provisional.Outbound`, one attempt and
+  one redirect at a time, so the Throttle and Circuit breaker containers
+  around the step see every attempt; `authorize` takes its token from
+  `Plugin.Provisional.Credentials.for_call/3`. The status and headers are
+  the step's outputs, which the SDK writes through the rows that take them;
+  the body row the step writes itself (a whole body as it came, a spooled
+  one as its file; elsewhere JSON when it is), and the body is an output
+  only when a later step reads it (`context.outputs_read`), JSON when it
+  is. A played preview gets the call's `record` in the result's extra.
   """
 
   use AlterneraProxy.Plugin,
     id: "request",
     docs: "request/docs/user.md",
     directional: true,
+    stoppable: true,
+    run_in_task: true,
+    body_handles: true,
+    exchange: true,
+    writes_url: true,
     name: "Request",
     description:
       "Calls an HTTP or HTTPS service as a proxy user and writes its response body, status and headers into the exchange, each where its To row says. It reaches outside the proxy: in the editor's preview it sends nothing until you play it, and a played call's output is kept for later previews.",
@@ -128,26 +155,19 @@ defmodule AlterneraProxy.Plugins.Request do
 
   require Logger
 
-  alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Pipelines.Guards
-  alias AlterneraProxy.Pipelines.OutboundCall
-  alias AlterneraProxy.Pipelines.SecretParts
-  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
-  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Error
+  alias AlterneraProxy.Plugin.Host
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Analysis
+  alias AlterneraProxy.Plugin.Provisional.Credentials
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Provisional.SavedOutput
+  alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
-  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Request.ContentCoding
-  alias AlterneraProxy.Proxy.ForwardCall
-  alias AlterneraProxy.Settings
-  alias AlterneraProxy.Testing.AuthHostMatcher
-  alias AlterneraProxy.Testing.AuthTokenCache
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
 
@@ -285,7 +305,7 @@ defmodule AlterneraProxy.Plugins.Request do
         {:halt, {:error, "header name #{inspect(name)} is not a token"}}
 
       # Headers the call is framed with; a step may not set them.
-      String.downcase(name) in ForwardCall.framing_headers() ->
+      String.downcase(name) in Outbound.framing_headers() ->
         {:halt, {:error, "header #{name} is the proxy's to set"}}
 
       not is_binary(value) ->
@@ -400,33 +420,39 @@ defmodule AlterneraProxy.Plugins.Request do
   # What one response gives the rows: the body only when a row takes it
   # (as `written_value/2` reads it for that row's location), else its
   # spooled file is removed.
-  defp written(opts, response), do: opts |> written_and_values(response) |> elem(0)
+  defp written(opts, response),
+    do: opts |> written_and_values(response, false) |> all_writes(opts)
 
-  # The writes, and the step's outputs (`extras.values`,
-  # `Plugin.StepOutputs`): the status and the headers always, the body
-  # only when a later step reads it (`keep_body?`, set by the runner): JSON
+  defp all_writes({own, values}, opts),
+    do: own ++ Targets.writes(Enum.reject(rows(opts), &(&1.output == "body")), values)
+
+  # The body row's write, which the step makes itself, and the step's
+  # outputs (`extras.values`, `Plugin.StepOutputs`), which the SDK writes
+  # through the other rows: the status and the headers always, the body
+  # only when a later step reads it (`kept?`, `context.outputs_read`): JSON
   # when it is, as a variable takes it, else the text. Reading it for an
   # output reads a spooled body into memory.
-  defp written_and_values(opts, response) do
-    {body, kept} =
-      case {opts.target, Map.get(opts, :keep_body?) == true} do
+  defp written_and_values(opts, response, kept?) do
+    {own, kept} =
+      case {opts.target, kept?} do
         {nil, false} ->
           release_body(response)
-          {nil, nil}
+          {[], nil}
 
         {target, false} ->
-          {written_value(target, response), nil}
+          {[{target, written_value(target, response)}], nil}
 
         {target, true} ->
           bytes = response_bytes(response)
-          body = if target, do: written_value(target, %{response | body: bytes})
-          {body, decoded_or_text(bytes)}
+
+          own =
+            if target, do: [{target, written_value(target, %{response | body: bytes})}], else: []
+
+          {own, decoded_or_text(bytes)}
       end
 
     outputs = %{"status" => response.status, "headers" => Location.headers(response)}
-    writes = Targets.writes(rows(opts), Map.put(outputs, "body", body))
-    values = if kept == nil, do: outputs, else: Map.put(outputs, "body", kept)
-    {writes, values}
+    {own, if(kept == nil, do: outputs, else: Map.put(outputs, "body", kept))}
   end
 
   defp response_bytes(%{body: {:file, _path, _size} = body}) do
@@ -592,121 +618,51 @@ defmodule AlterneraProxy.Plugins.Request do
 
   ## The runner's view of the step
 
-  # A step whose source or target is its direction's body runs in that body
-  # phase, as Transform does; any other in its head phase.
-  @impl true
-  def requirements(%{direction: direction} = opts) do
-    own = own_body(direction)
-
-    if Location.body(opts.target || %{in: :vars}) == own or
-         (opts.source && Location.body(opts.source) == own),
-       do: [own],
-       else: [direction]
-  end
-
   defp own_body(:request), do: :request_body
   defp own_body(:response), do: :response_body
-
-  # A call that sends no body of the exchange and writes only variables
-  # can run in either phase of its side (`neutral?/1`).
-  @impl true
-  def neutral?(%{direction: direction} = opts) do
-    requirements(opts) == [direction] and
-      Enum.all?(rows(opts), &match?(%{to: %{in: :vars}}, &1))
-  end
-
-  # A call that reads a step output or a variable (its source, a template in
-  # its URL or a header) runs after the body step before it
-  # (`AlterneraProxy.Plugin`'s `follows?/1`) when it sends no body of the
-  # exchange and writes only variables, or, in an Implementation of own
-  # steps, the response it makes, which is sent only when the request side
-  # ends.
-  @impl true
-  def follows?(%{direction: direction} = opts) do
-    reads_steps?(opts) and
-      (neutral?(opts) or
-         (requirements(opts) == [direction] and Map.get(opts, :answer?) == true and
-            Enum.all?(rows(opts), &Location.answer_write?(&1.to))))
-  end
-
-  defp reads_steps?(opts) do
-    match?(%{source: %{in: kind}} when kind in [:steps, :vars], opts) or
-      reads_earlier_step?(opts.path) or
-      Enum.any?(opts.headers, fn {_name, value} -> reads_earlier_step?(value) end)
-  end
-
-  defp reads_earlier_step?(template),
-    do: String.contains?(template, "${steps.") or String.contains?(template, "${var.")
-
-  @impl true
-  def exchange?(_opts), do: true
-
-  @impl true
-  def keeps_request_body?(%{direction: :response, source: source}) when is_map(source),
-    do: Location.body(source) == :request_body
-
-  def keeps_request_body?(_opts), do: false
-
-  @impl true
-  def stoppable?(_opts), do: true
-
-  @impl true
-  def run_in_task?(_opts), do: true
-
-  # The step sends a whole-body source from the file the exchange holds it
-  # in, and reads a JSON path itself (`Location.read/2`): the runner hands it
-  # the bodies unread.
-  @impl true
-  def body_handles?(_opts), do: true
-
-  @impl true
-  def calls(_opts), do: []
 
   @impl true
   def side_effect?, do: true
 
-  @impl true
-  def request(request, opts, context), do: head(request, opts, context)
+  # The step's templates beside what the schema derives: each header value,
+  # labelled by its header as the editor names it (`header Accept`), secret
+  # as the URL is. A value without a name is a template still, unlabelled.
+  @impl AlterneraProxy.Plugin
+  def signature(settings, derived) do
+    headers =
+      settings
+      |> Map.new(fn {key, value} -> {to_string(key), value} end)
+      |> Map.get("headers")
+      |> List.wrap()
+      |> Enum.with_index()
 
-  @impl true
-  def response(response, opts, context), do: head(response, opts, context)
+    templates =
+      for {%{"value" => value} = header, index} <- headers, is_binary(value) do
+        label =
+          case Map.get(header, "name") do
+            name when is_binary(name) -> "header #{name}"
+            _none -> nil
+          end
 
-  @impl true
-  def request_body(body, opts, context), do: body(body, opts, context)
+        %{text: value, at: ["headers", index, "value"], secrecy: :secret, label: label}
+      end
 
-  @impl true
-  def response_body(body, opts, context), do: body(body, opts, context)
-
-  defp head(message, opts, context) do
-    cond do
-      Map.get(context, :provisional?) == true ->
-        {:cont, message, %{summary: %{deferred: true, needs_body: true}}}
-
-      Map.get(context, :dry_run?) == true ->
-        {:cont, message, %{summary: would_call(opts, context)}}
-
-      true ->
-        case call(opts, context) do
-          {:ok, {writes, values}, summary, record} ->
-            {:cont, message, %{summary: summary, writes: writes, values: values, record: record}}
-
-          error ->
-            error
-        end
-    end
+    %{derived | templates: derived.templates ++ templates}
   end
 
-  defp body(body, opts, context) do
-    if Map.get(context, :dry_run?) == true do
-      {:ok, body, would_call(opts, context)}
-    else
-      case call(opts, context) do
-        {:ok, {writes, values}, summary, record} ->
-          {:ok, body, summary, %{writes: writes, values: values, record: record}}
+  # In a request phase that runs provisionally the step waits for the
+  # deciding pass; in a preview it says what it would call; else it calls.
+  @impl true
+  def call(inputs, opts, context) do
+    cond do
+      Map.get(context, :provisional?) == true ->
+        {:ok, [], %{deferred: true, needs_body: true}}
 
-        error ->
-          error
-      end
+      Map.get(context, :dry_run?) == true ->
+        {:ok, [], would_call(inputs, opts)}
+
+      true ->
+        run(inputs, opts, context)
     end
   end
 
@@ -817,11 +773,9 @@ defmodule AlterneraProxy.Plugins.Request do
 
   # A preview sends nothing: the step says what it would call, as whom, and
   # the call's fingerprint, so a saved output can be told stale.
-  defp would_call(opts, context) do
-    view = Map.get(context, :view) || Location.empty_view()
-
+  defp would_call(inputs, opts) do
     {url, fingerprint, call} =
-      case resolve_call(opts, context, view) do
+      case resolve_call(inputs, opts) do
         {:ok, request} ->
           {request.shown_url, fingerprint(request),
            %{method: request.method, url: request.shown_url}}
@@ -866,18 +820,15 @@ defmodule AlterneraProxy.Plugins.Request do
         do: {name, key || "*"}
   end
 
-  # What an `http_status` failure carries: the status, and what the rows
-  # but the body's select from the response (its body is released).
+  # What an `http_status` failure carries: the status, the outputs the
+  # rows pick from (the SDK selects them, `Targets.selected/2`; the body is
+  # released and none of them takes it) and the marks of the header rows.
   defp failed_outputs(opts, status, response) do
-    rows = Enum.reject(rows(opts), &(&1.output == "body"))
-
-    outputs =
-      Targets.selected(rows, %{
-        "status" => response.status,
-        "headers" => Location.headers(response)
-      })
-
-    %{status: status, outputs: outputs, header_vars: header_marks(rows)}
+    %{
+      status: status,
+      outputs: %{"status" => response.status, "headers" => Location.headers(response)},
+      header_vars: header_marks(rows(opts))
+    }
   end
 
   defp describe_row(%{output: output, key: nil, to: to}),
@@ -892,7 +843,7 @@ defmodule AlterneraProxy.Plugins.Request do
   values), body and proxy user. The dry run and the real run compute it from the
   same request, so equal fingerprints mean the same call. A secret reference
   counts as the setting writes it, without the exchange's token
-  (`Pipelines.WireSecrets.unstamp/1`), which differs on every exchange. A
+  (`Plugin.Provisional.Outbound.unstamp/1`), which differs on every exchange. A
   body held in a file is hashed as its bytes, streamed from the file, and
   not unstamped: it is the client's body as it came, which no step
   stamped (a step's result is in memory).
@@ -901,12 +852,12 @@ defmodule AlterneraProxy.Plugins.Request do
   def fingerprint(request) do
     headers =
       request.headers
-      |> Enum.map(fn {name, value} -> {String.downcase(name), WireSecrets.unstamp(value)} end)
+      |> Enum.map(fn {name, value} -> {String.downcase(name), Outbound.unstamp(value)} end)
       |> Enum.sort()
 
     SavedOutput.fingerprint([
       request.method,
-      WireSecrets.unstamp(request.url),
+      Outbound.unstamp(request.url),
       headers,
       fingerprint_body(request.body),
       request.proxy_user_id
@@ -914,63 +865,52 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   defp fingerprint_body({:file, _path, _size} = body), do: body
-  defp fingerprint_body(body), do: body |> Body.wrap() |> Body.read() |> WireSecrets.unstamp()
+  defp fingerprint_body(body), do: body |> Body.wrap() |> Body.read() |> Outbound.unstamp()
 
   ## The call
 
-  # The call as the step sends it, resolved against the exchange.
-  defp resolve_call(opts, context, view) do
-    with {:ok, path} <- resolve_path(opts.path, view),
-         {:ok, body, content_type} <- outgoing_body(opts.source, view) do
-      # The parts that come from the exchange (`Pipelines.OutboundCall`): the
-      # trace the call joins, the token its stamped secret references resolve
-      # with (the call's exchange starts out knowing which of its parts hold
-      # them), the auth profile's token fetch the exchange is (`with_token/3`
-      # will not wait for the token it is fetching), the signed-in caller it
-      # is made for (an Assert caller step on the forward side names it, with
-      # the step's proxy user in `act`) and its depth.
+  # The call as the step sends it, resolved against the exchange: the
+  # request `Outbound.call/3` sends, the URL as the step's records show it
+  # (a secret reference as written where the URL holds it percent-encoded)
+  # and the templates it was built from, so the call's exchange starts out
+  # knowing which of its parts may hold a stamped secret reference
+  # (`references`).
+  defp resolve_call(inputs, opts) do
+    with {:ok, path} <- resolve_path(inputs, opts),
+         {:ok, body, content_type} <- outgoing_body(inputs, opts.source) do
       {:ok,
-       context
-       |> Map.put(:view, view)
-       |> OutboundCall.context_fields()
-       |> Map.merge(%{
+       %{
          method: opts.method,
          url: opts.origin <> path,
-         # The URL as the step's records show it: a secret reference as
-         # written where the URL holds it percent-encoded.
          shown_url: opts.origin <> shown_path(path),
-         headers: outgoing_headers(opts.headers, content_type, view),
+         headers: outgoing_headers(inputs, opts.headers, content_type),
          body: body,
          proxy_user_id: opts.proxy_user_id,
-         send_traceparent?: OutboundCall.send_traceparent?(trace_choice(opts), context),
-         secrets:
-           SecretParts.of_call(
-             opts.origin <> opts.path,
-             Enum.map(opts.headers, fn {_name, value} -> value end),
-             opts.source,
-             Map.get(context, :secrets, [])
-           )
-       })}
+         redact_credentials?: false,
+         references: %{
+           url: opts.origin <> opts.path,
+           header_values: Enum.map(opts.headers, fn {_name, value} -> value end),
+           source: opts.source
+         }
+       }}
     end
   end
 
-  defp call(opts, context) do
-    view = Map.get(context, :view) || Location.empty_view()
+  defp run(inputs, opts, context) do
     time_left = Map.get(context, :time_left_ms, 10_000)
     deadline = System.monotonic_time(:millisecond) + time_left - call_reserve_ms(time_left)
 
-    with {:ok, request} <- resolve_call(opts, context, view),
-         {:ok, sent, profile, token_us} <- with_token(request, opts, nil) do
+    with {:ok, request} <- resolve_call(inputs, opts),
+         {:ok, sent, authorized?, token_us} <- with_token(request, opts, context, nil) do
       opts =
         opts
         |> Map.put(:response_cap, response_cap(opts.target, context))
         |> Map.put(:tenant_id, Map.get(context, :tenant_id))
-        |> Map.put(:guards, Map.get(context, :guards, []))
 
       {result, calls, token_us} =
         sent
-        |> attempts(opts, deadline, 1, [])
-        |> renewed(request, sent, opts, profile, deadline, token_us)
+        |> attempts(opts, context, deadline, 1, [])
+        |> renewed(request, sent, opts, context, authorized?, deadline, token_us)
 
       outbound_us = outbound_us(calls) + token_us
       calls = Enum.reverse(calls)
@@ -984,10 +924,11 @@ defmodule AlterneraProxy.Plugins.Request do
 
       case result do
         {:ok, response} ->
+          kept? = StepOutputs.reads?(Map.get(context, :outputs_read), "body")
+          {writes, outputs} = written_and_values(opts, response, kept?)
           record = record_if_played(request, response, context)
-
-          {:ok, written_and_values(opts, response),
-           summary |> Map.put(:status, response.status) |> with_marks(opts), record}
+          summary = summary |> Map.put(:status, response.status) |> with_marks(opts)
+          {:ok, writes, summary, %{outputs: outputs, record: record}}
 
         # A status the step does not take: what the To rows select from
         # that response, but its body, goes on the error (`error.outputs`);
@@ -1006,7 +947,7 @@ defmodule AlterneraProxy.Plugins.Request do
 
           {:error, type, message, extra}
 
-        # A call the guards refused carries its status and when to try
+        # A call a container refused carries its status and when to try
         # again (`CallAdapter.enter_all/2`).
         {:error, type, message, %{} = refusal} ->
           {:error, type, message,
@@ -1020,12 +961,10 @@ defmodule AlterneraProxy.Plugins.Request do
         # the call it was making, and its status when it has one.
         {:error, type, message, status} ->
           {:error, type, message,
-           %{
-             status: status,
-             request: call_details(request),
-             outbound_us: outbound_us,
-             calls: calls
-           }}
+           with_status(
+             %{request: call_details(request), outbound_us: outbound_us, calls: calls},
+             status
+           )}
       end
     else
       {:error, "auth_failed", message, request} ->
@@ -1039,74 +978,59 @@ defmodule AlterneraProxy.Plugins.Request do
     end
   end
 
+  defp with_status(extra, status) when is_integer(status), do: Map.put(extra, :status, status)
+  defp with_status(extra, _none), do: extra
+
   # With `authorize`, the call carries the token of the tenant's auth profile
-  # for its URL (`Testing.AuthHostMatcher.match_url/2`, the profile a replay
-  # to that URL would use) in its `Authorization` header
-  # (`AuthTokenCache.authorize/5`), and is recorded with its credentials
-  # redacted (`redact_credentials`, `Proxy.ForwardCall`). Only the copy that
-  # is sent holds the token: the step's records, its fingerprint and its
-  # error take the request as the step built it. No profile, or no token,
-  # and the call is not sent: `auth_failed`. `rejected`, the Authorization
-  # value a first call was answered 401 with, renews the token. The time a
-  # fetch took comes back too, as the call's outbound time.
-  defp with_token(request, %{authorize: true}, rejected) do
-    with :ok <- licensed(request),
-         {:ok, profile} <- profile_for(request),
-         :ok <- not_own_fetch(request, profile) do
-      case AuthTokenCache.authorize_timed(request.headers, request.tenant_id, profile, nil,
-             renew: rejected,
-             trace_id: Map.get(request, :trace_id)
-           ) do
-        {{:ok, headers}, time_us} ->
-          sent = %{request | headers: headers} |> Map.put(:redact_credentials, true)
-          {:ok, sent, profile, time_us}
+  # for its URL (`Plugin.Provisional.Credentials.for_call/3`, the profile a
+  # replay to that URL would use) in its `Authorization` header, and is
+  # recorded with its credentials redacted (`redact_credentials?`). Only the
+  # copy that is sent holds the token: the step's records, its fingerprint
+  # and its error take the request as the step built it. No profile, no
+  # licence for profiles, no token, or a call made on the profile's own
+  # token request, and the call is not sent: `auth_failed`. `rejected`, the
+  # Authorization value a first call was answered 401 with, renews the
+  # token. The time a fetch took comes back too, as the call's outbound
+  # time.
+  defp with_token(request, %{authorize: true}, context, rejected) do
+    case Credentials.for_call(context, Outbound.unstamp(request.url), renew: rejected) do
+      {:ok, %{value: value, outbound_us: time_us}} ->
+        sent = %{
+          request
+          | headers: put_authorization(request.headers, value),
+            redact_credentials?: true
+        }
 
-        {{:error, detail}, time_us} ->
-          {:error, "auth_failed",
-           "no token from auth profile #{inspect(profile.name)}: #{detail}", request, time_us}
-      end
+        {:ok, sent, true, time_us}
+
+      {:error, message} ->
+        {:error, "auth_failed", message, request}
+
+      {:error, message, time_us} ->
+        {:error, "auth_failed", message, request, time_us}
     end
   end
 
-  defp with_token(request, _opts, _rejected), do: {:ok, request, nil, 0}
+  defp with_token(request, _opts, _context, _rejected), do: {:ok, request, false, 0}
 
-  # On the proxy's own token request for the profile (`token_fetch`, its
-  # token endpoint on a host whose pipeline makes this call) the token is
-  # the one that request is fetching: the cache would park this call on
-  # that very fetch, which waits for this pipeline, until the step's
-  # timeout ended both. The call fails at once instead.
-  defp not_own_fetch(
-         %{token_fetch: %{profile_id: id, environment_id: nil}} = request,
-         %{id: id} = profile
-       ),
-       do:
-         {:error, "auth_failed",
-          "the exchange is auth profile #{inspect(profile.name)}'s own token request, " <>
-            "so a call cannot wait for that token", request}
+  # The token's value in the first Authorization header, kept as the step
+  # spelled it; any other Authorization header dropped; added when there
+  # is none.
+  defp put_authorization(headers, value) do
+    {reversed, replaced?} =
+      Enum.reduce(headers, {[], false}, fn {name, current}, {acc, replaced?} ->
+        cond do
+          not authorization?(name) -> {[{name, current} | acc], replaced?}
+          replaced? -> {acc, true}
+          true -> {[{name, value} | acc], true}
+        end
+      end)
 
-  defp not_own_fetch(_request, _profile), do: :ok
-
-  # Auth profiles are a licensed feature: without it no profile applies
-  # (`AuthHostMatcher`), and the step says why rather than naming a profile
-  # that exists.
-  defp licensed(request) do
-    if Licensing.feature_enabled?(:auth_profiles),
-      do: :ok,
-      else:
-        {:error, "auth_failed",
-         "authorize needs auth profiles, which this installation is not licensed for", request}
+    headers = Enum.reverse(reversed)
+    if replaced?, do: headers, else: headers ++ [{"Authorization", value}]
   end
 
-  defp profile_for(request) do
-    case AuthHostMatcher.match_url(request.tenant_id, WireSecrets.unstamp(request.url)) do
-      {:ok, profile} ->
-        {:ok, profile}
-
-      :nomatch ->
-        {:error, "auth_failed",
-         "no enabled auth profile applies to #{call_details(request)["url"]}", request}
-    end
-  end
+  defp authorization?(name), do: String.downcase(name) == "authorization"
 
   # A 401 to a call that carried a profile's token: the token may have been
   # revoked before it expired, so the call is made once more with a new one
@@ -1121,7 +1045,8 @@ defmodule AlterneraProxy.Plugins.Request do
          _request,
          _sent,
          _opts,
-         _profile,
+         _context,
+         _authorized?,
          _deadline,
          token_us
        ),
@@ -1132,14 +1057,14 @@ defmodule AlterneraProxy.Plugins.Request do
          request,
          sent,
          opts,
-         profile,
+         context,
+         true = _authorized?,
          deadline,
          token_us
-       )
-       when not is_nil(profile) do
-    case with_token(request, opts, authorization_value(sent.headers)) do
-      {:ok, renewed, _profile, time_us} ->
-        {result, calls} = renewed_attempts(renewed, opts, deadline, calls)
+       ) do
+    case with_token(request, opts, context, authorization_value(sent.headers)) do
+      {:ok, renewed, _authorized?, time_us} ->
+        {result, calls} = renewed_attempts(renewed, opts, context, deadline, calls)
         {result, calls, token_us + time_us}
 
       {:error, "auth_failed", _message, _request, time_us} ->
@@ -1150,13 +1075,22 @@ defmodule AlterneraProxy.Plugins.Request do
     end
   end
 
-  defp renewed({result, calls}, _request, _sent, _opts, _profile, _deadline, token_us),
-    do: {result, calls, token_us}
+  defp renewed(
+         {result, calls},
+         _request,
+         _sent,
+         _opts,
+         _context,
+         _authorized?,
+         _deadline,
+         token_us
+       ),
+       do: {result, calls, token_us}
 
   # The renewed call's attempts are numbered after the first round's in the
   # step's calls, and get the retry policy's attempts of their own.
-  defp renewed_attempts(request, opts, deadline, calls) do
-    {result, renewed_calls} = attempts(request, opts, deadline, 1, [])
+  defp renewed_attempts(request, opts, context, deadline, calls) do
+    {result, renewed_calls} = attempts(request, opts, context, deadline, 1, [])
     offset = length(calls)
     renumbered = Enum.map(renewed_calls, &Map.update!(&1, :attempt, fn n -> n + offset end))
     {result, renumbered ++ calls}
@@ -1178,17 +1112,16 @@ defmodule AlterneraProxy.Plugins.Request do
   # text around the templates is sent as written.
   # A `${…}` placeholder or a tenant variable (`{{NAME}}`,
   # `{{secret.NAME}}`): each resolved and encoded on its own.
-  @path_template ~r/\$\{[^}]*\}|\{\{(?:secret\.)?[A-Z0-9_]+\}\}/
-
-  defp resolve_path(path, view) do
+  defp resolve_path(inputs, opts) do
     parts =
-      Regex.split(@path_template, path, include_captures: true)
+      inputs
+      |> Inputs.resolve_each(["url"])
       |> Enum.map(fn
-        "${path." <> _ = template -> {:segment, Template.resolve(template, view)}
-        "${" <> _ = template -> {:value, Template.resolve(template, view)}
-        "{{" <> _ = template -> {:value, Template.resolve(template, view)}
-        text -> {:text, text}
+        {:reference, "${path." <> _, value} -> {:segment, value}
+        {:reference, _reference, value} -> {:value, value}
+        {:text, text} -> {:text, text}
       end)
+      |> without_origin(opts.origin)
 
     if Enum.any?(parts, &dot_segment?/1) do
       {:error, "invalid_request", "a template value in the URL holds a . or .. segment"}
@@ -1204,13 +1137,20 @@ defmodule AlterneraProxy.Plugins.Request do
     end
   end
 
+  # The URL's scheme, host and port hold no template (`init/1`): its first
+  # text starts with them, and what follows is the path and query.
+  defp without_origin([{:text, text} | rest], origin),
+    do: [{:text, String.replace_prefix(text, origin, "")} | rest]
+
+  defp without_origin(parts, _origin), do: parts
+
   # The path as the step's records show it: a secret reference percent-
   # encoded by `resolve_path/2` shown as the setting writes it,
   # `{{secret.NAME}}`, without the exchange's token. The call itself goes
   # out stamped and encoded; the door it reaches resolves either form
   # (`Pipelines.WireSecrets`).
   defp shown_path(path),
-    do: Regex.replace(@encoded_reference, WireSecrets.unstamp(path), "{{secret.\\1}}")
+    do: Regex.replace(@encoded_reference, Outbound.unstamp(path), "{{secret.\\1}}")
 
   defp dot_segment?({:value, value}),
     do: Enum.any?(String.split(value, "/"), &(&1 in [".", ".."]))
@@ -1225,13 +1165,13 @@ defmodule AlterneraProxy.Plugins.Request do
   # encoded too (`x/y` goes out as `x%2Fy`, decision D4).
   defp encode_segment(value), do: URI.encode(value, &URI.char_unreserved?/1)
 
-  defp outgoing_body(nil, _view), do: {:ok, <<>>, nil}
+  defp outgoing_body(_inputs, nil), do: {:ok, <<>>, nil}
 
   # A whole body held in a file goes as its handle: `ForwardCall` sends it
   # a chunk at a time. The file is the exchange's held body, released by
   # the codec that spooled it, never by the call.
-  defp outgoing_body(source, view) do
-    case Location.read(source, view) do
+  defp outgoing_body(inputs, source) do
+    case Inputs.read(inputs, source) do
       {:ok, {:file, _path, _size} = body} ->
         {:ok, body, nil}
 
@@ -1249,8 +1189,17 @@ defmodule AlterneraProxy.Plugins.Request do
     end
   end
 
-  defp outgoing_headers(headers, content_type, view) do
-    resolved = Enum.map(headers, fn {name, value} -> {name, Template.resolve(value, view)} end)
+  # Each value resolved by its stored place, the template `signature/2`
+  # declares; a value without a reference is sent as it is.
+  defp outgoing_headers(inputs, headers, content_type) do
+    resolved =
+      headers
+      |> Enum.with_index()
+      |> Enum.map(fn {{name, value}, index} ->
+        if references?(value),
+          do: {name, Inputs.resolve(inputs, ["headers", index, "value"])},
+          else: {name, value}
+      end)
 
     has_type? = Enum.any?(resolved, fn {name, _} -> String.downcase(name) == "content-type" end)
 
@@ -1263,10 +1212,12 @@ defmodule AlterneraProxy.Plugins.Request do
   # becomes the body the exchange holds (spooled past the threshold), so
   # the step's pipeline's body limit raises it (0: no limit); a JSON path
   # or a variable is read whole into memory, so it stays at
-  # `ForwardCall.max_response_bytes/0` (16 MiB), as does a pipeline
+  # `Outbound.max_response_bytes/0` (16 MiB), as does a pipeline
   # without a limit or with a smaller one.
+  defp references?(value), do: String.contains?(value, "${") or String.contains?(value, "{{")
+
   defp response_cap(target, context) do
-    default = ForwardCall.max_response_bytes()
+    default = Outbound.max_response_bytes()
 
     case {whole_body?(target), Map.get(context, :body_max_bytes)} do
       {true, 0} -> :infinity
@@ -1303,15 +1254,15 @@ defmodule AlterneraProxy.Plugins.Request do
 
   ## Attempts, statuses and redirects
 
-  defp attempts(request, opts, deadline, attempt, calls) do
-    {result, calls} = follow(request, opts, deadline, attempt, 0, calls)
+  defp attempts(request, opts, context, deadline, attempt, calls) do
+    {result, calls} = follow(request, opts, context, deadline, attempt, 0, calls)
 
     if attempt < opts.retry.max_attempts and retry?(result, opts.retry.on) do
       delay = max(delay_ms(opts.retry, attempt), retry_after_ms(result))
 
       if remaining(deadline) > delay do
         Process.sleep(delay)
-        attempts(request, opts, deadline, attempt + 1, calls)
+        attempts(request, opts, context, deadline, attempt + 1, calls)
       else
         {result, calls}
       end
@@ -1320,83 +1271,109 @@ defmodule AlterneraProxy.Plugins.Request do
     end
   end
 
-  defp follow(request, opts, deadline, attempt, hops, calls) do
-    started = System.monotonic_time(:microsecond)
-
+  # One attempt (`Outbound.call/3`), past the guards of the containers
+  # around the step (`Pipelines.Guards`): what came back is reported to
+  # them, and the time waiting for a turn is on the call's record. A call
+  # that never left (refused, or out of time waiting for its turn) is no
+  # call of the step's.
+  defp follow(request, opts, context, deadline, attempt, hops, calls) do
     case remaining(deadline) do
       0 ->
-        {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
-
-      left ->
-        case CallAdapter.enter_all(Map.get(opts, :guards, []), guard_context(opts, left)) do
-          {:ok, passes} ->
-            waited_us = System.monotonic_time(:microsecond) - started
-            send_attempt(request, opts, deadline, attempt, hops, calls, passes, waited_us)
-
-          {:error, type, message, %{} = refusal} ->
-            {{:error, type, message, refusal}, calls}
-        end
-    end
-  end
-
-  defp guard_context(opts, left), do: %{tenant_id: Map.get(opts, :tenant_id), time_left_ms: left}
-
-  # One attempt, past the guards of the containers around the step
-  # (`Pipelines.Guards`): what came back is reported to them, and the
-  # time waiting for a turn is on the call's record.
-  defp send_attempt(request, opts, deadline, attempt, hops, calls, passes, waited_us) do
-    case remaining(deadline) do
-      0 ->
-        CallAdapter.leave_all(passes, :not_sent, %{})
         {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
 
       left ->
         started = System.monotonic_time(:microsecond)
 
         result =
-          OutboundCall.forward_call().request(Map.put(request, :timeout_ms, left),
-            cap: opts.response_cap
+          Outbound.call(context, request,
+            as: {:proxy_user, request.proxy_user_id},
+            timeout_ms: left,
+            cap: opts.response_cap,
+            send_traceparent: trace_choice(opts),
+            redact_credentials?: request.redact_credentials?,
+            references: request.references
           )
 
-        CallAdapter.leave_all(passes, guard_outcome(result), %{})
-        time_us = System.monotonic_time(:microsecond) - started
-        record = call_record(request, result, attempt, time_us)
-
-        record =
-          if waited_us >= 1000,
-            do: Map.put(record, :waited_ms, div(waited_us, 1000)),
-            else: record
-
-        calls = [record | calls]
-
-        case result do
-          {:ok, response} -> settle(response, request, opts, deadline, attempt, hops, calls)
-          {:error, type, message} -> {{:error, type, message, error_status(type)}, calls}
-          {:error, type, message, %{}} -> {{:error, type, message, error_status(type)}, calls}
-        end
+        spent_us = System.monotonic_time(:microsecond) - started
+        sent(result, request, opts, context, deadline, {attempt, hops}, calls, spent_us)
     end
   end
 
-  defp guard_outcome({:ok, response}), do: {:response, response.status, response.headers}
-  defp guard_outcome({:error, type, _message}), do: {:error, type}
-  defp guard_outcome({:error, type, _message, _call}), do: {:error, type}
+  defp sent(
+         {:error, "timeout", _message, %{sent: false}},
+         _request,
+         _opts,
+         _context,
+         _deadline,
+         _at,
+         calls,
+         _us
+       ),
+       do: {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
+
+  defp sent(
+         {:error, type, message, %{sent: false} = refusal},
+         _request,
+         _opts,
+         _context,
+         _deadline,
+         _at,
+         calls,
+         _us
+       ),
+       do: {{:error, type, message, Map.take(refusal, [:status, :retry_after_ms])}, calls}
+
+  defp sent(result, request, opts, context, deadline, {attempt, hops}, calls, spent_us) do
+    waited_us = waited_us(result)
+    record = call_record(request, result, attempt, spent_us - waited_us)
+
+    record =
+      if waited_us >= 1000,
+        do: Map.put(record, :waited_ms, div(waited_us, 1000)),
+        else: record
+
+    calls = [record | calls]
+
+    case result do
+      {:ok, response} ->
+        settle(
+          Map.delete(response, :waited_us),
+          request,
+          opts,
+          context,
+          deadline,
+          {attempt, hops},
+          calls
+        )
+
+      {:error, type, message} ->
+        {{:error, type, message, error_status(type)}, calls}
+
+      {:error, type, message, %{}} ->
+        {{:error, type, message, error_status(type)}, calls}
+    end
+  end
+
+  defp waited_us({:ok, response}), do: Map.get(response, :waited_us, 0)
+  defp waited_us({:error, _type, _message, details}), do: Map.get(details, :waited_us, 0)
+  defp waited_us(_result), do: 0
 
   # The pause a 429 or 503 asks for before the next attempt; 0 for any other.
   defp retry_after_ms({:error, "http_status", _message, status, response}),
-    do: Guards.retry_after_ms({:response, status, response.headers}) || 0
+    do: Outbound.retry_after_ms(status, response.headers) || 0
 
   defp retry_after_ms(_result), do: 0
 
   # A response that is not the step's result gives up its body: one the
   # call spooled to a file (`Proxy.ForwardCall`) is removed.
-  defp settle(%{status: status} = response, request, opts, deadline, attempt, hops, calls) do
+  defp settle(%{status: status} = response, request, opts, context, deadline, at, calls) do
     cond do
       success?(status, opts.success_statuses) ->
         {decoded(response, opts), calls}
 
       status in @redirect_statuses and opts.follow_redirects ->
         release_body(response)
-        redirect(response, request, opts, deadline, attempt, hops, calls)
+        redirect(response, request, opts, context, deadline, at, calls)
 
       true ->
         response = keep_error_body(response, opts)
@@ -1423,7 +1400,7 @@ defmodule AlterneraProxy.Plugins.Request do
   # records show it, so a secret reference is the reference, split into
   # scheme, host, port and path, and the query by name.
   defp call_details(request) do
-    uri = request |> Map.get(:shown_url, request.url) |> WireSecrets.unstamp() |> URI.parse()
+    uri = request |> Map.get(:shown_url, request.url) |> Outbound.unstamp() |> URI.parse()
     host = if uri.host && String.contains?(uri.host, ":"), do: "[#{uri.host}]", else: uri.host
 
     %{
@@ -1569,7 +1546,7 @@ defmodule AlterneraProxy.Plugins.Request do
   # Read while a failure is reported, so it never raises: a tenant whose
   # setting cannot be read gets the default cap.
   defp error_body_cap(tenant_id) do
-    Error.max_body_bytes(Settings.get_body_inspect_max_bytes(tenant_id))
+    Error.max_body_bytes(Host.body_inspect_max_bytes(tenant_id))
   rescue
     error ->
       Logger.warning(
@@ -1586,11 +1563,19 @@ defmodule AlterneraProxy.Plugins.Request do
   # Only to the same origin: a call that carries an auth profile's token
   # (`authorize`) sends the token with every hop, so a redirect elsewhere
   # must never be followed.
-  defp redirect(response, request, opts, deadline, attempt, hops, calls) do
+  defp redirect(response, request, opts, context, deadline, {attempt, hops}, calls) do
     with true <- hops < @max_redirects,
          {:ok, url} <- redirect_url(request.url, response.headers),
          true <- same_origin?(url, request.url) do
-      follow(redirected(request, url, response.status), opts, deadline, attempt, hops + 1, calls)
+      follow(
+        redirected(request, url, response.status),
+        opts,
+        context,
+        deadline,
+        attempt,
+        hops + 1,
+        calls
+      )
     else
       false ->
         {{:error, "http_status",
@@ -1690,6 +1675,7 @@ defmodule AlterneraProxy.Plugins.Request do
       case result do
         {:ok, response} -> {response.status, response.exchange_id}
         {:error, _type, _message, %{exchange_id: exchange_id}} -> {nil, exchange_id}
+        {:error, _type, _message, _details} -> {nil, nil}
         {:error, _type, _message} -> {nil, nil}
       end
 
@@ -1723,41 +1709,6 @@ defmodule AlterneraProxy.Plugins.Request do
 
   @impl true
   def editor, do: {:builtin, :request}
-
-  # The URL's path and query and the header values take the tenant's
-  # variables, secrets included: the call goes to the service. The URL as a
-  # whole is checked, so a reference in its authority is refused by `init/1`
-  # rather than reported here.
-  @impl true
-  def templates(settings) when is_map(settings) do
-    url = Map.get(settings, "url")
-
-    headers =
-      for %{"value" => value} <- List.wrap(Map.get(settings, "headers")),
-          is_binary(value),
-          do: value
-
-    [url | headers]
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&{&1, :secret})
-  end
-
-  def templates(_settings), do: []
-
-  @impl true
-  def exchange_templates(settings) when is_map(settings) do
-    headers =
-      for %{"name" => name, "value" => value} <- List.wrap(Map.get(settings, "headers")),
-          is_binary(value),
-          do: {"header #{name}", value}
-
-    case Map.get(settings, "url") do
-      url when is_binary(url) -> [{"URL", url} | headers]
-      _none -> headers
-    end
-  end
-
-  def exchange_templates(_settings), do: []
 
   # The call's own failures (`error_status/1`), its refusals before sending
   # and, with the settings that make them possible, a status outside
@@ -1795,6 +1746,11 @@ defmodule AlterneraProxy.Plugins.Request do
         key: "url",
         type: :string,
         required: true,
+        # The whole URL is one template: its path and query take the
+        # tenant's variables, secrets included, and its authority holds
+        # none (`init/1`).
+        role: :template,
+        template_label: "URL",
         description:
           "The URL called, http:// or https://. Its scheme, host and port are fixed; the path and query may hold templates (`${var.name}`, `${path}`, `${path.name}` for a value of the pipeline's path template, its `/` encoded too) and tenant variables (`{{NAME}}`, `{{secret.NAME}}`), each value percent-encoded."
       },
@@ -1816,11 +1772,12 @@ defmodule AlterneraProxy.Plugins.Request do
           ]
         }
       },
-      Location.schema_field(
-        "source",
+      "source"
+      |> Location.schema_field(
         "The body sent with the call. A value that is not text is sent as JSON. Without one the call has no body.",
         false
-      ),
+      )
+      |> Map.put(:role, :location),
       Location.schema_field(
         "target",
         "Where the response body is written: a whole body as it came, a JSON path or a variable as JSON when the body is JSON. Required unless `targets` is given.",

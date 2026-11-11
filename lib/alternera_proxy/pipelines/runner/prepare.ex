@@ -279,8 +279,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   # The steps of the sections a call runs (`flow.call`) may each be the
   # last that produces a value, the call's result (`run_callee/4`): each
-  # keeps its default output on the frame (`result?`), and a Request keeps
-  # its body to give it (`keep_body?`). The flow's own sides are not
+  # keeps its default output on the frame (`result?`), which the runner
+  # hands a step as every output read (`context.outputs_read`), so a
+  # Request keeps its body to give it. The flow's own sides are not
   # touched: outside a call nothing reads a result. This is safe because
   # `prepare_sections/2` prepares the `call` lists on their own; were they
   # ever to share prepared nodes with `request` or `response`, the marks
@@ -313,9 +314,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp as_result(%{type: type} = node) when type in [:cache, :throttle, :circuit_breaker],
     do: %{node | steps: Enum.map(node.steps, &as_result/1)}
-
-  defp as_result(%{plugin: "request", opts: %{} = opts} = step),
-    do: %{step | opts: Map.put(opts, :keep_body?, true)} |> Map.put(:result?, true)
 
   defp as_result(%{plugin: _plugin} = step), do: Map.put(step, :result?, true)
   defp as_result(other), do: other
@@ -353,8 +351,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   # Each prepared step whose outputs a later step reads carries what is
   # read (`reads_of`, `StepOutputs.read_of/2`), so the runner keeps its
-  # `body` and `outputs` only then; a Request whose body is read keeps it
-  # (`keep_body?` in its options) instead of releasing it unread.
+  # `body` and `outputs` only then, and tells the step so
+  # (`context.outputs_read`): a Request whose body is read keeps it instead
+  # of releasing it unread.
   defp with_step_reads(prepared, refs) when refs == %{}, do: prepared
 
   defp with_step_reads(%{flow: flow, on_error: on_error} = prepared, refs) do
@@ -420,11 +419,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         step
 
       read ->
-        step = Map.put(step, :reads_of, read)
-
-        if step.plugin == "request" and is_map(step.opts) and StepOutputs.reads?(read, "body"),
-          do: %{step | opts: Map.put(step.opts, :keep_body?, true)},
-          else: step
+        Map.put(step, :reads_of, read)
     end
   end
 
