@@ -144,12 +144,16 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCacheTest do
     assert {:ok, _, _} = check(%{"before" => [cache([append("a")], %{"key" => "${body}"})]})
   end
 
-  test "disabled is stored as enabled: false" do
+  test "disabled is not a setting: a container is switched off by its own enabled" do
+    assert [message] =
+             messages(check(%{"before" => [cache([step("a")], %{"disabled" => true})]}))
+
+    assert message =~ "disabled"
+
     assert {:ok, %{"before" => [node]}, _} =
-             check(%{"before" => [cache([step("a")], %{"disabled" => true})]})
+             check(%{"before" => [Map.put(cache([step("a")]), "enabled", false)]})
 
     assert node["enabled"] == false
-    refute Map.has_key?(node, "disabled")
   end
 
   test "a key reading a variable nothing before it writes is a warning (Q1)" do

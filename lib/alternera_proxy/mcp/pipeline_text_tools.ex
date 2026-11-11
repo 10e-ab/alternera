@@ -348,24 +348,10 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         do: word
   end
 
-  defp steps(nodes) when is_list(nodes) do
-    Enum.flat_map(nodes, fn
-      %{"plugin" => _plugin} = step ->
-        [step]
-
-      %{} = node ->
-        branches = Enum.flat_map(node["branches"] || [], &branch_steps/1)
-        steps((node["steps"] || []) ++ (node["catch"] || []) ++ branches)
-
-      _other ->
-        []
-    end)
-  end
-
+  # Every step at any depth: inside choices, trys and their catches,
+  # around containers and inline For each loops.
+  defp steps(nodes) when is_list(nodes), do: Node.steps_in(nodes)
   defp steps(_nodes), do: []
-
-  defp branch_steps(%{} = branch), do: branch["steps"] || []
-  defp branch_steps(_other), do: []
 
   defp parts(%{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}, side)
        when is_list(rewrites) do

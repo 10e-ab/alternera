@@ -202,6 +202,60 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypesTest do
                  type: continue
              """
     end
+
+    test "a parked loop loses its steps; an inline: true outside a loop stays" do
+      text = """
+      before:
+        - id: each
+          plugin: for_each
+          configuration:
+            inline: false
+            each:
+              in: request_body
+          steps:
+            - id: ask
+              plugin: request
+        - id: other
+          plugin: something
+          configuration:
+            inline: true
+      """
+
+      assert @migration.text(text, :up) == """
+             before:
+               - id: each
+                 type: for_each
+                 configuration:
+                   each:
+                     in: request_body
+               - id: other
+                 plugin: something
+                 configuration:
+                   inline: true
+             """
+    end
+
+    test "only the loop's own flag goes, not one of a loop inside it" do
+      text = """
+      before:
+        - plugin: for_each
+          steps:
+            - plugin: for_each
+              configuration:
+                inline: false
+              steps:
+                - plugin: request
+          configuration:
+            inline: true
+      """
+
+      assert @migration.text(text, :up) == """
+             before:
+               - type: for_each
+                 steps:
+                   - type: for_each
+             """
+    end
   end
 
   describe "run/2" do

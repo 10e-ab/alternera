@@ -56,6 +56,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
+  alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.GuardText
 
@@ -491,7 +492,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   defp step_fields(node, disabled?) do
     plugin_id = to_string(Node.step_kind(node))
-    settings = node |> settings() |> loop_mode(node)
+    settings = node |> settings() |> EditorTree.loop_mode(node)
 
     case StepKinds.fetch(plugin_id) do
       {:ok, plugin} ->
@@ -696,18 +697,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     case field(node, :settings) do
       %{} = settings -> settings
       _none -> %{}
-    end
-  end
-
-  # A For each's mode as its step editor reads it (`CallEditor`): inline
-  # when it holds steps, a pipeline when a draft keeps its steps parked
-  # (`EditorTree` marks it the same way). The stored form has no mark.
-  defp loop_mode(settings, node) do
-    cond do
-      Node.step_kind(node) != "for_each" -> settings
-      Node.inline_loop?(node) -> Map.put(settings, "inline", true)
-      is_list(field(node, :parked_steps)) -> Map.put(settings, "inline", false)
-      true -> settings
     end
   end
 

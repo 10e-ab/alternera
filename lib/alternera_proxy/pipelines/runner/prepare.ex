@@ -556,7 +556,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       type: :cache,
       id: Node.id(node) || path,
       path: path,
-      disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
+      disabled: Node.disabled?(node),
       waits?: false,
       key: node_get(node, "key") || CacheKey.default(),
       ttl: integer_setting(node_get(node, "ttl")),
@@ -672,19 +672,19 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       :around ->
         # The save check refuses an around whose plugin holds nothing.
         Logger.error("Pipeline around container names no holding plugin: #{inspect(node)}")
-        prepare_node(nil, path, ctx, passed)
+        {unavailable_at(path, ctx, "around names no plugin that holds its steps"), passed}
     end
   end
 
   defp prepare_node(other, path, ctx, passed) do
     Logger.warning("Pipeline step is not an object: #{inspect(other)}")
+    {unavailable_at(path, ctx, "step is not an object"), passed}
+  end
 
-    step =
-      nil
-      |> unavailable(nil, nil, nil, ["step is not an object"])
-      |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
-
-    {step, passed}
+  defp unavailable_at(path, ctx, reason) do
+    nil
+    |> unavailable(nil, nil, nil, [reason])
+    |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
   end
 
   # A choice after a body step waits for the body (`waits?`): the head
@@ -843,7 +843,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        path: path,
        section: ctx.section,
        side: ctx.side,
-       disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
+       disabled: Node.disabled?(node),
        waits?: waits?,
        key: key,
        ttl: integer_setting(node_get(node, "ttl")),

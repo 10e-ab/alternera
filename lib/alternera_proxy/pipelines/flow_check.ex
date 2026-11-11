@@ -123,7 +123,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   @choice_keys ~w(id type description enabled branches otherwise)
   @try_keys ~w(id type description enabled steps catches)
-  @cache_keys ~w(id type description enabled disabled key ttl store skip_lookup_when store_when wait_ms limits response steps)
+  @cache_keys ~w(id type description enabled key ttl store skip_lookup_when store_when wait_ms limits response steps)
   @cache_limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
   @max_ttl_seconds 31_536_000
   @max_wait_ms 60_000
@@ -1153,18 +1153,15 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           {[], [err(ctx, node, path, "a cache's steps must be a list")]}
       end
 
-    disabled? = Map.get(node, "disabled") == true
-
     kept =
       if response_cache?(node, ctx),
-        do: @cache_keys -- ["disabled"],
-        else: @cache_keys -- ["disabled", "response"]
+        do: @cache_keys,
+        else: @cache_keys -- ["response"]
 
     node =
       node
       |> Map.take(kept)
       |> Map.merge(%{"type" => "cache", "steps" => steps})
-      |> then(fn node -> if disabled?, do: Map.put(node, "enabled", false), else: node end)
       |> normalize_identity()
 
     {node, errors ++ step_errors}
@@ -1209,11 +1206,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
          ], Map.delete(node, "response")}
       end
 
-    disabled =
-      if Map.has_key?(node, "disabled") and not is_boolean(Map.get(node, "disabled")),
-        do: "disabled must be true or false"
-
-    (own ++ [disabled])
+    own
     |> Enum.reject(&is_nil/1)
     |> Enum.concat(cache_settings_errors(settings))
     |> Enum.map(&err(ctx, node, path, &1))

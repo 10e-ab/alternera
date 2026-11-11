@@ -384,18 +384,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
-  # A For each runs its own steps when it holds a list and names no
-  # pipeline; with both, the list is parked (see the moduledoc). The
-  # editor marks the first `"inline"` in its settings, which the stored
-  # form leaves out (`stored_node/3`).
-  defp editor_settings(%{"type" => "for_each", "steps" => steps} = step) when is_list(steps),
-    do: Map.put(Node.settings(step), "inline", true)
+  defp editor_settings(step), do: loop_mode(Node.settings(step), step)
 
-  defp editor_settings(%{"type" => "for_each", "parked_steps" => steps} = step)
-       when is_list(steps),
-       do: Map.put(Node.settings(step), "inline", false)
+  @doc """
+  `settings` with a For each's mode marked as its step editor
+  (`CallEditor`) reads it: `"inline" => true` when `node` holds steps,
+  `false` when a draft keeps them parked (see the moduledoc). The stored
+  form has no mark; `stored_node/3` leaves it out. Any other node's
+  settings are returned as they are. The flow graph marks its step
+  editor through this too.
+  """
+  @spec loop_mode(map(), map()) :: map()
+  def loop_mode(settings, node) do
+    cond do
+      Node.step_kind(node) != "for_each" ->
+        settings
 
-  defp editor_settings(step), do: Node.settings(step)
+      Node.inline_loop?(node) ->
+        Map.put(settings, "inline", true)
+
+      is_list(Map.get(node, "parked_steps", Map.get(node, :parked_steps))) ->
+        Map.put(settings, "inline", false)
+
+      true ->
+        settings
+    end
+  end
 
   defp with_inline_steps(step, %{"steps" => steps}, section, skipped) when is_list(steps),
     do: Map.put(step, :steps, editor_nodes(steps, inline_side(section), skipped))
