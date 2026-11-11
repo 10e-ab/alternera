@@ -1,27 +1,42 @@
-defmodule AlterneraProxy.Plugins.Transform.HeadTest do
+defmodule AlterneraProxy.Plugins.RewriteHeadTest do
   @moduledoc """
-  Unit tests for the Transform.Head module.
-  Tests request and response transformations.
+  What a Rewrite step does to the head of a request or a response: protocol,
+  host, URL, path, query and header rewrites, each step run by the runner
+  as a pipeline runs it (`Pipelines.Runner`), its writes applied there.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Transform
+  alias AlterneraProxy.Pipelines.Runner
 
-  # Applies each map's `request_transformations` in turn, prepared the way a
-  # Rewrite step prepares them (`Transform.Head.prepare/1`).
-  defp apply_request_rules(request, rules) do
-    Enum.reduce(rules, request, fn rule, acc ->
-      Transform.Head.apply_request(acc, Transform.Head.prepare(rule.request_transformations))
-    end)
+  # Each map's rewrites as one Rewrite step, the steps in turn in one
+  # pipeline; a map with none adds no step.
+  defp apply_request_rules(request, rules),
+    do: run(request, rules, :request_transformations, "request")
+
+  defp apply_response_rules(response, rules),
+    do: run(response, rules, :response_transformations, "response")
+
+  defp run(message, rules, key, direction) do
+    steps =
+      for rule <- rules, rewrites = Map.get(rule, key), rewrites not in [nil, []] do
+        %{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}
+      end
+
+    section = if direction == "request", do: :on_receive, else: :on_send
+
+    pipeline =
+      Map.merge(%{id: "p", name: "r", tenant_id: nil}, Runner.prepare(%{section => steps}))
+
+    %Runner.Result{status: :cont, message: message} =
+      if direction == "request",
+        do: Runner.run_request(pipeline, message),
+        else: Runner.run_response([pipeline], message, Runner.exchange(%{headers: %{}}))
+
+    # The runner's own bookkeeping is not the rewrite's.
+    Map.delete(message, :pipeline_state)
   end
 
-  defp apply_response_rules(response, rules) do
-    Enum.reduce(rules, response, fn rule, acc ->
-      Transform.Head.apply_response(acc, Transform.Head.prepare(rule.response_transformations))
-    end)
-  end
-
-  describe "apply_request/2" do
+  describe "a request step" do
     test "applies no transformations when pipelines have none" do
       request = %{
         method: "GET",
@@ -152,7 +167,8 @@ defmodule AlterneraProxy.Plugins.Transform.HeadTest do
              "expected exactly one Host header preserving original case, got #{inspect(host_keys)}"
 
       assert result.headers["host"] == "localhost:8110"
-      assert result.host == "localhost:8110"
+      assert result.host == "localhost"
+      assert result.port == 8110
     end
 
     test "applies host rewrite with port" do
@@ -172,7 +188,8 @@ defmodule AlterneraProxy.Plugins.Transform.HeadTest do
 
       result = apply_request_rules(request, pipelines)
       assert result.url == "http://backend.internal:9090/test"
-      assert result.host == "backend.internal:9090"
+      assert result.host == "backend.internal"
+      assert result.port == 9090
       assert result.headers["Host"] == "backend.internal:9090"
     end
 
@@ -334,7 +351,7 @@ defmodule AlterneraProxy.Plugins.Transform.HeadTest do
     end
   end
 
-  describe "apply_response/2" do
+  describe "a response step" do
     test "applies no transformations when pipelines have none" do
       response = %{
         status: 200,

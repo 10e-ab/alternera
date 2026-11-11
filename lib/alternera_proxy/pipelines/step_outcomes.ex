@@ -38,7 +38,8 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     :caught,
     :cache,
     :time_us,
-    :reductions
+    :reductions,
+    :written
   ]
 
   @doc """
@@ -174,7 +175,9 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   `reductions` (its reductions alike, `Plugin.Provisional.Reductions`), the
   plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a cache container's `cache`
-  (`status`, `key`, `age_s`, `reason`, `skipped_write`), a call's nested `calls`, the
+  (`status`, `key`, `age_s`, `reason`, `skipped_write`), the step's Changes
+  record (`written`, `Pipelines.Runner`'s, each value already cut; redacted
+  when recorded), a call's nested `calls`, the
   entries a lenient load skipped, and the variables after a step that
   wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
   redacted when the execution is recorded, `StepVars.redact_summary/3`),

@@ -1,15 +1,14 @@
 defmodule AlterneraProxy.Plugins.RewriteCrashTest do
   @moduledoc """
   A rewrite that raises is the step's failure: the runner records the step
-  `crashed` and its error policy decides what follows. `Transform.Head`
-  used to rescue the raise and return the message unchanged, and the step
-  was then recorded as applied with every rewrite listed.
+  `crashed` and its error policy decides what follows; none of its writes
+  apply. The plugin once rescued the raise and returned the message
+  unchanged, and the step was then recorded as applied.
   """
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Plugins.Rewrite
 
   @request %{
     method: "GET",
@@ -21,32 +20,26 @@ defmodule AlterneraProxy.Plugins.RewriteCrashTest do
   }
 
   # A prepared Rewrite step as the cache or a compiled module holds it, with a
-  # `rewrite_url` whose target is not a string: `init/1` refuses such a
-  # setting, so only a prepared form can carry it, and applying it raises in
-  # `URI.parse/1`.
+  # `path` rewrite whose action is none it applies: `init/1` refuses such a
+  # setting, so only a prepared form can carry it, and computing its path
+  # raises in `call/3`.
   defp crashing_rewrite(extra) do
-    rewrite = %{"type" => "rewrite_url", "target_url" => 123}
+    rewrite = %{"type" => "path", "action" => "suffix", "value" => "/x"}
 
-    Map.merge(
-      %{
-        plugin: "rewrite",
-        id: "rewrite-1",
-        path: "on_receive/0",
-        section: :on_receive,
-        module: Rewrite,
-        feature: nil,
-        opts: %{
-          direction: :request,
-          rewrites: [rewrite],
-          prepared: [{:other, "rewrite_url", rewrite}]
-        },
-        error: nil,
-        skipped: [],
-        contexts: %{},
-        needs: [:request]
-      },
-      extra
-    )
+    [step] =
+      Runner.prepare(%{
+        on_receive: [
+          %{
+            "plugin" => "rewrite",
+            "id" => "rewrite-1",
+            "settings" => %{"rewrites" => [%{"type" => "path", "action" => "prefix"}]}
+          }
+        ]
+      }).flow.request
+
+    step
+    |> Map.put(:opts, %{step.opts | rewrites: [rewrite], indexed: [{rewrite, 0}]})
+    |> Map.merge(extra)
   end
 
   defp header_step do

@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.ScopedEnv
   alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Testing.PipelineProfiles
@@ -235,11 +236,15 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   defp run_step(step, direction, body) do
     step = Map.new(step, fn {key, value} -> {to_string(key), value} end)
     {:ok, module} = PluginRegistry.fetch(step["plugin"])
-    {:ok, opts} = module.init(Map.put(step["settings"], "direction", direction))
-    context = Map.put(@step_context, :phase, :"#{direction}_body")
+    settings = Map.put(step["settings"], "direction", direction)
+    prepared = PluginTest.step!(module, settings)
+    opts = prepared.opts
+    phase = :"#{direction}_body"
+    context = Map.put(@step_context, :phase, phase)
 
+    # A plugin of phases or a call/3 one, held as the runner runs it.
     held =
-      case apply(module, :"#{direction}_body", [body, opts, context]) do
+      case PluginTest.run_step(prepared, phase, body, PluginTest.context(context)) do
         {:ok, out, _summary} -> out
         {:ok, out, _summary, _extra} -> out
       end

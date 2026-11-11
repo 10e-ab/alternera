@@ -1079,7 +1079,7 @@ read the caller through the request fact `:caller`
 `key`, the <<caller-key,caller key>>; nil, read as empty, unless the caller is a proxy user or an unmapped JWT
 caller, the same test as the access block's). On the response side a
 Rewrite reads it from the request as forwarded, with `client_cert`
-(`Transform.Head`'s response facts); the mock and test matchers see it; and the
+(the view's request, `Plugin.Template`); the mock and test matchers see it; and the
 recording carries `auth_method`, the user and who the caller was
 (<<recorded-caller>>). The headers the credentials
 were in are removed from the head first, so no step, recording or upstream

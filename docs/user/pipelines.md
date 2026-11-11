@@ -1699,7 +1699,10 @@ forwarded:
 What each one does exactly:
 
 - **Protocol Rewrite** sets the scheme. The port is swapped only between
-  the defaults, 80 for HTTP and 443 for HTTPS; any other port stays.
+  the defaults, 80 for HTTP and 443 for HTTPS; any other port stays. On a
+  [reverse site](reverse-proxy.md) only the scheme changes: the request's
+  port is the one the client came in on, and the request goes to the
+  site's upstream host and port with the new scheme.
 - **Host Rewrite** replaces the host and port and the value of the
   `Host` header, keeping the header name's casing. The scheme is kept,
   except that a target of `localhost`, a `*.internal` or a `*.local`
@@ -1713,13 +1716,12 @@ What each one does exactly:
   space or control character, or the pipeline is refused. One per step
   ("Only one URL rewrite is allowed per step").
 - **Header Manipulation** runs Add, then Set, then Remove, then Modify.
-  Add sets the header under the exact name you type, so an existing
-  header with different casing stays next to it. Set adds the header, or
-  replaces one of the same name found case-insensitively: use it when a
-  header must end up with your value whether or not the message carried
-  it (an API key). Modify only changes a header that is already there,
-  found case-insensitively. Set and Modify store the name as you typed
-  it; Remove is case-insensitive. Add, Set and Modify values are
+  Add and Set both give the header your value whether or not the message
+  carried it (an API key): a header of the same name in any casing is
+  replaced and keeps the spelling the message had, a new one takes the
+  name as you typed it. Modify only changes a header that is already
+  there, found case-insensitively. Remove is case-insensitive. Add, Set
+  and Modify values are
   templates: `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}`, `${path}`, `${client_cert.<field>}` (the verified
   [client certificate](reverse-proxy.md#client-certificates) of a reverse
@@ -1728,8 +1730,8 @@ What each one does exactly:
   `id`, `name`, `method`, `subject`, `issuer`, `groups`, `scopes`),
   `${path.<name>}` (a
   [path template](#path-templates) value),
-  [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method)
-  (empty on the response), `${var.<name>}` and `${var.<name>.<path>}`
+  [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method),
+  `${var.<name>}` and `${var.<name>.<path>}`
   (a [variable](#sources-targets-and-variables), JSON as JSON text,
   nothing when unset), `${steps.…}`, `${input.…}`, `${context.…}`,
   `${error.…}` in a catch or On error, and the tenant's
@@ -1740,9 +1742,10 @@ What each one does exactly:
   of every step but a body, which may carry JavaScript's own `${…}`, and
   a step saved before keeps running with the text as it is. A header name must be a valid one (letters, digits
   and ``!#$%&'*+-.^_`|~``, no spaces and no colon), or the pipeline is
-  refused with "is not a valid header name". A change to a request's
-  `Content-Length` or `Transfer-Encoding`, in any casing, is ignored: the
-  body is forwarded as the client framed it.
+  refused with "is not a valid header name". A change to
+  `Content-Length` or `Transfer-Encoding`, in any casing and on either
+  side, is left out: the proxy frames the body it sends. The step's
+  execution lists it as skipped.
 - **Path Rewrite** replaces the whole path with the literal you type,
   adding the leading `/` if it is missing, and keeps the query string.
   There are no capture groups or placeholders. It may not contain a
@@ -1750,7 +1753,7 @@ What each one does exactly:
   space or a control character".
 - **Query Parameters** Add sets a parameter, Remove drops it, and Modify
   sets it whether or not it exists, unlike Modify for headers. Query
-  values take tenant variables but no `${…}` placeholders.
+  values are templates as header values are.
 
 Header and query manipulations are edited as rows: **Add** under a list
 (add, set, modify or remove; set for headers only) appends a row, the
@@ -1814,7 +1817,11 @@ read: a string as it is, any other JSON value as JSON text, read back
 as JSON when it still is. A source with nothing there skips the step,
 saying which. A step that names its section's body runs on the body,
 which the proxy then holds; any other runs on the head and holds none.
-A header written to a variable, a context name or an outer pipeline
+On the request the To may also be a part of the URL (`in: url`, with
+`name` `path`, `query`, `host`, `port` or `scheme`, or none for the
+whole URL), unless the From is the request body: the request line is
+set before the body is read. The `Host` header follows a new host or
+port. A header written to a variable, a context name or an outer pipeline
 parameter is treated as that header wherever it is recorded or shown, and
 so is the step's **Result** output. When the To is a path inside a
 variable the whole variable is treated as that header, and all the
@@ -1854,6 +1861,10 @@ stored one keeps working and editing.
 | JSON remove   | Field  | Removes the field |
 | JSON rename   | Field, new field | Renames the field, or moves it: the new field is a path written the same way (`user.name` to `user.full_name`). Within one object the key keeps its place among the others, and a key of the new name already there is replaced; to any other path the value is removed and set there as JSON set does. A field that is not in the body makes the action skip |
 | JSON merge    | Value (a JSON object) | Merges the object into the body, nested objects key by key |
+
+A value and a replacement take `${…}` references (`${var.user}`,
+`${steps.lookup.body}`, `${path}`) and tenant variables, resolved as
+the step runs. A reference that does not resolve fails the step.
 
 Keys keep their order and only what the transformation names changes in
 meaning, but a JSON action writes the whole body again: whitespace goes,
@@ -4249,7 +4260,7 @@ not recorded.
 
 | Outcome       | Meaning |
 |---------------|---------|
-| `applied`     | The plugin ran. Below it, what it recorded: a Rewrite step its **transformations**, a Configuration step its **overrides** |
+| `applied`     | The plugin ran. Below it, what it changed: each header, query parameter, part of the URL, variable or body it set, added or removed, with the value before and after (masked as the exchange's are); and what it recorded, such as a Configuration step's **overrides** |
 | `unlicensed`  | The plugin's gate is not licensed; the step did not run |
 | `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
 | `failed`      | The step failed; its error type and message are shown. Under **on failure: go on** the exchange carried on without it, otherwise [the error was handled or the exchange failed closed](#when-a-step-fails) |

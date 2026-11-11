@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
 
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Rewrite
 
   defp rewrite(set),
@@ -23,6 +24,14 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
   # The settings as the runner hands them to the plugin: with the direction
   # of the step's section (`Runner.prepare/2` injects it).
   defp settings(direction, set), do: Map.put(rewrite(set)["settings"], "direction", direction)
+
+  # Whether a step asks for the exchange: its signature answers
+  # (`Plugin.Shape.flag/4`).
+  defp exchange?(direction, set) do
+    settings = settings(direction, set)
+    {:ok, opts} = Rewrite.init(settings)
+    Shape.flag(Rewrite, :exchange?, opts, Shape.extras(Rewrite, settings))
+  end
 
   defp pipeline(sections),
     do: Map.merge(%{id: "p", name: "r", tenant_id: nil}, Runner.prepare(sections))
@@ -55,14 +64,13 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
     refute Map.has_key?(response, :pipeline_vars)
   end
 
-  test "only a response step whose values name a variable asks for the exchange" do
-    {:ok, plain} = Rewrite.init(settings("response", %{"X-A" => "1"}))
-    {:ok, named} = Rewrite.init(settings("response", %{"X-A" => "${var.a}"}))
-    {:ok, request} = Rewrite.init(settings("request", %{"X-A" => "${var.a}"}))
-
-    refute Rewrite.exchange?(plain)
-    assert Rewrite.exchange?(named)
-    refute Rewrite.exchange?(request)
+  # A call/3 step reads and writes through the exchange view, so any step
+  # with a rewrite asks for it (`Plugin.Signature.exchange?/1`), whatever
+  # its values name.
+  test "a step with a rewrite asks for the exchange on either side" do
+    assert exchange?("response", %{"X-A" => "1"})
+    assert exchange?("response", %{"X-A" => "${var.a}"})
+    assert exchange?("request", %{"X-A" => "${var.a}"})
   end
 
   test "on the response, the request facts of the request as forwarded" do
@@ -100,15 +108,5 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
       refute Map.has_key?(response, :path)
       refute Map.has_key?(response, :method)
     end
-  end
-
-  test "a response step naming a request fact asks for the exchange; ${timestamp} does not" do
-    for name <- ~w(path method request_id client_ip) do
-      {:ok, opts} = Rewrite.init(settings("response", %{"X-A" => "${#{name}}"}))
-      assert Rewrite.exchange?(opts)
-    end
-
-    {:ok, timestamp} = Rewrite.init(settings("response", %{"X-A" => "${timestamp}"}))
-    refute Rewrite.exchange?(timestamp)
   end
 end

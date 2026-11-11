@@ -414,11 +414,21 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModalChangesTest do
         "summary" => %{},
         "response" => %{
           "outcome" => "applied",
-          "summary" => %{
-            "transformations" => [
-              %{"type" => "headers", "set" => %{"X-Cache" => "HIT"}, "remove" => ["server"]}
-            ]
-          }
+          "summary" => %{},
+          "written" => [
+            %{
+              "at" => %{"in" => "response_headers", "name" => "X-Cache"},
+              "op" => "set",
+              "old" => nil,
+              "new" => "HIT"
+            },
+            %{
+              "at" => %{"in" => "response_headers", "name" => "server"},
+              "op" => "remove",
+              "old" => "nginx",
+              "new" => nil
+            }
+          ]
         }
       }
     ]

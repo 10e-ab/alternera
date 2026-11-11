@@ -77,8 +77,8 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   whose every entry is skipped, a Configuration step with no readable
   override but something skipped. The default, injected by `use
   AlterneraProxy.Plugin` for a plugin that does not define it, is `init/1`
-  skipping nothing. Rewrite and Transform share theirs
-  (`Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
+  skipping nothing. Rewrite and Transform each keep a copy of theirs
+  (`Plugins.Rewrite.Settings.load/3`, `Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
   overrides. The options of either must be plain data, because the
   compiler embeds them in the generated module as a literal.
 * `request/3` and `response/3` take the message head, the prepared
@@ -123,7 +123,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   (`AlterneraProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
   build it from the constants their `init/1` checks against
   (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
-  `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
+  `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Rewrite.protocols/0` and `path_actions/0`,
   `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
   `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
   listed type, action and value to `init/1` and checks that a value
@@ -218,6 +218,57 @@ check settings with `Shape.init/2`.
   runner reads more (`request`, …) from the plugins of phases, and each
   joins the list with the first plugin that needs it.
 
+A write's value is what the location takes (`Location.write/3`), or an
+op on it. A header name is matched without regard to case, a query
+parameter's name exactly. A header that is there keeps its spelling, a
+new one is stored as the step spelled it. The runner indexes each head
+it hands a plugin by lower-case name (`Location.with_header_names/1`:
+lowered name to the key as spelled, for the keys not already in lower
+case, which both doors' are), `read/2` and `write/3` keep that index, and
+the runner drops it from what it hands back, so a header is found without
+downcasing any key and a plugin never sees or keeps the index. A head
+nobody indexed, one a plugin's own test builds, has its keys searched in
+any case instead.
+
+* `:remove` drops a named header in every spelling, a named query
+  parameter, the URL's query (the query string becomes `""`) or its port;
+* `{:put_if_present, value}` sets a header or query parameter only where
+  the message already has it, so it never adds one;
+* `{:append, value}` adds a value beside the ones there: a header that
+  holds a list of lines gets another line (a `Set-Cookie` held as text
+  becomes a list), any other header is joined with `", "`, a query
+  parameter gets another `name=value` pair.
+
+The URL (`%{in: :url, name: part}`, the part `scheme`, `host`, `port`,
+`path` or `query`, or nil for the whole URL) is writable on the request
+only, before it is forwarded, and only by a plugin that declares
+`writes_url: true`: the runner refuses the write from any other
+(`writes_url?/1`), and refuses it in a body phase, where the request line
+has gone. A write sets the request's own field (`:scheme`, `:host`,
+`:port`, `:path`, `:query_string`) and rebuilds `:url` from them, which
+is what the doors dial from. A host is stored bare, an IPv6 literal in
+brackets, its port on `:port`; a host write may carry a port
+(`backend.example:8443`). A host that is not a name with an optional
+port, a path with a space or a control character, and a scheme other
+than `http` or `https` are refused. After a step's writes the runner
+makes the `Host` header follow a moved host or port, in the client's
+spelling, unless the step wrote `Host` itself (`url_followed/2`). On a
+reverse site the runner then brings `upstream_url` up to date by the
+doors' own rule (`AlterneraProxy.UpstreamUrl.refresh/1`), so
+`upstream.url` names where the request goes: a moved host or port is the
+new upstream; a scheme alone changes only the upstream's scheme, its host
+and port being the site's. `method` stays read only.
+
+The runner records every write that changed something as the step's
+`written` on its outcome (`StepOutcomes`): `%{at:, op:, old:, new:}`,
+`at` the location's settings form, `op` `"set"`, `"remove"`,
+`"set_if_present"` or `"append"`, the values before and after cut at
+1 KB, a body as `%{"bytes" => n}`, a stamped secret reference as the
+reference (only where the exchange may hold one). The execution view
+lists them under the step and reads the response headers the steps
+changed from them; masking and the record's redaction treat them as the
+values they are (`StepVars.shown_change/5`, `redact_changes/3`).
+
 `CallAdapter.head/5` and `body/5` make a head phase's `{:cont, message,
 %{writes: …}}` or a body phase's `{:ok, body, summary, %{writes: …}}` of
 the first, a phase's `{:respond, answer, %{writes: …}}` of the second.
@@ -285,16 +336,23 @@ What such a step reads, writes and resolves is its `Plugin.Signature`,
 derived from the stored settings by `Signature.derive/3`, which walks the
 plugin's `settings_schema/0`. A schema field takes an optional `role`:
 `:location` (a `Plugin.Location` the step reads), `:target` (one it
-writes), `:template` (text with `${…}` it resolves; `secrecy`,
-`:secret` by default or `:plain`, is what `templates/1` answers for it
-and what `Inputs.resolve/2` allows, and its label in
+writes), `:template` (text with `${…}` it resolves, or on a `:map` field
+a map of names to such text, each value a template at `[..., name]`
+labelled `"<template_label> <name>"`; `secrecy`, `:secret` by default,
+`:plain`, or `:upstream`, secret in a request step and plain in a
+response or answer step, for a value that goes to the client there, is
+what `templates/1` answers for it and what `Inputs.resolve/2` allows,
+and its label in
 `exchange_templates/1` is its item's with `label_suffix`, or
 `template_label` outside a list, or none, which leaves it out there) or
 `:targets` (a To list, <<plugin-sdk-call-outputs>>; without the list,
 the settings' single `"target"`, the form `Targets.parse/3` takes, is a
 write at `["target"]`). A `:list` field
 whose `item` holds `fields` is walked item by item, each item named by
-its `item_label`; a directional plugin's `"direction"` is read too. Each
+its `item_label`, and one whose `item` is `%{tag: key, variants: [...]}`
+the same way, each item with the fields of the variant its `key` names
+(Rewrite's typed rewrites); a directional plugin's `"direction"` is read
+too. Each
 entry carries `at`, the settings path it came from. A value that does not
 parse adds nothing: `init/1` refuses settings, the signature only
 describes them.
@@ -325,7 +383,7 @@ override. A step that touches nothing (a Configuration, a static Return)
 runs in its side's head phase too; a step with no phase would never run.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (false: what a step resolves is in
-`templates/1`), and the six trait options, each a literal `true` or
+`templates/1`), and the seven trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -345,7 +403,9 @@ at compile time), kept in `__call__/0`'s `traits` when true
   beyond what its signature names, so it gets the view and counts as
   using the exchange (Authorize; a Rate limit keyed on the client
   address, whose signature touches nothing). `exchange?` is the
-  signature's (`Signature.exchange?/1`) or this option.
+  signature's (`Signature.exchange?/1`) or this option;
+* `writes_url: true` (`writes_url?`): the step may write the request's
+  URL (<<plugin-sdk-call-shape>>) (Rewrite).
 
 `Shape.requirements/3` and `Shape.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
@@ -404,7 +464,18 @@ invalid), and a skip keeps it. `use` generates the host's form,
 `streams?/1`, `stream_init/2`, `stream_chunk/2`, `stream_finish/1` and
 `stream_abort/2` (xref:index.adoc#streaming-steps[streaming steps]). An
 optional `stream_hold(opts)` returns a reason the step must hold the body
-with these opts, or `nil`.
+with these opts, or `nil`. A step that holds may answer `call/3` as any
+step does (`{:ok, writes, …}`, a skip, a failure) instead of a stream:
+only a stream is fed the body (Transform's step with a source or target
+elsewhere than its body). A streaming plugin runs in whichever phase its
+signature gives it, a head phase included, where it answers as any step
+does.
+
+A body step's write of its own message's `Content-Type` header
+(<<plugin-sdk-call-shape>>) is the body's content type: `CallAdapter`
+takes it out of the step's writes and hands it on as such, which the
+runner checks (`Plugin.check_content_type/1`) and the codec writes into
+the head, as a stream's start writes it; the last one wins.
 
 The signature does not add the plugin's own body: a streaming plugin
 reads and writes it, and says so in `signature/2` with
@@ -559,8 +630,10 @@ and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_throttle/test`,
 `packages/alternera_plugin_circuit_breaker/test`,
 `packages/alternera_plugin_response_cache/test`,
-`packages/alternera_plugin_validate/test` and
-`packages/alternera_plugin_set/test` over their own plugins
+`packages/alternera_plugin_validate/test`,
+`packages/alternera_plugin_set/test`,
+`packages/alternera_plugin_rewrite/test` and
+`packages/alternera_plugin_transform/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change

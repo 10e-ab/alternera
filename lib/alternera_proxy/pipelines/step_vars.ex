@@ -106,6 +106,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
       |> redact_error(tenant_id, marks)
       |> redact_calls(tenant_id, marks)
       |> redact_summary_urls(tenant_id)
+      |> redact_changes(tenant_id, marks)
 
     Enum.reduce(@phases, entry, fn phase, acc ->
       case Map.get(acc, phase) do
@@ -126,6 +127,50 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   end
 
   defp redact_entry(entry, _tenant_id, _marks), do: entry
+
+  # A step's Changes record (`Pipelines.Runner`): each value redacted as its
+  # location's kind is, a header by its name, a query parameter by its name,
+  # a URL's query by the tenant's query parameters, a variable as a
+  # variable (its header mark included).
+  defp redact_changes(%{written: changes} = entry, tenant_id, marks) when is_list(changes),
+    do: %{entry | written: Enum.map(changes, &redact_change(&1, tenant_id, marks))}
+
+  defp redact_changes(entry, _tenant_id, _marks), do: entry
+
+  defp redact_change(%{at: at} = change, tenant_id, marks) do
+    redact = &redact_change_value(&1, at, tenant_id, marks)
+    %{change | old: redact.(change.old), new: redact.(change.new)}
+  end
+
+  defp redact_change(change, _tenant_id, _marks), do: change
+
+  defp redact_change_value(nil, _at, _tenant_id, _marks), do: nil
+
+  defp redact_change_value(value, %{"in" => kind, "name" => name}, tenant_id, _marks)
+       when kind in ["request_headers", "response_headers"] and is_binary(name),
+       do: Map.fetch!(DataRedactor.redact_headers(%{name => value}, tenant_id), name)
+
+  defp redact_change_value(value, %{"in" => "query", "name" => name}, tenant_id, _marks)
+       when is_binary(name),
+       do: Map.fetch!(DataRedactor.redact_query_params(%{name => value}, tenant_id), name)
+
+  defp redact_change_value(value, %{"in" => "url", "name" => "query"}, tenant_id, _marks)
+       when is_binary(value) do
+    "http://x/?"
+    |> Kernel.<>(value)
+    |> DataRedactor.redact_url_query(tenant_id)
+    |> String.split("?", parts: 2)
+    |> List.last()
+  end
+
+  defp redact_change_value(value, %{"in" => "url"} = at, tenant_id, _marks)
+       when is_binary(value) and not is_map_key(at, "name"),
+       do: DataRedactor.redact_url_query(value, tenant_id)
+
+  defp redact_change_value(value, %{"in" => "vars", "name" => name}, tenant_id, marks),
+    do: Map.fetch!(redact_vars_map(%{name => value}, tenant_id, marks), name)
+
+  defp redact_change_value(value, _at, _tenant_id, _marks), do: value
 
   defp redact_calls(%{calls: calls} = entry, tenant_id, marks) when is_list(calls),
     do: %{entry | calls: Enum.map(calls, &redact_entry(&1, tenant_id, marks))}
@@ -327,6 +372,43 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   # phases and called pipelines (a URL appears under `url` only there).
   defp redact_summary_urls(entry, tenant_id),
     do: DataRedactor.redact_url_queries(entry, tenant_id)
+
+  @doc """
+  One value of a step's Changes record (`Pipelines.Runner`) as a viewer is
+  shown it: by its location `at` (as settings), a header under its name, a
+  query parameter under its name, a URL with its query masked, a variable,
+  context name or Outer parameter as variables are (`shown/4`, with
+  `marks`); anything else as it is.
+  """
+  @spec shown_change(term(), map(), String.t() | nil, term(), map()) :: term()
+  def shown_change(nil, _at, _tenant_id, _scope, _marks), do: nil
+
+  def shown_change(value, %{"in" => kind, "name" => name}, tenant_id, scope, _marks)
+      when kind in ["request_headers", "response_headers"] and is_binary(name),
+      do: Map.fetch!(DataMasker.shown_headers(%{name => value}, tenant_id, scope), name)
+
+  def shown_change(value, %{"in" => "query", "name" => name}, tenant_id, scope, _marks)
+      when is_binary(name),
+      do: Map.fetch!(DataMasker.shown_query_params(%{name => value}, tenant_id, scope), name)
+
+  def shown_change(value, %{"in" => "url", "name" => "query"}, tenant_id, scope, _marks)
+      when is_binary(value) do
+    "http://x/?"
+    |> Kernel.<>(value)
+    |> DataMasker.shown_url(tenant_id, scope)
+    |> String.split("?", parts: 2)
+    |> List.last()
+  end
+
+  def shown_change(value, %{"in" => "url"} = at, tenant_id, scope, _marks)
+      when is_binary(value) and not is_map_key(at, "name"),
+      do: DataMasker.shown_url(value, tenant_id, scope)
+
+  def shown_change(value, %{"in" => kind, "name" => name}, tenant_id, scope, marks)
+      when kind in ["vars", "context", "outer"] and is_binary(name),
+      do: Map.fetch!(shown(%{name => value}, tenant_id, scope, marks), name)
+
+  def shown_change(value, _at, _tenant_id, _scope, _marks), do: value
 
   @doc """
   Variables as a viewer is shown them: each value as text (a string as it

@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
 
   import AlterneraProxy.TestHelpers
 
-  alias AlterneraProxy.Plugins.Transform.Head
+  alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator
   alias AlterneraProxy.Proxy.Streaming.H2HolderCodec
   alias AlterneraProxy.Testing.{Test, TestMatcher}
@@ -87,19 +87,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecPipelineRewriteMockTest do
         {":path", "/x"}
       ]
 
-      mutated =
-        Head.apply_request(
-          %{
-            method: "GET",
-            scheme: "https",
-            host: "app.test",
-            port: 443,
-            path: "/x",
-            url: "https://app.test/x",
-            headers: %{"host" => "app.test"}
-          },
-          Head.prepare([%{"type" => "rewrite_host", "target_host" => "127.0.0.1:8112"}])
-        )
+      step = %{
+        "plugin" => "rewrite",
+        "settings" => %{
+          "rewrites" => [%{"type" => "rewrite_host", "target_host" => "127.0.0.1:8112"}]
+        }
+      }
+
+      pipeline =
+        Map.merge(%{id: "p", name: "h", tenant_id: nil}, Runner.prepare(%{on_receive: [step]}))
+
+      %Runner.Result{message: mutated} =
+        Runner.run_request(pipeline, %{
+          method: "GET",
+          scheme: "https",
+          host: "app.test",
+          port: 443,
+          path: "/x",
+          url: "https://app.test/x",
+          headers: %{"host" => "app.test"}
+        })
 
       built = H2HolderCodec.pipeline_request_to_h2_headers(mutated, original)
 

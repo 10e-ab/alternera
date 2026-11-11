@@ -1,30 +1,31 @@
-defmodule AlterneraProxy.Plugins.Transform.Settings do
+defmodule AlterneraProxy.Plugins.Rewrite.Settings do
   @moduledoc """
-  The settings shape the Rewrite and Transform plugins share: a required
-  direction and one list, named by the plugin.
+  The Rewrite plugin's settings shape: a required direction and one list,
+  named by the plugin.
 
-      %{"direction" => "request", "rewrites" => [...]}          # Rewrite
-      %{"direction" => "response", "actions" => [...]}          # Transform
+      %{"direction" => "request", "rewrites" => [...]}
 
   `direction` (`"request"` or `"response"`) is required: it picks the
   message the step works on, and so the one phase it runs in. The list is
-  optional and applied in order. What an entry looks like is the plugin's:
-  a rewrite names its `type`, a Transform action is a body action without
-  one.
+  optional and applied in order; each rewrite names its `type`.
 
   `init/3` checks that each entry is an object and hands it to the
   plugin's check. A message names the direction and the entry by its noun
-  and 1-based position (`request rewrite 2: …`, `response action
-  1: …`); `Pipelines.Changes.ValidateSteps` puts the step's position in
-  front of it.
+  and 1-based position (`request rewrite 2: …`);
+  `Pipelines.Changes.ValidateSteps` puts the step's position in front of
+  it.
+
+  Transform reads the same shape with a copy of its own
+  (`Plugins.Transform.Settings`): one plugin per package, and the two
+  share no package but the SDK.
   """
 
   @directions ~w(request response)
 
   @typedoc """
-  How a plugin names its settings: its display `name` (in messages), the
-  list's `key` (`:rewrites`, `:actions`; the stored key is its
-  string) and the `noun` for one entry.
+  How the plugin names its settings: its display `name` (in messages), the
+  list's `key` (`:rewrites`; the stored key is its string) and the `noun`
+  for one entry.
   """
   @type shape :: %{name: String.t(), key: atom(), noun: String.t()}
 
@@ -215,11 +216,5 @@ defmodule AlterneraProxy.Plugins.Transform.Settings do
       {:ok, value} -> value
       :error -> Map.get(map, atom_key)
     end
-  end
-
-  @doc "The errors of a changeset as one line (`field message, …`)."
-  @spec format_changeset_errors(Ecto.Changeset.t()) :: String.t()
-  def format_changeset_errors(changeset) do
-    Enum.map_join(changeset.errors, ", ", fn {field, {message, _}} -> "#{field} #{message}" end)
   end
 end

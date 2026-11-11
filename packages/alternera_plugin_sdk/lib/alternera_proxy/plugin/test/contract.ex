@@ -114,22 +114,30 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
             in_phase =
               &PluginTest.context(%{phase: &1, side: PluginTest.side_of(&1), shape: shape})
 
-            if PluginShape.phase?(@contract_plugin, :request) do
+            # A plugin of phases is run in every phase it exports; a call/3
+            # step in the phases its signature needs, as the runner runs it.
+            needs = PluginShape.requirements(@contract_plugin, opts, shape)
+
+            runs? = fn phase ->
+              PluginShape.phase?(@contract_plugin, phase) and
+                (PluginShape.of(@contract_plugin) == :phases or phase in needs)
+            end
+
+            if runs?.(:request) do
               result =
                 PluginTest.run(@contract_plugin, :request, request, opts, in_phase.(:request))
 
               assert PluginTest.head_result?(result), inspect(result)
             end
 
-            if PluginShape.phase?(@contract_plugin, :response) do
+            if runs?.(:response) do
               result =
                 PluginTest.run(@contract_plugin, :response, response, opts, in_phase.(:response))
 
               assert PluginTest.head_result?(result), inspect(result)
             end
 
-            for phase <- [:request_body, :response_body],
-                PluginShape.phase?(@contract_plugin, phase) do
+            for phase <- [:request_body, :response_body], runs?.(phase) do
               result = PluginTest.run(@contract_plugin, phase, "body", opts, in_phase.(phase))
               assert PluginTest.body_result?(result), inspect(result)
             end

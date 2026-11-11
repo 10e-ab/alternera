@@ -421,16 +421,17 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
     end)
   end
 
-  # A request Rewrite step that applied a transformation. A response Rewrite
-  # step does not run in the request phase, so its request outcome is
-  # never `applied`.
+  # A request step whose Changes record changed the request head: a header,
+  # a query parameter or the URL. A response step's request entry records
+  # none.
   defp request_head_step_applied?(executions) do
     executions
     |> Enum.flat_map(&steps/1)
     |> Enum.any?(fn step ->
-      to_string(detail(step, :plugin)) == "rewrite" and
-        to_string(detail(step, :outcome)) == "applied" and
-        step |> detail(:summary) |> transformations() |> Enum.any?()
+      to_string(detail(step, :outcome)) == "applied" and
+        step
+        |> step_changes()
+        |> Enum.any?(&(to_string(detail(detail(&1, :at), :in)) in ~w(request_headers query url)))
     end)
   end
 
@@ -462,7 +463,7 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
             nil ->
               rows =
                 returned
-                |> response_header_rows(executions)
+                |> response_header_rows(executions, shown)
                 |> Enum.reject(&framing_header?(&1.name))
 
               {rows, false}
@@ -571,12 +572,13 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
 
   defp framing_header?(name), do: String.downcase(to_string(name)) in @framing_headers
 
-  # What the steps' response phase did to each header, last step wins, as
-  # rows for `BeforeAfterComponents.header_diff/1`. The value is the one
-  # returned; the one before is not recorded (`old: nil`). A transformation
-  # the returned head does not bear out (a modify of a header that was not
-  # there, a removal a later step undid) has no row.
-  defp response_header_rows(returned, executions) do
+  # What the steps' response phase did to each header, from their Changes
+  # records (`changes`, `Pipelines.Runner`), as rows for
+  # `BeforeAfterComponents.header_diff/1`: the value before the first step
+  # that changed it, masked as the head is, and the value returned. A change
+  # the returned head does not bear out (a removal a later step undid) has
+  # no row.
+  defp response_header_rows(returned, executions, shown) do
     returned_by_name =
       Map.new(returned, fn {name, value} -> {String.downcase(to_string(name)), {name, value}} end)
 
@@ -586,21 +588,27 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
       response = detail(step, :response)
 
       if is_map(response) and to_string(detail(response, :outcome)) == "applied",
-        do: response |> detail(:summary) |> transformations() |> Enum.filter(&headers?/1),
+        do: response |> step_changes() |> Enum.filter(&response_header_change?/1),
         else: []
     end)
-    |> Enum.reduce(%{}, &fold_header_ops/2)
-    |> Enum.sort_by(fn {name, _op} -> name end)
-    |> Enum.flat_map(fn {name, op} ->
-      case {op, Map.get(returned_by_name, name)} do
-        {{:set, _}, {recorded, value}} ->
-          [%{name: to_string(recorded), status: :set, old: nil, new: format(value)}]
+    |> Enum.reduce(%{}, fn change, acc ->
+      name = to_string(detail(detail(change, :at), :name))
 
-        {{:modify, _}, {recorded, value}} ->
-          [%{name: to_string(recorded), status: :changed, old: nil, new: format(value)}]
+      Map.update(acc, String.downcase(name), {name, detail(change, :old), change}, fn
+        {first_name, first_old, _earlier} -> {first_name, first_old, change}
+      end)
+    end)
+    |> Enum.sort_by(fn {name, _change} -> name end)
+    |> Enum.flat_map(fn {key, {name, old, last}} ->
+      old = shown_header(name, old, shown)
 
-        {{:removed, original}, nil} ->
-          [%{name: original, status: :removed, old: nil, new: nil}]
+      case {to_string(detail(last, :op)), Map.get(returned_by_name, key)} do
+        {"remove", nil} ->
+          [%{name: name, status: :removed, old: old, new: nil}]
+
+        {_op, {recorded, value}} ->
+          status = if old == nil, do: :set, else: :changed
+          [%{name: to_string(recorded), status: status, old: old, new: format(value)}]
 
         _ ->
           []
@@ -608,38 +616,18 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
     end)
   end
 
-  defp fold_header_ops(transformation, acc) do
-    acc =
-      Enum.reduce(header_map(transformation, :add) ++ header_map(transformation, :set), acc, fn
-        name, acc -> Map.put(acc, String.downcase(name), {:set, name})
-      end)
-
-    acc =
-      Enum.reduce(header_list(transformation, :remove), acc, fn name, acc ->
-        Map.put(acc, String.downcase(name), {:removed, name})
-      end)
-
-    Enum.reduce(header_map(transformation, :modify), acc, fn name, acc ->
-      Map.update(acc, String.downcase(name), {:modify, name}, fn
-        {:set, _} = set -> set
-        _ -> {:modify, name}
-      end)
-    end)
+  defp response_header_change?(change) do
+    at = detail(change, :at)
+    is_map(at) and to_string(detail(at, :in)) == "response_headers" and detail(at, :name) != nil
   end
 
-  defp header_map(transformation, key) do
-    case detail(transformation, key) do
-      %{} = map -> map |> Map.keys() |> Enum.map(&to_string/1)
-      _ -> []
-    end
-  end
+  defp shown_header(_name, nil, _shown), do: nil
 
-  defp header_list(transformation, key) do
-    case detail(transformation, key) do
-      names when is_list(names) -> Enum.map(names, &to_string/1)
-      name when is_binary(name) -> [name]
-      _ -> []
-    end
+  defp shown_header(name, value, shown) do
+    %{name => value}
+    |> DataMasker.shown_headers(shown.tenant_id, shown.scope)
+    |> Map.fetch!(name)
+    |> format()
   end
 
   defp format(value), do: BeforeAfterComponents.format_value(value)
@@ -901,18 +889,13 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
     end
   end
 
-  # A Rewrite step records its `rewrites`; an execution recorded before the
-  # Rewrite plugin holds `transformations`.
-  defp transformations(%{} = summary) do
-    case detail(summary, :rewrites) || detail(summary, :transformations) do
+  # A step entry's Changes record (`Pipelines.StepOutcomes.summary/1`).
+  defp step_changes(entry) do
+    case detail(entry, :written) do
       list when is_list(list) -> Enum.filter(list, &is_map/1)
       _ -> []
     end
   end
-
-  defp transformations(_summary), do: []
-
-  defp headers?(transformation), do: to_string(detail(transformation, :type)) == "headers"
 
   defp detail(map, key) when is_map(map),
     do: Map.get(map, key) || Map.get(map, Atom.to_string(key))

@@ -490,7 +490,7 @@ set. The request facts come from `Plugin.Variables.request_fact/2`, the function
 `${client_ip}` resolve through, on the view's request, the map
 `Plugin.Template.resolve/3` reads: `req.path` is the path without the
 query as the exchange holds it at the step, after any earlier Rewrite
-(`Transform.Head` puts the new path on the request), the same string
+(the runner puts a Rewrite's new path on the request), the same string
 `${path}` gives a Respond or Fail there. `timestamp` is
 `System.system_time(:second)` when the env is built, an integer;
 `request_id` falls back to a fresh `generate_request_id/0` as the

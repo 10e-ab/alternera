@@ -235,6 +235,8 @@ jobs:
         runuser -u ci -- sh -c "cd packages/alternera_plugin_response_cache && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_validate && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_set && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_rewrite && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_transform && mix deps.get && mix test --warnings-as-errors"
 
   # No other job has a plugins file, and everything it drives (the optional
   # import in config.exs, plugin_deps in mix.exs, plugins.lock, the override on

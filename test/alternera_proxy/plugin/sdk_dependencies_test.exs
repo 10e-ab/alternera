@@ -6,7 +6,8 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   calls, whatever alias wrote them. The editor package,
   `packages/alternera_plugin_editor`, holds the same rule, and so do the
   plugin packages built on the two (Map, Throttle, Circuit breaker,
-  Response cache, Validate JSON, Set); none of them depends on another.
+  Response cache, Validate JSON, Set, Transform) or on the SDK alone
+  (Rewrite); none of them depends on another.
   """
   use ExUnit.Case, async: true
 
@@ -44,7 +45,11 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
       location = %{"in" => "request_headers", "name" => name}
 
       assert match?({:ok, _location}, Location.parse(location)) == H1Grammar.token?(name)
+      assert Location.header_name?(<<byte>>) == H1Grammar.token?(<<byte>>)
     end
+
+    for name <- ["", " X", "X ", "X-Env"],
+        do: assert(Location.header_name?(name) == H1Grammar.token?(name))
   end
 
   test "the SDK holds the shared step modules" do
@@ -99,6 +104,20 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
 
   test "the Set package calls only itself, the SDK and the editor contract" do
     own = modules(:alternera_plugin_set)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Rewrite package calls only itself and the SDK" do
+    own = modules(:alternera_plugin_rewrite)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Transform package calls only itself and the SDK" do
+    own = modules(:alternera_plugin_transform)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}

@@ -25,14 +25,16 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
-  A `call/3` plugin states what its signature cannot derive with six
+  A `call/3` plugin states what its signature cannot derive with seven
   trait options, each `true` or `false` (the default): `any_phase:` (the
   step runs wherever the walk reaches it, a bodiless body phase included),
   `body_required:` (it runs, to fail, on a body that could not be held),
   `stoppable:` (it stops itself in time, so no watchdog is armed),
   `run_in_task:` (it runs in a task the runner can kill), `body_handles:`
-  (a body held in a file reaches it as a handle) and `exchange:` (it reads
-  the exchange as a whole, beyond its signature). The step's phase,
+  (a body held in a file reaches it as a handle), `exchange:` (it reads
+  the exchange as a whole, beyond its signature) and `writes_url:` (it may
+  write the request's URL, `url` and its parts; without it such a write
+  fails the step `invalid_result`). The step's phase,
   `neutral?` and `follows?` come from its signature and have no option; a
   step whose signature touches nothing runs in its side's head phase.
   `sdk` is the major version of this contract the plugin was written
@@ -81,7 +83,7 @@ defmodule AlterneraProxy.Plugin do
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
       `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
-      `body_handles:` and `exchange:` today, each `false` by default;
+      `body_handles:`, `exchange:` and `writes_url:` today, each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets
@@ -967,7 +969,8 @@ defmodule AlterneraProxy.Plugin do
     stoppable: :stoppable?,
     run_in_task: :run_in_task?,
     body_handles: :body_handles?,
-    exchange: :exchange?
+    exchange: :exchange?,
+    writes_url: :writes_url?
   ]
 
   @doc false

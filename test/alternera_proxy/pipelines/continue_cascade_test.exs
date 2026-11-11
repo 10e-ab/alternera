@@ -530,11 +530,11 @@ defmodule AlterneraProxy.Pipelines.ContinueCascadeTest do
                    phase: :request,
                    plugin: "rewrite",
                    outcome: :applied,
-                   summary: %{rewrites: [rewrite]}
+                   written: [
+                     %{at: %{"in" => "request_headers", "name" => ^header}, op: "set", old: nil}
+                   ]
                  }
                ] = execution.summary.steps
-
-        assert Map.has_key?(rewrite["add"], header)
       end
     end
 
