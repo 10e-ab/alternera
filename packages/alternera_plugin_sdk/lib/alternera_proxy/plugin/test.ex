@@ -226,7 +226,8 @@ defmodule AlterneraProxy.Plugin.Test do
   def head_result?({:cont, %{}}), do: true
 
   def head_result?({:cont, %{}, %{} = extras}),
-    do: Map.keys(extras) -- [:directives, :summary, :writes, :values, :calls_state] == []
+    do:
+      Map.keys(extras) -- [:directives, :summary, :writes, :scratch, :values, :calls_state] == []
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
 

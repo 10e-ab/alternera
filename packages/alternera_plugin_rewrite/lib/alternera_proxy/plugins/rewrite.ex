@@ -14,9 +14,10 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   a header added or set is a value, a removed one `:remove`, a modified one
   `{:put_if_present, value}`; a path, host, scheme or whole URL is a write
   to that part of `url`, which the `writes_url: true` trait allows. Each
-  rewrite sees the URL the ones before it wrote (`Inputs.with_write/3`). The
-  runner applies the writes, records them as the step's `written`, and makes
-  the `Host` header follow a host write.
+  write goes into the step's inputs (`Inputs.with_write/3`), so each
+  rewrite sees what the ones before it wrote, and the step returns them:
+  the runner adopts them as the exchange, records the writes as the step's
+  `written`, and makes the `Host` header follow a host write.
 
   `init/1` also checks the two things a rewrite writes into a
   message head as they stand: header names, which must be field names
@@ -188,26 +189,27 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
   defp url(part), do: %{in: :url, name: part}
 
-  # Each rewrite in order, each seeing the URL the ones before it wrote:
-  # those writes go into the step's scratch (`Inputs.with_write/3`) before
-  # the next one reads or resolves, as the rewrites were applied to the
-  # message one by one before the port.
+  # Each rewrite in order, each seeing what the ones before it wrote: every
+  # write goes into the step's scratch (`Inputs.with_write/3`) before the
+  # next rewrite reads or resolves, as the rewrites were applied to the
+  # message one by one before the port, and the scratch is the step's
+  # result, which the runner adopts.
   @impl true
   def call(inputs, %{indexed: indexed} = opts, _context) do
     direction = Atom.to_string(opts.direction)
 
     result =
-      Enum.reduce_while(indexed, {:ok, inputs, []}, fn {rewrite, index}, {:ok, inputs, writes} ->
-        with {:ok, step_writes} <- rewrite_writes(rewrite, index, inputs, direction),
-             {:ok, inputs} <- scratch(inputs, step_writes) do
-          {:cont, {:ok, inputs, writes ++ step_writes}}
+      Enum.reduce_while(indexed, {:ok, inputs}, fn {rewrite, index}, {:ok, inputs} ->
+        with {:ok, writes} <- rewrite_writes(rewrite, index, inputs, direction),
+             {:ok, inputs} <- scratch(inputs, writes) do
+          {:cont, {:ok, inputs}}
         else
           {:error, reason} -> {:halt, {:error, reason}}
         end
       end)
 
     case result do
-      {:ok, _inputs, writes} -> {:ok, writes, Map.get(opts, :summary, %{})}
+      {:ok, inputs} -> {:ok, inputs, Map.get(opts, :summary, %{})}
       {:error, reason} -> {:error, "write_refused", reason}
     end
   end
@@ -239,14 +241,8 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
   defp framing?(_name), do: false
 
-  # Only a URL write goes into the scratch: a later rewrite reads the path,
-  # scheme or port, and `${path}` in a later value reads the path. Nothing
-  # in the step reads a header or query parameter back, and each costs a
-  # second write (the runner applies the returned ones).
   defp scratch(inputs, writes) do
-    writes
-    |> Enum.filter(&match?({%{in: :url}, _value}, &1))
-    |> Enum.reduce_while({:ok, inputs}, fn {location, value}, {:ok, inputs} ->
+    Enum.reduce_while(writes, {:ok, inputs}, fn {location, value}, {:ok, inputs} ->
       case Inputs.with_write(inputs, location, value) do
         {:ok, inputs} -> {:cont, {:ok, inputs}}
         {:error, reason} -> {:halt, {:error, "the #{Location.describe(location)}: #{reason}"}}

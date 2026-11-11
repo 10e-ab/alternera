@@ -269,8 +269,11 @@ defmodule AlterneraProxy.Plugins.Set do
   defp missing(:unreadable, reason), do: {:error, "unreadable_value", "Set: #{reason}"}
 
   # Rows run in order on the step's inputs; a row's write is put in them
-  # (`Inputs.with_write/3`) so the rows after it read it. The writes are
-  # returned, and the runner makes them.
+  # (`Inputs.with_write/3`) so the rows after it read it, and the inputs
+  # are returned: they hold the step's writes, which the runner adopts. A
+  # row whose write the inputs refuse stops the rows, and the writes so
+  # far, that one last, are returned instead, for the runner to refuse
+  # with its own message.
   @impl true
   def call(inputs, %{rows: rows}, _context) do
     rows
@@ -281,7 +284,10 @@ defmodule AlterneraProxy.Plugins.Set do
       end
     end)
     |> case do
-      {:ok, _inputs, writes} ->
+      {:ok, inputs, writes} ->
+        {:ok, inputs, summary(rows, Enum.reverse(writes))}
+
+      {:refused, writes} ->
         writes = Enum.reverse(writes)
         {:ok, writes, summary(rows, writes)}
 
@@ -293,7 +299,7 @@ defmodule AlterneraProxy.Plugins.Set do
   defp written(to, value, inputs, writes) do
     case Inputs.with_write(inputs, to, value) do
       {:ok, inputs} -> {:cont, {:ok, inputs, [{to, value} | writes]}}
-      {:error, _reason} -> {:halt, {:ok, inputs, [{to, value} | writes]}}
+      {:error, _reason} -> {:halt, {:refused, [{to, value} | writes]}}
     end
   end
 

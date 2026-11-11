@@ -17,6 +17,15 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     * `{:ok, writes}` or `{:ok, writes, summary}`: `writes` are `{location,
       value}` pairs the runner writes, held to the tenant's limits; the step
       never returns a changed message;
+    * `{:ok, inputs}` or `{:ok, inputs, summary}`: the step wrote into its
+      inputs (`Inputs.with_write/3`) and hands them back. Its writes are
+      the scratch's, in order, checked as returned writes are, and the
+      runner takes the scratch's view as the exchange after the step
+      (`scratch` in the extras) after the checks a write gets besides the
+      write itself (the phase, the direction, the URL flag), instead of
+      writing them a second time. The scratch held variables to the
+      tenant's cap (`Inputs`). A step given no view has its writes
+      written by the runner;
     * `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
       the step answers the exchange. A holding plugin's answer (a cache hit)
       lands below its Close, as a stack unwinds, and writes nothing;
@@ -161,6 +170,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     inputs = Inputs.new(Map.get(context, :view), extras.signature)
 
     case module.call(inputs, opts, context) do
+      {:ok, %Inputs{} = scratch} ->
+        scratched(module, inputs, scratch, &{:cont, message, &1})
+
+      {:ok, %Inputs{} = scratch, %{} = summary} ->
+        scratched(module, inputs, scratch, &{:cont, message, Map.put(&1, :summary, summary)})
+
       {:ok, writes} ->
         written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
 
@@ -200,6 +215,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   defp body_result(module, inputs, body, result, extras, context) do
     case result do
+      {:ok, %Inputs{} = scratch} ->
+        scratched(module, inputs, scratch, &{:ok, body, %{}, &1})
+
+      {:ok, %Inputs{} = scratch, %{} = summary} ->
+        scratched(module, inputs, scratch, &{:ok, body, summary, &1})
+
       {:ok, writes} ->
         written(module, inputs, writes, fn -> {:ok, body, %{}, %{writes: writes}} end)
 
@@ -228,8 +249,11 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       {[], _writes} ->
         {:ok, body, summary, extras}
 
+      # A scratch that wrote the header is not the exchange the runner
+      # makes of it, so its writes are written instead of adopted.
       {typed, writes} ->
         {_location, type} = List.last(typed)
+        extras = Map.delete(extras, :scratch)
         {:ok, body, summary, Map.merge(extras, %{writes: writes, content_type: type})}
     end
   end
@@ -525,6 +549,21 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     end
   end
 
+  # `{:ok, inputs[, summary]}`: the scratch's writes, checked as returned
+  # writes are, and its view and log for the runner to adopt when the host
+  # gave the step a view (`Inputs.scratch/1`). `result` gets the extras.
+  defp scratched(module, inputs, scratch, result) do
+    case Inputs.scratch(scratch) do
+      {:adopt, view, log} ->
+        writes = Enum.map(log, fn {location, value, _before} -> {location, value} end)
+
+        written(module, inputs, writes, fn -> result.(%{writes: writes, scratch: {view, log}}) end)
+
+      {:writes, writes} ->
+        written(module, inputs, writes, fn -> result.(%{writes: writes}) end)
+    end
+  end
+
   # A result outside the model: the step fails `invalid_result`, logged.
   # The message names the result's shape, never a value (a value may hold
   # a secret).
@@ -589,6 +628,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
           {:hold, state, %{} = summary} ->
             {:hold, {:entered, state}, summary}
+
+          {:ok, %Inputs{} = scratch} ->
+            scratched(module, inputs, scratch, &{:cont, message, &1})
+
+          {:ok, %Inputs{} = scratch, %{} = summary} ->
+            scratched(module, inputs, scratch, &{:cont, message, Map.put(&1, :summary, summary)})
 
           {:ok, writes} ->
             written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)

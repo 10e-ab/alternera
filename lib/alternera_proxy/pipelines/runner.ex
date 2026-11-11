@@ -5329,7 +5329,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp call_head(step, context, frame) do
     message = frame.msg
-    context = with_view(context, step, fn -> head_view(frame, message) end)
+    context = with_view(context, step, frame, fn -> head_view(frame, message) end)
 
     result =
       step
@@ -5591,7 +5591,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     new_message = step |> called(new_message, calls, frame.msg) |> reindexed(frame.msg)
 
     step
-    |> applied_head_writes(frame, new_message, extras)
+    |> applied_head_writes(frame, new_message, adoptable(extras, calls))
     |> keep_values(step, extras)
     |> put_calls(calls)
   end
@@ -5609,7 +5609,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, summary, nil)}
 
       writes ->
-        case write_all(with_limits(head_view(frame, new_message), frame), writes, frame, step) do
+        case write_or_adopt(extras, writes, frame, step, fn -> head_view(frame, new_message) end) do
           {:ok, view, changes} ->
             written = new_context(frame.ex, view)
 
@@ -5737,11 +5737,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp set_frame_vars(frame, vars), do: %{frame | ex: %{frame.ex | vars: vars}}
 
   # Only a step that says it uses the exchange (`exchange?`) gets the
-  # view, so no other step pays for building it.
-  defp with_view(context, %{exchange?: true}, view_fun),
-    do: Map.put(context, :view, put_view_vars(view_fun.(), context))
+  # view, so no other step pays for building it. The view carries the
+  # tenant's variable cap (`with_limits/2`): the step's scratch holds its
+  # variables to it, since the runner adopts a scratch the step hands back
+  # without writing it again (`adopt_all/4`).
+  defp with_view(context, %{exchange?: true}, frame, view_fun),
+    do: Map.put(context, :view, view_fun.() |> with_limits(frame) |> put_view_vars(context))
 
-  defp with_view(context, _step, _view_fun), do: context
+  defp with_view(context, _step, _frame, _view_fun), do: context
 
   defp put_view_vars(view, %{tenant_vars: %{} = scope}), do: Map.put(view, :tenant_vars, scope)
   defp put_view_vars(view, _context), do: view
@@ -5964,7 +5967,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         context =
           context
           |> Map.put(:content_type, frame.content_type)
-          |> with_view(step, fn -> body_view(frame, nil) end)
+          |> with_view(step, frame, fn -> body_view(frame, nil) end)
           |> Map.put(:shape, Map.get(step, :shape))
 
         {us, {reductions, started}} =
@@ -6217,7 +6220,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     context =
       context
       |> Map.put(:content_type, frame.content_type)
-      |> with_view(step, fn -> body_view(frame, body) end)
+      |> with_view(step, frame, fn -> body_view(frame, body) end)
 
     result =
       step
@@ -6300,7 +6303,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     new_body = called(step, new_body, calls, frame.body)
 
     step
-    |> applied_body_writes(frame, new_body, summary, extras)
+    |> applied_body_writes(frame, new_body, summary, adoptable(extras, calls))
     |> keep_values(step, body_output(extras, step, new_body))
     |> put_calls(calls)
   end
@@ -6308,7 +6311,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp applied_body_writes(step, frame, new_body, summary, extras) do
     with {:ok, new_type} <- extra_content_type(Map.get(extras, :content_type), frame.content_type),
          {:ok, frame, outcome} <-
-           body_writes(step, frame, new_body, new_type, Map.get(extras, :writes, []), summary) do
+           body_writes(step, frame, new_body, new_type, extras, summary) do
       {:applied, frame, outcome}
     else
       {:error, type, reason} -> {:failed, step_error(step, frame, type, reason), frame}
@@ -6324,15 +6327,25 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  defp body_writes(step, frame, new_body, new_type, [], summary) do
+  defp body_writes(
+         step,
+         frame,
+         new_body,
+         new_type,
+         %{writes: [_ | _] = writes} = extras,
+         summary
+       ),
+       do: body_written(step, frame, new_body, new_type, writes, extras, summary)
+
+  defp body_writes(step, frame, new_body, new_type, _extras, summary) do
     frame = note_would_write(frame, summary)
 
     {:ok, %{frame | body: new_body, content_type: new_type},
      outcome(step, frame, :applied, summary, nil)}
   end
 
-  defp body_writes(step, frame, new_body, new_type, writes, summary) do
-    case write_all(with_limits(body_view(frame, new_body), frame), writes, frame, step) do
+  defp body_written(step, frame, new_body, new_type, writes, extras, summary) do
+    case write_or_adopt(extras, writes, frame, step, fn -> body_view(frame, new_body) end) do
       {:ok, view, changes} ->
         context = new_context(frame.ex, view)
         response = if building_frame?(frame), do: frame.ex.response, else: view.response
@@ -7346,13 +7359,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # header follow, unless it wrote `Host` itself, and on a reverse site the
   # upstream URL with it (`url_followed/2`).
   defp write_all(view, writes, %{phase: phase} = frame, step) when is_list(writes) do
-    direction =
-      cond do
-        building_frame?(frame) -> :answer
-        phase in [:request, :request_body] -> :request
-        true -> :response
-      end
-
+    direction = write_direction(frame)
     writes_url? = writes_url?(step)
     # A value is searched for a stamped secret only where the exchange may
     # hold one (`note_secret_parts/3` ran before the step), so an exchange
@@ -7384,6 +7391,67 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp write_all(_view, other, _frame, _step),
     do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
+
+  defp write_direction(%{phase: phase} = frame) do
+    cond do
+      building_frame?(frame) -> :answer
+      phase in [:request, :request_body] -> :request
+      true -> :response
+    end
+  end
+
+  # A step that handed back its scratch (`{:ok, inputs}`) has it adopted
+  # (`adopt_all/4`); one that returned writes, or whose scratch is not the
+  # exchange as the runner now holds it, has its writes written onto the
+  # view `view_fun` makes.
+  defp write_or_adopt(%{scratch: {view, log}}, _writes, frame, step, _view_fun),
+    do: adopt_all(view, log, frame, step)
+
+  defp write_or_adopt(_extras, writes, frame, step, view_fun),
+    do: write_all(with_limits(view_fun.(), frame), writes, frame, step)
+
+  # The scratch is the exchange only when no pipeline call moved it on
+  # under the step (`adopt_calls/2`): the step's writes then go on top of
+  # what the calls left.
+  defp adoptable(extras, nil), do: extras
+  defp adoptable(extras, _calls), do: Map.delete(extras, :scratch)
+
+  # Takes a step's scratch view (`Plugin.Inputs`) as the exchange after it,
+  # in place of writing its writes a second time. The view is the one
+  # the runner gave the step (`with_view/4`), written by
+  # `Location.write/3` under the tenant's variable cap, so what is left to
+  # check is what `write_all/4` checks beside the write: each logged write's
+  # URL flag, phase and direction. The Changes record comes from the
+  # views before and after each write, as `write_all/4` makes it, and the
+  # `Host` header follows a moved authority (`url_followed/2`).
+  defp adopt_all(final, log, %{phase: phase} = frame, step) do
+    direction = write_direction(frame)
+    writes_url? = writes_url?(step)
+    stamped? = Map.get(frame.ex, :secrets, []) != []
+    afters = Enum.map(tl(log), &elem(&1, 2)) ++ [final]
+
+    log
+    |> Enum.zip(afters)
+    |> Enum.reduce_while({:ok, []}, fn {{location, value, before}, after_view}, {:ok, changes} ->
+      with :ok <- url_allowed(location, writes_url?),
+           :ok <- phase_allowed(location, phase),
+           :ok <- Location.allowed(location, direction, :write) do
+        {:cont, {:ok, change(location, value, {before, after_view}, stamped?, changes)}}
+      else
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+    |> case do
+      {:ok, changes} ->
+        writes = Enum.map(log, fn {location, value, _before} -> {location, value} end)
+
+        with {:ok, followed} <- url_followed(Map.delete(final, :tenant_vars), writes),
+             do: {:ok, followed, Enum.reverse(changes)}
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
 
   defp writes_url?(%{module: module} = step),
     do: StepKinds.flag(module, :writes_url?, Map.get(step, :opts), Map.get(step, :shape))
@@ -7573,31 +7641,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp write_one(_location, nil, view, _direction, _phase), do: {:ok, view}
 
-  # The request line is settled once the request head phase has run: the
-  # codecs forward a body step's header writes, not a new target.
-  defp write_one(%{in: :url} = location, _value, _view, _direction, :request_body),
-    do:
-      {:error,
-       "a request body step cannot write the #{Location.describe(location)}: " <>
-         "the request line is set before the body is read"}
-
-  # The request line is settled once the request head phase has run: the
-  # codecs forward a body step's header writes, not a new target.
-  defp write_one(%{in: :query} = location, _value, _view, _direction, :request_body),
-    do:
-      {:error,
-       "a request body step cannot write the #{Location.describe(location)}: " <>
-         "the request line is set before the body is read"}
-
-  # The status line is settled once the response head phase has run.
-  defp write_one(%{in: :response_status} = location, _value, _view, _direction, :response_body),
-    do:
-      {:error,
-       "a response body step cannot write the #{Location.describe(location)}: " <>
-         "the status line is set before the body is read"}
-
-  defp write_one(location, value, view, direction, _phase) do
-    with :ok <- Location.allowed(location, direction, :write) do
+  defp write_one(location, value, view, direction, phase) do
+    with :ok <- phase_allowed(location, phase),
+         :ok <- Location.allowed(location, direction, :write) do
       case Location.write(location, value, view) do
         {:ok, view} -> {:ok, view}
         {:error, reason} -> {:error, "cannot write the #{Location.describe(location)}: #{reason}"}
@@ -7607,6 +7653,23 @@ defmodule AlterneraProxy.Pipelines.Runner do
     error in [FunctionClauseError, KeyError] ->
       {:error, "invalid write location (#{Exception.message(error)})"}
   end
+
+  # The request line is settled once the request head phase has run: the
+  # codecs forward a body step's header writes, not a new target.
+  defp phase_allowed(%{in: kind} = location, :request_body) when kind in [:url, :query],
+    do:
+      {:error,
+       "a request body step cannot write the #{Location.describe(location)}: " <>
+         "the request line is set before the body is read"}
+
+  # The status line is settled once the response head phase has run.
+  defp phase_allowed(%{in: :response_status} = location, :response_body),
+    do:
+      {:error,
+       "a response body step cannot write the #{Location.describe(location)}: " <>
+         "the status line is set before the body is read"}
+
+  defp phase_allowed(_location, _phase), do: :ok
 
   # FR-096: the view a step's writes go into carries the variable cap, the
   # tenant's `body_inspect_max_bytes` with `Location.max_var_bytes/0` as

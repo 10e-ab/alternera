@@ -5,12 +5,24 @@ defmodule AlterneraProxy.Plugin.Inputs do
   It wraps the exchange's view (`Plugin.Location`) with the step's
   `Plugin.Signature`. `read/2` reads a location, `resolve/2` the template at
   a settings path (`resolve_each/2` each of its references on its own), and `with_write/3` gives back inputs whose later reads see
-  a value the step is about to write, so a step whose rows build on each
-  other (Set) sees its own earlier rows. That is the step's scratch: what
-  the exchange gets is only what `call/3` returns, written by the runner,
-  which holds it to the tenant's limits. The scratch holds no variable to a
-  size for that reason. The type is opaque: a plugin reads and writes its
-  inputs through these functions only.
+  a value the step writes, so a step whose rows build on each other (Set)
+  sees its own earlier rows. That is the step's scratch, and a step may
+  return it as its result (`{:ok, inputs}` or `{:ok, inputs, summary}`):
+  its writes are then the ones `with_write/3` made, in order, and the
+  runner takes the scratch's view as the exchange after the step instead
+  of writing them again (`Plugin.CallAdapter`). A step that returns
+  `{:ok, writes}` instead has the runner write those, and the scratch is
+  thrown away.
+
+  The runner trusts the scratch's view, so the scratch holds variables to
+  the tenant's size cap itself: the host puts the cap in the view
+  (`limits`), and `with_write/3` refuses a variable above it as the
+  runner's own write does. Over a view that carries no cap (a plugin's own
+  tests, a step that reads nothing and gets no view) the scratch holds no
+  variable to a size, and the runner, which then writes the step's writes
+  itself, does. The type is opaque: a plugin reads and writes its inputs
+  through these functions only, never by changing the struct, since the
+  runner adopts the view without checking it again.
 
   `resolve/2` takes the template's settings path (`at`), not its text: the
   signature holds the text and its `secrecy`, and a `:plain` template
@@ -42,20 +54,57 @@ defmodule AlterneraProxy.Plugin.Inputs do
   @reference ~r/\$\{[^}]*\}|\{\{(?:secret\.)?[A-Z0-9_]+\}\}/
   @whole_reference ~r/\A(?:\$\{[^}]*\}|\{\{(?:secret\.)?[A-Z0-9_]+\}\})\z/
 
-  # Above any real limit: only the runner's write holds a variable to one.
+  # Above any real limit, for a view that carries none: the runner then
+  # writes the step's writes itself, under the tenant's.
   @unchecked 1_152_921_504_606_846_976
 
   @enforce_keys [:view, :signature, :strict?]
-  defstruct [:view, :signature, :strict?]
+  # `log`: each scratch write, newest first, as `{location, value,
+  # view_before}`; `viewed?`: whether the host gave a view, without which
+  # the scratch is not the exchange and is never adopted.
+  defstruct [:view, :signature, :strict?, log: [], viewed?: false]
 
-  @opaque t :: %__MODULE__{view: map(), signature: Signature.t(), strict?: boolean()}
+  @opaque t :: %__MODULE__{
+            view: map(),
+            signature: Signature.t(),
+            strict?: boolean(),
+            log: [{Location.t(), term(), map()}],
+            viewed?: boolean()
+          }
 
-  @doc "Inputs over `view` (nil reads as an empty exchange)."
+  @doc """
+  Inputs over `view` (nil reads as an empty exchange). A view's `limits`
+  (the tenant's variable cap, which the host puts there) hold the
+  scratch's variables to it; without them the scratch holds none.
+  """
   @spec new(map() | nil, Signature.t()) :: t()
   def new(view, %Signature{} = signature) do
-    view = (view || Location.empty_view()) |> Map.put(:limits, %{var_bytes: @unchecked})
-    %__MODULE__{view: view, signature: signature, strict?: strict?()}
+    %__MODULE__{
+      view: limited(view),
+      signature: signature,
+      strict?: strict?(),
+      viewed?: view != nil
+    }
   end
+
+  defp limited(%{limits: %{var_bytes: _}} = view), do: view
+
+  defp limited(view),
+    do: Map.put(view || Location.empty_view(), :limits, %{var_bytes: @unchecked})
+
+  @doc false
+  # What a step that returned its inputs wrote: `{:adopt, view, log}` when
+  # the host gave it a view, which the runner then takes as the exchange
+  # after the step (the log, oldest first, is what it checks and records),
+  # or `{:writes, writes}` for the runner to write.
+  @spec scratch(t()) :: {:adopt, map(), [{Location.t(), term(), map()}]} | {:writes, list()}
+  def scratch(%__MODULE__{viewed?: true, view: view, log: log}),
+    do: {:adopt, view, Enum.reverse(log)}
+
+  def scratch(%__MODULE__{log: log}),
+    do:
+      {:writes,
+       log |> Enum.reverse() |> Enum.map(fn {location, value, _before} -> {location, value} end)}
 
   @doc false
   # Whether strict mode is on (`config :alternera_plugin_sdk, :strict_inputs`).
@@ -137,8 +186,9 @@ defmodule AlterneraProxy.Plugin.Inputs do
   end
 
   @doc """
-  Inputs whose reads see `value` at `location`; `{:error, reason}` when the
-  view refuses the write.
+  Inputs whose reads see `value` at `location`, the write logged as one of
+  the step's (`scratch/1`); `{:error, reason}` when the view refuses the
+  write, which is not logged.
   """
   @spec with_write(t(), Location.t(), term()) :: {:ok, t()} | {:error, term()}
   def with_write(_inputs, %{in: kind, name: :any}, _value),
@@ -148,8 +198,11 @@ defmodule AlterneraProxy.Plugin.Inputs do
     declared!(inputs, :writes, location)
 
     case Location.write(location, value, inputs.view) do
-      {:ok, view} -> {:ok, %{inputs | view: view}}
-      {:error, reason} -> {:error, reason}
+      {:ok, view} ->
+        {:ok, %{inputs | view: view, log: [{location, value, inputs.view} | inputs.log]}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

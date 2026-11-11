@@ -107,6 +107,8 @@ use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
   its settings references one, for text it resolves at run time.
 
 `call/3` answers `{:ok, writes}` (or with a summary for the execution row),
+`{:ok, inputs}` (or with a summary) after writing into its inputs with
+`Inputs.with_write/3`, which spares the proxy writing them a second time,
 `{:respond, answer, writes}` to answer the exchange, `{:refuse, type,
 message, retry_in_ms}` with a type `refuses: %{type => status}` declares,
 `{:skip, reason}`, `{:return, value}`, or a failure: `{:error, type,
