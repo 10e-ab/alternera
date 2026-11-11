@@ -58,6 +58,7 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     "circuit_breaker" => "circuit_breaker"
   }
   @pivots ~w(continue upstream)
+  @batch_size 500
   @own_keys ~w(id type description enabled steps)
 
   def up do
@@ -70,13 +71,18 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     clear_compiled()
   end
 
-  @doc "Rewrites every store in `direction` (a test runs it too). Returns the counts."
-  def run(repo, direction) do
+  @doc """
+  Rewrites every store in `direction` (a test runs it too), reading
+  `:batch_size` rows at a time (500). Returns the counts.
+  """
+  def run(repo, direction, opts \\ []) do
+    size = Keyword.get(opts, :batch_size, @batch_size)
+
     counts = %{
-      pipelines: convert_pipelines(repo, direction),
-      versions: convert_versions(repo, direction),
-      drafts: convert_drafts(repo, direction),
-      recipes: convert_recipes(repo, direction)
+      pipelines: convert_pipelines(repo, direction, size),
+      versions: convert_versions(repo, direction, size),
+      drafts: convert_drafts(repo, direction, size),
+      recipes: convert_recipes(repo, direction, size)
     }
 
     warn_overrides(repo)
@@ -86,10 +92,10 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
 
   ## The stores
 
-  defp convert_pipelines(repo, direction) do
+  defp convert_pipelines(repo, direction, size) do
     columns = Enum.map_join(@sections, ", ", &~s("#{&1}"))
 
-    in_batches(repo, "pipelines", columns, "TRUE", fn [id | lists] ->
+    in_batches(repo, size, "pipelines", columns, "TRUE", fn [id | lists] ->
       converted = Enum.map(lists, &nodes(&1, direction, :stored))
 
       if converted != lists do
@@ -104,8 +110,11 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     end)
   end
 
-  defp convert_versions(repo, direction) do
-    in_batches(repo, "pipelines_versions", "changes", "changes IS NOT NULL", fn [id, changes] ->
+  defp convert_versions(repo, direction, size) do
+    in_batches(repo, size, "pipelines_versions", "changes", "changes IS NOT NULL", fn [
+                                                                                        id,
+                                                                                        changes
+                                                                                      ] ->
       converted =
         Enum.reduce(@version_keys, changes, fn key, acc ->
           case acc do
@@ -124,8 +133,8 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     end)
   end
 
-  defp convert_drafts(repo, direction) do
-    in_batches(repo, "editing_drafts", "document", "kind = 'pipeline'", fn [id, document] ->
+  defp convert_drafts(repo, direction, size) do
+    in_batches(repo, size, "editing_drafts", "document", "kind = 'pipeline'", fn [id, document] ->
       converted =
         Enum.reduce(@sections, document, fn key, acc ->
           case acc do
@@ -144,8 +153,8 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     end)
   end
 
-  defp convert_recipes(repo, direction) do
-    in_batches(repo, "pipeline_recipes", "pipeline_text", "TRUE", fn [id, text] ->
+  defp convert_recipes(repo, direction, size) do
+    in_batches(repo, size, "pipeline_recipes", "pipeline_text", "TRUE", fn [id, text] ->
       converted = text(text, direction)
 
       if converted != text do
@@ -159,26 +168,24 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     end)
   end
 
-  @batch_size 500
-
   # The rows of `table` matching `where`, a batch at a time in id order,
   # so that no store is held in memory whole; `fun` says whether it
   # rewrote a row, and the rewritten rows are counted.
-  defp in_batches(repo, table, columns, where, fun, after_id \\ nil, count \\ 0) do
+  defp in_batches(repo, size, table, columns, where, fun, after_id \\ nil, count \\ 0) do
     {condition, params} =
       if after_id == nil, do: {where, []}, else: {"(#{where}) AND id > $1", [after_id]}
 
     %{rows: rows} =
       repo.query!(
-        "SELECT id, #{columns} FROM #{table} WHERE #{condition} ORDER BY id LIMIT #{@batch_size}",
+        "SELECT id, #{columns} FROM #{table} WHERE #{condition} ORDER BY id LIMIT #{size}",
         params
       )
 
     count = count + Enum.count(rows, fun)
 
     case List.last(rows) do
-      [last_id | _columns] when length(rows) == @batch_size ->
-        in_batches(repo, table, columns, where, fun, last_id, count)
+      [last_id | _columns] when length(rows) == size ->
+        in_batches(repo, size, table, columns, where, fun, last_id, count)
 
       _last ->
         count
@@ -353,12 +360,18 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
         line = "#{indent}#{dash}type: #{kind}#{tail}"
         column = String.length(indent) + String.length(dash)
 
-        rest =
-          if kind in @pivots,
-            do: drop_empty_configuration(rest, column),
-            else: loop_item(rest, column)
+        # The whole item, its keys above this line too: YAML keeps no order.
+        {before, item_start} = item_start(acc, column, dash)
+        {item_rest, after_item} = item_end(rest, column)
+        item = item_start ++ [line | item_rest]
 
-        yaml_lines(rest, [line | acc])
+        [first | more] =
+          if kind in @pivots,
+            do: drop_empty_configuration(item, column),
+            else: loop_item(item, column)
+
+        # The item's own lines are scanned again for the nodes inside it.
+        yaml_lines(more ++ after_item, [first | before])
 
       match = Regex.run(~r/^(\s*)(- )?type: (cache|throttle|circuit_breaker)\s*$/, line) ->
         [_, indent, dash, type] = match
@@ -376,74 +389,143 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
   end
 
   # An Upstream's or Continue's `configuration: {}` among its keys goes.
-  defp drop_empty_configuration(lines, column) do
-    {item, after_item} = item_end(lines, column)
+  defp drop_empty_configuration(item, column) do
+    empty =
+      for {line, i} <- Enum.with_index(item),
+          item_key(line, column) == "configuration",
+          Regex.match?(~r/:\s*\{\}\s*$/, line),
+          do: i
 
-    item =
-      Enum.reject(item, fn line ->
-        indentation(line) == column and Regex.match?(~r/^\s*configuration: \{\}\s*$/, line)
-      end)
-
-    item ++ after_item
+    remove_lines(item, empty, column)
   end
 
-  # A For each item's `inline:` line, in its configuration, goes. Its
+  # A For each item's `inline` setting goes, at whatever indentation its
+  # configuration has, or written inline as `{inline: true, …}`. Its
   # `steps:` stay when it was `inline: true` and go otherwise, as the
-  # stored form did not keep parked steps.
-  defp loop_item(lines, column) do
-    {item, after_item} = item_end(lines, column)
+  # stored form did not keep parked steps; a configuration left with
+  # nothing in it goes too.
+  defp loop_item(item, column) do
+    {inline, item, emptied} = take_inline(item, column)
 
-    {inline, item} =
-      Enum.reduce(item, {nil, []}, fn line, {inline, kept} ->
-        case Regex.run(~r/^\s*inline: (\S+)\s*$/, line) do
-          # Its configuration's own key: a loop inside its steps sits deeper.
-          [_, value] when inline == nil ->
-            if indentation(line) == column + 2,
-              do: {value, kept},
-              else: {inline, kept ++ [line]}
+    parked =
+      case {inline, block(item, "steps", column)} do
+        {"true", _block} -> []
+        {_parked, {at, children}} -> [at | children]
+        {_parked, nil} -> []
+      end
 
-          _other ->
-            {inline, kept ++ [line]}
-        end
-      end)
-
-    item = if inline == "true", do: item, else: drop_key(item, "steps", column)
-    drop_bare_configuration(item, column) ++ after_item
+    remove_lines(item, parked ++ emptied, column)
   end
 
-  # A `configuration:` left with nothing under it goes too.
-  defp drop_bare_configuration(lines, column) do
-    lines
-    |> Enum.with_index()
-    |> Enum.reject(fn {line, i} ->
-      indentation(line) == column and Regex.match?(~r/^\s*configuration:\s*$/, line) and
-        case Enum.find(Enum.drop(lines, i + 1), &(String.trim(&1) != "")) do
-          nil -> true
-          next -> indentation(next) <= column
+  # The `inline` value and the item without it, with the indices of a
+  # configuration it left empty.
+  defp take_inline(item, column) do
+    case block(item, "configuration", column) do
+      nil ->
+        {nil, item, []}
+
+      {at, []} ->
+        flow_inline(item, at)
+
+      {at, children} ->
+        depth =
+          children
+          |> Enum.map(&Enum.at(item, &1))
+          |> Enum.reject(&blank?/1)
+          |> Enum.map(&indentation/1)
+          |> Enum.min(fn -> nil end)
+
+        found =
+          Enum.find_value(children, fn i ->
+            line = Enum.at(item, i)
+
+            case Regex.run(~r/^\s*inline:\s*(\S+)\s*$/, line) do
+              [_, value] -> if indentation(line) == depth, do: {value, i}
+              nil -> nil
+            end
+          end)
+
+        case found do
+          nil ->
+            {nil, item, []}
+
+          {value, i} ->
+            rest = Enum.reject(children, &(&1 == i or blank?(Enum.at(item, &1))))
+            emptied = if rest == [], do: [at | children], else: [i]
+            {value, item, emptied}
         end
-    end)
-    |> Enum.map(&elem(&1, 0))
+    end
   end
 
-  # `key`'s line at `column` and the lines nested under it.
-  defp drop_key(lines, key, column) do
-    {kept, _dropping?} =
-      Enum.reduce(lines, {[], false}, fn line, {kept, dropping?} ->
-        cond do
-          indentation(line) == column and
-              String.starts_with?(String.trim_leading(line), key <> ":") ->
-            {kept, true}
+  # `configuration: {inline: true, each: …}` on one line.
+  defp flow_inline(item, at) do
+    line = Enum.at(item, at)
 
-          dropping? and (String.trim(line) == "" or indentation(line) > column) ->
-            {kept, true}
+    case Regex.run(~r/\binline:\s*(\w+)\s*,?\s*/, line) do
+      [whole, value] ->
+        line =
+          line
+          |> String.replace(whole, "", global: false)
+          |> String.replace(~r/,\s*\}/, "}")
 
-          true ->
-            {kept ++ [line], false}
-        end
-      end)
+        {value, List.replace_at(item, at, line), []}
 
-    kept
+      nil ->
+        {nil, item, []}
+    end
   end
+
+  # The index of the item's `key` line and of the lines nested under it.
+  defp block(item, key, column) do
+    indexed = Enum.with_index(item)
+
+    case Enum.find(indexed, fn {line, _i} -> item_key(line, column) == key end) do
+      nil ->
+        nil
+
+      {_line, at} ->
+        children =
+          indexed
+          |> Enum.drop(at + 1)
+          |> Enum.take_while(fn {line, _i} -> blank?(line) or indentation(line) > column end)
+          |> Enum.map(&elem(&1, 1))
+
+        {at, children}
+    end
+  end
+
+  # The key a line of an item at `column` names, or nil.
+  defp item_key(line, column) do
+    case Regex.run(~r/^(\s*)(- )?([A-Za-z_]+):/, line) do
+      [_, indent, dash, key] ->
+        if String.length(indent) + String.length(dash) == column, do: key
+
+      nil ->
+        nil
+    end
+  end
+
+  # The item without the lines at `indices`. When its first line goes, the
+  # `- ` that starts the item moves to the first line left.
+  defp remove_lines(item, [], _column), do: item
+
+  defp remove_lines([first | _] = item, indices, column) do
+    kept = for {line, i} <- Enum.with_index(item), i not in indices, do: line
+    dashed? = 0 in indices and String.slice(first, column - 2, 2) == "- "
+
+    case kept do
+      [next | more] when dashed? ->
+        [String.slice(first, 0, column) <> String.slice(next, column..-1//1) | more]
+
+      [] when dashed? ->
+        [String.slice(first, 0, column) <> "{}"]
+
+      kept ->
+        kept
+    end
+  end
+
+  defp blank?(line), do: String.trim(line) == ""
 
   # The item's lines above the type line (`acc` holds them reversed): from
   # its `- ` line at `column - 2` down.

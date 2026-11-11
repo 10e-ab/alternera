@@ -256,6 +256,59 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypesTest do
                    - type: for_each
              """
     end
+
+    test "four-space indentation: an inline loop keeps its steps and loses the flag" do
+      text = """
+      before:
+          -   id: each
+              plugin: for_each
+              configuration:
+                  inline: true
+                  each:
+                      in: request_body
+              steps:
+                  -   id: ask
+                      plugin: request
+      """
+
+      assert @migration.text(text, :up) == """
+             before:
+                 -   id: each
+                     type: for_each
+                     configuration:
+                         each:
+                             in: request_body
+                     steps:
+                         -   id: ask
+                             plugin: request
+             """
+    end
+
+    test "keys above the plugin line are the loop's too" do
+      text = """
+      before:
+        - configuration:
+            inline: false
+          steps:
+            - plugin: request
+          plugin: for_each
+          id: each
+        - steps:
+            - plugin: request
+          configuration: {inline: true, each: {in: request_body}}
+          plugin: for_each
+      """
+
+      assert @migration.text(text, :up) == """
+             before:
+               - type: for_each
+                 id: each
+               - steps:
+                   - plugin: request
+                 configuration: {each: {in: request_body}}
+                 type: for_each
+             """
+    end
   end
 
   describe "run/2" do
@@ -309,6 +362,35 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypesTest do
                  tenant: tenant.id
                )
                |> Ash.update(authorize?: false)
+    end
+
+    test "reads the rows in batches, every one of them", %{tenant: tenant, pipeline: first} do
+      others =
+        for n <- 1..4 do
+          insert_pipeline(%{
+            tenant_id: tenant.id,
+            name: "old-forms-batch-#{n}-#{System.unique_integer([:positive])}"
+          })
+        end
+
+      for pipeline <- [first | others] do
+        Repo.query!(~s(UPDATE pipelines SET "implementation" = $1 WHERE id = $2), [
+          [@old_cache],
+          Ecto.UUID.dump!(pipeline.id)
+        ])
+      end
+
+      assert %{pipelines: count} = @migration.run(Repo, :up, batch_size: 2)
+      assert count >= 5
+
+      for pipeline <- [first | others] do
+        %{rows: [[implementation]]} =
+          Repo.query!(~s(SELECT "implementation" FROM pipelines WHERE id = $1), [
+            Ecto.UUID.dump!(pipeline.id)
+          ])
+
+        assert [%{"type" => "around", "plugin" => "response_cache"}] = implementation
+      end
     end
   end
 end
