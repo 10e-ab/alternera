@@ -29,7 +29,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.YamlText
 
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
@@ -233,7 +233,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   end
 
   defp read_node(%{"plugin" => plugin} = node, path, text, names) when is_binary(plugin) do
-    case {PluginRegistry.fetch(plugin), settings(node)} do
+    case {StepKinds.fetch(plugin), settings(node)} do
       {:error, _settings} ->
         {node,
          [

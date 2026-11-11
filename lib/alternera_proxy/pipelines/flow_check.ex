@@ -85,15 +85,14 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.VarRefs
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Template
 
@@ -301,8 +300,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp plugin_name(step) do
-    case PluginRegistry.fetch(to_string(Map.get(step, "plugin", Map.get(step, :plugin)))) do
-      {:ok, plugin} -> plugin.__plugin__().name
+    case StepKinds.fetch(to_string(Map.get(step, "plugin", Map.get(step, :plugin)))) do
+      {:ok, plugin} -> StepKinds.meta(plugin).name
       :error -> "the pivot"
     end
   end
@@ -348,7 +347,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   # The steps in Before that open the rest of the exchange, in walk order
   # (`StepAnalysis.exchange_opener/1`), and the Closes at After's top level
-  # (`Plugins.Close`).
+  # (`Constructs.Close`).
   defp openers(normalized) do
     ids = opener_plugins()
 
@@ -380,7 +379,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   @spec opener_names() :: String.t()
   def opener_names do
     case StepAnalysis.openers()
-         |> Enum.map(fn {_id, module, _opener} -> module.__plugin__().name end)
+         |> Enum.map(fn {_id, module, _opener} -> StepKinds.meta(module).name end)
          |> Enum.split(-1) do
       {[], []} -> "opening"
       {[], [last]} -> last
@@ -1564,7 +1563,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   defp read_rows(node) do
     with :step <- Node.type(node),
          {:ok, plugin} <-
-           PluginRegistry.fetch(to_string(Map.get(node, "plugin", Map.get(node, :plugin)))),
+           StepKinds.fetch(to_string(Map.get(node, "plugin", Map.get(node, :plugin)))),
          true <- function_exported?(plugin, :exchange_templates, 1),
          settings when is_map(settings) <- Map.get(node, "settings", Map.get(node, :settings)) do
       for {label, text} <- plugin.exchange_templates(settings), do: {label, VarRefs.reads(text)}
@@ -1945,10 +1944,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     # Own Implementation steps run in the request phase.
     side = if side == :implementation, do: :request, else: side
 
-    with {:ok, plugin} <- PluginRegistry.fetch(id),
+    with {:ok, plugin} <- StepKinds.fetch(id),
          sides = plugin.sides(),
          false <- side in sides do
-      name = plugin.__plugin__().name
+      name = StepKinds.meta(plugin).name
       [err(ctx, step, path, "a #{name} step stands on #{side_names(sides)} only")]
     else
       _ -> []
@@ -1968,7 +1967,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp flow_hook_errors(%{"plugin" => id} = step, path, ctx) when is_binary(id) do
-    with {:ok, plugin} <- PluginRegistry.fetch(id),
+    with {:ok, plugin} <- StepKinds.fetch(id),
          true <- function_exported?(plugin, :flow_errors, 2) do
       step
       |> plugin.flow_errors(%{section: ctx.section, side: ctx.side})
@@ -2049,8 +2048,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   # The plugin's own name; an opener is always installed.
   defp opener_name(id) do
-    case PluginRegistry.fetch(to_string(id)) do
-      {:ok, plugin} -> plugin.__plugin__().name
+    case StepKinds.fetch(to_string(id)) do
+      {:ok, plugin} -> StepKinds.meta(plugin).name
       :error -> to_string(id)
     end
   end
@@ -2065,7 +2064,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   defp side_names(sides), do: Enum.map_join(sides, " and ", &Map.fetch!(@side_labels, &1))
 
   defp plugin_errors(%{"plugin" => id} = step, path, ctx) do
-    case PluginRegistry.fetch(id) do
+    case StepKinds.fetch(id) do
       {:ok, plugin} ->
         with :ok <- init(plugin, step, ctx),
              :ok <- licensed(plugin, step, ctx) do
@@ -2099,7 +2098,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # it is checked for the request, where most plugins take the most.
   defp init(plugin, %{"settings" => settings} = step, ctx) do
     settings =
-      if Map.get(plugin.__plugin__(), :directional, false) == true,
+      if Map.get(StepKinds.meta(plugin), :directional, false) == true,
         do:
           Map.put(
             settings,
@@ -2108,7 +2107,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           ),
         else: settings
 
-    case Shape.init(plugin, settings) do
+    case StepKinds.init(plugin, settings) do
       {:ok, _opts} ->
         if stored?(step, ctx), do: :ok, else: exchange_templates(plugin, settings)
 
@@ -2117,7 +2116,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
         if stored?(step, ctx) do
           Logger.warning(
-            "Pipeline write keeps a stored #{plugin.__plugin__().id} step as it was, " <>
+            "Pipeline write keeps a stored #{StepKinds.meta(plugin).id} step as it was, " <>
               "although its plugin refuses it now: #{message}"
           )
 
@@ -2148,10 +2147,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp licensed(plugin, step, ctx) do
-    meta = plugin.__plugin__()
+    meta = StepKinds.meta(plugin)
 
     cond do
-      PluginRegistry.licensed?(plugin) -> :ok
+      StepKinds.licensed?(plugin) -> :ok
       stored?(step, ctx) -> :ok
       true -> {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
     end

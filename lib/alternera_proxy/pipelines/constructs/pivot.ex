@@ -1,14 +1,15 @@
-defmodule AlterneraProxy.Plugins.Pivot do
+defmodule AlterneraProxy.Pipelines.Constructs.Pivot do
   @moduledoc """
-  What the two pivot plugins share (`Plugins.Continue`, `Plugins.Upstream`):
-  no settings, the outputs of the response that came back up, and a phase
-  function that only fails.
+  What the two pivots share (`Constructs.Continue`, `Constructs.Upstream`):
+  no settings, the outputs of the response that came back up, and the
+  failure of one a walk reached.
 
   A pivot is a marker for `Pipelines.Runner.prepare/2`, which takes it
   from the Implementation (`Pipelines.Flow.split/1`): it is never walked as
   a step, and a Call skips it. A walk reaches one only where a write
   refuses it (Before, After, On error, a Choice branch), in a pipeline
-  stored some other way; the step then fails `pivot_misplaced`, which the
+  stored some other way; `Runner.Prepare` marks such a step (`pivot:`) and
+  the runner fails it `pivot_misplaced` (`misplaced/1`), which the
   pipeline's error handling takes.
   """
 

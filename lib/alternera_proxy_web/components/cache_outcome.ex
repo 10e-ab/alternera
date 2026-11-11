@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.Components.CacheOutcome do
   (`PipelinesLive.FlowState`): a cache container's (`outcome` `hit`,
   `miss` or `bypass`, with `cache`), a Response cache step's
   (`Plugins.ResponseCache`, its `summary.cache`) and its Close's
-  (`Plugins.Close`, `summary.cache` with `kept` or a `reason`), as the
+  (`Constructs.Close`, `summary.cache` with `kept` or a `reason`), as the
   runner records them (`Pipelines.Runner`). Pure.
   """
 

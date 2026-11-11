@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Plugins.PivotEditor do
   @moduledoc """
-  Editor for a pivot step (`AlterneraProxy.Plugins.Continue`,
-  `AlterneraProxy.Plugins.Upstream`). A pivot has no settings: the editor
+  Editor for a pivot step (`AlterneraProxy.Pipelines.Constructs.Continue`,
+  `AlterneraProxy.Pipelines.Constructs.Upstream`). A pivot has no settings: the editor
   says what it does. It stands in Implementation alone, added from
   Implementation's picker while that is empty: Before runs on the request
   ahead of it, After on the response that comes back. The pipeline

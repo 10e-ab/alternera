@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowState
@@ -39,17 +40,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
       end
 
     in_before? = before?(list)
-    {openers, plugins} = Enum.split_with(plugins, &ExchangePairs.opener?(&1.__plugin__().id))
+    {openers, plugins} = Enum.split_with(plugins, &ExchangePairs.opener?(StepKinds.meta(&1).id))
 
     plugins =
       plugins
-      |> Enum.map(&{&1.__plugin__().id, &1.__plugin__().name, &1.__plugin__().description})
+      |> Enum.map(
+        &{StepKinds.meta(&1).id, StepKinds.meta(&1).name, StepKinds.meta(&1).description}
+      )
       |> Enum.filter(&matches?(&1, filter))
 
     openers =
       openers
       |> Enum.map(
-        &{&1.__plugin__().id, ExchangePairs.opener_label(&1), &1.__plugin__().description}
+        &{StepKinds.meta(&1).id, ExchangePairs.opener_label(&1), StepKinds.meta(&1).description}
       )
       |> Enum.filter(&matches?(&1, filter))
 

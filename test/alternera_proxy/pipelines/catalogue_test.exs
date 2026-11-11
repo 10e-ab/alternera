@@ -10,10 +10,10 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Matcher
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Settings.Defaults
 
@@ -26,20 +26,20 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
   describe "plugins/0" do
     test "lists every installed plugin in registry order" do
       assert Enum.map(Catalogue.plugins(), & &1.id) ==
-               Enum.map(PluginRegistry.all(), & &1.__plugin__().id)
+               Enum.map(StepKinds.all(), &StepKinds.meta(&1).id)
     end
 
     test "carries each plugin's metadata, sides, phases and settings" do
       by_id = Map.new(Catalogue.plugins(), &{&1.id, &1})
 
-      for plugin <- PluginRegistry.all() do
-        meta = plugin.__plugin__()
+      for plugin <- StepKinds.all() do
+        meta = StepKinds.meta(plugin)
         entry = Map.fetch!(by_id, meta.id)
 
         assert entry.name == meta.name
         assert entry.description == meta.description
         assert entry.feature == if(meta.feature, do: Atom.to_string(meta.feature))
-        assert entry.licensed == PluginRegistry.licensed?(plugin)
+        assert entry.licensed == StepKinds.licensed?(plugin)
         assert entry.sides == Enum.map(plugin.sides(), &Atom.to_string/1)
         assert is_boolean(entry.stoppable)
         assert entry.phases != []

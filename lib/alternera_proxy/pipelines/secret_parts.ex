@@ -199,7 +199,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
             ],
        do: []
 
-  # Its To rows (`Plugins.Call`).
+  # Its To rows (`Constructs.Call`).
   defp writes(id, settings, _direction) when id in ["call", "for_each"],
     do: Enum.uniq(row_parts(settings))
 

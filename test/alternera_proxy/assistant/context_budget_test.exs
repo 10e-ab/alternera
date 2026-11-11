@@ -35,8 +35,8 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Pipelines.Catalogue
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.RecipeIndex
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.SystemSettings
   alias AlterneraProxyWeb.Plugs.McpNormalizeInput
 
@@ -316,7 +316,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
 
     topics =
       for({slug, _title, _text} <- PipelineGuide.topics(), slug != "plugins", do: slug) ++
-        ["plugins" | Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)]
+        ["plugins" | Enum.map(StepKinds.shipped(), &StepKinds.meta(&1).id)]
 
     size = answer.(:get_pipeline_guide, %{topic: "recipes"})
     assert size <= @budgets.recipes_topic, over("The recipes topic", size, @budgets.recipes_topic)

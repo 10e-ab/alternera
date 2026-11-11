@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
@@ -1028,7 +1029,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp passed_step(passed, step, node, ctx) do
     body? = body_phase?(step, ctx.direction)
-    late? = Map.get(ctx, :waiting) == true or (body? and Map.get(step, :plugin) != "call")
+    late? = Map.get(ctx, :waiting) == true or (body? and Map.get(step, :construct) != :call)
 
     %{
       body_seen?: passed.body_seen? or body?,
@@ -1077,7 +1078,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   end
 
   defp prepare_enabled(plugin_id, settings, path, ctx, step_id, passed) do
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, module} ->
         prepare_in(module, settings, path, ctx, step_id, passed)
 
@@ -1202,10 +1203,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     prepare_loaded(module, settings, path, ctx, step_id, passed)
   end
 
-  defp directional?(module), do: Map.get(module.__plugin__(), :directional, false) == true
+  defp directional?(module), do: Map.get(StepKinds.meta(module), :directional, false) == true
 
   defp prepare_loaded(module, settings, path, ctx, step_id, passed) do
-    meta = module.__plugin__()
+    meta = StepKinds.meta(module)
+    construct = StepKinds.construct(module)
     id = meta.id
     feature = meta.feature
     identity = ctx.identity
@@ -1216,10 +1218,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           log_skipped(skipped, label(path, step_id, id), identity)
           # The shape's data beside the plugin's own opts (`Plugin.Shape`):
           # a `call/3` plugin's signature, an around one's
-          # `on_refusal`. Every answer below goes through the shape.
-          shape = Shape.extras(module, settings)
-          optional_flag = &Shape.flag(module, &1, opts, shape)
-          exported = Enum.filter(@phases, &Shape.phase?(module, &1))
+          # `on_refusal`. Every answer below goes through the shape; a
+          # construct's through its own callbacks (`Pipelines.Construct`),
+          # never the shape.
+          shape = StepKinds.extras(module, settings)
+          optional_flag = &StepKinds.flag(module, &1, opts, shape)
+          exported = Enum.filter(@phases, &StepKinds.phase?(module, &1))
           any_phase? = optional_flag.(:any_phase?)
           neutral? = not any_phase? and optional_flag.(:neutral?)
 
@@ -1227,7 +1231,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             not any_phase? and optional_flag.(:follows?) and reads_late?(ctx, passed)
 
           needs =
-            Shape.requirements(module, opts, shape)
+            StepKinds.requirements(module, opts, shape)
             |> Enum.filter(&(&1 in exported))
             |> within_direction(ctx.direction)
             |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, passed.body_seen?)
@@ -1276,7 +1280,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             body_handles?: optional_flag.(:body_handles?),
             # `true`, or `{:holds, reason}`: whether the step can filter its
             # body as it passes (`plan_body/3`).
-            streams?: AlterneraProxy.Plugin.streams(module, opts),
+            streams?: StepKinds.streams(module, opts),
             # Whether the step reads the tenant's variables: a reference in
             # a setting that takes one, or a name only known at run time.
             tenant_vars?: not TenantVars.none?(refs) or optional_flag.(:tenant_vars?),
@@ -1284,8 +1288,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
             secret_parts: SecretParts.of(id, settings, ctx.direction, refs),
-            call?: id == "call",
-            for_each?: id == "for_each"
+            # The construct the step is (`Pipelines.Constructs`), which the
+            # runner runs itself (`Runner`'s `call_step/3`), or nil.
+            construct: construct
           }
           |> with_saved_output(module, step_id, identity)
 
@@ -1415,7 +1420,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     if function_exported?(module, :load, 1) do
       module.load(settings)
     else
-      with {:ok, opts} <- Shape.init(module, settings), do: {:ok, opts, []}
+      with {:ok, opts} <- StepKinds.init(module, settings), do: {:ok, opts, []}
     end
   end
 

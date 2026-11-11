@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Plugins.ForEachTest do
+defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
   @moduledoc """
   A `for_each` step runs another pipeline once per element of an array: the
   callee reads `item` and `index`, the results come back in order, what an
   iteration does to the message is dropped, and failures, limits and the
-  record work as `Plugins.ForEach` says.
+  record work as `Constructs.ForEach` says.
 
   The callee comes from the engine's cache (`Pipelines.CallTargets`): each
   test has a tenant of its own.
@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
 
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.Pipelines.Constructs.ForEach
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.ForEach
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
 

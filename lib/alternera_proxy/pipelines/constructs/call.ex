@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.Call do
+defmodule AlterneraProxy.Pipelines.Constructs.Call do
   @moduledoc """
   Runs another pipeline of the tenant on the current exchange.
 
@@ -6,7 +6,8 @@ defmodule AlterneraProxy.Plugins.Call do
         "inputs" => [%{"name" => "item_number", "value" => "${path.id}"}],
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "part"}}]}
 
-  The runner runs the call itself (`Pipelines.Runner`): the called
+  The runner runs the call itself (`Pipelines.Runner`'s `call_pipeline`;
+  this module is a construct, `Pipelines.Construct`): the called
   pipeline's Before, own Implementation steps and After, in that order
   (its Continue or Upstream is skipped), in the direction of the current
   phase, also when the call sits in a catch or On error, on the current
@@ -40,14 +41,13 @@ defmodule AlterneraProxy.Plugins.Call do
   (`ExportImport`). Deleting a pipeline another one calls is refused.
   """
 
-  use AlterneraProxy.Plugin,
+  use AlterneraProxy.Pipelines.Construct,
     id: "call",
     docs: "call/docs/user.md",
     directional: true,
     name: "Call pipeline",
     description:
-      "Runs another pipeline's Before, own Implementation steps and After (its Continue or Upstream is skipped) on the current exchange, in the current phase; its failures are this step's.",
-    feature: nil
+      "Runs another pipeline's Before, own Implementation steps and After (its Continue or Upstream is skipped) on the current exchange, in the current phase; its failures are this step's."
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Plugin.Location
@@ -138,19 +138,11 @@ defmodule AlterneraProxy.Plugins.Call do
   @impl true
   def calls(%{pipeline_id: id}), do: [id]
 
-  # The runner runs a call itself (`Runner.call_pipeline`); these phases
-  # are never called by it and leave the message as it is.
   @impl true
-  def request(request, _opts, _context), do: {:cont, request}
+  def phases, do: [:request, :request_body, :response, :response_body]
 
   @impl true
-  def response(response, _opts, _context), do: {:cont, response}
-
-  @impl true
-  def request_body(body, _opts, _context), do: {:ok, body, %{}}
-
-  @impl true
-  def response_body(body, _opts, _context), do: {:ok, body, %{}}
+  def sides, do: [:request, :response, :on_error]
 
   @impl true
   def editor, do: {:builtin, :call}

@@ -86,8 +86,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
   alias AlterneraProxy.Pipelines.Catalogue
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
@@ -746,7 +746,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   end
 
   defp side_effect?(plugin_id) when is_binary(plugin_id) do
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, module} -> Catalogue.side_effect?(module)
       _error -> false
     end
@@ -852,8 +852,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   end
 
   defp plugin_name(id) do
-    case PluginRegistry.fetch(id) do
-      {:ok, plugin} -> plugin.__plugin__().name
+    case StepKinds.fetch(id) do
+      {:ok, plugin} -> StepKinds.meta(plugin).name
       :error -> id
     end
   end

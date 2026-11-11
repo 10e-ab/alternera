@@ -26,7 +26,6 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.MatchTest
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
@@ -34,9 +33,9 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Validation
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   alias AlterneraProxy.Proxy.TrafficQuery
@@ -494,7 +493,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
       entry =
         SavedStepOutputs.entry(
           %{
-            plugin: module.__plugin__().id,
+            plugin: StepKinds.meta(module).id,
             fingerprint: fingerprint,
             writes: writes,
             summary: summary,
@@ -763,7 +762,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
       {:ok,
        SavedStepOutputs.entry(
          %{
-           plugin: module.__plugin__().id,
+           plugin: StepKinds.meta(module).id,
            fingerprint: fingerprint,
            writes: writes,
            summary: summary,
@@ -972,7 +971,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   end
 
   defp plugin_module(plugin_id) do
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, module} -> {:ok, module}
       _error -> :error
     end
@@ -1011,7 +1010,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         nil -> %{}
       end
 
-    case Shape.init(module, settings) do
+    case StepKinds.init(module, settings) do
       {:ok, opts} ->
         {:ok, opts}
 

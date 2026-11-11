@@ -29,7 +29,7 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
 | A tenant's own recipes (table `pipeline_recipes`), their cached list
   and the check that saves one only with a passing test.
 
-| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
+| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Constructs.Call`, `Constructs.ForEach`
 | The plugin behaviour, the registry of installed plugins and the built-in
   plugins. Rewrite (`Plugins.Rewrite`) is in its package
   (xref:plugins.adoc#rewrite-plugin[Rewrite]), Transform
@@ -756,7 +756,7 @@ A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
 `implementation` and `after`, and `on_error` (jsonb array columns of
 `pipelines`, default `[]`; `Pipelines.Flow`). Before runs on the
 request. Implementation says where the response comes from: either one
-pivot step, `Plugins.Continue` or `Plugins.Upstream` (no settings),
+pivot step, `Constructs.Continue` or `Constructs.Upstream` (no settings),
 optionally as the only step of a `try` that is the Implementation's only
 node, or the pipeline's own steps, which make the response
 (<<implementation-of-its-own>>); never both. After runs on the
@@ -1004,11 +1004,11 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 (xref:plugins.adoc#transform-plugin[Transform]),
 `Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`
 (xref:plugins.adoc#script-plugin[Script]), `Plugins.Configuration`, `Plugins.Authorize`,
-`Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
-`Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
+`Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`,
+`Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
-`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Close`, `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]), `Plugins.Store`,
-`Plugins.Request`, `Plugins.Continue` and `Plugins.Upstream`, in that order. The experimental ones,
+`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]), `Plugins.Store`
+and `Plugins.Request`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:alternera_proxy, :experimental_plugins` is `true`, which no config file
@@ -1026,6 +1026,52 @@ one of its steps refused as not installed, a stored step of it shown as
 not installed and recorded `unavailable` when it would run. The
 generated `reference-plugins` page lists `shipped/0`, so it never
 documents one.
+
+[[pipeline-constructs]]
+The pipeline constructs are not in the registry. Call, For each, Close,
+Continue and Upstream are stored as steps (`"plugin" => "call"` and so
+on, with `settings`), but they are nodes of the pipeline language that
+the runner runs itself: `Pipelines.Constructs` lists them
+(`Constructs.Call`, `Constructs.ForEach`, `Constructs.Close`,
+`Constructs.Continue`, `Constructs.Upstream`), and each is a
+`Pipelines.Construct`, a behaviour of its own with no phase callbacks and
+no `call/3`. A construct answers the descriptive callbacks under the
+plugin contract's names (`init/1`, `describe/1`, `raises/1`, `editor/0`,
+`sides/0`, `outputs/0`, `settings_schema/0`, `exchange_templates/1`,
+`user_doc/0`), its metadata as `__construct__/0` (the keys of
+`__plugin__/0`, `feature: nil`), and where it runs through `phases/0`,
+`requirements/1`, `neutral?/1`, `follows?/1`, `keeps_request_body?/1`,
+`stoppable?/1`, `exchange?/1` and `calls/1`. `Pipelines.StepKinds` is
+what a surface that describes any step reads: `fetch/1` finds a
+construct, then a plugin; `all/0`, `available/0`, `shipped/0` and
+`documented/0` are the registry's lists with each construct placed where
+it stood when it was a plugin (Call and For each after Fail, Close after
+Response cache, Continue and Upstream after Request); `meta/1`,
+`licensed?/1` (a construct always is), `source/1`, `init/2`, `phases/1`,
+`extras/2`, `requirements/3`, `flag/4` and `streams/2` answer for either,
+a construct through its own callbacks and a plugin through `Plugin.Shape`
+(`extras/2` is nil for a construct). Which modules are constructs, by id
+and by kind, are function clauses written out in `Pipelines.Constructs`,
+so a lookup of any id builds no metadata. A module named in a module
+body would be a compile-time dependency, and the constructs call back
+into the runner, so the table is not built from `__construct__/0`;
+`ConstructsTest` checks the two agree.
+The editors, `FlowCheck`, the Catalogue, the MCP guide, the import and
+export and the user guide go through `StepKinds`; what runs or loads a
+plugin (`ReservedUpstreams`, the recipes, the migration guides, the guard
+containers) reads `PluginRegistry`, and `check_configured!/0` refuses a
+configured plugin that takes a construct's id. `Runner.Prepare` asks
+every step's answers through `StepKinds`, so a construct's come from its
+own callbacks and never from `Plugin.Shape`, and marks the prepared step
+`construct: :call` (`:for_each`, `:close`, `:continue`, `:upstream`, the
+kind `Constructs.kind_of/1` gives; nil for a plugin). The runner's
+`call_step/3` runs it by that key; a step prepared before it carried the
+key (a dev server's cached pipelines across a recompile) gets its kind
+and module from its stored id (`with_construct/1`). It runs a call
+(<<pipeline-calls>>), a loop, a Close (`close/2`, <<guard-containers>>),
+or a pivot a walk reached outside the Implementation, which fails
+`pivot_misplaced` (`Constructs.Pivot.misplaced/1`) as the pipeline's
+error handling takes it.
 
 The application env key `:alternera_proxy, :plugins` lists plugin modules
 outside those two lists, for a plugin in another Mix project. `all/0`
@@ -1676,7 +1722,7 @@ moves only where the walk cannot reach it in the head:
 a choice that waits, a catch or On error for a body-phase error, a
 called pipeline whose Call is first reached in the body phase. Without a
 held body it runs as an any-phase step does (`call_unheld/4`). A Call step counts as such
-a step: `Plugins.Call.requirements/1` lists all four phases. When the
+a step: `Constructs.Call.requirements/1` lists all four phases. When the
 codec has no body to run that phase on, the phase still runs for it
 (`BodyRewrite.unheld/5`, `bodiless/5`, see <<body-transformations>>),
 so the answer or failure is not lost with the body. The response phase runs after
@@ -1880,8 +1926,12 @@ plugin's `leave/3` gets `inputs` over them
 (xref:plugins.adoc#plugin-sdk-around-shape[the plugin model]); a release
 anywhere else has no view.
 
-Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
-id}`), which returns `{:release, of}` on the response head; `released/3`
+Each holding step has a Close in After (`Constructs.Close`, `settings: {of:
+id}`), a construct the runner runs itself: on the response head
+`close/2` calls `released/3` (a Close reached in any other phase, which
+a save refuses, fails `invalid_result`, logged). A crash in the holding
+plugin's release is logged and the Close applies (`release_hold/4`); a
+crash in the runner's own work at the Close fails it `crashed`. `released/3`
 pops the hold and releases it with the response head as it reached the
 pipeline's After (`arrived`, put by `walk_side/2`), not as the steps
 above the Close left it, or
@@ -2377,7 +2427,7 @@ Timeout field: every step has one.
 [[pipeline-calls]]
 ==== Pipeline calls
 
-A `call` step (`Plugins.Call`, prepared with `call?: true`) is run by the
+A `call` step (`Constructs.Call`, prepared with `construct: :call`) is run by the
 runner itself (`call_pipeline/3`): `Pipelines.CallTargets.fetch/2` finds
 the callee by id or by name among the tenant's enabled pipelines in the
 interpreted cache, filling it on a miss through
@@ -2584,7 +2634,7 @@ lands the pipeline with that exported id under an id of its own remaps
 those calls in the tenant's other pipelines too, so importing a caller
 before its callee, one file at a time, ends with the call working.
 
-A `for_each` step (`Plugins.ForEach`, prepared with `for_each?: true`) is
+A `for_each` step (`Constructs.ForEach`, prepared with `construct: :for_each`) is
 run by the runner as well (`Runner.for_each`). It resolves `each` and the
 step's inputs once, refuses more than `max_items` elements (default 100,
 ceiling 1000) with `too_many_items` and anything but an array with
@@ -4579,7 +4629,7 @@ The Response cache step (`Plugins.ResponseCache`, in the
 `alternera_plugin_response_cache` package:
 xref:plugins.adoc#response-cache-plugin[Response cache]) is the
 response cache as a paired step: it stands in Before with a Close in
-After (`Plugins.Close`), as a Throttle or Circuit breaker step does
+After (`Constructs.Close`), as a Throttle or Circuit breaker step does
 (<<guard-containers>>), and caches whatever the rest of the exchange
 answers: the upstream, Continue, or an Implementation of own steps. The
 proxy knows such a step by its plugin, not its id: one that exports

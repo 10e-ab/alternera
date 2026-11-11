@@ -59,7 +59,7 @@ defmodule AlterneraProxy.Pipelines.Step do
   """
 
   alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
 
   @type t :: %{required(String.t()) => term()}
 
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Pipelines.Step do
   """
   @spec initial_policy(term()) :: String.t()
   def initial_policy(plugin) when is_binary(plugin) do
-    with {:ok, module} <- PluginRegistry.fetch(plugin),
+    with {:ok, module} <- StepKinds.fetch(plugin),
          true <- function_exported?(module, :on_error, 0),
          :continue <- module.on_error() do
       "continue"

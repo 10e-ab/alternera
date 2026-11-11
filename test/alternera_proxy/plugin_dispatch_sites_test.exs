@@ -6,13 +6,15 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
   project cannot take that path. The sites that exist are listed here, per
   file; a new one fails this test, so it is added knowingly, with a note of
   what callback would replace it, or folded into the contract instead.
-  `call?` and `for_each?` (the runner's own recursion) and the `"upstream"`
-  pivot structure are expected to stay.
+  The prepared step's `construct:` key (the pipeline constructs the runner
+  runs itself, `Pipelines.Constructs`) and the `"upstream"` pivot
+  structure are expected to stay.
   """
   use ExUnit.Case, async: true
 
-  # A plugin may name itself.
+  # A plugin may name itself, and so may a pipeline construct.
   @plugins "lib/alternera_proxy/plugins/"
+  @constructs "lib/alternera_proxy/pipelines/constructs/"
 
   # A plugin id matched or compared in code: `plugin: "x"` or `"plugin" => "x"`
   # in a pattern or map, `plugin == "x"` in a condition. Script's other forms
@@ -75,7 +77,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     found =
       "lib/**/*.ex"
       |> Path.wildcard()
-      |> Enum.reject(&String.starts_with?(&1, @plugins))
+      |> Enum.reject(&(String.starts_with?(&1, @plugins) or String.starts_with?(&1, @constructs)))
       |> Map.new(fn file -> {file, length(Regex.scan(@site, File.read!(file)))} end)
       |> Map.filter(fn {_file, count} -> count > 0 end)
 

@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   @moduledoc """
-  Editor for a Call step's settings (`AlterneraProxy.Plugins.Call`), mounted
+  Editor for a Call step's settings (`AlterneraProxy.Pipelines.Constructs.Call`), mounted
   by the pipeline editor once per step: **Pipeline**, a select of the
   tenant's other pipelines by name, stored as `pipeline_id` (the id, so
   renaming the callee does not break the call).
@@ -44,12 +44,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   default applies; unchecked, the key is removed.
 
   **To** (`targets`), the `TargetList` of the call's one output, `body`
-  (the called pipeline's result, `Plugins.Call.outputs/0`): none by
+  (the called pipeline's result, `Constructs.Call.outputs/0`): none by
   default, and left out of the settings while there are none: the result
   is then only kept, for later steps to read. Among an Implementation's own
   steps a row to Response body makes it the response.
 
-  A For each step (`AlterneraProxy.Plugins.ForEach`, `plugin` is
+  A For each step (`AlterneraProxy.Pipelines.Constructs.ForEach`, `plugin` is
   `"for_each"`) is edited here too, with the same pipeline, inputs and To
   rows and three fields more: **Each** (`each`, a `LocationPicker` source,
   which reports through `location`), **If an element fails**
@@ -100,14 +100,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.Constructs.Call
+  alias AlterneraProxy.Pipelines.Constructs.ForEach
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.RowError
-  alias AlterneraProxy.Plugins.Call
-  alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields

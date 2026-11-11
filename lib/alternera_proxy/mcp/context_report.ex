@@ -62,8 +62,8 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   alias AlterneraProxy.Assistant.Turn.ToolProfile
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Pipelines.Conventions
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.RecipeIndex
+  alias AlterneraProxy.Pipelines.StepKinds
 
   @typedoc """
   A part: `text` is what the model reads in the tenant (the system prompt
@@ -341,7 +341,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   defp guide_parts(tenant_id) do
     topics =
       for({slug, _title, _text} <- PipelineGuide.topics(), slug != "plugins", do: slug) ++
-        ["plugins" | Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)] ++
+        ["plugins" | Enum.map(StepKinds.shipped(), &StepKinds.meta(&1).id)] ++
         ["large-bodies"]
 
     core = guide_part(nil, "Guide core (get_pipeline_guide)", :guide_core, tenant_id)

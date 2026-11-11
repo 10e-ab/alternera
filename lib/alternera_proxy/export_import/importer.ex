@@ -24,12 +24,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SettingsCache
@@ -3756,8 +3756,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # A step is kept when licensing covers its plugin and, when it references
   # tenant variables (`Pipelines.TenantVars`), the `variables` feature.
   defp licensed_step?(%{"plugin" => id} = step) do
-    case PluginRegistry.fetch(id) do
-      {:ok, plugin} -> PluginRegistry.licensed?(plugin) and variables_licensed?(step)
+    case StepKinds.fetch(id) do
+      {:ok, plugin} -> StepKinds.licensed?(plugin) and variables_licensed?(step)
       # An unknown plugin is kept (`pipeline_import_opts/1`).
       :error -> true
     end
@@ -3861,7 +3861,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp unknown_plugin_warnings(pipelines) do
     for pipeline <- pipelines,
         %{"plugin" => id} <- document_steps(pipeline),
-        PluginRegistry.fetch(id) == :error do
+        StepKinds.fetch(id) == :error do
       "Pipeline #{inspect(pipeline["name"])}: its #{id} step names a plugin that is not " <>
         "installed here; the step will be imported but will not run"
     end

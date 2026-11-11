@@ -209,7 +209,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
 
   @doc """
   Whether `step` calls the pipeline named by `targets` (`targets/1`): a
-  Call or For each step whose `pipeline_id`, trimmed as `Plugins.Call.init/1`
+  Call or For each step whose `pipeline_id`, trimmed as `Constructs.Call.init/1`
   trims it, is one of them, or a step whose plugin says it calls one by a
   name its settings show (`StepAnalysis.pipelines_called/1`).
   """

@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.UserDocs
   alias AlterneraProxyWeb.UserDocs.{Coverage, PluginPages}
 
@@ -198,9 +198,9 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
 
   test "every documented plugin has a page or is listed as a core plugin" do
     missing =
-      for plugin <- PluginRegistry.documented(),
-          not PluginPages.page?(plugin),
-          do: plugin.__plugin__().id
+      for kind <- StepKinds.documented(),
+          not PluginPages.page?(kind),
+          do: StepKinds.meta(kind).id
 
     assert Enum.sort(missing) == Enum.sort(Map.keys(Coverage.plugins_without_page()))
   end

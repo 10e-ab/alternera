@@ -32,13 +32,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.RecordedCalls
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ResponseCacheStores
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.CacheOutcome
   alias AlterneraProxyWeb.Components.ExchangeChanges
@@ -1224,9 +1224,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   end
 
   defp stored_settings(plugin_id, settings) do
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, plugin} ->
-        if Map.get(plugin.__plugin__(), :directional, false) == true,
+        if Map.get(StepKinds.meta(plugin), :directional, false) == true,
           do: Map.delete(settings, "direction"),
           else: settings
 

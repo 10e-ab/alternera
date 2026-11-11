@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Plugin.Provisional.Hold do
   gives it back to the plugin with `c:release/3` exactly once, on whichever
   path ends the exchange first:
 
-    * the step's Close in After (`Plugins.Close`, `settings: %{of: step id}`)
-      runs: `{:response, status, headers}`, the response head as it reached
+    * the step's Close in After (`"plugin" => "close"`, `settings: %{of: step
+      id}`, a node of the pipeline language the runner runs) runs: `{:response, status, headers}`, the response head as it reached
       After, whatever a step above the Close made of it;
     * the upstream failed before After ran: `{:error, type}`;
     * the exchange ended without After, or the request side unwound past
@@ -24,9 +24,9 @@ defmodule AlterneraProxy.Plugin.Provisional.Hold do
   client gets depends on the release. A summary it returns goes on the
   Close's outcome beside `released`, as what the release did.
 
-  A plugin never needs a Close of its own: `{:release, of}` is the generic
-  "give back what step `of` holds", and the runner knows which plugin's
-  hold that is. A save check pairs each holding step with one Close in
+  A plugin never needs a Close of its own: the Close is the generic "give
+  back what step `of` holds", which the runner carries out itself, and the
+  runner knows which plugin's hold that is. A save check pairs each holding step with one Close in
   After (`Pipelines.FlowCheck`).
 
   A step that holds nothing in a dry run or a pipeline test (its traffic is

@@ -132,12 +132,13 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
 * `sides/0` names where a step of the plugin may stand: `:request`
   (Before, or among the Implementation's own steps), `:response`
   (After) and `:on_error`; the default, injected like the others, is
-  all three. Configuration answers `[:request]`, and the two pivots
+  all three. Configuration answers `[:request]`, and the two pivots (pipeline constructs, which answer it too)
   `[:pivot]`, whose place is `FlowCheck`'s own rule. `FlowCheck` refuses
   a step elsewhere ("a Configuration step stands on Before (or
   Implementation's own steps) only"), and the editor's Add step picker
   offers a plugin only where it
-  may stand (`PluginRegistry.allowed_in?/2`; the pivots only in an empty
+  may stand (`StepKinds.allowed_in?/2`; the pivots, pipeline constructs
+  rather than plugins, only in an empty
   Implementation, or in the empty steps of a Try that is its only
   node). No picker adds a container next to the pivot; the Upstream
   card's "Cache its response" wraps the pivot Upstream in a new cache
@@ -829,7 +830,8 @@ callback `Plugin.Host` declares.
   phase) and gets it back through `release/3` exactly once, with how the
   exchange ended: the response head as it reached its Close in After,
   `{:error, type}` for an upstream that failed, or `:not_sent`. The Close
-  is `Plugins.Close`, the proxy's, generic for every holding plugin, and the
+  is `Pipelines.Constructs.Close`, the proxy's: no plugin but a node of the
+  pipeline language the runner runs, generic for every holding plugin, and the
   runner keeps the term without reading it
   (xref:index.adoc#guard-containers[Throttle and circuit breaker]). `owner/1`,
   `test_run?/1` and `recorded_refusal/1` read the three context keys the

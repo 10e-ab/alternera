@@ -6,8 +6,8 @@ defmodule AlterneraProxy.Pipelines.Flow do
 
     * Before runs on the request.
     * Implementation says where the response comes from: a single pivot
-      step, **Continue** (`Plugins.Continue`: the next matched pipeline,
-      then the upstream) or **Upstream** (`Plugins.Upstream`: the site's
+      step, **Continue** (`Constructs.Continue`: the next matched pipeline,
+      then the upstream) or **Upstream** (`Constructs.Upstream`: the site's
       upstream now, the matched set ends), optionally as the only step of
       a Try whose catches handle what fails behind it; or the pipeline's
       own steps, which make the response (`Pipelines.Runner`: response

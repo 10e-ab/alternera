@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Pipelines.Node do
       `"open_ms"`, `"trial_calls"` and `"on"`
       (`Pipelines.Guards`).
 
-  A For each step (`Plugins.ForEach`) is a step that may hold nodes too:
+  A For each step (`Constructs.ForEach`) is a step that may hold nodes too:
   its `"steps"`, with `"inline" => true` in its settings, are an inline
   pipeline of its own, under the path segment `each`. `without_inline/1`
   and `inline_loops/1` are how a check keeps that pipeline's scope apart.

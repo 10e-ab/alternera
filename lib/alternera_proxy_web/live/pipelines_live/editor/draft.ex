@@ -34,11 +34,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.VarRefs
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   # The direction a step on `side` (`EditorTree.side_of/2`) is prepared
@@ -56,7 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   def side_atom(_request_answer_or_on_error), do: :request
 
   @doc """
-  The side `PluginRegistry.allowed_in?/2` takes for a step on `side`.
+  The side `StepKinds.allowed_in?/2` takes for a step on `side`.
   """
   def plugin_side("answer"), do: "request"
   def plugin_side(side), do: side
@@ -64,8 +63,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   # Whether a plugin's settings take a `direction` the section gives
   # (`directional: true`).
   defp directional?(plugin_id) do
-    case PluginRegistry.fetch(plugin_id) do
-      {:ok, plugin} -> Map.get(plugin.__plugin__(), :directional, false) == true
+    case StepKinds.fetch(plugin_id) do
+      {:ok, plugin} -> Map.get(StepKinds.meta(plugin), :directional, false) == true
       :error -> false
     end
   end
@@ -97,7 +96,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   edited.
   """
   def stored_skipped(plugin_id, settings, section) do
-    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
+    with {:ok, plugin} <- StepKinds.fetch(plugin_id),
          {:ok, _opts, skipped} <- plugin.load(editor_settings(plugin_id, settings, section)) do
       skipped
     else
@@ -387,10 +386,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   # A step's `streams?/1` answer for its settings as they stand, prepared
   # as the editor prepares them (`editor_settings/3`).
   defp step_streams(plugin_id, settings, section) do
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, plugin} ->
         opts =
-          case Shape.init(
+          case StepKinds.init(
                  plugin,
                  editor_settings(plugin_id, settings, section)
                ) do
@@ -398,7 +397,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
             {:error, _messages} -> %{}
           end
 
-        case AlterneraProxy.Plugin.streams(plugin, opts) do
+        case StepKinds.streams(plugin, opts) do
           true -> true
           {:holds, reason} when is_binary(reason) -> {:holds, reason}
         end
@@ -421,14 +420,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   body step, which holds its side's body.
   """
   def body_step?(plugin_id, settings, section) do
-    shape = AlterneraProxy.Plugin.Shape
     settings = editor_settings(plugin_id, settings, section)
 
-    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
-         {:ok, opts} <- shape.init(plugin, settings) do
+    with {:ok, plugin} <- StepKinds.fetch(plugin_id),
+         {:ok, opts} <- StepKinds.init(plugin, settings) do
       Enum.any?(
-        shape.requirements(plugin, opts, shape.extras(plugin, settings)),
-        &(&1 in [:request_body, :response_body] and shape.phase?(plugin, &1))
+        StepKinds.requirements(plugin, opts, StepKinds.extras(plugin, settings)),
+        &(&1 in [:request_body, :response_body] and StepKinds.phase?(plugin, &1))
       )
     else
       _ -> false

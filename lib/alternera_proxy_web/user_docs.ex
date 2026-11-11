@@ -70,7 +70,7 @@ defmodule AlterneraProxyWeb.UserDocs do
   @behaviour AlterneraProxy.UserGuide
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.UserDocs.{Builder, Generated, Page, PluginPages, Search, Written}
 
   # Every token colour in xcode_style is at least 5:1 on its background;
@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.UserDocs do
             Enum.map(@generators, fn {slug, mod} ->
               Builder.build_page_from_string(slug, mod.markdown())
             end) ++
-            PluginPages.pages(PluginRegistry.documented()))
+            PluginPages.pages(StepKinds.documented()))
          |> Enum.sort_by(&{Map.fetch!(@section_order, &1.section), &1.order, &1.title})
   @slugs Enum.map(@built, & &1.slug)
 

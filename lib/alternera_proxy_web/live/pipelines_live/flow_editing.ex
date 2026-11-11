@@ -48,12 +48,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -1311,8 +1311,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
        do: {:ok, NewStep.container(type)}
 
   defp new_node(plugin_id, side, list) when is_binary(plugin_id) do
-    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
-         true <- PluginRegistry.licensed?(plugin),
+    with {:ok, plugin} <- StepKinds.fetch(plugin_id),
+         true <- StepKinds.licensed?(plugin),
          true <- plugin_offered?(plugin, side, list) do
       # A new step starts with its plugin's policy (`Step.initial_policy/1`),
       # stored as any other: go on for a Set step.
@@ -1347,16 +1347,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   """
   @spec offered_plugins(String.t(), String.t()) :: [module()]
   def offered_plugins(side, list) do
-    PluginRegistry.available()
-    |> Enum.filter(&(PluginRegistry.licensed?(&1) and plugin_offered?(&1, side, list)))
-    |> Enum.sort_by(& &1.__plugin__().name)
+    StepKinds.available()
+    |> Enum.filter(&(StepKinds.licensed?(&1) and plugin_offered?(&1, side, list)))
+    |> Enum.sort_by(&StepKinds.meta(&1).name)
   end
 
   defp plugin_offered?(plugin, side, list) do
-    id = plugin.__plugin__().id
+    id = StepKinds.meta(plugin).id
 
     :pivot not in plugin.sides() and not ExchangePairs.close?(id) and
-      PluginRegistry.allowed_in?(plugin, if(side == "answer", do: "request", else: side)) and
+      StepKinds.allowed_in?(plugin, if(side == "answer", do: "request", else: side)) and
       (not ExchangePairs.opener?(id) or ExchangePairs.opener_place?(list))
   end
 

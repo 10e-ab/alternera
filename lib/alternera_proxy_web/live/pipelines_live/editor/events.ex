@@ -89,13 +89,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.PathLabel
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepRefs
   alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Testing.PipelineTests
@@ -2261,8 +2261,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     known? = list_key in EditorTree.list_keys(sections)
 
     with {:list, true} <- {:list, known?},
-         {:plugin, {:ok, plugin}} <- {:plugin, PluginRegistry.fetch(id)},
-         {:licensed, true} <- {:licensed, PluginRegistry.licensed?(plugin)},
+         {:plugin, {:ok, plugin}} <- {:plugin, StepKinds.fetch(id)},
+         {:licensed, true} <- {:licensed, StepKinds.licensed?(plugin)},
          place_list = list_key,
          index = length(EditorTree.list_nodes(sections, list_key)),
          side = EditorTree.side_of_list(sections, list_key),
@@ -2349,22 +2349,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       EditorTree.pivot_plugin?(plugin) ->
         pivot_offered?(plugin, socket.assigns.site, sections, list_key)
 
-      ExchangePairs.opener?(plugin.__plugin__().id) ->
+      ExchangePairs.opener?(StepKinds.meta(plugin).id) ->
         list_key in EditorTree.opener_lists(sections)
 
-      ExchangePairs.close?(plugin.__plugin__().id) ->
+      ExchangePairs.close?(StepKinds.meta(plugin).id) ->
         false
 
       true ->
         not EditorTree.pivot_list?(sections, list_key) and
-          PluginRegistry.allowed_in?(plugin, Draft.plugin_side(side))
+          StepKinds.allowed_in?(plugin, Draft.plugin_side(side))
     end
   end
 
   defp pivot_offered?(plugin, site, sections, list_key),
     do:
       EditorTree.pivot_place?(sections, list_key) and
-        EditorTree.pivot_fits?(plugin.__plugin__().id, site, list_key)
+        EditorTree.pivot_fits?(StepKinds.meta(plugin).id, site, list_key)
 
   # A step just added gets its plugin's starter of its input in its settings
   # when there is one; the settings it was added with stay otherwise.

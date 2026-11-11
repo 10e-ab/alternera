@@ -219,11 +219,9 @@ defmodule AlterneraProxy.Plugin.Test do
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
 
-  # The holding steps' and their Close's
-  # (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
+  # The holding steps' (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
   def head_result?({:hold, _held}), do: true
   def head_result?({:hold, _held, summary}) when is_map(summary), do: true
-  def head_result?({:release, of}) when is_binary(of), do: true
 
   def head_result?({:skip_to_after, type, message, %{} = extra}),
     do: stop?({:error, type, message, extra})

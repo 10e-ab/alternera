@@ -10,6 +10,7 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.UserDocs
   alias AlterneraProxyWeb.UserDocs.Generated
   alias AlterneraProxyWeb.UserDocs.Omitted
@@ -177,14 +178,14 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
   describe "reference-plugins" do
     test "has one section per shipped plugin, read from the registry" do
       page = page!("reference-plugins")
-      plugins = PluginRegistry.shipped()
+      plugins = StepKinds.shipped()
 
       # Locations, the shape every location field takes, is printed once
-      # ahead of the plugins.
-      assert h2_texts(page) == ["Locations" | Enum.map(plugins, & &1.__plugin__().name)]
+      # ahead of the plugins and the pipeline constructs.
+      assert h2_texts(page) == ["Locations" | Enum.map(plugins, &StepKinds.meta(&1).name)]
 
       for plugin <- plugins do
-        meta = plugin.__plugin__()
+        meta = StepKinds.meta(plugin)
         # The row whose first cell is the id and that lists its phases: a
         # settings table may name the id as a value (`continue` is a plugin
         # and an `on_invalid` value) or a field (`set` is a plugin and a

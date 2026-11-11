@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.UnresolvedVariableError
 
@@ -469,11 +469,11 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
           [{String.t(), :plain | :secret} | {:unreadable, String.t()}]
   def step_templates(step, direction) do
     with id when is_binary(id) <- get(step, :plugin),
-         {:ok, plugin} <- PluginRegistry.fetch(id),
+         {:ok, plugin} <- StepKinds.fetch(id),
          true <- function_exported?(plugin, :templates, 1),
          %{} = settings <- get(step, :settings) do
       settings =
-        if Map.get(plugin.__plugin__(), :directional, false) == true,
+        if Map.get(StepKinds.meta(plugin), :directional, false) == true,
           do: Map.put(settings, "direction", direction || "request"),
           else: settings
 

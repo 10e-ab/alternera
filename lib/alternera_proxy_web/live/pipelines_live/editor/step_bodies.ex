@@ -29,12 +29,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.SharedNames
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Plugin.Editor
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
-  alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
     ~H"""
     <%= case step_state(@node.plugin) do %>
-      <% {:ok, plugin} when plugin in [Plugins.Continue, Plugins.Upstream] -> %>
+      <% {:ok, plugin} when plugin in [Constructs.Continue, Constructs.Upstream] -> %>
         <%!-- A pivot has no settings: its card shows the call, not the
              plugin's description, which the title already names. --%>
         <NodeCard.upstream_node
@@ -196,7 +196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         <div id={"#{@dom}-unlicensed"} class="text-sm space-y-1">
           <p class="text-gray-700 dark:text-gray-300">{plugin.describe(@node.settings)}</p>
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            This installation's licence does not include {plugin.__plugin__().name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
+            This installation's licence does not include {StepKinds.meta(plugin).name}, so this step is not applied. It is kept as it is when the pipeline is saved; remove it to drop it.
           </p>
         </div>
       <% :unavailable -> %>
@@ -1245,9 +1245,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp step_skipped(_step), do: []
 
   defp step_state(id) do
-    case PluginRegistry.fetch(id) do
+    case StepKinds.fetch(id) do
       {:ok, plugin} ->
-        if PluginRegistry.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
+        if StepKinds.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
 
       :error ->
         :unavailable

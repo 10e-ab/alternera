@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
   Guards the rest of the exchange with a circuit breaker: in Before, the
   step asks the named breaker (`Plugins.CircuitBreaker.Gate`) for a pass, refused
   `circuit_open` (503) while it is open, and its Close in After
-  (`Plugins.Close`) reports the status the Implementation answered, as
+  (`Pipelines.Constructs.Close`) reports the status the Implementation answered, as
   it reached After, whatever an After step above the Close made of it.
 
       %{"id" => "erp-breaker", "plugin" => "circuit_breaker",

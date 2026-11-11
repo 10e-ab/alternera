@@ -641,15 +641,14 @@ defmodule AlterneraProxy.Plugin do
   without one). `{:skip_to_after, type, message, refusal}`, in Before: the
   step refused, the exchange is answered with the refusal's error answer
   (`refusal` carries `status` and `retry_after_ms`) and After runs from
-  below the step's Close. `{:release, of}`, in After, is the Close's
-  (`Plugins.Close`): give back what step `of` holds. The runner carries
-  them out (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`,
-  `released/3`).
+  below the step's Close. The Close is no plugin: it is a node of the
+  pipeline language the runner runs itself, which gives back what the
+  step holds. The runner carries them out (`Pipelines.Runner`'s `held/3`,
+  `skipped_to_after/5`, `released/3`).
   """
   @type exchange_guard_result ::
           {:hold, term()}
           | {:hold, term(), map()}
-          | {:release, String.t()}
           | {:skip_to_after, atom() | String.t(), String.t(), map()}
 
   @typedoc """
