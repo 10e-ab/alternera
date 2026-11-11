@@ -8,7 +8,10 @@ defmodule AlterneraProxy.Plugin.Host do
   side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
   keyed with the application's secret. A rate (`Plugin.Provisional.Rate`)
   is counted by the application's counter, and a stamped secret reference
-  is shown unstamped by the application's rule (`Outbound.unstamp/1`). The credentials a request is
+  is shown unstamped by the application's rule (`Outbound.unstamp/1`). A
+  response cache step's lookup, single flight and fill
+  (`Plugin.Provisional.ResponseCache`) are the application's response
+  cache. The credentials a request is
   sent with (`Plugin.Provisional.Credentials`) and the signed-in caller an
   upstream is told of (`Plugin.Provisional.Identity`) are the
   application's. A step's settings checked against the
@@ -82,6 +85,14 @@ defmodule AlterneraProxy.Plugin.Host do
               | {:error, String.t()}
               | {:error, String.t(), non_neg_integer()}
   @callback caller_claims(map(), String.t(), pos_integer()) :: {:ok, map()} | :anonymous
+  @callback response_cache_look_up(map(), map(), map()) ::
+              {:hit, map(), map()}
+              | {:fill, term(), map()}
+              | {:miss, String.t(), map()}
+              | {:bypass, String.t(), map()}
+  @callback response_cache_keep(term(), map(), {non_neg_integer() | nil, term()}) ::
+              {:keep, {module(), term()}, map()} | {:bypass, String.t(), map()}
+  @callback response_cache_give_up(term()) :: :ok
   @callback sign_caller(map(), map()) :: {:ok, String.t()} | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."

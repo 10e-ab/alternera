@@ -9,6 +9,9 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
   """
   use ExUnit.Case, async: true
 
+  import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
+  import ExUnit.CaptureLog
+
   alias AlterneraProxy.MemoCacheTestPlugin, as: Memo
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Store.ResponseFill
@@ -40,7 +43,12 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
   end
 
   # A Throttle step and its Close, prepared, with the memo cache in its place.
-  defp pipeline(table, implementation \\ [step("up", "upstream", %{})], dry_run? \\ false) do
+  defp pipeline(
+         table,
+         implementation \\ [step("up", "upstream", %{})],
+         dry_run? \\ false,
+         extra \\ %{}
+       ) do
     sections = %{
       before: [step("memo", "throttle", %{"max_concurrent" => 1})],
       implementation: implementation,
@@ -53,7 +61,9 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
         Runner.prepare(sections, %{tenant_id: "t", pipeline_id: "p", dry_run?: dry_run?})
       )
 
-    settings = %{"key" => "${method} ${path}", "table" => Atom.to_string(table)}
+    settings =
+      Map.merge(%{"key" => "${method} ${path}", "table" => Atom.to_string(table)}, extra)
+
     {:ok, opts} = Memo.init(settings)
     shape = Shape.extras(Memo, settings)
 
@@ -70,6 +80,12 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
     request = Map.put_new(request, :pipeline_owner, self())
     result = Runner.run_request(p, request)
     {Runner.finish_cascade(result.message, [Runner.applied(p, result)]), result}
+  end
+
+  defp header(message, name) do
+    Enum.find_value(message.headers, fn {key, value} ->
+      if String.downcase(to_string(key)) == name, do: value
+    end)
   end
 
   defp ran(result), do: result.outcomes |> List.flatten() |> Enum.map(& &1.id)
@@ -262,5 +278,35 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
     :ets.insert(t, {"GET /", %{status: 200, headers: [], body: "kept"}})
     {{hit, _applied}, _second} = request_side(preview)
     assert %{status: :respond, answer: %{body: "kept"}} = hit.pipeline_result
+  end
+
+  test "leave/3 writes the response's headers at its Close, after the observer took the head",
+       %{table: t} do
+    p = pipeline(t, [step("up", "upstream", %{})], false, %{"mark" => "X-Memo-State"})
+    {{request, applied}, _first} = request_side(p)
+    back = response_back(applied, request, ["body"])
+
+    assert header(back.message, "x-memo-state") == "keeping"
+
+    # The door's head, which the entry keeps, never had it.
+    assert [{_key, %{headers: [{"Content-Type", "text/plain"}]}}] =
+             :ets.tab2list(t) |> Enum.reject(&match?({:aborts, _}, &1))
+  end
+
+  test "a write from leave/3 to anything but the response's headers is dropped, logged",
+       %{table: t} do
+    # config/test.exs silences the logger; the refusal's log is the contract.
+    raise_module_level(AlterneraProxy.Plugin.CallAdapter, :error)
+    p = pipeline(t, [step("up", "upstream", %{})], false, %{"mark_request" => "X-Late"})
+    {{request, applied}, _first} = request_side(p)
+
+    log =
+      capture_log(fn ->
+        back = response_back(applied, request, ["body"])
+        assert %{summary: %{memo: "keeping"}} = outcome(back, "memo-close")
+        assert header(back.message, "x-late") == nil
+      end)
+
+    assert log =~ "returned invalid writes from leave/3"
   end
 end

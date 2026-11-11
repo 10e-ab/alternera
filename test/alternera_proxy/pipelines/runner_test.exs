@@ -161,7 +161,7 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
     test "each step carries its context per phase it runs in, and what it needs" do
       identity = %{tenant_id: "t", pipeline_id: "p", pipeline_name: "Orders"}
 
-      %{flow: %{response: [rewrite]}} =
+      %{flow: %{response: [rewrite]}, cache_version: version} =
         Runner.prepare(
           %{
             on_receive: [config_step(%{"timeout_ms" => 30_000})],
@@ -179,9 +179,11 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
                  path: "on_send/0",
                  section: :on_send,
                  side: :response,
-                 phase: :response
+                 phase: :response,
+                 cache_version: version
                }
 
+      assert is_binary(version)
       assert Map.keys(rewrite.contexts) == [:response]
       assert rewrite.needs == [:response]
     end

@@ -557,7 +557,9 @@ wraps the rest of the exchange up to its Close in After.
   no Close it is an ordinary answer, and an answer that does not pass
   `check_answer/1` fails the step `invalid_result`. An answer with writes
   fails the step `invalid_result`: it lands below the Close, past where
-  they would apply.
+  they would apply. An answer's body may be a file (`Plugin.Body`, which
+  the door streams and releases), and its `trailers`, header lines
+  checked as its headers are, go out after the body (a cached response's).
 
 `previews:` (`:skip` or `:enter`) says whether a step runs in a dry run
 or a pipeline test (`dry_run?`, `Hold.test_run?/1`); a holding step
@@ -606,6 +608,19 @@ answer's head as it reached the Close, then fed the body whole
 (`Runner.store_local_fills/2`, `ResponseFill.observe_whole/2`). A `{:observe_body, …}` from a release
 anywhere but a Close is logged as a warning and keeps only its summary.
 
+At its Close, `leave/3` may write the response's headers besides:
+`{:ok, writes, summary}` or `{:observe_body, observer, writes, summary}`
+(a Response cache step's `X-Cache-Status`). `CallAdapter.release/4`
+checks them as `call/3`'s writes are checked, in every mode, and only a
+`:response_headers` write passes: anything else is logged as an error
+and drops the writes, the rest of the result standing, since nothing the
+client gets depends on a release. The runner applies them to the
+response as the Close sees it (`closing_writes/4`, through `write_all/4`,
+under the tenant's limits) after it handed the observer that head, so
+the observer never sees them; a write the runner refuses is logged and
+dropped. A release anywhere but a Close has no response to write to: its
+writes are dropped with a warning.
+
 The same plugin wraps a container. `Runner.Prepare` gives a `throttle` or
 `circuit_breaker` container its kind's plugin, prepared by its `init/1`
 from the container's settings with the name resolved (`guard_wrapper/3`),
@@ -631,7 +646,9 @@ logged for what is no result.
 `leave_all/3` gives the rest back with the call's outcome.
 
 The kit runs a step as the host does: `Test.step!/2` (the plugin, its
-opts and `shape`), `run_step/4`, `release/3` and `init/2`; `run/5` puts
+opts and `shape`), `run_step/4`, `release/3`, `release/4` (at the Close,
+with the exchange there as `leave/3`'s inputs over the step's signature)
+and `init/2`; `run/5` puts
 the message it is given in the context's view, in the phase's slot when
 that is empty, so a step reads it as from the runner's view. The Throttle
 and Circuit breaker steps hold, and the proxy's
@@ -782,15 +799,29 @@ callback `Plugin.Host` declares.
   carries no steps before the step: no check reads them yet. The Response
   cache step is on it
   (xref:plugins.adoc#response-cache-plugin[Response cache]).
-* `Provisional.ResponseCache` is a step that caches the response of the
-  rest of the exchange through the proxy's response cache: the config type
-  its `init/1` builds (`new_config/1`, with `default_key/0`), the result
-  its request phase answers (`look_up/1`, `{:look_up_response, config}`,
-  which `Plugin.exchange_guard_result/0` keeps as a deprecated alias), and
+* `Provisional.ResponseCache` is the host's response cache, for a
+  holding step that caches the response of the rest of the exchange: the
+  config type its `init/1` builds (`new_config/1`, with `default_key/0`),
   `cache_settings/1`, by which the proxy knows such a step and reads its
-  key and store. The lookup, the flight, the hit's answer and the fill
-  are the proxy's (xref:index.adoc#response-cache-step[the Response
-  cache step]).
+  key and store, and three capabilities, each a `Plugin.Host` callback.
+  `look_up/3`, in `call/3`, answers `{:hit, answer, info}`, `{:fill, fill,
+  info}` (this exchange leads the flight), `{:miss, reason, info}`
+  (nothing found and nothing fills: a preview, a HEAD, `on_miss:
+  "fail"`, a flight abandoned or not waited for) or `{:bypass, reason,
+  info}` (not looked up). It reads the whole exchange through
+  `Inputs.view/1`, since the key is a template of the cache's own grammar
+  (the step's signature `reads_any`), and the context's `cache_version`,
+  `owner`, `store_tenant`, `test_run?` and `ignore_cache?`. `keep/3`, in
+  `leave/3` at the Close, checks the response rules and `store_when`
+  against the exchange there and answers a `Plugin.BodyObserver` of the
+  host's that stores the response when its body ends, or `{:bypass,
+  reason, info}`; `give_up/1` ends a fill whose exchange ended before its
+  Close. `info` is what the step's outcome shows of the cache. The proxy
+  answers them from `Store.ResponseLookup`, the code a cache around
+  Upstream runs, and `Store.FillObserver`
+  (xref:index.adoc#response-cache-step[the Response cache step]); the test
+  host keeps entries by method and URL in the calling process
+  (`Test.ResponseCacheFill`).
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
 * `Provisional.Hold` is a step that holds something for the rest of the

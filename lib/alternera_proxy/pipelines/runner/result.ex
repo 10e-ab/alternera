@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
   end
 
   # A Response cache step's hit answers as the cache (`answered_by:
-  # "cache"`), as a container's does (`Runner`'s `looked_up/3`).
+  # "cache"`), as a container's does (its summary's `cache`).
   defp put_answered_by(summary, %__MODULE__{status: :respond, outcomes: outcomes}) do
     case outcomes |> Enum.reverse() |> Enum.find(&(Map.get(&1, :outcome) == :responded)) do
       %{summary: %{cache: %{status: "hit"}}} -> Map.put(summary, :answered_by, "cache")

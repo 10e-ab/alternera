@@ -11,7 +11,10 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
   read its `signature/2` adds). This module is that observer too
   (`Plugin.BodyObserver`): `open/2` keeps the door's head, `chunk/2`
   gathers the body, `finish/2` stores it, `abort/2` forgets it and
-  counts the abort in the table under `:aborts`. A preview reads and never writes
+  counts the abort in the table under `:aborts`. With `mark`, `leave/3`
+  writes that response header (`"keeping"`) at the Close it keeps a body
+  at; with `mark_request`, it tries to write that request header there,
+  which the adapter refuses. A preview reads and never writes
   (`previews: :enter`). It is not installed; a test prepares a Throttle step
   and puts this module and its opts in its place.
   """
@@ -39,13 +42,22 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
         description: "The lookup key.",
         required: true
       },
-      %{key: "table", type: :string, description: "The ETS table's name.", required: true}
+      %{key: "table", type: :string, description: "The ETS table's name.", required: true},
+      %{key: "mark", type: :string, description: "A response header leave/3 writes."},
+      %{key: "mark_request", type: :string, description: "A request header leave/3 writes."}
     ]
   end
 
   @impl true
-  def init(%{"key" => key, "table" => table}) when is_binary(key) and is_binary(table),
-    do: {:ok, %{key: key, table: String.to_existing_atom(table)}}
+  def init(%{"key" => key, "table" => table} = settings)
+      when is_binary(key) and is_binary(table),
+      do:
+        {:ok,
+         %{
+           key: key,
+           table: String.to_existing_atom(table),
+           marks: marks(settings)
+         }}
 
   def init(_settings), do: {:error, ["key and table are required"]}
 
@@ -62,23 +74,35 @@ defmodule AlterneraProxy.MemoCacheTestPlugin do
         {:hold, :preview, %{memo: "miss", writes: false}}
 
       [] ->
-        {:hold, {:fill, opts.table, key}, %{memo: "miss"}}
+        {:hold, {:fill, opts.table, key, opts.marks}, %{memo: "miss"}}
     end
   end
 
   @impl AlterneraProxy.Plugin
-  def signature(_settings, derived),
-    do: %{derived | reads: derived.reads ++ [%{location: @no_store, at: []}]}
+  def signature(settings, derived),
+    do: %{
+      derived
+      | reads: derived.reads ++ [%{location: @no_store, at: []}],
+        writes: derived.writes ++ Enum.map(marks(settings), &%{location: &1, at: []})
+    }
+
+  defp marks(settings) do
+    for {key, kind} <- [{"mark", :response_headers}, {"mark_request", :request_headers}],
+        name = Map.get(settings || %{}, key),
+        is_binary(name),
+        do: %{in: kind, name: name}
+  end
 
   @impl true
-  def leave({:fill, table, key}, {:response, 200, headers}, context) do
+  def leave({:fill, table, key, marks}, {:response, 200, headers}, context) do
     case Inputs.read(context.inputs, @no_store) do
       {:ok, "no-store"} ->
         {:ok, %{memo: "not kept", reason: "no-store"}}
 
       _keep ->
         state = %{table: table, key: key, headers: Enum.to_list(headers), body: []}
-        {:observe_body, {__MODULE__, state}, %{memo: "keeping"}}
+        writes = Enum.map(marks, &{&1, "keeping"})
+        {:observe_body, {__MODULE__, state}, writes, %{memo: "keeping"}}
     end
   end
 

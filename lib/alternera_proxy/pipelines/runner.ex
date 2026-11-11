@@ -160,8 +160,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Delta
   alias AlterneraProxy.Pipelines.Store.Flight
-  alias AlterneraProxy.Pipelines.Store.Limits, as: StoreLimits
   alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Pipelines.Store.ResponseLookup
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
@@ -868,7 +868,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # pipelines it calls too.
       dry_run?: Map.get(request, :pipeline_dry_run) == true,
       # A preview that asked to ignore cached entries: every response
-      # cache lookup misses, and nothing shared is read (`look_up_response_key/4`).
+      # cache lookup misses, and nothing shared is read (`Store.ResponseLookup`).
       ignore_cache?: Map.get(request, :pipeline_ignore_cache) == true,
       # A preview that shows what each step changed (the flow view's,
       # `Pipelines.Preview`'s `:trace_steps`): each step's outcome keeps
@@ -2745,8 +2745,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # `Plugin.CallAdapter`); anywhere else there is no body to see.
   defp closing_hold(hold, outcome, view) do
     case release_hold(hold, outcome, true, view) do
-      {:observe_body, observer, summary} -> {summary, observer}
-      summary -> {summary, nil}
+      {:observe_body, observer, writes, summary} -> {summary, observer, writes}
+      {:writes, writes, summary} -> {summary, nil, writes}
+      summary -> {summary, nil, []}
     end
   end
 
@@ -2791,17 +2792,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:ok, %{} = summary} ->
         summary
 
-      {:observe_body, {observer, _state} = observing, %{} = summary} when is_atom(observer) ->
-        if observe? do
-          {:observe_body, observing, summary}
-        else
-          Logger.warning(
-            "Pipeline step #{Map.get(context, :step)} (#{inspect(module)}) asked to observe " <>
-              "a body on #{inspect(outcome, limit: 5)}, which has none"
-          )
+      {:ok, [], %{} = summary} ->
+        summary
 
-          summary
-        end
+      {:ok, [_ | _] = writes, %{} = summary} ->
+        if observe?, do: {:writes, writes, summary}, else: unwritten(module, context, summary)
+
+      {:observe_body, observing, %{} = summary} ->
+        release_hold_observer(module, context, outcome, observe?, observing, [], summary)
+
+      {:observe_body, observing, writes, %{} = summary} when is_list(writes) ->
+        release_hold_observer(module, context, outcome, observe?, observing, writes, summary)
 
       other ->
         raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
@@ -2816,6 +2817,35 @@ defmodule AlterneraProxy.Pipelines.Runner do
       )
 
       %{}
+  end
+
+  defp release_hold_observer(module, context, outcome, observe?, observing, writes, summary) do
+    case observing do
+      {observer, _state} when is_atom(observer) and observe? ->
+        {:observe_body, observing, writes, summary}
+
+      {observer, _state} when is_atom(observer) ->
+        Logger.warning(
+          "Pipeline step #{Map.get(context, :step)} (#{inspect(module)}) asked to observe " <>
+            "a body on #{inspect(outcome, limit: 5)}, which has none"
+        )
+
+        if writes == [], do: summary, else: unwritten(module, context, summary)
+
+      other ->
+        raise ArgumentError, "release/3 returned an observer #{inspect(other, limit: 5)}"
+    end
+  end
+
+  # Writes from a hold given back anywhere but its Close: there is no
+  # response to write to.
+  defp unwritten(module, context, summary) do
+    Logger.warning(
+      "Pipeline step #{Map.get(context, :step)} (#{inspect(module)}) returned writes " <>
+        "where its hold was given back without a Close; they are dropped"
+    )
+
+    summary
   end
 
   # The holds of the pipelines whose After will not run on the answer a
@@ -3020,7 +3050,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> put_answered_by(answering)
   end
 
-  # A Response cache step's hit (`looked_up/3`) says so, as a container's does.
+  # A Response cache step's hit (its summary's `cache`) says so, as a
+  # container's does.
   defp put_answered_by(summary, %{summary: %{cache: %{status: "hit"}}}),
     do: Map.put(summary, :answered_by, "cache")
 
@@ -3900,7 +3931,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:bypass, reason} -> {"bypass", reason, nil}
       end
 
-    key = shown_key(target)
+    key = ResponseLookup.shown_key(target)
 
     frame =
       cache_outcome(frame, node, status, %{
@@ -3943,13 +3974,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp cache_status("bypass"), do: :bypass
 
   # A key from a secret store is not shown (R14).
-  defp shown_key(%{key: nil}), do: nil
-
-  defp shown_key(%{tenant: tenant, ref: {:named, _name} = ref, key: key}),
-    do: if(StoreLimits.secret?(tenant, ref), do: "[secret]", else: key)
-
-  defp shown_key(%{key: key}), do: key
-
   defp cache_ref(%{store: store} = _node, _frame) when is_binary(store) and store != "",
     do: {:named, store}
 
@@ -4091,7 +4115,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
     Store.count_bypass(fill.tenant, fill.ref)
     frame = put_decision(frame, key, {:done, "bypass"})
-    cache_outcome(frame, node, "bypass", %{key: shown_key(fill), reason: reason})
+    cache_outcome(frame, node, "bypass", %{key: ResponseLookup.shown_key(fill), reason: reason})
   end
 
   defp readable_result({:respond, answer}), do: {:respond, answer}
@@ -4127,11 +4151,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
     cache = pivot(last).cache
     ex = exchange(request)
     tenant = Map.get(last, :tenant_id) || Map.get(request, :tenant_id)
-    ref = response_cache_ref(cache, last)
     decision_key = {pipeline_id(last) || "", {:cache, cache.id}}
 
-    steps = Map.get(ex.steps || %{}, top_scope_key(last), %{})
-    {decision, info} = response_decision(cache, request, ex, last, tenant, ref, steps)
+    facts = %{
+      tenant: tenant,
+      store_tenant: store_tenant(ex, tenant),
+      ref: ResponseLookup.ref(cache, pipeline_id(last)),
+      vars: Map.get(request, :pipeline_vars) || %{},
+      steps: Map.get(ex.steps || %{}, top_scope_key(last), %{}),
+      environment: TenantVars.environment(last),
+      dry_run?: store_dry_run?(ex, Map.get(ex, :dry_run?) == true or cache.dry_run?),
+      ignore_cache?: Map.get(ex, :ignore_cache?) == true
+    }
+
+    {decision, info} = ResponseLookup.decide(cache, request, facts)
 
     outcome = response_cache_outcome(cache, decision, info)
     applied = List.update_at(applied, -1, &put_cache_outcome(&1, outcome))
@@ -4140,7 +4173,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:hit, entry} ->
         summary = %{
           status: :respond,
-          answer: hit_answer(entry, cache),
+          answer: ResponseLookup.hit_answer(entry, cache),
           error: nil,
           pipeline_id: pipeline_id(last),
           step_id: cache.id,
@@ -4157,232 +4190,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  defp response_cache_ref(%{store: store}, _pipeline) when is_binary(store) and store != "",
-    do: {:named, store}
-
-  defp response_cache_ref(cache, pipeline) do
-    case pipeline_id(pipeline) do
-      id when is_binary(id) -> {:private, id, cache.version, cache.id}
-      _none -> nil
-    end
-  end
-
-  defp response_decision(cache, request, ex, last, tenant, ref, steps) do
-    method = request |> Map.get(:method, "GET") |> to_string() |> String.upcase()
-    headers = Map.get(request, :headers) || %{}
-
-    cond do
-      is_nil(tenant) or is_nil(ref) ->
-        {{:bypass, "unavailable"}, %{}}
-
-      method not in ["GET", "HEAD"] ->
-        {{:bypass, "method"}, %{}}
-
-      not cache.response.cache_authorized and
-          HeaderUtils.get_header_case_insensitive(headers, "authorization") != nil ->
-        {{:bypass, "authorization"}, %{}}
-
-      true ->
-        case response_key(cache, request, last, tenant, steps) do
-          :unresolved ->
-            Store.count_bypass(store_tenant(ex, tenant), ref)
-            {{:bypass, "key_unresolved"}, %{}}
-
-          {:ok, key} ->
-            look_up_response_key(cache, request, ex, %{
-              tenant: store_tenant(ex, tenant),
-              ref: ref,
-              key: key,
-              entry_key: CacheKey.entry_key(ref, cache.id, key)
-            })
-        end
-    end
-  end
-
-  # The key, with the request's `Accept-Encoding` after it (A4): a body
-  # kept compressed never reaches a client that did not ask for it. A
-  # line break, which no header value holds, keeps the two apart; a Store
-  # step's invalidate removes every variant by the part before it
-  # (`Plugins.Store`).
-  defp response_key(cache, request, last, tenant, steps) do
-    data = %{
-      request: Map.drop(request, [:pipeline_vars, :pipeline_state, :pipeline_result]),
-      vars: Map.get(request, :pipeline_vars) || %{},
-      steps: steps,
-      input: nil,
-      path_params: Map.get(request, :path_params) || %{},
-      body: nil,
-      tenant_vars:
-        if(String.contains?(cache.key, "{{"),
-          do: TenantVars.scope(tenant, TenantVars.environment(last))
-        )
-    }
-
-    encodings = accept_encoding(Map.get(request, :headers) || %{})
-    CacheKey.resolve(cache.key <> "\n${accept_encoding}", data, %{"accept_encoding" => encodings})
-  end
-
-  # The codings a client accepts, in a stable form: lower case, each with
-  # its parameters, sorted.
-  defp accept_encoding(headers) do
-    case HeaderUtils.get_header_case_insensitive(headers, "accept-encoding") do
-      nil ->
-        ""
-
-      value ->
-        value
-        |> String.downcase()
-        |> String.split(",")
-        |> Enum.map(&String.replace(&1, ~r/\s+/, ""))
-        |> Enum.reject(&(&1 == ""))
-        |> Enum.sort()
-        |> Enum.join(",")
-    end
-  end
-
-  # A HEAD may be answered from an entry, never fill one: its response has
-  # no body, and under a key without `${method}` a GET would get that
-  # empty body (FR-033).
-  defp look_up_response_key(cache, request, ex, target) do
-    # A dry run looks up only; a HEAD is answered from an entry but never
-    # fills one (`:dry_run` and `:head` stand for what a miss may not do).
-    limit =
-      cond do
-        store_dry_run?(ex, Map.get(ex, :dry_run?) == true or cache.dry_run?) -> :dry_run
-        request |> Map.get(:method, "GET") |> to_string() |> String.upcase() == "HEAD" -> :head
-        true -> nil
-      end
-
-    cond do
-      skip_lookup?(cache, request) ->
-        Store.count_bypass(target.tenant, target.ref)
-        no_lookup(limit, cache, target)
-
-      # A preview that ignores cached entries reads none: every lookup
-      # misses, and the miss writes nothing (a preview is a dry run).
-      Map.get(ex, :ignore_cache?) == true ->
-        response_miss(limit, cache, request, Map.put(target, :ignored, true))
-
-      true ->
-        look_up_entry(limit, cache, request, target)
-    end
-  end
-
-  defp look_up_entry(limit, cache, request, target) do
-    with {:ok, %{kind: :response} = entry} <-
-           Store.lookup(target.tenant, target.ref, target.entry_key),
-         {:ok, entry} <- ResponseFill.pin(entry, target.tenant) do
-      {{:hit, entry}, target}
-    else
-      _miss_or_gone -> response_miss(limit, cache, request, target)
-    end
-  end
-
-  defp skip_lookup?(%{skip_lookup_when: []}, _request), do: false
-
-  defp skip_lookup?(cache, request) do
-    subject = %{
-      request: request,
-      response: nil,
-      vars: Map.get(request, :pipeline_vars) || %{},
-      steps: %{},
-      input: nil,
-      error: nil
-    }
-
-    Matcher.node_matches?(cache.skip_lookup_when, subject)
-  end
-
-  # `skip_lookup_when` held: the response is fetched again and kept.
-  defp no_lookup(:dry_run, _cache, target),
-    do: {{:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run")}
-
-  defp no_lookup(:head, _cache, target), do: {{:bypass, "head"}, target}
-
-  defp no_lookup(nil, cache, target),
-    do: {{:response_fill, response_fill(cache, target, nil, "skip_lookup")}, target}
-
-  # `missed` marks a lookup that found nothing (`looked_up/3` fails a
-  # Response cache step's miss with `on_miss: fail`), whatever the miss
-  # then does.
-  defp response_miss(:dry_run, _cache, _request, target),
-    do:
-      {{:bypass, "dry_run"},
-       target |> Map.put(:skipped_write, "dry_run") |> Map.put(:missed, true)}
-
-  defp response_miss(:head, _cache, _request, target) do
-    Store.count_bypass(target.tenant, target.ref)
-    {{:bypass, "head"}, Map.put(target, :missed, true)}
-  end
-
-  # A miss that fails leads no flight: no exchange behind it fills.
-  defp response_miss(nil, %{on_miss: "fail"}, _request, target),
-    do: {{:bypass, "miss"}, Map.put(target, :missed, true)}
-
-  defp response_miss(nil, cache, request, target),
-    do: join_response_flight(cache, request, Map.put(target, :missed, true))
-
-  defp join_response_flight(cache, request, target) do
-    flight_key = {target.tenant, target.ref, target.entry_key}
-    leader = {request_owner(request), Map.get(request, :id) || make_ref()}
-    wait_ms = cache.wait_ms || Store.settings(target.tenant).cache_wait_ms
-    wait_ms = Flight.wait_ms(wait_ms, nil)
-
-    case Flight.join(flight_key, leader, wait_ms, lead_ms: max(wait_ms, @default_deadline_ms * 6)) do
-      :lead ->
-        {{:response_fill, response_fill(cache, target, {flight_key, leader}, nil)}, target}
-
-      {:hit, entry} ->
-        case ResponseFill.pin(entry, target.tenant) do
-          {:ok, entry} ->
-            {{:hit, entry}, target}
-
-          :gone ->
-            Store.count_bypass(target.tenant, target.ref)
-            {{:bypass, "aborted"}, target}
-        end
-
-      :go ->
-        Store.count_bypass(target.tenant, target.ref)
-        {{:bypass, "aborted"}, target}
-
-      :wait_timeout ->
-        Store.count_bypass(target.tenant, target.ref)
-        {{:bypass, "wait_timeout"}, target}
-    end
-  end
-
-  defp response_fill(cache, target, flight, reason),
-    do: %{
-      tenant: target.tenant,
-      ref: target.ref,
-      key: target.key,
-      entry_key: target.entry_key,
-      flight: flight,
-      reason: reason,
-      ttl: cache.ttl,
-      limits: cache.limits,
-      cache_id: cache.id,
-      active?: false
-    }
-
   defp response_cache_outcome(cache, decision, info) do
-    {status, reason, age} =
-      case decision do
-        {:hit, entry} ->
-          {"hit", nil, Map.get(entry, :age_s, 0)}
-
-        {:response_fill, %{reason: reason}} ->
-          {if(reason, do: "bypass", else: "miss"), reason, nil}
-
-        {:bypass, reason} ->
-          {"bypass", reason, nil}
-      end
-
-    cache_info =
-      %{status: status, key: shown_key(Map.put_new(info, :key, nil)), age_s: age, reason: reason}
-      |> Map.merge(Map.take(info, [:skipped_write]))
-      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+    cache_info = ResponseLookup.info(decision, info)
 
     %{
       id: cache.id,
@@ -4392,7 +4201,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       phase: :request,
       plugin: nil,
       type: :cache,
-      outcome: cache_status(status),
+      outcome: cache_status(cache_info.status),
       summary: %{},
       error: nil,
       cache: cache_info
@@ -4407,32 +4216,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
     decisions = state |> Map.get(:decisions, %{}) |> Map.put(key, decision)
     Map.put(request, :pipeline_state, Map.put(state, :decisions, decisions))
   end
-
-  # A stored response as an answer: its status, its headers as they came
-  # (their case kept), its body (a binary, or the file `ResponseFill.pin/2`
-  # linked for this hit, which the door streams and releases) and its
-  # trailers, with `Age` (FR-032) and, when the container asks,
-  # `X-Cache-Status`.
-  defp hit_answer(%{value: value} = entry, cache) do
-    headers = Enum.map(Map.get(value, "headers", []), fn [name, header] -> {name, header} end)
-    age = [{"Age", Integer.to_string(Map.get(entry, :age_s, 0))}]
-    # Lower case, as the miss and bypass go out: a header a pipeline adds
-    # to the upstream's head goes out under its lower-case name
-    # (`Streaming.ResponsePipelineTransforms`).
-    status_header = if cache.response.status_header, do: [{"x-cache-status", "hit"}], else: []
-
-    %{
-      status: Map.fetch!(value, "status"),
-      headers: drop_headers(headers, ["age", "x-cache-status"]) ++ age ++ status_header,
-      body: Map.get(value, "body", <<>>),
-      trailers:
-        Enum.map(Map.get(value, "trailers", []), fn [name, trailer] -> {name, trailer} end),
-      content_type: nil
-    }
-  end
-
-  defp drop_headers(headers, names),
-    do: Enum.reject(headers, fn {name, _value} -> String.downcase(to_string(name)) in names end)
 
   # At the response head of a pipeline whose response cache is filling:
   # the response rules (FR-030, A3) and `store_when`. A response they
@@ -4468,7 +4251,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp check_response_fill(st, cache, key, fill, index) do
     response = st.msg || %{}
 
-    case response_refusal(cache, response, st) do
+    case ResponseLookup.refusal(cache, response, %{request: st.ex.request, vars: st.ex.vars}) do
       nil ->
         st = put_st_decision(st, key, {:response_fill, %{fill | active?: true}})
         # A refill after `skip_lookup_when` was not looked up: a bypass,
@@ -4500,50 +4283,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  defp response_refusal(cache, response, st) do
-    headers = Map.get(response, :headers) || %{}
-
-    response_rule_refusal(cache, Map.get(response, :status), headers) ||
-      store_when_refusal(cache, response, st)
-  end
-
-  defp store_when_refusal(%{store_when: nil}, _response, _st), do: nil
-
-  defp store_when_refusal(cache, response, st) do
-    subject = %{
-      request: st.ex.request,
-      response: response,
-      vars: st.ex.vars,
-      steps: %{},
-      input: nil,
-      error: nil
-    }
-
-    unless Matcher.node_matches?(cache.store_when, subject), do: "store_when_false"
-  end
-
-  defp response_rule_refusal(cache, status, headers) do
-    type = HeaderUtils.get_header_case_insensitive(headers, "content-type") || ""
-
-    cond do
-      status == 206 ->
-        "partial_content"
-
-      status not in cache.response.statuses ->
-        "status"
-
-      String.starts_with?(String.downcase(type), "text/event-stream") ->
-        "event_stream"
-
-      not cache.response.allow_set_cookie and
-          HeaderUtils.get_header_case_insensitive(headers, "set-cookie") != nil ->
-        "set_cookie"
-
-      true ->
-        nil
-    end
-  end
-
   defp put_st_decision(st, key, decision),
     do: %{st | ex: %{st.ex | decisions: Map.put(st.ex.decisions, key, decision)}}
 
@@ -4552,7 +4291,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp put_cache_status(st, _cache, _status), do: st
 
-  # Named as a hit's (`hit_answer/2`): one spelling whatever the status.
+  # Named as a hit's (`ResponseLookup.hit_answer/2`): one spelling whatever the status.
   defp put_status_header(st, status) do
     response = st.msg || %{}
 
@@ -4574,13 +4313,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   """
   @spec response_fills(map() | nil) :: [map()]
   def response_fills(%{decisions: decisions}) when is_map(decisions) do
-    fills =
-      for {_key, {:response_fill, %{active?: true} = fill}} <- decisions,
-          not Map.get(fill, :local?, false),
-          do: fill
+    fills = for {_key, {:response_fill, %{active?: true} = fill}} <- decisions, do: fill
 
-    # The body observers of around steps ride the same tee
-    # (`Store.ResponseFill`).
+    # The body observers of holding steps ride the same tee
+    # (`Store.ResponseFill`): a Response cache step's fill is one
+    # (`Store.FillObserver`).
     observers =
       for {_key, {:body_observer, %{local?: false} = observer}} <- decisions, do: observer
 
@@ -4590,37 +4327,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def response_fills(_exchange), do: []
 
   @doc """
-  Stores the fills a Response cache step's Close kept for an answer made
-  on the request side (`local?`, `keep_fill/3`), with `body`, the answer's
-  body as the door serves it before the response steps' body phase: the
-  body as it reached the Close, since no step above a Close works on the
-  body (`Pipelines.FlowCheck`). Returns the exchange without them; a fill
-  that is not kept abandons its flight (`ResponseFill.store/2`).
+  Feeds the body observers a holding step's Close asked for on an answer
+  made on the request side (`local?`, `observe_body/3`; a Response cache
+  step's fill among them) `body`, the answer's body as the door serves it
+  before the response steps' body phase: the body as it reached the
+  Close, since no step above a Close works on the body
+  (`Pipelines.FlowCheck`). Returns the exchange without them.
   """
   @spec store_local_fills(map() | nil, binary() | AlterneraProxy.Plugin.Body.t()) :: map() | nil
   def store_local_fills(%{decisions: decisions} = exchange, body) when is_map(decisions) do
-    {observers, decisions} =
+    {observers, kept} =
       Map.split_with(decisions, &match?({_key, {:body_observer, %{local?: true}}}, &1))
 
     for {_key, {:body_observer, observer}} <- observers,
         do: ResponseFill.observe_whole(observer, body)
-
-    {local, kept} =
-      Map.split_with(decisions, &match?({_key, {:response_fill, %{local?: true}}}, &1))
-
-    for {_key, {:response_fill, fill}} <- local do
-      response = %{status: fill.head.status, headers: fill.head.headers, body: body, trailers: []}
-
-      case ResponseFill.store(fill, response) do
-        :ok ->
-          :ok
-
-        {:bypass, reason} ->
-          Logger.debug(
-            "Pipeline response cache #{fill.cache_id}: the answer was not kept: #{reason}"
-          )
-      end
-    end
 
     %{exchange | decisions: kept}
   end
@@ -4885,6 +4605,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         plugin: Map.get(step, :module)
       })
       |> with_store_scope(frame.ex)
+      |> with_ignore_cache(frame.ex)
       |> with_tenant_vars(step, frame)
       |> with_recorded_refusal(step, frame, dry_run?)
 
@@ -5592,9 +5313,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:release, of} when is_binary(of) and frame.phase == :response ->
         released(step, frame, of)
 
-      {:look_up_response, %{type: :cache} = cache} when frame.phase == :request ->
-        looked_up(step, frame, cache)
-
       {:error, type, message} ->
         {:failed, plugin_error(step, frame, type, message, nil), frame}
 
@@ -5672,11 +5390,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
     {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
   end
 
-  # An around step (`Plugin.CallAdapter`) that answers in its
-  # `enter/3` (a cache hit) answers the exchange, and After runs from below
-  # its Close, as a Response cache step's hit does (`looked_up/3`) and a
-  # refusal that skips to After (`skipped_to_after/5`). With no Close to
-  # land below, the answer is an ordinary one.
+  # A holding step (`Plugin.CallAdapter`) that answers in its `call/3` (a
+  # Response cache step's hit) answers the exchange, and After runs from
+  # below its Close, as a refusal that skips to After does
+  # (`skipped_to_after/5`). With no Close to land below, the answer is an
+  # ordinary one.
   defp answered_below_close(step, frame, answer, summary) do
     case check_answer(answer) do
       {:ok, answer} ->
@@ -5704,100 +5422,22 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end)
   end
 
-  # A Response cache step in Before (`Plugins.ResponseCache`): the request
-  # is looked up as a cache around Upstream looks it up
-  # (`response_decision/7`), its key reading the steps before it. A hit
-  # answers with the stored response, recorded as the cache's
-  # (`answered_by: "cache"`, `phase_summary/5`), and skips to After below
-  # the step's Close, as a guard's refusal does (`skipped_to_after/5`); a
-  # miss that fills leaves the fill under the step (`hold_key/2`) for its
-  # Close (`released/3`); a bypass runs on uncached, and leaves what the
-  # Close says of it with `status_header`. With `on_miss: fail`, a lookup
-  # that found nothing fails `cache_miss` (504).
-  defp looked_up(step, frame, cache) do
-    request = frame.msg
-    pipeline = frame.pipeline
-    tenant = Map.get(pipeline, :tenant_id) || Map.get(request, :tenant_id)
-    ref = response_cache_ref(cache, pipeline)
-    steps = scope_outputs(frame)
-
-    {decision, info} =
-      if Map.get(frame.ex, :test_run?) == true and is_nil(Map.get(frame.ex, :store_scope)),
-        do: {{:bypass, "test_run"}, %{}},
-        else: response_decision(cache, request, frame.ex, pipeline, tenant, ref, steps)
-
-    shown = step_cache_info(decision, info)
-    key = hold_key(frame.position, step.id)
-
-    case decision do
-      {:hit, entry} ->
-        answer = hit_answer(entry, cache)
-        path = close_path(pipeline, step.id)
-        summary = %{cache: shown, skipped_to: path, status: answer.status}
-        {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
-
-      _miss when cache.on_miss == "fail" and is_map_key(info, :missed) ->
-        message = "no response is cached for #{shown_key(info)}"
-        error = plugin_error(step, frame, "cache_miss", message, 504)
-        {:failed, error, frame}
-
-      {:response_fill, fill} ->
-        frame = put_in(frame.ex.decisions[key], {:response_fill, Map.put(fill, :cache, cache)})
-        {:applied, frame, outcome(step, frame, :applied, %{cache: shown}, nil)}
-
-      {:bypass, reason} ->
-        frame =
-          if reason in ["method", "unavailable", "test_run"],
-            do: frame,
-            else: put_in(frame.ex.decisions[key], {:cache_bypass, cache})
-
-        {:applied, frame, outcome(step, frame, :applied, %{cache: shown}, nil)}
-    end
-  end
-
-  # What a step's outcome says of its lookup. A miss that may not fill (a
-  # preview, a HEAD, `on_miss: fail`) is a miss all the same, with why it
-  # writes nothing; `ignored` for a preview that ignores cached entries.
-  defp step_cache_info(decision, info) do
-    %{cache: shown} = response_cache_outcome(%{id: nil, path: nil}, decision, info)
-
-    shown =
-      if is_map_key(info, :missed) and shown.status == "bypass" do
-        shown
-        |> Map.put(:status, "miss")
-        |> Map.put(:skipped_write, Map.get(shown, :skipped_write) || shown[:reason])
-        |> Map.delete(:reason)
-      else
-        shown
-      end
-
-    if is_map_key(info, :ignored), do: Map.put(shown, :ignored, true), else: shown
-  end
-
   # A Close step in After (`Plugins.Close`): what its step holds is given
   # back to its plugin (`release_hold/2`) with the response head as it
   # reached After (`arrived`, `walk_side/2`): a breaker counts what the
   # Implementation answered, not what an After step above the Close made
   # of it. A step that did not run holds nothing, and the Close is skipped.
-  # A Response cache step's fill is the runner's own, kept with the
-  # response as it reached the Close (`closed_fill/4`).
+  # The plugin reads the exchange as the Close sees it (`closing_view/1`),
+  # may observe the body as it leaves (`observe_body/3`) and may write the
+  # response's headers (`closing_writes/4`): a Response cache step keeps
+  # its fill so, and writes `X-Cache-Status`.
   defp released(step, frame, of) do
     case Map.pop(frame.ex.decisions, hold_key(frame.position, of)) do
-      {{:response_fill, fill}, decisions} ->
-        closed_fill(step, %{frame | ex: %{frame.ex | decisions: decisions}}, of, fill)
-
-      {{:cache_bypass, cache}, decisions} ->
-        frame =
-          put_cache_status(%{frame | ex: %{frame.ex | decisions: decisions}}, cache, "bypass")
-
-        {:applied, frame,
-         outcome(step, frame, :applied, %{released: of, cache: %{status: "bypass"}}, nil)}
-
       {{:hold, hold}, decisions} ->
         response = Map.get(frame, :arrived) || frame.msg || %{}
         status = Map.get(response, :status)
 
-        {summary, observer} =
+        {summary, observer, writes} =
           closing_hold(
             hold,
             {:response, status, Map.get(response, :headers, %{})},
@@ -5805,7 +5445,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
           )
 
         frame = %{frame | ex: %{frame.ex | decisions: decisions}}
+        # The observer sees the head as it reached the Close, before the
+        # plugin's own writes (a Response cache step's `X-Cache-Status`).
         frame = observe_body(frame, of, observer)
+        frame = closing_writes(frame, step, hold, writes)
 
         {:applied, frame,
          outcome(step, frame, :applied, Map.merge(summary, %{released: of, status: status}), nil)}
@@ -5823,60 +5466,28 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp closing_view(_frame), do: nil
 
-  # A Response cache step's Close: the response head as it reached the
-  # Close goes through the response rules and `store_when`
-  # (`response_refusal/3`). One they keep is kept with that head: the door
-  # stores it when the upstream's body has ended (`response_fills/1`; the
-  # body is the upstream's, as no step above the Close works on the body,
-  # `Pipelines.FlowCheck`), or, for an answer made on the request side (an
-  # Implementation of own steps, a Respond, an inner pipeline's), here and
-  # now with that answer's body (`ResponseFill.store/2`). One they refuse
-  # is not kept, and the flight's waiters run uncached.
-  defp closed_fill(step, frame, of, fill) do
-    cache = fill.cache
-    head = frame.msg || %{}
+  # The response-header writes a holding plugin's `leave/3` returned at its
+  # Close, applied to the response as the Close sees it, under the
+  # tenant's limits. One the runner refuses is logged and dropped: the
+  # client's response does not depend on it.
+  defp closing_writes(frame, _step, _hold, []), do: frame
 
-    case response_refusal(cache, head, frame) do
-      nil ->
-        # A refill after `skip_lookup_when` was not looked up: a bypass,
-        # as its outcome says, though it is kept.
-        status = if fill.reason, do: "bypass", else: "miss"
-        kept = keep_fill(frame, fill, head)
-        frame = put_cache_status(frame, cache, status)
-        frame = put_in(frame.ex.decisions[hold_key(frame.position, of)], {:response_fill, kept})
-        shown = %{status: status, kept: true}
-        {:applied, frame, outcome(step, frame, :applied, %{released: of, cache: shown}, nil)}
+  defp closing_writes(%{msg: %{} = response} = frame, step, hold, writes) do
+    case write_all(with_limits(head_view(frame, response), frame), writes, frame, step) do
+      {:ok, view, _changes} ->
+        from_head_view(frame, view)
 
-      reason ->
-        with {flight_key, leader} <- fill.flight, do: Flight.abandon(flight_key, leader)
-        Store.count_bypass(fill.tenant, fill.ref)
-        frame = put_cache_status(frame, cache, "bypass")
-        shown = %{status: "bypass", reason: reason}
-        {:applied, frame, outcome(step, frame, :applied, %{released: of, cache: shown}, nil)}
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline step #{get_in(hold, [:context, :step])} (#{inspect(hold.plugin)}): " <>
+            "its writes at the Close #{step.id || step.path} were refused: #{reason}"
+        )
+
+        frame
     end
   end
 
-  # The fill as the door keeps it. Of an upstream's response, with the
-  # head at the Close when a step above it changed the head, else with the
-  # head the door keeps (the upstream's, its header names in their own
-  # case). Of an answer made on the request side (`answered_at`), with the
-  # head at the Close and marked `local?`: the door serves it as a mock
-  # and stores it with the answer's body (`store_local_fills/2`).
-  defp keep_fill(frame, fill, head) do
-    fill = Map.delete(fill, :cache)
-    at_close = %{status: Map.get(head, :status), headers: header_list(Map.get(head, :headers))}
-
-    cond do
-      is_binary(frame.ex.answered_at) ->
-        %{fill | active?: true} |> Map.put(:head, at_close) |> Map.put(:local?, true)
-
-      head == Map.get(frame, :arrived) ->
-        %{fill | active?: true}
-
-      true ->
-        %{fill | active?: true} |> Map.put(:head, at_close)
-    end
-  end
+  defp closing_writes(frame, _step, _hold, _writes), do: frame
 
   defp applied_head(step, frame, new_message, extras) do
     {frame, calls} = adopt_calls(frame, extras)
@@ -6693,20 +6304,26 @@ defmodule AlterneraProxy.Pipelines.Runner do
     body = Map.get(answer, :body) || <<>>
     content_type = Map.get(answer, :content_type)
 
+    trailers = Map.get(answer, :trailers) || []
+
     with :ok <- check_headers(headers),
          :ok <- if(Body.is_body(body), do: :ok, else: {:error, "the body is not a binary"}),
+         :ok <- check_trailers(trailers),
          :ok <-
            if(is_nil(content_type),
              do: :ok,
              else: AlterneraProxy.Plugin.check_content_type(content_type)
            ) do
-      {:ok,
-       %{
-         status: status,
-         headers: Enum.map(headers, fn {name, value} -> {to_string(name), to_string(value)} end),
-         body: body,
-         content_type: content_type
-       }}
+      checked = %{
+        status: status,
+        headers: Enum.map(headers, fn {name, value} -> {to_string(name), to_string(value)} end),
+        body: body,
+        content_type: content_type
+      }
+
+      # Trailers go with a body that has them (a cached response's); an
+      # answer without leaves the key out, as before.
+      {:ok, if(trailers == [], do: checked, else: Map.put(checked, :trailers, trailers))}
     end
   end
 
@@ -6714,6 +6331,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: {:error, "status #{inspect(status)} is not in 100..599"}
 
   def check_answer(_answer), do: {:error, "an answer is a map with a status"}
+
+  # An answer's trailers: header lines as its headers are, none of them
+  # one that frames the body.
+  defp check_trailers(trailers) when is_list(trailers) do
+    if Enum.all?(trailers, &match?({name, value} when is_binary(name) and is_binary(value), &1)),
+      do: check_headers(trailers),
+      else: {:error, "the trailers are not a list of {name, value} text pairs"}
+  end
+
+  defp check_trailers(_trailers), do: {:error, "the trailers are not a list"}
 
   defp check_headers(headers) do
     Enum.reduce_while(headers, :ok, fn
@@ -6887,6 +6514,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
       scoped -> Map.put(context, :store_tenant, scoped)
     end
   end
+
+  # A preview that ignores cached entries (`ignore_cache?`) says so to a
+  # Response cache step (`Plugin.Provisional.ResponseCache`).
+  defp with_ignore_cache(context, %{ignore_cache?: true}),
+    do: Map.put(context, :ignore_cache?, true)
+
+  defp with_ignore_cache(context, _ex), do: context
 
   defp tenant_of(frame) do
     Map.get(frame.pipeline, :tenant_id) ||
@@ -8140,7 +7774,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     %{
       tenant_id: Map.get(pipeline, :tenant_id),
       pipeline_id: pipeline_id(pipeline),
-      pipeline_name: Map.get(pipeline, :name) || Map.get(pipeline, :pipeline_name)
+      pipeline_name: Map.get(pipeline, :name) || Map.get(pipeline, :pipeline_name),
+      cache_version: Map.get(pipeline, :cache_version)
     }
   end
 end

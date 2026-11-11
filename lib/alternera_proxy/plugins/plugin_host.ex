@@ -11,8 +11,9 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   settings and `Store.CacheKey`, a step's rate on
   `Proxy.CallerLimits.Rate`, a stamped secret reference unstamped by
   `Pipelines.WireSecrets`, the tenant's `body_inspect_max_bytes`, a request's credentials from the tenant's auth
-  profiles (`PluginHost.Credentials`) and the signed-in caller's assertion
-  (`PluginHost.Identity`). It sits in the Plugins boundary, which reaches
+  profiles (`PluginHost.Credentials`), the signed-in caller's assertion
+  (`PluginHost.Identity`), and a Response cache step's lookup and fill
+  (`Store.ResponseLookup`, `Store.FillObserver`). It sits in the Plugins boundary, which reaches
   the auth profiles of `Testing`.
   """
 
@@ -27,6 +28,8 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Pipelines.Store.FillObserver
+  alias AlterneraProxy.Pipelines.Store.ResponseLookup
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugins.PluginHost.Credentials
@@ -154,4 +157,105 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   defdelegate cache_key_reads_body?(key), to: CacheKey, as: :reads_body?
+
+  # A Response cache step's lookup (`Plugin.Provisional.ResponseCache`),
+  # the one a cache around Upstream does (`Store.ResponseLookup`): the
+  # cache is named by the step's place and the pipeline's cache version,
+  # and a pipeline test without a store of its own does not use it.
+  @impl true
+  def response_cache_look_up(cache, view, context) do
+    cache = %{
+      cache
+      | id: Map.get(context, :step),
+        path: Map.get(context, :path),
+        version: Map.get(context, :cache_version) || "0"
+    }
+
+    if Map.get(context, :test_run?) == true and is_nil(Map.get(context, :store_tenant)) do
+      {:bypass, "test_run", ResponseLookup.step_info({:bypass, "test_run"}, %{})}
+    else
+      request = view |> Map.get(:request) |> Kernel.||(%{}) |> with_owner(context)
+      {decision, info} = ResponseLookup.decide(cache, request, lookup_facts(cache, view, context))
+      looked_up(decision, info, cache)
+    end
+  end
+
+  # The process that leads a flight is the hold's owner (`Hold.owner/1`,
+  # the exchange's process), not whichever process ran `call/3`.
+  defp with_owner(request, %{owner: owner}) when is_pid(owner),
+    do: Map.put(request, :pipeline_owner, owner)
+
+  defp with_owner(request, _context), do: request
+
+  # What the exchange says around the request, as `ResponseLookup.decide/3`
+  # reads it: a pipeline test's private store is read and written, a
+  # preview without one only looks, the step it plays included (`play?`
+  # runs a step for real, but a preview never fills the live cache).
+  defp lookup_facts(cache, view, context) do
+    request = Map.get(view, :request) || %{}
+    tenant = Map.get(context, :tenant_id) || Map.get(request, :tenant_id)
+    scoped = Map.get(context, :store_tenant)
+
+    %{
+      tenant: tenant,
+      store_tenant: scoped || tenant,
+      ref: ResponseLookup.ref(cache, Map.get(context, :pipeline_id)),
+      vars: Map.get(view, :vars) || %{},
+      steps: Map.get(view, :steps) || %{},
+      environment: nil,
+      dry_run?:
+        (Map.get(context, :dry_run?) == true or Map.get(context, :play?) == true) and
+          is_nil(scoped),
+      ignore_cache?: Map.get(context, :ignore_cache?) == true
+    }
+  end
+
+  defp looked_up(decision, info, cache) do
+    shown = ResponseLookup.step_info(decision, info)
+
+    case decision do
+      {:hit, entry} -> {:hit, ResponseLookup.hit_answer(entry, cache), shown}
+      {:response_fill, fill} -> {:fill, %{fill: fill, cache: cache}, shown}
+      {:bypass, reason} when is_map_key(info, :missed) -> {:miss, reason, shown}
+      {:bypass, reason} -> {:bypass, reason, shown}
+    end
+  end
+
+  # At the step's Close: the response rules and `store_when` against the
+  # exchange there. A kept fill carries the head the Close saw when a step
+  # above the Close changed it, else the entry keeps the head the door
+  # opens the copy with (the upstream's, its header names in their case).
+  @impl true
+  def response_cache_keep(%{fill: fill, cache: cache}, view, {status, headers}) do
+    response = Map.get(view, :response) || %{}
+    exchange = %{request: Map.get(view, :request) || %{}, vars: Map.get(view, :vars) || %{}}
+
+    case ResponseLookup.refusal(cache, response, exchange) do
+      nil ->
+        shown = if fill.reason, do: "bypass", else: "miss"
+
+        fill =
+          if Map.get(response, :status) == status and Map.get(response, :headers) == headers,
+            do: fill,
+            else: Map.put(fill, :head, head(response))
+
+        {:keep, FillObserver.new(fill), %{status: shown, kept: true}}
+
+      reason ->
+        ResponseLookup.give_up(fill, true)
+        {:bypass, reason, %{status: "bypass", reason: reason}}
+    end
+  end
+
+  @impl true
+  def response_cache_give_up(%{fill: fill}), do: ResponseLookup.give_up(fill, false)
+
+  defp head(response) do
+    headers =
+      for {name, value} <- Map.get(response, :headers) || [],
+          value <- List.wrap(value),
+          do: {to_string(name), to_string(value)}
+
+    %{status: Map.get(response, :status), headers: headers}
+  end
 end

@@ -14,14 +14,20 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   `wait_ms`, `skip_lookup_when`, `store_when`, `limits`, `response`), all
   on the step; the Close takes only `of`. `on_miss`: `"run"` (the
   default) runs on, `"fail"` raises `cache_miss` (504) on a miss, and
-  does not wait for a fill in flight. The runner does the lookup, the
-  single flight and the store (`{:look_up_response, cache}`,
-  `Pipelines.Runner`). A dry run reads entries but never writes one nor
-  leads a flight; a pipeline test reads and writes its own store. It stands
-  in Before only, with its Close in After (`exchange_opener/0`).
+  does not wait for a fill in flight. It stands in Before only, with its
+  Close in After (`exchange_opener/0`).
 
-  It is a response cache step by `Plugin.Provisional.ResponseCache`: its
-  request phase answers `look_up/1` of the config `init/1` builds, and
+  The step holds (`Plugin.CallAdapter`), on the host's response cache
+  (`Plugin.Provisional.ResponseCache`): `call/3` looks the request up
+  (`look_up/3`, the lookup and the single flight a cache around Upstream
+  has), answers a hit below its Close, and holds a miss it fills; at the
+  Close `leave/3` keeps the response by observing its body as it leaves
+  (`keep/3`, a `Plugin.BodyObserver` of the host's), or gives the fill up
+  (`give_up/1`), and writes `X-Cache-Status` with `response.status_header`.
+  Its key reads the whole exchange, so its signature `reads_any`. A
+  dry run reads entries but never writes one nor leads a flight
+  (`previews: :enter`); a pipeline test reads and writes its own store.
+
   `cache_settings/1` gives the proxy its key and store. Its settings are
   checked against the flow with the proxy's cache vocabulary
   (`flow_errors/2`, `Plugin.Provisional.Checks`), and its editor is
@@ -36,7 +42,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
     feature: nil,
     docs: "../../../docs/response_cache.md",
     guide: "../../../docs/guide.md",
-    recipes: "../../../docs/recipes.md"
+    recipes: "../../../docs/recipes.md",
+    previews: :enter
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Checks
@@ -47,6 +54,9 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   alias AlterneraProxy.Plugin.Provisional.ResponseCache
 
   @default_statuses [200, 203, 204, 301, 404, 410]
+  @status_header %{in: :response_headers, name: "x-cache-status"}
+  # A bypass that says nothing at its Close: the cache does not apply.
+  @quiet ~w(method unavailable test_run)
   @setting_keys ~w(key ttl store wait_ms skip_lookup_when store_when limits response on_miss)
   @limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
   @on_miss ~w(run fail)
@@ -83,10 +93,9 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
 
   def init(_settings), do: {:error, ["settings must be an object"]}
 
-  # The shape the runner reads a response cache in (`Runner.Prepare`'s
-  # `response_cache/3` builds a container's the same way); `id`, `path`,
-  # `version` and `dry_run?` come from the step and the run when the
-  # pipeline is prepared.
+  # The cache the host looks the request up in
+  # (`Plugin.Provisional.ResponseCache.config/0`, the shape a cache
+  # container has); the host names it by the step's place.
   defp config(settings, on_miss) do
     response = Map.get(settings, "response") || %{}
 
@@ -131,19 +140,71 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
 
   defp limits(_none), do: %{}
 
+  # The key reads the request, the variables and the steps before it, in
+  # the cache's own grammar: the whole exchange. `X-Cache-Status`, with
+  # `response.status_header`, is written at the Close.
   @impl true
-  def requirements(_opts), do: [:request]
+  def signature(settings, derived) do
+    writes = if status_header?(settings), do: [%{location: @status_header, at: []}], else: []
+    %{derived | reads_any: true, writes: derived.writes ++ writes}
+  end
 
-  @impl true
-  def sides, do: [:request]
+  defp status_header?(settings) when is_map(settings) do
+    response = Map.get(settings, "response") || Map.get(settings, :response) || %{}
+    rule(response, "status_header", false) == true
+  end
 
-  # The key reads the request head, the variables and the steps before it.
-  @impl true
-  def exchange?(_opts), do: true
+  defp status_header?(_settings), do: false
 
-  # `{:look_up_response, cache}`: the runner looks it up (`Pipelines.Runner`).
+  # A hit answers below the Close; a miss this exchange fills is held for
+  # the Close; a miss or bypass that fills nothing is held too, so the
+  # Close can say so, unless the cache does not apply at all.
   @impl true
-  def request(_request, opts, _context), do: ResponseCache.look_up(opts)
+  def call(inputs, opts, context) do
+    case ResponseCache.look_up(opts, inputs, context) do
+      {:hit, answer, info} ->
+        {:respond, answer, [], %{cache: info}}
+
+      {:miss, _reason, info} when opts.on_miss == "fail" ->
+        {:error, "cache_miss", "no response is cached for #{Map.get(info, :key)}", %{status: 504}}
+
+      {:fill, fill, info} ->
+        {:hold, {:fill, fill, opts}, %{cache: info}}
+
+      {_miss_or_bypass, reason, info} when reason in @quiet ->
+        {:ok, [], %{cache: info}}
+
+      {_miss_or_bypass, _reason, info} ->
+        {:hold, {:bypass, opts}, %{cache: info}}
+    end
+  end
+
+  # At the Close: a fill is kept by observing the body as it leaves, or
+  # given up when the response rules or `store_when` refuse it. Anywhere
+  # else (the exchange ended before the Close) a fill is given up.
+  @impl true
+  def leave({:fill, fill, opts}, {:response, status, headers}, context) do
+    case ResponseCache.keep(fill, context.inputs, {status, headers}) do
+      {:keep, observer, info} ->
+        {:observe_body, observer, status_writes(opts, info.status), %{cache: info}}
+
+      {:bypass, _reason, info} ->
+        {:ok, status_writes(opts, "bypass"), %{cache: info}}
+    end
+  end
+
+  def leave({:fill, fill, _opts}, _outcome, _context) do
+    ResponseCache.give_up(fill)
+    :ok
+  end
+
+  def leave({:bypass, opts}, {:response, _status, _headers}, _context),
+    do: {:ok, status_writes(opts, "bypass"), %{cache: %{status: "bypass"}}}
+
+  def leave(_held, _outcome, _context), do: :ok
+
+  defp status_writes(%{response: %{status_header: true}}, status), do: [{@status_header, status}]
+  defp status_writes(_opts, _status), do: []
 
   # Ranked first: a hit should neither wait for a turn nor be refused by an
   # open circuit.
@@ -198,14 +259,6 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   @impl AlterneraProxy.Plugin.Provisional.ResponseCache
   def cache_settings(settings) when is_map(settings), do: Map.delete(settings, "on_miss")
   def cache_settings(_settings), do: %{}
-
-  # It writes no part of the exchange: a hit answers, which is the
-  # runner's, and the Close keeps what reached it.
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
-  def writes(_settings, _direction), do: []
-
-  @impl AlterneraProxy.Plugin.Provisional.Analysis
-  def secret_references?(_settings), do: false
 
   @impl true
   def editor, do: AlterneraProxy.Plugins.ResponseCache.Editor

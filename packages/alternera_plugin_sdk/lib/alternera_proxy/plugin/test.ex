@@ -147,6 +147,25 @@ defmodule AlterneraProxy.Plugin.Test do
   def release(plugin, held, outcome),
     do: Shape.release(plugin, held, outcome, context())
 
+  @doc """
+  Gives back what a prepared step (`step!/2`) held at its Close, with `view`
+  the exchange as it stands there (the response head under `:response`),
+  as the host does: `leave/3` reads it through `context.inputs`, over the
+  step's signature.
+  """
+  @spec release(map(), term(), term(), map()) :: term()
+  def release(%{module: plugin, shape: shape}, held, outcome, view) do
+    signature = if is_map(shape), do: Map.get(shape, :signature)
+    view = Map.merge(Location.empty_view(), view)
+
+    Shape.release(
+      plugin,
+      held,
+      outcome,
+      Map.merge(context(), %{view: view, signature: signature})
+    )
+  end
+
   @doc "Checks settings as the host does, the shape's own keys included (`Plugin.Shape.init/2`)."
   @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
   def init(plugin, settings), do: Shape.init(plugin, settings)
@@ -200,11 +219,10 @@ defmodule AlterneraProxy.Plugin.Test do
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
 
-  # The Throttle, Circuit breaker and Response cache steps' and their
-  # Close's (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
+  # The holding steps' and their Close's
+  # (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
   def head_result?({:hold, _held}), do: true
   def head_result?({:hold, _held, summary}) when is_map(summary), do: true
-  def head_result?({:look_up_response, %{}}), do: true
   def head_result?({:release, of}) when is_binary(of), do: true
 
   def head_result?({:skip_to_after, type, message, %{} = extra}),
