@@ -14,7 +14,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
 
   @application "Elixir.AlterneraProxy"
   @sdk "Elixir.AlterneraProxy.Plugin"
-  @script "Elixir.AlterneraProxy.Plugins.Script"
 
   # Script's calls past the SDK, with where each is meant to go.
   @past_the_sdk %{}
@@ -36,6 +35,11 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     AlterneraProxy.Testing.Validations.ResponseScript => [
       {AlterneraProxy.Plugins.Script.Lua, :check, 1},
       {@settings, :max_source_bytes, 0}
+    ],
+    # The tests' runner of a Script step (`test/support/script_step.ex`).
+    AlterneraProxy.ScriptStep => [
+      {AlterneraProxy.Plugins.Script, :init, 1},
+      {AlterneraProxy.Plugins.Script, :stream_init, 2}
     ]
   }
 
@@ -59,27 +63,27 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1
   }
 
-  # Script, which may name itself.
-  @script_files [
-    "lib/alternera_proxy/plugins/script.ex",
-    "lib/alternera_proxy/plugins/script/"
-  ]
-
-  defp application_modules do
-    {:ok, modules} = :application.get_key(:alternera_proxy, :modules)
+  defp modules(app) do
+    {:ok, modules} = :application.get_key(app, :modules)
     modules
   end
 
-  defp script_modules do
-    Enum.filter(application_modules(), fn module ->
-      name = Atom.to_string(module)
-      name == @script or String.starts_with?(name, @script <> ".")
-    end)
-  end
+  defp application_modules, do: modules(:alternera_proxy)
 
+  # Script's own package (`packages/alternera_plugin_script`).
+  defp script_modules, do: modules(:alternera_plugin_script)
+
+  # A module another test redefined from source has no beam file left
+  # (`code.which/1` is ""); it is a test's, not the proxy's.
   defp imports(module) do
-    {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(:code.which(module), [:imports])
-    imports
+    case :code.which(module) do
+      path when is_list(path) and path != [] ->
+        {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(path, [:imports])
+        imports
+
+      _in_memory ->
+        []
+    end
   end
 
   defp past_the_sdk?(called, own) do
@@ -123,7 +127,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     found =
       "lib/**/*.ex"
       |> Path.wildcard()
-      |> Enum.reject(fn file -> Enum.any?(@script_files, &String.starts_with?(file, &1)) end)
       |> Map.new(fn file -> {file, length(Regex.scan(~r/"script"/, File.read!(file)))} end)
       |> Map.filter(fn {_file, count} -> count > 0 end)
 

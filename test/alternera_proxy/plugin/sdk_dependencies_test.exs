@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   calls, whatever alias wrote them. The editor package,
   `packages/alternera_plugin_editor`, holds the same rule, and so do the
   plugin packages built on the two (Map, Throttle, Circuit breaker,
-  Response cache, Validate JSON, Set, Transform) or on the SDK alone
+  Response cache, Validate JSON, Set, Transform, Script) or on the SDK alone
   (Rewrite); none of them depends on another.
   """
   use ExUnit.Case, async: true
@@ -111,6 +111,13 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
 
   test "the Rewrite package calls only itself and the SDK" do
     own = modules(:alternera_plugin_rewrite)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Script package calls only itself, the SDK and the editor contract" do
+    own = modules(:alternera_plugin_script)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}

@@ -52,6 +52,22 @@ defmodule AlterneraProxy.Plugin.Signature do
   script names). A part entry is a declaration: strict inputs accept any
   write of its kind, masking covers the part, and it is never a place a
   step writes to. The schema derivation stays exact.
+
+  Two flags say what no entry can. `reads_any: true` is a step that may
+  read anything of the exchange, beyond the places its reads name: a
+  script whose text reaches the exchange as a whole (Script's `req`,
+  `vars` and `steps` tables). It reads the view itself
+  (`Plugin.Inputs.view/1`, refused to any other step), strict inputs
+  accept every read, and the step uses the exchange (`exchange?/1`). Such
+  a signature may still name the places it is known to read, a whole part
+  among them (`part_entry/1`), for what follows from its reads (the body
+  phase, `follows?/1`, `keeps_request_body?/1`). `secret_references:
+  true` is a step that may reach a secret without a template the runner
+  resolves for it (a script naming `tenant.secret`): what it writes may
+  then hold a stamped reference, so the recording's masking scans the
+  parts it writes (`secret_references?/1` of a `call/3` plugin answers
+  it). Both are false unless `signature/2` sets them, and it may not
+  clear one the derivation set.
   """
 
   alias AlterneraProxy.Plugin.Location
@@ -69,20 +85,31 @@ defmodule AlterneraProxy.Plugin.Signature do
           direction: :request | :response | :answer | nil,
           reads: [entry()],
           writes: [entry()],
-          templates: [template()]
+          templates: [template()],
+          reads_any: boolean(),
+          secret_references: boolean()
         }
 
-  defstruct direction: nil, reads: [], writes: [], templates: []
+  defstruct direction: nil,
+            reads: [],
+            writes: [],
+            templates: [],
+            reads_any: false,
+            secret_references: false
 
-  # The kinds a part entry may name: those whose places have names.
+  # The kinds a part entry may name: those whose places have names. A
+  # `reads_any` step may read a whole part of the step outputs too.
   @part_kinds [:query, :request_headers, :response_headers, :vars]
+  @read_part_kinds @part_kinds ++ [:steps]
 
   @doc """
-  A write entry for every place of `kind` (`:query`, `:request_headers`,
-  `:response_headers` or `:vars`), for a plugin's own `signature/2`.
+  An entry for every place of `kind` (`:query`, `:request_headers`,
+  `:response_headers` or `:vars`; `:steps` as a read only), for a plugin's
+  own `signature/2`.
   """
   @spec part_entry(atom()) :: entry()
-  def part_entry(kind) when kind in @part_kinds, do: %{location: %{in: kind, name: :any}, at: []}
+  def part_entry(kind) when kind in @read_part_kinds,
+    do: %{location: %{in: kind, name: :any}, at: []}
 
   @doc "Whether `entry` names a whole part (`part_entry/1`)."
   @spec part_entry?(map()) :: boolean()
@@ -93,7 +120,8 @@ defmodule AlterneraProxy.Plugin.Signature do
   Checks what a plugin's `signature/2` returned against the `derived`
   signature it was given: `{:ok, signature}`, or `{:error, message}` when it
   is no signature, changes the direction, drops a derived entry, reads a
-  whole part, or writes a part entry of a kind that has no named places.
+  whole part without `reads_any`, clears a flag the derivation set, or
+  writes a part entry of a kind that has no named places.
   """
   @spec extend(t(), term()) :: {:ok, t()} | {:error, String.t()}
   def extend(%__MODULE__{} = derived, %__MODULE__{} = extended) do
@@ -104,10 +132,18 @@ defmodule AlterneraProxy.Plugin.Signature do
       dropped?(derived, extended) ->
         {:error, "signature/2 may only add to the derived signature, never remove from it"}
 
-      Enum.any?(extended.reads, &part_entry?/1) ->
-        {:error, "signature/2 may not read a whole part: name the places it reads"}
+      cleared?(derived, extended) ->
+        {:error, "signature/2 may not clear reads_any or secret_references"}
 
-      Enum.any?(extended.writes, &bad_part?/1) ->
+      not extended.reads_any and Enum.any?(extended.reads, &part_entry?/1) ->
+        {:error,
+         "signature/2 may not read a whole part: name the places it reads, or set reads_any"}
+
+      Enum.any?(extended.reads, &bad_part?(&1, @read_part_kinds)) ->
+        {:error,
+         "a read part entry names one of #{Enum.map_join(@read_part_kinds, ", ", &inspect/1)} with name :any"}
+
+      Enum.any?(extended.writes, &bad_part?(&1, @part_kinds)) ->
         {:error,
          "a part entry names one of #{Enum.map_join(@part_kinds, ", ", &inspect/1)} with name :any"}
 
@@ -124,8 +160,13 @@ defmodule AlterneraProxy.Plugin.Signature do
       derived.reads -- extended.reads != [] or derived.writes -- extended.writes != [] or
         derived.templates -- extended.templates != []
 
-  defp bad_part?(%{location: %{in: kind, name: :any}}), do: kind not in @part_kinds
-  defp bad_part?(_entry), do: false
+  defp cleared?(derived, extended),
+    do:
+      (derived.reads_any and not extended.reads_any) or
+        (derived.secret_references and not extended.secret_references)
+
+  defp bad_part?(%{location: %{in: kind, name: :any}}, kinds), do: kind not in kinds
+  defp bad_part?(_entry, _kinds), do: false
 
   @doc "The signature of `settings` under `schema`; `directional?` reads `\"direction\"`."
   @spec derive([map()], map() | term(), boolean()) :: t()
@@ -284,8 +325,10 @@ defmodule AlterneraProxy.Plugin.Signature do
 
   ## What the runner asks, answered from the signature
 
-  @doc "Whether the step touches the exchange at all."
+  @doc "Whether the step touches the exchange at all (one that `reads_any` does)."
   @spec exchange?(t()) :: boolean()
+  def exchange?(%__MODULE__{reads_any: true}), do: true
+
   def exchange?(%__MODULE__{reads: reads, writes: writes, templates: templates}),
     do: reads != [] or writes != [] or templates != []
 

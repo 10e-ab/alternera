@@ -201,8 +201,8 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, `Telemetry`, and in that order each other
 
 | Pipelines and tests
-| `Plugins.Script.Reads`, `Testing.Assertions`, `Pipelines`, `Plugins.Script`, `Testing`, `Plugins`, `Editing`, `Review`
-| Kernel, `Proxy`, and in that order each other; `Plugins.Script.Reads` nothing; `Testing.Assertions` the Kernel alone; `Plugins.Script` the Kernel, `Pipelines` and `Plugins.Script.Reads`; `Testing` also `Telemetry` and `Conformance`
+| `Testing.Assertions`, `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
+| Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
 | `Search`, `ExportImport`, `CompiledVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
@@ -276,11 +276,10 @@ below the plugin too: `CallInputs.reserved_for_each/0` and `each_input/0` for
 For each, and `Plugin.Provisional.StepHeap` for the heap limit of a body step, which the
 runner applies to every plugin and `Plugins.Script.Sandbox` to every script.
 
-`Plugins.Script` is a boundary of its own above `Pipelines`, so that `Testing`
-can depend on it: a mock's script runs in Script's sandbox
-(`Testing.MockScript`), `Testing` validates a script with `Script.Lua`, and
-`Plugins` as a whole depends on `Testing`. Script calls no other plugin and
-nothing in `Testing`. `Pipelines` names no plugin to learn what a step's settings hold: it asks
+`Plugins.Script` is in its package (`packages/alternera_plugin_script`),
+which depends on the SDK and the editor contract alone, so `Testing` calls
+it as any dependency: a mock's script runs in Script's sandbox
+(`Testing.MockScript`) and `Testing` validates a script with `Script.Lua`. `Pipelines` names no plugin to learn what a step's settings hold: it asks
 through `Pipelines.StepAnalysis`, which finds the plugin in `PluginRegistry` and
 calls `Plugin.Provisional.Analysis` on it; the pipeline editor asks the same way
 through `Pipelines.StepEditing` and `Plugin.Provisional.Editing`. `ExportImport.PipelineText` is in `ExportImport`

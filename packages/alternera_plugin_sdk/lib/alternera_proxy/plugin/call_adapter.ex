@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Signature
@@ -233,7 +234,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   defp content_type_write?(_write, _headers), do: false
 
   # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`
-  # or both, and nothing else.
+  # and `calls`, each optional, and nothing else.
   #
   # `outputs` are the step's outputs (its `outputs/0`), which the runner
   # keeps as `steps.<id>.*` (`values`), and which the step's To rows
@@ -243,10 +244,15 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # `directives` are what the step asks of the rest of the exchange
   # (`directive_keys/0`), only in the request head; the runner merges them,
   # earliest step first.
+  #
+  # `calls` is the last `Provisional.Calls` handle of a step that called
+  # pipelines while it ran: the runner goes on from the exchange the calls
+  # left, the step's writes on top (`Calls.finish/2`).
   defp with_extra(module, inputs, writes, extra, extras, context, result) do
     with :ok <- extra_keys(extra),
          {:ok, more, routed} <- extra_outputs(module, extra, extras),
-         {:ok, more} <- extra_directives(extra, more, context) do
+         {:ok, more} <- extra_directives(extra, more, context),
+         {:ok, more} <- extra_calls(extra, more) do
       # Writes that are no list fail the check, routed or not.
       writes = if is_list(writes), do: writes ++ routed, else: writes
       written(module, inputs, writes, fn -> result.(writes, more) end)
@@ -256,13 +262,13 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   defp extra_keys(extra) when is_map(extra) do
-    case Map.keys(extra) -- [:outputs, :directives] do
+    case Map.keys(extra) -- [:outputs, :directives, :calls] do
       [] ->
         :ok
 
       other ->
         {:error,
-         "an {:ok, writes, summary, extra} holds only :outputs and :directives in extra, " <>
+         "an {:ok, writes, summary, extra} holds only :outputs, :directives and :calls in extra, " <>
            "not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
     end
   end
@@ -319,6 +325,14 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   defp extra_directives(_extra, more, _context), do: {:ok, more}
+
+  defp extra_calls(%{calls: %{run: run, state: _state} = handle}, more) when is_function(run, 3),
+    do: {:ok, Calls.finish(more, handle)}
+
+  defp extra_calls(%{calls: other}, _more),
+    do: {:error, "the calls in extra are a Provisional.Calls handle, not #{shape(other)}"}
+
+  defp extra_calls(_extra, more), do: {:ok, more}
 
   @doc """
   The directives a step may set (`{:ok, writes, summary, %{directives: map}}`),
@@ -918,7 +932,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         do: Signature.parts(__signature__(settings))
 
       @doc false
-      def secret_references?(_settings), do: false
+      def secret_references?(settings), do: __signature__(settings).secret_references
 
       @doc false
       def __signature__(settings),

@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Mcp.ScriptBriefTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -50,10 +51,10 @@ defmodule AlterneraProxy.Mcp.ScriptBriefTest do
     [source | _] = examples()
 
     {:ok, opts} =
-      Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+      ScriptStep.init(%{"direction" => "response", "language" => "lua", "source" => source})
 
     assert {:ok, body, _} =
-             Script.run(~s({"id":1,"internal_id":"x","name":"a"}), opts, @context)
+             ScriptStep.run(~s({"id":1,"internal_id":"x","name":"a"}), opts, @context)
 
     assert Jason.decode!(body) == %{"id" => 1, "name" => "a"}
   end
@@ -73,7 +74,7 @@ defmodule AlterneraProxy.Mcp.ScriptBriefTest do
     target = %{"in" => "request_headers", "name" => "X-Customer"}
 
     {:ok, opts} =
-      Script.init(%{
+      ScriptStep.init(%{
         "direction" => "request",
         "language" => "lua",
         "source" => source,
@@ -87,7 +88,7 @@ defmodule AlterneraProxy.Mcp.ScriptBriefTest do
           {~s({"customer_id":" "}), nil},
           {"not json", nil}
         ] do
-      assert expected == written(Script.run(body, opts, context)), inspect(body)
+      assert expected == written(ScriptStep.run(body, opts, context)), inspect(body)
     end
   end
 

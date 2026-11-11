@@ -8,8 +8,6 @@ defmodule AlterneraProxy.Testing do
     deps: [
       AlterneraProxy,
       AlterneraProxy.{Conformance, Pipelines, Proxy, Telemetry},
-      AlterneraProxy.Plugins.Script,
-      AlterneraProxy.Plugins.Script.Reads,
       AlterneraProxy.Proxy.Streaming.H1Grammar,
       AlterneraProxy.Testing.Assertions
     ],

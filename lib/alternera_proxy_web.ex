@@ -25,8 +25,6 @@ defmodule AlterneraProxyWeb do
     deps: [
       AlterneraProxy,
       AlterneraProxy.Monitoring.HealthCheck,
-      AlterneraProxy.Plugins.Script,
-      AlterneraProxy.Plugins.Script.Reads,
       AlterneraProxy.Testing.Assertions,
       AlterneraProxy.{
         Assistant,

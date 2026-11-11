@@ -667,29 +667,33 @@ defmodule AlterneraProxy.StreamBufferTest do
     test "order preserved across multiple batches" do
       StreamBuffer.subscribe([:http_exchanges], self())
 
-      # Add messages for first batch
       for i <- 1..3 do
         StreamBuffer.add_message(:http_exchanges, {:batch1, i})
       end
 
-      # Receive first batch
-      assert_receive {:stream_batch, _type, batch1}, 500
+      # The flush timer may fire between two adds, so the first round can
+      # arrive in more than one batch: wait for a batch, then send the
+      # second round, so at least two batches carry the six.
+      assert_receive {:stream_batch, _type, first}, 500
 
-      # Add messages for second batch
       for i <- 4..6 do
         StreamBuffer.add_message(:http_exchanges, {:batch2, i})
       end
 
-      # Receive second batch
-      assert_receive {:stream_batch, _type, batch2}, 500
+      messages = receive_messages(first.messages, 6)
 
-      # Verify ordering within each batch
-      assert length(batch1.messages) >= 3
-      assert length(batch2.messages) >= 3
-
-      # Messages should maintain insertion order
-      assert {:batch1, 1} in batch1.messages
-      assert {:batch2, 4} in batch2.messages
+      assert messages ==
+               [{:batch1, 1}, {:batch1, 2}, {:batch1, 3}] ++
+                 [{:batch2, 4}, {:batch2, 5}, {:batch2, 6}]
     end
+  end
+
+  # The messages of the batches that follow, appended to `messages`, until
+  # there are `count`.
+  defp receive_messages(messages, count) when length(messages) >= count, do: messages
+
+  defp receive_messages(messages, count) do
+    assert_receive {:stream_batch, _type, batch}, 500
+    receive_messages(messages ++ batch.messages, count)
   end
 end

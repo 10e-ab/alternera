@@ -45,8 +45,6 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   compiler embeds it, and no request parses anything.
   """
 
-  use Boundary, top_level?: true, deps: [], exports: :all
-
   @typedoc """
   The fields of `req` and `res` the script names (`"req.body"`,
   `"res.headers"`), `"vars"` when it uses the variables and the step

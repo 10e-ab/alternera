@@ -1002,7 +1002,8 @@ error is listed as a request step, as `FlowCheck` checks it.
 configured list. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-plugin[Rewrite]), `Plugins.Transform`
 (xref:plugins.adoc#transform-plugin[Transform]),
-`Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
+`Plugins.Set` (xref:plugins.adoc#set-plugin[Set]), `Plugins.Script`
+(xref:plugins.adoc#script-plugin[Script]), `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
@@ -1043,11 +1044,10 @@ match. The core has no clause for such a plugin's editor, so its
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
 `{:builtin, id}` it has no clause for would fail there, which is why the
 boot check refuses it first. `Plugins.Map`, `Plugins.Validate` and
-`Plugins.Set` do the same, because their editors are in their packages,
-and so does `Plugins.Script`, whose editor sits beside it under
-`lib/alternera_proxy/plugins/` and names no web module (`assets/css/app.css`
-has a `@source` line for `plugins/*/editor.ex`, since Tailwind scans
-`lib/alternera_proxy_web` and the packages). What such an
+`Plugins.Set` and `Plugins.Script` do the same, because their editors are
+in their packages and name no web module (Tailwind scans
+`lib/alternera_proxy_web` and, through the generated
+`assets/css/plugin_sources.css`, the packages). What such an
 editor tells the pipeline editor beyond its settings, and the editor
 package it builds on, are in
 xref:plugins.adoc#plugin-editor-package[The editor package].
@@ -2555,10 +2555,12 @@ asking process, blocked in its receive for the result, runs the handler
 budget at the step's time left), replies `{ref, :call_reply, {:ok, env}}`
 with the `req`, `res` and `vars` the script reads from then on and the
 call's `result`, which `pipeline.call` returns (`true` when it is nil), or
-`{:error, message}`, which `Script.Lua` raises in the script. The step
-returns its handler state as `:calls_state` in the result's extras (`Calls.finish/2`), and
-the runner continues from that frame, the step's own write applied on
-top; the time the calls charged is not charged again for the step. A
+`{:error, message}`, which `Script.Lua` raises in the script. A
+`call/3` step hands its handler back as `calls` in its extra, which
+`Plugin.CallAdapter` passes on as `:calls_state` in the result's extras
+(`Calls.finish/2`), and the runner continues from that frame: the
+message or body the calls left (`Runner`'s `called/4`), with the step's
+own writes applied on top; the time the calls charged is not charged again for the step. A
 script that stops on an uncaught call failure fails with the callee's
 error type, except that a callee that spent a budget capped at the step's
 time left reports `timeout`, the step's, not `deadline`

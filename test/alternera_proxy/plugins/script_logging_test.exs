@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Plugins.ScriptLoggingTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-0000000000aa",
@@ -30,9 +30,9 @@ defmodule AlterneraProxy.Plugins.ScriptLoggingTest do
 
   defp run(source, body, limits \\ []) do
     {:ok, opts} =
-      Script.init(%{"direction" => "request", "language" => "lua", "source" => source})
+      ScriptStep.init(%{"direction" => "request", "language" => "lua", "source" => source})
 
-    Script.run(body, opts, @context, limits)
+    ScriptStep.run(body, opts, @context, limits)
   end
 
   test "an error is logged with tenant, pipeline, step and line, not the body" do

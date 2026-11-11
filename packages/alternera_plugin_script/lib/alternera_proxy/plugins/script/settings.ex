@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   the array they are
   refused, and with `as = "$"` `tail` is (`head` may still set
   locals for `each`). The prepared form is plain data,
-  `%{direction, source, hash, target, outputs, reads, records,
+  `%{direction, source, hash, target, target_row?, outputs, reads, records,
   records_at, records_as, hooks, keep_head, mode}` (`records_at` the
   path's keys, `[]` for the body itself; `records_as` nil, the name, or
   `:root` for `"$"`; `hooks` the ones of `head` and `tail` it defines;
@@ -76,6 +76,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
           source: String.t() | nil,
           hash: String.t() | nil,
           target: Location.t() | nil,
+          target_row?: boolean(),
           outputs: [Targets.row()],
           reads: Reads.t(),
           records: boolean(),
@@ -149,6 +150,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
          source: source,
          hash: source && hash(source),
          target: target,
+         target_row?: target_row?(settings, target),
          outputs: output_rows,
          reads: reads,
          records: records,
@@ -258,6 +260,33 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   defp targets(settings, direction, access) do
     with {:ok, target} <- target(settings["target"], direction, access), do: {:ok, target, []}
   end
+
+  @doc """
+  Where the step's returned value goes, from stored settings without
+  compiling the source: `{direction, access, target}` (`access` is
+  `:answer` for an Implementation of own steps' step, `target` nil for a
+  To list without a Result row), or `:error` for settings `init/1`
+  refuses. `Plugins.Script`'s signature reads it.
+  """
+  @spec place(map()) ::
+          {:request | :response, :request | :response | :answer, Location.t() | nil} | :error
+  def place(settings) when is_map(settings) do
+    with {:ok, direction, access} <- direction(settings["direction"]),
+         {:ok, target, _rows} <- targets(settings, direction, access) do
+      {direction, access, target}
+    else
+      _refused -> :error
+    end
+  end
+
+  # Whether the settings name the place the returned value goes (`target`,
+  # or a Result row of `targets`): the SDK writes it there through the To
+  # list (`Plugin.CallAdapter`); otherwise the step writes its default
+  # place itself.
+  defp target_row?(_settings, nil), do: false
+
+  defp target_row?(settings, _target),
+    do: Map.has_key?(settings, "target") or Map.has_key?(settings, "targets")
 
   # A Stream script never has its whole body, and writes only the body it
   # streams: one that reads the body as a whole, or writes elsewhere, is

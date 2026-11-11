@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
 
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
+  alias AlterneraProxy.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -29,7 +30,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
   end
 
   defp init!(source, extra \\ %{}) do
-    assert {:ok, opts} = Script.init(settings(source, extra))
+    assert {:ok, opts} = ScriptStep.init(settings(source, extra))
     opts
   end
 
@@ -95,7 +96,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       """
 
       body = ~s([{"Id":1},{"Id":2,"drop":true},{"Id":3}])
-      assert {:ok, out, summary} = Script.run(body, init!(source), @context)
+      assert {:ok, out, summary} = ScriptStep.run(body, init!(source), @context)
 
       assert Jason.decode!(out) == [
                %{"id" => 1, "calls" => 1, "setups" => 1},
@@ -106,17 +107,17 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     end
 
     test "an empty array maps to an empty array" do
-      assert {:ok, "[]", %{records: 0}} = Script.run("[]", init!(@each), @context)
+      assert {:ok, "[]", %{records: 0}} = ScriptStep.run("[]", init!(@each), @context)
     end
 
     test "a body that is not an array is skipped" do
-      assert {:skip, :each_not_an_array} = Script.run(~s({"Id":1}), init!(@each), @context)
-      assert {:skip, :not_json} = Script.run("nope", init!(@each), @context)
+      assert {:skip, :each_not_an_array} = ScriptStep.run(~s({"Id":1}), init!(@each), @context)
+      assert {:skip, :not_json} = ScriptStep.run("nope", init!(@each), @context)
     end
 
     test "a script error in a record fails the step with its line" do
       source = "function each(r)\n  return r.missing.field\nend"
-      assert {:error, :script_error, message} = Script.run(~s([{}]), init!(source), @context)
+      assert {:error, :script_error, message} = ScriptStep.run(~s([{}]), init!(source), @context)
       assert message =~ "line 2"
     end
 
@@ -124,15 +125,15 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       text_context = %{@context | content_type: "text/plain"}
 
       assert {:ok, _out, _summary, %{content_type: "application/json"}} =
-               Script.run(~s([{"Id":1}]), init!(@each), text_context)
+               ScriptStep.run(~s([{"Id":1}]), init!(@each), text_context)
 
-      assert {:ok, _out, _summary} = Script.run(~s([{"Id":1}]), init!(@each), @context)
+      assert {:ok, _out, _summary} = ScriptStep.run(~s([{"Id":1}]), init!(@each), @context)
     end
   end
 
   describe "streamed" do
     defp stream_run(opts, pieces) do
-      {:ok, first, state} = Script.stream_init(opts, @context)
+      {:ok, first, state} = ScriptStep.stream_init(opts, @context)
 
       Enum.reduce_while(pieces, {[first], state}, fn piece, {out, state} ->
         case Script.stream_chunk(piece, state) do
@@ -147,6 +148,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
         {out, state} ->
           case Script.stream_finish(state) do
             {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
+            {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
             {:error, _type, _message} = error -> error
           end
       end
@@ -155,7 +157,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     test "gives the held path's bytes, however the body is cut" do
       body = ~s( [ {"Id":1} , {"Id":2,"drop":true} , {"Id":"x]"} ] )
       opts = init!(@each)
-      {:ok, whole, %{records: 3, dropped: 1}} = Script.run(body, opts, @context)
+      {:ok, whole, %{records: 3, dropped: 1}} = ScriptStep.run(body, opts, @context)
 
       n = byte_size(body)
 
@@ -171,9 +173,12 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       end
     end
 
+    # The step is skipped, for the held path's reason.
     test "a body that is not an array goes on as it came, without a worker" do
-      assert {:ok, ~s( {"Id":1} ), %{skipped: "each_not_an_array"}} =
+      assert {:skip, ~s( {"Id":1} ), :each_not_an_array} =
                stream_run(init!(@each), [" ", ~s({"Id":1} )])
+
+      assert {:skip, :each_not_an_array} = ScriptStep.run(~s( {"Id":1} ), init!(@each), @context)
     end
 
     test "an error in a record after others went out fails the step" do
@@ -186,15 +191,28 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     end
 
     test "the worker is gone after the body" do
-      {:ok, _first, state} = Script.stream_init(init!(@each), @context)
+      {:ok, _first, state} = ScriptStep.stream_init(init!(@each), @context)
       # The comma completes the first element: the worker starts for it.
       {:ok, _out, state} = Script.stream_chunk(~s([{"Id":1},), state)
-      worker = state.worker.worker
+      worker = worker_of(state)
       ref = Process.monitor(worker)
       {:ok, _out, state} = Script.stream_chunk(~s({"Id":2}]), state)
       assert {:ok, "]", %{records: 2}} = Script.stream_finish(state)
       assert_receive {:DOWN, ^ref, :process, ^worker, _reason}, 1_000
     end
+
+    # A stream that ends before its finish (the client went away, a later
+    # step failed) stops the worker at once, not at its idle timeout.
+    test "an aborted stream stops the worker" do
+      {:ok, _first, state} = ScriptStep.stream_init(init!(@each), @context)
+      {:ok, _out, state} = Script.stream_chunk(~s([{"Id":1},), state)
+      worker = worker_of(state)
+      ref = Process.monitor(worker)
+      assert :ok = Script.stream_abort("client_closed", state)
+      assert_receive {:DOWN, ^ref, :process, ^worker, _reason}, 1_000
+    end
+
+    defp worker_of({_filter, state}), do: state.worker.worker
   end
 
   describe "an XML body" do
@@ -226,14 +244,14 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
 
     test "maps the root's children, nil dropping one, the rest as it came" do
       assert {:ok, out, %{records: 4, dropped: 1}} =
-               Script.run(@orders, init!(@xml_each), @xml_context)
+               ScriptStep.run(@orders, init!(@xml_each), @xml_context)
 
       assert out == @mapped
     end
 
     test "streamed gives the held path's bytes, however the body is cut" do
       opts = init!(@xml_each)
-      {:ok, whole, _summary} = Script.run(@orders, opts, @xml_context)
+      {:ok, whole, _summary} = ScriptStep.run(@orders, opts, @xml_context)
       n = byte_size(@orders)
 
       for i <- 0..n//5, j <- i..n//9 do
@@ -252,18 +270,18 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       text_context = %{@context | content_type: "text/plain"}
 
       assert {:ok, _out, _summary, %{content_type: "application/xml"}} =
-               Script.run("<a><b/></a>", init!(@xml_each), text_context)
+               ScriptStep.run("<a><b/></a>", init!(@xml_each), text_context)
     end
 
     test "each must return an element, a string or nil" do
       source = "function each(r) return 42 end"
-      assert {:error, _type, message} = Script.run("<a><b/></a>", init!(source), @xml_context)
+      assert {:error, _type, message} = ScriptStep.run("<a><b/></a>", init!(source), @xml_context)
       assert message =~ "XML cannot hold"
     end
 
     test "a record that is not well-formed: held skips, streamed fails" do
       body = "<a><b></c></a>"
-      assert {:skip, :not_xml} = Script.run(body, init!(@xml_each), @xml_context)
+      assert {:skip, :not_xml} = ScriptStep.run(body, init!(@xml_each), @xml_context)
       assert {:error, :malformed_body, message} = stream_run(init!(@xml_each), [body])
       assert message =~ "XML document"
     end
@@ -294,7 +312,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     test "without head and tail only the array goes out, in the objects on its way" do
       opts = init!(@each, %{"records_at" => "$.customers"})
 
-      assert {:ok, out, %{records: 3, dropped: 1}} = Script.run(@wrapped, opts, @context)
+      assert {:ok, out, %{records: 3, dropped: 1}} = ScriptStep.run(@wrapped, opts, @context)
 
       assert out == ~s({"customers":[{"id":1,"tag":"seen"},{"id":"x]}","tag":"seen"}]})
     end
@@ -302,13 +320,13 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     test "without tail the summary says keys after the array were left out" do
       opts = init!(@each, %{"records_at" => "$.customers"})
 
-      assert {:ok, _out, %{keys_after_left_out: true}} = Script.run(@wrapped, opts, @context)
+      assert {:ok, _out, %{keys_after_left_out: true}} = ScriptStep.run(@wrapped, opts, @context)
       assert {:ok, _out, %{keys_after_left_out: true}} = stream_run(opts, [@wrapped])
 
       # Nothing after the array: nothing left out.
       body = ~s({"n": 1, "customers": [{"Id":1}] })
 
-      for {:ok, _out, summary} <- [Script.run(body, opts, @context), stream_run(opts, [body])] do
+      for {:ok, _out, summary} <- [ScriptStep.run(body, opts, @context), stream_run(opts, [body])] do
         refute Map.has_key?(summary, :keys_after_left_out)
       end
     end
@@ -318,12 +336,12 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       body = ~s({"data":{"n":[1,{"items":2}],"items":[{"Id":1}]},"items":[{"Id":5}]})
 
       assert {:ok, ~s({"data":{"items":[{"id":1,"tag":"seen"}]}}), _summary} =
-               Script.run(body, opts, @context)
+               ScriptStep.run(body, opts, @context)
     end
 
     test "streamed gives the held path's bytes, however the body is cut" do
       opts = init!(@each, %{"records_at" => "$.customers"})
-      {:ok, whole, %{records: 3, dropped: 1}} = Script.run(@wrapped, opts, @context)
+      {:ok, whole, %{records: 3, dropped: 1}} = ScriptStep.run(@wrapped, opts, @context)
       n = byte_size(@wrapped)
 
       for i <- 0..n//3, j <- i..n//5 do
@@ -342,9 +360,9 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       opts = init!(@each, %{"records_at" => "customers"})
 
       for body <- [~s({"other":[1]}), ~s({"customers":{"a":1}}), ~s([{"Id":1}]), "text"] do
-        assert {:skip, :records_not_found} = Script.run(body, opts, @context)
+        assert {:skip, :records_not_found} = ScriptStep.run(body, opts, @context)
 
-        assert {:ok, ^body, %{skipped: "records_not_found"}} =
+        assert {:skip, ^body, :records_not_found} =
                  stream_run(opts, [
                    binary_part(body, 0, 3),
                    binary_part(body, 3, byte_size(body) - 3)
@@ -379,7 +397,8 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       opts = init!(@hooks, %{"records_at" => "rows"})
       assert opts.hooks == ["head", "tail"]
 
-      assert {:ok, @expected, %{records: 3, dropped: 1}} = Script.run(@invoice, opts, @context)
+      assert {:ok, @expected, %{records: 3, dropped: 1}} =
+               ScriptStep.run(@invoice, opts, @context)
 
       n = byte_size(@invoice)
 
@@ -401,7 +420,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       body = ~s({ "x" : 1 , "customers":[{"Id":1}] , "y" : 2 })
 
       expected = ~s({"customers":[{"id":1,"tag":"seen"}]})
-      assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, _summary} = ScriptStep.run(body, opts, @context)
       assert {:ok, ^expected, _summary} = stream_run(opts, [body])
     end
 
@@ -416,7 +435,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       body = ~s({"x":1,"data":{"n":7,"items":[{"i":1}],"y":"why"},"t":true})
       expected = ~s({"x":1,"data":{"m":14,"items":[{"i":1}],"z":"why"},"t":true})
 
-      assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, _summary} = ScriptStep.run(body, opts, @context)
 
       assert {:ok, ^expected, _summary} =
                stream_run(opts, [
@@ -452,14 +471,14 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       opts =
         init!("function head(b) return obj(\"rows\", 1) end\n" <> @each, %{"records_at" => "rows"})
 
-      assert {:error, :invalid_result, message} = Script.run(~s({"rows":[]}), opts, @context)
+      assert {:error, :invalid_result, message} = ScriptStep.run(~s({"rows":[]}), opts, @context)
       assert message =~ ~s(must not return "rows")
       assert {:error, :invalid_result, ^message} = stream_run(opts, [~s({"rows":[]})])
 
       opts = init!("function tail(a) return obj() end\n" <> @each, %{"records_at" => "d.rows"})
 
       assert {:error, :invalid_result, message} =
-               Script.run(~s({"d":{"rows":[]}}), opts, @context)
+               ScriptStep.run(~s({"d":{"rows":[]}}), opts, @context)
 
       assert message =~ ~s(must keep "d" as one object)
     end
@@ -468,7 +487,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       opts = init!(@hooks, %{"records_at" => "rows"})
       body = ~s({"invoice_number":"98","lines":[1]})
 
-      assert {:ok, ^body, %{skipped: "records_not_found"}} =
+      assert {:skip, ^body, :records_not_found} =
                stream_run(opts, [
                  binary_part(body, 0, 9),
                  binary_part(body, 9, byte_size(body) - 9)
@@ -476,7 +495,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
 
       # A body that ends while before still holds its start.
       cut = ~s({"invoice_number":"98")
-      assert {:ok, ^cut, %{skipped: "records_not_found"}} = stream_run(opts, [cut])
+      assert {:skip, ^cut, :records_not_found} = stream_run(opts, [cut])
     end
 
     test "tail(t, stats, h) also gets the keys before the array" do
@@ -492,10 +511,10 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
 
       body = ~s({"invoice":"98", "rows":[{"i":1}],"total":3})
       expected = ~s({"rows":[{"i":1}],"total":3,"invoice_copy":"98","rows_seen":1})
-      assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, _summary} = ScriptStep.run(body, opts, @context)
 
       # What comes before the array is held until it begins.
-      {:ok, _first, state} = Script.stream_init(opts, @context)
+      {:ok, _first, state} = ScriptStep.stream_init(opts, @context)
       assert {:ok, out, _state} = Script.stream_chunk(~s({"invoice":"98", ), state)
       assert IO.iodata_to_binary(out) == ""
 
@@ -525,7 +544,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       body = ~s({ "n" : 1, "rows" : [{"Id":1}], "t" : 2 })
       expected = ~s({"lines":[{"id":1,"tag":"seen"}]})
 
-      assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, _summary} = ScriptStep.run(body, opts, @context)
 
       for i <- 0..byte_size(body) do
         pieces = [binary_part(body, 0, i), binary_part(body, i, byte_size(body) - i)]
@@ -549,7 +568,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       body = ~s({"x":1,"data":{"n":7,"rows":[{"Id":1},{"Id":2}],"y":2},"t":3})
       expected = ~s([{"id":1,"n":7},{"id":2,"n":7}])
 
-      assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, _summary} = ScriptStep.run(body, opts, @context)
 
       assert {:ok, ^expected, _summary} =
                stream_run(opts, [
@@ -558,12 +577,14 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
                ])
 
       # Without the array, the body goes on whole.
-      assert {:ok, ~s({"x":1}), %{skipped: "records_not_found"}} = stream_run(opts, [~s({"x":1})])
+      assert {:skip, ~s({"x":1}), :records_not_found} = stream_run(opts, [~s({"x":1})])
 
       returning =
         init!(~s|stream { from = "rows", as = "$" }\nfunction head(b) return b end\n| <> @each)
 
-      assert {:error, :invalid_result, message} = Script.run(~s({"rows":[]}), returning, @context)
+      assert {:error, :invalid_result, message} =
+               ScriptStep.run(~s({"rows":[]}), returning, @context)
+
       assert message =~ "head returns nil"
 
       assert {:error, [message]} =
@@ -588,9 +609,9 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
           byte_size(body) - length(pieces) * 1_048_576
         )
 
-      assert {:ok, out, %{skipped: "records_not_found"}} = stream_run(opts, pieces ++ [rest])
+      assert {:skip, out, :records_not_found} = stream_run(opts, pieces ++ [rest])
       assert out == body
-      assert {:skip, :records_not_found} = Script.run(body, opts, @context)
+      assert {:skip, :records_not_found} = ScriptStep.run(body, opts, @context)
     end
 
     test "a global named head that is not the hook is never called" do
@@ -605,7 +626,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       body = ~s({"n":1,"rows":[{"i":1}]})
       expected = ~s({"rows":[{"i":1}],"label":"Invoice","n":1})
 
-      assert {:ok, ^expected, _summary} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, _summary} = ScriptStep.run(body, opts, @context)
       assert {:ok, ^expected, _summary} = stream_run(opts, [body])
     end
 
@@ -626,7 +647,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       # empty; the second element is left empty and dropped as one.
       expected = ~s({"data":{"rows":[{"id":1}]},"status":"UP"})
 
-      assert {:ok, ^expected, %{records: 2, dropped: 1}} = Script.run(body, opts, @context)
+      assert {:ok, ^expected, %{records: 2, dropped: 1}} = ScriptStep.run(body, opts, @context)
 
       assert {:ok, ^expected, %{records: 2, dropped: 1}} =
                stream_run(opts, [

@@ -5862,7 +5862,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp applied_head(step, frame, new_message, extras) do
     {frame, calls} = adopt_calls(frame, extras)
-    new_message = reindexed(new_message, frame.msg)
+    new_message = step |> called(new_message, calls, frame.msg) |> reindexed(frame.msg)
 
     step
     |> applied_head_writes(frame, new_message, extras)
@@ -6571,6 +6571,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # type and exchange as they stood.
   defp applied_body(step, frame, new_body, summary, extras) do
     {frame, calls} = adopt_calls(frame, extras)
+    new_body = called(step, new_body, calls, frame.body)
 
     step
     |> applied_body_writes(frame, new_body, summary, extras)
@@ -7563,6 +7564,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
        do: {called, {Enum.reverse(outs), us, reductions}}
 
   defp adopt_calls(frame, _extras), do: {frame, nil}
+
+  # A `call/3` step hands back the message or body it was given: after
+  # calls, the one the calls left is the step's, its writes on top
+  # (`Plugin.CallAdapter`).
+  defp called(%{shape: %{}}, _given, {_outs, _us, _reductions}, left), do: left
+  defp called(_step, given, _calls, _left), do: given
 
   defp put_calls(result, nil), do: result
 

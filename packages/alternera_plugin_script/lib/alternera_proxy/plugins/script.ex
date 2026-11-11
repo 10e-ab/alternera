@@ -1,0 +1,1008 @@
+defmodule AlterneraProxy.Plugins.Script do
+  @moduledoc """
+  Runs a Lua script that reads the exchange and writes one place of it:
+  for a change Transform's actions cannot express, on a JSON body or any
+  other.
+
+      %{"direction" => "response", "language" => "lua",
+        "source" => "local input = json.decode(res.body)\\n" <>
+          "return json.encode(map(input.items, function(item) return obj(\\"id\\", item.Id) end))"}
+
+  The script reads what its direction allows (`Plugin.Location`): `req`,
+  the request, and in a response step `res`, the response, each with
+  `headers` (lower-case names), `body` (a string, or nil when the body is
+  not held), `content_type` and, for `req`, `query`; and `vars`, the
+  pipeline's variables (`Script.Lua`; each pipeline has its own). It writes one `target`, the
+  direction's whole body when the step names none: what it returns is
+  written there, and nothing else changes. A body target is the whole
+  body (no path: a script that changes one field decodes and encodes the
+  body itself). For a body, a header or a query parameter the script
+  returns a string, sent byte for byte; for a variable, any value JSON
+  holds. Nothing (or nil) leaves
+  the target as it was (`{:skip, :no_result}`); anything the target cannot
+  take is the step's failure (`invalid_result`), handled by the step's
+  error policy (`Pipelines.Runner`). The plugin never decodes a body: JSON is the
+  script's business, with `json.decode(req.body)` and `json.encode(value)`
+  (key order kept).
+
+  Which bodies a step holds is decided from its text, once
+  (`Script.Reads`): a step runs in its direction's body phase when it
+  reads that body (`req.body` on the request, `res.body` on the response)
+  or writes it, and in the head phase otherwise, holding no body; a
+  response step that reads `req.body` has the request body kept until the
+  response (`keeps_request_body?/1`). Only a step that reads or writes
+  more than its own body gets the exchange view.
+
+  For a body target, a second return value sets the message's
+  `Content-Type`. Without one, a body that is byte for byte what
+  `json.encode` or `xml.encode` returned in the call (`Script.Lua`
+  reports it as `{:encoded, kind}`) gets `application/json` or
+  `application/xml`, with `content_type_from` in the summary, unless the
+  incoming type is already of that kind (`+json`, `text/xml` and the
+  like), which stays. For any other target it is ignored, so a script written for a body can be pointed at a variable as
+  it is:
+
+      return json.encode(rows), "application/json"
+
+  It goes back as `{:ok, body, summary, %{content_type: value}}`, and into
+  the summary as `content_type`. The runner checks it is one header value
+  (`AlterneraProxy.Plugin.check_content_type/1`) and the forwarder replaces
+  the header with it. A second value that is not a string or nil, or one
+  with a nil body, is the step's failure.
+  The helpers and the JSON ↔ Lua mapping are `Script.Lua`'s; the settings
+  are checked by `Script.Settings`.
+
+  XML is the script's business too: `xml.decode(body)` parses it into an
+  element tree (`{name, attrs, children}`, with no DTD, no entities and
+  nothing fetched), `xml.encode(tree)` writes it back, and `xml.find`,
+  `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`
+  (to a JSON-friendly table) work on it; `Script.Xml` parses and writes.
+
+  Every call runs in a process of its own with a heap limit and a
+  wall-clock limit (`Script.Sandbox`), from a state prepared once per
+  script and cached (`Script.Cache`). The wall-clock limit is the step's
+  time left (`time_left_ms` in its context: its `timeout_ms`, default
+  10 s, or the pipeline's budget left, whichever is less). What a limit or
+  an error stops is the step's failure: `timeout` for the wall clock,
+  `script_error` for the memory limit and an error in the script
+  (`"line N: …"`); each is logged with the tenant, the pipeline and the
+  step, never the body, and the step's error policy decides what follows
+  (a stored step migrated to `continue` goes on as it always did).
+
+  In a catch or On error the script reads the error it handles as `err`
+  (`err.type`, `err.message`, `err.status`, `err.step_id`,
+  `err.attempt`); `error` stays Lua's own function.
+
+  Without a second value `Content-Type` stays what it was. The body is the
+  decoded one the codec holds within the tenant's
+  `body_inspect_max_bytes`; the codec writes a new `Content-Length` for
+  it.
+  """
+
+  use AlterneraProxy.Plugin,
+    id: "script",
+    docs: "script/docs/user.md",
+    directional: true,
+    streams: true,
+    stoppable: true,
+    name: "Script",
+    description:
+      "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
+    feature: nil
+
+  require Logger
+
+  alias AlterneraProxy.Plugin.Error
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.MediaType
+  alias AlterneraProxy.Plugin.Provisional.Analysis
+  alias AlterneraProxy.Plugin.Provisional.Calls
+  alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
+  alias AlterneraProxy.Plugin.Signature
+  alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugin.Variables
+  alias AlterneraProxy.Plugins.Script.DeclaredOutputs
+  alias AlterneraProxy.Plugins.Script.Filter
+  alias AlterneraProxy.Plugins.Script.Reads
+  alias AlterneraProxy.Plugins.Script.Rename
+  alias AlterneraProxy.Plugins.Script.Sandbox
+  alias AlterneraProxy.Plugins.Script.Settings
+  alias AlterneraProxy.Plugins.Script.Starter
+
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
+
+  # A script that names no place (neither `target` nor `targets`) writes
+  # its own body: in an Implementation of own steps, the response. So does
+  # one whose To rows write the response.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(settings) do
+    (not Map.has_key?(settings, "target") and not Map.has_key?(settings, "targets")) or
+      Analysis.rows_write_response?(settings)
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def step_reads(settings) do
+    case source_of(settings) do
+      nil -> nil
+      source -> Reads.analyse(source)
+    end
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def pipelines_called(settings), do: Reads.call_targets(source_of(settings) || "")
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def stores(settings), do: Reads.store_names(source_of(settings) || "")
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def own_heap?, do: true
+
+  # Where the declared named values and the script's `outputs.<name> =`
+  # disagree, and a nudge to declare them (`Script.DeclaredOutputs`).
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def warnings(settings), do: DeclaredOutputs.warnings(settings)
+
+  # A declared named value renamed in the list (`Script.DeclaredOutputs`).
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def output_renames(before, later) do
+    case DeclaredOutputs.renamed(before, later) do
+      {old, new} -> [{"outputs", old, new}]
+      nil -> []
+    end
+  end
+
+  # Its script's reads of a renamed step, input, context value, variable or
+  # store follow the rename (`Script.Rename`); `:unknown` when the script
+  # cannot be shown to read the same with the new name.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def rename(settings, {:own_output, "outputs"} = kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    with {:ok, settings} <-
+           (case source_of(settings) do
+              nil ->
+                {:ok, settings}
+
+              source ->
+                with {:ok, renamed} <- Rename.rename_key(source, kind, old, new),
+                     do: {:ok, Map.put(settings, key, renamed)}
+            end) do
+      {:ok, DeclaredOutputs.rename(settings, old, new)}
+    end
+  end
+
+  def rename(settings, {:step_output, _id, _output} = kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    case source_of(settings) do
+      nil ->
+        {:ok, settings}
+
+      source ->
+        with {:ok, renamed} <- Rename.rename_key(source, kind, old, new),
+             do: {:ok, Map.put(settings, key, renamed)}
+    end
+  end
+
+  def rename(_settings, kind, _old, _new) when is_tuple(kind), do: :unknown
+
+  def rename(settings, kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    case source_of(settings) do
+      nil ->
+        {:ok, settings}
+
+      source ->
+        with {:ok, renamed} <- Rename.rename(source, kind, old, new),
+             do: {:ok, Map.put(settings, key, renamed)}
+    end
+  end
+
+  @brief_path Path.join(__DIR__, "script/docs/brief.md")
+  @external_resource @brief_path
+  @brief File.read!(@brief_path)
+
+  @doc """
+  What a model needs to write a Script step, beyond the pipeline guide's
+  notes on its settings: the step's shape, what a script reads and
+  returns, and worked examples (`script/docs/brief.md`, whose examples
+  `test/unit/mcp/script_brief_test.exs` runs). `get_pipeline_guide` with
+  the topic `script` returns it after the plugin's entry.
+  """
+  @spec brief() :: String.t()
+  def brief, do: @brief
+
+  # A new step's script returns its side's body as it is; the pipeline editor
+  # puts the starter of its input in place of it when there is one.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def initial_settings(side) do
+    %{"language" => "lua", "mode" => "full_body", "source" => Starter.default_source(side)}
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def starter(body, side, mode) do
+    with {:ok, %{source: source, mode: mode}} <- Starter.starter(body, side, mode) do
+      settings = %{"source" => source, "mode" => Atom.to_string(mode)}
+      {:ok, %{settings: settings, source: source}}
+    end
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
+
+  # Whether it streams is its mode, a choice the user makes; one that reads and
+  # writes no body runs on the head instead.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def chooses_streaming?, do: true
+
+  defp source_of(settings) do
+    case Map.get(settings, "source", Map.get(settings, :source)) do
+      source when is_binary(source) -> source
+      _none -> nil
+    end
+  end
+
+  @impl true
+  def init(settings), do: Settings.init(settings)
+
+  @impl true
+  def outputs, do: Settings.outputs()
+
+  # The named values a later step that reads its `outputs` is offered: the
+  # declared ones, or without a declaration the names the script sets with
+  # `outputs.<name> =` (`Script.DeclaredOutputs.keys/1`).
+  @impl true
+  def output_keys(settings) do
+    case DeclaredOutputs.keys(settings) do
+      [] -> %{}
+      names -> %{"outputs" => names}
+    end
+  end
+
+  # The step's signature (`Plugin.Signature`), from its text
+  # (`Script.Reads`), adding what the schema cannot say:
+  #
+  #   * the place the returned value goes when the settings name none (its
+  #     direction's whole body, the response for an `answer` step), and
+  #     beside a whole body its `Content-Type`, which the script may set;
+  #   * its own body, read when the step runs on it (it reads or writes
+  #     it), and in a response step the request body when it reads
+  #     `req.body`, which keeps it until the response;
+  #   * `reads_any` when it reads more than its own body and content type:
+  #     its tables are the exchange (`Inputs.view/1`), with the variables
+  #     and step outputs it names as reads, so a step that reads them
+  #     follows the body step before it;
+  #   * the tenant variables and secrets it names, as templates, and
+  #     `secret_references` when it names a secret or one built at run
+  #     time.
+  @impl true
+  def signature(settings, derived) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
+    with source when is_binary(source) <- source_of(settings),
+         false <- String.trim(source) == "" do
+      names = Reads.literal_names(source)
+
+      derived = %{
+        derived
+        | templates: derived.templates ++ name_templates(names),
+          secret_references: names.secret != [] or names.dynamic
+      }
+
+      # Where the value goes needs a direction; settings without one (a
+      # secret check of the source alone) still name their secrets.
+      case Settings.place(settings) do
+        {direction, access, target} ->
+          placed(derived, settings, source, direction, access, target)
+
+        :error ->
+          derived
+      end
+    else
+      _none -> derived
+    end
+  end
+
+  defp placed(derived, settings, source, direction, access, target) do
+    reads = Reads.analyse(source)
+    own = %{in: Settings.own_body(direction), path: nil}
+    base = base(direction)
+
+    body_reads =
+      [own]
+      |> Enum.filter(fn _own -> Reads.reads_body?(reads, base) or target == own end)
+      |> Kernel.++(
+        if direction == :response and Reads.reads_body?(reads, "req"),
+          do: [%{in: :request_body, path: nil}],
+          else: []
+      )
+
+    any? = reads_any?(reads, target, direction)
+
+    default =
+      if Map.has_key?(settings, "target") or Map.has_key?(settings, "targets"),
+        do: [],
+        else: [target]
+
+    %{
+      derived
+      | reads:
+          derived.reads ++
+            entries(body_reads) ++ if(any?, do: exchange_reads(reads), else: []),
+        writes:
+          derived.writes ++
+            entries(Enum.reject(default, &is_nil/1)) ++ entries(type_write(target, access)),
+        reads_any: any?
+    }
+  end
+
+  defp entries(locations), do: Enum.map(locations, &%{location: &1, at: []})
+
+  # A whole body the script returns may come with its content type: the
+  # message's `Content-Type` header (a body step's becomes the body's,
+  # `Plugin.CallAdapter`).
+  defp type_write(%{in: body, path: nil}, access)
+       when body == :request_body or (body == :response_body and access != :request),
+       do: [content_type_header(body)]
+
+  defp type_write(_target, _access), do: []
+
+  defp content_type_header(:request_body), do: %{in: :request_headers, name: "Content-Type"}
+  defp content_type_header(:response_body), do: %{in: :response_headers, name: "Content-Type"}
+
+  # The variables and step outputs the script reads, as reads: a step
+  # output it names by its id and output, any other use of `steps` and the
+  # variables as their parts.
+  defp exchange_reads(reads) do
+    steps =
+      Enum.flat_map(reads.fields, fn field ->
+        case String.split(field, ".", parts: 3) do
+          ["steps", id, output] -> [%{location: steps_location(id, output), at: []}]
+          ["steps", _id] -> [Signature.part_entry(:steps)]
+          _other -> []
+        end
+      end)
+
+    steps =
+      if Map.get(reads, :steps_unknown), do: [Signature.part_entry(:steps) | steps], else: steps
+
+    vars = if "vars" in reads.fields, do: [Signature.part_entry(:vars)], else: []
+    Enum.uniq(steps ++ vars)
+  end
+
+  defp steps_location(id, output), do: %{in: :steps, id: id, output: output, key: nil, path: nil}
+
+  # The tenant variables and secrets the script names as literals, as
+  # references, so a save checks them as it checks a template's. A secret
+  # is allowed on both sides: the script only ever gets the reference
+  # text, which may feed a Request step's call; toward the client it goes
+  # as `{{secret.NAME}}`, without the exchange's token
+  # (`Pipelines.WireSecrets`).
+  defp name_templates(%{plain: plain, secret: secret}) do
+    Enum.map(plain, &"{{#{&1}}}")
+    |> Kernel.++(Enum.map(secret, &"{{secret.#{&1}}}"))
+    |> Enum.map(&%{text: &1, at: ["source"], secrecy: :secret, label: nil})
+  end
+
+  # Whether the script reads more than its own whole body and content
+  # type, so its tables hold the exchange: one that writes elsewhere,
+  # reads anything else, or reaches its message or the step outputs in a
+  # way `Script.Reads` cannot follow.
+  defp reads_any?(reads, target, direction) do
+    own_fields = ["#{base(direction)}.body", "#{base(direction)}.content_type"]
+
+    not (target == %{in: Settings.own_body(direction), path: nil} and not reads.unknown and
+           not Map.get(reads, :steps_unknown, false) and
+           Enum.all?(reads.fields, &(&1 in own_fields)))
+  end
+
+  # A Full body script holds its body: it runs once on the whole of it
+  # (`Plugin.CallAdapter.streams/2`).
+  def stream_hold(%{records: true}), do: nil
+  def stream_hold(_opts), do: "Full body mode: the script runs on the whole body"
+
+  @impl true
+  def call(_inputs, %{source: nil}, _context), do: {:skip, :no_script}
+
+  # A record script (`each`) on its body as it arrives: the filter
+  # (`Script.Filter`). Held, it runs on the whole body as any script does,
+  # which gives the same records and counts.
+  def call(inputs, %{records: true} = opts, context) do
+    phase = Map.get(context, :phase)
+
+    if phase in [:request_body, :response_body] and Map.get(context, :body_held?) != true do
+      context = Map.put(context, :view, view(inputs, opts))
+      env = env(nil, opts, context, :value)
+      {:stream, [], {Filter, Filter.new(opts, env, context)}, []}
+    else
+      run(inputs, opts, context)
+    end
+  end
+
+  def call(inputs, opts, context), do: run(inputs, opts, context)
+
+  # The exchange the script's tables are made of: the view, for a script
+  # that reads more than its own body (`reads_any?/3`); nil otherwise, its
+  # own side alone.
+  defp view(inputs, opts) do
+    if reads_any?(reads(opts), target(opts), opts.direction), do: Inputs.view(inputs)
+  end
+
+  # Its own whole body, in a body phase; nil in a head phase.
+  defp own_body(inputs, %{direction: direction}, context) do
+    own = Settings.own_body(direction)
+
+    if Map.get(context, :phase) == own do
+      case Inputs.read(inputs, %{in: own, path: nil}) do
+        {:ok, body} when is_binary(body) -> body
+        _none -> <<>>
+      end
+    end
+  end
+
+  # One run of the script. The step's time left is the sandbox's wall
+  # clock; `script_limits` in the context replaces the sandbox's heap and
+  # time limits (a test's own).
+  defp run(inputs, %{source: source, hash: hash} = opts, context) do
+    body = own_body(inputs, opts, context)
+    context = Map.put(context, :view, view(inputs, opts))
+    target = target(opts)
+    whole_body? = target == %{in: Settings.own_body(opts.direction), path: nil}
+    env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
+    # A record script (`each`) on its own whole body runs per element.
+    records? = whole_body? and Map.get(opts, :records, false)
+
+    env =
+      if records?,
+        do:
+          env
+          |> Map.put(:records, true)
+          |> Map.put(:records_at, Map.get(opts, :records_at, []))
+          |> Map.put(:hooks, Map.get(opts, :hooks, []))
+          |> Map.put(:keep_head, Map.get(opts, :keep_head, false))
+          |> Map.put(:records_as, Map.get(opts, :records_as))
+          |> Map.put(:omit, Map.get(opts, :omit)),
+        else: env
+
+    limits =
+      context
+      |> Map.get(:script_limits, [])
+      # The tenant's script cache keeps the state.
+      |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
+      |> then(fn limits ->
+        case Map.get(context, :time_left_ms) do
+          ms when is_integer(ms) and ms > 0 -> Keyword.put_new(limits, :timeout_ms, ms)
+          _none -> limits
+        end
+      end)
+
+    calls = calls(context, opts, env.mode)
+    started = System.monotonic_time(:microsecond)
+    {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
+    elapsed = System.monotonic_time(:microsecond) - started
+
+    {values, result} = split_outputs(result)
+    {result, counts} = record_counts(result)
+
+    result
+    |> encoded_type(body)
+    |> settle(opts, {target, whole_body?, body}, elapsed, limits, context)
+    |> put_counts(counts)
+    |> put_values(returned(result), values)
+    |> after_calls(calls)
+  end
+
+  defp returned({:ok, value, _content_type}), do: value
+  defp returned(_result), do: nil
+
+  # The named values the script set in `outputs` (`Script.Lua`), beside
+  # what it returned.
+  defp split_outputs({:outputs, values, result}), do: {values, result}
+  defp split_outputs(result), do: {%{}, result}
+
+  # A record script's result is the joined array plus its counts, which go
+  # into the summary.
+  defp record_counts({:ok, {:records, json, counts}, content_type}),
+    do: {{:ok, json, content_type}, counts}
+
+  defp record_counts(result), do: {result, nil}
+
+  defp put_counts(result, nil), do: result
+  defp put_counts({:ok, writes, summary}, counts), do: {:ok, writes, Map.merge(summary, counts)}
+  defp put_counts(result, _counts), do: result
+
+  # A body `json.encode` or `xml.encode` made, returned without a content
+  # type: its kind's type, unless the message's type when the script
+  # returned (`incoming`, after any `pipeline.call`) is already of that
+  # kind (a vendor `+json` type or a charset stays as it was), or the body
+  # is the one the step got, unchanged: an encode that happened to give the
+  # same bytes made nothing new.
+  defp encoded_type({:ok, value, {:encoded, kind, incoming}}, body) do
+    if value == body or MediaType.kind(incoming) == kind,
+      do: {:ok, value, nil},
+      else: {:ok, value, {:encoded, kind, MediaType.base_type(kind)}}
+  end
+
+  defp encoded_type(result, _body), do: result
+
+  defp own_key(:request), do: :req
+  defp own_key(:response), do: :res
+
+  # What the script returned, as writes: to its place, unless the settings
+  # name it (`target_row?`: the SDK writes the `body` output through the
+  # To list), and beside a whole body its content type, from a second
+  # return value or from what `json.encode` / `xml.encode` made. A content
+  # type goes with a body only: ignored for a header, a query parameter or
+  # a variable. An `answer` step (an Implementation of own steps) that
+  # writes the response body sets the response's Content-Type the same
+  # way. A whole body returned as it came is not written again: a body
+  # held in a file stays the file.
+  defp settle(
+         {:ok, value, content_type},
+         opts,
+         {target, whole_body?, body},
+         elapsed,
+         _limits,
+         _context
+       ) do
+    write =
+      cond do
+        target == nil or Map.get(opts, :target_row?, false) -> []
+        whole_body? and value == body -> []
+        true -> [{target, value}]
+      end
+
+    type = type_of(content_type)
+
+    typed? =
+      whole_body? or
+        (Map.get(opts, :answer?) == true and target == %{in: :response_body, path: nil})
+
+    summary =
+      cond do
+        whole_body? -> %{time_us: elapsed}
+        target == nil -> %{time_us: elapsed}
+        true -> %{time_us: elapsed, target: Location.describe(target)}
+      end
+
+    summary =
+      case content_type do
+        {:encoded, kind, type} when typed? ->
+          Map.merge(summary, %{content_type: type, content_type_from: "#{kind}.encode"})
+
+        type when typed? and is_binary(type) ->
+          Map.put(summary, :content_type, type)
+
+        _none ->
+          summary
+      end
+
+    type_write = if typed? and type, do: [{content_type_header(target.in), type}], else: []
+    {:ok, write ++ type_write, summary}
+  end
+
+  defp settle(failure, _opts, _place, _elapsed, limits, context),
+    do: settle_failure(failure, limits, context)
+
+  defp type_of({:encoded, _kind, type}), do: type
+  defp type_of(type) when is_binary(type), do: type
+  defp type_of(_none), do: nil
+
+  # What the script returned and the values it set in `outputs` are the
+  # step's `body` and `outputs` (`Plugin.StepOutputs`), whatever its To
+  # list takes of them. One that returned nothing but set `outputs` leaves
+  # its place as it was and still hands them on. One that set nothing in
+  # `outputs` hands on no `outputs`, so a row for all of them writes
+  # nothing: an empty table is not a value to put anywhere.
+  defp put_values(result, returned, outputs) do
+    values =
+      %{}
+      |> then(&if(is_nil(returned), do: &1, else: Map.put(&1, "body", returned)))
+      |> then(&if(outputs == %{}, do: &1, else: Map.put(&1, "outputs", outputs)))
+
+    case result do
+      _result when values == %{} -> result
+      {:ok, writes, summary} -> {:ok, writes, summary, %{outputs: values}}
+      {:skip, _reason} -> {:ok, [], %{}, %{outputs: values}}
+      other -> other
+    end
+  end
+
+  defp settle_failure(result, limits, context) do
+    case result do
+      {:skip, reason} ->
+        {:skip, reason}
+
+      :timeout ->
+        limit = Keyword.get(limits, :timeout_ms, Sandbox.timeout_ms())
+        warn(context, "ran past its #{limit} ms limit and was stopped")
+        {:error, :timeout, "the script ran past its #{limit} ms limit and was stopped"}
+
+      :memory_limit ->
+        warn(context, "went over its memory limit and was stopped")
+        {:error, :script_error, "the script went over its memory limit and was stopped"}
+
+      {:error, {kind, message}} when kind in [:lua, :crash] ->
+        warn(context, "failed: #{message}")
+        {:error, :script_error, message}
+
+      {:error, {:result, message}} ->
+        {:error, :invalid_result, message}
+
+      {:error, {:unresolved_variable, message}} ->
+        {:error, "unresolved_variable", message}
+
+      # A raised `store.*` failure keeps the store's error type, so a try
+      # catches it by name (`Script.StoreApi`).
+      {:error, {:store_error, type, message}} ->
+        {:error, type, message}
+
+      # `fail(type, message, status)`: the error the script named, as a Fail
+      # step's (`Plugins.Fail`): on purpose, so the error answer passes its
+      # message and status on, and its status is On error's to answer with.
+      {:error, {:script_fail, type, message, status}} when is_integer(status) ->
+        {:error, type, message, %{status: status, on_purpose: true}}
+
+      {:error, {:script_fail, type, message, _no_status}} ->
+        {:error, type, message, %{on_purpose: true}}
+    end
+  end
+
+  # `pipeline.call` (`Script.Sandbox.run_with_calls/5`): the runner's
+  # handler (`Plugin.Provisional.Calls`) runs the pipeline on the
+  # exchange as the step started it plus what earlier calls wrote, never
+  # on the script's own edits to its tables; the script then reads what
+  # the call left. Nil when the runner offers none (a test, a preview).
+  defp calls(context, opts, mode) do
+    case Calls.start(context) do
+      nil -> nil
+      handle -> calls(handle, context, opts, mode)
+    end
+  end
+
+  defp calls(handle, context, opts, mode) do
+    %{
+      state: %{inner: handle, called?: false, current: nil, error: nil},
+      run: fn name, acc, time_left_ms ->
+        case Calls.call(acc.inner, name, time_left_ms) do
+          {{:ok, %{current: current} = reply}, inner} ->
+            body = if is_map(current), do: nil, else: current
+            env = env(body, opts, called_context(context, reply), mode)
+
+            env =
+              env
+              |> Map.take([:req, :res, :vars])
+              |> Map.put(:result, Map.get(reply, :result))
+
+            {{:ok, env}, %{acc | inner: inner, called?: true, current: current, error: nil}}
+
+          {{:error, type, message}, inner} ->
+            {{:error, message}, %{acc | inner: inner, called?: true, error: {type, message}}}
+        end
+      end
+    }
+  end
+
+  # The context after a call: its view and, in a body phase, the content
+  # type the callee left the body with.
+  defp called_context(context, %{view: view} = reply) do
+    context = Map.put(context, :view, view)
+
+    case reply do
+      %{content_type: content_type} -> Map.put(context, :content_type, content_type)
+      _head_phase -> context
+    end
+  end
+
+  # What the calls left joins the step's result as `calls`: the runner goes
+  # on from the exchange after them, the message or body as the calls left
+  # it, with the step's own writes on top (`Plugin.CallAdapter`). A script
+  # that stopped on a call's failure fails with the called pipeline's
+  # error; one that returned nothing after a call that left something
+  # still goes on from it.
+  defp after_calls(result, %{called?: true} = calls) do
+    case result do
+      # The script stopped on the call's failure (a Lua error it did not
+      # catch); a limit that stopped it is its own.
+      {:error, :script_error, _message} when calls.error != nil ->
+        {type, message} = calls.error
+        {:error, type, message}
+
+      {:error, _type, _message} = error ->
+        error
+
+      {:error, _type, _message, _extra} = error ->
+        error
+
+      {:skip, _reason} = skip when calls.current == nil ->
+        skip
+
+      {:skip, _reason} ->
+        {:ok, [], %{}, %{calls: calls.inner}}
+
+      {:ok, writes, summary} ->
+        {:ok, writes, summary, %{calls: calls.inner}}
+
+      {:ok, writes, summary, extra} ->
+        {:ok, writes, summary, Map.put(extra, :calls, calls.inner)}
+    end
+  end
+
+  defp after_calls(result, _calls), do: result
+
+  # A step prepared (and embedded by a compile) before reads and target:
+  # it reads anything, and writes its direction's whole body.
+  defp reads(opts), do: Map.get(opts, :reads) || %{fields: [], unknown: true}
+
+  # nil: a step whose To list has only outputs rows discards what the
+  # script returns. A step prepared before targets has no key: its
+  # direction's whole body.
+  defp target(%{direction: direction} = opts) do
+    case Map.fetch(opts, :target) do
+      {:ok, target} -> target
+      :error -> %{in: Settings.own_body(direction), path: nil}
+    end
+  end
+
+  defp base(:request), do: "req"
+  defp base(:response), do: "res"
+
+  @impl true
+  def editor, do: AlterneraProxy.Plugins.Script.Editor
+
+  # The script reads the tenant's variables by name (`tenant.var`,
+  # `tenant.secret`): the runner loads them for it. A name only known when
+  # the script runs is checked then.
+  @impl true
+  def tenant_vars?(%{source: source}) when is_binary(source),
+    do: String.contains?(source, "tenant.")
+
+  def tenant_vars?(_opts), do: false
+
+  # `script_error`, and the types the source's `fail(...)` calls name: a
+  # quoted literal is read from the source (comments left out), any other
+  # first argument is a type only the run knows (`:others`).
+  @impl true
+  def raises(%{"source" => source}) when is_binary(source) do
+    calls =
+      source
+      |> String.replace(~r/--\[(=*)\[.*?\]\1\]/s, "")
+      |> String.replace(~r/--[^\n]*/, "")
+      |> String.replace(~r/function\s+fail\s*\(/, "")
+      |> then(&Regex.scan(~r/(?<![\w.:])fail\s*\(\s*(?:(["'])([^"'\n]*)\1\s*[,)])?/, &1))
+
+    types =
+      Enum.map(calls, fn
+        [_call, _quote, type] -> if Error.valid_type?(type), do: type, else: :others
+        [_call] -> :others
+      end)
+
+    Enum.uniq(["script_error" | types])
+  end
+
+  def raises(_settings), do: ["script_error"]
+
+  @impl true
+  def describe(settings), do: Settings.describe(settings)
+
+  @impl true
+  def settings_schema do
+    [
+      %{
+        key: "direction",
+        type: :enum,
+        required: true,
+        values: Settings.directions(),
+        description:
+          "When the script runs: on the request, where it reads the request and the variables, or on the response, where it reads the response too."
+      },
+      %{
+        key: "language",
+        type: :enum,
+        required: false,
+        values: Settings.languages(),
+        description: "The script's language; `lua` (Lua 5.3) when absent."
+      },
+      %{
+        key: "source",
+        type: :string,
+        required: false,
+        description:
+          "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number), `client_ip` and `client_cert` (a reverse site's verified client certificate, a table of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint` and `not_after`, nil without one) and `caller` (the signed-in caller, a table of `id`, `name`, `method`, `subject`, `issuer`, `groups` and `scopes`, each left out when it has none, nil for an anonymous caller); assigning to any of these changes nothing; `vars` holds this pipeline's variables (each pipeline has its own), and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\", inputs)` runs another pipeline of the tenant on the exchange, with `inputs` (an optional table) as its `input`, and returns its result (what its Return step names, or what its last producing step made), or true when it has none; its failure is the step's. In a called pipeline the global `input` holds the inputs its caller passed. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+      },
+      %{
+        key: "outputs",
+        type: :list,
+        required: false,
+        description:
+          "The named values the script sets in its `outputs` table, declared: later steps are offered these names, and renaming one in the list moves the steps that read it. Only the proxy's analysis reads the list; at run time the script sets whatever it assigns. A name the script assigns but the list lacks, or one the list declares that the script assigns nowhere, is a warning on save. Without the list, the names are what the script assigns (`outputs.<name> =`). At most #{DeclaredOutputs.max()} entries.",
+        item: %{
+          fields: [
+            %{
+              key: "name",
+              type: :string,
+              required: true,
+              description:
+                "The name: a letter or _ first, then letters, digits and _ (at most 64), not a Lua keyword; each once."
+            },
+            %{
+              key: "type",
+              type: :enum,
+              required: false,
+              values: DeclaredOutputs.types(),
+              description: "What the value is; `text` when absent. Documentation only."
+            },
+            %{
+              key: "description",
+              type: :string,
+              required: false,
+              description: "What the value holds, for whoever reads it."
+            }
+          ]
+        }
+      },
+      Location.schema_field(
+        "target",
+        "Where the returned value goes. Defaults to the whole body of the step's direction. A request step writes the request and the variables; a response step the response and the variables.",
+        false
+      ),
+      Targets.schema_field(
+        outputs(),
+        "The returned value goes to one place at most (a Result row; a list of outputs rows only discards it); an empty list writes nothing: the step only keeps what it returns and sets in outputs, for the steps after it (steps.<id>.body, steps.<id>.outputs.<name>); any number of outputs rows, each a name the script sets in its global outputs table (outputs.order_id = 42). A record script (each) takes no outputs rows."
+      )
+    ]
+  end
+
+  # A body, a header or a query parameter takes a string; a variable any
+  # JSON value, the response status a number (or its text).
+  defp string_target?(nil), do: false
+  defp string_target?(%{in: kind}) when kind in [:vars, :outer], do: false
+  defp string_target?(%{in: :response_status}), do: false
+  defp string_target?(_target), do: true
+
+  # What the script reads (`Script.Lua.env/0`). With the exchange view, the
+  # request and the response from it; the body of the step's own phase is
+  # the one the phase hands over (nil in a head phase), with the content
+  # type an earlier body step left. Without a view (a step that reads only
+  # its own body), its own side alone.
+  defp env(body, %{direction: direction} = opts, context, mode) do
+    view = Map.get(context, :view)
+    own = own_message(body, context, view && own_head(view, direction))
+
+    {req, res} =
+      case direction do
+        :request -> {own, nil}
+        :response -> {other_message(view), own}
+      end
+
+    %{
+      req: req |> with_facts(view) |> with_allowed_methods(view, opts),
+      res: res,
+      own: own_key(direction),
+      mode: mode,
+      error: error_table(Map.get(context, :error)),
+      # `tenant.var` / `tenant.secret`; the latter gives the reference text.
+      tenant_vars: Map.get(context, :tenant_vars),
+      allow_secret?: true,
+      # `store.*`: the tenant's stores; writes skipped in a dry run.
+      store: store_access(context)
+    }
+    |> Map.merge(exchange_tables(view))
+  end
+
+  # A pipeline test run's script uses the run's private store, and writes
+  # to it (spec 067, `Store.Scope`).
+  defp store_access(context) do
+    scoped = Map.get(context, :store_tenant)
+
+    case scoped || Map.get(context, :tenant_id) do
+      tenant when is_binary(tenant) ->
+        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true and is_nil(scoped)}
+
+      _none ->
+        nil
+    end
+  end
+
+  # What the script reads of the exchange beyond its messages: the
+  # variables (without the values written to Outer pipeline parameters, held in
+  # them under `Location.outer_key/0`; a wrapper reads them as
+  # `input`), the step outputs and the inputs of the call; empty without
+  # a view.
+  defp exchange_tables(nil), do: %{vars: %{}, steps: %{}, input: %{}, context: %{}}
+
+  defp exchange_tables(view) do
+    %{
+      vars: Map.delete(view.vars || %{}, Location.outer_key()),
+      steps: Map.get(view, :steps) || %{},
+      input: Map.get(view, :input) || %{},
+      context: Map.get(view, :context) || %{}
+    }
+  end
+
+  # The request facts a template resolves (`${path}`, `${method}`,
+  # `${request_id}`, `${timestamp}`, `${client_ip}`, `${client_cert.…}`,
+  # `${caller.…}`), read from the same
+  # request by the same function, so `req.path` is `${path}` at this step:
+  # the path without the query, after any earlier Rewrite of it. A copy,
+  # like the rest of `req`: a script that assigns to one changes nothing.
+  # `req.path_params` holds the values the pipeline's path template
+  # matched (`Pipelines.PathParams`), an empty table without one.
+  defp with_facts(message, view) do
+    request = view && Map.get(view, :request)
+
+    Variables.request_facts()
+    |> Enum.reduce(message, &Map.put(&2, &1, Variables.request_fact(&1, request)))
+    |> Map.put(:path_params, (request && Map.get(request, :path_params)) || %{})
+  end
+
+  # `req.allowed_methods` (`Pipelines.AllowedMethods`), only for a script
+  # that names it or reaches `req` in a way `Script.Reads` cannot follow:
+  # the list matches the tenant's pipelines again, which a script that
+  # never reads it must not pay for.
+  defp with_allowed_methods(message, view, opts) do
+    %{fields: fields, unknown: unknown} = reads(opts)
+
+    if unknown or "req.allowed_methods" in fields do
+      request = view && Map.get(view, :request)
+      Map.put(message, :allowed_methods, ProxyReads.allowed_methods(request))
+    else
+      message
+    end
+  end
+
+  # The error a catch or On error handles, as the script reads it (`err`).
+  defp error_table(nil), do: nil
+
+  defp error_table(error),
+    do: error |> ProxyReads.error_map() |> Map.delete("pipeline_id")
+
+  defp own_head(view, :request), do: view.request
+  defp own_head(view, :response), do: view.response
+
+  defp own_message(body, context, head) do
+    headers = Location.headers(head)
+
+    content_type =
+      case Map.fetch(context, :content_type) do
+        {:ok, value} when is_binary(value) or (is_nil(value) and is_binary(body)) -> value
+        _none -> Map.get(headers, "content-type")
+      end
+
+    message = %{body: body, content_type: content_type}
+
+    case head do
+      nil -> message
+      head -> Map.merge(message, %{headers: headers, query: query_of(head)})
+    end
+  end
+
+  # The request as a response step reads it: as forwarded, with the body
+  # when it was kept for the response.
+  defp other_message(nil), do: %{}
+
+  defp other_message(view) do
+    headers = Location.headers(view.request)
+
+    %{
+      headers: headers,
+      query: Location.query(view.request),
+      body: view.request_body,
+      content_type: Map.get(headers, "content-type")
+    }
+  end
+
+  defp query_of(%{status: _}), do: nil
+  defp query_of(head), do: Location.query(head)
+
+  defp warn(context, what) do
+    Logger.warning(
+      "Script step #{Map.get(context, :step)} of pipeline #{inspect(Map.get(context, :pipeline_name))} " <>
+        "(#{Map.get(context, :pipeline_id)}), tenant #{Map.get(context, :tenant_id)}, " <>
+        "#{Map.get(context, :phase)}: the script #{what}"
+    )
+  end
+end

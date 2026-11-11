@@ -196,7 +196,11 @@ check settings with `Shape.init/2`.
 * `{:ok, writes, summary, extra}`: the same, with `extra` holding
   `outputs`, the step's outputs, a map of names its `outputs/0` registers
   to values (<<plugin-sdk-call-outputs>>), `directives`
-  (<<plugin-sdk-call-directives>>), or both, and nothing else;
+  (<<plugin-sdk-call-directives>>), `calls`, the `Provisional.Calls`
+  handle of a step that ran pipelines (`Calls.start/1`, `Calls.call/3`;
+  the adapter finishes it with `Calls.finish/2`, and the runner goes on
+  from the message or body the calls left, the step's writes on top),
+  or any of them, and nothing else;
 * `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
   the step answers the exchange;
 * `{:hold, state}` or `{:hold, state, summary}`, for a holding plugin
@@ -361,11 +365,19 @@ A plugin adds to its signature what its schema cannot say with an
 optional `signature(settings, derived)`. It gets the derived signature
 and returns it with more reads, writes or templates; `Signature.extend/2`
 checks that nothing derived went, that the direction stayed and that no
-read names a whole part, and a result that breaks a rule raises, so the
+read names a whole part unless the signature sets `reads_any`, and a result that breaks a rule raises, so the
 step is prepared unavailable. Only there may a write entry name a whole
 part, `Signature.part_entry/1` (`%{in: :request_headers, name: :any}`,
 or `:response_headers`, `:query`, `:vars`), for a write whose place is
-known only at run time, such as a header named by tenant data. A part
+known only at run time, such as a header named by tenant data. Two
+flags, which `signature/2` may set and never clear, say what the walk
+cannot: `reads_any`, a step that reads the exchange as a whole (Script,
+whose code reads what it names at run time), which may then name whole
+parts among its reads (`:steps` too, every step output) for the ordering
+they give, gets the whole view from `Inputs.view/1` and counts as
+`exchange?`; and `secret_references`, a step whose settings name a
+secret where no template holds it (a Script's `tenant.secret("…")`),
+which the generated `secret_references?/1` answers. A part
 entry is a declaration: the write check and strict mode accept any write
 of its kind, masking covers the part (`Signature.parts/1`), and a write
 or a `with_write/3` to the entry itself is refused. The generated
@@ -382,8 +394,8 @@ reads or writes that side's own body, else its side's head phase), and
 override. A step that touches nothing (a Configuration, a static Return)
 runs in its side's head phase too; a step with no phase would never run.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
-`secret_references?/1` (false: what a step resolves is in
-`templates/1`), and the seven trait options, each a literal `true` or
+`secret_references?/1` (the signature's `secret_references`; what a
+step resolves is in `templates/1`), and the seven trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -411,6 +423,9 @@ at compile time), kept in `__call__/0`'s `traits` when true
 `Runner.Prepare` keeps each flag on the prepared step.
 
 `Inputs` is an opaque type. `Inputs.read/2` reads a location;
+`Inputs.view/1` gives the whole view, without the tenant's limits, to a
+step whose signature sets `reads_any` and raises `ArgumentError` for any
+other;
 `resolve(inputs, at)` resolves the template the settings hold at the path
 `at` (`["values", 0, "value"]`), which it finds in the signature with its
 text and `secrecy`: a `:plain` template resolves with `allow_secret?:
@@ -423,7 +438,7 @@ the exchange gets only what `call/3` returns. In strict mode (`config
 :alternera_plugin_sdk, :strict_inputs, true`, which the proxy's
 `config/test.exs` sets) a read, or a scratch or returned write, at a
 location the signature does not declare (exactly, or within a part entry
-of its kind) raises `ArgumentError`, so a plugin's own tests show a
+of its kind; any read when it sets `reads_any`) raises `ArgumentError`, so a plugin's own tests show a
 signature that under-declares; outside it that check costs nothing.
 
 The scratch costs a second write: `with_write/3` writes into the step's
@@ -632,8 +647,9 @@ and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_response_cache/test`,
 `packages/alternera_plugin_validate/test`,
 `packages/alternera_plugin_set/test`,
-`packages/alternera_plugin_rewrite/test` and
-`packages/alternera_plugin_transform/test` over their own plugins
+`packages/alternera_plugin_rewrite/test`,
+`packages/alternera_plugin_transform/test` and
+`packages/alternera_plugin_script/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change
