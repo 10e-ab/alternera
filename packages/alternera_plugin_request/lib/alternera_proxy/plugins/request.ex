@@ -491,13 +491,17 @@ defmodule AlterneraProxy.Plugins.Request do
     end
   end
 
+  # A proxy user's id: a UUID in its hyphenated form, either case.
+  @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
+
   defp proxy_user(settings) do
     case Map.get(settings, "proxy_user_id") do
       id when is_binary(id) ->
-        case Ecto.UUID.cast(String.trim(id)) do
-          {:ok, uuid} -> {:ok, uuid}
-          :error -> {:error, "proxy_user_id is not a proxy user's id"}
-        end
+        id = String.trim(id)
+
+        if Regex.match?(@uuid, id),
+          do: {:ok, String.downcase(id)},
+          else: {:error, "proxy_user_id is not a proxy user's id"}
 
       _ ->
         {:error, "proxy_user_id is required: the proxy user the call is made as"}

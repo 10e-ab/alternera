@@ -664,8 +664,9 @@ and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_validate/test`,
 `packages/alternera_plugin_set/test`,
 `packages/alternera_plugin_rewrite/test`,
-`packages/alternera_plugin_transform/test` and
-`packages/alternera_plugin_script/test` over their own plugins
+`packages/alternera_plugin_transform/test`,
+`packages/alternera_plugin_script/test` and
+`packages/alternera_plugin_request/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change
