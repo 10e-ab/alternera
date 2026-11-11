@@ -24,12 +24,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Matcher
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Settings.Defaults
@@ -972,14 +972,14 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       """
   end
 
-  defp plugin_ids, do: Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)
+  defp plugin_ids, do: Enum.map(StepKinds.shipped(), &StepKinds.meta(&1).id)
 
-  defp shipped_plugin(id), do: Enum.find(PluginRegistry.shipped(), &(&1.__plugin__().id == id))
+  defp shipped_plugin(id), do: Enum.find(StepKinds.shipped(), &(StepKinds.meta(&1).id == id))
 
   defp plugin_index do
     "#### Plugins\n" <>
-      Enum.map_join(PluginRegistry.shipped(), "\n", fn plugin ->
-        meta = plugin.__plugin__()
+      Enum.map_join(StepKinds.shipped(), "\n", fn plugin ->
+        meta = StepKinds.meta(plugin)
         "- #{meta.id}: #{meta.description}"
       end) <>
       "\nCall get_pipeline_guide with a plugin's id as the topic for its settings and notes.\n"
@@ -1571,10 +1571,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     end)
   end
 
-  defp plugins, do: Enum.map_join(PluginRegistry.shipped(), "\n", &plugin/1)
+  defp plugins, do: Enum.map_join(StepKinds.shipped(), "\n", &plugin/1)
 
   defp plugin(plugin) do
-    meta = plugin.__plugin__()
+    meta = StepKinds.meta(plugin)
     sides = Enum.map_join(plugin.sides(), ", ", &Map.fetch!(@side_labels, &1))
 
     stop =

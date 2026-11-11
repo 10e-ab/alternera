@@ -494,7 +494,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         end)
 
       Enum.reduce(targets, changeset, fn {name, step}, acc ->
-        # Trimmed, as `Plugins.Call.init/1` trims it before the step runs.
+        # Trimmed, as `Constructs.Call.init/1` trims it before the step runs.
         target =
           case get_in(step, ["settings", "pipeline_id"]) do
             id when is_binary(id) -> String.trim(id)

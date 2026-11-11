@@ -10,13 +10,14 @@ defmodule AlterneraProxyWeb.UserDocs.PluginPages do
   `feature:` gates its page with that feature; a page cannot say otherwise.
   """
 
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.UserDocs.{Builder, Page}
 
   @section "Pipeline plugins"
 
   @doc "The slug of `plugin`'s page."
   @spec slug(module()) :: String.t()
-  def slug(plugin), do: "plugin-" <> plugin.__plugin__().id
+  def slug(plugin), do: "plugin-" <> StepKinds.meta(plugin).id
 
   @doc "Whether `plugin` brings a page."
   @spec page?(module()) :: boolean()
@@ -40,7 +41,7 @@ defmodule AlterneraProxyWeb.UserDocs.PluginPages do
       raise ArgumentError, "plugin page #{page.slug}: section must be #{inspect(@section)}"
     end
 
-    if page.licensed != plugin.__plugin__().feature do
+    if page.licensed != StepKinds.meta(plugin).feature do
       raise ArgumentError,
             "plugin page #{page.slug}: the plugin's feature gates it, " <>
               "so the page cannot name `licensed`"
@@ -50,7 +51,7 @@ defmodule AlterneraProxyWeb.UserDocs.PluginPages do
   end
 
   defp gated(markdown, plugin) do
-    case plugin.__plugin__().feature do
+    case StepKinds.meta(plugin).feature do
       nil -> markdown
       feature -> String.replace(markdown, "---\n", "---\nlicensed: #{feature}\n", global: false)
     end

@@ -8,6 +8,8 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   require Logger
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Provisional.Analysis
 
   @doc "See `c:AlterneraProxy.Plugin.Provisional.Analysis.step_reads/1`; nil when there is nothing."
@@ -48,7 +50,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   @doc "Whether the plugin `plugin` (an id) shares state by name (`shared_names/1`)."
   @spec shares_names?(String.t() | nil) :: boolean()
   def shares_names?(plugin) do
-    case PluginRegistry.fetch(to_string(plugin)) do
+    case StepKinds.fetch(to_string(plugin)) do
       {:ok, module} ->
         Code.ensure_loaded?(module) and function_exported?(module, :shared_names, 1)
 
@@ -74,7 +76,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   @doc "Whether `step`'s plugin rewrites its own text on a rename (`rename/4`)."
   @spec renames?(map()) :: boolean()
   def renames?(step) do
-    case PluginRegistry.fetch(to_string(field(step, "plugin"))) do
+    case StepKinds.fetch(to_string(field(step, "plugin"))) do
       {:ok, module} -> Code.ensure_loaded?(module) and function_exported?(module, :rename, 4)
       _none -> false
     end
@@ -182,7 +184,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   def exchange_opener(nil), do: nil
 
   def exchange_opener(plugin) when is_binary(plugin) do
-    case PluginRegistry.fetch(plugin) do
+    case StepKinds.fetch(plugin) do
       {:ok, module} -> exchange_opener(module)
       :error -> nil
     end
@@ -234,7 +236,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   def response_cache_settings(_node), do: nil
 
   defp response_cache_module(plugin) when is_binary(plugin) do
-    case PluginRegistry.fetch(plugin) do
+    case StepKinds.fetch(plugin) do
       {:ok, module} -> response_cache_module(module)
       :error -> nil
     end
@@ -263,7 +265,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
     for module <- PluginRegistry.all(),
         opener = exchange_opener(module),
         opener != nil,
-        do: {module.__plugin__().id, module, opener}
+        do: {StepKinds.meta(module).id, module, opener}
   end
 
   defp checked_opener(nil, _plugin), do: nil
@@ -299,7 +301,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
 
   defp ask(step, callback, args, default) do
     with %{} = settings <- field(step, "settings"),
-         {:ok, module} <- PluginRegistry.fetch(to_string(field(step, "plugin"))),
+         {:ok, module} <- StepKinds.fetch(to_string(field(step, "plugin"))),
          true <-
            Code.ensure_loaded?(module) and
              function_exported?(module, callback, length(args) + 1) do

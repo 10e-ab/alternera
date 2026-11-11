@@ -34,9 +34,9 @@ defmodule AlterneraProxy.Pipelines.Raises do
 
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
 
   @type source :: %{id: String.t() | nil, path: String.t(), plugin: String.t() | nil}
   @type entry :: %{type: String.t(), status: String.t(), from: [source()]}
@@ -174,7 +174,7 @@ defmodule AlterneraProxy.Pipelines.Raises do
       plugin = get(node, "plugin")
       settings = get(node, "settings") || %{}
 
-      case PluginRegistry.fetch(plugin) do
+      case StepKinds.fetch(plugin) do
         {:ok, module} ->
           declared =
             if function_exported?(module, :raises, 1),

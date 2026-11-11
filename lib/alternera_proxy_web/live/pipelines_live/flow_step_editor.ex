@@ -39,17 +39,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Plugin.Editor.LocationPicker
-  alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
@@ -524,9 +524,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   # The step editor of a plugin step whose plugin is installed and
   # licensed, and has settings to edit; nil for the rest.
   defp editor(%{kind: :step, plugin: plugin_id}) when is_binary(plugin_id) do
-    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
-         true <- PluginRegistry.licensed?(plugin),
-         false <- plugin in [Plugins.Continue, Plugins.Upstream] do
+    with {:ok, plugin} <- StepKinds.fetch(plugin_id),
+         true <- StepKinds.licensed?(plugin),
+         false <- plugin in [Constructs.Continue, Constructs.Upstream] do
       StepBodies.step_editor(plugin)
     else
       _none -> nil

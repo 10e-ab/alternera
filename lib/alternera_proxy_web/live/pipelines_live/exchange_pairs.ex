@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   @moduledoc """
   Keeps a step that opens the rest of the exchange in Before and its
   Close in After paired while a pipeline is edited
-  (`Pipelines.FlowCheck.opener_plugins/0`, `Plugins.Close`); what each
+  (`Pipelines.FlowCheck.opener_plugins/0`, `Constructs.Close`); what each
   pair's cards say comes from the opener's plugin
   (`Plugin.Provisional.Analysis.exchange_opener/0`). Every layout
   edits through this module: the Parallel cards on the editor's tree
@@ -33,8 +33,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   @close "close"
@@ -93,8 +93,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   def opener_name(nil), do: nil
 
   def opener_name(plugin) do
-    case PluginRegistry.fetch(to_string(plugin)) do
-      {:ok, module} -> module.__plugin__().name
+    case StepKinds.fetch(to_string(plugin)) do
+      {:ok, module} -> StepKinds.meta(module).name
       :error -> nil
     end
   end
@@ -181,7 +181,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
   @doc "The label the add pickers give an opener in Before."
   @spec opener_label(module()) :: String.t()
-  def opener_label(plugin), do: "#{plugin.__plugin__().name}: the rest of the exchange"
+  def opener_label(plugin), do: "#{StepKinds.meta(plugin).name}: the rest of the exchange"
 
   @doc """
   Whether an opener may stand in the list `list`, named as the flow names

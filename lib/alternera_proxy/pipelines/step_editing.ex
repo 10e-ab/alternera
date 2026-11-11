@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Pipelines.StepEditing do
   export the callback, says nothing.
   """
 
-  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepKinds
 
   @doc "See `c:AlterneraProxy.Plugin.Provisional.Editing.initial_settings/1`; `%{}` for none."
   @spec initial_settings(String.t(), :request | :response) :: map()
@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Pipelines.StepEditing do
   end
 
   defp exported(plugin, callback, arity) do
-    with {:ok, module} <- PluginRegistry.fetch(plugin),
+    with {:ok, module} <- StepKinds.fetch(plugin),
          true <- Code.ensure_loaded?(module) and function_exported?(module, callback, arity) do
       {:ok, module}
     else

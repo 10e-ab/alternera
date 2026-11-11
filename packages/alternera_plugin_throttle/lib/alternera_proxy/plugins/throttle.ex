@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Plugins.Throttle do
   @moduledoc """
   Throttles the rest of the exchange: in Before, the step waits for a
   turn of the named throttle (`Plugins.Throttle.Gate`) and holds it until its
-  Close in After gives it back (`Plugins.Close`), so the steps after it
+  Close in After gives it back (`Pipelines.Constructs.Close`), so the steps after it
   in Before, the Implementation and the After steps above the Close run
   inside the turn.
 

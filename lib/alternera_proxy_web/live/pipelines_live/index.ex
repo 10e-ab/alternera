@@ -57,9 +57,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Settings
   alias AlterneraProxy.StreamTypes
   alias AlterneraProxy.Testing.PipelineTests
@@ -3717,8 +3717,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp step_settings(_step), do: %{}
 
   defp step_plugin_name(step) do
-    case PluginRegistry.fetch(step_plugin_id(step)) do
-      {:ok, plugin} -> plugin.__plugin__().name
+    case StepKinds.fetch(step_plugin_id(step)) do
+      {:ok, plugin} -> StepKinds.meta(plugin).name
       :error -> to_string(step_plugin_id(step) || "Unknown")
     end
   end
@@ -5135,7 +5135,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       Enum.map(all_steps(assigns.pipeline), fn step ->
         settings = step_settings(step)
 
-        case {Step.enabled?(step), PluginRegistry.fetch(step_plugin_id(step))} do
+        case {Step.enabled?(step), StepKinds.fetch(step_plugin_id(step))} do
           {false, plugin} ->
             %{
               name: step_label(step),
@@ -5150,7 +5150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             }
 
           {true, {:ok, plugin}} ->
-            licensed? = PluginRegistry.licensed?(plugin)
+            licensed? = StepKinds.licensed?(plugin)
 
             %{
               name: step_label(step),
@@ -5205,8 +5205,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     direction = Flow.direction(side)
 
     directional? =
-      case PluginRegistry.fetch(step_plugin_id(step)) do
-        {:ok, plugin} -> Map.get(plugin.__plugin__(), :directional, false) == true
+      case StepKinds.fetch(step_plugin_id(step)) do
+        {:ok, plugin} -> Map.get(StepKinds.meta(plugin), :directional, false) == true
         :error -> false
       end
 

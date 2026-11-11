@@ -271,7 +271,10 @@ Tenant variables are `Testing` resources, so a step's values come through
 `Plugins` depends on `Pipelines`, so nothing in `Pipelines` calls a plugin by
 name. `Pipelines.PluginRegistry` is the list of installed plugins: it names their
 modules, which Boundary does not check, and calls them only through the list,
-so the runner can read it from below them. What the runner and a plugin share is
+so the runner can read it from below them. The pipeline constructs (Call,
+For each, Close, Continue, Upstream) are in `Pipelines` itself
+(`Pipelines.Constructs`), since the runner runs them; `Pipelines.StepKinds`
+finds a stored step's kind among both. What the runner and a plugin share is
 below the plugin too: `CallInputs.reserved_for_each/0` and `each_input/0` for
 For each, and `Plugin.Provisional.StepHeap` for the heap limit of a body step, which the
 runner applies to every plugin and `Plugins.Script.Sandbox` to every script.

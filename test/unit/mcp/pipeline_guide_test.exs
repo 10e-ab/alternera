@@ -10,9 +10,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
 
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Mcp.PipelineGuide
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Location
 
   defp sent(name) do
@@ -71,8 +71,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
   end
 
   test "a plugin's id is a topic of its own; script adds the Lua brief" do
-    for plugin <- PluginRegistry.shipped() do
-      id = plugin.__plugin__().id
+    for plugin <- StepKinds.shipped() do
+      id = StepKinds.meta(plugin).id
       assert {:ok, text} = PipelineGuide.guide(id)
       assert text =~ "- #{id}:"
       assert byte_size(text) < 20_000, "the #{id} topic is #{byte_size(text)} bytes"
@@ -106,8 +106,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
   test "names every shipped plugin, with its sections" do
     text = PipelineGuide.format()
 
-    for plugin <- PluginRegistry.shipped() do
-      id = plugin.__plugin__().id
+    for plugin <- StepKinds.shipped() do
+      id = StepKinds.meta(plugin).id
       assert text =~ "- #{id}:", "the guide does not describe the #{id} plugin"
     end
 
@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
 
   test "every shipped plugin has notes of its own" do
     assert Enum.sort(PipelineGuide.noted_plugins()) ==
-             Enum.sort(Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id))
+             Enum.sort(Enum.map(StepKinds.shipped(), &StepKinds.meta(&1).id))
   end
 
   test "names every location kind and error type, and the limits" do

@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   Caches the response of the rest of the exchange: in Before, the step
   looks the request up in a store (`Pipelines.Store`); a hit answers at
   once with the stored response and skips to After below the step's Close
-  (`Plugins.Close`), and a miss runs on through the Implementation and the
+  (`Pipelines.Constructs.Close`), and a miss runs on through the Implementation and the
   After steps above the Close, where the Close keeps the response as it
   reached it.
 

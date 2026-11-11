@@ -27,12 +27,11 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
 
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Matcher
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings.Defaults
 
   # The order a step's phases run in for one exchange.
@@ -110,7 +109,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   def describe, do: %{plugins: plugins(), vocabulary: vocabulary()}
 
   @doc """
-  Every installed plugin (`PluginRegistry.all/0`), in registry order: its id,
+  Every installed plugin and pipeline construct (`StepKinds.all/0`), in
+  display order: its id,
   name, description, licence `feature` (nil when it has none), whether
   this installation may use it (`licensed`), the `sides` it may stand on
   (`request`, `response`, `on_error`; `pivot` for Continue and Upstream),
@@ -126,17 +126,17 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   side).
   """
   @spec plugins() :: [map()]
-  def plugins, do: Enum.map(PluginRegistry.all(), &plugin/1)
+  def plugins, do: Enum.map(StepKinds.all(), &plugin/1)
 
   defp plugin(plugin) do
-    meta = plugin.__plugin__()
+    meta = StepKinds.meta(plugin)
 
     %{
       id: meta.id,
       name: meta.name,
       description: meta.description,
       feature: if(meta.feature, do: Atom.to_string(meta.feature)),
-      licensed: PluginRegistry.licensed?(plugin),
+      licensed: StepKinds.licensed?(plugin),
       sides: Enum.map(plugin.sides(), &Atom.to_string/1),
       stoppable: stoppable?(plugin),
       side_effect: side_effect?(plugin),
@@ -152,9 +152,9 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   end
 
   @doc """
-  Every installed plugin (`PluginRegistry.all/0`), in registry order, as a
-  short row: its id, name, description, `source` (`built_in` for the ones
-  the proxy ships, `configured` for one installed from the `:plugins`
+  Every installed plugin and pipeline construct (`StepKinds.all/0`), in
+  display order, as a short row: its id, name, description, `source`
+  (`built_in` for the ones the proxy ships, a construct included, `configured` for one installed from the `:plugins`
   application key, `experimental` for one installed only while
   `:experimental_plugins` is set), the OTP application and version it
   comes from, its licence `feature` (nil when it has none) and whether
@@ -162,21 +162,21 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   phases and outputs.
   """
   @spec installed() :: [map()]
-  def installed, do: Enum.map(PluginRegistry.all(), &installed_plugin/1)
+  def installed, do: Enum.map(StepKinds.all(), &installed_plugin/1)
 
   defp installed_plugin(plugin) do
-    meta = plugin.__plugin__()
+    meta = StepKinds.meta(plugin)
     app = plugin_app(plugin)
 
     %{
       id: meta.id,
       name: meta.name,
       description: meta.description,
-      source: Atom.to_string(PluginRegistry.source(plugin)),
+      source: Atom.to_string(StepKinds.source(plugin)),
       app: if(app, do: Atom.to_string(app)),
       version: app_version(app),
       feature: if(meta.feature, do: Atom.to_string(meta.feature)),
-      licensed: PluginRegistry.licensed?(plugin)
+      licensed: StepKinds.licensed?(plugin)
     }
   end
 
@@ -208,7 +208,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   @spec stoppable?(module()) :: boolean()
   def stoppable?(plugin) do
     Code.ensure_loaded!(plugin)
-    Shape.flag(plugin, :stoppable?, %{}, nil)
+    StepKinds.flag(plugin, :stoppable?, %{}, nil)
   end
 
   @doc """
@@ -227,7 +227,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
     Code.ensure_compiled!(plugin)
 
     for {fun, _arity, label} <- @phases,
-        Shape.phase?(plugin, fun),
+        StepKinds.phase?(plugin, fun),
         do: label
   end
 
@@ -237,7 +237,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   """
   @spec settings_fields(module(), map()) :: [AlterneraProxy.Plugin.schema_field()]
   def settings_fields(plugin, meta \\ nil) do
-    meta = meta || plugin.__plugin__()
+    meta = meta || StepKinds.meta(plugin)
     fields = plugin.settings_schema()
 
     if Map.get(meta, :directional),

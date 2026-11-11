@@ -52,9 +52,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.GuardText
@@ -483,12 +483,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     plugin_id = to_string(field(node, :plugin))
     settings = settings(node)
 
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, plugin} ->
-        licensed? = PluginRegistry.licensed?(plugin)
+        licensed? = StepKinds.licensed?(plugin)
 
         %{
-          name: plugin.__plugin__().name,
+          name: StepKinds.meta(plugin).name,
           summary: plugin.describe(settings),
           plugin: plugin_id,
           settings: settings,

@@ -421,7 +421,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         plugin: "call",
         id: "get",
         path: "on_receive/0",
-        module: AlterneraProxy.Plugins.Call,
+        module: AlterneraProxy.Pipelines.Constructs.Call,
         feature: nil,
         opts: %{
           pipeline_id: "callee",
@@ -430,7 +430,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         },
         error: nil,
         needs: [:request_body],
-        call?: true
+        construct: :call
       }
 
       pipeline(%{id: "caller", name: "caller", tenant_id: tenant, on_receive: [call]})
@@ -506,12 +506,12 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         plugin: "call",
         id: "get",
         path: "on_receive/0",
-        module: AlterneraProxy.Plugins.Call,
+        module: AlterneraProxy.Pipelines.Constructs.Call,
         feature: nil,
         opts: %{pipeline_id: "callee", inputs: [%{name: "doc", from: from}], targets: []},
         error: nil,
         needs: [:request_body],
-        call?: true,
+        construct: :call,
         exchange?: true
       }
 
@@ -585,7 +585,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         plugin: "call",
         id: "get",
         path: "on_receive/0",
-        module: AlterneraProxy.Plugins.Call,
+        module: AlterneraProxy.Pipelines.Constructs.Call,
         feature: nil,
         opts: %{
           pipeline_id: "callee",
@@ -594,7 +594,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         },
         error: nil,
         needs: [:request_body],
-        call?: true
+        construct: :call
       }
 
       caller = pipeline(%{id: "caller", name: "caller", tenant_id: t, on_receive: [call]})

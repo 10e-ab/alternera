@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Plugins.Return do
   One of the two: `from`, a location read as a step's source is
   (`Plugin.Location`), or `value`, a template (`Plugin.Template`). The
   value becomes the result of the Call step that runs the pipeline (its
-  `body` output, `Plugins.Call`), and the steps after Return do not run:
+  `body` output, `Constructs.Call`), and the steps after Return do not run:
   not the rest of its section, nor the sections after it.
 
   In a pipeline that is not being called, Return ends the walk of the

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.ForEach do
+defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   @moduledoc """
   Runs another pipeline of the tenant once for every element of a JSON
   array.
@@ -14,7 +14,8 @@ defmodule AlterneraProxy.Plugins.ForEach do
   holds a JSON array; anything else fails with `invalid_items`, and more
   than `max_items` elements (default 100, at most 1000) fails with
   `too_many_items`, before the first iteration. The runner runs the loop
-  itself (`Pipelines.Runner`), one element after the other, in the one
+  itself (`Pipelines.Runner`'s `for_each`; this module is a construct,
+  `Pipelines.Construct`), one element after the other, in the one
   phase the step runs in: the phase of the step's side, or its body phase
   when `each` or an input reads that body.
 
@@ -47,14 +48,13 @@ defmodule AlterneraProxy.Plugins.ForEach do
   callee's body steps, nor a body-phase loop its head steps.
   """
 
-  use AlterneraProxy.Plugin,
+  use AlterneraProxy.Pipelines.Construct,
     id: "for_each",
     docs: "for_each/docs/user.md",
     directional: true,
     name: "For each",
     description:
-      "Runs another pipeline once for every element of a JSON array, one after the other, and collects the results.",
-    feature: nil
+      "Runs another pipeline once for every element of a JSON array, one after the other, and collects the results."
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Plugin.Location
@@ -268,19 +268,11 @@ defmodule AlterneraProxy.Plugins.ForEach do
   def calls(%{pipeline_id: nil}), do: []
   def calls(%{pipeline_id: id}), do: [id]
 
-  # The runner runs the loop itself (`Runner.for_each`); these phases are
-  # never called by it and leave the message as it is.
   @impl true
-  def request(request, _opts, _context), do: {:cont, request}
+  def phases, do: [:request, :request_body, :response, :response_body]
 
   @impl true
-  def response(response, _opts, _context), do: {:cont, response}
-
-  @impl true
-  def request_body(body, _opts, _context), do: {:ok, body, %{}}
-
-  @impl true
-  def response_body(body, _opts, _context), do: {:ok, body, %{}}
+  def sides, do: [:request, :response, :on_error]
 
   @impl true
   def editor, do: {:builtin, :call}

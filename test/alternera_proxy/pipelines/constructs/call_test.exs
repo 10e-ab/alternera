@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.CallTest do
+defmodule AlterneraProxy.Pipelines.Constructs.CallTest do
   @moduledoc """
   A `call` step runs another pipeline of the tenant: its Before, its own
   Implementation steps and its After (a pivot is skipped), in the direction
@@ -16,8 +16,8 @@ defmodule AlterneraProxy.Plugins.CallTest do
 
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.Pipelines.Constructs.Call
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Call
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
 

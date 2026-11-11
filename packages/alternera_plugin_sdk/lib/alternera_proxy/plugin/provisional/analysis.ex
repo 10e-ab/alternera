@@ -36,7 +36,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   @typedoc """
   What a plugin whose step opens the rest of the exchange in Before says
   about it (`c:exchange_opener/0`); such a step needs an id and a Close in
-  After that names it (`Plugins.Close`), and the proxy keeps the two paired
+  After that names it (`Pipelines.Constructs.Close`), and the proxy keeps the two paired
   while a pipeline is edited.
 
     * `:close_does`: what the Close does at its place, completing "Close

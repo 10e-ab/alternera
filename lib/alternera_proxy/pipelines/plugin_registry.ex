@@ -6,6 +6,11 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   modules are only named here and called through the list, so the runner can
   read it from below the plugins.
 
+  The pipeline constructs (Call, For each, Close, Continue, Upstream) are
+  stored as steps but are no plugins and are not listed here
+  (`Pipelines.Constructs`); a surface that describes any step looks its
+  kind up in `Pipelines.StepKinds`, which answers both.
+
   ## Experimental plugins
 
   A plugin listed in `@experimental` is in the code base but not shipped:
@@ -32,7 +37,8 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   does not. `check_configured!/0` stops the boot on a module that is not a
   plugin, one written against another major of the contract
   (`AlterneraProxy.Plugin.sdk_version/0`), one whose `editor/0` names a
-  module that is no LiveComponent, or an id that is already taken, because
+  module that is no LiveComponent, or an id that is already taken (by a
+  plugin or a pipeline construct, `Pipelines.Constructs`), because
   `fetch/1` takes the first match and a second plugin with that id would
   never run. The key is read at compile time too: the user guide is
   compiled once and holds each plugin's page, so `check_build!/0` refuses
@@ -41,6 +47,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   """
 
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.Constructs
 
   @shipped [
     AlterneraProxy.Plugins.Rewrite,
@@ -52,19 +59,14 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.AssertCaller,
     AlterneraProxy.Plugins.Respond,
     AlterneraProxy.Plugins.Fail,
-    AlterneraProxy.Plugins.Call,
-    AlterneraProxy.Plugins.ForEach,
     AlterneraProxy.Plugins.Return,
     AlterneraProxy.Plugins.Throttle,
     AlterneraProxy.Plugins.RateLimit,
     AlterneraProxy.Plugins.CircuitBreaker,
     AlterneraProxy.Plugins.ResponseCache,
-    AlterneraProxy.Plugins.Close,
     AlterneraProxy.Plugins.Validate,
     AlterneraProxy.Plugins.Store,
-    AlterneraProxy.Plugins.Request,
-    AlterneraProxy.Plugins.Continue,
-    AlterneraProxy.Plugins.Upstream
+    AlterneraProxy.Plugins.Request
   ]
 
   # Map (declarative JSON-to-JSON mapping) needs more work before it ships;
@@ -177,7 +179,9 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
       check_editor!(module)
     end)
 
-    case all() |> Enum.map(& &1.__plugin__().id) |> then(&(&1 -- Enum.uniq(&1))) do
+    ids = Enum.map(all(), & &1.__plugin__().id) ++ Constructs.ids()
+
+    case ids -- Enum.uniq(ids) do
       [] ->
         :ok
 

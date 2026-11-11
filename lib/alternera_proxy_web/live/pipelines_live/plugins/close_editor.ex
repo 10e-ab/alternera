@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor do
   @moduledoc """
-  Editor for a Close step (`AlterneraProxy.Plugins.Close`,
+  Editor for a Close step (`AlterneraProxy.Pipelines.Constructs.Close`,
   `{:builtin, :close}`). It has no setting to edit: what it closes
   (`of`) comes with the step in Before it was added with and follows that
   step's id (`PipelinesLive.ExchangePairs`). The editor says what it

@@ -142,19 +142,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Access
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.Constructs
+  alias AlterneraProxy.Pipelines.Constructs.Pivot
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Prepare
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
@@ -4501,7 +4503,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         context
 
       _ ->
-        if Shape.phase?(step.module, phase) do
+        if StepKinds.phase?(step.module, phase) do
           Prepare.context(
             pipeline_identity(frame.pipeline),
             Map.get(step, :path),
@@ -4631,7 +4633,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # so did the pipelines a script called (`pipeline.call`). Their
     # reductions are their steps' too.
     {charged_us, own_reductions} =
-      if Map.get(step, :call?) == true or Map.get(step, :for_each?) == true,
+      if construct(step) in [:call, :for_each],
         do: {0, 0},
         else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
 
@@ -4809,8 +4811,22 @@ defmodule AlterneraProxy.Pipelines.Runner do
     %{frame | ex: %{frame.ex | budgets: Map.put(frame.ex.budgets, frame.budget_key, left)}}
   end
 
-  defp call_step(%{call?: true} = step, context, frame), do: call_pipeline(step, context, frame)
-  defp call_step(%{for_each?: true} = step, context, frame), do: for_each(step, context, frame)
+  # The constructs the runner runs itself (`Pipelines.Constructs`); every
+  # other step is a plugin's.
+  defp call_step(step, context, frame) when not is_map_key(step, :construct),
+    do: call_step(with_construct(step), context, frame)
+
+  defp call_step(%{construct: :call} = step, context, frame),
+    do: call_pipeline(step, context, frame)
+
+  defp call_step(%{construct: :for_each} = step, context, frame),
+    do: for_each(step, context, frame)
+
+  defp call_step(%{construct: :close} = step, _context, frame), do: close(step, frame)
+
+  defp call_step(%{construct: pivot} = step, _context, frame)
+       when pivot in [:continue, :upstream],
+       do: pivot_misplaced(step, frame)
 
   defp call_step(step, context, frame) when frame.phase in [:request, :response],
     do: call_head(step, context, frame)
@@ -5310,9 +5326,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:answer_below_close, answer, %{} = summary} when frame.phase == :request ->
         answered_below_close(step, frame, answer, summary)
 
-      {:release, of} when is_binary(of) and frame.phase == :response ->
-        released(step, frame, of)
-
       {:error, type, message} ->
         {:failed, plugin_error(step, frame, type, message, nil), frame}
 
@@ -5422,7 +5435,55 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end)
   end
 
-  # A Close step in After (`Plugins.Close`): what its step holds is given
+  # A Close in After (`Constructs.Close`), in the response head; anywhere
+  # else, which a save refuses, it fails. A crash in the holding plugin's
+  # release is logged and the Close applies (`release_hold/4`); a crash in
+  # the runner's own work at the Close fails it, as a crash of any step
+  # fails it.
+  defp close(%{opts: %{of: of}} = step, %{phase: :response} = frame) do
+    Process.put(@step_ran_key, true)
+    released(step, frame, of)
+  catch
+    kind, reason ->
+      log_crash(step, frame, kind, reason, __STACKTRACE__)
+
+      {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
+       frame}
+  end
+
+  defp close(step, frame) do
+    Logger.error(
+      "Pipeline #{inspect(pipeline_id(frame.pipeline))} step #{inspect(step.id)}: a Close " <>
+        "reached in the #{frame.phase} phase, where it closes nothing"
+    )
+
+    {:failed, step_error(step, frame, "invalid_result", "a Close runs only in the response head"),
+     frame}
+  end
+
+  # The construct a prepared step is (`Prepare`'s `construct:`), or nil.
+  # A step prepared before it carried the key (a dev server's cached
+  # pipelines across a recompile) had `call?:`/`for_each?:` and the module
+  # the construct was then: its kind and module come from its stored id.
+  defp construct(%{construct: construct}), do: construct
+  defp construct(step), do: with_construct(step).construct
+
+  defp with_construct(step) do
+    case Constructs.fetch(Map.get(step, :plugin)) do
+      {:ok, module} -> Map.merge(step, %{construct: Constructs.kind_of(module), module: module})
+      :error -> Map.put(step, :construct, nil)
+    end
+  end
+
+  # A pivot a walk reached (`Constructs.Pivot`): one stored outside the
+  # Implementation, which a save refuses.
+  defp pivot_misplaced(step, frame) do
+    name = StepKinds.meta(step.module).name
+    {:error, type, message} = Pivot.misplaced(name)
+    {:failed, plugin_error(step, frame, type, message, nil), frame}
+  end
+
+  # A Close step in After (`Constructs.Close`): what its step holds is given
   # back to its plugin (`release_hold/2`) with the response head as it
   # reached After (`arrived`, `walk_side/2`): a breaker counts what the
   # Implementation answered, not what an After step above the Close made
@@ -6673,7 +6734,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # A For each step (`Plugins.ForEach`): the callee once per element, each
+  # A For each step (`Constructs.ForEach`): the callee once per element, each
   # a call of its own (`call_seq`) as a script's `pipeline.call` is, under
   # a budget capped at the step's time. Only the exchange comes back from
   # an iteration: the frame's message, body and last value stay the
@@ -6936,7 +6997,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The call's result is the Call step's `body` output (kept for the steps
   # that read it, `keep_values/3`), written where its To rows say; among an
   # Implementation's own steps, without rows, as the response body
-  # (`Plugins.Call`). No result writes nothing.
+  # (`Constructs.Call`). No result writes nothing.
   defp call_result(step, frame, result, summary, nested, more_values \\ %{}) do
     # The result is the frame's last value too: a script's `pipeline.call`
     # reads it there (`lua_call/4`).
@@ -7099,8 +7160,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # callee left it) or `{:error, type,
   # message}`. The plugin hands the final state back as `:calls_state` in
   # its result's extras, and the step goes on from that frame.
-  defp call_handler(%{call?: true}, _frame), do: nil
-  defp call_handler(%{for_each?: true}, _frame), do: nil
+  defp call_handler(step, frame) when not is_map_key(step, :construct),
+    do: call_handler(with_construct(step), frame)
+
+  defp call_handler(%{construct: construct}, _frame) when construct in [:call, :for_each],
+    do: nil
 
   defp call_handler(step, frame) do
     %{
@@ -7593,15 +7657,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # run, so a licence change applies to the next request.
   defp licensed?(%{feature: nil}), do: true
   defp licensed?(%{feature: feature}), do: AlterneraProxy.Licensing.feature_enabled?(feature)
-  defp licensed?(%{module: module}), do: PluginRegistry.licensed?(module)
+  defp licensed?(%{module: module}), do: StepKinds.licensed?(module)
 
   defp asks_for?(%{disabled: true}, _phase), do: false
   defp asks_for?(%{error: [_ | _]}, _phase), do: false
   defp asks_for?(%{module: nil}, _phase), do: false
 
+  defp asks_for?(step, phase) when not is_map_key(step, :construct),
+    do: asks_for?(with_construct(step), phase)
+
   # A call asks for a phase when its callee does (looked up now: the callee
   # may change after the caller was prepared), at most as deep as calls go.
-  defp asks_for?(%{call?: true} = step, phase),
+  defp asks_for?(%{construct: :call} = step, phase),
     do: callee_needs?(step, phase, Process.get(:runner_needs_depth, 0))
 
   defp asks_for?(%{needs: needs}, phase), do: phase in needs

@@ -27,8 +27,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.PipelinesLive.Editor.NodeCard
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraProxyWeb.PipelinesLive.Editor.Save
@@ -335,7 +335,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
   defp kind(_flow, _node), do: nil
 
   defp side_effect?(plugin_id) when is_binary(plugin_id) do
-    case PluginRegistry.fetch(plugin_id) do
+    case StepKinds.fetch(plugin_id) do
       {:ok, module} -> Catalogue.side_effect?(module)
       _error -> false
     end

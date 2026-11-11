@@ -849,19 +849,22 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     {{:tab, @web <> @tests_bar, "probes"}, "Probes: shared the scenarios page, dropped with it"}
   ]
 
-  # Plugins without a page of their own, by plugin id, each with the reason.
-  # The core plugins stay in the proxy, so their prose stays in the page that
-  # explains the pipeline around them. The test in
-  # `user_docs_plugin_pages_test.exs` compares this with the plugins that
-  # bring no page, so a new plugin cannot ship without one.
+  # Step kinds without a page of their own, by id, each with the reason: the
+  # plugins and the pipeline constructs (`Pipelines.StepKinds.documented/0`).
+  # The core plugins stay in the proxy, and the constructs are the pipeline
+  # language, so their prose stays in the page that explains the pipeline
+  # around them. The test in `user_docs_plugin_pages_test.exs` compares
+  # this with the kinds that bring no page, so a new plugin cannot ship
+  # without one.
   @core "core plugin, documented in pipelines.md"
+  @construct "pipeline construct, documented in pipelines.md"
   @plugins_without_page %{
-    "close" => @core,
+    "close" => @construct,
     "configuration" => @core,
-    "continue" => @core,
+    "continue" => @construct,
     "rewrite" => @core,
     "transform" => @core,
-    "upstream" => @core
+    "upstream" => @construct
   }
 
   @doc "Every registered surface."

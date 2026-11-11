@@ -66,8 +66,8 @@ defmodule AlterneraProxy.Editing.Document do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepKinds
 
   @type t :: %{String.t() => term()}
   @type op :: %{String.t() => term()}
@@ -650,8 +650,8 @@ defmodule AlterneraProxy.Editing.Document do
 
   defp step_refusal(step, section) do
     with plugin_id when is_binary(plugin_id) <- step["plugin"],
-         {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
-         true <- PluginRegistry.licensed?(plugin),
+         {:ok, plugin} <- StepKinds.fetch(plugin_id),
+         true <- StepKinds.licensed?(plugin),
          true <- plugin_allowed?(plugin, section) do
       nil
     else
@@ -663,13 +663,13 @@ defmodule AlterneraProxy.Editing.Document do
   # (`sides/0`): Before runs on the request and so do the Implementation's
   # own steps (an `answer`), After on the response. Continue and Upstream
   # declare `:pivot` and stand in the Implementation only.
-  defp plugin_allowed?(plugin, "before"), do: PluginRegistry.allowed_in?(plugin, :request)
-  defp plugin_allowed?(plugin, "after"), do: PluginRegistry.allowed_in?(plugin, :response)
+  defp plugin_allowed?(plugin, "before"), do: StepKinds.allowed_in?(plugin, :request)
+  defp plugin_allowed?(plugin, "after"), do: StepKinds.allowed_in?(plugin, :response)
 
   defp plugin_allowed?(plugin, "implementation"),
-    do: PluginRegistry.allowed_in?(plugin, :request) or PluginRegistry.allowed_in?(plugin, :pivot)
+    do: StepKinds.allowed_in?(plugin, :request) or StepKinds.allowed_in?(plugin, :pivot)
 
-  defp plugin_allowed?(plugin, section), do: PluginRegistry.allowed_in?(plugin, section)
+  defp plugin_allowed?(plugin, section), do: StepKinds.allowed_in?(plugin, section)
 
   defp check_section(node, section),
     do: check_new_node(node, section)

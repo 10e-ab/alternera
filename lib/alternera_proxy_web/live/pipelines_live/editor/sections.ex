@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   Each list (a section, On error, a branch's steps, a choice's
   **Otherwise**, a try's **Try**, a catch's steps) has an **Add step...**
-  picker (`AlterneraProxy.Pipelines.PluginRegistry.available/0`, each plugin only on the
+  picker (`AlterneraProxy.Pipelines.StepKinds.available/0`, each plugin only on the
   sides its `sides/0` names: Configuration on the request only)
   whose last entries, **Choice**, **Try** and **Cache**, add a container: a
   section's in its header, which stays in view while the section scrolls,
@@ -149,9 +149,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Catalogue
-  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.SharedNames
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.PipelinesLive.EditingInside
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -330,7 +330,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       over_limit: assigns.over_limit,
-      available: PluginRegistry.available(),
+      available: StepKinds.available(),
       proxy_user_options: assigns.proxy_user_options,
       call_targets:
         Enum.map(
@@ -972,7 +972,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     {openers, plugins} =
       ctx
       |> offered_plugins(assigns.section, list_key)
-      |> Enum.split_with(&ExchangePairs.opener?(&1.__plugin__().id))
+      |> Enum.split_with(&ExchangePairs.opener?(StepKinds.meta(&1).id))
 
     assigns =
       assigns
@@ -1015,8 +1015,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         <optgroup :if={@openers != []} label="The rest of the exchange">
           <option
             :for={plugin <- @openers}
-            value={plugin.__plugin__().id}
-            title={plugin.__plugin__().description}
+            value={StepKinds.meta(plugin).id}
+            title={StepKinds.meta(plugin).description}
           >
             {ExchangePairs.opener_label(plugin)}
           </option>
@@ -1075,15 +1075,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   defp plugin_option(assigns) do
     ~H"""
     <option
-      value={@plugin.__plugin__().id}
+      value={StepKinds.meta(@plugin).id}
       data-outside={Catalogue.side_effect?(@plugin) && "true"}
       title={
         if Catalogue.side_effect?(@plugin),
-          do: "#{@plugin.__plugin__().description} Reaches outside the proxy.",
-          else: @plugin.__plugin__().description
+          do: "#{StepKinds.meta(@plugin).description} Reaches outside the proxy.",
+          else: StepKinds.meta(@plugin).description
       }
     >
-      {@plugin.__plugin__().name}{if Catalogue.side_effect?(@plugin), do: " ↗"}
+      {StepKinds.meta(@plugin).name}{if Catalogue.side_effect?(@plugin), do: " ↗"}
     </option>
     """
   end
@@ -1096,9 +1096,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     ctx.available
     |> Enum.filter(
       &(EditorTree.pivot_plugin?(&1) and
-          EditorTree.pivot_fits?(&1.__plugin__().id, ctx.site, list_key))
+          EditorTree.pivot_fits?(StepKinds.meta(&1).id, ctx.site, list_key))
     )
-    |> Enum.sort_by(&(&1.__plugin__().id != "continue"))
+    |> Enum.sort_by(&(StepKinds.meta(&1).id != "continue"))
   end
 
   defp offered_pivots(_ctx, _list_key), do: []
@@ -1112,9 +1112,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       Enum.filter(
         ctx.available,
         &(not EditorTree.pivot_plugin?(&1) and
-            not ExchangePairs.close?(&1.__plugin__().id) and
-            PluginRegistry.allowed_in?(&1, Draft.plugin_side(side)) and
-            (not ExchangePairs.opener?(&1.__plugin__().id) or list_key in ctx.opener_lists))
+            not ExchangePairs.close?(StepKinds.meta(&1).id) and
+            StepKinds.allowed_in?(&1, Draft.plugin_side(side)) and
+            (not ExchangePairs.opener?(StepKinds.meta(&1).id) or list_key in ctx.opener_lists))
       )
 
   # The one step that carries the note that body transformations are off
@@ -1212,7 +1212,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   def readable_step(id, plugin_id, settings)
       when is_binary(id) and id != "" and is_binary(plugin_id) do
-    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
+    with {:ok, plugin} <- StepKinds.fetch(plugin_id),
          [_ | _] = outputs <- plugin.outputs() do
       keys = output_keys(plugin, settings || %{})
 
