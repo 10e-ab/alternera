@@ -4,7 +4,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
   (`FlowExecutionMode`): the revision it ran on, read only, with the
   recorded outcomes and nothing run again; the Preview toggle runs the
   exchange through a revision picked (the draft, the current one, an
-  earlier one), kept in the address as `?execution_preview=`. An open
+  earlier one), kept in the address as `?execution_preview=` and held for
+  every pick and across the tab. An open
   draft is never drawn nor changed by As recorded.
 
   The pipeline holds a response cache: its execution was recorded as a
@@ -21,8 +22,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
 
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Pipelines.ResponseCacheStores
+  alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.PipelinesLive.FlowState
 
@@ -81,6 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
       response_body_size: 5,
       response_storage_type: :inline_text,
       response_content_type: "text/plain",
+      response_time_us: 3322,
       requested_at: DateTime.utc_now()
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -193,8 +198,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert heading(view) =~ "As recorded · rev #{pipeline.revision} ·"
 
     # The Close kept the response, as recorded; a dry run never stores.
-    assert "kept" in pills(view, "after/0")
-    refute "not kept" in pills(view, "after/0")
+    assert "stored" in pills(view, "after/0")
+    refute "not stored (preview)" in pills(view, "after/0")
     assert "miss" in pills(view, "before/0")
 
     # The current revision with no draft: the flow as opened, run again for nothing.
@@ -231,7 +236,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
 
     assert has_element?(view, "#pipeline-flow-execution-mode-preview[aria-checked='true']")
     assert heading(view) =~ "Preview · rev #{pipeline.revision} · on the exchange of"
-    assert "not kept" in pills(view, "after/0")
+    assert "not stored (preview)" in pills(view, "after/0")
     assert has_element?(view, "#pipeline-flow-inputs-button")
     assert has_element?(view, "#pipeline-flow-ignore-cache")
     assert match?({:ok, _}, flow(view).preview.dry)
@@ -240,8 +245,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     mode(view, "recorded")
 
     assert heading(view) =~ "As recorded · rev #{pipeline.revision}"
-    assert "kept" in pills(view, "after/0")
-    refute "not kept" in pills(view, "after/0")
+    assert "stored" in pills(view, "after/0")
+    refute "not stored (preview)" in pills(view, "after/0")
   end
 
   test "an execution of an earlier revision draws that one, and previews any",
@@ -255,7 +260,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert flow(view).revision.number == pipeline.revision
     assert FlowState.historical?(flow(view))
     assert heading(view) =~ "As recorded · rev #{pipeline.revision}"
-    assert "kept" in pills(view, "after/0")
+    assert "stored" in pills(view, "after/0")
     # Not the flow page's own revision callout: the bar says what is drawn.
     refute has_element?(view, "#pipeline-flow-revision")
 
@@ -275,7 +280,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert heading(view) =~ "Preview · rev #{pipeline.revision}"
     assert flow(view).revision.number == pipeline.revision
     assert match?({:ok, _}, flow(view).preview.dry)
-    assert "not kept" in pills(view, "after/0")
+    assert "not stored (preview)" in pills(view, "after/0")
     assert query_of(view) =~ "execution_preview=#{pipeline.revision}"
 
     # Another tab draws the flow as it was opened again.
@@ -305,7 +310,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     # As recorded: the saved revision, no draft.
     assert flow(view).draft == nil
     assert flow(view).drawn_from.name == pipeline.name
-    assert "kept" in pills(view, "after/0")
+    assert "stored" in pills(view, "after/0")
 
     # Preview offers the draft first.
     mode(view, "preview")
@@ -333,7 +338,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert stored.revision == pipeline.revision
   end
 
-  test "the preview choice is in the address: a reload shows it; another pick is As recorded",
+  test "the preview choice is in the address: a reload shows it; it holds for another pick and the tab",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     older = record(tenant, pipeline, exchange(tenant))
     record(tenant, pipeline, exchange(tenant))
@@ -349,8 +354,225 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     reloaded |> element("#pipeline-flow-execution-pick-#{older.id}") |> render_click()
     render_async(reloaded)
 
-    assert has_element?(reloaded, "#pipeline-flow-execution-mode-recorded[aria-checked='true']")
+    # Another execution is shown the same way (the address is unchanged).
+    assert has_element?(reloaded, "#pipeline-flow-execution-mode-preview[aria-checked='true']")
+
+    # So is the tab left and shown again.
+    render_click(reloaded, "details_tab", %{"tab" => "configuration"})
+    assert query_of(reloaded) =~ "execution_preview=current"
+    render_click(reloaded, "details_tab", %{"tab" => "executions"})
+    render_async(reloaded)
+    assert query_of(reloaded) =~ "execution_preview=current"
+    assert has_element?(reloaded, "#pipeline-flow-execution-mode-preview[aria-checked='true']")
+
+    # As recorded is dropped from the address and holds the same way.
+    mode(reloaded, "recorded")
     refute query_of(reloaded) =~ "execution_preview"
+    reloaded |> element("#pipeline-flow-execution-pick-#{older.id}") |> render_click()
+    assert has_element?(reloaded, "#pipeline-flow-execution-mode-recorded[aria-checked='true']")
+  end
+
+  test "a cache hit shows the Upstream skipped and no upstream time, though recorded applied",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    # As the runner recorded a hit before it skipped the pivot: the
+    # Upstream applied, its outputs the cache's answer.
+    hit = [
+      %{
+        "id" => "rc",
+        "plugin" => "response_cache",
+        "path" => "before/0",
+        "outcome" => "responded",
+        "time_us" => 41,
+        "summary" => %{
+          "cache" => %{"status" => "hit", "key" => "fixed"},
+          "status" => 200,
+          "skipped_to" => "after/0"
+        }
+      },
+      %{
+        "id" => "upstream",
+        "plugin" => "upstream",
+        "path" => "implementation/0",
+        "outcome" => "applied",
+        "summary" => %{"status" => 200},
+        "outputs" => %{"status" => 200, "headers" => %{}}
+      }
+    ]
+
+    record(tenant, pipeline, exchange(tenant), %{summary: %{"steps" => hit}})
+    view = executions(conn, pipeline)
+
+    refute "applied" in pills(view, "implementation/0")
+    assert "skipped" in pills(view, "implementation/0")
+    assert AlterneraProxyWeb.PipelinesLive.FlowTimings.build(flow(view)).upstream_us == nil
+
+    # Its details: the outputs are Before's answer; no times of its own and
+    # no preview controls, as nothing runs.
+    render_hook(view, "select_node", %{"path" => "implementation/0"})
+    assert has_element?(view, "[id$='-outputs']", "the answer Before gave")
+    refute has_element?(view, "[id$='-timing']")
+    refute has_element?(view, "[id$='-upstream-call']")
+    refute has_element?(view, "[id$='-own-response']")
+
+    # The cache's hit shows the answer it gave: the exchange's own response.
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    assert has_element?(view, "[id$='-own-response']", "The answer it gave")
+    assert has_element?(view, "[id$='-own-response']", "fresh")
+    assert has_element?(view, "[id$='-own-response'] dl", "content-type")
+    # The headers folded, the body open, each behind its own toggle.
+    assert has_element?(view, "[id$='-own-exchange-headers-fold'].hidden")
+    assert has_element?(view, "[id$='-own-exchange-headers-fold-toggle'][aria-expanded='false']")
+    assert has_element?(view, "[id$='-own-exchange-body-fold']:not(.hidden)")
+  end
+
+  test "an Upstream that ran shows the body it sent",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    upstream = %{
+      "id" => "upstream",
+      "plugin" => "upstream",
+      "path" => "implementation/0",
+      "outcome" => "applied",
+      "summary" => %{"status" => 200},
+      "outputs" => %{"status" => 200, "headers" => %{}}
+    }
+
+    record(tenant, pipeline, exchange(tenant), %{summary: %{"steps" => @kept_steps ++ [upstream]}})
+
+    view = executions(conn, pipeline)
+    render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+    assert has_element?(view, "[id$='-own-response']", "fresh")
+    # Its status once, as an output, not again in its summary.
+    assert has_element?(view, "[data-output='status']")
+    refute has_element?(view, "[data-summary='status']")
+  end
+
+  test "a Response cache step shows what its store holds now under the key the run looked up",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    hit = %{
+      "id" => "rc",
+      "plugin" => "response_cache",
+      "path" => "before/0",
+      "outcome" => "responded",
+      "summary" => %{"cache" => %{"status" => "hit", "key" => "fixed"}, "skipped_to" => "after/0"}
+    }
+
+    record(tenant, pipeline, exchange(tenant), %{summary: %{"steps" => [hit]}})
+
+    [%{ref: ref}] =
+      ResponseCacheStores.caches(to_string(pipeline.id), Flow.sections(pipeline))
+
+    :ok =
+      Store.put(
+        tenant.id,
+        ref,
+        "fixed",
+        %{
+          "status" => 200,
+          "headers" => [["content-type", "application/json"]],
+          "body" => ~s({"rate":1}),
+          "trailers" => []
+        },
+        kind: :response
+      )
+
+    before = Store.stats(tenant.id, ref)
+    view = executions(conn, pipeline)
+    render_hook(view, "select_node", %{"path" => "before/0"})
+
+    assert view |> element("[id$='-cache-entry-body-code']") |> render() =~ "&quot;rate&quot;: 1"
+    # Looking counts no hit: the store's counters are the traffic's.
+    assert Store.stats(tenant.id, ref).hits == before.hits
+
+    {:ok, true} = Store.delete(tenant.id, ref, "fixed")
+    view |> element("[id$='-cache-entry-refresh']") |> render_click()
+
+    assert has_element?(
+             view,
+             "[id$='-cache-entry-none']",
+             "Nothing is cached under this key now."
+           )
+  end
+
+  test "a recording of a hit of the cache around Upstream shows the Upstream skipped" do
+    steps = [
+      %{
+        "id" => "rc",
+        "type" => "cache",
+        "path" => "implementation/0",
+        "outcome" => "responded",
+        "cache" => %{"status" => "hit", "key" => "fixed"}
+      },
+      %{
+        "id" => "up",
+        "plugin" => "upstream",
+        "path" => "implementation/0/0",
+        "outcome" => "applied",
+        "summary" => %{"status" => 200}
+      }
+    ]
+
+    assert FlowState.answered_on_request(steps) == "the cache answered"
+
+    assert [_cache, %{"outcome" => "skipped", "summary" => %{"reason" => "the cache answered"}}] =
+             FlowState.pivot_skipped(steps)
+
+    # A cache container elsewhere wraps other steps: its hit answers nothing.
+    elsewhere = [%{hd(steps) | "path" => "before/0"} | tl(steps)]
+    assert FlowState.answered_on_request(elsewhere) == nil
+    assert FlowState.pivot_skipped(elsewhere) == elsewhere
+  end
+
+  test "a Response cache step on a named store reads the entry under the cache's own key",
+       %{conn: conn, tenant: tenant} do
+    named =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Named cache #{System.unique_integer([:positive])}",
+          host_pattern: "as-recorded-#{tenant.id}.example.test",
+          priority: 60,
+          enabled: true,
+          before: [
+            %{
+              "id" => "rc",
+              "plugin" => "response_cache",
+              "settings" => %{"key" => "fixed", "store" => "rates"}
+            }
+          ],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          after: [%{"id" => "rc-close", "plugin" => "close", "settings" => %{"of" => "rc"}}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    hit = %{
+      "id" => "rc",
+      "plugin" => "response_cache",
+      "path" => "before/0",
+      "outcome" => "responded",
+      "summary" => %{"cache" => %{"status" => "hit", "key" => "fixed"}, "skipped_to" => "after/0"}
+    }
+
+    record(tenant, named, exchange(tenant), %{summary: %{"steps" => [hit]}})
+    ref = {:named, "rates"}
+
+    :ok =
+      Store.put(
+        tenant.id,
+        ref,
+        Store.CacheKey.entry_key(ref, "rc", "fixed"),
+        %{"status" => 200, "headers" => [], "body" => "named body", "trailers" => []},
+        kind: :response
+      )
+
+    view = executions(conn, named)
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    assert view |> element("[id$='-cache-entry-body-code']") |> render() =~ "named body"
   end
 
   test "a step that failed in a body phase says why in its box",
@@ -390,7 +612,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert again.revision.number == pipeline.revision
     assert again.executions.home == drawn.executions.home
     assert again.drawn_from == drawn.drawn_from
-    assert "kept" in pills(view, "after/0")
+    assert "stored" in pills(view, "after/0")
   end
 
   test "an execution with no revision lays its outcomes over the pipeline as it is",
@@ -408,7 +630,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
 
     assert has_element?(view, "#pipeline-flow-recorded-gap", "recorded before revisions")
     assert has_element?(view, "#pipeline-flow-recorded-gap-unplaced", "gone")
-    assert "kept" in pills(view, "after/0")
+    assert "stored" in pills(view, "after/0")
     assert FlowState.view_only?(flow(view))
   end
 end

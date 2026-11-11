@@ -324,9 +324,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
   defp upstream_uncallable(_upstream), do: "No request to call the upstream with"
 
   # What a node's controls are: a step of this pipeline that reaches
-  # outside, the Upstream step, or none.
+  # outside, the Upstream step, or none; none As recorded, which runs
+  # nothing (`FlowState.recorded_view?/1`).
   defp kind(flow, %{kind: :step, pipeline_id: pipeline_id} = node) do
     cond do
+      FlowState.recorded_view?(flow) -> nil
       pipeline_id != to_string(flow.pipeline.id) or not is_binary(node.step_id) -> nil
       node.plugin == "upstream" -> :upstream
       side_effect?(node.plugin) -> :outside

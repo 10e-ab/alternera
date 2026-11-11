@@ -7,6 +7,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
   same masking, peeking and body controls (`Workbench.ExchangeDetails`),
   opened on the request's groups or the response's and the rest folded.
 
+  With `own_response` it shows only the exchange's own response, the one
+  before the pipelines' response steps (the response body columns;
+  `RewrittenBodyComponents` keeps a rewrite apart, `OriginalResponse` the
+  headers a step changed): `:upstream`, the body, for the Upstream step's
+  details, whose status and headers are its outputs; `:cache`, the
+  status, headers (masked as the details mask them) and body, for a
+  response cache's hit, the answer it gave.
+
   The exchange is read once per exchange, as the viewer in the flow's
   tenant (`Live.Shared.ExchangeDetail.load/3`). The details' create items
   (a test, a pipeline from the exchange) are not offered here; the
@@ -17,7 +25,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
 
   require Logger
 
+  import AlterneraProxyWeb.Components.AlterneraDetailsView,
+    only: [body_display: 1, details_kv_list: 1]
+
   import AlterneraProxyWeb.Components.HttpExchangeComponents, only: [http_exchange_details: 1]
+
+  alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.Proxy.OriginalResponse
+  alias AlterneraProxyWeb.Components.HttpExchangeComponents
 
   alias AlterneraProxyWeb.Components.HttpExchangeDetailsGroups
   alias AlterneraProxyWeb.Live.Shared.ExchangeDetail
@@ -37,6 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
       socket
       |> assign(assigns)
       |> assign_new(:return_to, fn -> nil end)
+      |> assign_new(:own_response, fn -> nil end)
 
     socket =
       if first?,
@@ -65,6 +81,62 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
   end
 
   @impl true
+  def render(%{own_response: kind} = assigns) when kind in [:upstream, :cache] do
+    assigns =
+      assign(assigns,
+        # The panel's small type, as the step's recorded entry above.
+        fold_class: "text-xs font-medium text-gray-700 dark:text-gray-300",
+        head: if(kind == :cache and assigns.exchange, do: own_head(assigns)),
+        no_body:
+          if(kind == :cache, do: "The answer had no body.", else: "The upstream sent no body.")
+      )
+
+    ~H"""
+    <%!-- data-place-private: recorded traffic (assets/js/assistant_place.js). --%>
+    <div id={@id} class="alternera-flow-exchange text-sm" data-place-private>
+      <p :if={@error} class="text-xs text-gray-500 dark:text-gray-400">{@error}</p>
+      <%= if @exchange do %>
+        <%= if @head do %>
+          <%!-- In the type of the Headers and Body labels below. --%>
+          <p id={"#{@id}-status"} class="text-xs text-gray-700 dark:text-gray-300">
+            <span class="font-medium">Status:</span>
+            <span class="tabular-nums">{@head.status}</span>
+          </p>
+          <%!-- Folded, as the Upstream's headers are among its outputs. --%>
+          <.details_kv_list
+            :if={@head.headers != %{}}
+            items={@head.headers}
+            id={"#{@id}-headers"}
+            label="Headers"
+            region_label="Headers of the answer"
+            show_filter_buttons={false}
+            fold={:closed}
+            fold_class={@fold_class}
+          />
+        <% end %>
+        <.body_display
+          :if={HttpExchangeComponents.has_response_body?(@exchange)}
+          record={@exchange}
+          tenant_id={@tenant_id}
+          body_type="response"
+          id={"#{@id}-body"}
+          body_id={"#{@id}-body-content"}
+          target={@myself}
+          fold={:open}
+          fold_class={@fold_class}
+        />
+        <p
+          :if={not HttpExchangeComponents.has_response_body?(@exchange)}
+          id={"#{@id}-no-body"}
+          class="text-xs text-gray-500 dark:text-gray-400"
+        >
+          {@no_body}
+        </p>
+      <% end %>
+    </div>
+    """
+  end
+
   def render(assigns) do
     assigns =
       assign(assigns,
@@ -94,6 +166,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
       />
     </div>
     """
+  end
+
+  # The head of the exchange's own response, before the response steps:
+  # the headers a step changed are kept as they were (`OriginalResponse`),
+  # else the recorded ones are; masked under the tenant's list.
+  defp own_head(%{exchange: exchange} = assigns) do
+    stored = Map.get(exchange, :original_response) || %{}
+    headers = OriginalResponse.headers_of_exchange(exchange) || exchange.response_headers || %{}
+
+    %{
+      status: stored["status"] || stored[:status] || exchange.status_code,
+      headers:
+        Map.new(headers, fn {name, value} ->
+          if DataMasker.config_masked_key?(
+               to_string(name),
+               assigns.masking_enabled,
+               assigns.mask_headers
+             ),
+             do: {name, DataMasker.mask_value()},
+             else: {name, value}
+        end)
+    }
   end
 
   # The Pipelines group's All steps the Workbench hook did not catch (no

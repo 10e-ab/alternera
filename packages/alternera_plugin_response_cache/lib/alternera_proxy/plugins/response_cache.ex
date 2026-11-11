@@ -174,8 +174,9 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
       {_miss_or_bypass, reason, info} when reason in @quiet ->
         {:ok, [], %{cache: info}}
 
-      {_miss_or_bypass, _reason, info} ->
-        {:hold, {:bypass, opts}, %{cache: info}}
+      # A dry run's miss says `dry_run` as the write it skipped.
+      {_miss_or_bypass, reason, info} ->
+        {:hold, {:bypass, opts, reason || Map.get(info, :skipped_write)}, %{cache: info}}
     end
   end
 
@@ -198,8 +199,14 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
     :ok
   end
 
-  def leave({:bypass, opts}, {:response, _status, _headers}, _context),
-    do: {:ok, status_writes(opts, "bypass"), %{cache: %{status: "bypass"}}}
+  # Why nothing was stored is the lookup's reason (a preview's `dry_run`,
+  # a method, credentials), which the Close says (`CacheOutcome`).
+  def leave({:bypass, opts, reason}, {:response, _status, _headers}, _context) do
+    cache =
+      if reason, do: %{status: "bypass", reason: to_string(reason)}, else: %{status: "bypass"}
+
+    {:ok, status_writes(opts, "bypass"), %{cache: cache}}
+  end
 
   def leave(_held, _outcome, _context), do: :ok
 

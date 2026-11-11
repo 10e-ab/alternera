@@ -44,8 +44,9 @@ a flight then) and a pipeline test reads and writes its own store.
 * a fill is held, `{:hold, {:fill, fill, opts}, %{cache: info}}`;
 * a bypass of a request the cache does not apply to (`method`,
   `unavailable`, `test_run`) is `{:ok, [], %{cache: info}}`, nothing held;
-* any other miss or bypass is held as `{:bypass, opts}`, so its Close can
-  say so.
+* any other miss or bypass is held as `{:bypass, opts, reason}`, so its
+  Close can say so, with the lookup's reason (`dry_run` in a preview,
+  `authorization`, `key_unresolved`, …) in its `cache` summary.
 
 `leave/3` at the Close gives a fill to `ResponseCache.keep/3` with the
 exchange there and the head as it reached After: a kept one comes back as

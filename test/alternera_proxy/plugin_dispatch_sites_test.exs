@@ -64,6 +64,11 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # (60006a122): only a Request step records an outbound call.
     "lib/alternera_proxy_web/live/pipelines_live/flow_components.ex" => 2,
     "lib/alternera_proxy_web/live/pipelines_live/flow_graph.ex" => 1,
+    # In the cache now and The answer it gave: a Response cache step is one
+    # of the two nodes that answer from a cache (the other the cache
+    # container around Upstream, known by its kind). A callback saying a
+    # step answers from a store it names would replace it.
+    "lib/alternera_proxy_web/live/pipelines_live/flow_state.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_runs.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_test_editing.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/plugins/call_editor.ex" => 3,

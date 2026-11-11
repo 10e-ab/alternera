@@ -114,6 +114,7 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
     back = response_back(p, request, applied)
     assert "inside" in ran(back) and "below" in ran(back)
     assert back.message.headers["X-Below"] == "yes"
+    assert %{outcome: :applied, summary: %{status: 200}} = pivot_of(back)
 
     {hit, applied} = request_side(p)
 
@@ -138,7 +139,16 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
     assert "below" in ran(served)
     refute "inside" in ran(served)
     refute "rc-close" in ran(served)
+
+    # The upstream never ran: skipped, its outputs the answer After reads.
+    assert %{outcome: :skipped, summary: %{reason: "Before answered"}, outputs: outputs} =
+             pivot_of(served)
+
+    assert outputs["status"] == 200
   end
+
+  defp pivot_of(result),
+    do: result.outcomes |> List.flatten() |> Enum.find(&(&1.id == "up"))
 
   test "the request side's own answer is kept with its body", %{tenant: t} do
     respond = %{

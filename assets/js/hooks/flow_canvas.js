@@ -648,7 +648,10 @@ export default {
   // range as its time_range, in the Workbench alone
   // (see the top); the flow page's server keeps its own.
   syncTab() {
-    if (this.el.dataset.syncUrl !== "browser") return;
+    // Its own attribute: `data-sync-url` is off while a layout cannot be
+    // picked (Executions showing an execution), and the tab, its range and
+    // what it previews against are written all the same.
+    if (this.el.dataset.syncTab !== "browser") return;
     const tab = this.el.dataset.pipelineTab || null;
     const url = new URL(window.location.href);
     const before = url.search;
@@ -661,9 +664,6 @@ export default {
         if (value) url.searchParams.set(name, value);
         else url.searchParams.delete(name);
       });
-    } else {
-      // What Executions previewed against is that tab's alone.
-      url.searchParams.delete("execution_preview");
     }
     if (url.search === before) return;
 

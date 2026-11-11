@@ -336,11 +336,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       Map.merge(read, %{
         picked: kept_pick(state),
         arrived: arrived(state),
-        panel: :selection
+        panel: :selection,
+        # As recorded or Preview, as last chosen (`FlowExecutionMode`).
+        mode: kept_mode(state)
       })
 
     ensure_pick(%{state | details_tab: :executions, selected: nil, executions: executions}, user)
   end
+
+  defp kept_mode(%{executions: %{mode: mode}}), do: mode
+  defp kept_mode(_state), do: :recorded
 
   # One execution is always picked: the one held, the exchange the preview
   # shows, else the newest row. None only with nothing to pick. What is
@@ -401,14 +406,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     if offered?(state, id) do
       source = if id == FlowState.linked_exchange_id(state), do: "source", else: "selected"
 
-      # Another execution starts As recorded (`FlowExecutionMode`): the
-      # preview reads its exchange without a dry run, then the revision it
-      # ran on is drawn.
+      # Another execution is shown as the last one was (`FlowExecutionMode`):
+      # As recorded draws the revision it ran on, a Preview runs it through
+      # the revision picked.
       state
       |> FlowState.open_exchange(id)
       |> then(
         &update_in(&1.executions, fn shown ->
-          Map.merge(shown, %{picked: id, panel: :execution, mode: :recorded})
+          Map.merge(shown, %{picked: id, panel: :execution})
         end)
       )
       |> FlowState.set_preview_source(source, user)

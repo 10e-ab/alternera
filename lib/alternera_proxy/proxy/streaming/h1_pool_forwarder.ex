@@ -1407,9 +1407,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp send_pipeline_answer(state, parsed, stop, acc0, drained?) do
-    {parsed, status, headers, served_body} = pipeline_answer_after_steps(state, parsed, stop)
+    {parsed, status, headers, served_body, {own_headers, own_body}} =
+      pipeline_answer_after_steps(state, parsed, stop)
+
     keep_alive? = parsed.keep_alive? and drained?
     wire_body = if answer_has_body?(parsed.method, status), do: served_body, else: <<>>
+    # The answer's own body is recorded, as an upstream's is: what the
+    # After steps made of it is in `rewritten_bodies` (`MockResponseSteps`).
+    own_body = if wire_body == <<>>, do: <<>>, else: own_body
     trailers = if wire_body == <<>>, do: [], else: answer_trailers(stop)
     {wire_headers, acc0} = spy_on_answer(state, parsed, acc0, status, headers, wire_body)
 
@@ -1428,7 +1433,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # links a rewritten body it keeps (`Recording.emit/2`), is emitted.
     sent =
       try do
-        {sent, acc} = send_answer(state, payload, acc, wire_body)
+        {sent, acc} = send_answer(state, payload, acc, wire_body, {own_headers, own_body})
 
         acc
         |> Recording.capture_response_trailers(trailers)
@@ -1660,13 +1665,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp answer_has_body?(_method, _status), do: true
 
-  # `{parsed, status, headers, body}` to send for a stop, the meta carrying
-  # what the recorder writes. An answer runs every applied pipeline's On
-  # response, which may answer or fail in turn.
+  # `{parsed, status, headers, body to send, {head, body} to record}` for a stop,
+  # the meta carrying what the recorder writes. An answer runs every
+  # applied pipeline's On response, which may answer or fail in turn; the
+  # body recorded is the answer's own, before those steps (the second
+  # answer's, when one answered again), as `H2HolderCodec` records it.
   defp pipeline_answer_after_steps(state, parsed, stop) do
     meta = meta_of(parsed)
 
-    {meta, stop, answer} =
+    {meta, stop, answer, own_body} =
       case LocalAnswer.for_stop(stop) do
         {:respond, answer} ->
           {meta, headers, body} =
@@ -1679,17 +1686,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
             )
 
           case LocalAnswer.for_stop(PipelineHook.stop(meta.exchange)) do
-            nil -> {meta, stop, %{answer | headers: headers, body: body}}
-            {_kind, second} -> {meta, PipelineHook.stop(meta.exchange), second}
+            nil ->
+              {meta, stop, %{answer | headers: headers, body: body},
+               {answer.headers, answer.body}}
+
+            {_kind, second} ->
+              {meta, PipelineHook.stop(meta.exchange), second, {second.headers, second.body}}
           end
 
         {:fail_closed, answer} ->
-          {meta, stop, answer}
+          {meta, stop, answer, {answer.headers, answer.body}}
       end
 
     report_fail_closed(state, stop)
     parsed = Map.put(parsed, :metadata, LocalAnswer.put_recording(meta, stop))
-    {parsed, answer.status, answer.headers, answer.body}
+    {parsed, answer.status, answer.headers, answer.body, own_body}
   end
 
   # A forward-side pipeline failed a Request step's call with nothing to
@@ -4669,6 +4680,83 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     trailers
     |> reject_forbidden_octets()
     |> Enum.map(fn {k, v} -> [to_string(k), ": ", to_string(v), "\r\n"] end)
+  end
+
+  # Sends the answer and records `own_body`, the answer's own body: when
+  # it is what goes out, as it goes out; else the bytes are sent unrecorded
+  # and the own body is recorded, a body in a file as it is read. Never
+  # both: the recording's decompressor is a zlib stream, which one body
+  # must start and finish alone.
+  # The own body is decoded by its own head's coding, and the size
+  # reported is what went out.
+  defp send_answer(state, payload, acc, wire_body, {_own_headers, own_body})
+       when own_body === wire_body,
+       do: send_answer(state, payload, acc, wire_body)
+
+  defp send_answer(state, payload, acc, wire_body, {own_headers, own_body}) do
+    case send_unrecorded(state, payload) do
+      :ok ->
+        acc =
+          acc
+          |> Recording.decode_response_as(mock_resp_headers_list(own_headers))
+          |> capture_own_body(own_body)
+          |> Recording.put_response_wire_size(body_bytes(wire_body))
+
+        {:ok, acc}
+
+      error ->
+        {error, acc}
+    end
+  end
+
+  defp send_unrecorded(state, {:stream, head, {pieces, frame, last}}) do
+    with :ok <- send_inbound(state, head),
+         :ok <- Enum.reduce_while(pieces, :ok, &send_piece(state, frame, &1, &2)) do
+      if last != [], do: send_inbound(state, last), else: :ok
+    end
+  rescue
+    # A body file that cannot be read (`Body.stream/2` raises): the head is
+    # out, so the response can only be cut off; the connection closes.
+    error in File.Error ->
+      Logger.error(
+        "[H1PoolForwarder] an answer's body could not be read: #{Exception.message(error)}"
+      )
+
+      {:error, {:body_unreadable, error.reason}}
+  end
+
+  defp send_unrecorded(state, bytes), do: send_inbound(state, bytes)
+
+  defp send_piece(state, frame, piece, :ok) do
+    case send_inbound(state, frame.(piece)) do
+      :ok -> {:cont, :ok}
+      error -> {:halt, error}
+    end
+  end
+
+  defp capture_own_body(acc, {:file, _path, _size} = body) do
+    body |> Body.stream() |> Enum.reduce(acc, &Recording.capture_response_data(&2, &1))
+  rescue
+    error in File.Error ->
+      Logger.error(
+        "[H1PoolForwarder] an answer's own body could not be read for the recording: " <>
+          Exception.message(error)
+      )
+
+      acc
+  end
+
+  defp capture_own_body(acc, {:inline, bytes}), do: Recording.capture_response_data(acc, bytes)
+
+  defp capture_own_body(acc, bytes) when is_binary(bytes),
+    do: Recording.capture_response_data(acc, bytes)
+
+  defp capture_own_body(acc, other) do
+    Logger.warning(
+      "[H1PoolForwarder] an answer's own body not recorded: #{inspect(other, limit: 5)}"
+    )
+
+    acc
   end
 
   # Sends an answer and records its body as it goes: a binary at once, a

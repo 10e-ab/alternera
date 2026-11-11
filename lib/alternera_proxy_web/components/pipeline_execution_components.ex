@@ -2288,7 +2288,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         <.step_values
           :if={row.outputs != []}
           id={"#{@id}-#{row.position}-outputs"}
-          label="Outputs"
+          label={row.outputs_label}
           data="data-output"
           values={row.outputs}
         />
@@ -2507,6 +2507,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         |> without_own_time(time_us)
         |> without_would_call()
         |> without_internal()
+        |> without_pivot_status(plugin, detail(step, :outputs))
         |> shown_summary()
         |> without_called(called)
         |> shown_urls(assigns.vars_scope),
@@ -2535,6 +2536,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         |> Enum.map(fn {name, _text} = entry ->
           folded_var(entry, Map.get(marks, name))
         end),
+      outputs_label: outputs_label(plugin, detail(step, :outcome), summary),
       outputs:
         step
         |> shown_outputs(assigns.vars_scope)
@@ -2543,6 +2545,36 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         end)
     }
   end
+
+  # A pivot's summary repeats the status its outputs show: once is enough.
+  defp without_pivot_status(summary, plugin, %{} = outputs)
+       when plugin in ["upstream", "continue"] and is_map(summary) do
+    if Map.has_key?(outputs, "status") or Map.has_key?(outputs, :status),
+      do: summary |> Map.delete(:status) |> Map.delete("status"),
+      else: summary
+  end
+
+  defp without_pivot_status(summary, _plugin, _outputs), do: summary
+
+  # A pivot skipped because the request side answered (`Runner`'s
+  # `record_pivot`) never ran: its outputs are that answer, which After
+  # reads as it would the upstream's. The label names who gave it, as the
+  # reason does.
+  defp outputs_label(plugin, outcome, summary)
+       when plugin in ["upstream", "continue"] and outcome in [:skipped, "skipped"] do
+    case summary_reason(summary) do
+      "the cache answered" -> "Outputs, the answer the cache gave:"
+      "Before answered" -> "Outputs, the answer Before gave:"
+      _other -> "Outputs, the answer it was given:"
+    end
+  end
+
+  defp outputs_label(_plugin, _outcome, _summary), do: "Outputs"
+
+  defp summary_reason(%{} = summary),
+    do: to_string(Map.get(summary, :reason) || Map.get(summary, "reason"))
+
+  defp summary_reason(_summary), do: nil
 
   defp step_response_outcome(step) do
     case phase_outcome(detail(step, :response)) do

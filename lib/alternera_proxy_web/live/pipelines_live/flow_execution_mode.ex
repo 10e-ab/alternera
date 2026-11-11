@@ -22,11 +22,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionMode do
       current revision is asked for, which is then read read only too. An
       earlier revision is read from its version (`FlowState.read_revision/5`).
 
-  Entering the tab (`enter/2`) and picking another execution
-  (`FlowExecutions.pick/3`) start in As recorded. `set_mode/3` and
+  The mode holds for every execution picked (`FlowExecutions.pick/3`) and
+  across leaving the tab and entering it again (`enter/2`, `reenter/3`),
+  a draft preview turning into the current revision's once the draft has
+  no unsaved changes; As recorded is the first. `set_mode/3` and
   `set_preview/3` are the toggle and the revision picked. The choice is in
-  the address as `?execution_preview=` (`url_params/1`, `put_params/3`):
-  `draft`, `current` or a revision, none for As recorded.
+  the address as `?execution_preview=` (`url_params/1`, `put_params/3`),
+  on any tab: `draft`, `current` or a revision, none for As recorded.
 
   A revision other than the flow's own replaces the state, as History draws
   one, keeping the viewer's switches and the tab's list; `home` remembers
@@ -62,7 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionMode do
   def enter(%{executions: %{} = executions} = state, user) do
     executions =
       Map.merge(executions, %{
-        mode: :recorded,
+        mode: still_offered(Map.get(executions, :mode) || :recorded, state),
         home: nil,
         drawn: nil,
         current: Map.get(state.pipeline, :revision),
@@ -79,16 +81,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionMode do
 
   def enter(state, _user), do: state
 
+  # The mode kept from before: a preview of a draft that has no unsaved
+  # changes any more previews the current revision.
+  defp still_offered({:preview, :draft}, %{draft: %{dirty?: true}}), do: {:preview, :draft}
+  defp still_offered({:preview, :draft}, _state), do: {:preview, :current}
+  defp still_offered(mode, _state), do: mode
+
   @doc """
   The tab entered again while it draws a revision of its own (`held`, the
   `executions` map before `FlowExecutions.enter/2` read the list again):
-  what it knew of the flow as opened stays, and the pick starts As
-  recorded, drawn again only when it ran on another revision.
+  what it knew of the flow as opened stays, and so does the mode; the
+  pick is drawn again only when it needs another revision.
   """
   @spec reenter(FlowState.t(), map(), term()) :: FlowState.t()
   def reenter(%{executions: %{} = executions} = state, held, user) do
     kept = Map.take(held, [:home, :drawn, :current, :home_draft?, :draft?, :revisions])
-    executions = executions |> Map.merge(kept) |> Map.put(:mode, :recorded)
+    executions = executions |> Map.merge(kept) |> Map.put(:mode, Map.get(held, :mode, :recorded))
     apply_mode(%{state | executions: executions}, user)
   end
 
@@ -190,11 +198,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionMode do
   defp offered?(executions, number),
     do: Enum.any?(executions.revisions || [], &(&1.revision == number))
 
-  @doc "The address's parameter for the mode: `\"\"` for As recorded, which it drops."
+  @doc """
+  The address's parameter for the mode, on any tab, so it is remembered
+  when Executions is left and shown again: `""` for As recorded, which it
+  drops.
+  """
   @spec url_params(FlowState.t()) :: %{String.t() => String.t()}
   def url_params(state) do
+    remembered =
+      case state do
+        %{executions: %{mode: mode}} -> mode
+        _none -> :recorded
+      end
+
     value =
-      case mode(state) do
+      case remembered do
         {:preview, which} -> to_string(which)
         :recorded -> ""
       end

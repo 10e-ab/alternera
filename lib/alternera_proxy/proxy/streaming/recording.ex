@@ -705,6 +705,28 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   end
 
   @doc """
+  The body about to be captured is not the one the captured head
+  describes: a pipeline's own answer, recorded as it was before the After
+  steps that rewrote what went out (`H1PoolForwarder`). Its decoder
+  follows `headers`, the answer's own head, in place of the one the
+  captured head started.
+  """
+  @spec decode_response_as(Accumulator.t(), [{term(), term()}]) :: Accumulator.t()
+  def decode_response_as(%Accumulator{} = acc, headers) do
+    finish_response_decompressor(acc)
+    headers = Enum.map(headers, fn {k, v} -> {to_string(k), to_string(v)} end)
+    maybe_init_response_decompressor(%{acc | response_decompressor: nil}, headers)
+  end
+
+  @doc """
+  The bytes that went out, as `emit/2` reports them, when the body
+  captured is not what was sent (`decode_response_as/2`).
+  """
+  @spec put_response_wire_size(Accumulator.t(), non_neg_integer()) :: Accumulator.t()
+  def put_response_wire_size(%Accumulator{} = acc, size) when is_integer(size) and size >= 0,
+    do: %{acc | response_wire_size: size}
+
+  @doc """
   Account for response bytes that crossed the wire but were never fed through
   `capture_response_data/2` — bridge paths forward body bytes directly to the
   peer socket and only hand the recorder a bounded prefix. Bumps the tee's

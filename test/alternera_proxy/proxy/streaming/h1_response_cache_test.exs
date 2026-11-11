@@ -251,6 +251,124 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseCacheTest do
     assert calls(up) == 1
   end
 
+  test "a hit an After body step rewrote records the cache's body as its own", %{tenant: t} do
+    rewritten_hit(t, @ok_head, ~s({"rate":1}))
+    assert {~s({"rate":1}), %{"response" => %{"text" => ~s({"rate":1}!)}}} = last_bodies(t.id)
+    # The size reported is what went out, the rewrite's.
+    assert last_size(t.id) == byte_size(~s({"rate":1}!))
+  end
+
+  test "a hit records the Upstream inside the cache as skipped, its outputs the answer",
+       %{tenant: t} do
+    pipeline!(t)
+    up = upstream(@ok_head, ~s({"rate":1}))
+
+    assert exchange(t, up) =~ "HTTP/1.1 200"
+    _ = last_row(t.id, 0)
+    assert exchange(t, up) =~ "HTTP/1.1 200"
+    assert %{answered_by: "cache"} = last_row(t.id, 1)
+
+    assert [miss, hit] = upstream_entries(t.id)
+    assert %{"outcome" => "applied", "summary" => %{"status" => 200}} = miss
+
+    assert %{
+             "outcome" => "skipped",
+             "summary" => %{"reason" => "the cache answered"},
+             "outputs" => %{"status" => 200}
+           } = hit
+  end
+
+  # The Upstream entry of each execution, oldest first.
+  defp upstream_entries(tenant_id, attempts \\ 100) do
+    {:ok, %{rows: rows}} =
+      AlterneraProxy.Repo.query(
+        "SELECT summary FROM pipeline_executions WHERE tenant_id = $1 ORDER BY id",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    entries =
+      for [%{"steps" => steps}] <- rows,
+          step <- steps,
+          step["id"] == "up",
+          do: step
+
+    cond do
+      length(entries) >= 2 ->
+        entries
+
+      attempts > 0 ->
+        Process.sleep(30)
+        upstream_entries(tenant_id, attempts - 1)
+
+      true ->
+        flunk("no Upstream entries recorded: #{inspect(rows)}")
+    end
+  end
+
+  defp last_size(tenant_id) do
+    {:ok, %{rows: [[size]]}} =
+      TrafficRepo.query(
+        "SELECT response_body_size FROM http_exchanges " <>
+          "WHERE tenant_id = $1 AND answered_by = 'cache' ORDER BY id DESC LIMIT 1",
+        [Ecto.UUID.dump!(tenant_id)]
+      )
+
+    size
+  end
+
+  test "a compressed hit an After body step rewrote is recorded decoded, the door alive",
+       %{tenant: t} do
+    rewritten_hit(t, @ok_head <> "\r\nContent-Encoding: deflate", :zlib.compress(~s({"rate":2})))
+    assert {~s({"rate":2}), %{"response" => %{"text" => ~s({"rate":2}!)}}} = last_bodies(t.id)
+  end
+
+  # A miss, then a hit, of a pipeline whose After appends "!" to the body.
+  defp rewritten_hit(t, head, body) do
+    t =
+      t
+      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: true},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(t.id, t)
+
+    after_step = %{
+      "id" => "bang",
+      "plugin" => "transform",
+      "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+    }
+
+    pipeline!(t, %{}, %{after: [after_step]})
+    up = upstream(head, body)
+
+    assert exchange(t, up) =~ "HTTP/1.1 200"
+    _ = last_row(t.id, 0)
+    assert exchange(t, up) =~ "HTTP/1.1 200"
+    assert calls(up) == 1
+    # The answer's own body is recorded, before After; the rewrite apart,
+    # as for an upstream's response.
+    assert %{status: 200, answered_by: "cache"} = last_row(t.id, 1)
+  end
+
+  defp last_bodies(tenant_id, attempts \\ 100) do
+    case TrafficRepo.query(
+           "SELECT response_text_body, rewritten_bodies FROM http_exchanges " <>
+             "WHERE tenant_id = $1 AND answered_by = 'cache' ORDER BY id DESC LIMIT 1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[body, %{} = rewritten]]}} ->
+        {body, rewritten}
+
+      _ when attempts > 0 ->
+        Process.sleep(30)
+        last_bodies(tenant_id, attempts - 1)
+
+      other ->
+        flunk("no rewritten exchange recorded: #{inspect(other)}")
+    end
+  end
+
   test "a POST, an Authorization and a Set-Cookie are not cached", %{tenant: t} do
     pipeline!(t)
     up = upstream(@ok_head, "x")

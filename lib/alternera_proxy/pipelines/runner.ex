@@ -2692,6 +2692,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
         st = %{st | ex: put_scope_outputs(st.ex, top_scope_key(pipeline), pivot.id, outputs)}
 
+        {outcome, summary} =
+          case answered_on_request(st.ex, pipeline) do
+            nil -> {:applied, %{status: Map.get(response, :status)}}
+            reason -> {:skipped, %{reason: reason}}
+          end
+
         add_outcomes(st, index, [
           %{
             id: pivot.id,
@@ -2700,8 +2706,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
             side: :response,
             phase: :response,
             plugin: Atom.to_string(pivot.kind),
-            outcome: :applied,
-            summary: %{status: Map.get(st.msg || %{}, :status)},
+            outcome: outcome,
+            summary: summary,
             error: nil,
             outputs: outputs
           }
@@ -2713,6 +2719,23 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp record_pivot(st, _pipeline, _index), do: st
+
+  # Why the pivot never ran, or nil: the pipeline's own request side
+  # answered (`answered_own`) and its After runs on that answer. A step of
+  # Before that skipped to After (`answered_below`: a Response cache hit, a
+  # Throttle or Circuit breaker), or the cache around Upstream that hit
+  # (`look_up_response/3`); an Implementation of own steps has no pivot.
+  # Its outputs still hold the answer, so After reads the same either way.
+  defp answered_on_request(%{answered_at: id, answered_own: true} = ex, pipeline)
+       when is_binary(id) do
+    cond do
+      id != pipeline_id(pipeline) -> nil
+      is_binary(Map.get(ex, :answered_below)) -> "Before answered"
+      true -> "the cache answered"
+    end
+  end
+
+  defp answered_on_request(_exchange, _pipeline), do: nil
 
   defp hold_key(pipeline_id, step_id), do: {:hold, pipeline_id, step_id}
 

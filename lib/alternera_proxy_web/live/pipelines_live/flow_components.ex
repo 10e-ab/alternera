@@ -274,6 +274,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-view={@state.pipeline.id}
       data-sync-url={FlowParallel.available?(@state) && @test_layout == :canvas && @sync_url}
       data-url-orientation={@url_orientation}
+      data-sync-tab={@sync_url}
       data-pipeline-tab={@state.details_tab != :configuration && @state.details_tab}
       data-time-window={
         @state.details_tab == :executions && Jason.encode!(FlowExecutions.shared_params(@state))
@@ -3872,6 +3873,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           current_user={@current_user}
         />
         <.live_result id={@id} node={@node} flow={@flow} />
+        <%!-- The exchange's own response, before the response steps: the
+               body the Upstream got (its entry holds the head only), or
+               the answer a response cache's hit gave. --%>
+        <%= if own = FlowState.own_response(@flow, @node) do %>
+          <section id={"#{@id}-own-response"}>
+            <h3 class="alternera-flow-details-heading">
+              {if own == :cache, do: "The answer it gave", else: "The body it sent"}
+            </h3>
+            <p class="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              {if own == :cache,
+                do: "From the cache, before any step after it changed it.",
+                else: "As the upstream sent it, before any step changed it."}
+            </p>
+            <.live_component
+              module={AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails}
+              id={"#{@id}-own-exchange"}
+              exchange_id={@flow.preview.exchange_id}
+              side={:response}
+              own_response={own}
+              tenant_id={@flow.tenant_id}
+              current_user={@current_user}
+            />
+          </section>
+        <% end %>
+        <%!-- A response cache's entry under the key the run shown looked
+               up, as the store holds it now. --%>
+        <%= if cache = FlowState.cache_entry_target(@flow, @node) do %>
+          <.live_component
+            module={AlterneraProxyWeb.PipelinesLive.FlowCacheEntry}
+            id={"#{@id}-cache-entry"}
+            tenant_id={@flow.tenant_id}
+            target={cache}
+          />
+        <% end %>
         <%!-- A step of another pipeline (a wrapper's, a callee's): what
                the preview exchange recorded of it; the dry run is this
                pipeline's alone. --%>
@@ -4175,12 +4210,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         step_us: (run && run.time_us) || 0,
         reductions: (run && run.reductions) || 0,
         pipeline_us: timings && timings.pipeline_us,
-        rows: if(timings, do: timings.rows, else: [])
+        rows: if(timings, do: timings.rows, else: []),
+        recorded?: FlowState.recorded_view?(assigns.flow),
+        # An Upstream the exchange never reached (a step of Before
+        # answered): the exchange's times are not its.
+        unreached?: unreached_upstream?(assigns.node, timings)
       )
 
     ~H"""
     <section
-      :if={@run || @pipeline_us || @rows != []}
+      :if={not @unreached? and (@run || @pipeline_us || @rows != [])}
       id={"#{@id}-timing"}
     >
       <h3 class="alternera-flow-details-heading">Timing</h3>
@@ -4200,7 +4239,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <:item :if={@reductions > 0} label="This step's reductions">
           <span class="tabular-nums">{FormatHelpers.format_reductions(@reductions)}</span>
         </:item>
-        <:item :if={@pipeline_us} label="This pipeline (dry run)">
+        <:item
+          :if={@pipeline_us}
+          label={if(@recorded?, do: "This pipeline", else: "This pipeline (dry run)")}
+        >
           <span class="tabular-nums">{FlowTimings.format(@pipeline_us)}</span>
         </:item>
         <:item :for={{label, us, title} <- @rows} label={label}>
@@ -4208,13 +4250,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </:item>
       </.alternera_detail_list>
       <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-        {if @run,
-          do: "This step's times are as the exchange recorded them: the dry run calls nothing.",
-          else: "The dry run calls nothing: the response times are the exchange's, as it ran."}
+        {timing_note(@run, @recorded?)}
       </p>
     </section>
     """
   end
+
+  defp timing_note(_run, true), do: "As the exchange recorded them."
+
+  defp timing_note(nil, false),
+    do: "The dry run calls nothing: the response times are the exchange's, as it ran."
+
+  defp timing_note(_run, false),
+    do: "This step's times are as the exchange recorded them: the dry run calls nothing."
+
+  # The exchange has a response time but none is the upstream's
+  # (`FlowTimings`' `upstream_us`): the request side answered. One with no
+  # response time at all (the upstream failed) keeps its section.
+  defp unreached_upstream?(%{pivot?: true}, %{upstream_us: nil, response_us: us})
+       when is_integer(us),
+       do: true
+
+  defp unreached_upstream?(_node, _timings), do: false
 
   defp step_run(%{plugin: "request", path: path}, %{} = timings),
     do: Map.get(timings.steps, path)

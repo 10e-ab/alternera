@@ -1307,7 +1307,7 @@ copies the address's `pipeline_layout` and `pipeline_tab` into a navbar
 link and a link to a flow at the click, the tab not onto a link naming an
 `exchange` or a `revision`.  `pipeline_tab` is kept the same way: in the
 Workbench `FlowCanvas.syncTab` writes the flow root's `data-pipeline-tab`
-to the browser's address in every layout (Configuration deletes it, and
+to the browser's address in every layout (`data-sync-tab="browser"`) (Configuration deletes it, and
 then `workbench:address`), and `PipelineFlowItem.load/2` opens the tab
 from `ctx.page_url`, unless its key names an exchange or a revision. A flow without Parallel or Text (an
 earlier revision) leaves the address alone. The session's echo of this
@@ -1380,8 +1380,8 @@ and the exchange open on entering is kept as `executions.arrived`, pinned over
 the list when the window does not hold it. A picked row becomes the
 opened exchange; it edits nothing, as History does. What the diagram
 shows of it is `PipelinesLive.FlowExecutionMode`'s, held in
-`executions.mode`. `:recorded` (As recorded), set on entering
-(`FlowExecutionMode.enter/2`) and by every pick, keeps the flow as
+`executions.mode`. `:recorded` (As recorded), the mode on first
+entering (`FlowExecutionMode.enter/2`), keeps the flow as
 opened when the execution ran on its current revision, it draws no draft
 and it is on the canvas; otherwise it reads the pipeline at the
 execution's `pipeline_revision` with `read_only: true`
@@ -1391,6 +1391,24 @@ the flow as opened follows later sends it there
 then opens no draft, `view_only?` stops `follow_draft/2` and
 `observe_draft/2`, and `FlowEditing.can_edit?/1`, `FlowRuns` and
 `FlowParallel.available?/1` refuse (the last for As recorded at all).
+A response cache node's details add `PipelinesLive.FlowCacheEntry`
+when `FlowState.cache_entry_target/2` finds the key the run shown
+recorded (its entry's `cache.key`). The component works out the store
+the drawn pipeline's cache reads (`FlowState.cache_ref/3`,
+`ResponseCacheStores.caches/2`) and reads the entry only when the
+sections, the step or the key change and on its refresh button, with
+`Store.peek/3`, which counts no hit or miss and does not mark the entry
+read, under the cache's own key in a named store (`CacheKey.entry_key/3`)
+and not at all in a secret one; a body in a file up to `in_memory_hold_max_bytes`, decoded with
+`PreviewUpstream.decoded_body/3`, the headers masked and folded as the
+answer's are (`details_kv_list` with `fold`).
+As recorded, `FlowState.own_response/2` adds `FlowExchangeDetails` with
+`own_response` to two nodes: an Upstream the run shown recorded as
+applied (`:upstream`, the exchange's own response body, the one before
+the pipelines, since the step's entry holds the head only), and a response
+cache it recorded as a hit (`:cache`, the answer it gave: the status and
+headers before the response steps, `OriginalResponse` when a step changed
+them, masked under the tenant's list, and the body).
 The preview keeps the exchange and
 its executions without a dry run (`FlowState.without_dry/1`, and
 `read_exchange` skips it while `FlowState.recorded_view?/1`);
@@ -1415,10 +1433,17 @@ dirty), the current revision and the newest 50 revisions
 is first chosen and selecting only each version's time and the revision
 out of its `changes`). The mode is
 `?execution_preview=` (`draft`, `current`, a number; none for As
-recorded): the page applies it after `?pipeline_tab=` and patches the
-address only after both, a Workbench tab reads it from the page's address
-on load and the `FlowCanvas` hook writes it with the time window
-(`shared_params/1`), removing it outside Executions. A revision other than
+recorded), kept on every tab (`url_params/1` reads `executions.mode`
+whatever the tab): the page applies it after `?pipeline_tab=` and patches
+the address only after both, a Workbench tab reads it from the page's
+address on load and the `FlowCanvas` hook writes it with the time window
+(`shared_params/1`), leaving it in place outside Executions. The mode
+holds for every pick (`FlowExecutions.pick/3` keeps it) and across
+leaving the tab (`FlowExecutions.enter/2` carries it, a draft preview
+turning into the current revision's once the draft has no unsaved
+changes). `syncTab` keys on `data-sync-tab` (the host's `sync_url`), not
+on `data-sync-url`, which is off while an execution is shown, when no
+layout can be picked. A revision other than
 the flow's own replaces the state as History's does, carrying the
 switches, the list, `can_write?`, `can_replay?` and `saved`;
 `executions.home` keeps the revision, layout and linked exchange the

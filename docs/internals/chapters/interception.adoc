@@ -3609,7 +3609,16 @@ step that returns its new body without extras gets that body as its
 Transform and a whole-body Script keep their result shapes.
 `record_pivot/3` keeps a Continue's or an Upstream's `status` and
 `headers`, at the start of its pipeline's response head phase, and
-records them on the pivot's outcome as `outputs`.
+records them on the pivot's outcome as `outputs`. When the pipeline's
+own request side answered and its After runs on that answer
+(`answered_own`, `answered_on_request/2`), the pivot never ran: its
+outcome is `skipped`, with the reason `Before answered` for a step of
+Before that skipped to After (`answered_below`: a Response cache hit, a
+Throttle or Circuit breaker) or `the cache answered` for a hit of the
+cache around Upstream, and its `outputs` still hold the answer's status
+and headers, so After reads the same either way. The flow's As recorded
+view shows a recording made before this as skipped too
+(`FlowState.pivot_skipped/1`) and puts no upstream time on the pivot.
 
 The runner keeps them in `ex.steps`, keyed `{pipeline_id, call_scope}`
 (`scope_key/1`: the frame's pipeline and `frame.scope`, the pipeline's
@@ -7671,6 +7680,16 @@ steps' outcomes on each execution (`StepOutcomes.record/3`,
 when a step changed them, and the rewritten body in `rewritten_bodies`.
 The exchange records the headers the client got and the mock's own body
 as the response body, the mock being that exchange's upstream.
+A pipeline's own answer (a Respond, a Response cache hit, a Throttle or
+Circuit breaker skipping to After) is recorded the same way at both
+doors: its own body, as it was before the After steps, is the response
+body, and what they made of it is in `rewritten_bodies`
+(`H2HolderCodec`'s `mock_response_steps/5` returns both bodies, as
+`H1PoolForwarder`'s `pipeline_answer_after_steps/3` does; when the two
+differ, `send_answer/5` sends the one unrecorded and records the other,
+a body in a file as it is read, decoded by the answer's own
+`Content-Encoding` (`Recording.decode_response_as/2`), with the size
+that went out as the response size (`Recording.put_response_wire_size/2`).
 
 [[mock-concurrency-limit]]
 ==== A mock's concurrency limit

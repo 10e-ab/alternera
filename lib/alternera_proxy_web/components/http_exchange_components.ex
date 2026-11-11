@@ -2913,7 +2913,9 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  defp has_response_body?(exchange) when is_map(exchange) do
+  @doc "Whether the exchange stored a response body of its own (the one before the pipelines)."
+  @spec has_response_body?(map() | nil) :: boolean()
+  def has_response_body?(exchange) when is_map(exchange) do
     storage_type = Map.get(exchange, :response_storage_type)
     body_size = Map.get(exchange, :response_body_size, 0) || 0
 
@@ -2929,7 +2931,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
-  defp has_response_body?(_), do: false
+  def has_response_body?(_), do: false
 
   @doc """
   Renders a badge indicating whether pipelines were applied to the exchange.

@@ -78,7 +78,7 @@ defmodule AlterneraProxy.Plugins.ResponseCacheContractTest do
     assert {:hold, held, %{cache: %{status: "miss", skipped_write: "dry_run"}}} =
              PluginTest.run_step(step, :request, @request, context)
 
-    assert {:ok, [], %{cache: %{status: "bypass"}}} =
+    assert {:ok, [], %{cache: %{status: "bypass", reason: "dry_run"}}} =
              PluginTest.release(step, held, {:response, 200, []}, %{
                response: %{status: 200, headers: []}
              })

@@ -98,19 +98,28 @@ defmodule AlterneraProxyWeb.Components.CacheOutcome do
 
   def step(_plugin, _outcome, _summary), do: nil
 
-  # A Close kept the response, or did not and says why.
+  # A Close stored the response, or did not and says why. A dry run (a
+  # preview, the match tester) never writes one, which says nothing about
+  # the response rules: it reads "not stored (preview)", not as refused.
   defp lookup(status, cache), do: %{outcome: status, label: status, note: note(status, cache)}
 
   defp close(outcome, status, cache) do
     cond do
       get(cache, :kept) == true ->
-        %{outcome: outcome, label: "kept", note: "kept the response (#{status})"}
+        %{outcome: outcome, label: "stored", note: "stored the response (#{status})"}
+
+      to_string(get(cache, :reason)) == "dry_run" ->
+        %{
+          outcome: "bypass",
+          label: "not stored (preview)",
+          note: "a preview never stores a response: on traffic the response rules decide"
+        }
 
       reason = get(cache, :reason) ->
-        %{outcome: "bypass", label: "not kept", note: "not kept: #{reason(reason)}"}
+        %{outcome: "bypass", label: "not stored", note: "not stored: #{reason(reason)}"}
 
       true ->
-        %{outcome: "bypass", label: "not kept", note: "nothing kept: the lookup was bypassed"}
+        %{outcome: "bypass", label: "not stored", note: "nothing stored: the lookup was bypassed"}
     end
   end
 

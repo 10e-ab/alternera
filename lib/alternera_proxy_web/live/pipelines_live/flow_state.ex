@@ -1748,6 +1748,115 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   end
 
   @doc """
+  What a node's details show of the exchange's own response, the one
+  before the pipelines (`FlowExchangeDetails`' `own_response`), As
+  recorded: `:upstream` for the Upstream step of the pipeline drawn that
+  the run shown recorded as applied (the body it sent; a skipped one never
+  reached the upstream), `:cache` for a response cache that run recorded
+  as a hit (the answer it gave), else nil.
+  """
+  @spec own_response(t(), map()) :: :upstream | :cache | nil
+  def own_response(%{pipeline: %{id: id}, preview: %{exchange_id: exchange_id}} = state, node)
+      when is_binary(exchange_id) do
+    with true <- to_string(Map.get(node, :pipeline_id)) == to_string(id),
+         true <- recorded_view?(state),
+         %{} = step <- recorded_step(state, node) do
+      cond do
+        Map.get(node, :plugin) == "upstream" and
+            to_string(step_field(step, :outcome)) == "applied" ->
+          :upstream
+
+        cache_node?(node) and cache_status(step) == "hit" ->
+          :cache
+
+        true ->
+          nil
+      end
+    else
+      _none -> nil
+    end
+  end
+
+  def own_response(_state, _node), do: nil
+
+  defp cache_status(step) do
+    case step_cache(step) do
+      %{} = cache -> to_string(step_field(cache, :status))
+      _none -> nil
+    end
+  end
+
+  # What a response cache recorded of its lookup: a Response cache step in
+  # its summary, the cache around Upstream beside it (`cache_container?/1`).
+  defp step_cache(step), do: get_in_field(step, :summary, :cache) || step_field(step, :cache)
+
+  # The run shown's entry of the node itself.
+  defp recorded_step(state, node) do
+    {_scope, local} = split_scope(node.path)
+
+    case recorded_steps(state, node) do
+      {:ran, _execution, steps} ->
+        Enum.find(steps, &(to_string(step_field(&1, :path)) == local))
+
+      _no_run ->
+        nil
+    end
+  end
+
+  @doc """
+  What a response cache node's In the cache now reads
+  (`FlowCacheEntry`): `%{pipeline_id, sections, step_id, key}`, the drawn
+  pipeline's saved sections and the key the run shown looked up (its
+  entry's `cache.key`), or nil for any other node, a node of another
+  pipeline, or a run that recorded no key. The store itself is worked out
+  by the component (`cache_ref/3`), once per pipeline and step, not on
+  each render.
+  """
+  @spec cache_entry_target(t(), map()) :: map() | nil
+  def cache_entry_target(%{pipeline: %{id: id}} = state, %{step_id: step_id} = node)
+      when is_binary(step_id) do
+    with true <- cache_node?(node),
+         true <- to_string(Map.get(node, :pipeline_id)) == to_string(id),
+         key when is_binary(key) <- recorded_cache_key(state, node) do
+      %{
+        pipeline_id: to_string(id),
+        sections: Flow.sections(state.pipeline),
+        step_id: step_id,
+        key: key
+      }
+    else
+      _none -> nil
+    end
+  end
+
+  def cache_entry_target(_state, _node), do: nil
+
+  @doc "The store a pipeline's response cache `step_id` reads (`ResponseCacheStores`), or nil."
+  @spec cache_ref(String.t(), map(), String.t()) :: term() | nil
+  def cache_ref(pipeline_id, sections, step_id) do
+    pipeline_id
+    |> ResponseCacheStores.caches(sections)
+    |> Enum.find_value(&(&1.id == step_id && &1.ref))
+  end
+
+  # A Response cache step, or the cache around Upstream (in Implementation,
+  # where it stands alone): a cache container elsewhere wraps other steps
+  # and answers with no response.
+  defp cache_node?(%{plugin: "response_cache"}), do: true
+  defp cache_node?(%{kind: :cache, path: "implementation/" <> _rest}), do: true
+  defp cache_node?(_node), do: false
+
+  defp recorded_cache_key(state, node) do
+    case recorded_step(state, node) do
+      %{} = step -> step |> step_cache() |> cache_key()
+      nil -> nil
+    end
+  end
+
+  defp cache_key(%{} = cache), do: step_field(cache, :key)
+  defp cache_key(_none), do: nil
+
+  @doc """
   Clears the entries of the saved pipeline's response caches on this
   instance (`Pipelines.ResponseCacheStores`), for a user who may write
   the pipeline, and runs the Preview again; the notice says how many were
@@ -2045,12 +2154,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         Enum.find_value(executions, fn execution ->
           case called_steps(execution_steps(execution), pipeline_id) do
             nil -> nil
-            steps -> {execution, steps}
+            steps -> {execution, pivot_skipped(steps)}
           end
         end)
 
       execution ->
-        {execution, execution_steps(execution)}
+        {execution, pivot_skipped(execution_steps(execution))}
+    end
+  end
+
+  @doc """
+  `steps` (one pipeline's recorded run) with its pivot (Upstream,
+  Continue) shown skipped when a step of its Before answered and its After
+  ran from below that step's Close (`skipped_to`, a Response cache hit, a
+  Throttle or Circuit breaker skipping to After). The runner records it so
+  (`Runner`'s `record_pivot`); a recording made before it did says
+  `applied`, with the answer as the pivot's outputs.
+  """
+  @spec pivot_skipped([map()]) :: [map()]
+  def pivot_skipped(steps) do
+    case answered_on_request(steps) do
+      nil -> steps
+      reason -> Enum.map(steps, &skip_pivot(&1, reason))
+    end
+  end
+
+  @doc """
+  Why the run's pivot never ran, as the runner says it (`Runner`'s
+  `record_pivot`), or nil: a step of Before answered, its After running
+  from below that step's Close, or the cache around Upstream hit.
+  """
+  @spec answered_on_request([map()]) :: String.t() | nil
+  def answered_on_request(steps) do
+    cond do
+      Enum.any?(steps, &before_answered?/1) -> "Before answered"
+      Enum.any?(steps, &(pivot_cache?(&1) and cache_status(&1) == "hit")) -> "the cache answered"
+      true -> nil
+    end
+  end
+
+  defp before_answered?(step) do
+    to_string(step_field(step, :outcome)) == "responded" and
+      String.starts_with?(to_string(step_field(step, :path)), "before/") and
+      is_binary(get_in_field(step, :summary, :skipped_to))
+  end
+
+  # The cache around Upstream records its lookup as an entry of its own
+  # (`type: cache`, its `cache` beside the summary), in Implementation,
+  # where it stands alone; a cache container elsewhere wraps other steps
+  # and its hit answers nothing.
+  defp pivot_cache?(step) do
+    to_string(step_field(step, :type)) == "cache" and
+      String.starts_with?(to_string(step_field(step, :path)), "implementation/")
+  end
+
+  defp skip_pivot(step, reason) do
+    pivot? =
+      to_string(step_field(step, :plugin)) in ["upstream", "continue"] and
+        String.starts_with?(to_string(step_field(step, :path)), "implementation/") and
+        to_string(step_field(step, :outcome)) == "applied"
+
+    cond do
+      not pivot? ->
+        step
+
+      Map.has_key?(step, "outcome") ->
+        %{step | "outcome" => "skipped", "summary" => %{"reason" => reason}}
+
+      true ->
+        %{step | outcome: :skipped, summary: %{reason: reason}}
+    end
+  end
+
+  defp get_in_field(step, key, inner) do
+    case step_field(step, key) do
+      %{} = map -> step_field(map, inner)
+      _none -> nil
     end
   end
 

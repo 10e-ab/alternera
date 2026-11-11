@@ -186,6 +186,43 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   defp counted(error, _tenant, _store_ref), do: error
 
+  @doc """
+  The entry of `key` as `lookup/3` gives it, for a viewer rather than the
+  traffic (the flow's In the cache now, `PipelinesLive.FlowCacheEntry`):
+  no hit or miss is counted and the entry is not marked read, so looking
+  at it changes neither the store's counters nor what eviction picks.
+  """
+  @spec peek(tenant(), store_ref(), String.t()) ::
+          {:ok, map()} | :miss | {:error, :store_invalid_value | :store_unavailable}
+  def peek(tenant, store_ref, key) do
+    with {:ok, {_t, _r, stored} = ets_key} <- ets_key(tenant, store_ref, key) do
+      case persistent(tenant, store_ref, key) do
+        {:persistent, name, settings} -> Persistent.lookup(tenant, name, stored, settings)
+        :memory -> on_owner(tenant, store_ref, key, :peek_here, [ets_key])
+      end
+    end
+  end
+
+  @doc false
+  # `peek/3` on the node that owns the key.
+  def peek_here(ets_key) do
+    now_ms = System.monotonic_time(:millisecond)
+
+    case :ets.lookup(Table.entries(), ets_key) do
+      [{^ets_key, entry, _last_read, _seq, expires_at, _indexed_at}] when expires_at >= now_ms ->
+        {:ok,
+         %{
+           value: entry.value,
+           kind: entry.kind,
+           bytes: entry.bytes,
+           age_s: div(max(now_ms - entry.written_at, 0), 1000)
+         }}
+
+      _absent_or_expired ->
+        :miss
+    end
+  end
+
   @doc false
   # `lookup/3` on the node that owns the key.
   def lookup_here(tenant, store_ref, ets_key) do

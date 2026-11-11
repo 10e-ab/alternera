@@ -61,13 +61,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
     recorded? = FlowState.recorded_view?(state)
     preview = if recorded?, do: Map.put(preview, :dry, nil), else: preview
     exchange = exchange(preview)
-    steps = step_runs(FlowState.recorded_steps(state))
+    recorded_steps = FlowState.recorded_steps(state)
+    steps = step_runs(recorded_steps)
 
     response_us = exchange && int(Map.get(exchange, :response_time_us))
 
+    # As recorded has no dry run to say the upstream was not reached: the
+    # request side's own answer says so (a Response cache hit).
+    reached? =
+      upstream_reached?(preview) and
+        not (recorded? and FlowState.answered_on_request(recorded_steps) != nil)
+
     %{
       response_us: response_us,
-      upstream_us: if(upstream_reached?(preview), do: response_us),
+      upstream_us: if(reached?, do: response_us),
       pipeline_us: if(recorded?, do: recorded_pipeline_us(state), else: pipeline_us(preview)),
       calls: Map.new(steps, fn {path, run} -> {path, run.outbound_us} end),
       steps: steps,

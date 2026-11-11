@@ -574,6 +574,15 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
     section something else folds (the `ReplayLayout` hook).
     """
 
+  attr :fold, :atom,
+    default: nil,
+    values: [nil, :open, :closed],
+    doc: "The label folds the list itself (`fold_js/1`, no hook), drawn open or closed."
+
+  attr :fold_class, :any,
+    default: "text-sm font-medium text-gray-700 dark:text-gray-300",
+    doc: "The fold toggle's title look, for a smaller panel."
+
   def details_kv_list(assigns) do
     ~H"""
     <style :type={AlterneraProxyWeb.ColocatedCSS} phx-no-format>/* The key is displayed with a trailing colon but must not carry one in the
@@ -592,9 +601,17 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       data-copy-line-sep={@copy_line_sep}
     >
       <div class="flex items-center justify-between">
-        <.section_toggle :if={@collapsible} title={@label} />
+        <.section_toggle :if={@collapsible and !@fold} title={@label} />
+        <.section_toggle
+          :if={@fold}
+          title={@label}
+          open={@fold == :open}
+          class={@fold_class}
+          id={"#{@id}-fold-toggle"}
+          click={fold_js("#{@id}-fold")}
+        />
         <span
-          :if={@label && !@collapsible}
+          :if={@label && !@collapsible && !@fold}
           class="text-sm font-medium text-gray-700 dark:text-gray-300"
         >
           {@label}:
@@ -618,9 +635,11 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         role="region"
         aria-label={@region_label || @label || "Details"}
         data-fold-body={@collapsible}
+        id={@fold && "#{@id}-fold"}
         class={[
           "mt-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-3 overflow-y-auto",
-          @max_height
+          @max_height,
+          @fold == :closed && "hidden"
         ]}
       >
         <dl class="text-xs space-y-1">
@@ -1308,6 +1327,15 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
     for a section something else folds (the `ReplayLayout` hook).
     """
 
+  attr :fold, :atom,
+    default: nil,
+    values: [nil, :open, :closed],
+    doc: "The label folds the body itself (`fold_js/1`, no hook), drawn open or closed."
+
+  attr :fold_class, :any,
+    default: "text-sm font-medium text-gray-700 dark:text-gray-300",
+    doc: "The fold toggle's title look, for a smaller panel."
+
   def body_display(assigns) do
     record_type = determine_body_record_type(assigns.record, assigns[:body_type])
 
@@ -1410,6 +1438,8 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         :if={@show_label}
         label={@label}
         collapsible={@collapsible}
+        fold={@fold}
+        fold_class={@fold_class}
         is_decompressed={@is_decompressed}
         show_copy={@show_copy}
         container_id={@container_id}
@@ -1421,7 +1451,12 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
 
       <div
         data-fold-body={@collapsible}
-        class={["mt-1", @fill_height && "flex-1 min-h-0 flex flex-col"]}
+        id={@fold && "#{@container_id}-fold"}
+        class={[
+          "mt-1",
+          @fill_height && "flex-1 min-h-0 flex flex-col",
+          @fold == :closed && "hidden"
+        ]}
       >
         <.body_truncation_warning
           :if={@is_truncated}
@@ -1588,13 +1623,23 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :peek_ref, :string, default: nil
   attr :peek_target, :any, default: nil
   attr :collapsible, :boolean, default: false
+  attr :fold, :atom, default: nil
+  attr :fold_class, :any, default: nil
 
   defp body_header(assigns) do
     ~H"""
     <div class="flex items-start justify-between">
       <span class="inline-flex items-center text-sm font-medium text-gray-700 dark:text-gray-300">
-        <.section_toggle :if={@collapsible} title={@label} />
-        <span :if={!@collapsible}>{@label}:</span>
+        <.section_toggle :if={@collapsible and !@fold} title={@label} />
+        <.section_toggle
+          :if={@fold}
+          title={@label}
+          open={@fold == :open}
+          class={@fold_class}
+          id={"#{@container_id}-fold-toggle"}
+          click={fold_js("#{@container_id}-fold")}
+        />
+        <span :if={!@collapsible and !@fold}>{@label}:</span>
         <span
           :if={@is_decompressed}
           class="ml-1 text-xs text-blue-600 dark:text-blue-400"
@@ -1620,6 +1665,17 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
       </div>
     </div>
     """
+  end
+
+  @doc """
+  The `JS` a `fold` toggle runs: shows or hides `id`, and keeps its
+  button's (`<id>-toggle`) `aria-expanded` and chevron in step.
+  """
+  @spec fold_js(String.t()) :: JS.t()
+  def fold_js(id) do
+    JS.toggle_class("hidden", to: "##{id}")
+    |> JS.toggle_attribute({"aria-expanded", "true", "false"}, to: "##{id}-toggle")
+    |> JS.toggle_attribute({"data-open", "true"}, to: "##{id}-toggle .alternera-chevron")
   end
 
   @doc """

@@ -130,17 +130,23 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
   the chevron does not spin, and whatever folds the section (the `ReplayLayout`
   hook) finds the button by `data-section-toggle` and keeps `aria-expanded` and
   the chevron's `data-open` in step. `open` is how the server draws it, the
-  hook's default for that section. `class` is the title's look.
+  hook's default for that section. `class` is the title's look. With `click`
+  (`AlterneraDetailsView`'s `fold`) the button folds the section itself and
+  carries no `data-section-toggle`, so a hook around it leaves it alone.
   """
   attr :title, :string, required: true
   attr :open, :boolean, default: true
   attr :class, :any, default: "text-sm font-medium text-gray-700 dark:text-gray-300"
+  attr :id, :string, default: nil
+  attr :click, :any, default: nil, doc: "a `JS` that folds the section itself, with no hook"
 
   def section_toggle(assigns) do
     ~H"""
     <button
       type="button"
-      data-section-toggle
+      id={@id}
+      phx-click={@click}
+      data-section-toggle={is_nil(@click)}
       aria-expanded={to_string(@open)}
       class={["inline-flex items-center gap-1 rounded", @class]}
     >

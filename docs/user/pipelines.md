@@ -3901,11 +3901,10 @@ by picking. With a step selected, the right panel has two tabs,
 The bar over the diagram has a toggle, **As recorded** or **Preview**,
 and a line saying what is drawn:
 
-- **As recorded** (the default, each time you open the tab or pick
-  another execution): the pipeline at the revision that execution ran
+- **As recorded** (the default): the pipeline at the revision that execution ran
   on, read-only, with what was recorded and nothing run again. Each
   step's outcome and time, a response cache's hit or miss and whether
-  its Close kept the response, the wrappers and the called pipelines are
+  its Close stored the response, the wrappers and the called pipelines are
   the recording's; **Match** says the request matched (an execution
   keeps no condition's result); **Response** shows the status the client
   got; a step's box lists the values it wrote, and its details show its
@@ -3913,7 +3912,17 @@ and a line saying what is drawn:
   **Inputs** and the response cache switches are hidden: nothing runs.
   An execution recorded before revisions were kept, or at a revision no
   version holds any more, is laid over the pipeline as it is now, with a
-  note naming the recorded steps it has no place for.
+  note naming the recorded steps it has no place for. When a step in
+  **Before** answered (a response cache hit, a Throttle or Circuit breaker
+  skipping to After), or the cache around **Upstream** hit, **Upstream**
+  is **skipped**: its outputs are the
+  answer, which **After** reads as it would the upstream's. An
+  **Upstream** that ran shows, in its details, the body it sent, before
+  any step changed it, and a **Response cache** that hit shows the answer
+  it gave: its status, headers and body, before any step after it changed
+  them (**Response** has what the client got too). An older hit
+  recorded over HTTP/1.1 may show there the body After made of it, which
+  was recorded in its place.
 - **Preview** runs the exchange through a revision you pick in
   **Preview against**: your draft (when you have one open), the current
   revision, or an earlier one (newest first; the one the execution ran
@@ -3923,9 +3932,22 @@ and a line saying what is drawn:
   **Preview · rev 5 · on the exchange of ‹time›**. Wrappers are not run
   by a preview: drawn around it, each is marked **recorded**.
 
-The choice of revision stays in the address, so a reload or a link
-shows the same preview; picking another execution or opening the tab
-again starts **As recorded**. Your draft is never drawn or changed
+A **Response cache** step's details end with **In the cache now**: the
+entry its store holds under the key this execution looked up, with its
+age, size, status, headers and body, read again with the arrows. It is
+the entry as it is now, not the one the exchange got: it may have
+expired or been replaced since, and the cache keeps no link to the
+exchanges it served. Entries are kept on each proxy instance, so this is
+the one the instance serving the page holds. Looking at it counts no
+hit or miss in the store's counters on the [**Stores**](app:/pipelines?pipelines_tab=stores)
+tab and does not keep the entry from being evicted.
+
+**As recorded** or **Preview**, and the revision a preview runs
+through, stay in the address (`execution_preview`) and hold for every
+execution you pick, also after you leave the tab and come back, so a
+reload or a link shows the same view. A preview of your draft becomes a
+preview of the current revision once the draft has no unsaved changes.
+Your draft is never drawn or changed
 by **As recorded**, and leaving the tab draws the flow as you opened it.
 
 **Connect pipeline to this exchange**, in the right panel, stores the

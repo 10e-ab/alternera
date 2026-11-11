@@ -27,21 +27,27 @@ defmodule AlterneraProxyWeb.Components.CacheOutcomeTest do
              })
   end
 
-  test "its Close says whether it kept the response" do
-    assert %{outcome: "applied", label: "kept", note: "kept the response (miss)"} =
+  test "its Close says whether it stored the response" do
+    assert %{outcome: "applied", label: "stored", note: "stored the response (miss)"} =
              CacheOutcome.step("close", "applied", %{
                released: "rc",
                cache: %{status: "miss", kept: true}
              })
 
-    assert %{outcome: "bypass", label: "not kept", note: "not kept: store_when did not hold"} =
+    assert %{outcome: "bypass", label: "not stored", note: "not stored: store_when did not hold"} =
              CacheOutcome.step("close", "applied", %{
                released: "rc",
                cache: %{status: "bypass", reason: "store_when_false"}
              })
 
-    assert %{label: "not kept", note: "nothing kept: the lookup was bypassed"} =
+    assert %{label: "not stored", note: "nothing stored: the lookup was bypassed"} =
              CacheOutcome.step("close", "applied", %{cache: %{status: "bypass"}})
+
+    # A preview writes nothing, which is not the response rules refusing it.
+    assert %{label: "not stored (preview)", note: "a preview never stores" <> _} =
+             CacheOutcome.step("close", "applied", %{
+               cache: %{status: "bypass", reason: "dry_run", skipped_write: "dry_run"}
+             })
   end
 
   test "other steps, failures and a guard's Close are left alone" do
