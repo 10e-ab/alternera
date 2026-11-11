@@ -206,7 +206,8 @@ defmodule AlterneraProxy.Editing.DraftDiff do
           Enum.map(List.wrap(catches), &(&1 |> Map.delete("steps") |> strip()))
         end)
 
-      type when type in [:cache, :throttle, :circuit_breaker] ->
+      # An around naming no holding plugin too: a draft is not checked.
+      type when type in [:cache, :throttle, :circuit_breaker, :around] ->
         Map.delete(node, "steps")
     end
     |> strip()
