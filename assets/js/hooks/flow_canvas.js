@@ -661,6 +661,9 @@ export default {
         if (value) url.searchParams.set(name, value);
         else url.searchParams.delete(name);
       });
+    } else {
+      // What Executions previewed against is that tab's alone.
+      url.searchParams.delete("execution_preview");
     }
     if (url.search === before) return;
 

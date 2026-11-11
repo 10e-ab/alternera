@@ -27,6 +27,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
   alias AlterneraProxyWeb.Filters.RangeSelect
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTimings
@@ -366,6 +367,98 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
         <% end %>
       </div>
     </aside>
+    """
+  end
+
+  @doc """
+  What the diagram shows of the execution picked (`FlowExecutionMode`), in
+  the bar over it: the As recorded / Preview toggle, in Preview the
+  revision it runs through (Preview against), and a line naming what is
+  drawn: "As recorded · rev N · <time>" or "Preview · rev M · on the
+  exchange of <time>".
+  """
+  attr :id, :string, required: true, doc: "the flow's DOM id"
+  attr :flow, :map, required: true
+  attr :target, :any, default: nil
+  attr :current_user, :any, required: true
+
+  def mode_bar(assigns) do
+    assigns =
+      assign(assigns,
+        heading: FlowExecutionMode.heading(assigns.flow),
+        preview?: FlowExecutionMode.preview?(assigns.flow)
+      )
+
+    ~H"""
+    <div :if={@heading} id={"#{@id}-execution-mode-bar"} class="flex flex-wrap items-center gap-2">
+      <div
+        id={"#{@id}-execution-mode"}
+        class="alternera-segmented"
+        role="radiogroup"
+        aria-label="What the diagram shows of the execution"
+      >
+        <button
+          type="button"
+          role="radio"
+          id={"#{@id}-execution-mode-recorded"}
+          aria-checked={to_string(not @preview?)}
+          phx-click="flow_execution_mode"
+          phx-value-mode="recorded"
+          phx-target={@target}
+          class="alternera-segment px-3"
+          title="The revision the execution ran on, with what it recorded: nothing runs"
+        >
+          As recorded
+        </button>
+        <button
+          type="button"
+          role="radio"
+          id={"#{@id}-execution-mode-preview"}
+          aria-checked={to_string(@preview?)}
+          phx-click="flow_execution_mode"
+          phx-value-mode="preview"
+          phx-target={@target}
+          class="alternera-segment px-3"
+          title="Run the exchange through a revision, as Configuration previews: nothing is sent or stored"
+        >
+          Preview
+        </button>
+      </div>
+      <form
+        :if={@preview?}
+        id={"#{@id}-execution-preview-form"}
+        phx-change="flow_execution_preview"
+        phx-submit="flow_noop"
+        phx-target={@target}
+        class="inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-200"
+      >
+        <label for={"#{@id}-execution-preview-revision"}>Preview against</label>
+        <select
+          id={"#{@id}-execution-preview-revision"}
+          name="revision"
+          class="alternera-input-xs w-auto"
+        >
+          <option
+            :for={{value, label} <- FlowExecutionMode.options(@flow)}
+            value={value}
+            selected={value == FlowExecutionMode.selected_option(@flow)}
+          >
+            {label}
+          </option>
+        </select>
+      </form>
+      <span id={"#{@id}-execution-mode-heading"} class="text-xs text-gray-600 dark:text-gray-300">
+        <%= case @heading do %>
+          <% {:recorded, revision, at} -> %>
+            As recorded<span :if={revision}> · rev {revision}</span><span :if={at}> · {at_text(
+              at,
+              @current_user
+            )}</span>
+          <% {:preview, label, at} -> %>
+            Preview · {label}<span :if={at}> · on the exchange of {at_text(at, @current_user)}</span>
+        <% end %>
+      </span>
+    </div>
     """
   end
 

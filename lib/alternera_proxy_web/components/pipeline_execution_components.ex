@@ -2770,6 +2770,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     end)
   end
 
+  @doc """
+  What a recorded step changed (its Changes record, `written`, every
+  phase's), one `%{label, op, old, new}` each, masked under `scope` (the
+  execution's tenant id; nil shows it unmasked) as `step_outcomes/1` shows
+  it: the flow's As recorded draws them in the step's box.
+  """
+  @spec step_changes(map(), String.t() | nil) :: [map()]
+  def step_changes(step, scope), do: shown_changes(step, scope, StepVars.header_marks([step]))
+
   # The step's Changes record (`Pipelines.Runner`), every phase's in order:
   # each write that changed what its location held, as a row naming the
   # location, the operation and the values before and after, masked under

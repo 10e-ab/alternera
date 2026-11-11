@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -226,6 +227,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           call_params: call_params(assigns.state),
           link_exchange: FlowState.link_exchange(assigns.state),
           view: assigns.state.details_tab,
+          # A preview in Executions runs this pipeline alone: its wrappers
+          # show what they recorded, and say so (`FlowExecutionMode`).
+          recorded_wrappers?: FlowExecutionMode.preview?(assigns.state),
           calls: FlowState.open_calls(assigns.state),
           # The steps whose callees are drawn closed, by the step's path
           # (a Script's callees share its toggle).
@@ -511,9 +515,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-preview-bar"}
           class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
         >
+          <%!-- Executions: the execution picked, as recorded or previewed
+             against a revision (`FlowExecutionMode`), in place of the
+             exchange selector. --%>
+          <FlowExecutionsPanel.mode_bar
+            :if={@state.details_tab == :executions and @state.executions != nil}
+            id={@id}
+            flow={@state}
+            target={@target}
+            current_user={@current_user}
+          />
           <PreviewPanel.selector
             :if={
-              @state.details_tab not in [:tests, :history] and
+              @state.details_tab not in [:tests, :history, :executions] and
                 @state.preview not in [nil, :none]
             }
             dom_prefix={"#{@id}-"}
@@ -527,7 +541,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <.alternera_button
             :if={
               @state.details_tab not in [:tests, :history] and
-                @state.preview not in [nil, :none]
+                @state.preview not in [nil, :none] and not FlowState.recorded_view?(@state)
             }
             id={"#{@id}-inputs-button"}
             variant="outline"
@@ -551,7 +565,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
              were stored, Clear empties the saved pipeline's on this
              instance (`FlowState.clear_response_caches/1`). --%>
           <%= if @state.details_tab not in [:tests, :history] and
-                 @state.preview not in [nil, :none] and FlowState.response_caches?(@state) do %>
+                 @state.preview not in [nil, :none] and FlowState.response_caches?(@state) and
+                 not FlowState.recorded_view?(@state) do %>
             <label
               id={"#{@id}-ignore-cache-label"}
               class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
@@ -653,9 +668,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
            the one drawn: its recorded calls are those of that revision's
            steps (`FlowState.preview_revision_gap/1`). --%>
         <.revision_gap_note
-          :if={not @parallel? and @state.details_tab not in [:tests, :history]}
+          :if={
+            not @parallel? and @state.details_tab not in [:tests, :history] and
+              not FlowState.recorded_view?(@state)
+          }
           id={@id}
           gap={FlowState.preview_revision_gap(@state)}
+        />
+        <%!-- As recorded on a revision no version holds, or none at all:
+           the current pipeline carries the recorded outcomes
+           (`FlowExecutionMode.gap/1`). --%>
+        <.recorded_gap_note
+          :if={not @parallel?}
+          id={@id}
+          gap={FlowExecutionMode.gap(@state)}
         />
 
         <.edit_bar
@@ -1740,6 +1766,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp revision_gap_note(assigns), do: ~H""
 
+  attr :id, :string, required: true
+  attr :gap, :map, default: nil
+
+  defp recorded_gap_note(%{gap: %{}} = assigns) do
+    ~H"""
+    <div
+      id={"#{@id}-recorded-gap"}
+      role="note"
+      class="flex flex-wrap items-center gap-2 border-b border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-100"
+    >
+      <.icon
+        name="hero-exclamation-triangle"
+        class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+      />
+      <span class="flex-1">
+        <%= if @gap.reason == :no_revision do %>
+          This execution was recorded before revisions were kept:
+        <% else %>
+          Revision {@gap.revision}, the one that ran, is not kept:
+        <% end %>
+        its outcomes are laid over the pipeline as it is now.
+        <span :if={@gap.unplaced != []} id={"#{@id}-recorded-gap-unplaced"}>
+          Not placed: {Enum.join(@gap.unplaced, ", ")}.
+        </span>
+      </span>
+    </div>
+    """
+  end
+
+  defp recorded_gap_note(assigns), do: ~H""
+
   # The row under the toolbar: the saved revision, when and by whom
   # (`FlowState.saved`), whether editing or not; in edit mode
   # (`FlowEditing`) also what the draft holds and its save check (the
@@ -1965,6 +2022,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <span class="alternera-pill alternera-pill-gray" title={frame_class_title(@frame.class)}>
             {frame_class_label(@frame.class)}
           </span>
+          <.alternera_badge
+            :if={@ctx.recorded_wrappers? and @frame.class != :call}
+            id={"#{@ctx.id}-frame-#{@frame.scope}-recorded"}
+            color="amber"
+            title="The preview runs this pipeline alone: this wrapper shows what it recorded on the exchange"
+          >
+            recorded
+          </.alternera_badge>
         <% end %>
         <span :if={@frame.class != :call} class="alternera-flow-node-id">P{@frame.pipeline.priority}</span>
         <%!-- A wrapper drawn around the flow takes itself off the canvas. --%>
@@ -4182,6 +4247,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       {{"w" <> _index, _local}, _draft} ->
         "Recorded on this exchange."
 
+      _any when flow.details_tab == :executions ->
+        cond do
+          FlowState.recorded_view?(flow) ->
+            "Recorded on this exchange."
+
+          FlowState.historical?(flow) ->
+            "A dry run of revision #{flow.revision.number} on this exchange."
+
+          true ->
+            preview_run_note(%{flow | details_tab: :configuration}, node)
+        end
+
       {_own_or_called, %{dirty?: true}} ->
         "A dry run of your draft on this exchange, as the editor previews it."
 
@@ -4383,6 +4460,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # A step's or the match's time on its box, beside its outcome.
   attr :us, :integer, required: true
+
+  defp node_time(%{us: nil} = assigns), do: ~H""
 
   defp node_time(assigns) do
     ~H"""

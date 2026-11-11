@@ -75,9 +75,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def text?(%{layout: :text}), do: true
   def text?(_state), do: false
 
-  @doc "Whether Parallel can be picked: a pipeline as it is now, new or saved."
+  @doc """
+  Whether Parallel can be picked: a pipeline as it is now, new or saved,
+  not a revision Executions draws read only (`FlowState.view_only?/1`), nor
+  As recorded while it shows an execution (`FlowState.recorded_view?/1`):
+  that is the canvas.
+  """
   @spec available?(map()) :: boolean()
-  def available?(state), do: not FlowState.historical?(state)
+  def available?(state),
+    do:
+      not FlowState.historical?(state) and not FlowState.view_only?(state) and
+        not recorded_shown?(state)
+
+  # As recorded showing an execution: that is drawn on the canvas.
+  defp recorded_shown?(%{executions: %{picked: picked}} = state) when is_binary(picked),
+    do: FlowState.recorded_view?(state)
+
+  defp recorded_shown?(_state), do: false
 
   @doc """
   The layout a flow opens in: the one its address names

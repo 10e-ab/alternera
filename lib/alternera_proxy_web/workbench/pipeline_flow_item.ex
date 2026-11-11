@@ -74,6 +74,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
@@ -202,10 +203,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         state = put_compare_asked(state, id)
 
         cond do
-          edit?(id) -> {:ok, FlowEditing.open_to_edit(state, user)}
-          executions?(id) -> {:ok, FlowState.show_details_tab(state, "executions", user)}
-          exchange || revision -> {:ok, FlowEditing.settle(state, user)}
-          true -> {:ok, state |> page_tab(query, user) |> FlowEditing.settle(user)}
+          edit?(id) ->
+            {:ok, FlowEditing.open_to_edit(state, user)}
+
+          executions?(id) ->
+            {:ok, FlowState.show_details_tab(state, "executions", user)}
+
+          exchange || revision ->
+            {:ok, FlowEditing.settle(state, user)}
+
+          true ->
+            {:ok,
+             state
+             |> page_tab(query, user)
+             |> FlowExecutionMode.put_params(query, user)
+             |> FlowEditing.settle(user)}
         end
 
       {:error, :not_found} ->
@@ -697,7 +709,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       </.callout>
       <.revision_callout
         id={Workbench.item_dom_id(@key) <> "-revision"}
-        revision={@state.revision}
+        revision={FlowExecutionMode.callout_revision(@state)}
         pipeline_id={@state.pipeline.id}
         current_user={@current_user}
         size={:sm}

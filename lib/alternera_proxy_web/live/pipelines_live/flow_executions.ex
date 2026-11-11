@@ -2,8 +2,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   @moduledoc """
   The flow's **Executions** mode (`FlowState`'s `details_tab: :executions`,
   its `executions`): the pipeline's newest recorded executions in a column
-  left of the diagram (`FlowExecutionsPanel`), and the diagram previewing
-  the exchange of the one picked, as Configuration previews an exchange.
+  left of the diagram (`FlowExecutionsPanel`), and the diagram showing the
+  one picked as it was recorded, or previewed against a revision
+  (`FlowExecutionMode`).
 
     * `enter/2` reads the list, every time the tab is shown. One execution
       is always picked while there is one to pick (`ensure_pick/2`): the one
@@ -71,6 +72,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -152,7 +155,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   tab: what `url_params/1` holds but this list's own page.
   """
   @spec shared_params(FlowState.t()) :: %{String.t() => String.t()}
-  def shared_params(state), do: state |> url_params() |> Map.delete(@page_param)
+  def shared_params(state),
+    do:
+      state
+      |> url_params()
+      |> Map.delete(@page_param)
+      |> Map.merge(FlowExecutionMode.url_params(state))
 
   @doc """
   The window URL params name, as `user` reads them. Anything that does not
@@ -393,10 +401,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     if offered?(state, id) do
       source = if id == FlowState.linked_exchange_id(state), do: "source", else: "selected"
 
+      # Another execution starts As recorded (`FlowExecutionMode`): the
+      # preview reads its exchange without a dry run, then the revision it
+      # ran on is drawn.
       state
       |> FlowState.open_exchange(id)
-      |> then(&update_in(&1.executions, fn shown -> %{shown | picked: id, panel: :execution} end))
+      |> then(
+        &update_in(&1.executions, fn shown ->
+          Map.merge(shown, %{picked: id, panel: :execution, mode: :recorded})
+        end)
+      )
       |> FlowState.set_preview_source(source, user)
+      |> FlowExecutionMode.apply_mode(user)
     else
       ignored("pick", id, state)
     end
@@ -443,6 +459,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   `connect/3` does a row: in the draft when one is open, else now.
   """
   @spec connect_exchange(FlowState.t(), String.t(), term()) :: FlowState.t()
+  # Executions draws another revision (`FlowExecutionMode`): the bond is the
+  # flow's own, made on it as opened (in its draft when one is open), and
+  # the execution is drawn again after.
+  def connect_exchange(%{executions: %{home: %{}}, can_write?: true} = state, id, user)
+      when is_binary(id) do
+    state
+    |> FlowExecutionMode.go_home(user)
+    |> connect_exchange(id, user)
+    |> FlowExecutionMode.apply_mode(user)
+  end
+
   def connect_exchange(%{can_write?: true} = state, id, user) when is_binary(id) do
     if draft?(state),
       do: connect_in_draft(state, id, user),
@@ -523,8 +550,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   @doc "Whether the flow offers a replay at all: the viewer's role, a pipeline requests reach."
   @spec replay_offered?(FlowState.t()) :: boolean()
   def replay_offered?(state) do
+    # Judged by the flow as opened: Executions may draw an earlier
+    # revision of it (`FlowExecutionMode`).
     Map.get(state, :can_replay?, false) and not FlowState.new?(state) and
-      not FlowState.historical?(state) and not FlowState.private?(state)
+      not FlowHistory.opened_earlier?(state) and not FlowState.private?(state)
   end
 
   @doc """

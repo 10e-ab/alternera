@@ -231,10 +231,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
     view = conn |> executions(pipeline) |> pick(picked)
 
-    assert has_element?(
-             view,
-             ~s|#pipeline-flow-pipeline-preview-option-selected[aria-pressed="true"][data-exchange-id="#{first.id}"]|
-           )
+    # Executions shows the pick As recorded, in place of the exchange selector.
+    assert has_element?(view, "#pipeline-flow-execution-mode-recorded[aria-checked='true']")
+    refute has_element?(view, "#pipeline-flow-pipeline-preview-option-selected")
+    assert flow(view).preview.exchange_id == first.id
 
     assert has_element?(view, "#pipeline-flow-execution-#{picked.id}[aria-current='true']")
     refute has_element?(view, "#pipeline-flow-execution-#{other.id}[aria-current='true']")
@@ -443,6 +443,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
          %{conn: conn, tenant: tenant, pipeline: pipeline, execution: execution} do
       other = record(tenant, pipeline, exchange(tenant, "/other"))
       view = conn |> executions(pipeline) |> pick(execution)
+      # What is typed runs in a preview; As recorded runs nothing.
+      view |> element("#pipeline-flow-execution-mode-preview") |> render_click()
 
       render_hook(view, "select_node", %{"path" => "request"})
 
@@ -517,6 +519,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     record(tenant, pipeline, exchange(tenant))
     view = executions(conn, pipeline)
+
+    # As recorded draws the revision that ran, on the canvas: the editor
+    # draws the pipeline as it is, so it waits for a preview of that.
+    render_click(view, "flow_layout", %{"layout" => "parallel"})
+    refute FlowParallel.parallel?(flow(view))
+    refute has_element?(view, "#pipeline-flow-layout-parallel")
+
+    view |> element("#pipeline-flow-execution-mode-preview") |> render_click()
 
     for layout <- ["parallel", "text"] do
       render_click(view, "flow_layout", %{"layout" => layout})
@@ -1066,10 +1076,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert has_element?(view, "#pipeline-flow-execution-#{execution.id}", "connected")
       refute has_element?(view, "#pipeline-flow-execution-connect")
 
-      assert has_element?(
-               view,
-               ~s|#pipeline-flow-pipeline-preview-option-source[aria-pressed="true"][data-exchange-id="#{linked.id}"]|
-             )
+      # The preview follows the connected exchange (Executions has no
+      # exchange selector: Configuration's shows it).
+      assert flow(view).preview_choice == :source
+      assert flow(view).preview.exchange_id == linked.id
 
       assert FlowState.linked_exchange_id(flow(view)) == linked.id
     end

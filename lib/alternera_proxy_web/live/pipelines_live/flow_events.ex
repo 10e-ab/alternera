@@ -53,7 +53,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
       `flow_execution_step` (`dir`), `flow_execution_dates` (`date_from`,
       `date_to`), `flow_execution_page` (`page`) and
-      `flow_execution_refresh`: the Executions mode (`FlowExecutions`).
+      `flow_execution_refresh`: the Executions mode (`FlowExecutions`);
+      `flow_execution_mode` (`mode`: `recorded` or `preview`) and
+      `flow_execution_preview` (`revision`: `draft`, `current` or a number):
+      As recorded or Preview against a revision (`FlowExecutionMode`).
     * `flow_history_page` and `flow_tests_page` (`page`): the page of
       History's versions (`FlowHistory`) and of the tests (`FlowTests`).
     * `flow_link_exchange` (`exchange_id`, pasted), `flow_link_last_match`,
@@ -78,6 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
@@ -97,6 +101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
              flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page flow_execution_refresh
+             flow_execution_mode flow_execution_preview
              flow_history_page flow_tests_page
              add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
@@ -328,6 +333,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_execution_refresh", _params, state, user),
     do: FlowExecutions.refresh(state, user)
+
+  def handle("flow_execution_mode", %{"mode" => mode}, state, user) when is_binary(mode),
+    do: FlowExecutionMode.set_mode(state, mode, user)
+
+  def handle("flow_execution_preview", %{"revision" => revision}, state, user)
+      when is_binary(revision),
+      do: FlowExecutionMode.set_preview(state, revision, user)
 
   def handle("flow_history_page", %{"page" => page}, state, _user) when is_binary(page),
     do: FlowHistory.change_page(state, FlowExecutions.parse_page(page))

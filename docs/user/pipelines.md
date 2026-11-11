@@ -3892,11 +3892,41 @@ revision. The range is the monitor's control (**Today** by default,
 reads the list again in the same window. One execution is always
 picked: the exchange you came from, else the newest. An exchange you
 came from outside the range is pinned on top, as is a connected exchange
-that is older or no longer stored. A click previews that exchange on the
-diagram, and the preview stays on it in **Configuration**, where
+that is older or no longer stored. Picking one shows it on the diagram,
+and the preview stays on its exchange in **Configuration**, where
 **Preview against** names it **Selected execution**. Nothing is stored
 by picking. With a step selected, the right panel has two tabs,
 **Execution** and the step's details.
+
+The bar over the diagram has a toggle, **As recorded** or **Preview**,
+and a line saying what is drawn:
+
+- **As recorded** (the default, each time you open the tab or pick
+  another execution): the pipeline at the revision that execution ran
+  on, read-only, with what was recorded and nothing run again. Each
+  step's outcome and time, a response cache's hit or miss and whether
+  its Close kept the response, the wrappers and the called pipelines are
+  the recording's; **Match** says the request matched (an execution
+  keeps no condition's result); **Response** shows the status the client
+  got; a step's box lists the values it wrote, and its details show its
+  recorded entry. The line reads **As recorded · rev 4 · ‹time›**.
+  **Inputs** and the response cache switches are hidden: nothing runs.
+  An execution recorded before revisions were kept, or at a revision no
+  version holds any more, is laid over the pipeline as it is now, with a
+  note naming the recorded steps it has no place for.
+- **Preview** runs the exchange through a revision you pick in
+  **Preview against**: your draft (when you have one open), the current
+  revision, or an earlier one (newest first; the one the execution ran
+  on says **recorded**). It is a dry run, as in **Configuration**:
+  nothing is sent or stored, response caches are read unless you switch
+  on **Ignore cached entries**, and **Inputs** is there. The line reads
+  **Preview · rev 5 · on the exchange of ‹time›**. Wrappers are not run
+  by a preview: drawn around it, each is marked **recorded**.
+
+The choice of revision stays in the address, so a reload or a link
+shows the same preview; picking another execution or opening the tab
+again starts **As recorded**. Your draft is never drawn or changed
+by **As recorded**, and leaving the tab draws the flow as you opened it.
 
 **Connect pipeline to this exchange**, in the right panel, stores the
 connection at once (no save, no new revision) with a [copy of the

@@ -78,7 +78,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   @doc "Whether the flow offers Edit: a pipeline the user may write, as it is now."
   @spec can_edit?(FlowState.t()) :: boolean()
   def can_edit?(state),
-    do: state.can_write? and not state.deleted? and not FlowState.historical?(state)
+    do:
+      state.can_write? and not state.deleted? and not FlowState.historical?(state) and
+        not FlowState.view_only?(state)
 
   @doc """
   Puts the flow in edit mode, with a client in the pipeline's editing
@@ -106,6 +108,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   Parallel or Text edits the draft or a test is being edited.
   """
   @spec open_to_edit(FlowState.t(), term()) :: FlowState.t()
+  # Executions drawing a revision read only (`FlowExecutionMode`): the flow
+  # as opened first, which is what edit mode edits.
+  def open_to_edit(%{executions: %{home: %{}}} = state, user),
+    do: state |> FlowState.show_details_tab("configuration", user) |> open_to_edit(user)
+
   def open_to_edit(state, user) do
     if can_edit?(state) and not FlowParallel.parallel?(state) and
          not FlowTestEditing.open?(state) do

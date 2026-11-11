@@ -43,6 +43,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   take a carried tab, and a Workbench tab holds it in the browser's address
   (`Workbench.PipelineFlowItem`), the hook writing it from `data-pipeline-tab`.
 
+  `?execution_preview=` is what Executions previews the execution picked
+  against (`FlowExecutionMode`): `draft`, `current` or a revision; none is
+  As recorded. Patched in as it changes, and read on a load after the tab.
+
   `?pipelines_history_page=` and `?pipelines_tests_page=` are the page of
   History's versions (`FlowHistory`) and of the tests (`FlowTests`), kept
   the same way.
@@ -75,6 +79,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowEvents
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
@@ -197,7 +202,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      socket
      |> assign(:current_uri, path <> if(query, do: "?" <> query, else: ""))
      |> follow_execution_params(params)
-     |> follow_tab_param(params)}
+     |> follow_tab_param(params)
+     |> follow_mode_param(params)
+     |> patch_followed(params)}
   end
 
   # The Executions tab's time range and page, and History's and Tests'
@@ -234,10 +241,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         socket |> update(:flow, &FlowState.show_details_tab(&1, tab, user)) |> run_background()
       end
 
-    if named != nil and connected?(socket), do: patch_url_params(socket), else: socket
+    socket
   end
 
   defp follow_tab_param(socket, _params), do: socket
+
+  # `?execution_preview=`, what Executions previews against
+  # (`FlowExecutionMode`), once the tab is shown.
+  defp follow_mode_param(%{assigns: %{flow: %{}}} = socket, params) do
+    user = socket.assigns.current_user
+    socket |> update(:flow, &FlowExecutionMode.put_params(&1, params, user)) |> run_background()
+  end
+
+  defp follow_mode_param(socket, _params), do: socket
+
+  # A tab the address named that did not hold leaves it; patched only after
+  # the tab and its mode are followed, so no parameter is dropped first.
+  defp patch_followed(%{assigns: %{flow: %{}}} = socket, params) do
+    if Map.get(params, "pipeline_tab") != nil and connected?(socket),
+      do: patch_url_params(socket),
+      else: socket
+  end
+
+  defp patch_followed(socket, _params), do: socket
 
   defp tab_param(%{details_tab: :configuration}), do: ""
   defp tab_param(%{details_tab: tab}), do: to_string(tab)
@@ -257,6 +283,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       |> FlowExecutions.url_params()
       |> Map.merge(FlowHistory.url_params(socket.assigns.flow))
       |> Map.merge(FlowTests.url_params(socket.assigns.flow))
+      |> Map.merge(FlowExecutionMode.url_params(socket.assigns.flow))
       |> Map.put("pipeline_tab", tab_param(socket.assigns.flow))
       |> Enum.reduce(current, fn
         {name, ""}, params -> Map.delete(params, name)
@@ -747,7 +774,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
       <.revision_callout
         id="pipeline-flow-revision"
-        revision={@flow.revision}
+        revision={FlowExecutionMode.callout_revision(@flow)}
         pipeline_id={@flow.pipeline.id}
         current_user={@current_user}
       />

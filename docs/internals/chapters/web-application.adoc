@@ -1378,13 +1378,68 @@ else the first row. A link from an exchange carries `pipeline_tab=executions`
 (`FlowComponents.flow_path/3`, `workbench_key/3`, the option `tab: :executions`)
 and the exchange open on entering is kept as `executions.arrived`, pinned over
 the list when the window does not hold it. A picked row becomes the
-opened exchange, and the diagram previews it as Configuration does; it
-edits nothing, as History does. With something selected the details
+opened exchange; it edits nothing, as History does. What the diagram
+shows of it is `PipelinesLive.FlowExecutionMode`'s, held in
+`executions.mode`. `:recorded` (As recorded), set on entering
+(`FlowExecutionMode.enter/2`) and by every pick, keeps the flow as
+opened when the execution ran on its current revision, it draws no draft
+and it is on the canvas; otherwise it reads the pipeline at the
+execution's `pipeline_revision` with `read_only: true`
+(`FlowState.read_revision/5`, at the current revision too), and a draft
+the flow as opened follows later sends it there
+(`FlowExecutionMode.draft_followed/2`). With `read_only:` `build/3`
+then opens no draft, `view_only?` stops `follow_draft/2` and
+`observe_draft/2`, and `FlowEditing.can_edit?/1`, `FlowRuns` and
+`FlowParallel.available?/1` refuse (the last for As recorded at all).
+The preview keeps the exchange and
+its executions without a dry run (`FlowState.without_dry/1`, and
+`read_exchange` skips it while `FlowState.recorded_view?/1`);
+`take_dry_run/2`, `redo_dry_run` and `dry_ran/2` drop one. The readers
+switch on `recorded_view?/1`: `scope_runs` takes the pipeline's own
+recorded run (`recorded_root/3`) as it does the wrappers', `dry_match/1`
+answers `%{matched?: conditions_matched, us: nil, recorded?: true}`,
+`canvas_changes/1` draws each step's recorded `written` record and the
+first failed phase's error (`FlowStepChanges.recorded_rows/2`, masked
+under the tenant through `PipelineExecutionComponents.step_changes/2`, as
+the step's details and the executions views mask it), `context_values/1` and
+`call_inputs/1` are empty, and `FlowTimings.build/1` takes the
+exchange's `status_code` and the execution's `step_time_us`.
+`{:preview, :draft | :current | revision}` (the bar's toggle,
+`flow_execution_mode`, and Preview against, `flow_execution_preview`)
+runs the dry run on that revision: the draft, and the current revision
+when no draft is drawn, are the flow as it was opened; the current one
+under a drawn draft is read read only; an earlier one is read from its
+version, its dry run as Configuration's. The choices list the draft (when
+dirty), the current revision and the newest 50 revisions
+(`FlowHistory.revisions/2`, behind `:version_history`, read when Preview
+is first chosen and selecting only each version's time and the revision
+out of its `changes`). The mode is
+`?execution_preview=` (`draft`, `current`, a number; none for As
+recorded): the page applies it after `?pipeline_tab=` and patches the
+address only after both, a Workbench tab reads it from the page's address
+on load and the `FlowCanvas` hook writes it with the time window
+(`shared_params/1`), removing it outside Executions. A revision other than
+the flow's own replaces the state as History's does, carrying the
+switches, the list, `can_write?`, `can_replay?` and `saved`;
+`executions.home` keeps the revision, layout and linked exchange the
+flow had (`linked_exchange_id/1` answers from it), Parallel and Text are
+left for the canvas on the way out, and `FlowExecutionMode.go_home/2`
+draws the flow as opened again, which `show_details_tab/3` does before
+any other tab, and Connect and `FlowEditing.open_to_edit/2` around their
+work; entering Executions again reads the list and keeps the drawing
+(`FlowExecutionMode.reenter/3`). An execution with no revision,
+or one no version holds (`missing?`), is drawn on the current pipeline,
+read only, and `FlowExecutionMode.gap/1` names the recorded steps whose
+path the drawing holds no node of the same step id at. Drawn around a
+Preview, each wrapper frame says `recorded`: the dry run runs this
+pipeline alone. With something selected the details
 column holds two tabs (`executions.panel`: the execution's panel or the
 selection's details): a click on the diagram shows the selection's, a
 picked row the execution's, and a redraw keeps the one showing. In Parallel
-and Text the editor is read-only on Executions and History, its `read_only`
-following `FlowParallel.can_save?/1`, with no Save in the footer. "Preview against" offers the pick as `:selected`
+and Text the editor is read-only on History and on an Executions Preview
+of the flow as opened, its `read_only`
+following `FlowParallel.can_save?/1`, with no Save in the footer. Executions draws no exchange selector;
+Configuration's "Preview against" offers the pick as `:selected`
 beside the exchange the flow came by (`FlowExecutions.link_and_pick/1`). Connect sets `source_exchange_id` at once
 with the pipeline's `:connect_exchange` action (no revision, no version),
 which copies the exchange and its executions, or as a draft operation

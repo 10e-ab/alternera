@@ -56,6 +56,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   @spec build(FlowState.t()) :: t() | nil
   def build(%{details_tab: tab, preview: %{} = preview} = state)
       when tab in [:configuration, :executions] do
+    # As recorded (`FlowState.recorded_view?/1`): what the exchange
+    # recorded, a dry run's result left out.
+    recorded? = FlowState.recorded_view?(state)
+    preview = if recorded?, do: Map.put(preview, :dry, nil), else: preview
     exchange = exchange(preview)
     steps = step_runs(FlowState.recorded_steps(state))
 
@@ -64,7 +68,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
     %{
       response_us: response_us,
       upstream_us: if(upstream_reached?(preview), do: response_us),
-      pipeline_us: pipeline_us(preview),
+      pipeline_us: if(recorded?, do: recorded_pipeline_us(state), else: pipeline_us(preview)),
       calls: Map.new(steps, fn {path, run} -> {path, run.outbound_us} end),
       steps: steps,
       rows: rows(exchange),
@@ -162,6 +166,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   end
 
   defp pipeline_us(_preview), do: nil
+
+  # As recorded: the execution's own steps' time, every phase's
+  # (`PipelineExecution`'s `step_time_us`); nil on a row from before it was kept.
+  defp recorded_pipeline_us(%{preview: %{executions: executions}, pipeline: pipeline})
+       when is_list(executions) do
+    case Enum.find(executions, &(to_string(&1.pipeline_id) == to_string(pipeline.id))) do
+      nil -> nil
+      execution -> int(Map.get(execution, :step_time_us))
+    end
+  end
+
+  defp recorded_pipeline_us(_state), do: nil
 
   # What the steps that made calls recorded, by path: a step seen again
   # (a loop's iterations) sums.

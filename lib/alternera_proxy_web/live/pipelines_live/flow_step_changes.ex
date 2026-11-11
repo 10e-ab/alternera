@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
 
   alias AlterneraProxy.Testing.ResponseDiffer
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
+  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
 
   # How many changed lines a step's box on the canvas shows (`compact/1`).
   @canvas_lines 40
@@ -395,6 +396,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
   defp take_lines(lines) do
     {Enum.take(lines, @canvas_lines), max(length(lines) - @canvas_lines, 0)}
   end
+
+  @doc """
+  The rows a recorded step's box draws (Executions' As recorded), as
+  `compact/1` draws a dry run's: its error when it failed, then each write
+  its Changes record names (`PipelineExecutionComponents.step_changes/2`,
+  masked under `scope`): where, then the value before and after. A body's
+  write is its size before and after (`323 bytes` → `317 bytes`): a
+  recording keeps no body.
+  """
+  @spec recorded_rows(map(), String.t() | nil) :: [map()]
+  def recorded_rows(step, scope) do
+    # A step records each phase it ran in under that phase's key: a body
+    # step that failed on the response body did so there, its head entry
+    # skipped.
+    error =
+      [step | Enum.map([:request_body, :response, :response_body], &field(step, &1))]
+      |> Enum.filter(&is_map/1)
+      |> Enum.find_value([], fn phase ->
+        case {field(phase, :outcome), field(phase, :error)} do
+          {outcome, error} when outcome in ["failed", :failed] and is_binary(error) ->
+            [%{label: "Failed", lines: [{:del, cut(error)}], more: 0}]
+
+          _ok ->
+            nil
+        end
+      end)
+
+    writes =
+      step
+      |> PipelineExecutionComponents.step_changes(scope)
+      |> Enum.map(fn change ->
+        lines =
+          [change.old && {:del, cut(change.old)}, change.new && {:add, cut(change.new)}]
+          |> Enum.filter(& &1)
+
+        {lines, more} = take_lines(if(lines == [], do: [{:note, change.op}], else: lines))
+        %{label: change.label, lines: lines, more: more}
+      end)
+
+    error ++ writes
+  end
+
+  defp field(map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
 
   @doc "`text` cut to what a box shows of a line."
   @spec cut(term()) :: String.t()

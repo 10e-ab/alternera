@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   draws that revision again (`leave/2`).
   """
 
+  require Ash.Expr
   require Ash.Query
   require Logger
 
@@ -445,6 +446,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
 
   defp keep_panel(state, _before), do: state
 
+  @doc "The path of the step `step_id` in `flow`, nil when it holds none."
+  @spec step_path(FlowGraph.t(), String.t()) :: String.t() | nil
+  def step_path(flow, step_id), do: path_of(flow, step_id)
+
   defp path_of(flow, step_id) do
     case Map.get(index(flow), step_id) do
       {node, _parent} -> node.path
@@ -520,12 +525,62 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   """
   @spec opened_earlier?(FlowState.t()) :: boolean()
   def opened_earlier?(%{history: %{home: home}} = state), do: home not in [nil, current(state)]
+  # Executions draws another revision only for a flow opened as it is.
+  def opened_earlier?(%{executions: %{home: %{}}}), do: false
   def opened_earlier?(state), do: FlowState.historical?(state)
 
   @doc "The revision the flow was opened at, while History draws others (nil: as it is)."
   @spec home_revision(FlowState.t()) :: {:ok, pos_integer() | nil} | :none
   def home_revision(%{history: %{home: home}}), do: {:ok, home}
+  # Executions draws other revisions of a flow opened as it is
+  # (`FlowExecutionMode`).
+  def home_revision(%{executions: %{home: %{}}}), do: {:ok, nil}
   def home_revision(_state), do: :none
+
+  @doc """
+  The revisions the pipeline's versions hold, newest first, with when each
+  was saved: what Executions' Preview against offers (`FlowExecutionMode`).
+  At most `limit`; a revision saved twice (a restore) is listed once. Empty
+  when they cannot be read (logged).
+  """
+  @spec revisions(FlowState.t(), pos_integer()) :: [%{revision: pos_integer(), at: DateTime.t()}]
+  def revisions(state, limit) do
+    # The revision alone out of each snapshot (`changes`), not the snapshot.
+    query =
+      state
+      |> versions_query()
+      |> Ash.Query.filter(version_action_type != :destroy)
+      |> Ash.Query.select([:version_inserted_at])
+      |> Ash.Query.calculate(
+        :revision,
+        :integer,
+        Ash.Expr.expr(fragment("(?->>'revision')::bigint", changes))
+      )
+      |> Ash.Query.sort(version_inserted_at: :desc, id: :desc)
+      |> Ash.Query.limit(limit)
+
+    case Ash.read(query, authorize?: false, tenant: state.tenant_id) do
+      {:ok, rows} ->
+        rows
+        |> Enum.map(
+          &%{revision: positive(&1.calculations[:revision]), at: &1.version_inserted_at}
+        )
+        |> Enum.reject(&is_nil(&1.revision))
+        |> Enum.uniq_by(& &1.revision)
+        |> Enum.sort_by(& &1.revision, :desc)
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: the revisions of pipeline #{state.pipeline.id} not read: " <>
+            inspect(error)
+        )
+
+        []
+    end
+  end
+
+  defp positive(revision) when is_integer(revision) and revision > 0, do: revision
+  defp positive(_none), do: nil
 
   # A page of the versions, newest first, each with the fields it changed
   # from the one before it, and the page it turned out to be: past the end,

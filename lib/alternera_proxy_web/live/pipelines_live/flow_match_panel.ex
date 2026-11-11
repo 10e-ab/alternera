@@ -257,6 +257,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
             <h3 class="alternera-flow-details-heading mb-0 flex-1">On this exchange</h3>
             <FlowComponents.match_pill matched?={@match.matched?} />
             <span
+              :if={@match.us}
               id={"#{@id}-match-time"}
               class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
               title="Time to match the request: the host, then every condition"
@@ -264,7 +265,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
               {@match.us} µs
             </span>
           </div>
-          <ul class="space-y-0.5 text-xs text-gray-700 dark:text-gray-300">
+          <%!-- As recorded (`FlowState.dry_match/1`): an execution keeps
+               that the request matched, not how each condition held. --%>
+          <p
+            :if={Map.get(@match, :recorded?, false)}
+            id={"#{@id}-match-recorded"}
+            class="text-xs text-gray-500 dark:text-gray-400"
+          >
+            As recorded: the execution keeps that the request matched, not each condition's result.
+            Preview it to see them.
+          </p>
+          <ul
+            :if={not Map.get(@match, :recorded?, false)}
+            class="space-y-0.5 text-xs text-gray-700 dark:text-gray-300"
+          >
             <li id={"#{@id}-match-live-host"} data-holds={to_string(@match.host?)} class="flex gap-1">
               <.holds holds?={@match.host?} />
               <span>host pattern <code class="font-mono">{HostPatternField.display(@host)}</code></span>
