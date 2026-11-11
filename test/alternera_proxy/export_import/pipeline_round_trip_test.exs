@@ -24,7 +24,7 @@ defmodule AlterneraProxy.ExportImport.PipelineRoundTripTest do
   }
   @configuration %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
   @conditions [%{"type" => "path", "operator" => "starts_with", "value" => "/api"}]
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   setup do
     on_exit(fn -> Licensing.delete_test_override(:features) end)

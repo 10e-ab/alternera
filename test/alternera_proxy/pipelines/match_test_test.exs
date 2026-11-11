@@ -110,7 +110,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestTest do
         priority: 50,
         enabled: true,
         conditions: [%{"type" => "path", "operator" => "template", "pattern" => "/parts/{id}"}],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 

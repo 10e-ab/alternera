@@ -24,7 +24,7 @@ before:
     configuration:
       audience: orders-service
 implementation:
-  - plugin: continue
+  - type: continue
 ```
 
 The settings:

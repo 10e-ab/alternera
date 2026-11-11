@@ -55,7 +55,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           value: ${method} ${path}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: customer lookup
@@ -77,7 +77,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           pipeline_name: audit log
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: session check
@@ -99,7 +99,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
             - {to: {in: request_headers, name: X-Session}, value: checked}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: legacy pricing
@@ -116,7 +116,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           url: https://billing.internal/prices/legacy
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: tax helper
@@ -131,7 +131,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
             - {to: {in: request_headers, name: X-Tax-Region}, value: eu}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """
   ]
 
@@ -148,7 +148,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           pipeline_name: customer lookup
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: customers api
@@ -162,7 +162,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           pipeline_name: session check
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: checkout
@@ -184,7 +184,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           pipeline_name: audit log
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: refunds
@@ -209,7 +209,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           target: {in: request_headers, name: X-Audited}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: invoices
@@ -227,7 +227,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
             - {name: Authorization, value: 'Bearer {{secret.BILLING_TOKEN}}'}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: tax quote
@@ -244,7 +244,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           target: {in: request_headers, name: X-Region}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: login
@@ -261,7 +261,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           value: active
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: token refresh
@@ -278,7 +278,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           target: {in: request_headers, name: X-Renewed}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: admin reports
@@ -292,7 +292,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
             - {to: {in: request_headers, name: X-Team}, value: billing}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: audit viewer
@@ -307,7 +307,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           store: audit
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: shipping
@@ -321,7 +321,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           url: https://carriers.internal/rates
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: recommendations
@@ -335,7 +335,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           url: https://ml.internal/recommend
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     # The relations below sit inside Lua, where a pipeline's one-line
     # summary does not show them.
@@ -352,7 +352,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           target: {in: request_headers, name: X-Loyalty}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: wishlist
@@ -367,7 +367,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           target: {in: request_headers, name: X-Owner}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """,
     """
     name: giftcards
@@ -381,7 +381,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
           target: {in: request_headers, name: X-Card-Key}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """
   ]
 
@@ -509,7 +509,7 @@ defmodule AlterneraProxy.AssistantEval.ExploreFixture do
     #{region_script(region)}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """
   end
 

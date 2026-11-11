@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMaskingTest do
           tenant_id: tenant.id,
           host_pattern: "mask-#{tenant.id}.example.com",
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

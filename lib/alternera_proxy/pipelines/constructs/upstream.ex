@@ -5,9 +5,9 @@ defmodule AlterneraProxy.Pipelines.Constructs.Upstream do
   pipeline: the matched set ends at this pipeline. The steps below it run
   on the upstream's response.
 
-      %{"id" => "upstream", "plugin" => "upstream"}
+      %{"id" => "upstream", "type" => "upstream"}
 
-  No settings. Refused at save on a site with no upstream
+  A node of its own type: no plugin and no settings. Refused at save on a site with no upstream
   (`Pipelines.FlowCheck`); a site that loses its upstream later makes the
   step fail `no_upstream` when it is reached, logged. Its outputs are the
   response: `status`, `headers`, `body`. A construct

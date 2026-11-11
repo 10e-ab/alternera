@@ -34,7 +34,7 @@ defmodule AlterneraProxy.Pipelines.RunnerOnErrorPropagationTest do
     |> Map.merge(Runner.prepare(sections, %{tenant_id: "t", pipeline_id: id, pipeline_name: id}))
   end
 
-  defp continue, do: %{"id" => "next", "plugin" => "continue"}
+  defp continue, do: %{"id" => "next", "type" => "continue"}
 
   defp respond(id, status, body),
     do: %{

@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           branch: non_neg_integer() | nil
         }
   @type view_node :: %{
-          kind: :step | :choice | :try | :cache | :throttle | :circuit_breaker,
+          kind: :step | :choice | :try | :cache | :throttle | :circuit_breaker | :around,
           path: String.t(),
           id: String.t(),
           name: String.t(),
@@ -432,7 +432,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       :cache ->
         Map.merge(base, %{
           name: "Cache",
-          summary: cache_summary(node),
+          summary: cache_summary(Node.with_settings_inline(node)),
           lanes: cache_lanes(node, path, base.pivot?)
         })
 
@@ -442,13 +442,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           summary: GuardText.summary(guard, stringify(node)),
           lanes: [lane("Steps", nil, field(node, :steps), "#{path}/#{guard}")]
         })
+
+      # An around container whose plugin holds nothing here: FlowCheck
+      # refuses it, the graph still draws what it holds.
+      :around ->
+        Map.merge(base, %{
+          name: to_string(field(node, :plugin) || "Around"),
+          summary: "Plugin not installed",
+          note: "not installed",
+          lanes: [lane("Steps", nil, field(node, :steps), "#{path}/around")]
+        })
     end
   end
 
   # A step that opens the rest of the exchange, or the Close of one: the
   # opener's id, which both carry as a badge (`ExchangePairs`).
   defp pair(node) do
-    plugin = to_string(field(node, :plugin))
+    plugin = to_string(Node.step_kind(node))
 
     cond do
       ExchangePairs.opener?(plugin) and is_binary(Node.id(node)) ->
@@ -480,8 +490,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   defp continue?(_node, _section), do: false
 
   defp step_fields(node, disabled?) do
-    plugin_id = to_string(field(node, :plugin))
-    settings = settings(node)
+    plugin_id = to_string(Node.step_kind(node))
+    settings = node |> settings() |> loop_mode(node)
 
     case StepKinds.fetch(plugin_id) do
       {:ok, plugin} ->
@@ -592,9 +602,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     [lane("On a miss", nil, field(node, :steps), "#{path}/cache", pivot_lane(pivot?))]
   end
 
-  # A list the editor parked (no `inline`) goes at the save: no lane for it.
+  # A list the editor parked (`parked_steps`) goes at the save: no lane for it.
   defp inline_lanes(node, path) do
-    if Node.inline_loop?(node) and field(field(node, :settings), :inline) == true,
+    if Node.inline_loop?(node),
       do: [lane("Each element", nil, field(node, :steps), "#{path}/each")],
       else: []
   end
@@ -686,6 +696,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     case field(node, :settings) do
       %{} = settings -> settings
       _none -> %{}
+    end
+  end
+
+  # A For each's mode as its step editor reads it (`CallEditor`): inline
+  # when it holds steps, a pipeline when a draft keeps its steps parked
+  # (`EditorTree` marks it the same way). The stored form has no mark.
+  defp loop_mode(settings, node) do
+    cond do
+      Node.step_kind(node) != "for_each" -> settings
+      Node.inline_loop?(node) -> Map.put(settings, "inline", true)
+      is_list(field(node, :parked_steps)) -> Map.put(settings, "inline", false)
+      true -> settings
     end
   end
 

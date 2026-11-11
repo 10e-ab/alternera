@@ -37,7 +37,7 @@ defmodule AlterneraProxy.ScopedVarsPipelines do
       priority: 10,
       conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/scoped"}],
       before: [write("from-outer")],
-      implementation: [%{"id" => "next", "plugin" => "continue"}],
+      implementation: [%{"id" => "next", "type" => "continue"}],
       after: [copy("x-outer")]
     }
   end

@@ -29,9 +29,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineFlowTest do
 
     loop = %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" => %{
-        "inline" => true,
         "each" => %{"in" => "request_body", "path" => "$.items"},
         "targets" => []
       },
@@ -48,7 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineFlowTest do
           host_pattern: "flow-loop-#{tenant.id}.example.com",
           priority: 50,
           before: [loop],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -94,8 +93,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineFlowTest do
 
     render_click(view, "flow_save", %{})
 
-    assert [%{"settings" => %{"inline" => true}, "steps" => [%{"id" => "b"}]}] =
+    assert [%{"type" => "for_each", "settings" => settings, "steps" => [%{"id" => "b"}]}] =
              stored(tenant, pipeline.id).before
+
+    refute Map.has_key?(settings, "inline")
   end
 
   test "the lane's picker adds a step, and offers neither Continue nor Upstream",

@@ -80,7 +80,7 @@ before:
             X-Env: staging
 implementation:
   - id: continue
-    plugin: continue
+    type: continue
 after: []
 on_error: []
 ```
@@ -230,11 +230,11 @@ error**:
 Continue and Upstream are the two **pivot** steps; neither has
 settings:
 
-- **Continue** (`plugin: continue`) runs the next matched pipeline,
+- **Continue** (`type: continue`) runs the next matched pipeline,
   then whatever is behind it: the upstream, or the proxy's own 404 on a
   [site with no upstream](reverse-proxy.md#a-site-with-no-upstream).
   After runs on the response that comes back.
-- **Upstream** (`plugin: upstream`) calls the site's upstream now,
+- **Upstream** (`type: upstream`) calls the site's upstream now,
   with the request as Before left it, and After runs on its response.
   Inner pipelines do not run: the matched pipelines end at this one. A
   save refuses it when the pipeline's host reaches only sites with no
@@ -507,16 +507,20 @@ a second when a cap at once is full and no turn frees at a known time.
 - type: try
   id: post-invoice
   steps:
-    - type: circuit_breaker
+    - type: around
+      plugin: circuit_breaker
       id: erp-breaker
-      name: erp
-      failures: 5
-      open_ms: 60000
+      configuration:
+        name: erp
+        failures: 5
+        open_ms: 60000
       steps:
-        - type: throttle
+        - type: around
+          plugin: throttle
           id: erp-throttle
-          name: erp
-          max_concurrent: 5
+          configuration:
+            name: erp
+            max_concurrent: 5
           steps:
             - plugin: request
               id: post
@@ -1662,7 +1666,7 @@ before:
         - action: json_remove
           field: password
 implementation:
-  - plugin: continue
+  - type: continue
 after:
   - plugin: rewrite
     configuration:

@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Pipelines.MatcherStepConditionTest do
         %{id: "p", name: "p", tenant_id: "t"}
         |> Map.merge(
           Runner.prepare(
-            %{flow: [produce, choice, %{"id" => "next", "plugin" => "continue"}]},
+            %{flow: [produce, choice, %{"id" => "next", "type" => "continue"}]},
             %{tenant_id: "t", pipeline_id: "p"}
           )
         )

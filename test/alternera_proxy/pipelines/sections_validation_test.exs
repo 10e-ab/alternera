@@ -44,13 +44,13 @@ defmodule AlterneraProxy.Pipelines.SectionsValidationTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   test "accepts no steps, one step, and the same plugin twice", %{tenant_id: tenant_id} do
     # A pipeline created without an Implementation gets the default: Upstream
     # on the forward proxy (its host matches no reverse site).
     assert {:ok,
-            %{before: [], implementation: [%{"plugin" => "upstream"}], after: [], on_error: []}} =
+            %{before: [], implementation: [%{"type" => "upstream"}], after: [], on_error: []}} =
              create_pipeline(tenant_id, %{}, "none")
 
     assert {:ok, %{before: [_], implementation: [_]}} =
@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Pipelines.SectionsValidationTest do
 
     all = pipeline.before ++ pipeline.implementation ++ pipeline.after
 
-    assert Enum.map(all, & &1["plugin"]) ==
+    assert Enum.map(all, &AlterneraProxy.Pipelines.Node.step_kind/1) ==
              ["configuration", "rewrite", "continue", "rewrite"]
 
     assert Enum.map(all, & &1["id"]) ==

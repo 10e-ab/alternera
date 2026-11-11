@@ -57,7 +57,7 @@ defmodule AlterneraProxy.Pipelines.RunnerStoreScopeTest do
   defp store_step(id, settings),
     do: %{"id" => id, "plugin" => "store", "settings" => Map.put_new(settings, "store", "s")}
 
-  defp upstream, do: %{"id" => "up", "plugin" => "upstream", "settings" => %{}}
+  defp upstream, do: %{"id" => "up", "type" => "upstream"}
 
   defp outcome(result, id), do: Enum.find(result.outcomes, &(&1.id == id))
 
@@ -165,10 +165,10 @@ defmodule AlterneraProxy.Pipelines.RunnerStoreScopeTest do
   test "a cache container fills the scope on a miss and hits it after",
        %{tenant: t, scoped: s, request: request} do
     cache = %{
-      "type" => "cache",
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => %{"key" => "fixed", "store" => "cached"},
       "id" => "c1",
-      "key" => "fixed",
-      "store" => "cached",
       "steps" => [
         %{
           "plugin" => "rewrite",
@@ -192,10 +192,11 @@ defmodule AlterneraProxy.Pipelines.RunnerStoreScopeTest do
       pipeline(t, %{
         "implementation" => [
           %{
-            "type" => "cache",
+            "type" => "around",
+            "plugin" => "response_cache",
+            "settings" => %{"store" => "responses"},
             "id" => "rc",
-            "store" => "responses",
-            "steps" => [%{"id" => "up", "plugin" => "upstream"}]
+            "steps" => [%{"id" => "up", "type" => "upstream"}]
           }
         ]
       })

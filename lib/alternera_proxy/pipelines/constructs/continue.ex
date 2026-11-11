@@ -6,9 +6,9 @@ defmodule AlterneraProxy.Pipelines.Constructs.Continue do
   pipeline matched, what answers is the site's upstream, or the proxy's
   404 on a site with no upstream.
 
-      %{"id" => "next", "plugin" => "continue"}
+      %{"id" => "next", "type" => "continue"}
 
-  No settings. Its outputs are the response that came back up: `status`,
+  A node of its own type: no plugin and no settings. Its outputs are the response that came back up: `status`,
   `headers`, `body`. A construct (`Pipelines.Construct`):
   `Pipelines.Runner.prepare/2` takes it from the Implementation, and it is
   never walked as a step (`Constructs.Pivot`).

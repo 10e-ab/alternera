@@ -111,7 +111,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AuthRenewalTest do
       enabled: true,
       conditions: conditions,
       before: [%{"id" => "auth", "plugin" => "authorize", "settings" => %{}}],
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+      implementation: [%{"id" => "upstream", "type" => "upstream"}]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
 

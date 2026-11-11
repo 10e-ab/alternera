@@ -86,7 +86,7 @@ defmodule AlterneraProxy.Pipelines.PreviewContextTest do
   test "an outer pipeline, entered before it, does not read it on the way out" do
     outer =
       pipeline("outer", %{
-        implementation: [%{"id" => "continue", "plugin" => "continue"}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         after: [read_into("outer-read", header("x-outer"))]
       })
 

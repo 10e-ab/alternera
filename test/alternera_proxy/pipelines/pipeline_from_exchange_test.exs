@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Pipelines.PipelineFromExchangeTest do
     # forward proxy: the default Implementation is Upstream there, not the
     # single Continue a pipeline started with before the sections.
     assert pipeline.before == []
-    assert [%{"plugin" => "upstream"}] = pipeline.implementation
+    assert [%{"type" => "upstream"}] = pipeline.implementation
     assert pipeline.after == []
     assert pipeline.source_exchange_id == "019a0000-0000-7000-8000-000000000042"
     assert pipeline.enabled

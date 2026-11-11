@@ -37,7 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
               %{"type" => "path", "pattern" => "/api/*", "operator" => "matches"},
               %{"type" => "method", "value" => "GET"}
             ],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
             name: "User Pipeline",
             host_pattern: "*.test.com",
             priority: 50,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id

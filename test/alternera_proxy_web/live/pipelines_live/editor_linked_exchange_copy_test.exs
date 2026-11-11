@@ -64,7 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeCopyTest do
           host_pattern: "copy.example.test",
           priority: 100,
           enabled: true,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

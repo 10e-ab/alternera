@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
         parameters: [
           %{"name" => "health", "required" => false, "type" => "text", "kind" => "inner"}
         ],
-        implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         after: [
           script("health-header", "return input.health", %{
             "target" => %{"in" => "response_headers", "name" => "x-health"}

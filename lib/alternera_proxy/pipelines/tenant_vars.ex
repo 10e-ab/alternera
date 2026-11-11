@@ -438,8 +438,8 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
       :step -> step_templates(node, direction)
       :choice -> node |> get(:branches) |> List.wrap() |> when_templates()
       :try -> node |> get(:catches) |> List.wrap() |> when_templates()
-      :cache -> cache_templates(node)
-      guard when guard in [:throttle, :circuit_breaker] -> []
+      :cache -> node |> Node.with_settings_inline() |> cache_templates()
+      guard when guard in [:throttle, :circuit_breaker, :around] -> []
     end
   end
 
@@ -503,6 +503,8 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   @spec unreadable([tuple()]) :: [String.t()]
   def unreadable(templates), do: for({:unreadable, id} <- templates, uniq: true, do: id)
 
+  defp get(map, :plugin), do: Node.step_kind(map)
+  defp get(map, :settings), do: Node.settings(map)
   defp get(map, key), do: Map.get(map, Atom.to_string(key), Map.get(map, key))
 
   @doc """

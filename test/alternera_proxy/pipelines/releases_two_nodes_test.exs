@@ -95,7 +95,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTwoNodesTest do
         name: "Released",
         host_pattern: "two-nodes.example.com",
         priority: 100,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       tenant: tenant.id,
       actor: user

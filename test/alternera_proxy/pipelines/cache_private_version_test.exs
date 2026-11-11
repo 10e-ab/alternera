@@ -35,16 +35,22 @@ defmodule AlterneraProxy.Pipelines.CachePrivateVersionTest do
   defp sections(value),
     do: %{
       before: [
-        %{"type" => "cache", "id" => "own", "key" => "k", "steps" => [header(value, "h1")]},
         %{
-          "type" => "cache",
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{"key" => "k"},
+          "id" => "own",
+          "steps" => [header(value, "h1")]
+        },
+        %{
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{"key" => "k", "store" => "rates"},
           "id" => "shared",
-          "key" => "k",
-          "store" => "rates",
           "steps" => [header(value, "h2")]
         }
       ],
-      implementation: [%{"id" => "up", "plugin" => "upstream"}]
+      implementation: [%{"id" => "up", "type" => "upstream"}]
     }
 
   defp loaded(tenant_id, id) do

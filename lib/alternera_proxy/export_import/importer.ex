@@ -1143,10 +1143,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     pipeline
     |> each_flow(fn
+      # A step's, a For each's or an around's.
       %{"configuration" => configuration} = node ->
-        if Node.type(node) == :step,
-          do: node |> Map.delete("configuration") |> Map.put("settings", configuration),
-          else: node
+        node |> Map.delete("configuration") |> Map.put("settings", configuration)
 
       node ->
         node
@@ -1229,9 +1228,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
     in_file = MapSet.new(pipelines, & &1["id"])
 
     for pipeline <- pipelines,
-        %{"plugin" => plugin, "settings" => %{"pipeline_id" => id} = settings} <-
-          document_steps(pipeline),
-        plugin in ["call", "for_each"],
+        %{"settings" => %{"pipeline_id" => id} = settings} = step <- document_steps(pipeline),
+        Node.step_kind(step) in ["call", "for_each"],
         not MapSet.member?(in_file, id) do
       {pipeline["name"], id, settings["pipeline_name"]}
     end
@@ -1377,10 +1375,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   # The preview's words for the row `Flow.from_legacy/3` took, read from
   # what it produced, so the two cannot drift apart.
-  defp conversion_row([%{"plugin" => "continue"}]),
+  defp conversion_row([%{"type" => "continue"}]),
     do: "on_receive in Before, a Continue as Implementation, on_send in After"
 
-  defp conversion_row([%{"plugin" => "upstream"}]),
+  defp conversion_row([%{"type" => "upstream"}]),
     do: "on_receive in Before, an Upstream as Implementation, on_send in After"
 
   defp conversion_row(_own_steps),
@@ -2813,19 +2811,21 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # name does not fix it; the call is re-pointed in the editor.
   def remap_calls(data, targets), do: each_flow(data, &remap_call(&1, targets))
 
-  defp remap_call(
-         %{"plugin" => plugin, "settings" => %{"pipeline_id" => id} = settings} = step,
-         targets
-       )
-       when plugin in ["call", "for_each"] do
+  defp remap_call(%{"settings" => %{"pipeline_id" => id} = settings} = step, targets) do
+    if Node.step_kind(step) in ["call", "for_each"],
+      do: remap_call_to(step, id, settings, targets),
+      else: step
+  end
+
+  defp remap_call(node, _targets), do: node
+
+  defp remap_call_to(step, id, settings, targets) do
     target =
       Map.get(targets.ids, id) ||
         (settings["pipeline_name"] && Map.get(targets.names, settings["pipeline_name"])) || id
 
     %{step | "settings" => Map.put(settings, "pipeline_id", target)}
   end
-
-  defp remap_call(node, _targets), do: node
 
   # A pipeline written before the pipeline it calls landed holds the
   # exported id: written again, remapped, now that every pipeline has.
@@ -2898,9 +2898,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
     |> Map.values()
     |> Enum.flat_map(&Node.steps_in(List.wrap(&1)))
     |> Enum.flat_map(fn
-      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
-      when plugin in ["call", "for_each"] ->
-        [id]
+      %{"settings" => %{"pipeline_id" => id}} = step ->
+        if Node.step_kind(step) in ["call", "for_each"], do: [id], else: []
 
       _ ->
         []
@@ -3735,7 +3734,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end)
   end
 
-  defp clean_step(%{"plugin" => _, "settings" => %{} = settings} = step) do
+  defp clean_step(%{"settings" => %{} = settings} = step) do
     %{step | "settings" => Map.drop(settings, ["direction", "pipeline_name", "proxy_user_name"])}
   end
 
@@ -3755,15 +3754,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   # A step is kept when licensing covers its plugin and, when it references
   # tenant variables (`Pipelines.TenantVars`), the `variables` feature.
-  defp licensed_step?(%{"plugin" => id} = step) do
-    case StepKinds.fetch(id) do
+  defp licensed_step?(step) do
+    case StepKinds.fetch(to_string(Node.step_kind(step))) do
       {:ok, plugin} -> StepKinds.licensed?(plugin) and variables_licensed?(step)
       # An unknown plugin is kept (`pipeline_import_opts/1`).
       :error -> true
     end
   end
-
-  defp licensed_step?(_step), do: true
 
   defp variables_licensed?(step), do: not references_variables?(step) or TenantVars.licensed?()
 
@@ -3785,7 +3782,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
           do: "it",
           else: "the tenant variables it references"
 
-      "Pipeline #{inspect(pipeline["name"])}: its #{step["plugin"]} step will not be imported " <>
+      "Pipeline #{inspect(pipeline["name"])}: its #{Node.step_kind(step)} step will not be imported " <>
         "because this installation is not licensed for #{what}"
     end
   end

@@ -36,13 +36,17 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
              body_max_bytes over_limit failure_log_level access_groups access_proxy_users
              access_scopes labels parameters context)
   @collections ~w(conditions access_groups access_proxy_users access_scopes labels parameters context)
-  @containers ~w(choice try cache throttle circuit_breaker)
+  @containers ~w(choice try around)
+  # The keys an around keeps, its settings under `configuration`.
+  @around_keys ~w(id type plugin description enabled configuration settings steps)
 
   # The keys a step keeps (`Pipelines.Step.normalize/1`), with the
   # export's `configuration` for its settings. A save drops any other
   # without a word, so a setting written beside `configuration` instead of
   # under it would leave the step empty: the text refuses it.
   @step_keys ~w(id plugin configuration settings description enabled on_error timeout_ms)
+  # A step stored under its type (`Node.typed_steps/0`).
+  @typed_step_keys ~w(id type configuration settings description enabled on_error timeout_ms)
 
   # A Script step's compile error, which names the line of its source.
   @script_line ~r/\A(.*does not compile: )line (\d+): (.*)\z/s
@@ -100,7 +104,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   # Each node with an id, at any depth, as `{id, "id (plugin or type)"}`.
   defp nodes(list) when is_list(list) do
     for {node, _path} <- Node.flatten(list, ""), id = Node.id(node), is_binary(id) do
-      kind = node["plugin"] || node[:plugin] || Node.type(node)
+      kind = Node.step_kind(node) || Node.type(node)
       {id, "#{id} (#{kind})"}
     end
   end
@@ -207,6 +211,63 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   end
 
   defp read_node(%{"type" => type} = node, path, text, names) when type in @containers do
+    case read_around(node, path, text) do
+      {:ok, node} -> read_lists(node, path, text, names)
+      {:error, errors} -> {node, errors}
+    end
+  end
+
+  defp read_node(%{"type" => type} = node, path, text, names) when is_binary(type) do
+    if type in Node.typed_steps() do
+      read_step(node, type, path, text, names)
+    else
+      {node,
+       [
+         error(
+           node_line(text, node, path),
+           "#{label(node, path)}: unknown type #{inspect(type)} " <>
+             "(#{Enum.join(@containers ++ Node.typed_steps(), ", ")})."
+         )
+       ]}
+    end
+  end
+
+  defp read_node(%{"plugin" => plugin} = node, path, text, names) when is_binary(plugin) do
+    if plugin in Node.typed_steps() do
+      {node,
+       [
+         error(
+           node_line(text, node, path),
+           "#{label(node, path)}: #{plugin} is not a plugin: write it as type: #{plugin}."
+         )
+       ]}
+    else
+      read_step(node, plugin, path, text, names)
+    end
+  end
+
+  defp read_node(node, path, text, _names) when is_map(node) do
+    {node,
+     [
+       error(
+         node_line(text, node, path),
+         "#{label(node, path)}: a step names its plugin (plugin: …), or its type " <>
+           "(#{Enum.join(Node.typed_steps(), ", ")}); a container its type (#{Enum.join(@containers, ", ")})."
+       )
+     ]}
+  end
+
+  defp read_node(node, path, text, _names) do
+    {node,
+     [
+       error(
+         key_line(text, hd(String.split(path, "/"))) || 1,
+         "#{path}: #{inspect(node)} is not a step."
+       )
+     ]}
+  end
+
+  defp read_lists(node, path, text, names) do
     Enum.reduce(container_lists(node), {node, []}, fn {get, put}, {node, errors} ->
       case get.(node) do
         nil ->
@@ -222,36 +283,54 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
     end)
   end
 
-  defp read_node(%{"type" => type} = node, path, text, _names) do
-    {node,
-     [
-       error(
-         node_line(text, node, path),
-         "#{label(node, path)}: unknown type #{inspect(type)} (#{Enum.join(@containers, ", ")})."
-       )
-     ]}
+  # An around's settings are its `configuration`, as a step's are.
+  defp read_around(%{"type" => "around"} = node, path, text) do
+    case {settings(node), unknown_keys(node, @around_keys)} do
+      {settings, []} when is_map(settings) ->
+        {:ok, node |> Map.delete("configuration") |> Map.put("settings", settings)}
+
+      {_settings, [_ | _] = unknown} ->
+        {:error,
+         [
+           error(
+             node_line(text, node, path),
+             "#{label(node, path)}: #{Enum.join(unknown, ", ")} is not a key of an around " <>
+               "(#{Enum.join(@around_keys -- ["settings"], ", ")}); " <>
+               "the plugin's settings go under configuration."
+           )
+         ]}
+
+      {_settings, []} ->
+        {:error,
+         [
+           error(
+             node_line(text, node, path),
+             "#{label(node, path)}: configuration must be a map."
+           )
+         ]}
+    end
   end
 
-  defp read_node(%{"plugin" => plugin} = node, path, text, names) when is_binary(plugin) do
-    case {StepKinds.fetch(plugin), settings(node)} do
+  defp read_around(node, _path, _text), do: {:ok, node}
+
+  defp read_step(node, kind, path, text, names) do
+    case {StepKinds.fetch(kind), settings(node)} do
       {:error, _settings} ->
         {node,
          [
            error(
              node_line(text, node, path),
-             "#{label(node, path)}: unknown plugin #{inspect(plugin)}."
+             "#{label(node, path)}: unknown plugin #{inspect(kind)}."
            )
          ]}
 
       {{:ok, _module}, settings} when is_map(settings) ->
-        case unknown_step_keys(node, plugin) do
+        case unknown_keys(node, step_keys(node, kind)) do
           [] ->
-            node =
-              node
-              |> Map.drop(["configuration"])
-              |> Map.put("settings", resolve_names(plugin, settings, names))
-
-            read_inline(node, path, text, names)
+            node
+            |> Map.drop(["configuration"])
+            |> put_step_settings(kind, resolve_names(kind, settings, names))
+            |> read_inline(path, text, names)
 
           unknown ->
             {node,
@@ -259,7 +338,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
                error(
                  node_line(text, node, path),
                  "#{label(node, path)}: #{Enum.join(unknown, ", ")} is not a key of a step " <>
-                   "(#{Enum.join(step_keys(plugin) -- ["settings"], ", ")}); " <>
+                   "(#{Enum.join(step_keys(node, kind) -- ["settings"], ", ")}); " <>
                    "the plugin's settings go under configuration."
                )
              ]}
@@ -276,49 +355,30 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
     end
   end
 
-  defp read_node(node, path, text, _names) when is_map(node) do
-    {node,
-     [
-       error(
-         node_line(text, node, path),
-         "#{label(node, path)}: a step names its plugin (plugin: …), a container its type (#{Enum.join(@containers, ", ")})."
-       )
-     ]}
-  end
+  # A pivot has no settings.
+  defp put_step_settings(node, kind, _settings) when kind in ["continue", "upstream"],
+    do: Map.delete(node, "settings")
 
-  defp read_node(node, path, text, _names) do
-    {node,
-     [
-       error(
-         key_line(text, hd(String.split(path, "/"))) || 1,
-         "#{path}: #{inspect(node)} is not a step."
-       )
-     ]}
-  end
+  defp put_step_settings(node, _kind, settings), do: Map.put(node, "settings", settings)
 
-  defp unknown_step_keys(node, plugin),
-    do: node |> Map.keys() |> Enum.reject(&(&1 in step_keys(plugin))) |> Enum.sort()
+  defp unknown_keys(node, allowed),
+    do: node |> Map.keys() |> Enum.reject(&(&1 in allowed)) |> Enum.sort()
 
-  defp step_keys("for_each"), do: @step_keys ++ ["steps"]
-  defp step_keys(_plugin), do: @step_keys
+  defp step_keys(%{"type" => "for_each"}, _kind), do: @typed_step_keys ++ ["steps"]
 
-  # What an inline For each holds is read as any list of nodes. Steps
-  # without `inline: true` would not run: a save would drop them, so the
-  # text says so instead.
-  defp read_inline(%{"plugin" => "for_each", "steps" => steps} = node, path, text, names)
+  defp step_keys(%{"type" => _pivot}, _kind),
+    do: @typed_step_keys -- ["configuration", "settings"]
+
+  defp step_keys(_node, _plugin), do: @step_keys
+
+  # What an inline For each holds is read as any list of nodes.
+  defp read_inline(%{"type" => "for_each", "steps" => steps} = node, path, text, names)
        when is_list(steps) do
     {steps, found} = read_nodes(steps, path, text, names)
-    node = Map.put(node, "steps", steps)
-
-    if get_in(node, ["settings", "inline"]) == true do
-      {node, found}
-    else
-      message = "#{label(node, path)}: a for each holds steps only with inline: true."
-      {node, found ++ [error(node_line(text, node, path), message)]}
-    end
+    {Map.put(node, "steps", steps), found}
   end
 
-  defp read_inline(%{"plugin" => "for_each", "steps" => _other} = node, path, text, _names),
+  defp read_inline(%{"type" => "for_each", "steps" => _other} = node, path, text, _names),
     do: {node, [error(node_line(text, node, path), "#{path}: steps must be a list.")]}
 
   defp read_inline(node, _path, _text, _names), do: {node, []}
@@ -374,7 +434,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
     [{&Map.get(&1, "steps"), &Map.put(&1, "steps", &2)} | catches]
   end
 
-  defp container_lists(_cache), do: [{&Map.get(&1, "steps"), &Map.put(&1, "steps", &2)}]
+  defp container_lists(_around), do: [{&Map.get(&1, "steps"), &Map.put(&1, "steps", &2)}]
 
   defp steps_of(%{} = part), do: Map.get(part, "steps")
   defp steps_of(_part), do: nil

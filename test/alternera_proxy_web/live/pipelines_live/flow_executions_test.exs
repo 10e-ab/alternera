@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
               }
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

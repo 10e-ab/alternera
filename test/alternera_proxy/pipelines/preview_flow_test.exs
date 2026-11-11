@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Pipelines.PreviewFlowTest do
       run(
         pipeline([
           set_request_header("up", "x-up"),
-          %{"id" => "next", "plugin" => "continue"},
+          %{"id" => "next", "type" => "continue"},
           set_response_header("down", "x-down")
         ])
       )
@@ -87,7 +87,7 @@ defmodule AlterneraProxy.Pipelines.PreviewFlowTest do
   test "an Upstream pivot" do
     result =
       run(
-        pipeline([%{"id" => "up", "plugin" => "upstream"}, set_response_header("down", "x-down")])
+        pipeline([%{"id" => "up", "type" => "upstream"}, set_response_header("down", "x-down")])
       )
 
     assert result.pivot == %{state: "upstream", step_id: "up"}
@@ -255,7 +255,7 @@ defmodule AlterneraProxy.Pipelines.PreviewFlowTest do
     }
 
     result =
-      run(pipeline([step, %{"id" => "next", "plugin" => "continue"}], %{step_outputs: saved}))
+      run(pipeline([step, %{"id" => "next", "type" => "continue"}], %{step_outputs: saved}))
 
     outcome = Enum.find(result.request_outcomes, &(&1[:id] == "google"))
     assert outcome[:vars]["now_here"] == 200

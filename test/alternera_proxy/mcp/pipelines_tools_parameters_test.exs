@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsParametersTest do
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.TestHelpers
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   @parameters [
     %{"name" => "name", "required" => true, "description" => "the name to greet"},

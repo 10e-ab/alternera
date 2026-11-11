@@ -11,7 +11,7 @@ defmodule AlterneraProxy.ContextPipelines do
   and host.
   """
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   @doc "The three pipelines, in the order they are saved (the owner first)."
   @spec all() :: [map()]

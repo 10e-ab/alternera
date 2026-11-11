@@ -412,7 +412,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
           host_pattern: "wbexchange.example.test",
           priority: 50,
           before: [],
-          implementation: [%{"id" => "next", "plugin" => "continue"}],
+          implementation: [%{"id" => "next", "type" => "continue"}],
           after: []
         },
         attrs

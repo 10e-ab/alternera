@@ -40,7 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
           name: "Containers #{System.unique_integer([:positive])}",
           host_pattern: "containers.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           # Writes the variable the tests' conditions read: a pipeline's
           # variables are its own, so the save refuses a read of one no
           # step of it writes (spec 063 S3).
@@ -643,12 +643,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
 
       assert [
                %{
-                 "type" => "cache",
-                 "key" => "${method} ${path}",
-                 "ttl" => 300,
-                 "store" => "rates",
-                 "wait_ms" => 2000,
-                 "limits" => %{"max_entries" => 50}
+                 "type" => "around",
+                 "plugin" => "response_cache",
+                 "settings" => %{
+                   "key" => "${method} ${path}",
+                   "ttl" => 300,
+                   "store" => "rates",
+                   "wait_ms" => 2000,
+                   "limits" => %{"max_entries" => 50}
+                 }
                }
              ] = document["before"]
 
@@ -679,14 +682,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       assert [
                %{
                  "id" => "cache-1",
-                 "type" => "cache",
+                 "type" => "around",
+                 "plugin" => "response_cache",
+                 "settings" => %{
+                   "key" => "${method} ${path}",
+                   "ttl" => 300,
+                   "store" => "rates",
+                   "wait_ms" => 2000,
+                   "limits" => %{"max_entries" => 50},
+                   "skip_lookup_when" => [%{"type" => "method", "value" => "GET"}]
+                 },
                  "enabled" => false,
-                 "key" => "${method} ${path}",
-                 "ttl" => 300,
-                 "store" => "rates",
-                 "wait_ms" => 2000,
-                 "limits" => %{"max_entries" => 50},
-                 "skip_lookup_when" => [%{"type" => "method", "value" => "GET"}],
                  "steps" => [%{"id" => "rewrite-1", "plugin" => "rewrite"}]
                } = cache
              ] = request_steps(stored(pipeline, tenant))
@@ -705,7 +711,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       # A cleared field goes back to its default: it is stored no more.
       set_cache_field(view, "ttl", "")
       save(view, pipeline)
-      assert [cache] = request_steps(stored(pipeline, tenant))
+      assert [%{"settings" => cache}] = request_steps(stored(pipeline, tenant))
       refute Map.has_key?(cache, "ttl")
       assert cache["key"] == "${method} ${path}"
     end
@@ -739,7 +745,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
 
       save(view, pipeline)
 
-      assert [%{"type" => "cache", "steps" => [%{"plugin" => "rewrite"}]}] =
+      assert [
+               %{
+                 "type" => "around",
+                 "plugin" => "response_cache",
+                 "settings" => %{},
+                 "steps" => [%{"plugin" => "rewrite"}]
+               }
+             ] =
                request_steps(stored(pipeline, tenant))
 
       click(view, "pipeline-step-before-0-remove")
@@ -802,7 +815,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
 
       save(view, pipeline)
 
-      assert [%{"type" => "cache", "steps" => [%{"plugin" => "upstream"}]} = cache] =
+      assert [
+               %{
+                 "type" => "around",
+                 "plugin" => "response_cache",
+                 "settings" => %{},
+                 "steps" => [%{"type" => "upstream"}]
+               } = cache
+             ] =
                implementation(stored(pipeline, tenant))
 
       refute Map.has_key?(cache, "response")
@@ -813,7 +833,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       add_step(view, "upstream", "implementation", "implementation")
       save(view, pipeline)
 
-      assert [%{"plugin" => "upstream"}] = implementation(stored(pipeline, tenant))
+      assert [%{"type" => "upstream"}] = implementation(stored(pipeline, tenant))
     end
 
     test "its response rules are saved under response and shown on reload", %{
@@ -846,20 +866,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       session = Sessions.lookup(Sessions.key(tenant.id, :pipeline, pipeline.id))
       %{document: document} = Session.snapshot(session)
 
-      assert [%{"type" => "cache", "response" => %{"statuses" => [200, 404]}}] =
-               document["implementation"]
+      assert [
+               %{
+                 "type" => "around",
+                 "plugin" => "response_cache",
+                 "settings" => %{"response" => %{"statuses" => [200, 404]}}
+               }
+             ] = document["implementation"]
 
       save(view, pipeline)
 
       assert [
                %{
-                 "type" => "cache",
-                 "response" =>
-                   %{
-                     "statuses" => [200, 404],
-                     "cache_authorized" => true,
-                     "status_header" => true
-                   } = response
+                 "type" => "around",
+                 "plugin" => "response_cache",
+                 "settings" => %{
+                   "response" =>
+                     %{
+                       "statuses" => [200, 404],
+                       "cache_authorized" => true,
+                       "status_header" => true
+                     } = response
+                 }
                }
              ] = implementation(stored(pipeline, tenant))
 
@@ -933,7 +961,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       assert [
                %{
                  "type" => "try",
-                 "steps" => [%{"type" => "cache", "steps" => [%{"plugin" => "upstream"}]}]
+                 "steps" => [
+                   %{
+                     "type" => "around",
+                     "plugin" => "response_cache",
+                     "settings" => %{},
+                     "steps" => [%{"type" => "upstream"}]
+                   }
+                 ]
                }
              ] = implementation(stored(pipeline, tenant))
     end

@@ -47,7 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
             rewrite("tag", %{"X-Flow" => "tagged"}),
             rewrite("secret", %{"X-Secret" => @secret})
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [rewrite("out", %{"X-Out" => "done"})]
         },
         authorize?: false,
@@ -250,7 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
           name: "Paths #{System.unique_integer([:positive])}",
           host_pattern: "paths-#{tenant.id}.example.com",
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [
             %{
               "id" => "strip",
@@ -624,7 +624,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
                 "X-Plain" => "plain"
               })
             ],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id

@@ -208,7 +208,8 @@ defmodule AlterneraProxy.Editing.Diff do
   end
 
   # A For each that holds steps now: its list is there before `lists/2`
-  # fills it.
+  # fills it. The settings carry the editor's `"inline"` mark, which
+  # `Document` reads to give the loop its list (and never keeps).
   defp loops(acc, wanted) do
     wanted
     |> all_nodes()
@@ -222,7 +223,7 @@ defmodule AlterneraProxy.Editing.Diff do
           step(acc, %{
             "type" => "set_settings",
             "id" => node["id"],
-            "settings" => node["settings"] || %{}
+            "settings" => Map.put(node["settings"] || %{}, "inline", true)
           })
 
         nil ->
@@ -422,9 +423,11 @@ defmodule AlterneraProxy.Editing.Diff do
   # A container's own settings, one operation per field that differs.
   defp container_fields(acc, type, fields, id, current, wanted) do
     Enum.reduce(fields, acc, fn field, acc ->
-      if current[field] == wanted[field],
+      {now, then} = {Node.settings(current)[field], Node.settings(wanted)[field]}
+
+      if now == then,
         do: acc,
-        else: step(acc, %{"type" => type, "id" => id, "field" => field, "value" => wanted[field]})
+        else: step(acc, %{"type" => type, "id" => id, "field" => field, "value" => then})
     end)
   end
 

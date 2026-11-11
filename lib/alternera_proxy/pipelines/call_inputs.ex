@@ -228,9 +228,9 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
           [without_steps(Map.get(node, "catches") || Map.get(node, :catches))]
 
         :cache ->
-          [Map.take(node, ["key", "skip_lookup_when", "store_when"])]
+          [Map.take(Node.settings(node), ["key", "skip_lookup_when", "store_when"])]
 
-        guard when guard in [:throttle, :circuit_breaker] ->
+        guard when guard in [:throttle, :circuit_breaker, :around] ->
           []
       end
 

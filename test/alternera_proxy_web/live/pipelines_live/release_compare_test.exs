@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareTest do
           private: false,
           conditions: [],
           before: [],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [],
           on_error: [],
           access_groups: [],

@@ -17,17 +17,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
   defp step(id), do: %{"id" => id, "plugin" => "return", "settings" => %{"value" => id}}
 
   defp cache(id, steps) do
-    %{"id" => id, "type" => "cache", "key" => "${path}", "steps" => steps}
+    %{
+      "id" => id,
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => %{"key" => "${path}"},
+      "steps" => steps
+    }
   end
 
   defp loop(steps, settings \\ %{}) do
     %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" =>
         Map.merge(
           %{
-            "inline" => true,
             "each" => %{"in" => "vars", "name" => "list"},
             "inputs" => [%{"name" => "region", "from" => %{"in" => "vars", "name" => "region"}}],
             "targets" => []
@@ -41,7 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
   defp pipeline(node) do
     %{
       before: [node],
-      implementation: [%{"id" => "up", "plugin" => "upstream", "settings" => %{}}],
+      implementation: [%{"id" => "up", "type" => "upstream"}],
       after: [],
       on_error: [],
       name: "Loop",
@@ -72,7 +77,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
     assert [%{"steps" => [%{"id" => "a"}, %{"id" => "c", "steps" => [%{"id" => "b"}]}]} = saved] =
              stored["before"] || stored[:before]
 
-    assert saved["settings"]["inline"] == true
+    assert saved["type"] == "for_each"
+    refute Map.has_key?(saved["settings"], "inline")
     assert saved["settings"]["inputs"] == inner["settings"]["inputs"]
   end
 
@@ -112,7 +118,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
     refute Map.has_key?(hd(stored["before"] || stored[:before]), "steps")
 
     document = EditorTree.to_document(parked, @keep)
-    assert %{"steps" => [%{"id" => "a"}]} = hd(document["before"] || document[:before])
+
+    assert %{"parked_steps" => [%{"id" => "a"}]} =
+             parked_loop = hd(document["before"] || document[:before])
+
+    refute Map.has_key?(parked_loop, "steps")
 
     back =
       EditorTree.update_node(parked, node.key, fn step ->
@@ -153,7 +163,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
         conditions: [],
         labels: %{},
         before: [loop(steps)],
-        implementation: [%{"id" => "up", "plugin" => "upstream", "settings" => %{}}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: [],
         on_error: []
       }
@@ -165,18 +175,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
 
       assert {:ok, parsed} = PipelineText.parse(text)
       assert [saved] = parsed["before"]
-      assert saved["settings"]["inline"] == true
+      assert saved["type"] == "for_each"
+      refute Map.has_key?(saved["settings"], "inline")
       assert [%{"id" => "a"}, %{"id" => "c", "steps" => [%{"id" => "b"}]}] = saved["steps"]
     end
 
-    test "steps without inline are refused rather than dropped" do
+    test "steps that are not a list are refused rather than dropped" do
       text =
         stored_loop([step("a")])
         |> PipelineText.render()
-        |> String.replace(~r/^\s*inline: true\n/m, "")
+        |> String.replace(~r/^(\s*)steps:\n(?:\1  .*\n)+/m, "\\1steps: none\n", global: false)
 
       assert {:error, [%{message: message} | _rest]} = PipelineText.parse(text)
-      assert message =~ "inline"
+      assert message =~ "steps must be a list"
     end
   end
 

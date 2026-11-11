@@ -19,7 +19,7 @@ defmodule AlterneraProxy.Pipelines.ValidationTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
 
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   setup do
     tenant = AlterneraProxy.TestHelpers.create_tenant()

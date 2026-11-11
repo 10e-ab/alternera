@@ -937,15 +937,16 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   end
 
   defp definitions("upstream", _caller, _opts) do
-    [{"upstream", sections([%{"id" => "upstream", "plugin" => "upstream"}])}]
+    [{"upstream", sections([%{"id" => "upstream", "type" => "upstream"}])}]
   end
 
   defp definitions("response_cache", _caller, _opts) do
     cache = %{
-      "type" => "cache",
+      "type" => "around",
+      "plugin" => "response_cache",
       "id" => "response-cache",
-      "ttl" => 300,
-      "steps" => [%{"id" => "upstream", "plugin" => "upstream"}]
+      "settings" => %{"ttl" => 300},
+      "steps" => [%{"id" => "upstream", "type" => "upstream"}]
     }
 
     [{"response_cache", sections([cache])}]

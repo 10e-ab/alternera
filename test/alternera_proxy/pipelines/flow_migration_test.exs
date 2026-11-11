@@ -18,6 +18,11 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
   result is compared with `Flow.from_legacy/3`, which import and the
   version reader share. A stored version keeps its old shape and reads
   through the same conversion.
+
+  The migration writes the node forms of its day (a pivot as
+  `"plugin" => "continue"`); a later one (`*_pipeline_node_types.exs`)
+  rewrites them, so the rows are read through that one's node conversion,
+  as a database migrated from then reads today.
   """
   # async: false — the data step updates every row of `pipelines`, not
   # only this test's, and the DDL locks the table.
@@ -35,6 +40,13 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
   if @migration_file, do: Code.require_file(@migration_file)
 
   @migration AlterneraProxy.Repo.Migrations.PipelineBeforeImplementationAfter
+
+  @node_types_file Path.wildcard("priv/repo/migrations/*_pipeline_node_types.exs")
+                   |> List.first()
+
+  Code.require_file(@node_types_file)
+
+  @node_types AlterneraProxy.Repo.Migrations.PipelineNodeTypes
 
   @recv [
     %{
@@ -83,6 +95,7 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
       )
 
     %{"before" => before, "implementation" => implementation, "after" => after_nodes}
+    |> Map.new(fn {section, nodes} -> {section, @node_types.nodes(nodes, :up, :stored)} end)
   end
 
   defp expected(legacy, upstream?),
@@ -157,7 +170,7 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
     # The conversion moves nodes between sections and reads no plugin, so
     # an unknown one is kept exactly as stored, for the editor to show as
     # unavailable.
-    assert %{"before" => [^retired | _rest], "implementation" => [%{"plugin" => "continue"}]} =
+    assert %{"before" => [^retired | _rest], "implementation" => [%{"type" => "continue"}]} =
              stored(pipeline.id)
   end
 
@@ -169,7 +182,7 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
     @migration.convert_pipelines(Repo)
 
     assert stored(pipeline.id) == expected(legacy(false), true)
-    assert %{"implementation" => [%{"plugin" => "upstream"}]} = stored(pipeline.id)
+    assert %{"implementation" => [%{"type" => "upstream"}]} = stored(pipeline.id)
   end
 
   test "continue: false on an answer-only site: on_receive is the implementation" do
@@ -223,7 +236,7 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
 
     @migration.convert_pipelines(Repo)
 
-    assert %{"implementation" => [%{"plugin" => "upstream"}]} = stored(pipeline.id)
+    assert %{"implementation" => [%{"type" => "upstream"}]} = stored(pipeline.id)
   end
 
   test "a pipeline that already has sections is left as it is" do
@@ -232,7 +245,7 @@ defmodule AlterneraProxy.Pipelines.FlowMigrationTest do
 
     Repo.query!(
       ~s(UPDATE pipelines SET "implementation" = $1, on_receive = $2 WHERE id = $3),
-      [[%{"id" => "next", "plugin" => "continue"}], @recv, Ecto.UUID.dump!(pipeline.id)]
+      [[%{"id" => "next", "type" => "continue"}], @recv, Ecto.UUID.dump!(pipeline.id)]
     )
 
     @migration.convert_pipelines(Repo)

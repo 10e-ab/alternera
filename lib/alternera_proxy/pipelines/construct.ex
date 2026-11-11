@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Pipelines.Construct do
   @moduledoc """
-  A pipeline construct: a node of the pipeline language that is stored as a
+  A pipeline construct: a node of the pipeline language that runs as a
   step but is no plugin. The runner runs it itself (`Pipelines.Runner`), so
   it has no phase callbacks and no `call/3`, and `Plugin.Shape` is never
   asked about it. The five are in `Pipelines.Constructs`:
@@ -12,8 +12,11 @@ defmodule AlterneraProxy.Pipelines.Construct do
     * Continue and Upstream, the pivots, which `Runner.Prepare` takes out
       of the Implementation before anything is prepared (`Pipelines.Flow`).
 
-  A construct is stored as `%{"plugin" => id, "settings" => …}`, as a plugin
-  step is, and its id is never a plugin's (`Pipelines.StepKinds`). What the
+  Call and Close are stored as `%{"plugin" => id, "settings" => …}`, as a
+  plugin step is; For each, Continue and Upstream as nodes of their own
+  type, `%{"type" => id, …}` (`Pipelines.Node.typed_steps/0`; the pivots
+  with no settings), which `Node.step_kind/1` reads alike. A construct's id
+  is never a plugin's (`Pipelines.StepKinds`). What the
   editors, the checks and the user guide read of a step kind (its name, its
   settings, its outputs, its sides, what it raises, its page) it answers
   under the plugin contract's names, so a surface that describes any step

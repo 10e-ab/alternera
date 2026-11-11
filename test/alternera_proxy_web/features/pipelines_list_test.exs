@@ -106,8 +106,15 @@ defmodule AlterneraProxyWeb.Features.PipelinesListTest do
       conn: conn,
       tenant: tenant
     } do
-      upstream = %{"id" => "upstream", "plugin" => "upstream"}
-      cache = %{"id" => "rc", "type" => "cache", "steps" => [upstream]}
+      upstream = %{"id" => "upstream", "type" => "upstream"}
+
+      cache = %{
+        "id" => "rc",
+        "type" => "around",
+        "plugin" => "response_cache",
+        "settings" => %{},
+        "steps" => [upstream]
+      }
 
       try_node = %{
         "id" => "t",
@@ -405,8 +412,8 @@ defmodule AlterneraProxyWeb.Features.PipelinesListTest do
           Keyword.get_lazy(opts, :implementation, fn ->
             [
               if(Keyword.get(opts, :continue, false),
-                do: %{"id" => "continue", "plugin" => "continue"},
-                else: %{"id" => "upstream", "plugin" => "upstream"}
+                do: %{"id" => "continue", "type" => "continue"},
+                else: %{"id" => "upstream", "type" => "upstream"}
               )
             ]
           end),

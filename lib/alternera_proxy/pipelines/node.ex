@@ -3,29 +3,44 @@ defmodule AlterneraProxy.Pipelines.Node do
   The nodes of a pipeline's step tree.
 
   The flow and On error (`Pipelines.Flow`) are each a list of nodes.
-  A node is a plugin step (`Pipelines.Step`) or a container:
+  A node is a step or a container.
+
+  A step is one action. A plugin step names its plugin in `"plugin"` and
+  carries that plugin's settings in `"settings"` (`Pipelines.Step`); the
+  constructs Call and Close are stored the same way. The
+  language's own steps name their kind in `"type"` instead:
+
+    * `for_each` — `"settings"` (`Constructs.ForEach`), and `"steps"` when
+      it runs steps of its own (an inline pipeline, under the path segment
+      `each`) instead of calling a pipeline; `without_inline/1` and
+      `inline_loops/1` are how a check keeps that pipeline's scope apart;
+    * `continue` and `upstream` — the pivots, with no settings.
+
+  `step_kind/1` is a step's kind whichever way it is stored: the id
+  `Pipelines.StepKinds` looks up. `settings/1` is its settings.
+
+  A container holds lists of nodes:
 
     * `choice` — `"branches"`, each `%{"when" => [condition], "steps" =>
       [node]}`, and an optional `"otherwise"` list;
     * `try` — a body, `"steps"`, and `"catches"`, each `%{"errors" =>
       [type], "when" => [condition], "steps" => [node], "then" =>
       "continue" | "propagate"}`;
-    * `cache` — `"steps"`, run on a miss and replayed on a hit, with the
-      container's own settings beside them (`"key"`, `"ttl"`, `"store"`,
-      `"skip_lookup_when"`, `"store_when"`, `"wait_ms"`, `"limits"`;
-      spec 062, `Pipelines.Runner`);
-    * `throttle` — `"steps"`, whose outbound calls take turns: a `"name"`
-      shared across the tenant's pipelines, `"calls"` per `"per_ms"`,
-      `"max_concurrent"` and `"max_wait_ms"` (`Pipelines.Guards`);
-    * `circuit_breaker` — `"steps"`, whose outbound calls are refused
-      while the partner keeps failing: a `"name"`, `"failures"`,
-      `"open_ms"`, `"trial_calls"` and `"on"`
-      (`Pipelines.Guards`).
+    * `around` — `"steps"`, held by the plugin it names in `"plugin"`,
+      with that plugin's `"settings"`:
+      * `response_cache` — run on a miss and replayed on a hit (`"key"`,
+        `"ttl"`, `"store"`, `"skip_lookup_when"`, `"store_when"`,
+        `"wait_ms"`, `"limits"`; spec 062, `Pipelines.Runner`);
+      * `throttle` — whose outbound calls take turns: a `"name"` shared
+        across the tenant's pipelines, `"calls"` per `"per_ms"`,
+        `"max_concurrent"` and `"max_wait_ms"` (`Pipelines.Guards`);
+      * `circuit_breaker` — whose outbound calls are refused while the
+        partner keeps failing: a `"name"`, `"failures"`, `"open_ms"`,
+        `"trial_calls"` and `"on"` (`Pipelines.Guards`).
 
-  A For each step (`Constructs.ForEach`) is a step that may hold nodes too:
-  its `"steps"`, with `"inline" => true` in its settings, are an inline
-  pipeline of its own, under the path segment `each`. `without_inline/1`
-  and `inline_loops/1` are how a check keeps that pipeline's scope apart.
+  `type/1` names an around container by what it holds: `:cache`,
+  `:throttle` or `:circuit_breaker` (`:around` for a plugin that holds
+  nothing a container can, which a write refuses).
 
   Every node has an `"id"`, unique across the pipeline (the flow and On
   error, all depths), and may be disabled (`"enabled" => false`); a disabled
@@ -40,26 +55,120 @@ defmodule AlterneraProxy.Pipelines.Node do
   A node's path names where it sits: the list (`flow` or `on_error`), then its position in
   each list down to it, with the list named where a container has more
   than one: `branch:<i>` and `otherwise` in a choice, `try` (the body) and
-  `catch:<i>` in a try, `cache` in a cache, `throttle` and `circuit_breaker`
-  in theirs. `"flow/2/branch:0/1"` is the second node of
+  `catch:<i>` in a try, `cache` in a Response cache, `throttle` and
+  `circuit_breaker` in theirs, `each` in an inline For each. `"flow/2/branch:0/1"` is the second node of
   the first branch of the choice at position 2 of the flow.
   """
 
   @type t :: map()
   @type path :: String.t()
 
-  @doc "`:step`, `:choice`, `:try`, `:cache`, `:throttle` or `:circuit_breaker`."
-  @spec type(t()) :: :step | :choice | :try | :cache | :throttle | :circuit_breaker
+  # The plugins an around container can name, with the container kind
+  # each makes.
+  @around_kinds %{
+    "response_cache" => :cache,
+    "throttle" => :throttle,
+    "circuit_breaker" => :circuit_breaker
+  }
+
+  # The steps stored under `"type"`: the language's own.
+  @typed_steps ~w(for_each continue upstream)
+
+  @doc """
+  `:step`, `:choice`, `:try`, `:cache`, `:throttle`, `:circuit_breaker`, or
+  `:around` for an around container whose plugin holds nothing.
+  """
+  @spec type(t()) :: :step | :choice | :try | :cache | :throttle | :circuit_breaker | :around
   def type(node) when is_map(node) do
     case Map.get(node, "type", Map.get(node, :type)) do
       type when type in ["choice", :choice] -> :choice
       type when type in ["try", :try] -> :try
-      type when type in ["cache", :cache] -> :cache
-      type when type in ["throttle", :throttle] -> :throttle
-      type when type in ["circuit_breaker", :circuit_breaker] -> :circuit_breaker
+      type when type in ["around", :around] -> around_kind(get(node, :plugin))
+      # The prepared form names the kind itself.
+      type when type in [:cache, :throttle, :circuit_breaker] -> type
       _other -> :step
     end
   end
+
+  defp around_kind(plugin), do: Map.get(@around_kinds, to_string(plugin), :around)
+
+  @doc "The plugins an around container can name."
+  @spec around_plugins() :: [String.t()]
+  def around_plugins, do: Map.keys(@around_kinds)
+
+  @doc "The plugin an around container of `kind` names: `around_plugin(:cache)` is `\"response_cache\"`."
+  @spec around_plugin(:cache | :throttle | :circuit_breaker) :: String.t()
+  def around_plugin(kind) do
+    Enum.find_value(@around_kinds, fn {plugin, of} -> if of == kind, do: plugin end)
+  end
+
+  @doc ~s(The kinds of step stored under `"type"` rather than `"plugin"`.)
+  @spec typed_steps() :: [String.t()]
+  def typed_steps, do: @typed_steps
+
+  @doc """
+  A step's kind, the id `Pipelines.StepKinds` looks up: its `"plugin"`, or
+  its `"type"` for a step of the language's own (`for_each`, `continue`,
+  `upstream`). Nil for a container or anything else.
+  """
+  @spec step_kind(t()) :: String.t() | nil
+  def step_kind(node) when is_map(node) do
+    case type(node) do
+      :step ->
+        case {get(node, :plugin), get(node, :type)} do
+          {plugin, _type} when is_binary(plugin) and plugin != "" -> plugin
+          {_plugin, type} when type in @typed_steps -> type
+          _other -> nil
+        end
+
+      _container ->
+        nil
+    end
+  end
+
+  def step_kind(_node), do: nil
+
+  @doc "A step's settings, or an around container's: `%{}` when it has none."
+  @spec settings(t()) :: map()
+  def settings(node) when is_map(node) do
+    case get(node, :settings) do
+      %{} = settings -> settings
+      _none -> %{}
+    end
+  end
+
+  def settings(_node), do: %{}
+
+  @doc """
+  An around container with its settings beside its own keys (`"key"`,
+  `"ttl"`, `"name"` …), as the code that reads a container's settings
+  one by one takes them; any other node as it is.
+  """
+  @spec with_settings_inline(t()) :: t()
+  def with_settings_inline(node) when is_map(node) do
+    if container?(node) and is_map(get(node, :settings)),
+      do: node |> Map.drop(["settings", :settings]) |> then(&Map.merge(settings(node), &1)),
+      else: node
+  end
+
+  def with_settings_inline(node), do: node
+
+  @doc """
+  A new step of `kind` in its stored form: `%{"plugin" => kind, "settings"
+  => settings}`, or `%{"type" => kind, …}` for a kind stored under its
+  type, a pivot without settings. `attrs` (`"id"`, …) are merged in.
+  """
+  @spec new_step(String.t(), map(), map()) :: t()
+  def new_step(kind, settings \\ %{}, attrs \\ %{})
+
+  def new_step(kind, _settings, attrs) when kind in ["continue", "upstream"],
+    do: Map.merge(%{"type" => kind}, attrs)
+
+  def new_step("for_each", settings, attrs),
+    do: Map.merge(%{"type" => "for_each", "settings" => settings}, attrs)
+
+  def new_step(kind, settings, attrs),
+    do: Map.merge(%{"plugin" => kind, "settings" => settings}, attrs)
 
   @doc "The guard containers: kinds that hold one list of steps and gate their calls."
   @spec guard_types() :: [:throttle | :circuit_breaker]
@@ -69,7 +178,7 @@ defmodule AlterneraProxy.Pipelines.Node do
   @spec guard?(t()) :: boolean()
   def guard?(node), do: type(node) in guard_types()
 
-  @doc "Whether the node is a container (`choice`, `try`, `cache` or a guard)."
+  @doc "Whether the node is a container (`choice`, `try` or `around`)."
   @spec container?(t()) :: boolean()
   def container?(node), do: type(node) != :step
 
@@ -123,13 +232,16 @@ defmodule AlterneraProxy.Pipelines.Node do
 
       guard when guard in [:throttle, :circuit_breaker] ->
         [{Atom.to_string(guard), steps(node)}]
+
+      :around ->
+        [{"around", steps(node)}]
     end
   end
 
   @doc "Whether the node is a For each that holds its own steps."
   @spec inline_loop?(t()) :: boolean()
   def inline_loop?(node) when is_map(node),
-    do: to_string(get(node, :plugin)) == "for_each" and is_list(get(node, :steps))
+    do: step_kind(node) == "for_each" and is_list(get(node, :steps))
 
   def inline_loop?(_node), do: false
 
@@ -283,6 +395,9 @@ defmodule AlterneraProxy.Pipelines.Node do
 
       guard when guard in [:throttle, :circuit_breaker] ->
         update(node, :steps, &map_list(&1, path, Atom.to_string(guard), fun))
+
+      :around ->
+        update(node, :steps, &map_list(&1, path, "around", fun))
     end
   end
 
@@ -330,7 +445,7 @@ defmodule AlterneraProxy.Pipelines.Node do
           end)
         end)
 
-      type when type in [:cache, :throttle, :circuit_breaker] ->
+      type when type in [:cache, :throttle, :circuit_breaker, :around] ->
         reduce_key(node, :steps, acc, &map_reduce_tree(&1, &2, fun))
     end
   end

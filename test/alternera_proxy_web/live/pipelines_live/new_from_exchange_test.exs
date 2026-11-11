@@ -149,7 +149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
 
       # The forward proxy's default Implementation (no reverse site here).
       assert pipeline.before == []
-      assert [%{"id" => "upstream", "plugin" => "upstream"}] = pipeline.implementation
+      assert [%{"id" => "upstream", "type" => "upstream"}] = pipeline.implementation
       assert pipeline.after == []
       assert pipeline.on_error == []
     end

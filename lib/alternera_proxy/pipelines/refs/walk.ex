@@ -193,7 +193,7 @@ defmodule AlterneraProxy.Pipelines.Refs.Walk do
   @doc "Whether `map` is a plugin step with its settings."
   @spec step?(term()) :: boolean()
   def step?(map) when is_map(map) do
-    is_binary(Map.get(map, "plugin", Map.get(map, :plugin))) and
+    is_binary(Node.step_kind(map)) and
       is_map(Map.get(map, "settings", Map.get(map, :settings)))
   end
 
@@ -226,6 +226,10 @@ defmodule AlterneraProxy.Pipelines.Refs.Walk do
 
   @doc "The value under `key` in `map`, as a string or an atom key."
   @spec field(term(), String.t()) :: term()
+  # A step's kind (`Node.step_kind/1`): its plugin, or its type for a step
+  # of the language's own; an around container names a plugin but is none.
+  def field(%{} = map, "plugin"), do: Node.step_kind(map)
+
   def field(%{} = map, key) do
     case map do
       %{^key => value} -> value

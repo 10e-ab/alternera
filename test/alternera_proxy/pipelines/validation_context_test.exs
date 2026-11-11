@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Pipelines.ValidationContextTest do
   alias AlterneraProxy.Pipelines.Validation
 
   @host "ctx.example.com"
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
   @request_id [%{"name" => "request_id", "type" => "text"}]
 
   setup do

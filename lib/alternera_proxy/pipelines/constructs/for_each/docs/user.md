@@ -14,7 +14,7 @@ the loop holds: choose **Pipeline** or **Inline steps** at the top of
 the step. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 ```yaml
-- plugin: for_each
+- type: for_each
   configuration:
     pipeline_id: "0192f0c4-…"
     each:
@@ -66,9 +66,8 @@ as a Cache holds its own; in YAML they are the step's `steps`, beside
 its `configuration`:
 
 ```yaml
-- plugin: for_each
+- type: for_each
   configuration:
-    inline: true
     each:
       in: request_body
       path: items

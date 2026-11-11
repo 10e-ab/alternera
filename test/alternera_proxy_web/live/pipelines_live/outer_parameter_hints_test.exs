@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OuterParameterHintsTest do
   alias AlterneraProxyWeb.PipelinesLive.Editor
 
   @host "outer-hints.example.com"
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   setup do
     tenant = AlterneraProxy.TestHelpers.create_tenant()

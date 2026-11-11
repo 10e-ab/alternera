@@ -47,7 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
           name: "Script Pipeline #{System.unique_integer([:positive])}",
           host_pattern: "script.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -613,7 +613,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
             "settings" => %{"language" => "lua", "source" => "return body\n"}
           }
         ],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       authorize?: false,
       tenant: tenant.id

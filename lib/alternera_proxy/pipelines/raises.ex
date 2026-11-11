@@ -255,6 +255,9 @@ defmodule AlterneraProxy.Pipelines.Raises do
   defp caught?(type, catching) when is_list(catching), do: type in catching
   defp caught?(_type, nil), do: false
 
+  defp get(map, "plugin") when is_map(map), do: Node.step_kind(map)
+  defp get(map, "settings") when is_map(map), do: Node.settings(map)
+
   defp get(map, key) when is_map(map),
     do: Map.get(map, key, Map.get(map, String.to_existing_atom(key)))
 

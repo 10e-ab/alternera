@@ -32,7 +32,7 @@ before:
         - {to: {in: request_headers, name: X-Team}, value: shop}
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 ```
 
 ```yaml
@@ -53,7 +53,7 @@ name: orders hide server
 host_pattern: api.shop.example
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: drop-server
     plugin: rewrite
@@ -91,7 +91,7 @@ name: orders hide internal id
 host_pattern: api.shop.example
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: drop-internal-id
     plugin: transform
@@ -158,7 +158,7 @@ before:
         - {type: path, action: prefix, value: /v2}
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 ```
 
 ```yaml
@@ -191,7 +191,7 @@ before:
           default: anonymous
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 ```
 
 ```yaml
@@ -225,7 +225,7 @@ before:
       status: 403
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 ```
 
 ```yaml
@@ -250,7 +250,7 @@ name: orders rename total
 host_pattern: api.shop.example
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: rename-total
     plugin: transform
@@ -304,7 +304,7 @@ before:
       pipeline_name: shop client header
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 ```
 
 ```yaml

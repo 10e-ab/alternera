@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeErrorHandlingTest do
 
     @pipeline %{
       before: [%{"id" => "deny", "plugin" => "fail", "settings" => %{}}],
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+      implementation: [%{"id" => "upstream", "type" => "upstream"}],
       on_error: [%{"id" => "handler", "plugin" => "respond", "settings" => %{}}]
     }
 

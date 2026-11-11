@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Pipelines.CompiledHostHeadsTest do
       "host_pattern" => host,
       "conditions" => conditions,
       "before" => [],
-      "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}],
+      "implementation" => [%{"id" => "upstream", "type" => "upstream"}],
       "after" => [],
       "on_error" => []
     }

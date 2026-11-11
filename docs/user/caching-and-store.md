@@ -272,7 +272,10 @@ request runs the steps again.
 
 ### Settings
 
-| Setting (YAML key) | What it does |
+In YAML a cache container is `type: around` with `plugin: response_cache`,
+its settings under `configuration` and its steps under `steps`:
+
+| Setting (YAML key under `configuration`) | What it does |
 |---|---|
 | **Key** (`key`) | A template naming what makes two requests the same. Default `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example `GET https api.example.com 443 /rates?`: the whole origin is in it, so a pipeline that matches several hosts, ports or schemes never gives one what its steps did for another. |
 | **TTL (seconds)** (`ttl`) | How long an entry is kept; 0 keeps it until it is evicted. Default: the store's lifetime. |
@@ -341,10 +344,12 @@ A rate looked up once a minute, answered from the cache, in a pipeline
 whose path is `/rates/{currency}`:
 
 ```yaml
-- type: cache
+- type: around
+  plugin: response_cache
   id: rate
-  key: ${path.currency}
-  ttl: 60
+  configuration:
+    key: ${path.currency}
+    ttl: 60
   steps:
     - id: fetch
       plugin: request
@@ -361,10 +366,12 @@ whose path is `/rates/{currency}`:
 A whole answer kept per customer, with a Respond inside:
 
 ```yaml
-- type: cache
+- type: around
+  plugin: response_cache
   id: profile
-  key: ${header.X-Customer}
-  ttl: 300
+  configuration:
+    key: ${header.X-Customer}
+    ttl: 300
   steps:
     - id: lookup
       plugin: request
@@ -546,7 +553,7 @@ before:
             X-Request-Count: ${var.hits}
 implementation:
   - id: continue
-    plugin: continue
+    type: continue
 after: []
 on_error: []
 ```
@@ -626,7 +633,7 @@ before:
             Authorization: Bearer ${var.token}
 implementation:
   - id: continue
-    plugin: continue
+    type: continue
 after: []
 on_error: []
 ```
@@ -652,10 +659,12 @@ before:
             operator: equals
             value: GET
         steps:
-          - type: cache
+          - type: around
+            plugin: response_cache
             id: customer
-            key: ${path}
-            ttl: 300
+            configuration:
+              key: ${path}
+              ttl: 300
             steps:
               - id: lookup
                 plugin: request
@@ -681,7 +690,7 @@ before:
               cache: customer
 implementation:
   - id: continue
-    plugin: continue
+    type: continue
 after: []
 on_error: []
 ```
@@ -701,14 +710,16 @@ removed from the body.
 ```yaml
 before: []
 implementation:
-  - type: cache
+  - type: around
+    plugin: response_cache
     id: responses
-    ttl: 60
-    response:
-      status_header: true
+    configuration:
+      ttl: 60
+      response:
+        status_header: true
     steps:
       - id: upstream
-        plugin: upstream
+        type: upstream
 after:
   - id: headers
     plugin: rewrite

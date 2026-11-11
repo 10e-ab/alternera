@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
           name: "Guards #{System.unique_integer([:positive])}",
           host_pattern: "guards.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -168,11 +168,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
 
       assert [
                %{
-                 "type" => "throttle",
-                 "name" => "partner",
-                 "calls" => 25,
-                 "per_ms" => 5000,
-                 "max_concurrent" => 5
+                 "type" => "around",
+                 "plugin" => "throttle",
+                 "settings" => %{
+                   "name" => "partner",
+                   "calls" => 25,
+                   "per_ms" => 5000,
+                   "max_concurrent" => 5
+                 }
                }
              ] = document["before"]
 
@@ -186,11 +189,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
 
       assert [
                %{
-                 "type" => "throttle",
-                 "name" => "partner",
-                 "calls" => 25,
-                 "per_ms" => 5000,
-                 "max_concurrent" => 5,
+                 "type" => "around",
+                 "plugin" => "throttle",
+                 "settings" => %{
+                   "name" => "partner",
+                   "calls" => 25,
+                   "per_ms" => 5000,
+                   "max_concurrent" => 5
+                 },
                  "steps" => [%{"plugin" => "rewrite"}]
                } = throttle
              ] = request_steps(stored(pipeline, tenant))
@@ -206,7 +212,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
       set_field(view, "max_concurrent", "")
       save(view, pipeline)
 
-      assert [throttle] = request_steps(stored(pipeline, tenant))
+      assert [%{"settings" => throttle}] = request_steps(stored(pipeline, tenant))
       refute Map.has_key?(throttle, "max_concurrent")
       assert throttle["calls"] == 25
     end
@@ -254,14 +260,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
 
       %{document: document} = document(tenant, pipeline)
 
-      assert [%{"type" => "circuit_breaker", "failures" => 3, "on" => ["5xx", "4xx"]}] =
-               document["before"]
+      assert [
+               %{
+                 "type" => "around",
+                 "plugin" => "circuit_breaker",
+                 "settings" => %{"failures" => 3, "on" => ["5xx", "4xx"]}
+               }
+             ] = document["before"]
 
       assert has_element?(view, "##{@card}-guard-summary", "opens after 3 failures for 1 min")
 
       set_outcome(view, "5xx", false)
       assert has_element?(view, "##{@card}-guard-on-4xx[checked][disabled]")
-      assert [%{"on" => ["4xx"]}] = document(tenant, pipeline).document["before"]
+      assert [%{"settings" => %{"on" => ["4xx"]}}] = document(tenant, pipeline).document["before"]
 
       add_step(
         view,
@@ -274,10 +285,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
 
       assert [
                %{
-                 "type" => "circuit_breaker",
-                 "failures" => 3,
-                 "open_ms" => 60_000,
-                 "on" => ["4xx"],
+                 "type" => "around",
+                 "plugin" => "circuit_breaker",
+                 "settings" => %{"failures" => 3, "open_ms" => 60_000, "on" => ["4xx"]},
                  "steps" => [%{"plugin" => "rewrite"}]
                }
              ] = request_steps(stored(pipeline, tenant))

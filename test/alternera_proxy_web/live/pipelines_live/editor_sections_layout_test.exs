@@ -70,8 +70,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
       "settings" => %{"language" => "lua", "source" => ~s|return "made"|}
     }
 
-  defp continue_step, do: %{"id" => "continue", "plugin" => "continue"}
-  defp upstream_step, do: %{"id" => "upstream", "plugin" => "upstream"}
+  defp continue_step, do: %{"id" => "continue", "type" => "continue"}
+  defp upstream_step, do: %{"id" => "upstream", "type" => "upstream"}
 
   defp attribute(html, selector, name) do
     html

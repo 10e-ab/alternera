@@ -21,7 +21,7 @@ before:
       max_wait_ms: 2000
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: erp-turn-close
     plugin: close

@@ -120,7 +120,7 @@ defmodule AlterneraProxy.Pipelines.ApiActionsRunTest do
   end
 
   # The pivot that sends the request on to the upstream.
-  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+  @upstream %{"id" => "upstream", "type" => "upstream"}
 
   @rewrite %{
     "id" => "rewrite-1",
@@ -773,7 +773,7 @@ defmodule AlterneraProxy.Pipelines.ApiActionsRunTest do
         before: [
           %{
             "id" => "loop",
-            "plugin" => "for_each",
+            "type" => "for_each",
             "settings" => %{
               "pipeline_id" => callee.id,
               "each" => %{"in" => "vars", "name" => "list"}

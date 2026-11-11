@@ -795,7 +795,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   # turned on or off (`"<outcome>:true"`), never none; text as typed,
   # which the document turns into a number, blank removing it.
   defp guard_value(node, "on", value) when is_binary(value) do
-    counted = GuardText.failures_counted(node["on"])
+    on_now = Node.settings(node)["on"]
+    counted = GuardText.failures_counted(on_now)
 
     counted =
       case String.split(value, ":") do
@@ -805,7 +806,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       end
 
     case Enum.filter(Guards.failure_kinds(), &(&1 in counted)) do
-      [] -> node["on"] || []
+      [] -> on_now || []
       on -> on
     end
   end
@@ -926,12 +927,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
   defp doc_container(doc, state, path, type) do
     with %{step_id: id} when is_binary(id) <- FlowGraph.find(state.flow, path),
-         %{"type" => ^type} = node <- find_node(doc, id) do
+         %{} = node <- find_node(doc, id),
+         true <- container_name(node) == type do
       {:ok, node}
     else
       _gone -> {:error, "That #{type} is no longer in the flow."}
     end
   end
+
+  # A container's kind as the flow names it: an around by what it holds
+  # (`"cache"`, `"throttle"`, `"circuit_breaker"`).
+  defp container_name(%{"type" => "around"} = node), do: Atom.to_string(Node.type(node))
+  defp container_name(node), do: node["type"]
 
   # A node anywhere in the document, by its id.
   defp find_node(term, id) when is_list(term), do: Enum.find_value(term, &find_node(&1, id))
@@ -1317,7 +1324,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       # A new step starts with its plugin's policy (`Step.initial_policy/1`),
       # stored as any other: go on for a Set step.
       {:ok,
-       %{"plugin" => plugin_id, "settings" => NewStep.initial_settings(plugin_id, side, [])}
+       plugin_id
+       |> Node.new_step(NewStep.initial_settings(plugin_id, side, []))
        |> put_initial_policy(plugin_id)}
     else
       _not_offered ->

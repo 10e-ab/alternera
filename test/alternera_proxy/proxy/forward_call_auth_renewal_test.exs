@@ -64,7 +64,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallAuthRenewalTest do
       enabled: true,
       priority: 10,
       before: [%{"id" => "auth", "plugin" => "authorize", "settings" => %{}}],
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+      implementation: [%{"id" => "upstream", "type" => "upstream"}]
     })
 
     Pipelines.Engine.clear_cache(tenant.id)

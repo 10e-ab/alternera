@@ -82,7 +82,7 @@ defmodule AlterneraProxy.Pipelines.ApiActionsPreviewParametersTest do
       parameters: [
         Map.merge(%{"name" => "health", "type" => "json", "kind" => "inner"}, parameter)
       ],
-      implementation: [%{"id" => "next", "plugin" => "continue"}],
+      implementation: [%{"id" => "next", "type" => "continue"}],
       after: [
         %{
           "id" => "health-status",

@@ -631,9 +631,10 @@ defmodule AlterneraProxy.Plugins.StoreTest do
     defp cached(extra \\ %{}) do
       Map.merge(
         %{
-          "type" => "cache",
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{"key" => "${method} ${path}"},
           "id" => "rates",
-          "key" => "${method} ${path}",
           "steps" => [
             step("count", %{
               "operation" => "update",

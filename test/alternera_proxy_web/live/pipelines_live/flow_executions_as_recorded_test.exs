@@ -54,7 +54,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
           before: [
             %{"id" => "rc", "plugin" => "response_cache", "settings" => %{"key" => "fixed"}}
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [%{"id" => "rc-close", "plugin" => "close", "settings" => %{"of" => "rc"}}]
         },
         authorize?: false,
@@ -575,7 +575,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
               "settings" => %{"key" => "fixed", "store" => "rates"}
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [%{"id" => "rc-close", "plugin" => "close", "settings" => %{"of" => "rc"}}]
         },
         authorize?: false,

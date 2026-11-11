@@ -14,15 +14,11 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
   defp step(id), do: %{"id" => id, "plugin" => "return", "settings" => %{"value" => id}}
 
   defp loop(settings, extra \\ %{}) do
-    Map.merge(%{"id" => "loop", "plugin" => "for_each", "settings" => settings}, extra)
+    Map.merge(%{"id" => "loop", "type" => "for_each", "settings" => settings}, extra)
   end
 
   defp inline(steps),
-    do:
-      loop(
-        %{"inline" => true, "each" => %{"in" => "vars", "name" => "list"}},
-        %{"steps" => steps}
-      )
+    do: loop(%{"each" => %{"in" => "vars", "name" => "list"}}, %{"steps" => steps})
 
   defp doc(node) do
     Document.from_stored(%{
@@ -32,7 +28,7 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
       enabled: true,
       conditions: [],
       before: [node],
-      implementation: [%{"id" => "up", "plugin" => "upstream"}],
+      implementation: [%{"id" => "up", "type" => "upstream"}],
       after: [],
       on_error: []
     })
@@ -93,8 +89,10 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
         "settings" => %{"pipeline_id" => "p"}
       })
 
-    assert [%{"id" => "a"}] = loop_of(off)["steps"]
+    refute Map.has_key?(loop_of(off), "steps")
+    assert [%{"id" => "a"}] = loop_of(off)["parked_steps"]
     refute Map.has_key?(hd(Document.to_stored(off).before), "steps")
+    refute Map.has_key?(hd(Document.to_stored(off).before), "parked_steps")
 
     {on, _} =
       apply!(off, %{
@@ -141,7 +139,7 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
       wanted = doc(inline([step("a")]))
 
       reached = reach(current, wanted)
-      assert loop_of(reached)["settings"]["inline"] == true
+      refute Map.has_key?(loop_of(reached)["settings"], "inline")
       assert ["a"] = reached |> Document.list("loop/steps") |> Enum.map(& &1["id"])
     end
 
@@ -173,7 +171,7 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
 
     test "parked steps are not changes of their own" do
       base = doc(loop(%{"pipeline_id" => "p"}))
-      draft = doc(loop(%{"pipeline_id" => "p"}, %{"steps" => [step("a")]}))
+      draft = doc(loop(%{"pipeline_id" => "p"}, %{"parked_steps" => [step("a")]}))
 
       refute Enum.any?(DraftDiff.diff(base, draft, []), &(&1.node == "a"))
     end
@@ -186,12 +184,12 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
         "before" => [
           %{
             "id" => "loop",
-            "plugin" => "for_each",
-            "settings" => %{"inline" => true, "each" => %{"in" => "vars", "name" => "x"}},
+            "type" => "for_each",
+            "settings" => %{"each" => %{"in" => "vars", "name" => "x"}},
             "steps" => [%{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "x"}}]
           }
         ],
-        "implementation" => [%{"id" => "up", "plugin" => "upstream"}],
+        "implementation" => [%{"id" => "up", "type" => "upstream"}],
         "after" => [],
         "on_error" => []
       })
@@ -199,7 +197,7 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
 
     test "a pivot is refused inside a loop, placed or moved" do
       doc = loop_doc()
-      op = %{"type" => "insert_node", "list" => "loop/steps", "node" => %{"plugin" => "upstream"}}
+      op = %{"type" => "insert_node", "list" => "loop/steps", "node" => %{"type" => "upstream"}}
 
       assert {:error, {:invalid, message}} = Document.apply(doc, op)
       assert message =~ "inside a For each"
@@ -208,14 +206,30 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
       assert {:error, {:invalid, _message}} = Document.apply(doc, move)
     end
 
-    test "an agent's steps without inline are refused, naming the step" do
+    test "an agent's loop with steps and a pipeline, or parked steps, is refused, naming it" do
       ops = [
         %{
           "type" => "insert_node",
           "list" => "before",
-          "node" => %{"id" => "bad", "plugin" => "for_each", "steps" => [], "settings" => %{}}
+          "node" => %{
+            "id" => "bad",
+            "type" => "for_each",
+            "steps" => [],
+            "settings" => %{"pipeline_id" => "p"}
+          }
         }
       ]
+
+      parked = [
+        put_in(hd(ops), ["node"], %{
+          "id" => "bad",
+          "type" => "for_each",
+          "parked_steps" => [],
+          "settings" => %{}
+        })
+      ]
+
+      assert {:error, {:invalid, _message}} = Document.check_inline_steps(parked)
 
       assert {:error, {:invalid, message}} = Document.check_inline_steps(ops)
       assert message =~ "bad"
@@ -230,15 +244,16 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
           "settings" => %{"each" => %{"in" => "vars", "name" => "x"}, "pipeline_id" => "p-1"}
         })
 
-      typed = update_in(parked["before"], fn [step] -> [Map.delete(step, "steps")] end)
+      typed = update_in(parked["before"], fn [step] -> [Map.delete(step, "parked_steps")] end)
 
-      assert [%{"steps" => [%{"id" => "ret"}]}] = Document.keep_parked(typed, parked)["before"]
+      assert [%{"parked_steps" => [%{"id" => "ret"}]}] =
+               Document.keep_parked(typed, parked)["before"]
     end
   end
 
   describe "what the review of the editor found" do
     test "a whole loop holding Upstream is refused wherever it goes" do
-      loop = inline([%{"id" => "up2", "plugin" => "upstream"}])
+      loop = inline([%{"id" => "up2", "type" => "upstream"}])
       empty = doc(step("a"))
 
       assert {:error, {:invalid, "Continue and Upstream" <> _rest}} =
@@ -249,7 +264,7 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
                })
     end
 
-    test "a loop inserted with inline true and no steps gets its list" do
+    test "a loop inserted with the editor's inline mark and no steps gets its list" do
       node = loop(%{"inline" => true, "each" => %{"in" => "vars", "name" => "list"}})
 
       assert {:ok, doc, _op} =
@@ -268,16 +283,19 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
     end
 
     test "an id typed in Text wins over a parked step that holds it" do
-      current = doc(loop(%{"pipeline_id" => "p"}, %{"steps" => [step("same"), step("kept")]}))
+      current =
+        doc(loop(%{"pipeline_id" => "p"}, %{"parked_steps" => [step("same"), step("kept")]}))
+
       typed = doc(loop(%{"pipeline_id" => "p"}))
       typed = Map.update!(typed, "after", &[step("same") | &1])
 
-      assert [%{"steps" => [%{"id" => "kept"}]}] = Document.keep_parked(typed, current)["before"]
+      assert [%{"parked_steps" => [%{"id" => "kept"}]}] =
+               Document.keep_parked(typed, current)["before"]
     end
 
-    test "inline typed on a parked loop brings its steps back" do
-      current = doc(loop(%{"pipeline_id" => "p"}, %{"steps" => [step("kept")]}))
-      typed = doc(loop(%{"inline" => true}))
+    test "a parked loop typed without its pipeline brings its steps back" do
+      current = doc(loop(%{"pipeline_id" => "p"}, %{"parked_steps" => [step("kept")]}))
+      typed = doc(loop(%{}))
 
       assert [%{"steps" => [%{"id" => "kept"}]}] = Document.keep_parked(typed, current)["before"]
     end
@@ -290,13 +308,14 @@ defmodule AlterneraProxy.Editing.ForEachInlineDocumentTest do
         "otherwise" => []
       }
 
-      nested = loop(%{"pipeline_id" => "p"}, %{"id" => "inner", "steps" => [step("gone")]})
+      nested = loop(%{"pipeline_id" => "p"}, %{"id" => "inner", "parked_steps" => [step("gone")]})
 
       stored = Document.stored_node(inline([choice, nested]))
 
       assert [%{"branches" => [branch]}, inner] = stored["steps"]
       refute Map.has_key?(branch, "_eid")
       refute Map.has_key?(inner, "steps")
+      refute Map.has_key?(inner, "parked_steps")
     end
   end
 end

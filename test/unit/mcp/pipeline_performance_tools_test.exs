@@ -127,7 +127,7 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
         host_pattern: #{host}
         implementation:
           - id: upstream
-            plugin: upstream
+            type: upstream
         """)
       end
 

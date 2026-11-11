@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Pipelines.LoopOrphans do
   defp targets(document) do
     Flow.names()
     |> Enum.flat_map(&Node.steps_in(List.wrap(document[&1])))
-    |> Enum.filter(&(&1["plugin"] == "for_each"))
+    |> Enum.filter(&(Node.step_kind(&1) == "for_each"))
     |> Enum.map(&get_in(&1, ["settings", "pipeline_id"]))
     |> Enum.filter(&match?({:ok, _uuid}, Ecto.UUID.cast(&1 || "")))
     |> Enum.uniq()

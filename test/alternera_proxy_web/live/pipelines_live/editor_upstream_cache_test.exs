@@ -18,7 +18,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxyWeb.PipelinesLive.Editor
 
-  @upstream %{"id" => "origin", "plugin" => "upstream", "description" => "The origin"}
+  @upstream %{"id" => "origin", "type" => "upstream", "description" => "The origin"}
   @add "#pipeline-upstream-add-cache"
 
   setup %{conn: conn} do
@@ -112,9 +112,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
 
     assert [
              %{
-               "type" => "cache",
+               "type" => "around",
+               "plugin" => "response_cache",
+               "settings" => %{},
                "id" => "cache-" <> _,
-               "steps" => [%{"plugin" => "upstream", "id" => "origin"} = upstream]
+               "steps" => [%{"type" => "upstream", "id" => "origin"} = upstream]
              }
            ] = Flow.get(stored, :implementation)
 
@@ -124,7 +126,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
   end
 
   test "Remove the cache puts the bare Upstream back", ctx do
-    pipeline = pipeline!(ctx.tenant, [%{"type" => "cache", "id" => "rc", "steps" => [@upstream]}])
+    pipeline =
+      pipeline!(ctx.tenant, [
+        %{
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{},
+          "id" => "rc",
+          "steps" => [@upstream]
+        }
+      ])
+
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
     refute has_element?(view, @add)
@@ -136,7 +148,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
 
     save(view, pipeline)
 
-    assert [%{"plugin" => "upstream", "id" => "origin"}] =
+    assert [%{"type" => "upstream", "id" => "origin"}] =
              Flow.get(stored(pipeline, ctx.tenant), :implementation)
   end
 
@@ -187,7 +199,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
     assert [
              %{
                "type" => "try",
-               "steps" => [%{"type" => "cache", "steps" => [%{"id" => "origin"}]}]
+               "steps" => [
+                 %{
+                   "type" => "around",
+                   "plugin" => "response_cache",
+                   "settings" => %{},
+                   "steps" => [%{"id" => "origin"}]
+                 }
+               ]
              }
            ] = Flow.get(stored(pipeline, ctx.tenant), :implementation)
 
@@ -196,7 +215,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
   end
 
   test "no button on a Continue", ctx do
-    pipeline = pipeline!(ctx.tenant, [%{"id" => "continue", "plugin" => "continue"}])
+    pipeline = pipeline!(ctx.tenant, [%{"id" => "continue", "type" => "continue"}])
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
     assert has_element?(view, "#pipeline-section-implementation[data-state='continue']")
@@ -204,7 +223,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
   end
 
   test "an event pushed by hand when the Upstream is already cached changes nothing", ctx do
-    pipeline = pipeline!(ctx.tenant, [%{"type" => "cache", "id" => "rc", "steps" => [@upstream]}])
+    pipeline =
+      pipeline!(ctx.tenant, [
+        %{
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{},
+          "id" => "rc",
+          "steps" => [@upstream]
+        }
+      ])
+
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
     view

@@ -199,7 +199,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
           priority: 100,
           enabled: true,
           conditions: [],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: ctx.tenant.id

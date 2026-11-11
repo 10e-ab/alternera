@@ -251,3 +251,24 @@ test("a new item below a sibling is an item of its own", () => {
   assert.ok(labels(C.pipelineCompletions(steps, 3, "  - plugin: ", schema)).includes("rewrite"));
   assert.equal(C.pipelineHover(steps, 3, 5, schema).info, "The plugin.");
 });
+
+test("an around container's configuration is its plugin's settings; a For each names its type", () => {
+  const around = {
+    ...schema,
+    containers: { ...schema.containers, around: [{ key: "plugin", description: "Its plugin." }, { key: "steps", description: "Steps." }] },
+    around: { throttle: [{ key: "name", description: "Shared name." }, { key: "calls", description: "Calls." }] },
+    plugins: [...schema.plugins, { id: "for_each", name: "For each", description: "Loops.", sides: ["request"], settings: [{ key: "each", description: "The list." }] }],
+  };
+  const guard = ["before:", "  - id: t", "    type: around", "    plugin: throttle", "    configuration:", "      "];
+  assert.deepEqual(labels(C.pipelineCompletions(guard, 5, "      ", around)), ["name", "calls"]);
+  const plugins = ["before:", "  - id: t", "    type: around", "    plugin: "];
+  assert.deepEqual(labels(C.pipelineCompletions(plugins, 3, "    plugin: ", around)), ["throttle"]);
+
+  const loop = ["before:", "  - id: l", "    type: for_each", "    configuration:", "      "];
+  assert.deepEqual(labels(C.pipelineCompletions(loop, 4, "      ", around)), ["each"]);
+  const steps = C.pipelineCompletions(["before:", "  - "], 1, "  - ", around);
+  assert.equal(
+    steps.options.find((o) => o.label === "for_each step").snippet,
+    "id: ${for_each}\n  type: for_each\n  configuration: {}",
+  );
+});

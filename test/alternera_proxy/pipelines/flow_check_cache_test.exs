@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCacheTest do
       "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-#{id}" => "1"}}]}
     }
 
-  defp upstream, do: %{"id" => "up", "plugin" => "upstream"}
+  defp upstream, do: %{"id" => "up", "type" => "upstream"}
 
   defp append(id),
     do: %{
@@ -25,8 +25,14 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCacheTest do
       "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
     }
 
-  defp cache(steps, extra \\ %{}),
-    do: Map.merge(%{"type" => "cache", "id" => "c1", "steps" => steps}, extra)
+  defp cache(steps, settings \\ %{}),
+    do: %{
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => settings,
+      "id" => "c1",
+      "steps" => steps
+    }
 
   defp check(sections), do: FlowCheck.check_with_warnings(sections, %{})
 
@@ -38,10 +44,16 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCacheTest do
              check(%{
                "before" => [cache([step("a")])],
                "implementation" => [upstream()],
-               "after" => [cache([step("b")], %{"id" => "c2"})]
+               "after" => [Map.put(cache([step("b")]), "id", "c2")]
              })
 
-    assert %{"type" => "cache", "id" => "c1", "steps" => [%{"id" => "a"}]} =
+    assert %{
+             "type" => "around",
+             "plugin" => "response_cache",
+             "settings" => %{},
+             "id" => "c1",
+             "steps" => [%{"id" => "a"}]
+           } =
              hd(normalized["before"])
 
     respond = %{"id" => "r", "plugin" => "respond", "settings" => %{"status" => 200}}
@@ -58,7 +70,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCacheTest do
              check(%{
                "before" => [
                  try_node,
-                 cache([cache([step("x")], %{"id" => "c3"})], %{"id" => "c4"})
+                 Map.put(cache([Map.put(cache([step("x")]), "id", "c3")]), "id", "c4")
                ]
              })
   end

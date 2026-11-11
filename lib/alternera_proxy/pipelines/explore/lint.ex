@@ -305,7 +305,7 @@ defmodule AlterneraProxy.Pipelines.Explore.Lint do
   defp pivot_in?(nodes),
     do:
       Enum.any?(Node.flatten(nodes, ""), fn {node, _path} ->
-        Map.get(node, "plugin") in @pivots
+        Node.step_kind(node) in @pivots
       end)
 
   defp without_ids(%{} = node) do

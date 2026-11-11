@@ -194,7 +194,7 @@ defmodule AlterneraProxy.Assistant.ContextSwitchesTest do
                     - {to: {in: request_headers, name: X-Team}, value: shop}
             implementation:
               - id: upstream
-                plugin: upstream
+                type: upstream
             """,
             tests_text: """
             - name: sends X-Team shop upstream

@@ -48,7 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
             "otherwise" => []
           }
         ],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
         after: [
           %{"id" => "audit", "plugin" => "call", "settings" => %{"pipeline_id" => callee.id}}
         ]
@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
           tenant_id: tenant.id,
           host_pattern: "flow-#{tenant.id}.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),
@@ -84,7 +84,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       name: "Context #{System.unique_integer([:positive])}",
       priority: 10,
       before: [%{"id" => "tag", "plugin" => "fail", "settings" => %{}}],
-      implementation: [%{"id" => "continue", "plugin" => "continue"}]
+      implementation: [%{"id" => "continue", "type" => "continue"}]
     })
   end
 

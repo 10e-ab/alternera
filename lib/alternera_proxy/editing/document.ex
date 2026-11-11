@@ -45,12 +45,15 @@ defmodule AlterneraProxy.Editing.Document do
   `"<choice id>/otherwise"`, `"<try id>/steps"`,
   `"<try id>/catches/<eid>"`, `"<cache id>/steps"`, `"<for each id>/steps"`.
 
-  A For each step holds a list once its settings say `"inline": true`:
-  `set_settings` then creates its `"steps"`, and `drop_steps` removes them
-  (`id`; a step made to call a saved pipeline instead). Choosing Pipeline
-  again in the editor only takes `"inline"` away: the steps stay in the
-  document, parked, so choosing Inline steps brings them back, and
-  `to_stored/1` leaves them out, so a save drops them.
+  A For each runs its own steps when it holds a `"steps"` list
+  (`Pipelines.Node`). `set_settings` with `"inline": true` in the settings,
+  the editor's mark (never stored), gives it that list, and `drop_steps`
+  removes it (`id`; a step made to call a saved pipeline instead). Settings
+  with `"inline": false`, or naming a pipeline, park the list instead:
+  the steps stay in the document under `"parked_steps"`, which only a
+  document has, so choosing Inline steps brings them back, and
+  `to_stored/1` leaves them out, so a save drops them. Settings with
+  neither leave the list where it is.
 
   A cache container's own settings (spec 062) are set one field at a time
   with `set_cache` (`cache_fields/0`); a value of nil removes the field,
@@ -354,7 +357,7 @@ defmodule AlterneraProxy.Editing.Document do
       id,
       fn node ->
         if Node.type(node) == :step,
-          do: {:ok, node |> Map.put("settings", stringify(settings)) |> hold_steps()},
+          do: {:ok, put_step_settings(node, stringify(settings))},
           else: {:error, {:invalid, "#{id} is a container, it has no settings"}}
       end,
       op
@@ -366,8 +369,8 @@ defmodule AlterneraProxy.Editing.Document do
       doc,
       id,
       fn node ->
-        if Node.inline_loop?(node),
-          do: {:ok, Map.delete(node, "steps")},
+        if Node.inline_loop?(node) or Map.has_key?(node, "parked_steps"),
+          do: {:ok, Map.drop(node, ["steps", "parked_steps"])},
           else: {:error, {:invalid, "#{id} holds no steps of its own"}}
       end,
       op
@@ -462,8 +465,8 @@ defmodule AlterneraProxy.Editing.Document do
        when is_binary(id) and field in @cache_fields do
     update_container(doc, id, :cache, op, fn node ->
       case cache_value(field, op["value"]) do
-        nil -> {:ok, Map.delete(node, field)}
-        value -> {:ok, Map.put(node, field, value)}
+        nil -> {:ok, update_settings(node, &Map.delete(&1, field))}
+        value -> {:ok, update_settings(node, &Map.put(&1, field, value))}
       end
     end)
   end
@@ -494,8 +497,8 @@ defmodule AlterneraProxy.Editing.Document do
 
           true ->
             case guard_value(op["value"]) do
-              nil -> {:ok, Map.delete(node, field)}
-              value -> {:ok, Map.put(node, field, value)}
+              nil -> {:ok, update_settings(node, &Map.delete(&1, field))}
+              value -> {:ok, update_settings(node, &Map.put(&1, field, value))}
             end
         end
       end,
@@ -624,7 +627,6 @@ defmodule AlterneraProxy.Editing.Document do
   defp holds_pivot?(nodes) do
     nodes
     |> Node.inline_loops()
-    |> Enum.filter(&(get_in(&1, ["settings", "inline"]) == true))
     |> Enum.any?(fn loop -> loop["steps"] |> Node.steps_in() |> Enum.any?(&Flow.pivot?/1) end)
   end
 
@@ -649,13 +651,13 @@ defmodule AlterneraProxy.Editing.Document do
   end
 
   defp step_refusal(step, section) do
-    with plugin_id when is_binary(plugin_id) <- step["plugin"],
+    with plugin_id when is_binary(plugin_id) <- Node.step_kind(step),
          {:ok, plugin} <- StepKinds.fetch(plugin_id),
          true <- StepKinds.licensed?(plugin),
          true <- plugin_allowed?(plugin, section) do
       nil
     else
-      _ -> {:error, {:invalid, "plugin #{inspect(step["plugin"])} cannot be used in #{section}"}}
+      _ -> {:error, {:invalid, "#{inspect(Node.step_kind(step))} cannot be used in #{section}"}}
     end
   end
 
@@ -690,7 +692,7 @@ defmodule AlterneraProxy.Editing.Document do
           nil ->
             base =
               case Node.type(node) do
-                :step -> node["plugin"]
+                :step -> Node.step_kind(node)
                 type -> Atom.to_string(type)
               end
 
@@ -860,11 +862,39 @@ defmodule AlterneraProxy.Editing.Document do
   defp guard_value([]), do: nil
   defp guard_value(value), do: value
 
-  # A For each set to run its own steps gets the list they go in.
-  defp hold_steps(%{"plugin" => "for_each", "settings" => %{"inline" => true}} = node),
-    do: Map.put_new(node, "steps", [])
+  # A For each's settings, and where its steps go (see the moduledoc):
+  # `"inline"` is the editor's mark, read here and never kept.
+  defp put_step_settings(%{"type" => "for_each"} = node, settings) do
+    {inline, settings} = Map.pop(settings, "inline")
+    held = node["steps"] || node["parked_steps"]
+
+    inline? =
+      case inline do
+        true -> true
+        false -> false
+        _none -> is_list(node["steps"]) and not Map.has_key?(settings, "pipeline_id")
+      end
+
+    node = node |> Map.put("settings", settings) |> Map.drop(["steps", "parked_steps"])
+
+    cond do
+      inline? -> Map.put(node, "steps", held || [])
+      is_list(held) -> Map.put(node, "parked_steps", held)
+      true -> node
+    end
+  end
+
+  defp put_step_settings(node, settings), do: Map.put(node, "settings", settings)
+
+  # A node a client inserts: a For each with the editor's mark in its
+  # settings takes its list as `set_settings` gives it one.
+  defp hold_steps(%{"type" => "for_each"} = node),
+    do: put_step_settings(node, Node.settings(node))
 
   defp hold_steps(node), do: node
+
+  # An around container keeps its plugin's settings under `"settings"`.
+  defp update_settings(node, fun), do: Map.put(node, "settings", fun.(Node.settings(node)))
 
   defp put_condition_field(condition, field, nil), do: Map.delete(condition, field)
   defp put_condition_field(condition, field, value), do: Map.put(condition, field, value)
@@ -1031,7 +1061,7 @@ defmodule AlterneraProxy.Editing.Document do
 
         {node |> Map.put("steps", steps) |> Map.put("catches", catches), acc}
 
-      type when type in [:cache, :throttle, :circuit_breaker] ->
+      type when type in [:cache, :throttle, :circuit_breaker, :around] ->
         {steps, acc} = fun.(List.wrap(node["steps"]), "steps", acc)
         {Map.put(node, "steps", steps), acc}
     end
@@ -1200,7 +1230,7 @@ defmodule AlterneraProxy.Editing.Document do
         :step ->
           unpark(node)
 
-        type when type in [:cache, :throttle, :circuit_breaker] ->
+        type when type in [:cache, :throttle, :circuit_breaker, :around] ->
           node
       end
     end)
@@ -1226,10 +1256,10 @@ defmodule AlterneraProxy.Editing.Document do
 
     parked =
       for name <- Flow.names(),
-          step <- Node.inline_loops(List.wrap(current[name])),
-          get_in(step, ["settings", "inline"]) != true,
+          step <- Node.steps_in(List.wrap(current[name])),
+          is_list(step["parked_steps"]),
           into: %{},
-          do: {Node.id(step), Enum.reject(step["steps"], &typed?(&1, typed))}
+          do: {Node.id(step), Enum.reject(step["parked_steps"], &typed?(&1, typed))}
 
     if parked == %{} do
       doc
@@ -1297,10 +1327,20 @@ defmodule AlterneraProxy.Editing.Document do
 
   defp carry_eids(new, _old), do: new
 
-  defp repark(%{"plugin" => "for_each"} = node, parked) do
+  # A loop typed with its own steps keeps them; one typed with a pipeline
+  # keeps the list parked; one typed with neither can only be inline, so
+  # the parked list comes back as its steps.
+  defp repark(%{"type" => "for_each"} = node, parked) do
     case Map.fetch(parked, Node.id(node)) do
-      {:ok, steps} -> Map.put_new(node, "steps", steps)
-      :error -> node
+      {:ok, steps} ->
+        cond do
+          Node.inline_loop?(node) -> node
+          Map.has_key?(Node.settings(node), "pipeline_id") -> Map.put(node, "parked_steps", steps)
+          true -> Map.put(node, "steps", steps)
+        end
+
+      :error ->
+        node
     end
   end
 
@@ -1314,17 +1354,19 @@ defmodule AlterneraProxy.Editing.Document do
   def stored_node(node), do: [node] |> strip_nodes() |> hd()
 
   @doc """
-  Refuses an agent's `insert_node` of a For each that carries steps without
-  `"inline": true`: the save would drop them unseen, as it does a list the
-  editor parked (`without_parked/1`), which is why `run/3` takes such a
-  node.
+  Refuses an agent's `insert_node` of a For each that carries steps and
+  names a pipeline too, or carries `parked_steps`: the save would refuse
+  the first and drop the second unseen, as it does a list the editor
+  parked (`without_parked/1`), which is why `run/3` takes such a node.
   """
   @spec check_inline_steps([map()]) :: :ok | {:error, {:invalid, String.t()}}
   def check_inline_steps(ops) do
     loose =
       for %{"type" => "insert_node", "node" => %{} = node} <- List.wrap(ops),
-          step <- Node.inline_loops([stringify(node)]),
-          get_in(step, ["settings", "inline"]) != true,
+          step <- Node.steps_in([stringify(node)]),
+          Node.step_kind(step) == "for_each",
+          Map.has_key?(step, "parked_steps") or
+            (Node.inline_loop?(step) and Map.has_key?(Node.settings(step), "pipeline_id")),
           do: Node.id(step)
 
     case loose do
@@ -1332,15 +1374,13 @@ defmodule AlterneraProxy.Editing.Document do
         :ok
 
       [id | _] ->
-        {:error, {:invalid, ~s(For each #{inspect(id)} holds steps only with "inline": true)}}
+        {:error,
+         {:invalid, ~s(For each #{inspect(id)} runs its own steps or a pipeline, not both)}}
     end
   end
 
-  defp unpark(node) do
-    if Node.inline_loop?(node) and get_in(node, ["settings", "inline"]) != true,
-      do: Map.delete(node, "steps"),
-      else: node
-  end
+  defp unpark(node) when is_map(node), do: Map.delete(node, "parked_steps")
+  defp unpark(node), do: node
 
   # A catch is stored without an empty `errors` or `when`: none means any
   # error, unconditionally.

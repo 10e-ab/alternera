@@ -114,7 +114,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
   defp for_each(callee, inputs),
     do: %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" => %{
         "pipeline_id" => callee.id,
         "each" => %{"in" => "vars", "name" => "list"},

@@ -63,7 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowLinkedCopyTest do
               }
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

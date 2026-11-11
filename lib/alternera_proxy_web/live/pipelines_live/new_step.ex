@@ -5,6 +5,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewStep do
   starts with on its side, and the stored node of a new container.
   """
 
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor
@@ -54,6 +55,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewStep do
       "catches" => [%{"errors" => [], "when" => [], "steps" => [], "then" => "continue"}]
     }
 
-  def container(type) when type in ["cache", "throttle", "circuit_breaker"],
-    do: %{"type" => type, "steps" => []}
+  # An around container, named here by the kind the picker offers.
+  def container("cache"), do: around(:cache)
+  def container("throttle"), do: around(:throttle)
+  def container("circuit_breaker"), do: around(:circuit_breaker)
+
+  defp around(kind),
+    do: %{
+      "type" => "around",
+      "plugin" => Node.around_plugin(kind),
+      "settings" => %{},
+      "steps" => []
+    }
 end

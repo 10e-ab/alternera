@@ -72,7 +72,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   host_pattern: api.shop.example
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   @orders_tagged """
@@ -88,7 +88,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
               X-Env: staging
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   @order_exchange %{
@@ -578,7 +578,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
                 X-Forwarded-Service: #{name}
     #{team}implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     after:
       - id: hide-server
         plugin: rewrite
@@ -1021,7 +1021,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
               X-Env: staging
   implementation:
     - id: call-upstream
-      plugin: upstream
+      type: upstream
   """
 
   # The rules are in the tenant, not in the prompt: get_pipeline_text's
@@ -1127,7 +1127,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
             - {to: {in: request_headers, name: #{header}}, value: #{value}}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """
   end
 
@@ -1207,7 +1207,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           - {to: {in: request_headers, name: X-Request-Source}, value: proxy}
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   @house_set_header_tests """
@@ -1315,7 +1315,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
                 name: X-Path-Length
         implementation:
           - id: upstream
-            plugin: upstream
+            type: upstream
         """)
       end
     }
@@ -1382,7 +1382,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           name: X-Name
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   defp script_fix do
@@ -1861,7 +1861,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
                     X-Team: shop
         implementation:
           - id: upstream
-            plugin: upstream
+            type: upstream
         """)
 
         pipeline_test!(ctx, "catalog", "sends X-Team", "http://catalog.shop.example/items/1", [
@@ -1956,7 +1956,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   host_pattern: api.shop.example
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   defp exchange_request_header do
@@ -1998,7 +1998,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
                       X-Team: shop
           implementation:
             - id: upstream
-              plugin: upstream
+              type: upstream
           """)
 
         exchange_test!(ctx, stored, "sends X-Team", [
@@ -2396,7 +2396,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           host_pattern: #{host}
           implementation:
             - id: upstream
-              plugin: upstream
+              type: upstream
           """)
         end
 
@@ -2730,7 +2730,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
                 - {to: {in: request_headers, name: X-Gateway}, value: portico}
         implementation:
           - id: upstream
-            plugin: upstream
+            type: upstream
         after:
           - id: drop-server
             plugin: rewrite

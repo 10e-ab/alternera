@@ -140,7 +140,7 @@ defmodule AlterneraProxy.Pipelines.Explore do
       pipelines
       |> in_scope(opts)
       |> Enum.flat_map(fn pipeline ->
-        Enum.map(steps(pipeline), &{&1.node["plugin"], pipeline})
+        Enum.map(steps(pipeline), &{Node.step_kind(&1.node), pipeline})
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1).name)
       |> Enum.map(fn {plugin, names} ->
@@ -155,7 +155,7 @@ defmodule AlterneraProxy.Pipelines.Explore do
     places =
       for pipeline <- in_scope(pipelines, opts),
           entry <- steps(pipeline),
-          entry.node["plugin"] == name,
+          Node.step_kind(entry.node) == name,
           do: place(pipeline, entry.section, label(entry), "use", "step", :certain)
 
     {:ok, places_result("plugin", name, places, [], opts)}
@@ -260,7 +260,7 @@ defmodule AlterneraProxy.Pipelines.Explore do
         pipeline.id != target.id,
         entry <- steps(pipeline),
         Callers.calls_step?(entry.node, targets) do
-      place(pipeline, entry.section, label(entry), "call", entry.node["plugin"], :certain)
+      place(pipeline, entry.section, label(entry), "call", Node.step_kind(entry.node), :certain)
     end
   end
 

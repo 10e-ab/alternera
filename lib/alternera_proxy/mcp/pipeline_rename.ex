@@ -397,7 +397,13 @@ defmodule AlterneraProxy.Mcp.PipelineRename do
     end)
   end
 
-  defp call_rename(%{"plugin" => plugin} = step, old, new) when plugin in ["call", "for_each"] do
+  defp call_rename(step, old, new) do
+    if Walk.field(step, "plugin") in ["call", "for_each"],
+      do: call_rename_settings(step, old, new),
+      else: script_rename(step, old, new)
+  end
+
+  defp call_rename_settings(step, old, new) do
     settings = Walk.fetch_settings(step)
 
     case Walk.field(settings, "pipeline_id") do
@@ -409,7 +415,7 @@ defmodule AlterneraProxy.Mcp.PipelineRename do
     end
   end
 
-  defp call_rename(step, old, new) do
+  defp script_rename(step, old, new) do
     if old in (StepAnalysis.pipelines_called(step) || []) do
       case StepAnalysis.rename(step, :pipeline, old, new) do
         {:ok, settings} -> {:ok, settings}

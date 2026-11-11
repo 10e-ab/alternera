@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Plugins.ScriptRequestAttributesTest do
     %{id: id, name: id, tenant_id: "t", priority: 100, conditions: conditions}
     |> Map.merge(
       Runner.prepare(
-        %{before: before, implementation: [%{"plugin" => "upstream"}], after: []},
+        %{before: before, implementation: [%{"type" => "upstream"}], after: []},
         %{tenant_id: "t", pipeline_id: id, pipeline_name: id}
       )
     )
@@ -180,7 +180,7 @@ defmodule AlterneraProxy.Plugins.ScriptRequestAttributesTest do
               %{"plugin" => "call", "id" => "call", "settings" => %{"pipeline_id" => "callee"}},
               set.("X-After", "[${path.id}]")
             ],
-            implementation: [%{"plugin" => "upstream"}],
+            implementation: [%{"type" => "upstream"}],
             after: []
           },
           %{tenant_id: tenant, pipeline_id: "caller", pipeline_name: "caller"}

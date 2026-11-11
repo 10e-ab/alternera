@@ -357,12 +357,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     reports the list as allowed_methods.
     """,
     "continue" => """
-    settings: none. Stands only in implementation, alone (or alone in a
+    {"type": "continue", "id"}: no plugin and no settings. Stands only in implementation, alone (or alone in a
     try): the next matched pipeline runs, then the upstream (the proxy's
     404 on a site with no upstream); after runs on what comes back.
     """,
     "upstream" => """
-    settings: none. Stands only in implementation, alone (or alone in a
+    {"type": "upstream", "id"}: no plugin and no settings. Stands only in implementation, alone (or alone in a
     try): the site's upstream is called now, inner pipelines are skipped
     and the matched set ends; refused on a site with no upstream.
     """,
@@ -373,6 +373,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     Unanswered, the type, the message, the status and the target reach the client.
     """,
     "for_each" => """
+    {"type": "for_each", "id", "settings": {...}}, a node of its own type.
     settings: {"pipeline_id": "<id>",
                "each": <location of a list, or of text holding a JSON array>,
                "inputs": [<as Call's; not named item or index>],
@@ -386,12 +387,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     for a failed element and lists it in errors; a spent deadline or
     timeout always stops. A callee that answers fails with invalid_result.
     invalid_items and too_many_items fail before the first iteration.
-    Instead of pipeline_id, "inline": true with "steps": [<nodes>] beside
-    "settings" on the step holds the steps in the loop. They run as a
+    Instead of pipeline_id, "steps": [<nodes>] beside "settings" on the
+    node holds the steps in the loop. They run as a
     called pipeline's and see only ${input.item}, ${input.index}, the
     loop's inputs and what they write: pass a variable as an input row
     {"name": "x", "from": {"in": "vars", "name": "x"}}. No continue or
-    upstream inside; steps without "inline": true are refused.
+    upstream inside; steps and a pipeline_id together are refused.
     """,
     "call" => """
     settings: {"pipeline_id": "<id>",
@@ -427,8 +428,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     A pipeline another calls cannot be deleted.
     """,
     "throttle" => """
-    settings: a throttle container's keys (name, calls, per_ms,
-    max_concurrent, max_wait_ms) without type and steps, plus "on_refusal":
+    settings: a throttle container's settings (name, calls, per_ms,
+    max_concurrent, max_wait_ms), plus "on_refusal":
     "fail" (default) or "skip_to_after". A step in before only, with an id,
     paired with a "close" step in after (see Throttle and circuit breaker
     above). It takes no on_error but fail.
@@ -444,8 +445,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     pipeline test count nothing.
     """,
     "circuit_breaker" => """
-    settings: a circuit breaker container's keys (name, failures, open_ms,
-    trial_calls, on) without type and steps, plus "on_refusal": "fail"
+    settings: a circuit breaker container's settings (name, failures,
+    open_ms, trial_calls, on), plus "on_refusal": "fail"
     (default) or "skip_to_after". A step in before only, with an id,
     paired with a "close" step in after. It takes no on_error but fail.
     """,
@@ -1017,9 +1018,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "implementation" and "after", plus "on_error" (run when an error no try
     caught reaches the pipeline, in the phase it happened in). Before runs
     on the request. Implementation says where the response comes from:
-    either one pivot step, with no settings, {"plugin": "continue"} (run
+    either one pivot step, {"type": "continue"} (run
     the next matched pipeline, then the upstream; the proxy's 404 on a site
-    with no upstream) or {"plugin": "upstream"} (call the site's upstream
+    with no upstream) or {"type": "upstream"} (call the site's upstream
     now, skipping inner pipelines; refused on a site with no upstream),
     optionally as the only step of a try whose catches handle what fails
     behind it; or the pipeline's own nodes, which make the response: what
@@ -1034,7 +1035,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     settings carry no "direction". A node is a step:
     {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
     "description": "<text>", "enabled": false, "on_error": "continue",
-    "timeout_ms": 2000}, or a container:
+    "timeout_ms": 2000}, a typed step, {"type": "for_each" | "continue" |
+    "upstream", ...}, or a container:
     {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
      "otherwise": [<node>...]} runs the first branch whose conditions hold
     (after a body step it waits for the body, so it sees the variables body
@@ -1044,15 +1046,17 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     {"type": "try", "steps": [<node>...], "catches": [{"errors": ["timeout", ...],
      "when": [<condition>...], "steps": [<node>...], "then": "continue|propagate"}]}
     runs the first catch that matches a failure in its steps;
-    {"type": "cache", "key": "${method} ${path}?${query}", "ttl": 300,
-     "store": "<name>", "skip_lookup_when": [<condition>...],
-     "store_when": [<condition>...], "wait_ms": 5000,
-     "limits": {"max_entries": n, "max_value_bytes": n, "max_bytes": n},
+    an around runs its steps in the plugin it names:
+    {"type": "around", "plugin": "response_cache",
+     "settings": {"key": "${method} ${path}?${query}", "ttl": 300,
+      "store": "<name>", "skip_lookup_when": [<condition>...],
+      "store_when": [<condition>...], "wait_ms": 5000,
+      "limits": {"max_entries": n, "max_value_bytes": n, "max_bytes": n}},
      "steps": [<node>...]}
     runs its steps on a miss and keeps what they did (headers set or
     removed, variables, step outputs, a body they changed, a Respond or
     Return); a hit replays that without running them, as edits, so the
-    exchange's own headers stay. Every key but steps is optional. The key
+    exchange's own headers stay. Every setting is optional. The key
     is a template of ${method}, ${path}, ${query}, ${host}, ${port},
     ${scheme}, ${client_ip},
     ${header.<name>}, ${var.<name>}, ${steps.<id>.<output>},
@@ -1086,9 +1090,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     {"spill_threshold_bytes": n} (else the tenant's
     cache_spill_threshold_bytes, 256 KiB) is kept in a file. "response":
     {"status_header": true} adds X-Cache-Status. Example, with after
-    shaping every hit and miss alike: "implementation": [{"type": "cache",
-    "id": "responses", "ttl": 60, "response": {"status_header": true},
-    "steps": [{"id": "upstream", "plugin": "upstream"}]}], "after":
+    shaping every hit and miss alike: "implementation": [{"type": "around",
+    "plugin": "response_cache", "id": "responses", "settings": {"ttl": 60,
+    "response": {"status_header": true}}, "steps": [{"type":
+    "upstream"}]}], "after":
     [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "headers",
     "remove": ["Server"]}]}}]; the stored copy is the upstream's, before
     after. Cache-Control, Vary and Expires are not read. Entries are per
@@ -1101,7 +1106,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     To cache whatever the rest of the exchange answers (the upstream,
     continue, or the pipeline's own steps), use a step in before:
     {"plugin": "response_cache", "id": "<required>", "settings": {<a
-    response cache container's keys, without type and steps>, "on_miss":
+    response cache container's settings>, "on_miss":
     "run" | "fail"}}, paired with {"plugin": "close", "id": "<id>-close",
     "settings": {"of": "<its id>"}} at the top level of after, as for a
     throttle step below. A hit answers with the stored response (Age,
@@ -1116,8 +1121,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "cache_miss" (504 when nothing catches it) instead of running on, and
     waits for no fill. Put it before a throttle or circuit_breaker step
     (the save warns otherwise). A dry run reads entries and never stores.
-    {"type": "throttle", "name": "<shared name>", "calls": 25, "per_ms": 5000,
-     "max_concurrent": 5, "max_wait_ms": 10000, "steps": [<node>...]}
+    {"type": "around", "plugin": "throttle", "settings": {"name": "<shared
+     name>", "calls": 25, "per_ms": 5000, "max_concurrent": 5,
+     "max_wait_ms": 10000}, "steps": [<node>...]}
     makes the outbound calls of the Request steps inside it, in this
     pipeline and the pipelines they call, take turns: no window of per_ms
     sees more than calls start, at most max_concurrent are out at once,
@@ -1126,9 +1132,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     Every retry and redirect hop is a call and waits its turn (a Request
     step's retry waits out a 429's or 503's Retry-After first); a step that calls nothing holds no turn. It
     needs calls with per_ms, max_concurrent or both.
-    {"type": "circuit_breaker", "name": "<shared name>", "failures": 5,
-     "open_ms": 30000, "trial_calls": 1,
-     "on": ["5xx", "connection", "timeout"], "steps": [<node>...]}
+    {"type": "around", "plugin": "circuit_breaker", "settings": {"name":
+     "<shared name>", "failures": 5, "open_ms": 30000, "trial_calls": 1,
+     "on": ["5xx", "connection", "timeout"]}, "steps": [<node>...]}
     refuses the outbound calls inside it, "circuit_open", for open_ms after
     failures calls in a row failed (on: #{Enum.join(Guards.failure_kinds(), ", ")};
     default 5xx, connection, timeout), then lets trial_calls through: a
@@ -1143,7 +1149,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     Neither holds the Upstream step.
     To guard the whole rest of the exchange rather than calls inside a
     container, use a step in before: {"plugin": "throttle" | "circuit_breaker",
-    "id": "<required>", "settings": {<the container's keys, without type and steps>}},
+    "id": "<required>", "settings": {<the container's settings>}},
     paired with {"plugin": "close", "id": "<id>-close", "settings": {"of": "<its id>"}}
     at the top level of after. The request waits for its turn at the step
     (or fails "throttled" / "circuit_open" there; with "on_refusal":

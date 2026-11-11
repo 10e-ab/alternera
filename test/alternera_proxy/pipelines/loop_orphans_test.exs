@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Pipelines.LoopOrphansTest do
   alias AlterneraProxy.Pipelines.LoopOrphans
   alias AlterneraProxy.Pipelines.Pipeline
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
   @return %{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "x"}}
 
   setup do
@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Pipelines.LoopOrphansTest do
   defp loop(id, targets \\ []),
     do: %{
       "id" => "loop-#{id}",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" => %{
         "pipeline_id" => id,
         "each" => %{"in" => "input", "name" => "list"},
@@ -99,7 +99,14 @@ defmodule AlterneraProxy.Pipelines.LoopOrphansTest do
 
   test "reads a loop anywhere and takes a document without one", %{tenant_id: t} do
     pipeline = made(t)
-    wrapped = %{"type" => "cache", "id" => "c", "steps" => [loop(pipeline.id)]}
+
+    wrapped = %{
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => %{},
+      "id" => "c",
+      "steps" => [loop(pipeline.id)]
+    }
 
     assert :ok = LoopOrphans.clear(%{"before" => []}, t)
     assert exists?(pipeline, t)

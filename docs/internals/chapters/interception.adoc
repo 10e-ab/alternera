@@ -756,7 +756,9 @@ A pipeline belongs to a tenant and has a `host_pattern`, a `priority`, an
 `implementation` and `after`, and `on_error` (jsonb array columns of
 `pipelines`, default `[]`; `Pipelines.Flow`). Before runs on the
 request. Implementation says where the response comes from: either one
-pivot step, `Constructs.Continue` or `Constructs.Upstream` (no settings),
+pivot step, `Constructs.Continue` or `Constructs.Upstream` (stored as
+`%{"type" => "continue"}` or `%{"type" => "upstream"}` with an id, no
+plugin and no settings),
 optionally as the only step of a `try` that is the Implementation's only
 node, or the pipeline's own steps, which make the response
 (<<implementation-of-its-own>>); never both. After runs on the
@@ -796,7 +798,15 @@ The sections and On error are trees of nodes
 last two optional; no `on_error` is the default `fail`, for every
 plugin: a plugin's `on_error/0` only says what a new step starts with,
 `Step.initial_policy/1`, which the editors store, `continue` for Set),
-a `choice`
+a step of the language itself, which names its `"type"` instead of a
+plugin (`Node.typed_steps/0`: `for_each` with `"settings"` and, when it
+runs steps of its own rather than a pipeline, `"steps"`; `continue` and
+`upstream` with no settings), an `around` container
+(`%{"type" => "around", "plugin" => "response_cache" | "throttle" |
+"circuit_breaker", "settings" => map, "steps" => nodes}`: its steps run
+in the plugin it names, `Node.type/1` reading it as `:cache`,
+`:throttle` or `:circuit_breaker`, and as `:around` for a plugin that
+holds nothing, which `FlowCheck` refuses), a `choice`
 (`"branches" => [%{"when" => conditions, "steps" => nodes}]`, each branch with an optional `"id"` (a slug, unique within the choice) and `"description"`; optional
 `"otherwise"`) or a `try` (`"steps"`, `"catches" => [%{"errors",
 "when", "steps", "then" => "continue" | "propagate"}]`). A node's path
@@ -824,8 +834,12 @@ id in step order; migration `20261007200000` then split each pipeline's
 flat `steps` into `on_receive` and `on_send`
 (<<pipeline-sections-migration>>), and migration `20261017072526`
 turned those into Before, Implementation and After
-(<<pipeline-implementation-migration>>);
-pipeline versions keep the nodes as recorded, and readers stand
+(<<pipeline-implementation-migration>>); migration `20261111120000`
+rewrote every stored definition (the sections, every version's
+`changes`, pipeline drafts and recipes' text) in the node forms above,
+For each and the pivots under their `type` and the cache, throttle and
+circuit breaker as `around` containers, and deleted the compiled modules;
+pipeline versions otherwise keep the nodes as recorded, and readers stand
 `<plugin>-<position>` in for a missing step id (`Step.display_id/2`). A description is free text, trimmed (a blank
 one is left out), at most 500 characters, without control characters but
 the line feed (`Step.description_error/1`); it is not unique, not part
@@ -1029,8 +1043,9 @@ documents one.
 
 [[pipeline-constructs]]
 The pipeline constructs are not in the registry. Call, For each, Close,
-Continue and Upstream are stored as steps (`"plugin" => "call"` and so
-on, with `settings`), but they are nodes of the pipeline language that
+Continue and Upstream are stored as steps (Call and Close as
+`"plugin" => "call"` with `settings`, For each, Continue and Upstream
+under their `"type"`, `Node.step_kind/1` reading either), but they are nodes of the pipeline language that
 the runner runs itself: `Pipelines.Constructs` lists them
 (`Constructs.Call`, `Constructs.ForEach`, `Constructs.Close`,
 `Constructs.Continue`, `Constructs.Upstream`), and each is a
@@ -1807,7 +1822,8 @@ error on unchanged.
 [[guard-containers]]
 ==== Throttle and circuit breaker
 
-A `throttle` and a `circuit_breaker` gate no phase. `prepare_guard/5`
+A throttle and a circuit breaker container (an `around` node with
+`"plugin" => "throttle"` or `"circuit_breaker"`) gate no phase. `prepare_guard/5`
 prepares their steps as a try's body and builds the container's `guard`:
 the tenant, the name (the container's `name`, or `"<pipeline id>/<node id
 or path>"` when it has none) and its settings with their defaults
@@ -2659,8 +2675,9 @@ keep the first 20 iterations and every failed one, each with the element's
 position as `item` in its summary; a step that failed records only its
 error, because `settle/5` goes on from the frame from before the step.
 
-A `for_each` with `"inline": true` in its settings holds its own nodes in
-`"steps"` on the step, the shape of a cache, and has no `pipeline_id`.
+A `for_each` that holds its own nodes has them in `"steps"` on the node,
+beside its `"settings"`, the shape of an around container, and has no
+`pipeline_id`; having `"steps"` is what makes it inline.
 `Node.children/1` gives them the segment `each`, so every walk of the tree
 sees them: ids stay unique across the pipeline, and store, secret, export and
 import walks work unchanged. `Runner.with_inline_callee/4` prepares them as a
@@ -2671,7 +2688,10 @@ walks: `Node.without_inline/1` and `Node.inline_loops/1` split the tree, and
 of each loop apart, with the inputs a loop's steps read held to `item`, `index`
 and its own rows. `CallInputs.refs/1` leaves the steps inside out, as their
 inputs are the loop's and not the pipeline's. In an editor a step set back to a
-pipeline keeps its list parked, and `Document.to_stored` drops it on the save;
+pipeline keeps its list parked under the draft's own `"parked_steps"` key
+(the editor marks the mode with `"inline"` in the settings it sends,
+`Document.put_step_settings/2` moving the list between the two keys and
+never keeping the mark), and `Document.to_stored` drops it on the save;
 a Text edit keeps it (`Document.keep_parked/2`, which leaves out a parked step
 whose id was typed), the canvas draws no lane for it, and an agent's
 `insert_node` of such a step is refused (`Document.check_inline_steps/1`). A
@@ -4262,7 +4282,10 @@ literal names in Lua's `store.get`, `store.put` and `store.update`.
 [[cache-container]]
 ==== The cache container
 
-A `cache` node (spec 062 S2, `Pipelines.Node`) holds steps. On a miss
+A cache node (spec 062 S2, `Pipelines.Node`: an `around` node with
+`"plugin" => "response_cache"`, its settings under `"settings"`) holds
+steps. `Runner.Prepare` and the editors read its settings beside its own
+keys (`Node.with_settings_inline/1`). On a miss
 the runner runs them and keeps what they did; on a hit it does it again
 without running them. It caches anything a pipeline does on one side of
 the exchange; around the Upstream step it is the response cache

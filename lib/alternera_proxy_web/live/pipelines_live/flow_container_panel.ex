@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Plugin.Editor, as: PluginEditor
   alias AlterneraProxy.Plugin.Editor.StatusSuggestions
@@ -63,7 +64,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     doc: "the names the tenant's other pipelines share state under (`SharedNames.by_plugin/1`)"
 
   def panel(assigns) do
-    stored = FlowEditing.doc_container(assigns.flow, assigns.node.path)
+    # An around's settings read beside its own keys.
+    stored =
+      assigns.flow
+      |> FlowEditing.doc_container(assigns.node.path)
+      |> Node.with_settings_inline()
 
     assigns =
       assign(assigns,

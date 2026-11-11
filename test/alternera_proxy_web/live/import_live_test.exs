@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.ImportLiveTest do
           name: "context owner",
           host_pattern: "owner.example.com",
           context: [%{"name" => "request_id", "type" => "text"}],
-          implementation: [%{"id" => "next", "plugin" => "continue"}]
+          implementation: [%{"id" => "next", "type" => "continue"}]
         })
         |> Ash.create!(authorize?: false, tenant: tenant.id)
 
@@ -254,7 +254,7 @@ defmodule AlterneraProxyWeb.ImportLiveTest do
           "host_pattern" => "plain.example.com",
           "priority" => 100,
           "enabled" => true,
-          "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+          "implementation" => [%{"id" => "next", "type" => "continue"}]
         })
 
       conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))

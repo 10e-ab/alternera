@@ -834,9 +834,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     |> Enum.flat_map(&Flow.get(pipeline, &1))
     |> Node.steps_in()
     |> Enum.flat_map(fn step ->
-      case step do
-        %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
-        when plugin in ["call", "for_each"] and is_binary(id) ->
+      case {Node.step_kind(step), Node.settings(step)} do
+        {kind, %{"pipeline_id" => id}} when kind in ["call", "for_each"] and is_binary(id) ->
           [id]
 
         _ ->

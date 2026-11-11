@@ -23,7 +23,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
   alias AlterneraProxy.Pipelines.Pipeline
 
   @host "health.example.com"
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
   @health [
     %{
       "name" => "health",

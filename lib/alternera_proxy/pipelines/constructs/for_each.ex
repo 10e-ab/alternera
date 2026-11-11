@@ -1,7 +1,12 @@
 defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   @moduledoc """
-  Runs another pipeline of the tenant once for every element of a JSON
-  array.
+  Runs another pipeline of the tenant, or steps of its own, once for every
+  element of a JSON array. A node of its own type, its settings under
+  `"settings"`:
+
+      %{"id" => "orders", "type" => "for_each", "settings" => settings}
+
+  with settings
 
       %{"pipeline_id" => "0192…",
         "each" => %{"in" => "vars", "name" => "orders"},
@@ -46,6 +51,12 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   that run in any (Return, Fail, Respond, and the steps that read no body
   and write only variables). A head-phase loop therefore does not run the
   callee's body steps, nor a body-phase loop its head steps.
+
+  A loop with `"steps"` beside its settings, and no `pipeline_id`, runs
+  those steps instead of a pipeline: they are its callee, prepared as a
+  pipeline of their own (`Runner.with_inline_callee/4`), and having them
+  is what makes it inline; there is no flag. Both, or an empty list, are
+  refused (`Pipelines.FlowCheck`).
   """
 
   use AlterneraProxy.Pipelines.Construct,
@@ -60,7 +71,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
 
-  @keys ~w(pipeline_id pipeline_name inline each inputs targets target direction on_item_error max_items)
+  @keys ~w(pipeline_id pipeline_name each inputs targets target direction on_item_error max_items)
   @default_max_items 100
   @max_items 1000
   @on_item_error ~w(stop collect)
@@ -102,13 +113,9 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
     ]
   end
 
+  # Settings without a pipeline are an inline loop's: its steps are the
+  # node's (`Pipelines.Node`), and the save check says when it holds none.
   @impl true
-  def init(%{"inline" => true} = settings) do
-    if Map.has_key?(settings, "pipeline_id"),
-      do: {:error, ["a for each runs its own steps or a pipeline, not both"]},
-      else: load(nil, settings)
-  end
-
   def init(%{"pipeline_id" => id} = settings) when is_binary(id) do
     case String.trim(id) do
       "" -> {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
@@ -116,8 +123,10 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
     end
   end
 
-  def init(%{} = _settings),
+  def init(%{"pipeline_id" => _other}),
     do: {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
+
+  def init(%{} = settings), do: load(nil, settings)
 
   def init(_settings), do: {:error, ["For each settings must be an object"]}
 
@@ -347,14 +356,13 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   end
 
   @impl true
-  def describe(%{"inline" => true}), do: "For each: its own steps"
   def describe(%{"pipeline_name" => name}) when is_binary(name), do: "For each: #{name}"
   def describe(%{"pipeline_id" => id}) when is_binary(id), do: "For each: pipeline #{id}"
-  def describe(_settings), do: "Runs a pipeline for each element"
+  def describe(_settings), do: "For each: its own steps"
 
   # A called pipeline's errors, which the settings do not show; an inline
   # loop's steps are walked as steps of their own.
   @impl true
-  def raises(%{"inline" => true}), do: ["input_error"]
-  def raises(_settings), do: ["not_found", "depth_exceeded", "input_error", :others]
+  def raises(%{"pipeline_id" => _id}), do: ["not_found", "depth_exceeded", "input_error", :others]
+  def raises(_settings), do: ["input_error"]
 end

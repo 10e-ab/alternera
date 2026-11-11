@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Pipelines.Changes.ValidateSections
   alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Explore
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
   alias AlterneraProxy.Pipelines.Private
@@ -341,7 +342,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   defp step_words(pipeline) do
     for {field, side} <- @sides,
         step <- steps(Map.get(pipeline, field) || []),
-        word <- [step["plugin"], side | parts(step, side)],
+        word <- [Node.step_kind(step), side | parts(step, side)],
         is_binary(word),
         uniq: true,
         do: word

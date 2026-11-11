@@ -133,7 +133,7 @@ defmodule AlterneraProxy.Pipelines.ValidationScopedVarsTest do
       Validation.validate(
         attrs(%{
           before: [respond("early", "${var.later}")],
-          implementation: [%{"id" => "next", "plugin" => "continue"}],
+          implementation: [%{"id" => "next", "type" => "continue"}],
           after: [write("set-later", "later")]
         }),
         tenant_id: t

@@ -23,7 +23,7 @@ before:
         status_header: true
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: catalogue-close
     plugin: close

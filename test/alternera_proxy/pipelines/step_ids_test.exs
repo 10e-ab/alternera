@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Pipelines.StepIdsTest do
     "settings" => %{"actions" => [%{"action" => "prepend", "value" => ">"}]}
   }
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   defp ids(steps), do: Enum.map(steps, & &1["id"])
 

@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
               }
             }
           ],
-          implementation: [%{"id" => "up", "plugin" => "upstream"}]
+          implementation: [%{"id" => "up", "type" => "upstream"}]
         }
       )
       |> Ash.create!(authorize?: false, tenant: tenant.id)

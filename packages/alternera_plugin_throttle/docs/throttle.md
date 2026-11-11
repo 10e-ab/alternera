@@ -84,7 +84,7 @@ before:
       max_concurrent: 5
       max_wait_ms: 2000
 implementation:
-  - plugin: upstream
+  - type: upstream
 after:
   - plugin: close
     id: erp-turn-close

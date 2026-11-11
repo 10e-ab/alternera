@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
         name: "p#{System.unique_integer([:positive])}",
         host_pattern: "parts.example",
         before: [token],
-        implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        implementation: [%{"id" => "up", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
@@ -307,7 +307,7 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
         tenant_id: ctx.tenant.id,
         name: "plain#{System.unique_integer([:positive])}",
         host_pattern: "plain.example",
-        implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        implementation: [%{"id" => "up", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 

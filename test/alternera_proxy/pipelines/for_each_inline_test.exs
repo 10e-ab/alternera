@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Pipelines.ForEachInlineTest do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Validation
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
   @list %{"in" => "vars", "name" => "list"}
 
   setup do
@@ -32,12 +32,11 @@ defmodule AlterneraProxy.Pipelines.ForEachInlineTest do
   defp loop(steps, extra \\ %{}),
     do: %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "steps" => steps,
       "settings" =>
         Map.merge(
           %{
-            "inline" => true,
             "each" => @list,
             "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
           },
@@ -94,11 +93,16 @@ defmodule AlterneraProxy.Pipelines.ForEachInlineTest do
              "not both"
   end
 
-  test "a step list without inline is refused", %{tenant_id: t} do
-    step = loop([returns()]) |> put_in(["settings", "pipeline_id"], "x")
-    step = update_in(step["settings"], &Map.delete(&1, "inline"))
+  test "a loop with neither steps nor a pipeline is refused, as is the old plugin form", %{
+    tenant_id: t
+  } do
+    step = Map.delete(loop([]), "steps")
 
-    assert t |> save(step) |> messages() |> Enum.any?(&(&1 =~ "only with"))
+    assert t |> save(step) |> messages() |> Enum.any?(&(&1 =~ "or holds steps"))
+
+    old = step |> Map.delete("type") |> Map.put("plugin", "for_each")
+
+    assert t |> save(old) |> messages() |> Enum.any?(&(&1 =~ "for_each is not a plugin"))
   end
 
   test "a pivot stands nowhere inside", %{tenant_id: t} do

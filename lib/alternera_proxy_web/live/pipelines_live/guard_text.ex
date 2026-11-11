@@ -9,6 +9,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.GuardText do
   """
 
   alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Pipelines.Node
 
   @type kind :: :throttle | :circuit_breaker
 
@@ -115,6 +116,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.GuardText do
   """
   @spec summary(kind(), map()) :: String.t() | nil
   def summary(kind, node) when is_map(node) do
+    node = Node.with_settings_inline(node)
+
     parts =
       case kind do
         :throttle -> throttle_parts(node)

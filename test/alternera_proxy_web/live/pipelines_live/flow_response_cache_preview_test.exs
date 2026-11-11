@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowResponseCachePreviewTest do
         host_pattern: "flow-cache-#{tenant.id}.example.com",
         priority: 50,
         before: before,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
         after: after_nodes
       },
       authorize?: false,

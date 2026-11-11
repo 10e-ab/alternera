@@ -119,7 +119,7 @@ defmodule AlterneraProxy.Pipelines.PreviewGivenRequestTest do
   end
 
   test "the response stays the recorded one" do
-    upstream = %{"id" => "up", "plugin" => "upstream", "settings" => %{}}
+    upstream = %{"id" => "up", "type" => "upstream"}
     result = run(pipeline(%{implementation: [upstream]}), %{method: "POST"})
 
     assert result.response.before.status == 200

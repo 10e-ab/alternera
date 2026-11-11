@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
           host_pattern: "text-#{tenant.id}.example.com",
           priority: 50,
           before: [%{"id" => "tag", "plugin" => "rewrite", "settings" => %{}}],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -497,11 +497,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
 
     # A node's keys, a container's, and the plugins with their settings.
     assert Enum.find(schema.node, &(&1.key == "type")).values ==
-             ~w(choice try cache throttle circuit_breaker)
+             ~w(choice try around for_each continue upstream)
 
     assert Enum.any?(schema.containers["choice"], &(&1.key == "branches"))
-    assert Enum.any?(schema.containers["throttle"], &(&1.key == "max_concurrent"))
-    assert Enum.any?(schema.containers["circuit_breaker"], &(&1.key == "open_ms"))
+
+    assert Enum.find(schema.containers["around"], &(&1.key == "plugin")).values ==
+             ~w(response_cache throttle circuit_breaker)
+
+    assert Enum.any?(schema.around["throttle"], &(&1.key == "max_concurrent"))
+    assert Enum.any?(schema.around["circuit_breaker"], &(&1.key == "open_ms"))
     assert Enum.any?(schema.error_types, &(&1.type == "circuit_open"))
     script = Enum.find(schema.plugins, &(&1.id == "script"))
     assert Enum.any?(script.settings, &(&1.key == "source"))

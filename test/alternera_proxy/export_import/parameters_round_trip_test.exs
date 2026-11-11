@@ -31,7 +31,7 @@ defmodule AlterneraProxy.ExportImport.ParametersRoundTripTest do
           tenant_id: tenant.id,
           name: "example · greeting",
           host_pattern: "api.example.com",
-          implementation: [%{"id" => "next", "plugin" => "continue"}]
+          implementation: [%{"id" => "next", "type" => "continue"}]
         },
         attrs
       )

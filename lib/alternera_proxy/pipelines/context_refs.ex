@@ -171,12 +171,14 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
           parts_sites(node, ["catches", :catches], at)
 
         :cache ->
+          settings = Node.settings(node)
+
           for key <- ["key", "skip_lookup_when", "store_when"],
-              Map.has_key?(node, key),
-              site <- value_sites(Map.fetch!(node, key), at ++ [key]),
+              Map.has_key?(settings, key),
+              site <- value_sites(Map.fetch!(settings, key), at ++ ["settings", key]),
               do: site
 
-        guard when guard in [:throttle, :circuit_breaker] ->
+        guard when guard in [:throttle, :circuit_breaker, :around] ->
           []
       end
 

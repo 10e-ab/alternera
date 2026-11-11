@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
           name: "Revisions #{System.unique_integer([:positive])}",
           host_pattern: "revisions.example.com",
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         tenant: tenant.id,
         actor: user

@@ -67,7 +67,8 @@ and skips anything else.
 `Plugins.Throttle` is a holding plugin (`use AlterneraProxy.Plugin,
 refuses: %{"throttled" => 429}`,
 xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and `leave/3`]), and
-the same plugin is both the step and a container's wrapper. `init/1`
+the same plugin is both the step and a container's wrapper (a container
+stored as `%{"type" => "around", "plugin" => "throttle", "settings" => …}`). `init/1`
 takes the container's settings, refusing an unknown key by name, into
 `%{kind: :throttle, name:, settings:}`; `on_refusal` is the adapter's,
 taken off before. `call/3` builds the guard, named as a container's

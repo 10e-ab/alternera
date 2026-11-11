@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Pipelines.StoreWarningsTest do
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Pipelines.Validation
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   setup do
     tenant = AlterneraProxy.TestHelpers.create_tenant()

@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Validation
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   setup do
     tenant = AlterneraProxy.TestHelpers.create_tenant()
@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
   defp loop(callee, each),
     do: %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" => %{
         "pipeline_id" => callee,
         "each" => each,
@@ -132,9 +132,8 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
     defp inline(each),
       do: %{
         "id" => "loop",
-        "plugin" => "for_each",
+        "type" => "for_each",
         "settings" => %{
-          "inline" => true,
           "each" => each,
           "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
         },

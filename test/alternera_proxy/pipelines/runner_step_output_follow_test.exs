@@ -258,7 +258,7 @@ defmodule AlterneraProxy.Pipelines.RunnerStepOutputFollowTest do
             ]
           })
         ],
-        "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+        "implementation" => [%{"id" => "next", "type" => "continue"}]
       }
 
       assert {:error, [{:before, message}]} =

@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.MatchTest
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Preview
@@ -955,7 +956,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         {:error, invalid(:step_id, "the pipeline has no step #{inspect(step_id)}")}
 
       node ->
-        plugin_id = node["plugin"] || node[:plugin]
+        plugin_id = Node.step_kind(node)
 
         with {:ok, module} <- plugin_module(plugin_id),
              true <- module.side_effect?() do
@@ -989,7 +990,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     do: Enum.find_value(nodes, &find_node(&1, step_id))
 
   defp find_node(%{} = node, step_id) do
-    if (node["plugin"] || node[:plugin]) && Step.id(node) == step_id do
+    if Node.step_kind(node) && Step.id(node) == step_id do
       node
     else
       node

@@ -75,8 +75,8 @@ defmodule AlterneraProxy.Pipelines.Callers do
         |> Enum.filter(&calls_step?(&1, targets))
 
       passed =
-        for %{"plugin" => plugin} = step <- steps,
-            plugin in ["call", "for_each"],
+        for step <- steps,
+            Node.step_kind(step) in ["call", "for_each"],
             %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
             is_binary(name),
             into: MapSet.new(),
@@ -86,7 +86,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
        %{
          callers: Enum.count(pipelines, &calls?(&1, targets)),
          passed:
-           if(Enum.any?(steps, &(&1["plugin"] == "for_each")),
+           if(Enum.any?(steps, &(Node.step_kind(&1) == "for_each")),
              do: Enum.into(CallInputs.reserved_for_each(), passed),
              else: passed
            ),
@@ -133,7 +133,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
     end
   end
 
-  defp call_site(%{"plugin" => "for_each"} = step) do
+  defp call_site(%{"type" => "for_each"} = step) do
     %{step_id: step["id"], passes: passes(step) ++ CallInputs.reserved_for_each()}
   end
 
@@ -165,14 +165,16 @@ defmodule AlterneraProxy.Pipelines.Callers do
     |> Enum.uniq()
   end
 
-  defp step_targets(%{"plugin" => plugin} = step) when plugin in ["call", "for_each"] do
-    case get_in(step, ["settings", "pipeline_id"]) do
-      stored when is_binary(stored) -> [String.trim(stored)]
-      _other -> []
+  defp step_targets(step) do
+    if Node.step_kind(step) in ["call", "for_each"] do
+      case get_in(step, ["settings", "pipeline_id"]) do
+        stored when is_binary(stored) -> [String.trim(stored)]
+        _other -> []
+      end
+    else
+      StepAnalysis.pipelines_called(step) || []
     end
   end
-
-  defp step_targets(step), do: StepAnalysis.pipelines_called(step) || []
 
   @doc """
   What a step names `pipeline` by: its id and its name (`CallTargets.fetch/2`
@@ -214,13 +216,14 @@ defmodule AlterneraProxy.Pipelines.Callers do
   name its settings show (`StepAnalysis.pipelines_called/1`).
   """
   @spec calls_step?(map(), [String.t()]) :: boolean()
-  def calls_step?(%{"plugin" => plugin} = step, targets) when plugin in ["call", "for_each"] do
-    case get_in(step, ["settings", "pipeline_id"]) do
-      stored when is_binary(stored) -> String.trim(stored) in targets
-      _other -> false
+  def calls_step?(step, targets) do
+    if Node.step_kind(step) in ["call", "for_each"] do
+      case get_in(step, ["settings", "pipeline_id"]) do
+        stored when is_binary(stored) -> String.trim(stored) in targets
+        _other -> false
+      end
+    else
+      Enum.any?(StepAnalysis.pipelines_called(step) || [], &(&1 in targets))
     end
   end
-
-  def calls_step?(step, targets),
-    do: Enum.any?(StepAnalysis.pipelines_called(step) || [], &(&1 in targets))
 end

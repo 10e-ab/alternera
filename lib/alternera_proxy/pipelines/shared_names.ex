@@ -78,7 +78,7 @@ defmodule AlterneraProxy.Pipelines.SharedNames do
         for name <- StepAnalysis.shared_names(node), do: {plugin, name}
 
       guard when guard in [:throttle, :circuit_breaker] ->
-        case field(node, "name") do
+        case Node.settings(node)["name"] do
           name when is_binary(name) and name != "" -> [{Atom.to_string(guard), name}]
           _none -> []
         end
@@ -88,5 +88,6 @@ defmodule AlterneraProxy.Pipelines.SharedNames do
     end
   end
 
+  defp field(node, "plugin"), do: Node.step_kind(node)
   defp field(node, key), do: Map.get(node, key) || Map.get(node, String.to_existing_atom(key))
 end

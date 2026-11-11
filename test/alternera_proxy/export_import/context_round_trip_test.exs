@@ -26,7 +26,7 @@ defmodule AlterneraProxy.ExportImport.ContextRoundTripTest do
           tenant_id: tenant.id,
           name: "request context",
           host_pattern: "api.example.com",
-          implementation: [%{"id" => "next", "plugin" => "continue"}]
+          implementation: [%{"id" => "next", "type" => "continue"}]
         },
         attrs
       )

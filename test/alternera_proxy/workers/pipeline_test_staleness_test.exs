@@ -34,7 +34,7 @@ defmodule AlterneraProxy.Workers.PipelineTestStalenessTest do
         name: "p#{System.unique_integer([:positive])}",
         host_pattern: "parts.example",
         priority: 100,
-        implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        implementation: [%{"id" => "up", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 

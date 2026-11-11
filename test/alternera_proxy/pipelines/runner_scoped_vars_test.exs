@@ -198,7 +198,7 @@ defmodule AlterneraProxy.Pipelines.RunnerScopedVarsTest do
     outer =
       flow.("outer", %{
         before: [write("x", "outer")],
-        implementation: [%{"id" => "next", "plugin" => "continue"}],
+        implementation: [%{"id" => "next", "type" => "continue"}],
         after: [],
         on_error: [
           %{
@@ -215,7 +215,7 @@ defmodule AlterneraProxy.Pipelines.RunnerScopedVarsTest do
     inner =
       flow.("inner", %{
         before: [write("x", "inner"), fail],
-        implementation: [%{"id" => "up", "plugin" => "upstream"}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: [],
         on_error: []
       })

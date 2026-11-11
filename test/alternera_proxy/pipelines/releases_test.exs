@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
           name: name,
           host_pattern: @host,
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

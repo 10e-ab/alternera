@@ -30,7 +30,7 @@ defmodule AlterneraProxy.Pipelines.PrivateTest do
     "plugin" => "rewrite",
     "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Private" => "ran"}}]}
   }
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   setup do
     {:ok, tenant_id: AlterneraProxy.TestHelpers.create_tenant().id}

@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckSectionsTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"A" => "1"}}]}
   }
 
-  @pivot %{"id" => "next", "plugin" => "continue"}
+  @pivot %{"id" => "next", "type" => "continue"}
 
   defp check(lists, stored \\ %{}), do: FlowCheck.check(lists, stored, [])
 

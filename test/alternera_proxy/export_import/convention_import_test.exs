@@ -37,7 +37,7 @@ defmodule AlterneraProxy.ExportImport.ConventionImportTest do
       tenant_id: tenant.id,
       name: name,
       host_pattern: "api.shop.example",
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+      implementation: [%{"id" => "upstream", "type" => "upstream"}]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
     |> Exporter.export_pipeline()

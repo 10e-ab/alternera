@@ -21,9 +21,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPairedStepsTest do
 
   @loop %{
     "id" => "loop",
-    "plugin" => "for_each",
+    "type" => "for_each",
     "settings" => %{
-      "inline" => true,
       "each" => %{"in" => "request_body", "path" => "$.items"},
       "targets" => []
     },
@@ -58,7 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPairedStepsTest do
               "settings" => %{"calls" => 10, "per_ms" => 5000}
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [
             %{"id" => "erp-turn-close", "plugin" => "close", "settings" => %{"of" => "erp-turn"}},
             %{"id" => "mark", "plugin" => "rewrite", "settings" => %{"rewrites" => []}},

@@ -129,7 +129,7 @@ defmodule AlterneraProxy.HttpUtilsStepsTemplateTest do
     pipeline =
       %{id: "p", name: "p", tenant_id: "t"}
       |> Map.merge(
-        Runner.prepare(%{flow: [make, call, %{"id" => "next", "plugin" => "continue"}]}, %{
+        Runner.prepare(%{flow: [make, call, %{"id" => "next", "type" => "continue"}]}, %{
           tenant_id: "t",
           pipeline_id: "p"
         })

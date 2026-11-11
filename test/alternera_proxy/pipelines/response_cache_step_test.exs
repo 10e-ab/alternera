@@ -35,7 +35,7 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
   defp close(of \\ "rc"),
     do: %{"id" => "#{of}-close", "plugin" => "close", "settings" => %{"of" => of}}
 
-  defp upstream, do: [%{"id" => "up", "plugin" => "upstream"}]
+  defp upstream, do: [%{"id" => "up", "type" => "upstream"}]
 
   defp mark(id, header) do
     %{

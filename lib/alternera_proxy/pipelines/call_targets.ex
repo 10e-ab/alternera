@@ -29,13 +29,14 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
     Flow.keys()
     |> Enum.flat_map(&Flow.get(pipeline, &1))
     |> Node.steps_in()
-    |> Enum.flat_map(fn
-      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
-      when plugin in ["call", "for_each"] and is_binary(id) ->
-        [id]
+    |> Enum.flat_map(fn node ->
+      case {Node.step_kind(node), Node.settings(node)} do
+        {kind, %{"pipeline_id" => id}} when kind in ["call", "for_each"] and is_binary(id) ->
+          [id]
 
-      _other ->
-        []
+        _other ->
+          []
+      end
     end)
     |> Enum.uniq()
   end

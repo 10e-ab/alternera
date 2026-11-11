@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Pipelines.ChangeRevertTest do
         priority: 100,
         deadline_ms: nil,
         before: [],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
         after: [],
         on_error: []
       },

@@ -33,7 +33,7 @@ defmodule AlterneraProxy.ExportImport.ReleasePickTest do
           name: name,
           host_pattern: "#{String.downcase(name)}.example.com",
           priority: 10,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

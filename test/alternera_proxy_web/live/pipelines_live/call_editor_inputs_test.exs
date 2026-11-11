@@ -45,7 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
           host_pattern: "#{String.downcase(name)}.example.com",
           priority: 50,
           before: [],
-          implementation: [%{"id" => "next", "plugin" => "continue"}],
+          implementation: [%{"id" => "next", "type" => "continue"}],
           after: []
         },
         sections
@@ -363,7 +363,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     type_into(view, "#{card}-max-items", "50")
     save(view, main)
 
-    assert [_orders, %{"plugin" => "for_each", "settings" => settings}] =
+    assert [_orders, %{"type" => "for_each", "settings" => settings}] =
              request_steps(main, tenant)
 
     assert settings["pipeline_id"] == part.id

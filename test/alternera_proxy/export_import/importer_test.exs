@@ -607,7 +607,7 @@ defmodule AlterneraProxy.ExportImport.ImporterTest do
              ]
 
       assert pipeline.implementation == [
-               %{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}
+               %{"id" => "upstream", "type" => "upstream"}
              ]
 
       assert pipeline.after == []

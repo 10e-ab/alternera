@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
       host_pattern: "127.0.0.1",
       enabled: true,
       # The Implementation calls the upstream; its failures reach On error.
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+      implementation: [%{"id" => "upstream", "type" => "upstream"}],
       on_error: on_error
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -255,7 +255,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
       name: "adds a response header",
       host_pattern: "127.0.0.1",
       enabled: true,
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+      implementation: [%{"id" => "upstream", "type" => "upstream"}],
       after: [
         %{
           "plugin" => "rewrite",
@@ -289,7 +289,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2BridgeOnErrorTest do
       name: "answers after the upstream",
       host_pattern: "127.0.0.1",
       enabled: true,
-      implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+      implementation: [%{"id" => "upstream", "type" => "upstream"}],
       after: [%{"plugin" => "respond", "settings" => %{"status" => 202, "body" => "replaced"}}]
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)

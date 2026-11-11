@@ -167,7 +167,7 @@ defmodule AlterneraProxy.Pipelines.PreviewCalledDraftsTest do
         host_pattern: "api.example.com",
         conditions: [],
         before: [],
-        implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         after: [set_header("request-id", value)],
         on_error: []
       }

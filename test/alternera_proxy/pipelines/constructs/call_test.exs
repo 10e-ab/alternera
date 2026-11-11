@@ -141,7 +141,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.CallTest do
     cache(t, [
       stored(t, "tax", %{
         before: [set("X-Req", "1")],
-        implementation: [%{"id" => "continue", "plugin" => "continue"}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         after: [set("X-Res", "1")]
       })
     ])

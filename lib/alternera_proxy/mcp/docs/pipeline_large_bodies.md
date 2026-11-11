@@ -26,7 +26,7 @@ name: orders in EUR
 host_pattern: api.shop.example
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: add-currency
     plugin: script

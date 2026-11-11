@@ -45,7 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ListReplayTest do
           priority: 100,
           enabled: true,
           labels: %{"host" => "list-replay.example.test"},
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

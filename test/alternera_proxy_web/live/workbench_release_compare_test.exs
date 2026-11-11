@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
           host_pattern: @host,
           priority: 100,
           before: [rewrite("keep", %{"X-A" => "1"})],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         tenant: tenant.id,
         actor: user
@@ -78,7 +78,7 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
         name: "#{name} #{System.unique_integer([:positive])}",
         host_pattern: "other." <> @host,
         priority: 100,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       tenant: ctx.tenant.id,
       actor: ctx.user

@@ -54,7 +54,7 @@ defmodule AlterneraProxyWeb.ImportPickTest do
             name: "Moved",
             host_pattern: "moved.example.com",
             priority: 20,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           tenant: ctx.tenant.id,
           authorize?: false

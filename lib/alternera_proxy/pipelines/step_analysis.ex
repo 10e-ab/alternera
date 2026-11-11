@@ -7,6 +7,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
 
   alias AlterneraProxy.Pipelines.StepKinds
@@ -138,7 +139,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   @spec produces_response?(map()) :: boolean()
   def produces_response?(step) do
     # A step stored without settings (a Respond with its defaults) still asks.
-    step = %{"plugin" => field(step, "plugin"), "settings" => field(step, "settings") || %{}}
+    step = %{"plugin" => field(step, "plugin"), "settings" => Node.settings(step)}
     ask(step, :produces_response?, false) == true
   end
 
@@ -221,11 +222,11 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   """
   @spec response_cache_settings(term()) :: map() | nil
   def response_cache_settings(%{} = node) do
-    plugin = Map.get(node, "plugin", Map.get(node, :plugin))
+    plugin = Node.step_kind(node)
 
     case is_binary(plugin) and response_cache_module(plugin) do
       module when is_atom(module) and module not in [nil, false] ->
-        settings = Map.get(node, "settings", Map.get(node, :settings)) || %{}
+        settings = Node.settings(node)
         module.cache_settings(Map.new(settings, fn {key, value} -> {to_string(key), value} end))
 
       _other ->
@@ -310,6 +311,10 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
       _none -> default
     end
   end
+
+  # A step's kind is its plugin, or its type for a step of the language's
+  # own; a container has none, though an around names a plugin.
+  defp field(step, "plugin"), do: Node.step_kind(step)
 
   defp field(step, key) do
     case step do

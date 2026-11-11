@@ -54,7 +54,7 @@ defmodule AlterneraProxy.PluginsExperimentalTest do
                tenant_id: tenant_id,
                name: "map",
                host_pattern: "api.example.com",
-               implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+               implementation: [%{"id" => "upstream", "type" => "upstream"}],
                after: [@map_step]
              })
              |> Ash.create(authorize?: false, tenant: tenant_id)

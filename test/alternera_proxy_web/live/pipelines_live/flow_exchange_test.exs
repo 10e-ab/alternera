@@ -90,7 +90,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       create_pipeline(tenant, %{
         name: "Context #{System.unique_integer([:positive])}",
         priority: 10,
-        implementation: [%{"id" => "continue", "plugin" => "continue"}]
+        implementation: [%{"id" => "continue", "type" => "continue"}]
       })
 
     exchange =
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
           tenant_id: tenant.id,
           host_pattern: "parts-#{tenant.id}.example.com",
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

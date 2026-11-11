@@ -246,9 +246,11 @@ defmodule AlterneraProxy.Editing.StepRename do
   end
 
   defp cache_pair(%{"id" => id} = node, later) do
+    {settings, renamed} = {Node.settings(node), Node.settings(later)}
+
     for field <- ~w(skip_lookup_when store_when),
-        node[field] != later[field],
-        do: %{"type" => "set_cache", "id" => id, "field" => field, "value" => later[field]}
+        settings[field] != renamed[field],
+        do: %{"type" => "set_cache", "id" => id, "field" => field, "value" => renamed[field]}
   end
 
   defp cache_pair(_node, _later), do: []
@@ -314,7 +316,7 @@ defmodule AlterneraProxy.Editing.StepRename do
 
   defp cache_ops(%{"id" => id} = node, rename) do
     for field <- ~w(skip_lookup_when store_when),
-        conditions = node[field],
+        conditions = Node.settings(node)[field],
         is_list(conditions),
         renamed = rename.(conditions),
         renamed != conditions,

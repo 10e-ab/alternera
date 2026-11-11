@@ -53,7 +53,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
         host_pattern: host,
         priority: 100,
         labels: %{"team" => "erp"},
-        implementation: [%{"id" => "up", "plugin" => "upstream"}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: [
           %{
             "id" => "tag",

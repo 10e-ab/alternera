@@ -24,9 +24,15 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
       enabled: true,
       conditions: [],
       before: [
-        %{"id" => "rates", "type" => "cache", "key" => "${path}", "steps" => [rewrite("a")]}
+        %{
+          "id" => "rates",
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{"key" => "${path}"},
+          "steps" => [rewrite("a")]
+        }
       ],
-      implementation: [%{"id" => "up", "plugin" => "upstream"}],
+      implementation: [%{"id" => "up", "type" => "upstream"}],
       after: [],
       on_error: []
     })
@@ -56,7 +62,12 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
       apply!(doc(), %{
         "type" => "insert_node",
         "list" => "before",
-        "node" => %{"type" => "cache", "steps" => []}
+        "node" => %{
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{},
+          "steps" => []
+        }
       })
 
     assert %{"id" => "cache-1"} = applied["node"]
@@ -67,12 +78,12 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
     {doc, _} =
       apply!(doc(), %{"type" => "set_cache", "id" => "rates", "field" => "ttl", "value" => "60"})
 
-    assert Document.find(doc, "rates")["ttl"] == 60
+    assert Document.find(doc, "rates")["settings"]["ttl"] == 60
 
     {doc, _} =
       apply!(doc, %{"type" => "set_cache", "id" => "rates", "field" => "key", "value" => " "})
 
-    refute Map.has_key?(Document.find(doc, "rates"), "key")
+    refute Map.has_key?(Document.find(doc, "rates")["settings"], "key")
 
     assert {:error, {:invalid, _}} =
              Document.apply(doc, %{"type" => "set_cache", "id" => "rates", "field" => "color"})
@@ -86,7 +97,7 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
 
     wanted =
       Map.update!(current, "before", fn [node] ->
-        [node |> Map.put("ttl", 30) |> Map.put("store", "rates")]
+        [update_in(node["settings"], &(&1 |> Map.put("ttl", 30) |> Map.put("store", "rates")))]
       end)
 
     ops = Diff.diff(current, wanted).ops
@@ -106,7 +117,13 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
         conditions: [],
         before: [],
         implementation: [
-          %{"id" => "rc", "type" => "cache", "steps" => [%{"id" => "up", "plugin" => "upstream"}]}
+          %{
+            "id" => "rc",
+            "type" => "around",
+            "plugin" => "response_cache",
+            "settings" => %{},
+            "steps" => [%{"id" => "up", "type" => "upstream"}]
+          }
         ],
         after: [],
         on_error: []
@@ -123,12 +140,12 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
       })
 
     assert applied["field"] == "response"
-    assert Document.find(doc, "rc")["response"] == rules
+    assert Document.find(doc, "rc")["settings"]["response"] == rules
 
     {doc, _} =
       apply!(doc, %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => %{}})
 
-    refute Map.has_key?(Document.find(doc, "rc"), "response")
+    refute Map.has_key?(Document.find(doc, "rc")["settings"], "response")
 
     {doc, _} =
       apply!(doc, %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => rules})
@@ -136,12 +153,12 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
     {doc, _} =
       apply!(doc, %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => nil})
 
-    refute Map.has_key?(Document.find(doc, "rc"), "response")
+    refute Map.has_key?(Document.find(doc, "rc")["settings"], "response")
 
     # A diff carries a changed `response` as one set_cache.
     wanted =
       Map.update!(response_doc, "implementation", fn [node] ->
-        [Map.put(node, "response", rules)]
+        [put_in(node, ["settings", "response"], rules)]
       end)
 
     assert %{"type" => "set_cache", "id" => "rc", "field" => "response", "value" => rules} in Diff.diff(
@@ -153,7 +170,14 @@ defmodule AlterneraProxy.Editing.CacheDocumentTest do
   test "round-trips to the stored shape" do
     stored = Document.to_stored(doc())
 
-    assert [%{"type" => "cache", "id" => "rates", "key" => "${path}"}] =
+    assert [
+             %{
+               "type" => "around",
+               "plugin" => "response_cache",
+               "id" => "rates",
+               "settings" => %{"key" => "${path}"}
+             }
+           ] =
              stored[:before] || stored["before"]
   end
 end

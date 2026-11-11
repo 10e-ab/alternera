@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
         host_pattern: "loop.example.com",
         priority: 50,
         before: before,
-        implementation: [%{"id" => "next", "plugin" => "continue"}],
+        implementation: [%{"id" => "next", "type" => "continue"}],
         after: []
       },
       authorize?: false,
@@ -65,9 +65,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
   defp inline_loop do
     %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" => %{
-        "inline" => true,
         "each" => %{"in" => "request_body", "path" => "$.items"},
         "targets" => []
       },
@@ -87,8 +86,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
     assert has_element?(view, "##{@card}-mode-inline[aria-checked=true]")
     save(view, pipeline)
 
-    assert [%{"settings" => %{"inline" => true}, "steps" => [%{"id" => "done"}]}] =
+    assert [%{"type" => "for_each", "settings" => settings, "steps" => [%{"id" => "done"}]}] =
              stored(pipeline, tenant).before
+
+    refute Map.has_key?(settings, "inline")
   end
 
   test "the mode switches and a Pipeline step has no steps once saved, the switch back keeps them",
@@ -218,7 +219,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
 
     loop = %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" => %{
         "pipeline_id" => callee.id,
         "each" => %{"in" => "request_body", "path" => "$.items"},

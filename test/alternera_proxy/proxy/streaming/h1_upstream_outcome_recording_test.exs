@@ -177,7 +177,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1UpstreamOutcomeRecordingTest do
     # A flow defaults to empty (no pivot, the pipeline answers itself), so the
     # pipeline that only adds On error names its Upstream pivot.
     pipeline!(tenant, %{
-      flow: [%{"id" => "upstream", "plugin" => "upstream"}],
+      flow: [%{"id" => "upstream", "type" => "upstream"}],
       on_error: [set_header()]
     })
 

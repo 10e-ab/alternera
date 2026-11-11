@@ -42,7 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
               "settings" => %{"type" => "no_route", "status" => 404}
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           # A script whose fail type is computed: a type it names only when it runs.
           after: [
             %{

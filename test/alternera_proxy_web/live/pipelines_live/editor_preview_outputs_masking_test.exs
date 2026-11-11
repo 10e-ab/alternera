@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
 
     wrapper =
       create(tenant, 50, %{
-        implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         source_exchange_id: exchange.id
       })
 

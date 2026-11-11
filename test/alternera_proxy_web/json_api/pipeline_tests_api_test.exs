@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineTestsApiTest do
         name: "p#{System.unique_integer([:positive])}",
         host_pattern: "parts.example",
         priority: 100,
-        implementation: [%{"id" => "up", "plugin" => "upstream"}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: [
           %{
             "id" => "tag",

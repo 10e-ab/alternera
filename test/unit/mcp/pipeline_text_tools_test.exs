@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
   host_pattern: api.shop.example
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   setup do
@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
              run(ctx, :get_pipeline_text, %{pipeline_id: id})
 
     assert text =~ "name: orders api"
-    assert text =~ "plugin: upstream"
+    assert text =~ "type: upstream"
 
     # Saved back unchanged, the pipeline is the same.
     before = stored(ctx, id)

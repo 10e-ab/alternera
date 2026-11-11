@@ -69,7 +69,7 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
           host_pattern: "wbreplay.example.test",
           priority: 100,
           enabled: true,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

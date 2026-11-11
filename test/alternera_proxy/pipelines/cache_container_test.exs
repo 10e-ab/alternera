@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Pipelines.CacheContainerTest do
     |> Map.merge(Runner.prepare(sections, %{tenant_id: tenant, pipeline_id: id}))
   end
 
-  defp upstream, do: %{"id" => "up", "plugin" => "upstream", "settings" => %{}}
+  defp upstream, do: %{"id" => "up", "type" => "upstream"}
 
   defp run(pipeline, request \\ @request) do
     {result, _log} = with_log(fn -> Runner.run_request(pipeline, request) end)
@@ -41,7 +41,17 @@ defmodule AlterneraProxy.Pipelines.CacheContainerTest do
   end
 
   defp cache(steps, extra \\ %{}),
-    do: Map.merge(%{"type" => "cache", "id" => "c1", "steps" => steps}, extra)
+    do:
+      Map.merge(
+        %{
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{},
+          "id" => "c1",
+          "steps" => steps
+        },
+        extra
+      )
 
   # Counts its own runs in the tenant's store `runs`, and writes the count
   # to the variable `count`.

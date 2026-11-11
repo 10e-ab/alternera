@@ -76,15 +76,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   }
   @node [
     {"id", "The step's id, unique in the pipeline; Save gives one to a step without.", nil},
-    {"plugin", "The plugin the step runs.", nil},
-    {"type", "A container instead of a step.", ~w(choice try cache throttle circuit_breaker)},
+    {"plugin", "The plugin the step runs, or the plugin an around container runs its steps in.",
+     nil},
+    {"type", "A container, or a step of the language itself, instead of a plugin's step.",
+     ~w(choice try around for_each continue upstream)},
     {"description", "What the step does, in words.", nil},
     {"enabled", "A disabled step, or container, is skipped.", ~w(true false)},
     {"on_error", "What a failure of the step does: fail the pipeline, or continue.",
      ~w(fail continue)},
     {"timeout_ms", "How long the step may run, in milliseconds.", nil},
     {"configuration", "The step's settings, as its plugin takes them.", nil},
-    {"steps", "A For each's own steps, with inline: true in its configuration.", nil}
+    {"steps", "A For each's own steps, instead of a pipeline_id in its configuration.", nil}
   ]
   @containers %{
     "choice" => [
@@ -95,8 +97,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       {"steps", "The steps whose failures the catches handle.", nil},
       {"catches", "Handlers for the errors of the steps, tried in order.", nil}
     ],
-    "cache" => [
-      {"steps", "The steps run on a miss; their result is stored and replayed on a hit.", nil},
+    "around" => [
+      {"plugin", "The plugin the steps run in.", ~w(response_cache throttle circuit_breaker)},
+      {"configuration", "The container's settings, as its plugin takes them.", nil},
+      {"steps", "The steps the plugin runs.", nil}
+    ]
+  }
+  # An around container's settings, by its plugin: what completion offers
+  # under its `configuration`.
+  @around %{
+    "response_cache" => [
       {"key", "The cache key, a template.", nil},
       {"ttl", "How long an entry lives, in seconds.", nil},
       {"store", "The store the entries are kept in.", nil},
@@ -107,7 +117,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       {"response", "A response cache's rules.", nil}
     ],
     "throttle" => [
-      {"steps", "The steps whose outbound calls take turns.", nil},
       {"name", "Shares the turns with every throttle of the tenant by this name.", nil},
       {"calls", "How many calls per per_ms; goes with per_ms.", nil},
       {"per_ms", "The period calls counts in, in milliseconds.", nil},
@@ -115,7 +124,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       {"max_wait_ms", "How long a call waits for its turn, in milliseconds.", nil}
     ],
     "circuit_breaker" => [
-      {"steps", "The steps whose outbound calls the circuit guards.", nil},
       {"name", "Shares the circuit with every breaker of the tenant by this name.", nil},
       {"failures", "Failed calls in a row that open the circuit.", nil},
       {"open_ms", "How long the circuit stays open, in milliseconds.", nil},
@@ -266,6 +274,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       fields: Enum.map(@own_fields, &field/1) ++ Enum.map(attribute_fields(), &field/1),
       node: Enum.map(@node, &field/1),
       containers: Map.new(@containers, fn {type, keys} -> {type, Enum.map(keys, &field/1)} end),
+      around: Map.new(@around, fn {plugin, keys} -> {plugin, Enum.map(keys, &field/1)} end),
       branch: Enum.map(@branch, &field/1),
       catch: Enum.map(@catch_keys, &field/1),
       parameter: Enum.map(@parameter, &field/1),

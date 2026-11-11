@@ -15,8 +15,8 @@ defmodule AlterneraProxy.Pipelines.NestingTest do
 
   alias AlterneraProxy.Pipelines.Nesting
 
-  @continue [%{"id" => "next", "plugin" => "continue"}]
-  @upstream [%{"id" => "up", "plugin" => "upstream"}]
+  @continue [%{"id" => "next", "type" => "continue"}]
+  @upstream [%{"id" => "up", "type" => "upstream"}]
 
   defp path(operator, pattern),
     do: %{"type" => "path", "operator" => operator, "pattern" => pattern}
