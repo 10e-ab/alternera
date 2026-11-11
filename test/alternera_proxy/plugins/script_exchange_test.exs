@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.ScriptExchangeTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @request %{
     headers: %{"X-User-Id" => "42", "Content-Type" => "application/json"},
@@ -39,31 +40,32 @@ defmodule AlterneraProxy.Plugins.ScriptExchangeTest do
   defp section_of(%{"settings" => %{"direction" => "response"}}), do: :on_send
   defp section_of(_step), do: :on_receive
 
+  defp reads_any?(opts), do: Script.__signature__(opts.settings).reads_any
+
   defp init!(direction, source, target \\ nil) do
-    {:ok, opts} = Script.init(step(direction, source, target)["settings"])
+    {:ok, opts} = ScriptStep.init(step(direction, source, target)["settings"])
     opts
   end
 
   describe "phases from what the script reads" do
     test "a request step that never reads req.body runs on the head and holds no body" do
       opts = init!("request", "return req.headers['x-user-id']", %{"in" => "vars", "name" => "u"})
-      assert Script.requirements(opts) == [:request]
-      assert Script.exchange?(opts)
+      assert ScriptStep.requirements(opts) == [:request]
+      assert ScriptStep.flag(:exchange?, opts)
     end
 
     test "a step that reads or writes its own body runs in the body phase" do
-      assert Script.requirements(init!("request", "return req.body")) == [:request_body]
+      assert ScriptStep.requirements(init!("request", "return req.body")) == [:request_body]
 
-      assert Script.requirements(init!("response", "return 'x'", %{"in" => "response_body"})) ==
+      assert ScriptStep.requirements(init!("response", "return 'x'", %{"in" => "response_body"})) ==
                [:response_body]
     end
 
+    # The step's signature reads the whole exchange (`reads_any`) only when
+    # its text reaches beyond its own body and content type.
     test "a step that reads only its own body needs no view" do
-      refute Script.exchange?(
-               init!("response", "return string.upper(res.body), res.content_type")
-             )
-
-      assert Script.exchange?(init!("response", "return res.body .. vars.x"))
+      refute reads_any?(init!("response", "return string.upper(res.body), res.content_type"))
+      assert reads_any?(init!("response", "return res.body .. vars.x"))
     end
 
     test "a response step reading req.body keeps the request body" do
@@ -73,15 +75,15 @@ defmodule AlterneraProxy.Plugins.ScriptExchangeTest do
           "name" => "X-Ref"
         })
 
-      assert Script.keeps_request_body?(opts)
-      assert Script.requirements(opts) == [:response]
-      refute Script.keeps_request_body?(init!("response", "return res.body"))
+      assert ScriptStep.flag(:keeps_request_body?, opts)
+      assert ScriptStep.requirements(opts) == [:response]
+      refute ScriptStep.flag(:keeps_request_body?, init!("response", "return res.body"))
     end
 
     test "a script the analysis cannot follow holds every body its direction allows" do
       opts = init!("response", "local r = req return r.headers['a']")
-      assert Script.keeps_request_body?(opts)
-      assert Script.requirements(opts) == [:response_body]
+      assert ScriptStep.flag(:keeps_request_body?, opts)
+      assert ScriptStep.requirements(opts) == [:response_body]
     end
   end
 

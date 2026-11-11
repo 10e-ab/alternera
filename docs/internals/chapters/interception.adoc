@@ -2555,10 +2555,12 @@ asking process, blocked in its receive for the result, runs the handler
 budget at the step's time left), replies `{ref, :call_reply, {:ok, env}}`
 with the `req`, `res` and `vars` the script reads from then on and the
 call's `result`, which `pipeline.call` returns (`true` when it is nil), or
-`{:error, message}`, which `Script.Lua` raises in the script. The step
-returns its handler state as `:calls_state` in the result's extras (`Calls.finish/2`), and
-the runner continues from that frame, the step's own write applied on
-top; the time the calls charged is not charged again for the step. A
+`{:error, message}`, which `Script.Lua` raises in the script. A
+`call/3` step hands its handler back as `calls` in its extra, which
+`Plugin.CallAdapter` passes on as `:calls_state` in the result's extras
+(`Calls.finish/2`), and the runner continues from that frame: the
+message or body the calls left (`Runner`'s `called/4`), with the step's
+own writes applied on top; the time the calls charged is not charged again for the step. A
 script that stops on an uncaught call failure fails with the callee's
 error type, except that a callee that spent a budget capped at the step's
 time left reports `timeout`, the step's, not `deadline`

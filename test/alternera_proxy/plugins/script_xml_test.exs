@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Plugins.ScriptXmlTest do
   # A failing step logs a warning.
   @moduletag :capture_log
 
-  alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Xml
+  alias AlterneraProxy.ScriptStep
   alias Jason.OrderedObject
 
   @context %{
@@ -25,9 +25,13 @@ defmodule AlterneraProxy.Plugins.ScriptXmlTest do
 
   defp run(source, body, limits \\ []) do
     assert {:ok, opts} =
-             Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+             ScriptStep.init(%{
+               "direction" => "response",
+               "language" => "lua",
+               "source" => source
+             })
 
-    Script.run(body, opts, @context, limits)
+    ScriptStep.run(body, opts, @context, limits)
   end
 
   # The new body; one `json.encode` or `xml.encode` made also sets its

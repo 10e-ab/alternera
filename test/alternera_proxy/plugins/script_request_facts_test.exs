@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Plugins.ScriptRequestFactsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @request %{
     method: "POST",
@@ -111,17 +111,19 @@ defmodule AlterneraProxy.Plugins.ScriptRequestFactsTest do
   end
 
   test "reading the facts holds no body" do
-    {:ok, opts} =
-      Script.init(%{
-        "direction" => "request",
-        "language" => "lua",
-        "source" => @facts_source,
-        "target" => var("facts")
-      })
+    settings = %{
+      "direction" => "request",
+      "language" => "lua",
+      "source" => @facts_source,
+      "target" => var("facts")
+    }
 
-    assert Script.requirements(opts) == [:request]
-    assert Script.exchange?(opts)
-    refute Script.keeps_request_body?(%{opts | direction: :response})
+    {:ok, opts} = ScriptStep.init(settings)
+    assert ScriptStep.requirements(opts) == [:request]
+    assert ScriptStep.flag(:exchange?, opts)
+
+    {:ok, response} = ScriptStep.init(%{settings | "direction" => "response"})
+    refute ScriptStep.flag(:keeps_request_body?, response)
   end
 
   test "a response script reads the request's facts as forwarded, as a Respond there does" do

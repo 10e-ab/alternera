@@ -36,6 +36,11 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     AlterneraProxy.Testing.Validations.ResponseScript => [
       {AlterneraProxy.Plugins.Script.Lua, :check, 1},
       {@settings, :max_source_bytes, 0}
+    ],
+    # The tests' runner of a Script step (`test/support/script_step.ex`).
+    AlterneraProxy.ScriptStep => [
+      {AlterneraProxy.Plugins.Script, :init, 1},
+      {AlterneraProxy.Plugins.Script, :stream_init, 2}
     ]
   }
 
@@ -77,9 +82,17 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     end)
   end
 
+  # A module another test redefined from source has no beam file left
+  # (`code.which/1` is ""); it is a test's, not the proxy's.
   defp imports(module) do
-    {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(:code.which(module), [:imports])
-    imports
+    case :code.which(module) do
+      path when is_list(path) and path != [] ->
+        {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(path, [:imports])
+        imports
+
+      _in_memory ->
+        []
+    end
   end
 
   defp past_the_sdk?(called, own) do

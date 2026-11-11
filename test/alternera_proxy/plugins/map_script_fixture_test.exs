@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
   alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -30,7 +31,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
 
   setup_all do
     {:ok, map} = MapPlugin.init(ItemMappingFixture.map_settings())
-    {:ok, script} = Script.init(ItemMappingFixture.script_settings())
+    {:ok, script} = ScriptStep.init(ItemMappingFixture.script_settings())
     %{map: map, script: script}
   end
 
@@ -46,7 +47,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
         @context
       )
 
-  defp held(plugin, body, opts), do: plugin.response_body(body, opts, @context)
+  defp held(Script, body, opts), do: ScriptStep.run(body, opts, @context)
 
   test "the fixture is the 30-field mapping, its field names as given" do
     mapping = ItemMappingFixture.mapping()
@@ -63,7 +64,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
     expected = ItemMappingFixture.expected(@items)
 
     assert {:ok, map_out, %{items: @items}} = held(MapPlugin, body, ctx.map)
-    assert {:ok, script_out, %{time_us: _}} = Script.response_body(body, ctx.script, @context)
+    assert {:ok, script_out, %{time_us: _}} = held(Script, body, ctx.script)
 
     assert Jason.decode!(map_out, objects: :ordered_objects) == expected
     assert script_out == map_out
@@ -81,7 +82,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
     assert {"vat", nil} in seventh.values
     assert {"weight", nil} in seventh.values
 
-    assert {:ok, ^out, _} = Script.response_body(body, ctx.script, @context)
+    assert {:ok, ^out, _} = held(Script, body, ctx.script)
   end
 
   test "a one-element result set gives a one-element array, never a bare object", ctx do

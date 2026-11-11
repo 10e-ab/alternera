@@ -6,18 +6,20 @@ A script hands over named values through a global table `outputs`, which
 fail, `Lua.with_outputs/4` reads it back with `from_lua/4` (the `:value`
 conversion and budget) and, when it holds any, wraps the result as
 `{:outputs, values, result}`; that passes through the sandbox and
-`Script.run/4` splits it off (`split_outputs/1`) before the result is
-settled, then `put_outputs/5` adds the writes of the step's `outputs`
-rows (`Targets.writes/2`, keyed by name) to whatever the result writes,
-and turns a `{:skip, :no_result}` into an applied step when they write
-anything. A run that set nothing in `outputs` writes none of them, a row
-without a key (the whole table) included, so a place it points at keeps
+`Script.call/3` splits it off (`split_outputs/1`) before the result is
+settled, then `put_values/3` hands what it returned and the values as
+the step's `body` and `outputs` outputs (`extra.outputs`), which the SDK
+writes through the step's To rows (the targets `Plugin.Shape.extras/2`
+parses from the settings, the `outputs` keyed by name). A run that returned nothing but set `outputs`
+is an applied step with no writes of its own. A run that set nothing in
+`outputs` hands on none, a row without a key (the whole table) included,
+so a place it points at keeps
 what it had rather than becoming `{}`. A failed run carries none. The step registers `body` and the
 keyed `outputs` output; `Settings.init/1` parses a To list
 (`Targets.parse/3`) into its one `body` row, checked as the single
 `target` always was, and the `outputs` rows (`opts.outputs`); a list of
 `outputs` rows only makes `target` nil, so the returned value is dropped
-and the step needs no body (`requirements/1`), and a record script with
+and the step needs no body (its signature names no body), and a record script with
 `outputs` rows is refused. An empty list (`"targets": []`) makes
 `target` nil with no rows: the step writes nothing and only keeps what
 it returned and set in `outputs` as its step outputs, as a Request's or
@@ -35,15 +37,17 @@ A record script defines a top-level global `each`
 the chunk, never a `local` one or `M.each`); `Settings.init/1` records
 it as `records: true` and refuses one that also names `pipeline.call`
 (`Reads.calls_pipeline?/1`), which would run a pipeline per record. On a
-held body `Script.run/4` passes `records: true` in the env and the
+held body (`context.body_held?`) `Script.call/3` passes `records: true` in the env and the
 sandbox call runs `Lua.run_records/3`: the body decoded as a JSON array
 (`:not_json` or `:each_not_an_array` skip otherwise), the top-level code
 run once with the body hidden (`Lua.setup_records/3`), `each` called per
 element (`Lua.call_each/2`, nil dropping it), the results joined into an
 array marked as `json.encode` output, so the content type follows that
 rule; the summary adds `records` and `dropped`. A record script on its
-own whole body that reads no body as a whole streams (`streams?/1`):
-`JsonArrayStream` splits the array, and a record worker
+own whole body that reads no body as a whole streams (`stream_hold/1`
+is nil for it, and `call/3` answers `{:stream, [], {Script.Filter,
+state}, []}`): `Script.Filter`, a `Plugin.BodyFilter`, feeds
+`JsonArrayStream`, which splits the array, and a record worker
 (`Sandbox.start_records/4`), started at the first element, maps a batch
 per piece with `Sandbox.records/2`. The worker is one process for the
 whole body with the single call's spawn options and a watchdog process
@@ -54,8 +58,9 @@ stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
 `@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
 batch that reaches every `@records_per_reset` (1 000) records. A batch
 has the step's time left; the stream as a whole the tenant's
-`read_timeout_ms`. A failure after records went out is the filter's
-`{:error, type, message}` (`Script`'s `typed/1`): `script_error` for a
+`read_timeout_ms`. An aborted stream (the client gone, a later step
+failed) stops the worker (`Script.Filter.abort/2`). A failure after records went out is the filter's
+`{:error, type, message}` (`Script.Filter`'s `typed/1`): `script_error` for a
 Lua error, a crash or the memory limit, as the held path types them,
 `invalid_result`, `unresolved_variable`, `timeout`, and `malformed_body`
 for a body that stops being a JSON array or an XML document; the step
@@ -71,7 +76,8 @@ that ends inside the root, and answers `{:not_xml, bytes}` for a body
 whose first byte that is not whitespace (after a UTF-8 byte order mark)
 is not `<`. The stream filter tries it on the bytes `JsonArrayStream`
 gave back as no array, and only a body that is neither passes through
-skipped. Each record is decoded with `Script.Xml.decode/1` (namespace
+skipped (`{:skip, last, :not_json}`, the step recorded as skipped, as on
+the held path). Each record is decoded with `Script.Xml.decode/1` (namespace
 prefixes stay in the names, so a record decodes without its root's
 declarations) and the worker is set up with `records: :xml`
 (`Lua.setup_records/3`'s `format`): `each` returns an element, written
@@ -92,7 +98,7 @@ inside a JSON object. `Settings` turns `from` into `records_at`
 `["a", "b"]`; a segment with a bracket is refused, `$` is `[]`) and `as`
 into `records_as` (nil for none or the array's own name, `:root` for
 `"$"`).
-`stream_init/2` then starts in mode `:seek`: `Plugins.Script.JsonPathSeek`
+`Script.Filter.new/3` then starts in mode `:seek`: `Plugins.Script.JsonPathSeek`
 reads object keys (decoded, the first of a repeated key, only the key
 being read held, at most 64 KiB) and skips every other value, tracking
 strings and depth, until the path's last key has an array value. Every
@@ -102,8 +108,8 @@ keeps what follows the closing `]` (`take_tail/1`) instead of refusing
 it, and the filter sends `]` and that tail as soon as the array closes,
 and every later piece as it comes. A key missing, a value on the way that
 is not an object, a target that is not an array, or a body that is not
-JSON enough to tell, is `:absent`: the body goes on whole, the summary
-`skipped: "records_not_found"`, with no XML attempt. The held path
+JSON enough to tell, is `:absent`: the body goes on whole and the step is
+skipped (`:records_not_found`), with no XML attempt. The held path
 (`Lua.run_records/3` with the env's `records_at`) runs the same two
 scanners over the whole body, so both give the same bytes: the text
 before the array, the mapped elements, and the tail, none of it decoded
@@ -184,8 +190,8 @@ fits the new mode and otherwise asks the pipeline editor for the starter
 of that mode (`Plugin.Editor.request_step_input/3`, which reaches
 `Starter.starter/3` through `Plugin.Provisional.Editing`; without a
 step input, `Starter.template/2`), with `data-confirm` when the source
-is the user's own. A Full body script's `streams?/1` answer is `{:holds,
-"Full body mode: …"}`, and `Editor.Draft.streaming_cues/1` gives a Script step its
+is the user's own. A Full body script's `stream_hold/1` answer is
+`"Full body mode: …"`, and `Editor.Draft.streaming_cues/1` gives a Script step its
 cue whatever its section does, as `chooses_streaming?/0` asks.
 
 A Script step is `{"direction", "language": "lua", "source", "mode",
@@ -213,13 +219,27 @@ that does not parse. The walk follows Lua's scopes (`walk_block/3`): a
 from its declaration to the end of its block, so `local call, res =
 err.request, err.response` followed by `res.body` records nothing and
 leaves an On error script a head step; `local req = req` still reads
-the global in its value and is `unknown`. `requirements/1` names the side's body phase when
+the global in its value and is `unknown`. `Script.signature/2` turns
+the analysis into the step's signature (`Plugin.Signature`), from which
+the SDK derives its phases and flags: its own whole body is a read when
 `Reads.reads_body?/2` says the script reads its own side's body (an
-`unknown` result reads every body) or the target is that body, and the
-side's head phase otherwise; `keeps_request_body?/1` is true for a
-response step that reads `req.body`; `exchange?/1` is false only for a
-step whose target is its whole body and whose known reads are its own
-side's `body` and `content_type`. A step prepared before `reads` and
+`unknown` result reads every body) or the target is that body, so the
+step runs in the side's body phase, in its head phase otherwise; a
+response step that reads `req.body` reads the request body, which keeps
+it. A script that reads more than its own whole body and content type,
+or writes elsewhere (`reads_any?/3`), sets `reads_any`: its Lua tables
+are built from the whole exchange (`Plugin.Inputs.view/1`), and its
+signature adds the step outputs it names (`steps.<id>.<output>`, a whole
+step or a use the analysis cannot follow as all of `steps`) and the
+variables, so a step reading them follows the steps that write them.
+Every Script step touches the exchange (`Signature.exchange?/1`), and
+one is neutral only when it writes something. The literal tenant
+variable and secret names it uses (`Reads.literal_names/1`) are its
+templates, checked at save like a template's, and a secret or a name
+built at run time sets `secret_references`. A step with neither
+`target` nor `targets` writes its own whole body; one whose whole-body
+target may carry a type also writes its message's `Content-Type`, which
+the SDK turns into the body's content type. A step prepared before `reads` and
 `target` existed (embedded by an older compile) is read as `unknown`
 writing its whole body. The engine is Luerl, Lua 5.3 in pure
 Erlang, chosen over the Lua NIFs so that a script cannot take the VM
@@ -514,10 +534,13 @@ is then `{:encoded, :json | :xml, incoming}`, `incoming` the content type
 of the step's own message, `env.own`, as the step got it or the last
 `pipeline.call` left it); in `:value` mode the value read
 back with `from_lua/4` (a function or userdata is `{:error, {:result,
-…}}`), with its second value checked the same way. `Plugins.Script.run/4` turns what comes
-back into the phase result: for a whole-body target
-`{:ok, body, %{time_us: n}}`, or with a content type
-`{:ok, body, %{time_us: n, content_type: value}, %{content_type: value}}`;
+…}}`), with its second value checked the same way. `Plugins.Script.call/3` turns what comes
+back into the step's writes (`settle/6`): for a whole-body target
+`{:ok, [{target, body}], %{time_us: n}}`, or with a content type also
+the message's `Content-Type` header, which the SDK makes the body's
+content type, and `content_type: value` in the summary; a whole body
+returned exactly as it came is not written again, so a body held in a
+file stays the file;
 an `{:encoded, kind, incoming}` becomes `application/json` or
 `application/xml` with `content_type_from: "json.encode"` (or
 `"xml.encode"`) in the summary, or no change when `incoming` is already
@@ -527,19 +550,20 @@ in a body phase replies with the content type the callee left the body
 with (`Runner`'s `call_view/1`), and the script reads it as its own
 message's `content_type`;
 for a nil target (a To list of `outputs` rows only) the value dropped;
-for any other target the phase's message unchanged with
-`%{writes: [{target, value}]}` (a body phase returns the body as it came;
-a head phase, `run(nil, …)`, returns `{:cont, message, extras}`) and
-a content type ignored;
-`{:skip, :no_result}` (the chunk returned nothing or nil),
-`{:skip, :timeout}`, `{:skip, :memory_limit}` (killed, or a result over
-the cap) and `{:skip, "error: line N: …"}` (a Lua error), each limit and
-error logged at warning with the tenant, the pipeline and the step, never
-the body. Any other result (a table, a number, a boolean, `json.null`, a
-function) raises `ArgumentError` with `script must return a string (use
-json.encode(...) for JSON) or nil; got a table` (the kind named), which
-the runner logs at error and records as the step's failure; the exchange
-goes on with the body as it was. Measured on a body of 1,700 items of 30
+for a target the settings name (`target`, or the Result row of
+`targets`; `opts.target_row?`) no write of its own: the SDK writes the
+`body` output there; for any other target `{:ok, [{target, value}],
+%{time_us: n, target: description}}`, a content type ignored;
+`{:skip, :no_result}` (the chunk returned nothing or nil). A timeout,
+the memory limit and a Lua error fail the step (`timeout`,
+`script_error`), each logged at warning with the tenant, the pipeline
+and the step, never the body; a result of the wrong kind is
+`invalid_result`; `fail(type, message, status)` is the error it names,
+on purpose, with `status` only when one was given. A step that called
+pipelines adds the calls' handle (`Provisional.Calls`) as `calls` in
+its extra: the runner goes on from the message or body the calls left,
+with the step's writes on top, and a script stopped by a call's failure
+fails with the called pipeline's error (`after_calls/2`). Measured on a body of 1,700 items of 30
 fields, the same mapping takes a Script about twice as long as a Map,
 and a Map little more than decoding and encoding the JSON; most of a
 Script's time is moving the data into Lua and back, which is why Map
@@ -601,7 +625,7 @@ nil, c }` read as nils rather than turning it into an object.
 declaration. As written the script returns `xml.encode` of the input's
 tree without the whitespace-only text of the elements it spells out
 (copied ones keep theirs), which the starter tests check through
-`Script.run/4`. A script over 64 KiB becomes `local output = input`,
+`Script.call/3`. A script over 64 KiB becomes `local output = input`,
 and a body that is not XML falls through to the next rule. Everything
 else that is not empty gets
 `return res.body`, the pass-through, and only an empty body is `:error`.

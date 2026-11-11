@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Plugins.ScriptFailTest do
 
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -27,9 +27,9 @@ defmodule AlterneraProxy.Plugins.ScriptFailTest do
 
   defp run(source) do
     {:ok, opts} =
-      Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+      ScriptStep.init(%{"direction" => "response", "language" => "lua", "source" => source})
 
-    Script.run("{}", opts, @context, [])
+    ScriptStep.run("{}", opts, @context, [])
   end
 
   describe "the step's error" do
@@ -39,12 +39,15 @@ defmodule AlterneraProxy.Plugins.ScriptFailTest do
     end
 
     test "without a status the error has none" do
-      assert {:error, "dependency_down", "Google API is down", %{status: nil, on_purpose: true}} =
+      assert {:error, "dependency_down", "Google API is down", %{on_purpose: true} = extra} =
                run(~s|fail("dependency_down", "Google API is down")|)
+
+      refute Map.has_key?(extra, :status)
     end
 
     test "nil type and message take the Fail step's defaults" do
-      assert {:error, "failed", "failed on purpose", %{status: nil}} = run("fail()")
+      assert {:error, "failed", "failed on purpose", extra} = run("fail()")
+      refute Map.has_key?(extra, :status)
       assert {:error, "failed", "failed on purpose", %{status: 418}} = run("fail(nil, nil, 418)")
     end
 

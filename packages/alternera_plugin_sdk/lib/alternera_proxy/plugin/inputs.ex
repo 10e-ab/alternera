@@ -65,6 +65,23 @@ defmodule AlterneraProxy.Plugin.Inputs do
   end
 
   @doc """
+  The exchange's view as a whole, for a step whose signature `reads_any`
+  (`Plugin.Signature`): a script whose text reaches the exchange as
+  tables. Raises `ArgumentError` for any other step, in every mode: a step
+  that names its reads reads them with `read/2`.
+  """
+  @spec view(t()) :: map()
+  def view(%__MODULE__{signature: %Signature{reads_any: true}, view: view}),
+    do: Map.delete(view, :limits)
+
+  def view(%__MODULE__{}),
+    do:
+      raise(
+        ArgumentError,
+        "Inputs.view/1: only a step whose signature reads_any reads the whole exchange"
+      )
+
+  @doc """
   Resolves the template the step's settings hold at `at` (`["values", 0,
   "value"]`, as `Plugin.Signature` records it) against the exchange
   (`Template.resolve/3`), refusing a secret reference when the template is
@@ -150,6 +167,9 @@ defmodule AlterneraProxy.Plugin.Inputs do
   end
 
   defp declared!(%__MODULE__{strict?: false}, _kind, _location), do: :ok
+
+  defp declared!(%__MODULE__{signature: %Signature{reads_any: true}}, :reads, _location),
+    do: :ok
 
   defp declared!(%__MODULE__{signature: signature}, kind, location) do
     unless Enum.any?(Map.fetch!(signature, kind), &covers?(&1.location, location)) do

@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
+  alias AlterneraProxy.ScriptStep
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",
@@ -35,13 +36,13 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
   defp init!(source, direction \\ "response") do
     assert {:ok, opts} =
-             Script.init(%{"direction" => direction, "language" => "lua", "source" => source})
+             ScriptStep.init(%{"direction" => direction, "language" => "lua", "source" => source})
 
     opts
   end
 
   defp run(source, body \\ "{}", limits \\ []),
-    do: Script.run(body, init!(source), @json_context, limits)
+    do: ScriptStep.run(body, init!(source), @json_context, limits)
 
   # The new body the script returns.
   defp result(source, body \\ "{}") do
@@ -65,7 +66,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       source = "return req.body"
       opts = init!(source, "request")
 
-      assert opts == %{
+      assert Map.delete(opts, :settings) == %{
                direction: :request,
                # Whether the step answers a pivotless flow (spec 056); a request
                # step does not.
@@ -73,6 +74,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
                source: source,
                hash: :sha256 |> :crypto.hash(source) |> Base.encode16(case: :lower),
                target: %{in: :request_body, path: nil},
+               target_row?: false,
                outputs: [],
                reads: %{fields: ["req.body"], unknown: false},
                records: false,
@@ -84,13 +86,16 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
                mode: :full_body
              }
 
-      assert Script.requirements(opts) == [:request_body]
-      assert Script.requirements(init!("return res.body", "response")) == [:response_body]
+      assert ScriptStep.requirements(opts) == [:request_body]
+      assert ScriptStep.requirements(init!("return res.body", "response")) == [:response_body]
     end
 
     test "a one-row To list is the target it names; two Result rows are refused" do
       to = %{"in" => "vars", "name" => "out"}
       base = %{"direction" => "response", "source" => "return res.body"}
+
+      assert {:ok, %{target: %{in: :vars, name: "out"}, target_row?: true}} =
+               Script.init(Map.put(base, "targets", [%{"output" => "body", "to" => to}]))
 
       assert Script.init(Map.put(base, "targets", [%{"output" => "body", "to" => to}])) ==
                Script.init(Map.put(base, "target", to))
@@ -111,10 +116,11 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
                Script.outputs()
     end
 
-    test "a step without a source asks for no phase and skips" do
-      assert {:ok, %{source: nil} = opts} = Script.init(%{"direction" => "response"})
-      assert Script.requirements(opts) == []
-      assert {:skip, :no_script} = Script.response_body("{}", opts, @context)
+    # A step that touches nothing runs in its side's head phase (`Plugin.Signature`).
+    test "a step without a source runs on its side's head and skips" do
+      assert {:ok, %{source: nil} = opts} = ScriptStep.init(%{"direction" => "response"})
+      assert ScriptStep.requirements(opts) == [:response]
+      assert {:skip, :no_script} = ScriptStep.run("{}", opts, @context)
       assert {:ok, %{source: nil}} = Script.init(%{"direction" => "request", "source" => "  "})
     end
 
@@ -239,18 +245,18 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       context = Map.put(@context, :content_type, "text/csv; charset=utf-8")
       # The body json.encode made is JSON, whatever came in.
       assert {:ok, ~s([false,"text/csv; charset=utf-8"]), _, %{content_type: "application/json"}} =
-               Script.run("x", opts, context)
+               ScriptStep.run("x", opts, context)
 
-      assert {:ok, ~s([true,null]), _, _} = Script.run("x", opts, @context)
+      assert {:ok, ~s([true,null]), _, _} = ScriptStep.run("x", opts, @context)
 
       assert {:ok, ~s([true,null]), _, _} =
-               Script.run("x", opts, Map.put(@context, :content_type, nil))
+               ScriptStep.run("x", opts, Map.put(@context, :content_type, nil))
     end
 
     test "changing res.content_type in the script changes only the script's table" do
       opts = init!("res.content_type = 'application/json'; return res.content_type")
       context = Map.put(@context, :content_type, "text/plain")
-      assert {:ok, "application/json", _} = Script.run("x", opts, context)
+      assert {:ok, "application/json", _} = ScriptStep.run("x", opts, context)
       assert context.content_type == "text/plain"
     end
 
@@ -281,11 +287,11 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
     test "a second value sets the content type" do
       assert {:ok, "{}", %{time_us: _, content_type: "application/json"},
               %{content_type: "application/json"}} =
-               Script.run("a=1", init!(~s|return "{}", "application/json"|), @context)
+               ScriptStep.run("a=1", init!(~s|return "{}", "application/json"|), @context)
 
       # nil, or no second value: no change, the three-element result.
       assert {:ok, "x", %{time_us: _} = summary} =
-               Script.run("x", init!("return res.body, nil"), @context)
+               ScriptStep.run("x", init!("return res.body, nil"), @context)
 
       refute Map.has_key?(summary, :content_type)
     end
@@ -301,7 +307,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
       assert {:ok, ~s([{"name":"a","count":1},{"name":"b","count":22}]), _summary,
               %{content_type: "application/json"}} =
-               Script.run("a,1\nb,22\n", init!(csv), @context)
+               ScriptStep.run("a,1\nb,22\n", init!(csv), @context)
 
       xml = ~S"""
       local prices = {}
@@ -312,7 +318,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       """
 
       assert {:ok, ~s({"prices":["1.50","2"]}), _summary, %{content_type: "application/json"}} =
-               Script.run("<r><price>1.50</price><price>2</price></r>", init!(xml), @context)
+               ScriptStep.run("<r><price>1.50</price><price>2</price></r>", init!(xml), @context)
     end
 
     test "a body json.encode or xml.encode made sets its content type" do
@@ -321,12 +327,12 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       assert {:ok, ~s({"a":1}),
               %{content_type: "application/json", content_type_from: "json.encode"},
               %{content_type: "application/json"}} =
-               Script.run("<a>1</a>", init!(~s|return json.encode(obj("a", 1))|), xml_in)
+               ScriptStep.run("<a>1</a>", init!(~s|return json.encode(obj("a", 1))|), xml_in)
 
       assert {:ok, "<a>1</a>",
               %{content_type: "application/xml", content_type_from: "xml.encode"},
               %{content_type: "application/xml"}} =
-               Script.run(
+               ScriptStep.run(
                  "a,1",
                  init!(~s|return xml.encode(xml.element("a", nil, { "1" }))|),
                  Map.put(@context, :content_type, "text/csv")
@@ -334,10 +340,10 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
       # No incoming type, and on the request side.
       assert {:ok, "1", _summary, %{content_type: "application/json"}} =
-               Script.run("x", init!("return json.encode(1)"), @context)
+               ScriptStep.run("x", init!("return json.encode(1)"), @context)
 
       assert {:ok, "1", _summary, %{content_type: "application/json"}} =
-               Script.run(
+               ScriptStep.run(
                  "x",
                  init!("return json.encode(1)", "request"),
                  Map.put(@context, :content_type, "text/plain")
@@ -345,7 +351,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
       # Any string an encode returned in the call, not only the last.
       assert {:ok, "1", _summary, %{content_type: "application/json"}} =
-               Script.run(
+               ScriptStep.run(
                  "x",
                  init!("local a = json.encode(1)\nlocal b = json.encode(obj())\nreturn a"),
                  xml_in
@@ -355,7 +361,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
     test "an incoming type of the encode's kind, a body edited after the encode, or a second value wins" do
       for type <- ["application/json", "application/vnd.api+json; charset=utf-8", "text/json"] do
         assert {:ok, "1", summary} =
-                 Script.run(
+                 ScriptStep.run(
                    "x",
                    init!("return json.encode(1)"),
                    Map.put(@context, :content_type, type)
@@ -365,7 +371,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       end
 
       assert {:ok, "<a/>", summary} =
-               Script.run(
+               ScriptStep.run(
                  "x",
                  init!(~s|return xml.encode(xml.element("a"))|),
                  Map.put(@context, :content_type, "application/atom+xml")
@@ -374,7 +380,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       refute Map.has_key?(summary, :content_type)
 
       assert {:ok, "1\n", summary} =
-               Script.run("x", init!(~s|return json.encode(1) .. "\\n"|), @context)
+               ScriptStep.run("x", init!(~s|return json.encode(1) .. "\\n"|), @context)
 
       refute Map.has_key?(summary, :content_type)
 
@@ -386,12 +392,12 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
             "local s = json.encode(json.decode(res.body))\nreturn res.body",
             "return json.encode(json.decode(res.body))"
           ] do
-        assert {:ok, ~s({"a":1}), summary} = Script.run(~s({"a":1}), init!(source), plain)
+        assert {:ok, ~s({"a":1}), summary} = ScriptStep.run(~s({"a":1}), init!(source), plain)
         refute Map.has_key?(summary, :content_type)
       end
 
       assert {:ok, "1", summary, %{content_type: "text/plain"}} =
-               Script.run("x", init!(~s|return json.encode(1), "text/plain"|), @context)
+               ScriptStep.run("x", init!(~s|return json.encode(1), "text/plain"|), @context)
 
       refute Map.has_key?(summary, :content_type_from)
     end
@@ -809,7 +815,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
       {elapsed, result} =
         :timer.tc(fn ->
-          capture(fn -> Script.run("{}", opts, Map.put(@context, :time_left_ms, 500)) end)
+          capture(fn -> ScriptStep.run("{}", opts, Map.put(@context, :time_left_ms, 500)) end)
         end)
 
       assert {:error, :timeout, message} = result
@@ -818,7 +824,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
     end
 
     test "a Script step can be stopped" do
-      assert Script.stoppable?(init!("return 1"))
+      assert ScriptStep.flag(:stoppable?, init!("return 1"))
     end
 
     test "while true do end fails with timeout near the limit" do
@@ -884,7 +890,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       opts = init!(source)
 
       for v <- ["first", "second"] do
-        assert {:ok, out, _} = Script.response_body(~s({"v": "#{v}"}), opts, @json_context)
+        assert {:ok, out, _} = ScriptStep.run(~s({"v": "#{v}"}), opts, @json_context)
         assert out == ~s([1,"#{v}"])
       end
     end
@@ -896,8 +902,8 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
         return json.encode(obj('upper', string.upper('a')))
         """)
 
-      assert {:ok, "poisoned", _} = Script.response_body(~s({"poison": true}), opts, @context)
-      assert {:ok, ~s({"upper":"A"}), _} = Script.response_body(~s({}), opts, @json_context)
+      assert {:ok, "poisoned", _} = ScriptStep.run(~s({"poison": true}), opts, @context)
+      assert {:ok, ~s({"upper":"A"}), _} = ScriptStep.run(~s({}), opts, @json_context)
     end
 
     test "many calls at once each get their own answer" do
@@ -913,7 +919,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
         |> Task.async_stream(
           fn i ->
             body = Jason.encode!(%{"who" => i, "items" => Enum.to_list(1..i)})
-            {i, Script.response_body(body, opts, @context)}
+            {i, ScriptStep.run(body, opts, @context)}
           end,
           max_concurrency: 32,
           timeout: :infinity
@@ -1095,7 +1101,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       opts = init!("return 'mine'")
 
       assert {:ok, "mine", _} =
-               Script.run("{}", opts, Map.put(@context, :tenant_id, "b"), cache: cache)
+               ScriptStep.run("{}", opts, Map.put(@context, :tenant_id, "b"), cache: cache)
 
       _ = :sys.get_state(cache)
 

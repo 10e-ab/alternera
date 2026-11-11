@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Pipelines.ContextReadsTest do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
 
   @context %{"request_id" => "r1", "doc" => %{"a" => [10, 20]}}
 
@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Pipelines.ContextReadsTest do
   describe "Lua's context" do
     defp run(source, view) do
       {:ok, opts} =
-        Script.init(%{
+        ScriptStep.init(%{
           "direction" => "request",
           "language" => "lua",
           "source" => source,
@@ -66,22 +66,22 @@ defmodule AlterneraProxy.Pipelines.ContextReadsTest do
         view: view
       }
 
-      Script.run(nil, opts, context, [])
+      ScriptStep.run(nil, opts, context, [])
     end
 
     test "reads the values the pipeline sees" do
-      assert {:ok, nil, _summary, %{values: %{"body" => "r1/20"}}} =
+      assert {:cont, _request, %{values: %{"body" => "r1/20"}}} =
                run(~s|return context.request_id .. "/" .. context.doc.a[2]|, view())
     end
 
     test "is empty without context, and a change to it stays in the script (C22)" do
-      assert {:ok, nil, _summary, %{values: %{"body" => "none"}}} =
+      assert {:cont, _request, %{values: %{"body" => "none"}}} =
                run(
                  ~s|if context.request_id == nil then return "none" end return "x"|,
                  Location.empty_view()
                )
 
-      assert {:ok, nil, _summary, %{values: %{"body" => "y"}}} =
+      assert {:cont, _request, %{values: %{"body" => "y"}}} =
                run(~s|context.request_id = "y" return context.request_id|, view())
     end
   end

@@ -14,10 +14,10 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Plugin.JsonPath
-  alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxy.Plugins.Script.Xml
+  alias AlterneraProxy.ScriptStep
   alias Jason.OrderedObject
 
   @context %{
@@ -62,9 +62,13 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
     source = starter!(body)
 
     assert {:ok, opts} =
-             Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+             ScriptStep.init(%{
+               "direction" => "response",
+               "language" => "lua",
+               "source" => source
+             })
 
-    assert {:ok, out, _meta} = Script.run(body, opts, @json_context)
+    assert {:ok, out, _meta} = ScriptStep.run(body, opts, @json_context)
     {:ok, json} = JsonPath.decode(body)
     assert out == Jason.encode!(json)
     source
@@ -120,8 +124,8 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
     source = starter!(body)
     assert source =~ ~s("id", item.id,\n      "x", item.x,\n      "y", item.y)
 
-    assert {:ok, opts} = Script.init(%{"direction" => "response", "source" => source})
-    assert {:ok, out, _meta} = Script.run(body, opts, @json_context)
+    assert {:ok, opts} = ScriptStep.init(%{"direction" => "response", "source" => source})
+    assert {:ok, out, _meta} = ScriptStep.run(body, opts, @json_context)
     assert out == ~s({"rows":[{"id":1,"x":2,"y":null},{"id":3,"x":null,"y":4}]})
   end
 
@@ -194,7 +198,11 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
            """
 
     assert {:ok, %{records: true}} =
-             Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+             ScriptStep.init(%{
+               "direction" => "response",
+               "language" => "lua",
+               "source" => source
+             })
   end
 
   test "keys that are not Lua names are read with brackets and escaped" do
@@ -224,8 +232,8 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
 
   test "a missing parent gives nulls, not an error" do
     source = starter!(~s({"a": {"b": 1}, "list": [{"c": 1}]}))
-    assert {:ok, opts} = Script.init(%{"direction" => "response", "source" => source})
-    assert {:ok, out, _meta} = Script.run(~s({"other": true}), opts, @json_context)
+    assert {:ok, opts} = ScriptStep.init(%{"direction" => "response", "source" => source})
+    assert {:ok, out, _meta} = ScriptStep.run(~s({"other": true}), opts, @json_context)
     assert out == ~s({"a":{"b":null},"list":[]})
   end
 
@@ -247,10 +255,10 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
     assert Starter.default_source() == "return res.body\n"
 
     assert {:ok, opts} =
-             Script.init(%{"direction" => "response", "source" => Starter.default_source()})
+             ScriptStep.init(%{"direction" => "response", "source" => Starter.default_source()})
 
     for body <- [~s({ "b" : 1, "a" : [ 1 ] }), "plain text", <<0, 255, 1>>] do
-      assert {:ok, ^body, _meta} = Script.run(body, opts, @context)
+      assert {:ok, ^body, _meta} = ScriptStep.run(body, opts, @context)
     end
   end
 
@@ -276,9 +284,13 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
     # Runs `source` on `body` through the plugin and answers the new body.
     defp run_starter(source, body) do
       assert {:ok, opts} =
-               Script.init(%{"direction" => "response", "language" => "lua", "source" => source})
+               ScriptStep.init(%{
+                 "direction" => "response",
+                 "language" => "lua",
+                 "source" => source
+               })
 
-      assert {:ok, out, _meta} = Script.run(body, opts, @xml_context)
+      assert {:ok, out, _meta} = ScriptStep.run(body, opts, @xml_context)
       out
     end
 
@@ -504,10 +516,10 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
     {:ok, %{source: source}} = Starter.starter(body, :response, :stream)
 
     {:ok, opts} =
-      Script.init(%{"direction" => "response", "source" => source})
+      ScriptStep.init(%{"direction" => "response", "source" => source})
 
     assert opts.hooks == ["head", "tail"]
-    assert {:ok, out, _summary} = Script.run(body, opts, @json_context)
+    assert {:ok, out, _summary} = ScriptStep.run(body, opts, @json_context)
     assert Jason.decode!(out) == Jason.decode!(body)
   end
 

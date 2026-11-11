@@ -246,7 +246,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     held =
       case PluginTest.run_step(prepared, phase, body, PluginTest.context(context)) do
         {:ok, out, _summary} -> out
-        {:ok, out, _summary, _extra} -> out
+        {:ok, out, _summary, extra} -> own_body_written(out, extra, phase)
       end
 
     streams? = module.streams?(opts) == true
@@ -267,6 +267,15 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     end
 
     {held, streams?}
+  end
+
+  # A call/3 step that holds its body (a Full body Script) hands the new
+  # body back as a write of its own whole body, which the runner applies.
+  defp own_body_written(body, extra, phase) do
+    Enum.reduce(Map.get(extra, :writes, []), body, fn
+      {%{in: ^phase, path: nil}, value}, _body -> value
+      _write, body -> body
+    end)
   end
 
   @records ~s([{"id":1,"name":"a"},{"id":2,"name":"b"}])
