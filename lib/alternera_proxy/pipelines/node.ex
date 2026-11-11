@@ -142,7 +142,10 @@ defmodule AlterneraProxy.Pipelines.Node do
   @doc """
   An around container with its settings beside its own keys (`"key"`,
   `"ttl"`, `"name"` …), as the code that reads a container's settings
-  one by one takes them; any other node as it is.
+  one by one takes them; any other node as it is. Where a setting shares a
+  name with one of the node's own keys (`"id"`, `"steps"`, `"enabled"`),
+  the node's own value wins; the save check refuses such a setting
+  (`FlowCheck`), so only an unchecked node can hold one.
   """
   @spec with_settings_inline(t()) :: t()
   def with_settings_inline(node) when is_map(node) do
