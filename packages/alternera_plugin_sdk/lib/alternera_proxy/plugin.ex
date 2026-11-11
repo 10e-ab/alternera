@@ -88,7 +88,8 @@ defmodule AlterneraProxy.Plugin do
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
       `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
-      `body_handles:`, `exchange:`, `writes_url:` and `tenant_vars:` today, each `false` by default;
+      `body_handles:`, `exchange:`, `writes_url:` and `tenant_vars:` today,
+      each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets
@@ -341,8 +342,9 @@ defmodule AlterneraProxy.Plugin do
   offers the plugin only there, and `Pipelines.Catalogue` reports it to
   the APIs.
 
-  `body_required: true` says a body step cannot be left out: when the codec cannot hold the body (body transformations
-  off, over the cap, a coding it cannot decode) the step still runs, with
+  `body_required: true` says a body step cannot be left out: when the
+  codec cannot hold the body (body transformations off, over the cap, a
+  coding it cannot decode) the step still runs, with
   an empty body and `:unheld` (the reason) in its context, and fails;
   any other body step is recorded as skipped (`Runner.run_body/6`).
 

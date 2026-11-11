@@ -14,13 +14,15 @@ defmodule MyScriptTest do
   plugin_contract(Plugin, settings: [@settings])
 
   defp run(source, context \\ %{}) do
-    opts = PluginTest.prepare!(Plugin, %{"direction" => "response", "source" => source})
+    step = PluginTest.step!(Plugin, %{"direction" => "response", "source" => source})
     context = PluginTest.context(Map.merge(%{tenant_id: "t", phase: :response_body}, context))
-    PluginTest.run(Plugin, :response_body, "hello", opts, context)
+    PluginTest.run_step(step, :response_body, "hello", context)
   end
 
   test "the Gleam language runs the script" do
-    assert {:ok, "<HELLO>", %{ran: 5, counted: 1, called: 0}} = run(@source)
+    # The script writes its own body; the runner applies the write.
+    assert {:ok, "hello", %{ran: 5, counted: 1, called: 0},
+            %{writes: [{%{in: :response_body}, "<HELLO>"}]}} = run(@source)
   end
 
   test "count writes the tenant's store" do

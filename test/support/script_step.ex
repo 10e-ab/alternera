@@ -66,7 +66,10 @@ defmodule AlterneraProxy.ScriptStep do
   def flag(name, %{settings: settings} = opts),
     do: Shape.flag(Script, name, Map.delete(opts, :settings), Shape.extras(Script, settings))
 
-  @doc "The step's stream start, as the runner calls it (`CallAdapter.stream_init/3`), its view in `context`."
+  @doc """
+  The step's stream start, as the runner calls it
+  (`CallAdapter.stream_init/3`), its view in `context`.
+  """
   def stream_init(%{settings: settings} = opts, context) do
     context =
       context
