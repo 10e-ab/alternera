@@ -260,7 +260,7 @@ defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
             - {to: {in: request_headers, name: X-Shallow}, value: other}
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """)
 
     assert {:ok, %{matches: [deep]}} =
@@ -303,7 +303,7 @@ defmodule AlterneraProxy.Mcp.PipelineExploreToolsTest do
     host_pattern: billing.internal
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """)
 
     assert {:ok, %{count: 0, hint: hint}} =

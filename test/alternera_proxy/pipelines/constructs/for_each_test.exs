@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
   defp for_each(settings) do
     %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" =>
         Map.merge(
           %{
@@ -108,7 +108,10 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
       assert {:ok, %{on_item_error: :stop, max_items: 100}} =
                ForEach.init(%{"pipeline_id" => "p", "each" => each})
 
-      assert {:error, [_]} = ForEach.init(%{"each" => each})
+      # No pipeline: the loop's own steps run instead, which only the node
+      # holds; FlowCheck refuses a loop with neither (`ForEachInlineTest`).
+      assert {:ok, %{pipeline_id: nil}} = ForEach.init(%{"each" => each})
+      assert {:error, [_]} = ForEach.init(%{"pipeline_id" => 7, "each" => each})
 
       assert {:error, ["For each: each: name the array it runs over"]} =
                ForEach.init(%{"pipeline_id" => "p"})
@@ -241,7 +244,6 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
   describe "an inline loop" do
     defp inline(steps, settings \\ %{}) do
       settings
-      |> Map.merge(%{"inline" => true})
       |> for_each()
       |> update_in(["settings"], &Map.delete(&1, "pipeline_id"))
       |> Map.put("steps", steps)

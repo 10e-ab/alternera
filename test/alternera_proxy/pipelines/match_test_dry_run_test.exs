@@ -82,7 +82,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestDryRunTest do
           name: "p#{System.unique_integer([:positive])}",
           host_pattern: "shop.example.test",
           priority: 10,
-          implementation: [%{"id" => "next", "plugin" => "continue"}]
+          implementation: [%{"id" => "next", "type" => "continue"}]
         },
         attrs
       )

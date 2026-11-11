@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.DefaultEditorLayoutTest do
           name: "Layout #{System.unique_integer([:positive])}",
           host_pattern: "layout-#{tenant.id}.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

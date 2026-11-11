@@ -134,7 +134,7 @@ defmodule AlterneraProxy.Plugins.RequestAuthorizeTest do
 
     %{id: "P", name: "P", tenant_id: tenant_id, priority: 100}
     |> Map.merge(
-      Runner.prepare(%{flow: [step, %{"id" => "next", "plugin" => "continue"}]}, %{
+      Runner.prepare(%{flow: [step, %{"id" => "next", "type" => "continue"}]}, %{
         tenant_id: tenant_id,
         pipeline_id: "P",
         pipeline_name: "P"

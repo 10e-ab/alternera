@@ -56,7 +56,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextTest do
           name: "Context #{System.unique_integer([:positive])}",
           host_pattern: "flow-context-#{tenant.id}.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),
@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextTest do
       priority: 10,
       context: Enum.map(names, &%{"name" => &1, "type" => "text"}),
       before: [@writer],
-      implementation: [%{"id" => "continue", "plugin" => "continue"}]
+      implementation: [%{"id" => "continue", "type" => "continue"}]
     })
   end
 

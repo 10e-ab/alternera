@@ -36,16 +36,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
     # Guard containers: their names count for the step plugins of their kind.
     create_pipeline(tenant, "Partner", [
       %{
-        "type" => "throttle",
+        "type" => "around",
+        "plugin" => "throttle",
+        "settings" => %{"name" => "partner-erp", "max_concurrent" => 2},
         "id" => "t",
-        "name" => "partner-erp",
-        "max_concurrent" => 2,
         "steps" => [%{"id" => "r1", "plugin" => "rewrite", "settings" => %{"rewrites" => []}}]
       },
       %{
-        "type" => "circuit_breaker",
+        "type" => "around",
+        "plugin" => "circuit_breaker",
+        "settings" => %{"name" => "payments"},
         "id" => "cb",
-        "name" => "payments",
         "steps" => [%{"id" => "r2", "plugin" => "rewrite", "settings" => %{"rewrites" => []}}]
       }
     ])
@@ -64,7 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
           "#{String.downcase(name)}-#{System.unique_integer([:positive])}.example.com",
         priority: 50,
         before: before,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       authorize?: false,
       tenant: tenant.id

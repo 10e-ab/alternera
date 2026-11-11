@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionFoldsTest do
               "otherwise" => [rewrite("other")]
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [
             %{
               "id" => "guard",

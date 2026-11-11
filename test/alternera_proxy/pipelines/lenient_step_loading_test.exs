@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Pipelines.LenientStepLoadingTest do
     "settings" => %{"timeout_ms" => 60_000, "retry_policy" => "bogus"}
   }
 
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   @request %{
     method: "GET",

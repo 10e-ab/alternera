@@ -338,10 +338,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
         editor_try(node, section, skipped)
 
       :cache ->
-        editor_cache(node, section, skipped)
+        editor_cache(Node.with_settings_inline(node), section, skipped)
 
       guard when guard in [:throttle, :circuit_breaker] ->
-        editor_guard(guard, node, section, skipped)
+        editor_guard(guard, Node.with_settings_inline(node), section, skipped)
+
+      :around ->
+        Logger.warning(
+          "PipelinesLive.Editor dropped an around container with no holding plugin: #{inspect(node)}"
+        )
+
+        nil
     end
   end
 
@@ -352,7 +359,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   defp editor_step(step, section, skipped) do
     case Step.normalize(step) do
-      {:ok, %{"plugin" => plugin, "settings" => settings} = normalized} ->
+      {:ok, normalized} ->
+        plugin = Node.step_kind(normalized)
+        settings = editor_settings(normalized)
+
         plugin
         |> new_step(settings, text(normalized, "id"))
         |> Map.merge(%{
@@ -374,8 +384,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
+  defp editor_settings(step), do: loop_mode(Node.settings(step), step)
+
+  @doc """
+  `settings` with a For each's mode marked as its step editor
+  (`CallEditor`) reads it: `"inline" => true` when `node` holds steps,
+  `false` when a draft keeps them parked (see the moduledoc). The stored
+  form has no mark; `stored_node/3` leaves it out. Any other node's
+  settings are returned as they are. The flow graph marks its step
+  editor through this too.
+  """
+  @spec loop_mode(map(), map()) :: map()
+  def loop_mode(settings, node) do
+    cond do
+      Node.step_kind(node) != "for_each" ->
+        settings
+
+      Node.inline_loop?(node) ->
+        Map.put(settings, "inline", true)
+
+      is_list(Map.get(node, "parked_steps", Map.get(node, :parked_steps))) ->
+        Map.put(settings, "inline", false)
+
+      true ->
+        settings
+    end
+  end
+
   defp with_inline_steps(step, %{"steps" => steps}, section, skipped) when is_list(steps),
     do: Map.put(step, :steps, editor_nodes(steps, inline_side(section), skipped))
+
+  defp with_inline_steps(step, %{"parked_steps" => steps}, section, skipped)
+       when is_list(steps),
+       do: Map.put(step, :steps, editor_nodes(steps, inline_side(section), skipped))
 
   defp with_inline_steps(step, _normalized, _section, _skipped), do: step
 
@@ -691,7 +732,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   defp stored_nodes(nodes, strip, ids?), do: Enum.map(nodes, &stored_node(&1, strip, ids?))
 
   defp stored_node(%{kind: :step} = step, strip, ids?) do
-    %{"plugin" => step.plugin, "settings" => strip.(step.plugin, step.settings || %{})}
+    settings = strip.(step.plugin, Map.delete(step.settings || %{}, "inline"))
+
+    step.plugin
+    |> Node.new_step(settings)
     |> identity(step, ids?)
     |> put_policy(Map.get(step, :on_error))
     |> put_timeout(Map.get(step, :timeout_ms))
@@ -751,7 +795,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   # save to refuse by name), conditions without editing ids, a field left
   # at its default absent.
   defp stored_node(%{kind: :cache} = node, strip, ids?) do
-    %{"type" => "cache", "steps" => stored_nodes(node.steps, strip, ids?)}
+    %{}
     |> put_typed("key", Map.get(node, :cache_key))
     |> put_number("ttl", Map.get(node, :ttl))
     |> put_typed("store", Map.get(node, :store))
@@ -760,6 +804,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     |> put_list("skip_lookup_when", conditions_list(Map.get(node, :skip_lookup_when), false))
     |> put_list("store_when", conditions_list(Map.get(node, :store_when), false))
     |> put_response(node)
+    |> around(:cache, stored_nodes(node.steps, strip, ids?))
     |> identity(node, ids?)
   end
 
@@ -773,19 +818,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
     kind
     |> Guards.setting_keys()
-    |> Enum.reduce(
-      %{"type" => Atom.to_string(kind), "steps" => stored_nodes(node.steps, strip, ids?)},
-      fn field, stored -> put_guard(stored, field, Map.get(guard, field)) end
-    )
+    |> Enum.reduce(%{}, fn field, stored -> put_guard(stored, field, Map.get(guard, field)) end)
+    |> around(kind, stored_nodes(node.steps, strip, ids?))
     |> identity(node, ids?)
   end
+
+  # An around container: its plugin's settings nested under `"settings"`.
+  defp around(settings, kind, steps),
+    do: %{
+      "type" => "around",
+      "plugin" => Node.around_plugin(kind),
+      "settings" => settings,
+      "steps" => steps
+    }
 
   # What a For each holds: what it runs, and in the document what it
   # parked too (see the moduledoc), which a save leaves out.
   defp put_inline_steps(stored, step, strip, ids?) do
-    if inline_loop?(step) or (ids? and Map.has_key?(step, :steps)),
-      do: Map.put(stored, "steps", stored_nodes(Map.get(step, :steps, []), strip, ids?)),
-      else: stored
+    cond do
+      inline_loop?(step) ->
+        Map.put(stored, "steps", stored_nodes(Map.get(step, :steps, []), strip, ids?))
+
+      ids? and Map.has_key?(step, :steps) ->
+        Map.put(stored, "parked_steps", stored_nodes(step.steps, strip, ids?))
+
+      true ->
+        stored
+    end
   end
 
   # A response cache's rules, only those away from their default; none

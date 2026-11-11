@@ -60,8 +60,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   (`<prefix>-mode`, `set_mode`): **Pipeline** or **Inline steps**. Inline
   steps sets `"inline" => true` and removes `pipeline_id`, which Pipeline
   puts back while the step stays open; the document then gives the step its `"steps"` (`Editing.Document`), which the
-  pipeline editor and the flow draw and edit, and Pipeline removes
-  `"inline"` again, leaving those steps parked until a save. Inline, there
+  pipeline editor and the flow draw and edit, and Pipeline sets
+  `"inline" => false`, leaving those steps parked until a save. The mark
+  is the editor's only: the stored step runs its own steps when it holds
+  them (`Pipelines.Node`). Inline, there
   is no callee to take the inputs from, so **Inputs** are free rows
   (`<prefix>-row-<n>`, from 0): a name (`-name`) and its source, a
   `LocationPicker` with a Text or a template kind beside the places
@@ -412,7 +414,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   end
 
   defp switched(settings, "pipeline", left) do
-    (left || %{}) |> Map.merge(settings) |> Map.delete("inline")
+    (left || %{}) |> Map.merge(settings) |> Map.put("inline", false)
   end
 
   defp put_pipeline(settings, ""), do: Map.delete(settings, "pipeline_id")

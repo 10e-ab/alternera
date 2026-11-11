@@ -88,7 +88,7 @@ defmodule AlterneraProxy.Integration.PipelineCallResultH1Test do
       })
 
     add(ctx, "A", 10, ctx.host, "/eight", %{
-      implementation: [%{"id" => "next", "plugin" => "continue"}],
+      implementation: [%{"id" => "next", "type" => "continue"}],
       after: [append_response("a")]
     })
 

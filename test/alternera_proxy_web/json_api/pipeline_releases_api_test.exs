@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
         name: "Released",
         host_pattern: "api.example",
         priority: 100,
-        implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        implementation: [%{"id" => "up", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 

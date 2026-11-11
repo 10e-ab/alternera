@@ -68,7 +68,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.PreviewPipelineTest do
         exchange_id: exchange.id,
         host_pattern: "preview.example.test",
         before: [@header],
-        implementation: [%{"plugin" => "upstream"}]
+        implementation: [%{"type" => "upstream"}]
       })
 
     assert %{"match" => %{"matched?" => true}, "request" => request, "exchange" => %{"id" => id}} =

@@ -59,9 +59,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPairedStepsTest do
       },
       %{
         "id" => "loop",
-        "plugin" => "for_each",
+        "type" => "for_each",
         "settings" => %{
-          "inline" => true,
           "each" => %{"in" => "request_body", "path" => "$.items"},
           "targets" => []
         },
@@ -88,7 +87,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPairedStepsTest do
         host_pattern: "pairs-#{tenant.id}.example.com",
         priority: 50,
         before: before_steps(),
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
         after: after_steps()
       },
       authorize?: false,

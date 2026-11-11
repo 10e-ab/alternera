@@ -56,8 +56,8 @@ defmodule AlterneraProxy.Pipelines.PreviewInputsRunTest do
     }
   end
 
-  defp continue, do: %{"id" => "continue", "plugin" => "continue", "settings" => %{}}
-  defp upstream, do: %{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}
+  defp continue, do: %{"id" => "continue", "type" => "continue"}
+  defp upstream, do: %{"id" => "upstream", "type" => "upstream"}
 
   defp run(pipeline, inputs),
     do:

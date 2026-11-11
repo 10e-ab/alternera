@@ -199,15 +199,22 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
 
     test "a throttle needs a rate, a cap or both, and its numbers in range" do
       assert {:error, errors} =
-               check(%{"type" => "throttle", "id" => "t", "steps" => [request_step()]})
+               check(%{
+                 "type" => "around",
+                 "plugin" => "throttle",
+                 "settings" => %{},
+                 "id" => "t",
+                 "steps" => [request_step()]
+               })
 
       assert inspect(errors) =~ "calls with per_ms, max_concurrent or both"
 
       assert {:error, errors} =
                check(%{
-                 "type" => "throttle",
+                 "type" => "around",
+                 "plugin" => "throttle",
+                 "settings" => %{"calls" => 0},
                  "id" => "t",
-                 "calls" => 0,
                  "steps" => [request_step()]
                })
 
@@ -216,24 +223,23 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
 
       assert {:ok, %{"before" => [node]}} =
                check(%{
-                 "type" => "throttle",
+                 "type" => "around",
+                 "plugin" => "throttle",
+                 "settings" => %{"name" => "accounting", "calls" => 25, "per_ms" => 5000},
                  "id" => "t",
-                 "name" => "accounting",
-                 "calls" => 25,
-                 "per_ms" => 5000,
                  "steps" => [request_step()]
                })
 
-      assert node["name"] == "accounting"
+      assert node["settings"]["name"] == "accounting"
     end
 
     test "a circuit breaker checks its outcomes, and an unknown key is refused" do
       assert {:error, errors} =
                check(%{
-                 "type" => "circuit_breaker",
+                 "type" => "around",
+                 "plugin" => "circuit_breaker",
+                 "settings" => %{"on" => ["sometimes"], "calls" => 3},
                  "id" => "b",
-                 "on" => ["sometimes"],
-                 "calls" => 3,
                  "steps" => [request_step()]
                })
 
@@ -241,11 +247,25 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       assert inspect(errors) =~ "calls"
 
       assert {:ok, _} =
-               check(%{"type" => "circuit_breaker", "id" => "b", "steps" => [request_step()]})
+               check(%{
+                 "type" => "around",
+                 "plugin" => "circuit_breaker",
+                 "settings" => %{},
+                 "id" => "b",
+                 "steps" => [request_step()]
+               })
     end
 
     test "a guard needs steps" do
-      assert {:error, errors} = check(%{"type" => "circuit_breaker", "id" => "b", "steps" => []})
+      assert {:error, errors} =
+               check(%{
+                 "type" => "around",
+                 "plugin" => "circuit_breaker",
+                 "settings" => %{},
+                 "id" => "b",
+                 "steps" => []
+               })
+
       assert inspect(errors) =~ "needs at least one step"
     end
   end
@@ -288,11 +308,10 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       name = unique("accounting")
 
       node = %{
-        "type" => "throttle",
+        "type" => "around",
+        "plugin" => "throttle",
+        "settings" => %{"name" => name, "calls" => 2, "per_ms" => 300},
         "id" => "t",
-        "name" => name,
-        "calls" => 2,
-        "per_ms" => 300,
         "steps" => [%{"id" => "call", "plugin" => "request", "settings" => settings()}]
       }
 
@@ -311,10 +330,10 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       retry = %{"max_attempts" => 2, "delay_ms" => 0, "on" => ["4xx"]}
 
       node = %{
-        "type" => "throttle",
+        "type" => "around",
+        "plugin" => "throttle",
+        "settings" => %{"name" => unique("t"), "max_concurrent" => 1},
         "id" => "t",
-        "name" => unique("t"),
-        "max_concurrent" => 1,
         "steps" => [
           %{
             "id" => "call",
@@ -336,11 +355,10 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
 
       breaker = fn ->
         %{
-          "type" => "circuit_breaker",
+          "type" => "around",
+          "plugin" => "circuit_breaker",
+          "settings" => %{"name" => name, "failures" => 2, "open_ms" => 10_000},
           "id" => "b",
-          "name" => name,
-          "failures" => 2,
-          "open_ms" => 10_000,
           "steps" => [%{"id" => "call", "plugin" => "request", "settings" => settings()}]
         }
       end
@@ -385,7 +403,7 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
 
     defp close(of), do: %{"id" => "#{of}-close", "plugin" => "close", "settings" => %{"of" => of}}
 
-    defp continue, do: [%{"id" => "continue", "plugin" => "continue"}]
+    defp continue, do: [%{"id" => "continue", "type" => "continue"}]
 
     defp sections(before, after_nodes, implementation \\ continue()) do
       Map.merge(
@@ -724,7 +742,14 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
 
       assert inspect(errors) =~ "a Close stands at the top level of After"
 
-      cache = %{"type" => "cache", "id" => "c", "steps" => [step("throttle", "t")]}
+      cache = %{
+        "type" => "around",
+        "plugin" => "response_cache",
+        "settings" => %{},
+        "id" => "c",
+        "steps" => [step("throttle", "t")]
+      }
+
       assert {:error, errors} = check_sections(%{"before" => [cache], "after" => [closing("t")]})
       assert inspect(errors) =~ "cannot stand in a cache container"
     end

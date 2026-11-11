@@ -60,7 +60,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
         host_pattern: "opened.example.com",
         priority: 50,
         before: [],
-        implementation: [%{"id" => "next", "plugin" => "continue"}],
+        implementation: [%{"id" => "next", "type" => "continue"}],
         after: []
       },
       authorize?: false,

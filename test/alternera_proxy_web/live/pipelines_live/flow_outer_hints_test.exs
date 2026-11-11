@@ -15,7 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowOuterHintsTest do
 
   alias AlterneraProxy.Editing.Sessions
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   setup %{conn: conn} do
     tenant = create_tenant()

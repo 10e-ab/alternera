@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.RunnerConstructsTest do
             before: [
               %{"id" => id, "plugin" => "throttle", "settings" => %{"max_concurrent" => 1}}
             ],
-            implementation: [%{"id" => "continue", "plugin" => "continue"}],
+            implementation: [%{"id" => "continue", "type" => "continue"}],
             after: [close(id)]
           },
           %{tenant_id: @tenant, pipeline_id: "p"}

@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.GetPipelineTest do
           priority: 30,
           enabled: true,
           conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
-          implementation: [%{"id" => "continue", "plugin" => "continue"}],
+          implementation: [%{"id" => "continue", "type" => "continue"}],
           after: [@step],
           labels: %{"team" => "payments"}
         })
@@ -85,7 +85,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.GetPipelineTest do
       # The sections (the Continue pivot, then the response step in After)
       # replace on_receive, on_send and continue.
       assert attributes["before"] == []
-      assert [%{"id" => "continue", "plugin" => "continue"}] = attributes["implementation"]
+      assert [%{"id" => "continue", "type" => "continue"}] = attributes["implementation"]
       assert [step] = attributes["after"]
       assert step == Map.put(@step, "id", "rewrite-1")
       refute Map.has_key?(attributes, "on_receive")
@@ -120,7 +120,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.GetPipelineTest do
           name: "Caller",
           host_pattern: "caller.example.com",
           before: [%{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline.id}}],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         })
         |> Ash.create!(authorize?: false, tenant: tenant_id)
 

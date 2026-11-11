@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Pipelines.PreviewOnErrorTest do
     "settings" => %{"type" => "teapot", "message" => "no", "status" => 418}
   }
 
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   defp header(name),
     do: %{
@@ -205,7 +205,7 @@ defmodule AlterneraProxy.Pipelines.PreviewOnErrorTest do
 
   test "a disabled outer pipeline, or one that wraps nothing, is passed over" do
     disabled = %{answering() | enabled: false}
-    upstream = %{answering() | id: "upstream", implementation: [%{"plugin" => "upstream"}]}
+    upstream = %{answering() | id: "upstream", implementation: [%{"type" => "upstream"}]}
 
     result = run(pipeline(%{on_receive: [@fail]}), outer: [disabled, upstream])
 

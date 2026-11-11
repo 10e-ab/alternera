@@ -42,7 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
           host_pattern: "#{String.downcase(name)}.example.com",
           priority: 50,
           before: [],
-          implementation: [%{"id" => "next", "plugin" => "continue"}],
+          implementation: [%{"id" => "next", "type" => "continue"}],
           after: []
         },
         attrs

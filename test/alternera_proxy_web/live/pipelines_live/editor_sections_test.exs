@@ -39,7 +39,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
-  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+  @upstream %{"id" => "upstream", "type" => "upstream"}
 
   # A pipeline given no sections gets Implementation `[Upstream]`.
   defp create_pipeline(tenant, attrs \\ %{}) do
@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     pipeline =
       create_pipeline(tenant, %{
         before: [header("a")],
-        implementation: [%{"id" => "continue", "plugin" => "continue"}]
+        implementation: [%{"id" => "continue", "type" => "continue"}]
       })
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")

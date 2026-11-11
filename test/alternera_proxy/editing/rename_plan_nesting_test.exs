@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Editing.RenamePlanNestingTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.SystemActor
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   setup do
     tenant = create_tenant(%{name: "Nesting #{System.unique_integer([:positive])}"})

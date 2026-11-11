@@ -159,7 +159,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
       "on_error" => []
     }
 
-  defp pivot_node(plugin), do: %{"id" => plugin, "plugin" => plugin, "settings" => %{}}
+  defp pivot_node(kind), do: Node.new_step(kind, %{}, %{"id" => kind})
 
   @doc """
   Whether a pipeline's sections are a default (`default_sections/1`) left
@@ -175,11 +175,11 @@ defmodule AlterneraProxy.Pipelines.Flow do
 
   defp default_implementation?([]), do: true
 
-  defp default_implementation?([%{"plugin" => plugin, "id" => plugin} = node])
-       when plugin in ["continue", "upstream"],
+  defp default_implementation?([%{"type" => kind, "id" => kind} = node])
+       when kind in ["continue", "upstream"],
        do:
          Map.get(node, "settings", %{}) == %{} and
-           Map.drop(node, ["id", "plugin", "settings"]) == %{}
+           Map.drop(node, ["id", "type"]) == %{}
 
   defp default_implementation?(_implementation), do: false
 
@@ -263,7 +263,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
     end
   end
 
-  defp plugin(node), do: Map.get(node, "plugin", Map.get(node, :plugin))
+  defp plugin(node), do: Node.step_kind(node)
 
   @doc """
   Cuts one list with a pivot step in it into the sections: the nodes
@@ -428,7 +428,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
   defp pivot_step(plugin, nodes) do
     taken = Node.ids(nodes)
     id = if plugin in taken, do: Step.default_id(plugin, taken), else: plugin
-    %{"id" => id, "plugin" => plugin, "settings" => %{}}
+    Node.new_step(plugin, %{}, %{"id" => id})
   end
 
   @doc """
@@ -441,13 +441,14 @@ defmodule AlterneraProxy.Pipelines.Flow do
   def call_targets(nodes) do
     nodes
     |> Node.steps_in()
-    |> Enum.flat_map(fn
-      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
-      when plugin in ["call", "for_each"] and is_binary(id) ->
-        [String.trim(id)]
+    |> Enum.flat_map(fn step ->
+      case {Node.step_kind(step), Node.settings(step)} do
+        {kind, %{"pipeline_id" => id}} when kind in ["call", "for_each"] and is_binary(id) ->
+          [String.trim(id)]
 
-      step ->
-        StepAnalysis.pipelines_called(step) || []
+        _other ->
+          StepAnalysis.pipelines_called(step) || []
+      end
     end)
   end
 

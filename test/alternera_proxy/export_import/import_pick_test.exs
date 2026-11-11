@@ -43,7 +43,7 @@ defmodule AlterneraProxy.ExportImport.ImportPickTest do
           host_pattern: "moved.example.com",
           priority: 10,
           before: [rewrite("keep", "1")],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         tenant: tenant.id,
         actor: user

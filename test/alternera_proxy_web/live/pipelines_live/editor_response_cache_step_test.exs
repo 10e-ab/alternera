@@ -47,7 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorResponseCacheStepTest do
               "settings" => %{"key" => "${method} ${path}", "ttl" => 60}
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}],
           after: [%{"id" => "rc-close", "plugin" => "close", "settings" => %{"of" => "rc"}}]
         },
         authorize?: false,

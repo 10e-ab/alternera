@@ -285,7 +285,7 @@ defmodule AlterneraProxy.Mcp.EditingToolsTest do
                 X-Env: staging
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """
 
     @staging_test """

@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRefusedStepTest do
           name: "Refused Step Pipeline #{System.unique_integer([:positive])}",
           host_pattern: "refused.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

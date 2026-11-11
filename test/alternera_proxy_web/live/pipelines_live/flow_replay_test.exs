@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
           host_pattern: "flow-replay.example.test",
           priority: 100,
           enabled: true,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

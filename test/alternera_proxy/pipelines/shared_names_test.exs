@@ -43,13 +43,22 @@ defmodule AlterneraProxy.Pipelines.SharedNamesTest do
       "before" => [
         throttle("t1", "erp"),
         %{
-          "type" => "throttle",
+          "type" => "around",
+          "plugin" => "throttle",
+          "settings" => %{"name" => "shared"},
           "id" => "g1",
-          "name" => "shared",
           "steps" => [breaker("b1", "payments")]
         }
       ],
-      "on_error" => [%{"type" => "circuit_breaker", "id" => "g2", "name" => "", "steps" => []}]
+      "on_error" => [
+        %{
+          "type" => "around",
+          "plugin" => "circuit_breaker",
+          "settings" => %{"name" => ""},
+          "id" => "g2",
+          "steps" => []
+        }
+      ]
     }
 
     assert SharedNames.in_lists(lists) == [

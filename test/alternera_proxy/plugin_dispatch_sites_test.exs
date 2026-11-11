@@ -23,11 +23,9 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
   @site ~r/plugin(?::| ==) "[a-z_]+"|"plugin" => "[a-z_]+"/
 
   @known %{
-    "lib/alternera_proxy/editing/document.ex" => 2,
     "lib/alternera_proxy/export_import/exporter.ex" => 1,
     "lib/alternera_proxy/export_import/format.ex" => 1,
-    "lib/alternera_proxy/export_import/importer.ex" => 4,
-    "lib/alternera_proxy/export_import/pipeline_text.ex" => 2,
+    "lib/alternera_proxy/export_import/importer.ex" => 2,
     # Not dispatch: the steps extract and inline write. An extract puts a
     # Call step in place of the steps it moves; an inline writes the Call's
     # inputs as variables with a Set step. Both are the proxy's own plugins.
@@ -37,14 +35,14 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # step of any other plugin gives none. A `writes/1` callback naming the
     # places a step changes would replace them.
     "lib/alternera_proxy/mcp/pipeline_text_tools.ex" => 3,
-    "lib/alternera_proxy/pipelines/callers.ex" => 2,
-    # The third: a Close stands at After's top level, paired with the step
+    "lib/alternera_proxy/pipelines/callers.ex" => 1,
+    # The second: a Close stands at After's top level, paired with the step
     # it closes, whose plugin says it opens the exchange
     # (`exchange_opener/0`); Close is the proxy's own. A Response cache
     # step is known by `cache_settings/1` (`StepAnalysis.response_cache?/1`).
-    # The fourth: a Set step with no values is warned about on save; a
+    # The third: a Set step with no values is warned about on save; a
     # `warnings/1` callback on the plugin would replace it.
-    "lib/alternera_proxy/pipelines/flow_check.ex" => 4,
+    "lib/alternera_proxy/pipelines/flow_check.ex" => 3,
     "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
     "lib/alternera_proxy/pipelines/preview.ex" => 2,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,
@@ -56,7 +54,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/pipelines/saved_step_outputs.ex" => 1,
     "lib/alternera_proxy/pipelines/step.ex" => 1,
     "lib/alternera_proxy/testing/assertion_suggestions.ex" => 1,
-    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 8,
+    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 7,
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/editor/step_bodies.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/editor_tree.ex" => 3,
@@ -71,6 +69,9 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy_web/live/pipelines_live/flow_state.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_runs.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_test_editing.ex" => 1,
+    # Not dispatch: the database query for the pipelines whose flow holds
+    # a Response cache container (`type: around`, `plugin: response_cache`).
+    "lib/alternera_proxy_web/live/pipelines_live/index.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/plugins/call_editor.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/plugins/pivot_editor.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/plugins/transform_editor.ex" => 4,

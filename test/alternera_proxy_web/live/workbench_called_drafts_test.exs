@@ -193,7 +193,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
       wrapper =
         create_pipeline(ctx.tenant, "Wrapper", ctx.exchange, [], %{
           priority: 10,
-          implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
+          implementation: [%{"id" => "continue", "type" => "continue"}],
           after: [
             %{
               "id" => "stamp",

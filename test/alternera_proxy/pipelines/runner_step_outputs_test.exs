@@ -109,7 +109,7 @@ defmodule AlterneraProxy.Pipelines.RunnerStepOutputsTest do
   # writes its own body.)
   defp produce(id, source), do: to_var(id, "unused", source)
 
-  defp continue(id \\ "next"), do: %{"id" => id, "plugin" => "continue"}
+  defp continue(id \\ "next"), do: %{"id" => id, "type" => "continue"}
 
   defp header_is(name, value),
     do: %{"type" => "header", "name" => name, "operator" => "equals", "value" => value}

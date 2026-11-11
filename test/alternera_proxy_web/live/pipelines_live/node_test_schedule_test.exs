@@ -34,7 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.NodeTestScheduleTest do
         name: "p#{System.unique_integer([:positive])}",
         host_pattern: host,
         labels: %{"team" => team},
-        implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        implementation: [%{"id" => "up", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
     end
@@ -123,7 +123,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.NodeTestScheduleTest do
       tenant_id: ctx.tenant.id,
       name: "p#{System.unique_integer([:positive])}",
       host_pattern: "n.example",
-      implementation: [%{"id" => "up", "plugin" => "upstream"}]
+      implementation: [%{"id" => "up", "type" => "upstream"}]
     })
     |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 

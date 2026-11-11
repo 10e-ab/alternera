@@ -196,7 +196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
               "settings" => %{"timeout_ms" => 2000, "record_exchange" => "maybe"}
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         ]
       )
 

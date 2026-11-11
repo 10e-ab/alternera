@@ -78,7 +78,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
   @spec call_settings(map(), map()) :: map()
   def call_settings(settings, pipeline) do
     settings
-    |> Map.delete("inline")
+    |> Map.put("inline", false)
     |> Map.put("pipeline_id", to_string(pipeline.id))
   end
 

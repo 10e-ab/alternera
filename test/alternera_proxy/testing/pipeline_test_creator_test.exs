@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Testing.PipelineTestCreatorTest do
     wrapper =
       add_pipeline(tenant, %{
         priority: 10,
-        implementation: [%{"id" => "n", "plugin" => "continue"}]
+        implementation: [%{"id" => "n", "type" => "continue"}]
       })
 
     endpoint = add_pipeline(tenant, %{priority: 100})
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Testing.PipelineTestCreatorTest do
           tenant_id: tenant.id,
           name: "p#{System.unique_integer([:positive])}",
           host_pattern: "a.example",
-          implementation: [%{"id" => "up", "plugin" => "upstream"}]
+          implementation: [%{"id" => "up", "type" => "upstream"}]
         },
         attrs
       )

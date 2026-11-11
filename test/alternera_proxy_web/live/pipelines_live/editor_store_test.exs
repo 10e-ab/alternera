@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
           name: "Main #{System.unique_integer([:positive])}",
           host_pattern: "main.example.com",
           priority: 50,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -300,8 +300,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
 
     save(view, ctx.pipeline)
 
-    assert [%{"type" => "cache"}, %{"plugin" => "store", "settings" => settings}] =
-             request_steps(ctx)
+    assert [
+             %{"type" => "around", "plugin" => "response_cache"},
+             %{"plugin" => "store", "settings" => settings}
+           ] = request_steps(ctx)
 
     assert settings == %{
              "operation" => "invalidate",

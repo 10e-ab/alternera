@@ -38,7 +38,7 @@ defmodule AlterneraProxy.Pipelines.PreviewRequestSideTest do
         host_pattern: "api.example.com",
         conditions: [%{"type" => "path", "operator" => "template", "pattern" => "/orders/{id}"}],
         before: [],
-        implementation: [%{"id" => "continue", "plugin" => "continue"}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         after: [],
         on_error: []
       },

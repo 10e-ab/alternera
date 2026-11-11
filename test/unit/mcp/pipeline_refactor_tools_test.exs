@@ -388,7 +388,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
               - {to: {in: request_headers, name: X-Stamp}, value: v1}
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       :ok
@@ -593,7 +593,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
               - {to: {in: vars, name: total}, value: '${steps.calc.outputs.total}'}
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       args = %{
@@ -641,7 +641,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
               - {to: {in: request_headers, name: X-Greeting}, value: 'hello ${input.who}'}
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
     AssistantEval.pipeline!(
@@ -658,7 +658,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
               - {name: who, value: world}
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """,
       %{"greeter" => to_string(greeter.id)}
     )
@@ -681,7 +681,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
     host_pattern: lone.example
     implementation:
       - id: upstream
-        plugin: upstream
+        type: upstream
     """)
 
     assert {:error, error} =
@@ -733,7 +733,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       priority: 10
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       AssistantEval.pipeline!(ctx, """
@@ -742,7 +742,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       priority: 50
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       AssistantEval.pipeline!(ctx, """
@@ -751,7 +751,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       priority: 50
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       assert [finding] = lint(ctx, ["shadowed"])
@@ -768,7 +768,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
         #{set_steps(["#{prefix}a", "#{prefix}b", "#{prefix}c"]) |> String.replace(~r/X-[NS]/, "X-")}
         implementation:
           - id: upstream
-            plugin: upstream
+            type: upstream
         """)
       end
 
@@ -786,7 +786,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
           %{"id" => "tag", "plugin" => "set", "settings" => %{}},
           %{"id" => "rare", "plugin" => "set", "settings" => %{}}
         ],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       }
 
       busy = Map.merge(%{id: "p1", name: "busy", inserted_at: old, host_pattern: "a"}, lists)
@@ -824,7 +824,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       #{set_steps(["tag", "rare"])}
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       pipeline = stored(ctx, "sampled")
@@ -865,7 +865,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
         - {name: region, kind: input}
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       assert [%{fix: fix}] = lint(ctx, ["unused_parameter"])
@@ -881,7 +881,7 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       host_pattern: shop.example
       implementation:
         - id: upstream
-          plugin: upstream
+          type: upstream
       """)
 
       shop = stored(ctx, "shop")

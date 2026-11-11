@@ -125,7 +125,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderPipelineRequestShapeTest
             "settings" => %{"rewrites" => transformations}
           }
         ],
-        [%{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}],
+        [%{"id" => "upstream", "type" => "upstream"}],
         [],
         Ecto.UUID.dump!(rule.id)
       ]

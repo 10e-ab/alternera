@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
         host_pattern: "parts.example",
         conditions: [],
         before: [],
-        implementation: [%{"id" => "up", "plugin" => "upstream"}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: [],
         on_error: []
       },
@@ -174,7 +174,7 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       wrapper = fn value ->
         pipeline("wrapper", %{
           priority: 10,
-          implementation: [%{"id" => "next", "plugin" => "continue"}],
+          implementation: [%{"id" => "next", "type" => "continue"}],
           after: [set_header("wrapped", "X-Wrapped", value)]
         })
       end
@@ -338,7 +338,7 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
               "settings" => %{"operation" => "put", "store" => "s", "key" => "k", "value" => "w"}
             }
           ],
-          implementation: [%{"id" => "next", "plugin" => "continue"}]
+          implementation: [%{"id" => "next", "type" => "continue"}]
         })
 
       endpoint =

@@ -26,7 +26,7 @@ defmodule AlterneraProxy.Mcp.RecipeToolsTest do
           - {to: {in: request_headers, name: X-Trace-Origin}, value: edge}
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   @tests """

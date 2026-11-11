@@ -26,7 +26,7 @@ defmodule AlterneraProxy.Pipelines.CompiledHostCheckTest do
       "host_pattern" => "erp.local",
       "conditions" => [%{"type" => "path", "operator" => "starts_with", "pattern" => "/api"}],
       "before" => [],
-      "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}],
+      "implementation" => [%{"id" => "upstream", "type" => "upstream"}],
       "after" => []
     }
 
@@ -124,7 +124,7 @@ defmodule AlterneraProxy.Pipelines.CompiledHostCheckTest do
       "name" => "all",
       "enabled" => true,
       "host_pattern" => "*",
-      "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}]
+      "implementation" => [%{"id" => "upstream", "type" => "upstream"}]
     }
 
     {:ok, %{module_name: any}} =

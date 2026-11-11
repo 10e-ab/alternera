@@ -23,7 +23,7 @@ before:
       trial_calls: 1
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 after:
   - id: pay-circuit-close
     plugin: close

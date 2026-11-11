@@ -36,7 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
           host_pattern: "flow-edit-#{tenant.id}.example.com",
           priority: 50,
           labels: %{"team" => "core"},
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -563,7 +563,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
               },
               %{
                 "id" => "kept",
-                "type" => "cache",
+                "type" => "around",
+                "plugin" => "response_cache",
+                "settings" => %{},
                 "steps" => [
                   %{"id" => "inner", "plugin" => "rewrite", "settings" => %{"rewrites" => []}}
                 ]
@@ -684,13 +686,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
         "node_condition_type" => %{owner => "method"}
       })
 
-      cache = doc_node(key, "kept")
+      cache = doc_node(key, "kept")["settings"]
       assert cache["ttl"] == 60
       assert cache["limits"] == %{"max_entries" => 10}
       assert [%{"type" => "method"}] = cache["skip_lookup_when"]
 
       render_click(view, "remove_condition", %{"key" => owner <> "|0"})
-      refute Map.has_key?(doc_node(key, "kept"), "skip_lookup_when")
+      refute Map.has_key?(doc_node(key, "kept")["settings"], "skip_lookup_when")
     end
   end
 

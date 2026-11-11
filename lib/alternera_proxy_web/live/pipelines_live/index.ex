@@ -57,6 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
@@ -3710,7 +3711,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   # -- Step rendering --
 
-  defp step_plugin_id(step) when is_map(step), do: step["plugin"] || step[:plugin]
+  defp step_plugin_id(step) when is_map(step), do: Node.step_kind(step)
   defp step_plugin_id(_step), do: nil
 
   defp step_settings(step) when is_map(step), do: step["settings"] || step[:settings] || %{}
@@ -4059,12 +4060,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # `@.enabled != false`: a comparison with a missing key is unknown,
   # which drops the step.
   @enabled "!exists(@.enabled ? (@ == false))"
-  @pivot_step "steps[*] ? (@.plugin == $kind && #{@enabled})"
+  @cache ~s(@.type == "around" && @.plugin == "response_cache")
+  @pivot_step "steps[*] ? (@.type == $kind && #{@enabled})"
   @pivot_paths [
-    "$[*] ? (@.plugin == $kind && #{@enabled})",
+    "$[*] ? (@.type == $kind && #{@enabled})",
     "$[*] ? (@.type == \"try\" && #{@enabled}).#{@pivot_step}",
-    "$[*] ? (@.type == \"cache\").#{@pivot_step}",
-    "$[*] ? (@.type == \"try\" && #{@enabled}).steps[*] ? (@.type == \"cache\").#{@pivot_step}"
+    "$[*] ? (#{@cache}).#{@pivot_step}",
+    "$[*] ? (@.type == \"try\" && #{@enabled}).steps[*] ? (#{@cache}).#{@pivot_step}"
   ]
 
   defp maybe_filter_by_pivot(query, kind) when kind in ["continue", "upstream"] do
@@ -5230,6 +5232,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       :cache -> "#{AlterneraProxy.Pipelines.Node.id(node)}: cache"
       :throttle -> "#{AlterneraProxy.Pipelines.Node.id(node)}: throttle"
       :circuit_breaker -> "#{AlterneraProxy.Pipelines.Node.id(node)}: circuit breaker"
+      :around -> "#{AlterneraProxy.Pipelines.Node.id(node)}: #{node["plugin"]}"
     end
   end
 

@@ -28,7 +28,7 @@ defmodule AlterneraProxy.ExportImport.AccessUserNameTest do
       name: "Billing",
       host_pattern: "billing.callee.invalid",
       before: [],
-      implementation: [%{"id" => "go", "plugin" => "continue", "settings" => %{}}],
+      implementation: [%{"id" => "go", "type" => "continue"}],
       after: [],
       access_proxy_users: Enum.map(users, & &1.id)
     })
@@ -105,7 +105,7 @@ defmodule AlterneraProxy.ExportImport.AccessUserNameTest do
         "name" => "Billing",
         "host_pattern" => "billing.callee.invalid",
         "before" => [],
-        "implementation" => [%{"id" => "go", "plugin" => "continue", "configuration" => %{}}],
+        "implementation" => [%{"id" => "go", "type" => "continue"}],
         "after" => [],
         "on_error" => [],
         "access_proxy_users" => [kept.id],

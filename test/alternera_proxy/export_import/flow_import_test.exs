@@ -61,7 +61,7 @@ defmodule AlterneraProxy.ExportImport.FlowImportTest do
   defp plugins(pipeline),
     do:
       Enum.map([pipeline.before, pipeline.implementation, pipeline.after], fn nodes ->
-        Enum.map(nodes, & &1["plugin"])
+        Enum.map(nodes, &AlterneraProxy.Pipelines.Node.step_kind/1)
       end)
 
   test "continue: true imports as Before, [Continue], After", %{tenant: t} do
@@ -100,7 +100,7 @@ defmodule AlterneraProxy.ExportImport.FlowImportTest do
 
     assert exported["format_version"] == Format.current_version()
     assert is_list(exported["before"])
-    assert [%{"plugin" => "continue"}] = exported["implementation"]
+    assert [%{"type" => "continue"}] = exported["implementation"]
     assert is_list(exported["after"])
     refute Map.has_key?(exported, "flow")
     refute Map.has_key?(exported, "on_receive")
@@ -125,7 +125,7 @@ defmodule AlterneraProxy.ExportImport.FlowImportTest do
     assert {again.before, again.implementation, again.after} ==
              {converted.before, converted.implementation, converted.after}
 
-    assert [%{"plugin" => "continue"}] = again.implementation
+    assert [%{"type" => "continue"}] = again.implementation
   end
 
   test "validate words each conversion by the row it took", %{tenant: t} do

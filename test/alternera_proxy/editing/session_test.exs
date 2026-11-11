@@ -628,7 +628,7 @@ defmodule AlterneraProxy.Editing.SessionTest do
       "list" => "before",
       "node" => %{
         "id" => "loop",
-        "plugin" => "for_each",
+        "type" => "for_each",
         "settings" => %{
           "pipeline_id" => made.id,
           "each" => %{"in" => "vars", "name" => "list"},

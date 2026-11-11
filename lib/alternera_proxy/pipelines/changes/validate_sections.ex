@@ -354,7 +354,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       |> Enum.concat()
       |> Node.without_inline()
       |> Node.steps_in()
-      |> Enum.any?(&(&1["plugin"] == "return"))
+      |> Enum.any?(&(Node.step_kind(&1) == "return"))
 
     # An inner parameter is read as an input too, and the pipelines
     # inside the wrapper fill it, not a caller (spec 059 Q10).
@@ -468,7 +468,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       |> Enum.flat_map(fn {name, nodes} ->
         nodes
         |> Node.steps_in()
-        |> Enum.filter(&(&1["plugin"] in ["call", "for_each"] and not Node.inline_loop?(&1)))
+        |> Enum.filter(
+          &(Node.step_kind(&1) in ["call", "for_each"] and not Node.inline_loop?(&1))
+        )
         |> Enum.map(&{name, &1})
       end)
 
@@ -629,7 +631,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   defp text_call_values(nodes) when is_list(nodes) do
     Node.map_tree(nodes, "", fn node, _path ->
       with true <- Node.type(node) == :step,
-           true <- node["plugin"] in ["call", "for_each"],
+           true <- Node.step_kind(node) in ["call", "for_each"],
            inputs when is_list(inputs) <- get_in(node, ["settings", "inputs"]) do
         put_in(node, ["settings", "inputs"], Enum.map(inputs, &text_call_value/1))
       else

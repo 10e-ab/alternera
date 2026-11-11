@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Pipelines.StepEnabledTest do
     "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
   }
   @timeout %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 30_000}}
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   defp disabled(step), do: Map.put(step, "enabled", false)
 

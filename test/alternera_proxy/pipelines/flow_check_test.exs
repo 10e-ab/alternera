@@ -19,8 +19,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTest do
     %{"id" => id, "plugin" => plugin, "settings" => settings}
   end
 
-  defp continue(id \\ "next"), do: %{"id" => id, "plugin" => "continue"}
-  defp upstream(id \\ "up"), do: %{"id" => id, "plugin" => "upstream"}
+  defp continue(id \\ "next"), do: %{"id" => id, "type" => "continue"}
+  defp upstream(id \\ "up"), do: %{"id" => id, "type" => "upstream"}
 
   defp respond(id),
     do: %{"id" => id, "plugin" => "respond", "settings" => %{"status" => 200, "body" => "ok"}}

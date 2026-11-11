@@ -45,7 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
           host_pattern: "flow-history-#{tenant.id}.example.com",
           priority: 50,
           before: [rewrite("keep", %{"X-A" => "1"}), rewrite("drop", %{"X-B" => "1"})],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

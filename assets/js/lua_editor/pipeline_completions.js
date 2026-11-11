@@ -90,12 +90,20 @@ export function mappingAt(lines, path, schema) {
   return { kind: null };
 }
 
-// The plugin of the step whose `configuration` is at `path[conf]`.
+// The plugin of the step whose `configuration` is at `path[conf]`: its
+// `plugin`, or its `type` for a step of the language (`for_each`); an
+// around container's settings are its plugin's container settings.
 function pluginOf(lines, path, conf, schema) {
   const owner = path[conf - 1];
   if (!owner || !owner.item) return null;
-  const id = unquote(itemKeys(lines, owner.line).plugin);
-  return (schema.plugins || []).find((p) => p.id === id) || null;
+  const keys = itemKeys(lines, owner.line);
+  const type = unquote(keys.type);
+  const id = unquote(keys.plugin);
+  if (type === "around") {
+    const settings = (schema.around || {})[id];
+    return settings ? { id, name: id, settings } : null;
+  }
+  return (schema.plugins || []).find((p) => p.id === (id || type)) || null;
 }
 
 // The fields a mapping may hold: `{key, description, values, type}`.
@@ -153,6 +161,9 @@ function itemFields(item, keys) {
 // The values of a field this dialect knows better than the field's own:
 // a plugin for a step's `plugin:`, a pipeline for a Call step's name.
 function values(field, mapping, schema) {
+  if (field.key === "plugin" && mapping.kind === "node" && unquote(mapping.keys.type) === "around") {
+    return Object.keys(schema.around || {}).map((id) => ({ label: id, info: "Runs the container's steps in it." }));
+  }
   if (field.key === "plugin" && mapping.kind === "node") {
     const sides = SECTION_SIDES[mapping.section];
     return (schema.plugins || [])
@@ -186,7 +197,7 @@ export function entryTemplates(mapping, schema) {
       const sides = SECTION_SIDES[mapping.section];
       const steps = (schema.plugins || [])
         .filter((p) => !sides || (p.sides || []).some((s) => sides.includes(s)))
-        .map((p) => entry(`${p.id} step`, p.name, `id: \${${p.id}}\n  plugin: ${p.id}\n  configuration: {}`, p.description));
+        .map((p) => entry(`${p.id} step`, p.name, stepSnippet(p.id), p.description));
       return [
         ...steps,
         entry(
@@ -201,7 +212,12 @@ export function entryTemplates(mapping, schema) {
           "id: ${try}\n  type: try\n  steps: []\n  catches:\n    - errors: []\n      steps: []\n      then: continue",
           "Handles the errors of its steps.",
         ),
-        entry("cache", "key, ttl, steps", "id: ${cache}\n  type: cache\n  ttl: ${60}\n  steps: []", "Stores its steps' result and replays it."),
+        entry(
+          "cache",
+          "key, ttl, steps",
+          "id: ${cache}\n  type: around\n  plugin: response_cache\n  configuration:\n    ttl: ${60}\n  steps: []",
+          "Stores its steps' result and replays it.",
+        ),
       ];
     }
 
@@ -217,6 +233,16 @@ export function entryTemplates(mapping, schema) {
     default:
       return [];
   }
+}
+
+// A new step of `id`: a plugin's step, or a step of the language itself,
+// which names its `type` (Continue and Upstream with no configuration).
+const TYPED_STEPS = ["for_each", "continue", "upstream"];
+
+function stepSnippet(id) {
+  if (id === "continue" || id === "upstream") return `id: \${${id}}\n  type: ${id}`;
+  const kind = TYPED_STEPS.includes(id) ? "type" : "plugin";
+  return `id: \${${id}}\n  ${kind}: ${id}\n  configuration: {}`;
 }
 
 // An error type in a catch's errors list.

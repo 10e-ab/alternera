@@ -159,7 +159,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
           %{"id" => "every", "plugin" => "traits_every", "settings" => %{}},
           %{"id" => "answers", "plugin" => "traits_answers", "settings" => %{}}
         ],
-        implementation: [%{"id" => "up", "plugin" => "upstream", "settings" => %{}}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: []
       }
 

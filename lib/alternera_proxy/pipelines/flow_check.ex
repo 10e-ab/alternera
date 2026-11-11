@@ -123,15 +123,20 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   @choice_keys ~w(id type description enabled branches otherwise)
   @try_keys ~w(id type description enabled steps catches)
-  @cache_keys ~w(id type description enabled disabled key ttl store skip_lookup_when store_when wait_ms limits response steps)
+  @cache_keys ~w(id type description enabled key ttl store skip_lookup_when store_when wait_ms limits response steps)
   @cache_limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
   @max_ttl_seconds 31_536_000
   @max_wait_ms 60_000
   @guard_keys ~w(id type description enabled steps)
+  @around_keys ~w(id type plugin description enabled settings steps)
+  # What an around keeps beside its settings.
+  @around_node_keys ~w(id description enabled steps)
   # The keys a step keeps (`Step.normalize/1`). Any other is refused rather
   # than dropped: a setting written beside "settings" instead of under it
   # would otherwise save a step without it, and nothing would say so.
   @step_keys ~w(id plugin settings description enabled on_error timeout_ms)
+  # The keys of a step stored under its type (`Node.typed_steps/0`).
+  @typed_step_keys ~w(id type settings description enabled on_error timeout_ms)
   @branch_keys ~w(id description when steps)
   @catch_keys ~w(errors when steps then)
 
@@ -300,7 +305,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp plugin_name(step) do
-    case StepKinds.fetch(to_string(Map.get(step, "plugin", Map.get(step, :plugin)))) do
+    case StepKinds.fetch(to_string(Node.step_kind(step))) do
       {:ok, plugin} -> StepKinds.meta(plugin).name
       :error -> "the pivot"
     end
@@ -353,14 +358,14 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     for {node, _path} <- Node.flatten(Map.get(normalized, "before", []), "before"),
         is_map(node),
-        Map.get(node, "plugin") in ids,
+        Node.step_kind(node) in ids,
         do: node
   end
 
   defp closes(normalized) do
     for node <- Map.get(normalized, "after", []),
         is_map(node),
-        Map.get(node, "plugin") == "close",
+        Node.step_kind(node) == "close",
         do: node
   end
 
@@ -431,8 +436,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       for node <- openers(normalized),
           id = Map.get(node, "id"),
           is_binary(id),
-          %{rank: rank} <- [StepAnalysis.exchange_opener(Map.get(node, "plugin"))],
-          do: {id, opener_name(Map.get(node, "plugin")), rank}
+          %{rank: rank} <- [StepAnalysis.exchange_opener(Node.step_kind(node))],
+          do: {id, opener_name(Node.step_kind(node)), rank}
 
     for {{earlier, earlier_name, earlier_rank}, index} <- Enum.with_index(ranked),
         {later, later_name, later_rank} <- Enum.drop(ranked, index + 1),
@@ -454,8 +459,16 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     flat
     |> Enum.with_index()
     |> Enum.flat_map(fn
-      {{%{"type" => "cache"} = node, path}, index} ->
-        unwritten_key_vars(flat, index, Map.get(node, "key"), "cache #{Node.id(node) || path}")
+      {{%{"type" => "around"} = node, path}, index} ->
+        if Node.type(node) == :cache,
+          do:
+            unwritten_key_vars(
+              flat,
+              index,
+              Map.get(Node.settings(node), "key"),
+              "cache #{Node.id(node) || path}"
+            ),
+          else: []
 
       {{%{"plugin" => _plugin} = node, path}, index} ->
         case StepAnalysis.response_cache_settings(node) do
@@ -501,7 +514,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     caches =
       for node <-
             Map.get(sections, "before", []) |> Node.flatten("before") |> Enum.map(&elem(&1, 0)),
-          is_map(node) and StepAnalysis.response_cache?(Map.get(node, "plugin")),
+          is_map(node) and StepAnalysis.response_cache?(Node.step_kind(node)),
           do: Map.get(node, "id")
 
     closes = closes(sections)
@@ -703,7 +716,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     caches =
       for {%{} = node, _path} <- flat,
-          Node.type(node) == :cache or StepAnalysis.response_cache?(Map.get(node, "plugin")),
+          Node.type(node) == :cache or StepAnalysis.response_cache?(Node.step_kind(node)),
           id = Node.id(node),
           do: id
 
@@ -734,18 +747,21 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     node = stringify(node)
     label = "#{section} step #{Node.id(node) || path}"
 
-    case Map.get(node, "type") do
-      "cache" ->
-        reads = ref_ids(%{"key" => node["key"], "skip_lookup_when" => node["skip_lookup_when"]})
+    case Node.type(node) do
+      :cache ->
+        settings = Node.settings(node)
+
+        reads =
+          ref_ids(%{"key" => settings["key"], "skip_lookup_when" => settings["skip_lookup_when"]})
 
         [{:container, Node.id(node), reads, section, label}] ++
           Enum.flat_map(List.wrap(node["steps"]), &walk_node(section, &1, path)) ++
           [
-            {:cache, Node.id(node), ref_ids(%{"store_when" => node["store_when"]}), section,
+            {:cache, Node.id(node), ref_ids(%{"store_when" => settings["store_when"]}), section,
              label}
           ]
 
-      type when type in ["choice", "try", "throttle", "circuit_breaker"] ->
+      type when type in [:choice, :try, :throttle, :circuit_breaker, :around] ->
         conditions =
           Enum.flat_map(List.wrap(node["branches"]) ++ List.wrap(node["catches"]), fn part ->
             if is_map(part), do: List.wrap(Map.get(part, "when")), else: []
@@ -831,18 +847,18 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       type when type in ["try", :try] ->
         check_try(stringify(node), path, ctx)
 
-      type when type in ["cache", :cache] ->
-        check_cache(stringify(node), path, ctx)
+      type when type in ["around", :around] ->
+        check_around(stringify(node), path, ctx)
 
-      type when type in ["throttle", :throttle, "circuit_breaker", :circuit_breaker] ->
-        check_guard(stringify(node), String.to_existing_atom(to_string(type)), path, ctx)
+      type when type in ["for_each", "continue", "upstream"] ->
+        check_step(node, path, ctx)
 
       other ->
         {node,
          [
            {ctx.section,
             "#{label(node, path, ctx)}: unknown node type #{inspect(other)} " <>
-              "(choice, try, cache, throttle or circuit_breaker)"}
+              "(choice, try, around, for_each, continue or upstream)"}
          ]}
     end
   end
@@ -852,7 +868,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       {node,
        [
          {ctx.section,
-          "#{label(%{}, path, ctx)}: must be an object (a step, a choice, a try or a cache)"}
+          "#{label(%{}, path, ctx)}: must be an object (a step, a choice, a try or an around)"}
        ]}
 
   defp stringify(map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
@@ -1006,6 +1022,70 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     {node, errors ++ step_errors ++ catch_errors}
   end
 
+  # An around container (`Node`): the plugin it names holds its steps,
+  # with that plugin's settings. A Response cache's and a guard's settings
+  # are checked as `check_cache/3` and `check_guard/4` check them, on the
+  # node with its settings beside its own keys, and nested again after.
+  defp check_around(node, path, ctx) do
+    settings = Map.get(node, "settings", %{})
+
+    errors =
+      keys_errors(node, @around_keys, path, ctx) ++
+        if(is_map(settings), do: [], else: [err(ctx, node, path, "settings must be an object")])
+
+    settings = if is_map(settings), do: stringify(settings), else: %{}
+
+    case Node.type(node) do
+      :around ->
+        {node,
+         errors ++
+           [
+             err(
+               ctx,
+               node,
+               path,
+               "an around names the plugin that holds its steps: " <>
+                 Enum.join(Enum.sort(Node.around_plugins()), ", ") <>
+                 ", not #{inspect(Map.get(node, "plugin"))}"
+             )
+           ]}
+
+      kind ->
+        own = Enum.filter(Map.keys(settings), &(&1 in @around_keys))
+
+        own_errors =
+          Enum.map(own, &err(ctx, node, path, "#{&1} is not a setting of #{around_word(kind)}"))
+
+        flat =
+          settings
+          |> Map.drop(@around_keys)
+          |> Map.merge(Map.take(node, @around_node_keys))
+          # The prepared form's kind, which `Node.type/1` and `Flow` read.
+          |> Map.put("type", kind)
+
+        {checked, kind_errors} =
+          if kind == :cache,
+            do: check_cache(flat, path, ctx),
+            else: check_guard(flat, kind, path, ctx)
+
+        {nest_around(checked, Map.fetch!(node, "plugin")), errors ++ own_errors ++ kind_errors}
+    end
+  end
+
+  defp nest_around(checked, plugin) do
+    checked
+    |> Map.take(@around_node_keys)
+    |> Map.merge(%{
+      "type" => "around",
+      "plugin" => plugin,
+      "settings" => Map.drop(checked, ["type" | @around_node_keys])
+    })
+  end
+
+  defp around_word(:cache), do: "a response cache"
+  defp around_word(:throttle), do: "a throttle"
+  defp around_word(:circuit_breaker), do: "a circuit breaker"
+
   # A Throttle or Circuit breaker (`Pipelines.Guards`). Its settings are
   # checked by `Guards.setting_errors/2`; the Upstream step cannot sit in
   # one, as its call is the site's and not a step's outbound call.
@@ -1073,18 +1153,15 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           {[], [err(ctx, node, path, "a cache's steps must be a list")]}
       end
 
-    disabled? = Map.get(node, "disabled") == true
-
     kept =
       if response_cache?(node, ctx),
-        do: @cache_keys -- ["disabled"],
-        else: @cache_keys -- ["disabled", "response"]
+        do: @cache_keys,
+        else: @cache_keys -- ["response"]
 
     node =
       node
       |> Map.take(kept)
       |> Map.merge(%{"type" => "cache", "steps" => steps})
-      |> then(fn node -> if disabled?, do: Map.put(node, "enabled", false), else: node end)
       |> normalize_identity()
 
     {node, errors ++ step_errors}
@@ -1129,11 +1206,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
          ], Map.delete(node, "response")}
       end
 
-    disabled =
-      if Map.has_key?(node, "disabled") and not is_boolean(Map.get(node, "disabled")),
-        do: "disabled must be true or false"
-
-    (own ++ [disabled])
+    own
     |> Enum.reject(&is_nil/1)
     |> Enum.concat(cache_settings_errors(settings))
     |> Enum.map(&err(ctx, node, path, &1))
@@ -1528,16 +1601,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           node |> without_nodes_at(["catches", :catches]) |> Map.drop(["steps", :steps])
 
         :cache ->
-          Map.take(node, [
-            "key",
-            "skip_lookup_when",
-            "store_when",
-            :key,
-            :skip_lookup_when,
-            :store_when
-          ])
+          Map.take(Node.settings(node), ["key", "skip_lookup_when", "store_when"])
 
-        guard when guard in [:throttle, :circuit_breaker] ->
+        guard when guard in [:throttle, :circuit_breaker, :around] ->
           %{}
       end
 
@@ -1562,10 +1628,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp read_rows(node) do
     with :step <- Node.type(node),
-         {:ok, plugin} <-
-           StepKinds.fetch(to_string(Map.get(node, "plugin", Map.get(node, :plugin)))),
+         {:ok, plugin} <- StepKinds.fetch(to_string(Node.step_kind(node))),
          true <- function_exported?(plugin, :exchange_templates, 1),
-         settings when is_map(settings) <- Map.get(node, "settings", Map.get(node, :settings)) do
+         settings when is_map(settings) <- Node.settings(node) do
       for {label, text} <- plugin.exchange_templates(settings), do: {label, VarRefs.reads(text)}
     else
       _no_rows -> []
@@ -1806,18 +1871,22 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     case Step.normalize(raw) do
       {:ok, step} ->
         {step, inline_errors} = check_inline(step, path, ctx)
+        # The checks read every step's kind as its plugin: a step stored
+        # under its type (`Node.typed_steps/0`) is checked as one named so.
+        view = check_view(step)
 
         errors =
           step_key_errors(raw, step, path, ctx) ++
+            typed_plugin_errors(step, path, ctx) ++
             inline_errors ++
-            identity_errors(step, path, ctx) ++
-            policy_errors(step, path, ctx) ++
-            direction_errors(step, path, ctx) ++
-            pivot_errors(step, path, ctx) ++
-            side_errors(step, path, ctx) ++
-            placed_errors(step, path, ctx)
+            identity_errors(view, path, ctx) ++
+            policy_errors(view, path, ctx) ++
+            direction_errors(view, path, ctx) ++
+            pivot_errors(view, path, ctx) ++
+            side_errors(view, path, ctx) ++
+            placed_errors(view, path, ctx)
 
-        case plugin_errors(step, path, ctx) do
+        case plugin_errors(view, path, ctx) do
           [] -> {step, errors}
           plugin_errors -> {step, errors ++ plugin_errors}
         end
@@ -1829,14 +1898,27 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
              ctx,
              raw,
              path,
-             ~s(must be an object with a "plugin", optional "settings", "id", "description", "enabled", "on_error" and "timeout_ms")
+             ~s{must be an object with a "plugin", optional "settings", "id", "description", "enabled", "on_error" and "timeout_ms", or a "type" (for_each, continue, upstream)}
            )
          ]}
     end
   end
 
+  defp check_view(%{"type" => kind} = step), do: Map.put(step, "plugin", kind)
+  defp check_view(step), do: step
+
+  # A step of the language's own is stored under its type, never as a
+  # plugin.
+  defp typed_plugin_errors(%{"plugin" => kind} = step, path, ctx) do
+    if kind in Node.typed_steps(),
+      do: [err(ctx, step, path, ~s(#{kind} is not a plugin: write it as {"type": "#{kind}", …}))],
+      else: []
+  end
+
+  defp typed_plugin_errors(_step, _path, _ctx), do: []
+
   defp step_key_errors(raw, step, path, ctx) do
-    allowed = if step["plugin"] == "for_each", do: ["steps" | @step_keys], else: @step_keys
+    allowed = step_keys(step)
 
     case raw |> Map.keys() |> Enum.map(&to_string/1) |> Enum.reject(&(&1 in allowed)) do
       [] ->
@@ -1848,36 +1930,55 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
             ctx,
             step,
             path,
-            "#{Enum.join(Enum.sort(extra), ", ")} is not part of a step; " <>
-              "a plugin's settings go under settings"
+            "#{Enum.join(Enum.sort(extra), ", ")} is not part of #{step_word(step)}; " <>
+              "a step's settings go under settings"
           )
         ]
     end
   end
 
-  # A For each runs a pipeline or its own steps: `"inline"` in its settings
-  # says which, and the steps are checked where they stand, in a loop of
-  # the step's side. They run as a called pipeline's do, so a pivot stands
-  # nowhere in them (`pivot_errors/3`, by `slot`).
-  defp check_inline(%{"plugin" => "for_each"} = step, path, ctx) do
-    inline? = get_in(step, ["settings", "inline"]) == true
+  defp step_keys(%{"type" => "for_each"}), do: ["steps" | @typed_step_keys]
+  defp step_keys(%{"type" => _pivot}), do: @typed_step_keys -- ["settings"]
+  defp step_keys(_step), do: @step_keys
 
-    case Map.get(step, "steps") do
-      [_ | _] = list when inline? ->
+  defp step_word(%{"type" => kind}), do: "a #{kind}"
+  defp step_word(_step), do: "a step"
+
+  # A For each runs a pipeline or its own steps: having `"steps"` says it
+  # runs its own, and they are checked where they stand, in a loop of the
+  # step's side. They run as a called pipeline's do, so a pivot stands
+  # nowhere in them (`pivot_errors/3`, by `slot`).
+  defp check_inline(%{"type" => "for_each"} = step, path, ctx) do
+    settings = Node.settings(step)
+
+    case {Map.get(step, "steps"), Map.has_key?(settings, "pipeline_id")} do
+      {[_ | _] = list, false} ->
         inner = Map.merge(ctx, %{slot: :nested, side: inline_side(ctx.side), loop?: true})
         {steps, errors} = check_list(list, path, "each", inner)
         {Map.put(step, "steps", steps), errors}
 
-      _empty when inline? ->
-        {Map.delete(step, "steps"),
-         [err(ctx, step, path, "a for each with inline steps needs at least one step")]}
+      {[_ | _], true} ->
+        {step, [err(ctx, step, path, "a for each runs its own steps or a pipeline, not both")]}
 
-      nil ->
+      {[], _pipeline?} ->
+        {step, [err(ctx, step, path, "a for each with its own steps needs at least one step")]}
+
+      {nil, true} ->
         {step, []}
 
-      _steps ->
-        {Map.delete(step, "steps"),
-         [err(ctx, step, path, ~s(a for each holds steps only with "inline": true))]}
+      {nil, false} ->
+        {step,
+         [
+           err(
+             ctx,
+             step,
+             path,
+             "a for each names the pipeline it runs (pipeline_id) or holds steps"
+           )
+         ]}
+
+      {_other, _pipeline?} ->
+        {Map.delete(step, "steps"), [err(ctx, step, path, "a for each's steps must be a list")]}
     end
   end
 
@@ -2096,7 +2197,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # Checked with the direction the section gives the step, as the runner
   # prepares it (`Flow.direction/1`). On error has none of its own:
   # it is checked for the request, where most plugins take the most.
-  defp init(plugin, %{"settings" => settings} = step, ctx) do
+  defp init(plugin, step, ctx) do
+    settings = Node.settings(step)
+
     settings =
       if Map.get(StepKinds.meta(plugin), :directional, false) == true,
         do:

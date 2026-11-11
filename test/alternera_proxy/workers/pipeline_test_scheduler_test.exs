@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Workers.PipelineTestSchedulerTest do
         tenant_id: tenant.id,
         name: "p#{System.unique_integer([:positive])}",
         host_pattern: "a.example",
-        implementation: [%{"id" => "up", "plugin" => "upstream"}]
+        implementation: [%{"id" => "up", "type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 

@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
                 }
               }
             ],
-            "implementation" => [%{"plugin" => "upstream"}]
+            "implementation" => [%{"type" => "upstream"}]
           }
         }
       }
@@ -82,7 +82,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert [%{"id" => "rewrite-1", "plugin" => "rewrite"}] =
                json["data"]["attributes"]["before"]
 
-      assert [%{"id" => "upstream-1", "plugin" => "upstream"}] =
+      assert [%{"id" => "upstream-1", "type" => "upstream"}] =
                json["data"]["attributes"]["implementation"]
 
       refute Map.has_key?(json["data"]["attributes"], "flow")
@@ -207,7 +207,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
       # site is the forward proxy's, so the Implementation defaults to Upstream.
       assert json["data"]["attributes"]["before"] == []
 
-      assert [%{"plugin" => "upstream"}] = json["data"]["attributes"]["implementation"]
+      assert [%{"type" => "upstream"}] = json["data"]["attributes"]["implementation"]
 
       assert json["data"]["attributes"]["after"] == []
       assert json["data"]["attributes"]["on_error"] == []
@@ -285,7 +285,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
                 }
               }
             ],
-            "implementation" => [%{"plugin" => "continue"}],
+            "implementation" => [%{"type" => "continue"}],
             "after" => [
               %{
                 "plugin" => "rewrite",
@@ -323,7 +323,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
       assert [%{"plugin" => "rewrite", "settings" => %{"rewrites" => request} = settings}] =
                attributes["before"]
 
-      assert [%{"plugin" => "continue"}] = attributes["implementation"]
+      assert [%{"type" => "continue"}] = attributes["implementation"]
       assert [%{"plugin" => "rewrite", "id" => "rewrite-2"}] = attributes["after"]
 
       refute Map.has_key?(settings, "direction")
@@ -396,14 +396,14 @@ defmodule AlterneraProxy.Contract.PipelinesApi.CreatePipelineTest do
           tenant_id,
           %{
             "name" => "Policy",
-            "implementation" => [%{"plugin" => "upstream"}],
+            "implementation" => [%{"type" => "upstream"}],
             "after" => [step],
             "deadline_ms" => 2_500
           },
           201
         )
 
-      assert [%{"plugin" => "upstream"}] = json["data"]["attributes"]["implementation"]
+      assert [%{"type" => "upstream"}] = json["data"]["attributes"]["implementation"]
 
       assert [%{"id" => "rewrite-1", "on_error" => "continue"}] =
                json["data"]["attributes"]["after"]

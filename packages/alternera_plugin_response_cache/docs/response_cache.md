@@ -67,7 +67,7 @@ before:
       response:
         status_header: true
 implementation:
-  - plugin: upstream
+  - type: upstream
 after:
   - id: strip
     plugin: rewrite

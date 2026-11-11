@@ -14,8 +14,8 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
   alias AlterneraProxy.Plugins.Script.Reads
 
   defp step(id, plugin \\ "rewrite"), do: %{"id" => id, "plugin" => plugin, "settings" => %{}}
-  defp continue(id \\ "next"), do: %{"id" => id, "plugin" => "continue"}
-  defp upstream(id \\ "upstream"), do: %{"id" => id, "plugin" => "upstream"}
+  defp continue(id \\ "next"), do: %{"id" => id, "type" => "continue"}
+  defp upstream(id \\ "upstream"), do: %{"id" => id, "type" => "upstream"}
 
   defp sections(before, implementation, after_nodes),
     do: %{"before" => before, "implementation" => implementation, "after" => after_nodes}
@@ -125,7 +125,7 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
       for upstream? <- [true, false] do
         assert %{
                  "before" => [%{"id" => "recv-1"}],
-                 "implementation" => [%{"id" => "continue", "plugin" => "continue"}],
+                 "implementation" => [%{"id" => "continue", "type" => "continue"}],
                  "after" => [%{"id" => "send-1"}],
                  "on_error" => on_error
                } = Flow.from_legacy(legacy, upstream?)
@@ -139,7 +139,7 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
 
       assert %{
                "before" => [%{"id" => "recv-1"}],
-               "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}],
+               "implementation" => [%{"id" => "upstream", "type" => "upstream"}],
                "after" => [%{"id" => "send-1"}],
                "on_error" => []
              } = Flow.from_legacy(legacy, true)
@@ -156,7 +156,7 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
     end
 
     test "a missing continue reads as false; atom keys are read too", ctx do
-      assert %{"before" => [%{"id" => "recv-1"}], "implementation" => [%{"plugin" => "upstream"}]} =
+      assert %{"before" => [%{"id" => "recv-1"}], "implementation" => [%{"type" => "upstream"}]} =
                Flow.from_legacy(%{on_receive: ctx.recv}, true)
     end
 
@@ -167,17 +167,17 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
         "continue" => true
       }
 
-      assert %{"implementation" => [%{"plugin" => "continue", "id" => id}]} =
+      assert %{"implementation" => [%{"type" => "continue", "id" => id}]} =
                Flow.from_legacy(legacy, true)
 
       refute id in ["continue", "continue-1"]
     end
 
     test "empty old lists still get the pivot, so the pipeline forwards as before" do
-      assert %{"implementation" => [%{"plugin" => "continue"}]} =
+      assert %{"implementation" => [%{"type" => "continue"}]} =
                Flow.from_legacy(%{"continue" => true}, false)
 
-      assert %{"implementation" => [%{"plugin" => "upstream"}]} = Flow.from_legacy(%{}, true)
+      assert %{"implementation" => [%{"type" => "upstream"}]} = Flow.from_legacy(%{}, true)
       assert %{"implementation" => []} = Flow.from_legacy(%{}, false)
     end
 
@@ -230,10 +230,10 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
 
   describe "defaults" do
     test "default_sections/1 by site" do
-      assert %{"implementation" => [%{"plugin" => "upstream"}], "before" => [], "after" => []} =
+      assert %{"implementation" => [%{"type" => "upstream"}], "before" => [], "after" => []} =
                Flow.default_sections(:forward)
 
-      assert %{"implementation" => [%{"plugin" => "continue"}]} = Flow.default_sections(:reverse)
+      assert %{"implementation" => [%{"type" => "continue"}]} = Flow.default_sections(:reverse)
       assert %{"implementation" => []} = Flow.default_sections(:answer_only)
     end
 

@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCallInputsTest do
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Validation
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   setup do
     tenant = AlterneraProxy.TestHelpers.create_tenant()

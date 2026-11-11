@@ -22,7 +22,7 @@ before:
   - plugin: authorize
     configuration: {}
 implementation:
-  - plugin: continue
+  - type: continue
 ```
 
 The plugin is gated by the `auth_profiles` feature: without it **Add

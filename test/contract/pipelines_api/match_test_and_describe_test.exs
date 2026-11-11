@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
             "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-Shop" => "1"}}]}
           }
         ],
-        implementation: [%{"plugin" => "upstream"}]
+        implementation: [%{"type" => "upstream"}]
       })
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 

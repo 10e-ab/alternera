@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoredTestsTest do
         tenant_id: tenant.id,
         name: "p#{System.unique_integer([:positive])}",
         host_pattern: "parts.example",
-        implementation: [%{"id" => "up", "plugin" => "upstream"}],
+        implementation: [%{"id" => "up", "type" => "upstream"}],
         after: [set_header("1")]
       })
       |> Ash.create!(actor: admin, tenant: tenant.id)

@@ -34,7 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
           host_pattern: "parallel-#{tenant.id}.example.com",
           priority: 50,
           before: [%{"id" => "tag", "plugin" => "rewrite", "settings" => %{}}],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

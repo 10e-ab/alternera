@@ -19,8 +19,8 @@ defmodule AlterneraProxy.Pipelines.DefaultFlowTest do
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Repo
 
-  @upstream [%{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}]
-  @continue [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}]
+  @upstream [%{"id" => "upstream", "type" => "upstream"}]
+  @continue [%{"id" => "continue", "type" => "continue"}]
 
   defp answer_only_site(tenant, hostname) do
     site_id = Ecto.UUID.generate()

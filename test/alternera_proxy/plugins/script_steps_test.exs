@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Plugins.ScriptStepsTest do
     pipeline =
       %{id: "p", name: "p", tenant_id: "t"}
       |> Map.merge(
-        Runner.prepare(%{flow: flow ++ [%{"id" => "next", "plugin" => "continue"}]}, %{
+        Runner.prepare(%{flow: flow ++ [%{"id" => "next", "type" => "continue"}]}, %{
           tenant_id: "t",
           pipeline_id: "p"
         })

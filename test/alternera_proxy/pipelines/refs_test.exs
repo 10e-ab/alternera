@@ -179,8 +179,9 @@ defmodule AlterneraProxy.Pipelines.RefsTest do
         implementation: [
           %{
             "id" => "kept",
-            "type" => "cache",
-            "key" => "${context.c}",
+            "type" => "around",
+            "plugin" => "response_cache",
+            "settings" => %{"key" => "${context.c}"},
             "steps" => [step("map", "rewrite", %{"from" => %{"in" => "context", "name" => "d"}})]
           }
         ]
@@ -195,7 +196,8 @@ defmodule AlterneraProxy.Pipelines.RefsTest do
                   [:before, 0, "settings", "targets", 0, "to"]},
                  {"b", :template, :read, :before, "tpl", [:before, 1, "settings", "body"]},
                  {nil, :lua, :read, :before, "whole", [:before, 2, "settings"]},
-                 {"c", :template, :read, :implementation, "kept", [:implementation, 0, "key"]},
+                 {"c", :template, :read, :implementation, "kept",
+                  [:implementation, 0, "settings", "key"]},
                  {"d", :location, :read, :implementation, "map",
                   [:implementation, 0, "steps", 0, "settings", "from"]}
                ])
@@ -216,8 +218,8 @@ defmodule AlterneraProxy.Pipelines.RefsTest do
           step("tpl", "respond", %{"body" => "${input.c}"}),
           %{
             "id" => "loop",
-            "plugin" => "for_each",
-            "settings" => %{"inline" => true, "each" => "${input.d}"},
+            "type" => "for_each",
+            "settings" => %{"each" => "${input.d}"},
             "steps" => [step("inner", "respond", %{"body" => "${input.item}"})]
           }
         ],

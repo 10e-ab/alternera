@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Pipelines.UnknownPluginStepTest do
     "plugin" => "rewrite",
     "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]}
   }
-  @continue %{"id" => "continue", "plugin" => "continue"}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   setup do
     {:ok, tenant_id: AlterneraProxy.TestHelpers.create_tenant().id}

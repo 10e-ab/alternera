@@ -37,11 +37,11 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2ResponseCacheTest do
       enabled: true,
       implementation: [
         %{
-          "type" => "cache",
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{"store" => @store, "limits" => %{"spill_threshold_bytes" => 1024}},
           "id" => "rc",
-          "store" => @store,
-          "limits" => %{"spill_threshold_bytes" => 1024},
-          "steps" => [%{"id" => "up", "plugin" => "upstream"}]
+          "steps" => [%{"id" => "up", "type" => "upstream"}]
         }
       ]
     })

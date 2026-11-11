@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
           tenant_id: tenant.id,
           host_pattern: "private-#{tenant.id}.example.com",
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         attrs
       ),

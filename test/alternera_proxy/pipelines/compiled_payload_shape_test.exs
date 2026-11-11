@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
         })
         |> PipelineFactory.sections_from()
         |> Map.fetch!(:on_receive),
-      "implementation" => [%{"id" => "upstream", "plugin" => "upstream"}]
+      "implementation" => [%{"id" => "upstream", "type" => "upstream"}]
     }
   end
 
@@ -95,7 +95,7 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
         "priority" => 5,
         "before" => [],
         "parameters" => [call | inner_parameters],
-        "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+        "implementation" => [%{"id" => "next", "type" => "continue"}]
       })
 
     fill = %{
@@ -128,7 +128,7 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
       stored_pipeline()
       |> Map.merge(%{
         "context" => [%{"name" => "request_id"}],
-        "implementation" => [%{"id" => "next", "plugin" => "continue"}]
+        "implementation" => [%{"id" => "next", "type" => "continue"}]
       })
 
     {:ok, result} =

@@ -249,7 +249,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
             name: "Saved",
             host_pattern: "draft-step.example.com",
             priority: 100,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -348,7 +348,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
             name: "Callee",
             host_pattern: "callee.example.com",
             priority: 100,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -377,7 +377,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
             name: "Callee",
             host_pattern: "callee.example.com",
             priority: 100,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -408,7 +408,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
             name: "Revised",
             host_pattern: "revised.example.com",
             priority: 100,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -464,7 +464,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
             name: "Saved",
             host_pattern: "saved.example.com",
             priority: 100,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id

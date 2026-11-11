@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
   host_pattern: api.shop.example
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   setup do
@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
              run(ctx, :get_pipeline_text, %{pipeline_id: id})
 
     assert text =~ "name: orders api"
-    assert text =~ "plugin: upstream"
+    assert text =~ "type: upstream"
 
     # Saved back unchanged, the pipeline is the same.
     before = stored(ctx, id)
@@ -193,6 +193,28 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
     assert {:ok, %{note: note}} = run(ctx, :get_pipeline_text, %{pipeline_id: id})
     assert note =~ "Recipes like this: recipe:remove_a_response_header (Remove a response header)"
     assert note =~ "topic recipe:<slug>"
+  end
+
+  test "the note finds steps held inside an around container", ctx do
+    text =
+      @orders <>
+        """
+        after:
+          - type: around
+            plugin: circuit_breaker
+            configuration:
+              name: orders
+            steps:
+              - id: drop-server
+                plugin: rewrite
+                configuration:
+                  rewrites:
+                    - {type: headers, remove: [Server]}
+        """
+
+    {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: text})
+    assert {:ok, %{note: note}} = run(ctx, :get_pipeline_text, %{pipeline_id: id})
+    assert note =~ "recipe:remove_a_response_header"
   end
 
   test "a save or check without pipeline_id of a stored pipeline's name names its id", ctx do

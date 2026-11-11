@@ -33,7 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
     }
   }
 
-  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+  @upstream %{"id" => "upstream", "type" => "upstream"}
 
   setup %{conn: conn} do
     tenant =
@@ -99,6 +99,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
     assert [legacy, header] = saved.before
     assert legacy == Map.put(@legacy, "id", "rewrite-1")
     assert header == Map.put(@header, "id", "rewrite-2")
-    assert [%{"id" => "upstream", "plugin" => "upstream"}] = saved.implementation
+    assert [%{"id" => "upstream", "type" => "upstream"}] = saved.implementation
   end
 end

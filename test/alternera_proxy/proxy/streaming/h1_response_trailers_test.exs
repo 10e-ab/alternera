@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseTrailersTest do
       name: "trailers",
       host_pattern: "127.0.0.1",
       enabled: true,
-      implementation: [%{"id" => "up", "plugin" => "upstream"}],
+      implementation: [%{"id" => "up", "type" => "upstream"}],
       after: after_steps
     })
     |> Ash.create!(authorize?: false, tenant: tenant.id)

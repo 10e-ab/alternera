@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     "settings" => %{"rewrites" => [%{"type" => "headers", "add" => %{"X-A" => "1"}}]}
   }
 
-  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+  @upstream %{"id" => "upstream", "type" => "upstream"}
 
   test "the tool list has every new name and no old one" do
     names = tool_names()
@@ -77,7 +77,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     assert {:ok,
             %{
               before: [%{"plugin" => "rewrite"}],
-              implementation: [%{"plugin" => "upstream"}],
+              implementation: [%{"type" => "upstream"}],
               after: [],
               on_error: [],
               deadline_ms: 10_000,
@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     assert {:ok,
             %{
               before: [%{"plugin" => "configuration"}, %{"plugin" => "rewrite"}],
-              implementation: [%{"plugin" => "upstream"}],
+              implementation: [%{"type" => "upstream"}],
               after: [%{"plugin" => "rewrite", "on_error" => "continue"}],
               deadline_ms: 3_000,
               body_max_bytes: 4_194_304,
@@ -407,7 +407,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
       # The default sections: a forward-proxy exchange gets an Upstream
       # Implementation (the forward proxy's default is Upstream now, not Continue).
       assert created.before == []
-      assert [%{"id" => "upstream", "plugin" => "upstream"}] = created.implementation
+      assert [%{"id" => "upstream", "type" => "upstream"}] = created.implementation
       assert created.after == []
       assert created.on_error == []
 

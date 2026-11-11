@@ -42,7 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
           host_pattern: "step-edit-#{tenant.id}.example.com",
           priority: 50,
           before: [@deny],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -522,7 +522,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
             name: "Callee #{System.unique_integer([:positive])}",
             host_pattern: "callee-#{tenant.id}.example.com",
             priority: 70,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id

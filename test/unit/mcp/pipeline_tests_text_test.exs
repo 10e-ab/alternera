@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
               X-Env: staging
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   @staging_test """
@@ -271,7 +271,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
           name: "parts api",
           host_pattern: "parts.example",
           priority: 100,
-          implementation: [%{"id" => "up", "plugin" => "upstream"}]
+          implementation: [%{"id" => "up", "type" => "upstream"}]
         })
         |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
 
@@ -315,7 +315,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
       host_pattern: parts.example
       #{before}implementation:
         - id: up
-          plugin: upstream
+          type: upstream
       """
       |> then(&{&1, ctx.pipeline.id})
     end

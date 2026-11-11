@@ -269,13 +269,18 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}
   def pipeline_names(pipelines), do: Map.new(pipelines, &{to_string(&1.id), &1.name})
 
+  # Every node's settings (a step's, a For each's, an around's) are its
+  # `configuration`.
   defp export_flow(nodes, names) do
     Pipelines.Node.map_tree(nodes, "", fn node, _path ->
       case node do
-        %{"plugin" => _, "settings" => settings} ->
+        %{"settings" => settings} ->
           node
           |> Map.delete("settings")
-          |> Map.put("configuration", with_names(node["plugin"], settings, names))
+          |> Map.put(
+            "configuration",
+            with_names(Pipelines.Node.step_kind(node), settings, names)
+          )
 
         node ->
           node

@@ -34,7 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
               %{"type" => "method", "value" => "GET"},
               %{"type" => "protocol", "value" => "https"}
             ],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -143,7 +143,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
             host_pattern: "api.example.com",
             priority: 60,
             conditions: [],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
             conditions: [
               %{"type" => "path", "pattern" => "/parts/{id}", "operator" => "template"}
             ],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -277,7 +277,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
             host_pattern: "minimal.example.com",
             priority: 1,
             conditions: [],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -520,7 +520,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
               %{"type" => "protocol", "value" => "https"},
               %{"type" => "port", "value" => "443"}
             ],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id
@@ -564,7 +564,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
             host_pattern: "new.example.com",
             priority: 100,
             conditions: [],
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           authorize?: false,
           tenant: tenant.id

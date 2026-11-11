@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
         name: name,
         host_pattern: "moved.example.com",
         priority: priority,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       tenant: tenant.id,
       actor: user
@@ -360,7 +360,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
             "settings" => %{"pipeline_id" => to_string(called.id)}
           }
         ],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       tenant: tenant.id,
       actor: user
@@ -434,7 +434,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
           name: "Acts as",
           host_pattern: "moved.example.com",
           priority: 60,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         tenant: ctx.dev.id,
         actor: ctx.dev_user

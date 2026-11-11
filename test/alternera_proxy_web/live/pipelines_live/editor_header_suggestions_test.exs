@@ -47,7 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHeaderSuggestionsTest do
               }
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

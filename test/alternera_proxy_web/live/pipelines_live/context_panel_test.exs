@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ContextPanelTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   # A Before script writing `request_id` from the request header `x-id`.
   @write_request_id %{

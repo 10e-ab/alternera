@@ -97,7 +97,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   """
   def stored_skipped(plugin_id, settings, section) do
     with {:ok, plugin} <- StepKinds.fetch(plugin_id),
-         {:ok, _opts, skipped} <- plugin.load(editor_settings(plugin_id, settings, section)) do
+         # A For each's `"inline"` is the editor's mark of its mode
+         # (`EditorTree`), no setting of the step's.
+         loaded = Map.delete(editor_settings(plugin_id, settings, section), "inline"),
+         {:ok, _opts, skipped} <- plugin.load(loaded) do
       skipped
     else
       _unavailable_or_unusable -> []

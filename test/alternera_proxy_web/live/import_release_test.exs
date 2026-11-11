@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
         name: "Moved",
         host_pattern: "moved.example.com",
         priority: 10,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       tenant: source.id,
       actor: source_user
@@ -122,7 +122,7 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
             name: "Moved",
             host_pattern: "moved.example.com",
             priority: 20,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           tenant: tenant.id,
           authorize?: false

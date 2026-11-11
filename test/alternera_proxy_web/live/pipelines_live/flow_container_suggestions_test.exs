@@ -37,10 +37,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerSuggestionsTest do
 
     create_pipeline(tenant, "Partner", [
       %{
-        "type" => "throttle",
+        "type" => "around",
+        "plugin" => "throttle",
+        "settings" => %{"name" => "partner-erp", "max_concurrent" => 2},
         "id" => "t",
-        "name" => "partner-erp",
-        "max_concurrent" => 2,
         "steps" => [Map.put(@rewrite, "id", "r0")]
       }
     ])
@@ -56,15 +56,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerSuggestionsTest do
             "steps" => [Map.put(@rewrite, "id", "r1")],
             "catches" => [%{"errors" => ["timeout"], "steps" => [], "then" => "continue"}]
           },
-          %{"type" => "cache", "id" => "kept", "steps" => [Map.put(@rewrite, "id", "r2")]},
           %{
-            "type" => "throttle",
+            "type" => "around",
+            "plugin" => "response_cache",
+            "settings" => %{},
+            "id" => "kept",
+            "steps" => [Map.put(@rewrite, "id", "r2")]
+          },
+          %{
+            "type" => "around",
+            "plugin" => "throttle",
+            "settings" => %{"max_concurrent" => 1},
             "id" => "turns",
-            "max_concurrent" => 1,
             "steps" => [Map.put(@rewrite, "id", "r3")]
           }
         ],
-        [%{"type" => "cache", "id" => "rc", "steps" => [%{"id" => "up", "plugin" => "upstream"}]}]
+        [
+          %{
+            "type" => "around",
+            "plugin" => "response_cache",
+            "settings" => %{},
+            "id" => "rc",
+            "steps" => [%{"id" => "up", "type" => "upstream"}]
+          }
+        ]
       )
 
     key = Sessions.key(tenant.id, :pipeline, pipeline.id)
@@ -88,7 +103,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerSuggestionsTest do
           "#{String.downcase(name)}-#{System.unique_integer([:positive])}.example.com",
         priority: 50,
         before: before,
-        implementation: implementation || [%{"id" => "upstream", "plugin" => "upstream"}]
+        implementation: implementation || [%{"id" => "upstream", "type" => "upstream"}]
       },
       authorize?: false,
       tenant: tenant.id

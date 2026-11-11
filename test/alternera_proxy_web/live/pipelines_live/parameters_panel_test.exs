@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
             }
           }
         ],
-        implementation: [%{"id" => "next", "plugin" => "continue"}],
+        implementation: [%{"id" => "next", "type" => "continue"}],
         after: []
       },
       authorize?: false,

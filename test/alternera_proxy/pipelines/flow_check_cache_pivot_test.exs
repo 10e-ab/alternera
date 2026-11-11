@@ -10,11 +10,17 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCachePivotTest do
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Runner
 
-  defp upstream, do: %{"id" => "up", "plugin" => "upstream"}
-  defp continue, do: %{"id" => "next", "plugin" => "continue"}
+  defp upstream, do: %{"id" => "up", "type" => "upstream"}
+  defp continue, do: %{"id" => "next", "type" => "continue"}
 
-  defp cache(steps, extra \\ %{}),
-    do: Map.merge(%{"type" => "cache", "id" => "rc", "steps" => steps}, extra)
+  defp cache(steps, settings \\ %{}),
+    do: %{
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => settings,
+      "id" => "rc",
+      "steps" => steps
+    }
 
   defp try_node(steps),
     do: %{
@@ -31,7 +37,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCachePivotTest do
   defp messages(_ok), do: []
 
   test "cache { upstream } alone in Implementation is the pivot" do
-    assert {:ok, %{"implementation" => [%{"type" => "cache"}]}} = check([cache([upstream()])])
+    assert {:ok, %{"implementation" => [%{"type" => "around", "plugin" => "response_cache"}]}} =
+             check([cache([upstream()])])
+
     assert Flow.pivot_kind([cache([upstream()])]) == :upstream
 
     prepared = Runner.prepare(%{"implementation" => [cache([upstream()], %{"ttl" => 60})]})
@@ -68,7 +76,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckCachePivotTest do
       "status_header" => true
     }
 
-    assert {:ok, %{"implementation" => [%{"response" => ^good}]}} =
+    assert {:ok, %{"implementation" => [%{"settings" => %{"response" => ^good}}]}} =
              check([cache([upstream()], %{"response" => good})])
 
     for bad <- [

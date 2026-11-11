@@ -193,7 +193,15 @@ defmodule AlterneraProxy.Editing.DiffTest do
   test "a step wrapped in a new container: the container goes in empty, the step moves in" do
     current = doc()
     [tag, pick] = current["before"]
-    cache = %{"id" => "cache-1", "type" => "cache", "steps" => [tag]}
+
+    cache = %{
+      "id" => "cache-1",
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => %{},
+      "steps" => [tag]
+    }
+
     wanted = Map.put(current, "before", [cache, pick])
 
     assert [

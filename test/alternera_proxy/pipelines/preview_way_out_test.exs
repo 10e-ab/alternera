@@ -210,7 +210,7 @@ defmodule AlterneraProxy.Pipelines.PreviewWayOutTest do
       host_pattern: "api.example.com",
       conditions: [],
       before: [],
-      implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}],
+      implementation: [%{"id" => "continue", "type" => "continue"}],
       after: [script.("mark", "return 'out'", "visit")],
       on_error: []
     }

@@ -122,7 +122,7 @@ defmodule AlterneraProxy.Plugins.ReturnTest do
             return_value("ignored"),
             set("then", "X-Then", "1")
           ],
-          implementation: [%{"id" => "next", "plugin" => "continue"}]
+          implementation: [%{"id" => "next", "type" => "continue"}]
         })
 
       result = Runner.run_request(p, @request)

@@ -25,8 +25,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
   test "a For each that holds its own steps has a lane, list path/each; one that calls has none" do
     loop = %{
       "id" => "loop",
-      "plugin" => "for_each",
-      "settings" => %{"inline" => true},
+      "type" => "for_each",
+      "settings" => %{},
       "steps" => [step("return", %{"id" => "inside"})]
     }
 
@@ -35,11 +35,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
     assert node.kind == :step
     assert [%{list: "before/0/each", nodes: [%{id: "inside"}]}] = node.lanes
 
-    called = step("for_each", %{"id" => "called", "settings" => %{"pipeline_id" => "p"}})
+    called = %{"id" => "called", "type" => "for_each", "settings" => %{"pipeline_id" => "p"}}
     [node] = FlowGraph.build(%{"before" => [called]}).sections |> hd() |> Map.fetch!(:nodes)
     assert node.lanes == []
 
-    parked = Map.put(called, "steps", [step("return", %{"id" => "inside"})])
+    parked = Map.put(called, "parked_steps", [step("return", %{"id" => "inside"})])
     [node] = FlowGraph.build(%{"before" => [parked]}).sections |> hd() |> Map.fetch!(:nodes)
     assert node.lanes == []
   end
@@ -86,7 +86,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
   end
 
   test "a cache around the Upstream and the Upstream in it are the pivot" do
-    cache = %{"type" => "cache", "key" => "k", "steps" => [step("upstream")]}
+    cache = %{
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => %{"key" => "k"},
+      "steps" => [step("upstream")]
+    }
 
     [node] =
       FlowGraph.build(%{"implementation" => [cache]}).sections |> Enum.at(1) |> Map.fetch!(:nodes)

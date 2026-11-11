@@ -243,7 +243,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
             }
           }
         ],
-        implementation: [%{"id" => "next", "plugin" => "continue"}]
+        implementation: [%{"id" => "next", "type" => "continue"}]
       })
 
     endpoint =

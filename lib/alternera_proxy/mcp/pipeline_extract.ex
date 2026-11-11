@@ -719,7 +719,7 @@ defmodule AlterneraProxy.Mcp.PipelineExtract do
     end
   end
 
-  defp plugin(%{} = node), do: Map.get(node, "plugin", Map.get(node, :plugin))
+  defp plugin(%{} = node), do: Node.step_kind(node)
   defp plugin(_node), do: nil
 
   defp splice(list, index, count, with),

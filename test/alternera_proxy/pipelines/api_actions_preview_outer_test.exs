@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Pipelines.ApiActionsPreviewOuterTest do
   alias AlterneraProxy.Repo
   alias AlterneraProxy.TestHelpers
 
-  @continue %{"id" => "continue", "plugin" => "continue", "settings" => %{}}
+  @continue %{"id" => "continue", "type" => "continue"}
 
   @answer %{
     "id" => "answer",

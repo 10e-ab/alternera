@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Pipelines.Step do
   """
 
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.StepKinds
 
   @type t :: %{required(String.t()) => term()}
@@ -91,39 +92,68 @@ defmodule AlterneraProxy.Pipelines.Step do
   """
   @spec normalize(term()) :: {:ok, t()} | :error
   def normalize(%{} = step) do
-    plugin = Map.get(step, "plugin", Map.get(step, :plugin))
     settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
 
-    if is_binary(plugin) and plugin != "" and is_map(settings) do
-      normalized =
-        %{"plugin" => plugin, "settings" => stringify(settings)}
-        |> put_present("id", normalize_id(Map.get(step, "id", Map.get(step, :id))))
-        |> put_present(
-          "description",
-          normalize_description(Map.get(step, "description", Map.get(step, :description)))
-        )
-        |> put_present(
-          "enabled",
-          normalize_enabled(Map.get(step, "enabled", Map.get(step, :enabled)))
-        )
-        |> put_present(
-          "on_error",
-          normalize_policy(Map.get(step, "on_error", Map.get(step, :on_error)))
-        )
-        |> put_present("timeout_ms", Map.get(step, "timeout_ms", Map.get(step, :timeout_ms)))
-        |> put_present("steps", inline_steps(step, plugin))
+    case {kind(step), is_map(settings)} do
+      {{key, kind}, true} ->
+        normalized =
+          key
+          |> head(kind, stringify(settings))
+          |> put_present("id", normalize_id(Map.get(step, "id", Map.get(step, :id))))
+          |> put_present(
+            "description",
+            normalize_description(Map.get(step, "description", Map.get(step, :description)))
+          )
+          |> put_present(
+            "enabled",
+            normalize_enabled(Map.get(step, "enabled", Map.get(step, :enabled)))
+          )
+          |> put_present(
+            "on_error",
+            normalize_policy(Map.get(step, "on_error", Map.get(step, :on_error)))
+          )
+          |> put_present("timeout_ms", Map.get(step, "timeout_ms", Map.get(step, :timeout_ms)))
+          |> put_present("steps", inline_steps(step, kind))
+          # An editing document's parked steps (`Editing.Document`); a write
+          # refuses the key (`FlowCheck`).
+          |> put_present("parked_steps", parked_steps(step, kind))
 
-      {:ok, normalized}
-    else
-      :error
+        {:ok, normalized}
+
+      _other ->
+        :error
     end
   end
 
   def normalize(_step), do: :error
 
+  # Where the step names its kind: `"plugin"`, or `"type"` for a step of
+  # the language's own (`Node.typed_steps/0`). A step that names a typed
+  # kind as its plugin (a Continue stored the old way) keeps it there, for the
+  # write's check to refuse as an unknown plugin.
+  defp kind(step) do
+    plugin = Map.get(step, "plugin", Map.get(step, :plugin))
+    type = Map.get(step, "type", Map.get(step, :type))
+
+    cond do
+      is_binary(plugin) and plugin != "" -> {"plugin", plugin}
+      is_binary(type) and type in Node.typed_steps() -> {"type", type}
+      true -> nil
+    end
+  end
+
+  # A pivot has no settings; every other step has its own.
+  defp head("type", pivot, _settings) when pivot in ["continue", "upstream"],
+    do: %{"type" => pivot}
+
+  defp head(key, kind, settings), do: %{key => kind, "settings" => settings}
+
   # What an inline For each holds; `FlowCheck` checks it as nodes.
   defp inline_steps(step, "for_each"), do: Map.get(step, "steps", Map.get(step, :steps))
   defp inline_steps(_step, _plugin), do: nil
+
+  defp parked_steps(step, "for_each"), do: Map.get(step, "parked_steps")
+  defp parked_steps(_step, _plugin), do: nil
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
@@ -422,7 +452,7 @@ defmodule AlterneraProxy.Pipelines.Step do
   defp default_node_id(node, taken) do
     if is_map(node) and is_nil(id(node)) do
       base =
-        case AlterneraProxy.Pipelines.Node.type(node) do
+        case Node.type(node) do
           :step -> plugin(node)
           type -> Atom.to_string(type)
         end
@@ -473,7 +503,7 @@ defmodule AlterneraProxy.Pipelines.Step do
         :timeout_ms
       ])
 
-  defp plugin(%{} = step), do: Map.get(step, "plugin", Map.get(step, :plugin))
+  defp plugin(%{} = step), do: Node.step_kind(step)
   defp plugin(_step), do: nil
 
   defp stringify(%{} = map) when not is_struct(map),

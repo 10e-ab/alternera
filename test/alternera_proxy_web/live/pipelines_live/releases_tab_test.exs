@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
           name: "Tab #{System.unique_integer([:positive])}",
           host_pattern: "releases-tab.example.com",
           priority: 100,
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         tenant: tenant.id,
         actor: user
@@ -136,7 +136,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
               "settings" => %{"pipeline_id" => to_string(ctx.pipeline.id)}
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         tenant: ctx.tenant.id,
         actor: ctx.user

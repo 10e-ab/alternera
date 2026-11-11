@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsWrapperParametersTest do
   alias AlterneraProxy.TestHelpers
 
   @host "health.example.com"
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
   @health [%{"name" => "health", "required" => true, "type" => "json", "kind" => "inner"}]
 
   setup do

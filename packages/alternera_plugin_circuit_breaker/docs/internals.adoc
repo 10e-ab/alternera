@@ -65,7 +65,8 @@ anything else.
 `Plugins.CircuitBreaker` is a holding plugin (`use AlterneraProxy.Plugin,
 refuses: %{"circuit_open" => 503}`,
 xref:plugins.adoc#plugin-sdk-around-shape[`call/3` and `leave/3`]), and
-the same plugin is both the step and a container's wrapper. `init/1`
+the same plugin is both the step and a container's wrapper (a container
+stored as `%{"type" => "around", "plugin" => "circuit_breaker", "settings" => …}`). `init/1`
 takes the container's settings, refusing an unknown key by name, into
 `%{kind: :circuit_breaker, name:, settings:}`; `on_refusal` is the
 adapter's, taken off before. `call/3` builds the guard, named as a

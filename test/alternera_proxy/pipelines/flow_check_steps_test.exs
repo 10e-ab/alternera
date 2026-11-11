@@ -72,7 +72,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckStepsTest do
       ]
     }
 
-  defp continue, do: %{"id" => "next", "plugin" => "continue"}
+  defp continue, do: %{"id" => "next", "type" => "continue"}
 
   describe "accepted" do
     test "each way of reading an earlier step, across the sections" do

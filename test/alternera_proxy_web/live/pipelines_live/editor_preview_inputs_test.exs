@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewInputsTest do
     {:ok, conn: conn, tenant: tenant, pipeline: pipeline}
   end
 
-  defp continue, do: %{"id" => "continue", "plugin" => "continue", "settings" => %{}}
+  defp continue, do: %{"id" => "continue", "type" => "continue"}
 
   defp script(id, source, extra),
     do: %{

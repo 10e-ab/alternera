@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Pipelines.RecipeTest do
           - {to: {in: request_headers, name: X-Team}, value: shop}
   implementation:
     - id: upstream
-      plugin: upstream
+      type: upstream
   """
 
   @tests """

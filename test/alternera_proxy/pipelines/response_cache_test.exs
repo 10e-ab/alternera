@@ -30,7 +30,13 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheTest do
   defp pipeline(tenant, extra \\ %{}, sections \\ %{}) do
     cache =
       Map.merge(
-        %{"type" => "cache", "id" => "rc", "steps" => [%{"id" => "up", "plugin" => "upstream"}]},
+        %{
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{},
+          "id" => "rc",
+          "steps" => [%{"id" => "up", "type" => "upstream"}]
+        },
         extra
       )
 

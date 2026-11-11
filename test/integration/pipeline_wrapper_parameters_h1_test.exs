@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Integration.PipelineWrapperParametersH1Test do
 
   alias AlterneraProxy.Pipelines
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   defp path(operator, pattern),
     do: %{"type" => "path", "operator" => operator, "pattern" => pattern}
@@ -210,7 +210,7 @@ defmodule AlterneraProxy.Integration.PipelineWrapperParametersH1Test do
       priority: 100,
       conditions: [method("GET"), path("equals", "/up/v1/health")],
       before: [provide_unless_skip(~s|return {db = "up"}|)],
-      implementation: [%{"id" => "up", "plugin" => "upstream"}]
+      implementation: [%{"id" => "up", "type" => "upstream"}]
     })
 
     assert {:ok, response} = get(ctx, "/up/v1/health")

@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Pipelines.DefaultConventionsTest do
           host_pattern: api.shop.example
           implementation:
             - id: upstream
-              plugin: upstream
+              type: upstream
           """
         },
         actor: actor,

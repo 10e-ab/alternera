@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewContextTest do
         priority: 10,
         source_exchange_id: nil,
         context: [%{"name" => "request_id", "type" => "text"}],
-        implementation: [%{"id" => "next", "plugin" => "continue"}]
+        implementation: [%{"id" => "next", "type" => "continue"}]
       })
 
   defp endpoint(ctx),
@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewContextTest do
     owner =
       create_pipeline(ctx, %{
         context: [%{"name" => "own", "type" => "text"}],
-        implementation: [%{"id" => "next", "plugin" => "continue"}]
+        implementation: [%{"id" => "next", "type" => "continue"}]
       })
 
     refute has_element?(open(ctx, owner), "#pipeline-preview-context")

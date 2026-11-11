@@ -157,6 +157,25 @@ defmodule AlterneraProxy.Editing.DraftDiffTest do
     assert [%{"by" => "Bob"}] = DraftDiff.since_rebase(log)
   end
 
+  test "an around naming no holding plugin is diffed, not a crash" do
+    around = fn ttl ->
+      %{
+        "id" => "odd",
+        "type" => "around",
+        "plugin" => "no_such_plugin",
+        "settings" => %{"ttl" => ttl},
+        "steps" => [rewrite("inside")]
+      }
+    end
+
+    with_around = fn ttl -> %{base() | "before" => base()["before"] ++ [around.(ttl)]} end
+
+    assert Enum.any?(
+             DraftDiff.diff(with_around.(1), with_around.(2), []),
+             &(&1.node == "odd" and &1.kind == :changed)
+           )
+  end
+
   test "a change no entry explains has no one" do
     draft = apply!(base(), %{"type" => "set_meta", "field" => "name", "value" => "x"})
     assert [%{by: [], at: nil}] = DraftDiff.diff(base(), draft, [])

@@ -208,13 +208,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp cache_containers(lists) when is_map(lists) do
     for {node, _path} <- Node.flatten(stored_nodes(lists), ""),
         is_map(node),
-        StepAnalysis.response_cache?(node_get(node, "plugin")) or Node.type(node) == :cache,
+        StepAnalysis.response_cache?(Node.step_kind(node)) or Node.type(node) == :cache,
         id = Node.id(node),
         into: %{} do
       # A Response cache step keeps its key and store in its settings.
       response_settings = StepAnalysis.response_cache_settings(node)
       response_step? = response_settings != nil
-      source = response_settings || node
+      source = response_settings || Node.with_settings_inline(node)
 
       {id,
        %{
@@ -548,6 +548,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # upstream would be called (`finish_cascade/2`), and the response head
   # decides whether the upstream's response is kept (`record_pivot/3`).
   defp response_cache(node, path, identity) do
+    node = Node.with_settings_inline(node)
     response = node_get(node, "response") || %{}
     get = fn key, atom, default -> Map.get(response, key, Map.get(response, atom, default)) end
 
@@ -555,7 +556,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       type: :cache,
       id: Node.id(node) || path,
       path: path,
-      disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
+      disabled: Node.disabled?(node),
       waits?: false,
       key: node_get(node, "key") || CacheKey.default(),
       ttl: integer_setting(node_get(node, "ttl")),
@@ -663,22 +664,27 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         prepare_try(node, path, ctx, passed)
 
       :cache ->
-        prepare_cache(node, path, ctx, passed)
+        prepare_cache(Node.with_settings_inline(node), path, ctx, passed)
 
       guard when guard in [:throttle, :circuit_breaker] ->
-        prepare_guard(node, guard, path, ctx, passed)
+        prepare_guard(Node.with_settings_inline(node), guard, path, ctx, passed)
+
+      :around ->
+        # The save check refuses an around whose plugin holds nothing.
+        Logger.error("Pipeline around container names no holding plugin: #{inspect(node)}")
+        {unavailable_at(path, ctx, "around names no plugin that holds its steps"), passed}
     end
   end
 
   defp prepare_node(other, path, ctx, passed) do
     Logger.warning("Pipeline step is not an object: #{inspect(other)}")
+    {unavailable_at(path, ctx, "step is not an object"), passed}
+  end
 
-    step =
-      nil
-      |> unavailable(nil, nil, nil, ["step is not an object"])
-      |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
-
-    {step, passed}
+  defp unavailable_at(path, ctx, reason) do
+    nil
+    |> unavailable(nil, nil, nil, [reason])
+    |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
   end
 
   # A choice after a body step waits for the body (`waits?`): the head
@@ -837,7 +843,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        path: path,
        section: ctx.section,
        side: ctx.side,
-       disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
+       disabled: Node.disabled?(node),
        waits?: waits?,
        key: key,
        ttl: integer_setting(node_get(node, "ttl")),
@@ -912,7 +918,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
     settings = Map.put(settings, "name", name)
 
-    with {:ok, module} <- PluginRegistry.fetch(Atom.to_string(kind)),
+    with {:ok, module} <- PluginRegistry.fetch(Node.around_plugin(kind)),
          :ok <- without_exchange(module, settings),
          {:ok, opts} <- module.init(settings) do
       {module, opts}
@@ -971,8 +977,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp node_get(_other, _key), do: nil
 
   defp prepare_tree_step(node, path, ctx, passed) do
-    plugin_id = node["plugin"] || node[:plugin]
-    settings = node["settings"] || node[:settings] || %{}
+    plugin_id = Node.step_kind(node)
+    settings = Node.settings(node)
     step_id = Step.id(node)
 
     base =

@@ -64,7 +64,7 @@ defmodule AlterneraProxy.Pipelines.MatchTestAllowedMethodsTest do
           %{"type" => "path", "operator" => "regex", "pattern" => "/health$"},
           %{"type" => "method", "value" => "GET"}
         ],
-        implementation: [%{"id" => "continue", "plugin" => "continue", "settings" => %{}}]
+        implementation: [%{"id" => "continue", "type" => "continue"}]
       },
       %{
         name: "translate-sapi · GET /ping",

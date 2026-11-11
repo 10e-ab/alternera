@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Step
@@ -228,7 +229,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :implementation, {:array, :map} do
-        description ~s|Implementation: one pivot step, {"plugin": "continue"} or {"plugin": "upstream"} (optionally alone in a try), or the pipeline's own nodes that make the response; see The sections above. Omitted: [Upstream] when no reverse site's hostname matches the host (the forward proxy), [Continue] on a reverse site with an upstream, [] on a site with no upstream|
+        description ~s|Implementation: one pivot step, {"type": "continue"} or {"type": "upstream"} (optionally alone in a try), or the pipeline's own nodes that make the response; see The sections above. Omitted: [Upstream] when no reverse site's hostname matches the host (the forward proxy), [Continue] on a reverse site with an upstream, [] on a site with no upstream|
       end
 
       argument :after, {:array, :map} do
@@ -2012,15 +2013,17 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
     end)
   end
 
-  defp step_label(%{"plugin" => _id} = step) do
-    if Step.enabled?(step),
-      do: enabled_step_label(step),
-      else: enabled_step_label(step) <> " [disabled]"
+  defp step_label(step) do
+    cond do
+      Node.step_kind(step) == nil -> "invalid step"
+      Step.enabled?(step) -> enabled_step_label(step)
+      true -> enabled_step_label(step) <> " [disabled]"
+    end
   end
 
-  defp step_label(_step), do: "invalid step"
+  defp enabled_step_label(step) do
+    id = Node.step_kind(step)
 
-  defp enabled_step_label(%{"plugin" => id} = step) do
     prefix =
       case Step.id(step) do
         nil -> id
@@ -2028,7 +2031,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
     case StepKinds.fetch(id) do
-      {:ok, plugin} -> "#{prefix}: #{plugin.describe(step["settings"] || %{})}"
+      {:ok, plugin} -> "#{prefix}: #{plugin.describe(Node.settings(step))}"
       :error -> "#{prefix}: not installed"
     end
   end
@@ -2069,7 +2072,11 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       conditions_count: length(rule.conditions || []),
       steps: length(steps),
       plugins:
-        steps |> Enum.map(& &1["plugin"]) |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort(),
+        steps
+        |> Enum.map(&Node.step_kind/1)
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+        |> Enum.sort(),
       updated_at: rule.updated_at
     }
   end

@@ -104,8 +104,8 @@ defmodule AlterneraProxy.Pipelines.RunnerFlowTest do
         if String.downcase(to_string(key)) == name, do: value
       end)
 
-  defp continue(id \\ "next"), do: %{"id" => id, "plugin" => "continue"}
-  defp upstream(id \\ "upstream"), do: %{"id" => id, "plugin" => "upstream"}
+  defp continue(id \\ "next"), do: %{"id" => id, "type" => "continue"}
+  defp upstream(id \\ "upstream"), do: %{"id" => id, "type" => "upstream"}
 
   defp respond(id, status, body),
     do: %{

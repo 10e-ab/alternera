@@ -44,15 +44,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseCacheStreamingTest do
 
   defp pipeline!(tenant, cache_extra \\ %{}, sections \\ %{}) do
     cache =
-      Map.merge(
+      Map.update!(
         %{
-          "type" => "cache",
+          "type" => "around",
+          "plugin" => "response_cache",
+          "settings" => %{"store" => @store, "limits" => %{"spill_threshold_bytes" => 1024}},
           "id" => "rc",
-          "store" => @store,
-          "limits" => %{"spill_threshold_bytes" => 1024},
-          "steps" => [%{"id" => "up", "plugin" => "upstream"}]
+          "steps" => [%{"id" => "up", "type" => "upstream"}]
         },
-        cache_extra
+        "settings",
+        &Map.merge(&1, cache_extra)
       )
 
     Pipeline

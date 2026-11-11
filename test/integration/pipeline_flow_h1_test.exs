@@ -52,8 +52,8 @@ defmodule AlterneraProxy.Integration.PipelineFlowH1Test do
       }
     }
 
-  defp continue, do: %{"id" => "next", "plugin" => "continue"}
-  defp upstream, do: %{"id" => "upstream", "plugin" => "upstream"}
+  defp continue, do: %{"id" => "next", "type" => "continue"}
+  defp upstream, do: %{"id" => "upstream", "type" => "upstream"}
 
   defp onion(letter),
     do: [append_request(letter), continue(), append_response(String.downcase(letter))]

@@ -82,7 +82,7 @@ before:
       name: erp
       max_concurrent: 5
 implementation:
-  - plugin: upstream
+  - type: upstream
 after:
   - plugin: close
     id: erp-turn-close

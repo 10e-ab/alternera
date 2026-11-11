@@ -25,7 +25,7 @@ before:
           quantity: {type: integer, minimum: 1}
 implementation:
   - id: upstream
-    plugin: upstream
+    type: upstream
 on_error:
   - id: refuse
     plugin: respond

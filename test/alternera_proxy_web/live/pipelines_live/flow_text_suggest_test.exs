@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
           tenant_id: tenant.id,
           name: "Suggest #{System.unique_integer([:positive])}",
           host_pattern: "suggest-#{tenant.id}.example.com",
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id

@@ -45,7 +45,7 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
             "otherwise" => []
           }
         ],
-        implementation: [%{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
         after: [],
         on_error: []
       },
@@ -200,7 +200,7 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
             - to: {in: request_headers, name: X-Env}
               value: staging
         - id: loop
-          plugin: for_each
+          type: for_each
           configuration: {inline: true, items: "request.headers"}
           steps: []
       """
@@ -240,8 +240,8 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
     end
 
     test "a step without an id reads: the save gives it one" do
-      assert {:ok, %{"after" => [%{"plugin" => "upstream", "settings" => %{}} = step]}} =
-               PipelineText.parse("name: x\nafter:\n  - plugin: upstream\n")
+      assert {:ok, %{"after" => [%{"type" => "upstream"} = step]}} =
+               PipelineText.parse("name: x\nafter:\n  - type: upstream\n")
 
       refute Map.has_key?(step, "id")
     end
@@ -346,7 +346,7 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
           "catches" => []
         }
       ],
-      implementation: [%{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}],
+      implementation: [%{"id" => "upstream", "type" => "upstream"}],
       after: [],
       on_error: [],
       conditions: [%{"type" => "path", "operator" => "starts_with", "value" => "/a"}],
@@ -401,7 +401,7 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
                 then: continue
         implementation:
           - id: upstream
-            plugin: upstream
+            type: upstream
         parameters:
           - {name: customer, type: string}
         labels: {team: shop, host: a.example}

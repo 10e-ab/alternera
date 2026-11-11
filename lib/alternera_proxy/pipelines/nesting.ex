@@ -467,9 +467,16 @@ defmodule AlterneraProxy.Pipelines.Nesting do
       :step -> writes(node, at, place)
       :choice -> parts_writes(node, "branches", at, place)
       :try -> parts_writes(node, "catches", at, place)
-      :cache -> node |> Map.take(["key", "skip_lookup_when", "store_when"]) |> writes(at, place)
-      guard when guard in [:throttle, :circuit_breaker] -> []
+      :cache -> cache_writes(node, at, place)
+      guard when guard in [:throttle, :circuit_breaker, :around] -> []
     end
+  end
+
+  defp cache_writes(node, at, place) do
+    node
+    |> Node.settings()
+    |> Map.take(["key", "skip_lookup_when", "store_when"])
+    |> writes(at ++ ["settings"], place)
   end
 
   defp parts_writes(node, key, at, place) do

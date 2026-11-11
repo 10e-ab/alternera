@@ -672,7 +672,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
         name: "slow",
         host_pattern: "127.0.0.1",
         enabled: true,
-        implementation: [%{"id" => "upstream", "plugin" => "upstream"}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
         on_error: [
           %{
             "plugin" => "respond",

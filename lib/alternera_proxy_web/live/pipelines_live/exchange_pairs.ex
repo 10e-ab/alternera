@@ -564,7 +564,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
       openers:
         for(
           {node, "before/" <> _rest} <- walked,
-          opener?(node["plugin"]),
+          opener?(Node.step_kind(node)),
           do: {ref.(node["id"]), node["id"] || ""}
         ),
       after:
@@ -573,21 +573,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
           is_map(node),
           do:
             {ref.(node["id"]),
-             if(Node.type(node) == :step and close?(node["plugin"]),
+             if(Node.type(node) == :step and close?(Node.step_kind(node)),
                do: close_of(node["settings"])
              )}
         ),
       closes_elsewhere:
         for(
           {node, path} <- walked,
-          close?(node["plugin"]),
+          close?(Node.step_kind(node)),
           not top_after?(path),
           do: ref.(node["id"])
         ),
       misplaced:
         for(
           {node, path} <- walked,
-          opener?(node["plugin"]),
+          opener?(Node.step_kind(node)),
           not opener_place?(parent_list(path)),
           do: ref.(node["id"])
         )

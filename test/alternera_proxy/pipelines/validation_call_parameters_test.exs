@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
 
   alias AlterneraProxy.Pipelines.Validation
 
-  @continue %{"id" => "next", "plugin" => "continue"}
+  @continue %{"id" => "next", "type" => "continue"}
 
   @greeting [
     %{"name" => "name", "required" => true, "description" => "the name to greet"},

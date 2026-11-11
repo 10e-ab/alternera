@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Pipelines.ApiActionsPreviewTest do
   }
 
   # The pivot that sends the request on to the upstream.
-  @upstream %{"id" => "upstream", "plugin" => "upstream"}
+  @upstream %{"id" => "upstream", "type" => "upstream"}
 
   setup do
     tenant = TestHelpers.create_tenant()

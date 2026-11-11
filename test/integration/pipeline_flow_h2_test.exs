@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
       }
     }
 
-  defp continue, do: %{"id" => "next", "plugin" => "continue"}
+  defp continue, do: %{"id" => "next", "type" => "continue"}
 
   defp onion(letter),
     do: [append_request(letter), continue(), append_response(String.downcase(letter))]
@@ -153,7 +153,7 @@ defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
       })
     end
 
-    lost.("up", "/up", [%{"id" => "up", "plugin" => "upstream"}])
+    lost.("up", "/up", [%{"id" => "up", "type" => "upstream"}])
     lost.("cont", "/cont", [continue()])
 
     site
@@ -179,7 +179,7 @@ defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
       }
     ])
 
-    add(ctx, "U", 100, "/forwarded", [%{"id" => "upstream", "plugin" => "upstream"}])
+    add(ctx, "U", 100, "/forwarded", [%{"id" => "upstream", "type" => "upstream"}])
 
     {sock, ps} = h2_connect(ctx.tls_port, ctx.host)
     pair = H2HpackCodecPair.new(4096, 4096)

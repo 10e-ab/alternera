@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
             name: "Scopes #{System.unique_integer([:positive])}",
             host_pattern: "scopes-#{System.unique_integer([:positive])}.example.com",
             priority: 50,
-            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
           },
           attrs
         ),

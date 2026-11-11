@@ -192,7 +192,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
       %{
         on_error: [],
         before: [],
-        implementation: [%{"id" => "continue", "plugin" => "continue"}],
+        implementation: [%{"id" => "continue", "type" => "continue"}],
         after: [],
         deadline_ms: 5
       },
@@ -427,15 +427,16 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     assert {:ok, _} = PipelineProfiles.install(tenant_id, "upstream", "interpreted")
     assert {:ok, _} = PipelineProfiles.install(tenant_id, "response_cache", "interpreted")
 
-    assert {[], [%{"id" => "upstream", "plugin" => "upstream"}], []} =
+    assert {[], [%{"id" => "upstream", "type" => "upstream"}], []} =
              implementation.("upstream")
 
     assert {[],
             [
               %{
-                "type" => "cache",
-                "ttl" => 300,
-                "steps" => [%{"id" => "upstream", "plugin" => "upstream"}]
+                "type" => "around",
+                "plugin" => "response_cache",
+                "settings" => %{"ttl" => 300},
+                "steps" => [%{"id" => "upstream", "type" => "upstream"}]
               }
             ], []} = implementation.("response_cache")
 

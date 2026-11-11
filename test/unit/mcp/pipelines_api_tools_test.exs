@@ -79,7 +79,7 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
         exchange_id: exchange.id,
         host_pattern: "preview.example.test",
         before: [@header],
-        implementation: [%{"plugin" => "upstream"}]
+        implementation: [%{"type" => "upstream"}]
       }
 
       assert {:ok, result} = run(:preview_pipeline, args, tenant, :log_viewer)
@@ -161,7 +161,7 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
         name: "v",
         host_pattern: "a.example.com",
         before: [@header],
-        implementation: [%{"plugin" => "upstream"}],
+        implementation: [%{"type" => "upstream"}],
         after: [bad]
       }
 

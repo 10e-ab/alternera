@@ -78,7 +78,13 @@ defmodule AlterneraProxy.Pipelines.RaisesTest do
         "before" => [
           step("turn", "throttle", %{"calls" => 5, "per_ms" => 1000}),
           step("breaker", "circuit_breaker", %{"on_refusal" => "skip_to_after"}),
-          %{"id" => "cb", "type" => "circuit_breaker", "steps" => []}
+          %{
+            "id" => "cb",
+            "type" => "around",
+            "plugin" => "circuit_breaker",
+            "settings" => %{},
+            "steps" => []
+          }
         ]
       }
 
@@ -94,7 +100,14 @@ defmodule AlterneraProxy.Pipelines.RaisesTest do
         "before" => [
           step("soft", "validate", %{}, %{"on_error" => "continue"}),
           step("off", "fail", %{"type" => "never"}, %{"enabled" => false}),
-          %{"id" => "c", "type" => "cache", "enabled" => false, "steps" => [step("in", "fail")]}
+          %{
+            "id" => "c",
+            "type" => "around",
+            "plugin" => "response_cache",
+            "settings" => %{},
+            "enabled" => false,
+            "steps" => [step("in", "fail")]
+          }
         ],
         "on_error" => [step("err", "fail", %{"type" => "in_on_error"})]
       }

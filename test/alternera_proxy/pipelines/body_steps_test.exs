@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Pipelines.BodyStepsTest do
     "plugin" => "rewrite",
     "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-tag" => "1"}}]}
   }
-  @upstream %{"id" => "upstream", "plugin" => "upstream", "settings" => %{}}
+  @upstream %{"id" => "upstream", "type" => "upstream"}
 
   setup do
     {:ok,

@@ -39,24 +39,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGuardsTest do
           before: [
             %{
               "id" => "turns",
-              "type" => "throttle",
-              "name" => "partner",
-              "calls" => 25,
-              "per_ms" => 5000,
-              "max_concurrent" => 5,
+              "type" => "around",
+              "plugin" => "throttle",
+              "settings" => %{
+                "name" => "partner",
+                "calls" => 25,
+                "per_ms" => 5000,
+                "max_concurrent" => 5
+              },
               "steps" => [
                 %{"id" => "inner", "plugin" => "rewrite", "settings" => %{"rewrites" => []}}
               ]
             },
             %{
               "id" => "breaker",
-              "type" => "circuit_breaker",
+              "type" => "around",
+              "plugin" => "circuit_breaker",
+              "settings" => %{},
               "steps" => [
                 %{"id" => "inner-2", "plugin" => "rewrite", "settings" => %{"rewrites" => []}}
               ]
             }
           ],
-          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
         },
         authorize?: false,
         tenant: tenant.id
@@ -135,13 +140,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGuardsTest do
     assert has_element?(view, "#pipeline-flow-add-container-circuit_breaker", "Circuit breaker")
 
     view |> element("#pipeline-flow-add-container-throttle") |> render_click()
-    assert [%{"type" => "throttle", "steps" => []}] = draft_document(key)["after"]
+
+    assert [%{"type" => "around", "plugin" => "throttle", "settings" => %{}, "steps" => []}] =
+             draft_document(key)["after"]
 
     render_hook(view, "flow_add_at", %{"list" => "after", "index" => "1"})
     view |> element("#pipeline-flow-add-container-circuit_breaker") |> render_click()
 
-    assert [%{"type" => "throttle"}, %{"type" => "circuit_breaker", "steps" => []}] =
-             draft_document(key)["after"]
+    assert [
+             %{"type" => "around", "plugin" => "throttle"},
+             %{
+               "type" => "around",
+               "plugin" => "circuit_breaker",
+               "settings" => %{},
+               "steps" => []
+             }
+           ] = draft_document(key)["after"]
 
     # A step goes into its lane.
     render_hook(view, "flow_add_at", %{"list" => "after/1/circuit_breaker", "index" => "0"})
@@ -175,14 +189,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGuardsTest do
       "max_concurrent" => ""
     })
 
-    throttle = doc_node(key, "turns")
+    throttle = doc_node(key, "turns")["settings"]
     assert throttle["max_wait_ms"] == 2000
     refute Map.has_key?(throttle, "max_concurrent")
 
     view |> element("#pipeline-flow-edit-save") |> render_click()
 
-    assert [%{"type" => "throttle", "max_wait_ms" => 2000, "calls" => 25} = saved, _breaker] =
-             stored(tenant, pipeline).before
+    assert [
+             %{
+               "type" => "around",
+               "plugin" => "throttle",
+               "settings" => %{"max_wait_ms" => 2000, "calls" => 25} = saved
+             },
+             _breaker
+           ] = stored(tenant, pipeline).before
 
     refute Map.has_key?(saved, "max_concurrent")
   end
@@ -216,7 +236,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGuardsTest do
       "on" => %{"timeout" => "false"}
     })
 
-    breaker = doc_node(key, "breaker")
+    breaker = doc_node(key, "breaker")["settings"]
     assert breaker["failures"] == 3
     assert breaker["on"] == ["5xx", "connection", "tls"]
   end
@@ -233,14 +253,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGuardsTest do
       |> LazyHTML.from_fragment()
       |> LazyHTML.text()
 
-    assert text =~ "type: throttle"
-    assert text =~ "type: circuit_breaker"
+    assert text =~ "plugin: throttle"
+    assert text =~ "plugin: circuit_breaker"
     assert text =~ "max_concurrent: 5"
 
     changed =
       text
       |> String.replace("max_concurrent: 5", "max_concurrent: 7")
-      |> String.replace("type: circuit_breaker\n", "type: circuit_breaker\n    failures: 4\n")
+      |> String.replace(
+        ~r/plugin: circuit_breaker\n(\s+)configuration: \{\}\n/,
+        "plugin: circuit_breaker\n\\1configuration:\n\\1  failures: 4\n"
+      )
 
     view
     |> element("#pipeline-text")
@@ -248,8 +271,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGuardsTest do
 
     assert_push_event(view, "pipeline_text:diagnostics", %{diagnostics: []})
 
-    assert doc_node(key, "turns")["max_concurrent"] == 7
-    assert doc_node(key, "breaker")["failures"] == 4
+    assert doc_node(key, "turns")["settings"]["max_concurrent"] == 7
+    assert doc_node(key, "breaker")["settings"]["failures"] == 4
     assert [%{"plugin" => "rewrite"}] = doc_node(key, "breaker")["steps"]
   end
 end
