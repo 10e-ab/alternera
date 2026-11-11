@@ -392,5 +392,81 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypesTest do
         assert [%{"type" => "around", "plugin" => "response_cache"}] = implementation
       end
     end
+
+    test "a recipe is rewritten only when its new text holds the same pipeline", %{
+      tenant: tenant
+    } do
+      good = """
+      implementation:
+        - id: rates
+          type: cache
+          ttl: 60
+          steps:
+            - id: upstream
+              plugin: upstream
+      """
+
+      # The pattern also matches a line of a block scalar, which is no node.
+      odd = """
+      description: |
+        type: cache
+      implementation:
+        - id: upstream
+          plugin: upstream
+      """
+
+      loops = """
+      before:
+        - plugin: for_each
+          configuration:
+            inline: true
+            each:
+              in: request_body
+          steps:
+            - type: throttle
+              name: erp
+              calls: 5
+              steps:
+                - plugin: continue
+                  configuration: {}
+        - id: parked
+          plugin: for_each
+          configuration:
+            inline: false
+            pipeline_id: other
+          steps:
+            - plugin: request
+      """
+
+      [good_id, odd_id, loops_id] = Enum.map([good, odd, loops], &insert_recipe(tenant, &1))
+
+      assert %{recipes: 2} = @migration.run(Repo, :up)
+      assert recipe_text(loops_id) =~ "plugin: throttle"
+
+      assert recipe_text(good_id) =~ "plugin: response_cache"
+      assert recipe_text(odd_id) == odd
+    end
+  end
+
+  defp insert_recipe(tenant, text) do
+    id = Ecto.UUID.generate()
+    n = System.unique_integer([:positive])
+
+    Repo.query!(
+      "INSERT INTO pipeline_recipes (id, title, slug, description, pipeline_text, tests_text, tenant_id) " <>
+        "VALUES ($1, $2, $3, '', $4, '', $5)",
+      [Ecto.UUID.dump!(id), "Recipe #{n}", "recipe-#{n}", text, Ecto.UUID.dump!(tenant.id)]
+    )
+
+    id
+  end
+
+  defp recipe_text(id) do
+    %{rows: [[text]]} =
+      Repo.query!("SELECT pipeline_text FROM pipeline_recipes WHERE id = $1", [
+        Ecto.UUID.dump!(id)
+      ])
+
+    text
   end
 end

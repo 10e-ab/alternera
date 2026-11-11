@@ -42,8 +42,16 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
   context overrides are free text and are not rewritten; one that names
   an old form is logged.
 
+  A recipe's text is rewritten by pattern, so each rewrite is checked:
+  the new text must parse and hold what the old one does, converted as a
+  stored pipeline is. A recipe whose rewrite fails the check is left as
+  it was, and its id is logged for a hand fix.
+
   `down` writes the old forms back (a parked list returns under
-  `"steps"` with no flag).
+  `"steps"` with no flag), except in recipe texts, which keep the new
+  forms: the old code cannot import such a recipe until it is rewritten
+  by hand. A cache's `"enabled" => false` stays, which the old forms
+  read as well as `"disabled"`.
   """
 
   use Ecto.Migration
@@ -157,16 +165,80 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineNodeTypes do
     in_batches(repo, size, "pipeline_recipes", "pipeline_text", "TRUE", fn [id, text] ->
       converted = text(text, direction)
 
-      if converted != text do
-        repo.query!("UPDATE pipeline_recipes SET pipeline_text = $1 WHERE id = $2", [
-          converted,
-          id
-        ])
+      cond do
+        converted == text ->
+          false
 
-        true
+        not same_pipeline?(text, converted) ->
+          Logger.warning(
+            "Pipeline recipe #{uuid(id)}: rewriting its text would change what it holds, " <>
+              "so it was left in the old forms; rewrite it by hand"
+          )
+
+          false
+
+        true ->
+          repo.query!("UPDATE pipeline_recipes SET pipeline_text = $1 WHERE id = $2", [
+            converted,
+            id
+          ])
+
+          Logger.info("Pipeline recipe #{uuid(id)}: text rewritten in the new node forms")
+          true
       end
     end)
   end
+
+  # Whether `new` parses and holds what `old` does, converted as a stored
+  # pipeline is: the check on a text rewritten by pattern.
+  defp same_pipeline?(old, new) do
+    with {:ok, %{} = before} <- read_yaml(old),
+         {:ok, %{} = later} <- read_yaml(new) do
+      converted =
+        Enum.reduce(@sections, comparable(before), fn key, doc ->
+          case doc do
+            %{^key => list} when is_list(list) ->
+              Map.put(doc, key, list |> nodes(:up, :stored) |> comparable())
+
+            _other ->
+              doc
+          end
+        end)
+
+      converted == comparable(later)
+    else
+      _unreadable -> false
+    end
+  end
+
+  defp read_yaml(text) do
+    case YamlElixir.read_from_string(text) do
+      {:ok, doc} ->
+        {:ok, doc}
+
+      {:error, error} ->
+        Logger.warning("Pipeline recipe text does not parse: #{inspect(error)}")
+        :error
+    end
+  end
+
+  # The text's `configuration` as the stored `settings`, and no empty
+  # settings: what the conversion writes out and the text leaves out.
+  defp comparable(%{} = map) do
+    map
+    |> Enum.map(fn
+      {"configuration", value} -> {"settings", comparable(value)}
+      {key, value} -> {key, comparable(value)}
+    end)
+    |> Enum.reject(fn {key, value} -> key == "settings" and value == %{} end)
+    |> Map.new()
+  end
+
+  defp comparable(list) when is_list(list), do: Enum.map(list, &comparable/1)
+  defp comparable(other), do: other
+
+  defp uuid(<<_::128>> = id), do: Ecto.UUID.load!(id)
+  defp uuid(id), do: inspect(id)
 
   # The rows of `table` matching `where`, a batch at a time in id order,
   # so that no store is held in memory whole; `fun` says whether it
