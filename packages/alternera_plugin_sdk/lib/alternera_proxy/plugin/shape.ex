@@ -1,16 +1,14 @@
 defmodule AlterneraProxy.Plugin.Shape do
   @moduledoc """
-  What a host asks of a plugin whatever its shape. A plugin is written in
-  the plugin model, `call/3` (`Plugin.CallAdapter`), with `leave/3` when its
-  step holds something for the rest of the exchange; `:phases`, the phase
-  callbacks, is what plugins not yet ported to it still use, and goes once
-  none does.
+  What a host asks of a plugin. A plugin is written in the plugin model,
+  `call/3` (`Plugin.CallAdapter`), with `leave/3` when its step holds
+  something for the rest of the exchange.
 
   The step's opts are the plugin's own. What the model needs besides is the
   host's, kept beside them on the step: `extras/2`, from the stored
   settings, gives `%{signature: …}`, with `on_refusal: …` for a plugin that
   declares `refuses:`, `targets: rows` for one whose schema has a To list
-  (`Plugin.Targets`), and nil for a plugin of phases. The host passes those
+  (`Plugin.Targets`). The host passes those
   extras back to `run/6` and the answers below, and `init/2` or the
   plugin's `load/1` checks settings with the model's own keys taken off.
   """
@@ -20,7 +18,6 @@ defmodule AlterneraProxy.Plugin.Shape do
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Targets
 
-  @phases [:request, :request_body, :response, :response_body]
   @signature_flags [:exchange?, :neutral?, :follows?, :keeps_request_body?]
   @trait_flags [
     :any_phase?,
@@ -28,9 +25,11 @@ defmodule AlterneraProxy.Plugin.Shape do
     :stoppable?,
     :run_in_task?,
     :body_handles?,
-    :writes_url?
+    :writes_url?,
+    :tenant_vars?
   ]
 
+  @typedoc "The model's data beside a step's opts; nil where a host has none."
   @type extras ::
           nil
           | %{
@@ -39,33 +38,26 @@ defmodule AlterneraProxy.Plugin.Shape do
               optional(:targets) => [Targets.row()]
             }
 
-  @doc "The plugin's shape."
-  @spec of(module()) :: :phases | :call
-  def of(module) do
-    if function_exported?(module, :__call__, 0), do: :call, else: :phases
-  end
-
   @doc "Whether the plugin's steps hold something for the rest of the exchange (`leave/3`)."
   @spec holds?(module()) :: boolean()
-  def holds?(module), do: of(module) == :call and module.__call__().holds?
+  def holds?(module), do: module.__call__().holds?
 
-  defp refuses?(module), do: of(module) == :call and module.__call__().refuses != %{}
+  @doc "Whether the plugin is declared `streams: true` (some of its steps may stream)."
+  @spec streams?(module()) :: boolean()
+  def streams?(module), do: Map.get(module.__call__(), :streams?, false) == true
+
+  defp refuses?(module), do: module.__call__().refuses != %{}
 
   @doc "The model's data for a step with these stored settings."
   @spec extras(module(), term()) :: extras()
   def extras(module, settings) do
-    cond do
-      of(module) == :phases ->
-        nil
+    if refuses?(module) do
+      {on_refusal, rest} = CallAdapter.pop_on_refusal(settings)
 
-      refuses?(module) ->
-        {on_refusal, rest} = CallAdapter.pop_on_refusal(settings)
-
-        %{signature: signature(module, rest), on_refusal: on_refusal}
-        |> with_targets(module, rest)
-
-      true ->
-        with_targets(%{signature: signature(module, settings)}, module, settings)
+      %{signature: signature(module, rest), on_refusal: on_refusal}
+      |> with_targets(module, rest)
+    else
+      with_targets(%{signature: signature(module, settings)}, module, settings)
     end
   end
 
@@ -115,63 +107,43 @@ defmodule AlterneraProxy.Plugin.Shape do
   @spec load(module(), term()) :: {:ok, term(), [map()]} | {:error, [String.t()]}
   def load(module, settings), do: Plugin.load_via_init(init(module, settings))
 
-  @doc "The phases the plugin may run in."
-  @spec phases(module()) :: [atom()]
-  def phases(module) do
-    cond do
-      of(module) == :phases -> Enum.filter(@phases, &function_exported?(module, &1, 3))
-      holds?(module) -> [:request]
-      # A streaming plugin's phase follows from its signature too: a step on
-      # its own body streams, one of its settings that touches no body
-      # (Transform's header to a variable) runs in a head phase.
-      true -> @phases
-    end
-  end
-
-  @doc "Whether the plugin may run in `phase`."
-  @spec phase?(module(), atom()) :: boolean()
-  def phase?(module, phase), do: phase in phases(module)
-
-  @doc "The phases the step needs, from its signature (or a plugin of phases' opts)."
+  @doc """
+  The phases the step needs, from its signature (that of empty settings
+  when `extras` is nil, as `run/6` takes it): the request head for a step
+  that holds.
+  """
   @spec requirements(module(), term(), extras()) :: [atom()]
-  def requirements(module, opts, extras) do
-    cond do
-      of(module) == :phases -> module.requirements(opts)
-      holds?(module) -> [:request]
-      match?(%{signature: _}, extras) -> Signature.requirements(extras.signature)
-      true -> []
-    end
+  def requirements(module, _opts, extras) do
+    if holds?(module),
+      do: [:request],
+      else: Signature.requirements((extras || extras(module, %{})).signature)
   end
 
   @doc """
   A boolean answer of the step (`exchange?`, `neutral?`, `follows?`,
-  `keeps_request_body?`, `any_phase?`, `stoppable?`, …). For a `call/3`
-  plugin the signature answers `neutral?`, `follows?` and
-  `keeps_request_body?`, which a plugin cannot override; its trait options
-  answer `any_phase?`, `body_required?`, `stoppable?`, `run_in_task?` and
-  `body_handles?` (`use AlterneraProxy.Plugin, stoppable: true`); and
-  `exchange?` is the signature's or the `exchange: true` option. A plugin
-  of phases answers through its own callback; anything without an answer
-  is false.
+  `keeps_request_body?`, `any_phase?`, `stoppable?`, …). The signature
+  answers `neutral?`, `follows?` and `keeps_request_body?`, which a plugin
+  cannot override; its trait options answer `any_phase?`,
+  `body_required?`, `stoppable?`, `run_in_task?`, `body_handles?`,
+  `writes_url?` and `tenant_vars?` (`use AlterneraProxy.Plugin, stoppable:
+  true`); and `exchange?` is the signature's or the `exchange: true`
+  option. Any other name is false.
   """
   @spec flag(module(), atom(), term(), extras()) :: boolean()
-  def flag(module, name, opts, extras) do
-    case {of(module), extras} do
-      {:call, extras} when name == :exchange? ->
+  def flag(module, name, _opts, extras) do
+    cond do
+      name == :exchange? ->
         trait?(module, :exchange?) or
           (match?(%{signature: _}, extras) and Signature.exchange?(extras.signature))
 
-      {:call, %{signature: signature}} when name in @signature_flags ->
-        apply(Signature, name, [signature]) == true
+      name in @signature_flags ->
+        match?(%{signature: _}, extras) and apply(Signature, name, [extras.signature]) == true
 
-      {:call, nil} when name in @signature_flags ->
-        false
-
-      {:call, _extras} when name in @trait_flags ->
+      name in @trait_flags ->
         trait?(module, name)
 
-      _other ->
-        function_exported?(module, name, 1) and apply(module, name, [opts]) == true
+      true ->
+        false
     end
   end
 
@@ -180,24 +152,15 @@ defmodule AlterneraProxy.Plugin.Shape do
   @doc "Runs the step in `phase`: a head or a body, its opts, its extras, its context."
   @spec run(module(), atom(), term(), term(), extras(), map()) :: term()
   def run(module, phase, arg, opts, extras, context) do
-    case of(module) do
-      :phases ->
-        apply(module, phase, [arg, opts, context])
+    extras = extras || extras(module, %{})
 
-      :call ->
-        extras = extras || extras(module, %{})
-
-        if phase in [:request, :response],
-          do: CallAdapter.head(module, arg, opts, extras, context),
-          else: CallAdapter.body(module, arg, opts, extras, context)
-    end
+    if phase in [:request, :response],
+      do: CallAdapter.head(module, arg, opts, extras, context),
+      else: CallAdapter.body(module, arg, opts, extras, context)
   end
 
-  @doc "Gives back what a step held (`Plugin.Provisional.Hold`)."
+  @doc "Gives back what a step held (`Plugin.Provisional.Hold`), through its `leave/3`."
   @spec release(module(), term(), term(), map()) :: :ok | {:ok, map()} | tuple()
-  def release(module, held, outcome, context) do
-    if of(module) == :call,
-      do: CallAdapter.release(module, held, outcome, context),
-      else: module.release(held, outcome, context)
-  end
+  def release(module, held, outcome, context),
+    do: CallAdapter.release(module, held, outcome, context)
 end

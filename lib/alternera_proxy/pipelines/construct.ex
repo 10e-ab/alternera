@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Pipelines.Construct do
   @moduledoc """
   A pipeline construct: a node of the pipeline language that runs as a
   step but is no plugin. The runner runs it itself (`Pipelines.Runner`), so
-  it has no phase callbacks and no `call/3`, and `Plugin.Shape` is never
+  it has no `call/3`, and `Plugin.Shape` is never
   asked about it. The five are in `Pipelines.Constructs`:
 
     * Call and For each, which run another pipeline (`call_pipeline`,

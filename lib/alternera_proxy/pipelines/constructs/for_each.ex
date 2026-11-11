@@ -246,7 +246,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   end
 
   # One that reads a step output or a variable runs after the body step before it
-  # (`AlterneraProxy.Plugin`'s `follows?/1`), as a Request step does.
+  # (`Plugin.Signature.follows?/1`), as a Request step does.
   @impl true
   def follows?(%{direction: direction} = opts) do
     reads_steps?(opts) and

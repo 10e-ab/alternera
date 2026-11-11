@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
-  A `call/3` plugin states what its signature cannot derive with seven
+  A plugin states what its signature cannot derive with eight
   trait options, each `true` or `false` (the default): `any_phase:` (the
   step runs wherever the walk reaches it, a bodiless body phase included),
   `body_required:` (it runs, to fail, on a body that could not be held),
@@ -34,7 +34,9 @@ defmodule AlterneraProxy.Plugin do
   (a body held in a file reaches it as a handle), `exchange:` (it reads
   the exchange as a whole, beyond its signature) and `writes_url:` (it may
   write the request's URL, `url` and its parts; without it such a write
-  fails the step `invalid_result`). The step's phase,
+  fails the step `invalid_result`) and `tenant_vars:` (it reads the
+  tenant's variables by a name it only knows when it runs, a script's
+  `tenant.var/1`, so the runner loads them for every step of it). The step's phase,
   `neutral?` and `follows?` come from its signature and have no option; a
   step whose signature touches nothing runs in its side's head phase.
   `sdk` is the major version of this contract the plugin was written
@@ -86,7 +88,7 @@ defmodule AlterneraProxy.Plugin do
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
       `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
-      `body_handles:`, `exchange:` and `writes_url:` today, each `false` by default;
+      `body_handles:`, `exchange:`, `writes_url:` and `tenant_vars:` today, each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets
@@ -126,16 +128,13 @@ defmodule AlterneraProxy.Plugin do
       refuses one built under another).
 
   `Plugin.Shape` and `Plugin.CallAdapter` are the host's, not the
-  contract. The phase callbacks (`request/3` and its siblings, the trait
-  callbacks, the `stream_*` ones) are what plugins not yet ported to the
-  model still use; they go before the first release, the one exception to
-  these rules. Anything else that cannot be done within them is a new
+  contract. Anything that cannot be done within these rules is a new
   major.
 
   ## Trust
 
-  A plugin is trusted like a dependency. Its phases run in the exchange's
-  own process (or a task of it), with the exchange's view, the tenant's
+  A plugin is trusted like a dependency. Its steps run in the exchange's
+  own process (or a task of it), with its inputs, the tenant's
   variables (names of the secrets, never their values:
   `Pipelines.TenantVars.for_step/1`) and everything the BEAM lets a module
   do. The runner contains a *fault* — a raise, throw or exit is a
@@ -174,41 +173,31 @@ defmodule AlterneraProxy.Plugin do
   step's outcome (`skipped_entries`). The default calls `init/1` and skips
   nothing; a plugin whose settings hold separable entries overrides it.
 
-  The four phases are optional. `request/3` and `response/3` see the message
-  head and return it, changed or not, with optional `directives` (handling
-  instructions for the forwarder) and a `summary` for the execution record,
-  or `{:skip, reason}` to leave it and be recorded as skipped.
-  A phase runs for a step only when the plugin exports it and
-  `requirements/1` names it for the step's settings: a forwarder rebuilds a
-  response head or holds a body only when some step asks it to, and a
-  plugin that works on either side runs on the one its settings pick. The
-  default `requirements/1` names `:request` when the plugin exports
-  `request/3`, and nothing otherwise. Body phases get the decoded body, and
-  only when the forwarder could hold it within the tenant's caps. Their
-  context also carries `content_type`: the `Content-Type` header value of
-  the message the body belongs to, or nil (as an earlier body step left
-  it). A body phase changes no other header, but it may set that one: it
-  returns `{:ok, body, summary, %{content_type: value}}`, and the
-  forwarder sends the message with `Content-Type: value` in place of the
-  one it had (the header's name keeps its case; without one, it is
-  added). The runner checks the value (`check_content_type/1`): one that
-  is not a valid single header value fails the step and leaves the body
-  as it was. Of several steps, the last one to set it wins, and each
-  later step's context sees it. `%{}` or a nil `content_type` changes
-  nothing.
+  `call/3` is the step's work (`Plugin.CallAdapter`): it reads the
+  exchange through `Plugin.Inputs` and returns what it writes. It is the
+  one callback every plugin defines. Where it runs follows from its
+  `Plugin.Signature`: the phase its reads and writes need (a step on its
+  side's body runs in the body phase, any other in the head), the request
+  head for a step that holds (`leave/3`). The runner asks for a response
+  head or a held body only when some step needs it. A body step gets the
+  decoded body, and only when the forwarder could hold it within the
+  tenant's caps; its context also carries `content_type`, the
+  `Content-Type` value of the message the body belongs to, or nil. A step
+  that writes that header with the body sends the message with it in place
+  of the one it had; the runner checks the value (`check_content_type/1`),
+  and one that is not a valid single header value fails the step.
 
   ## Answers and failures
 
-  A phase may answer the exchange itself: `{:respond, answer, extras}`,
+  A step may answer the exchange itself: `{:respond, answer, writes}`,
   `answer` being `%{status, headers, body, content_type}` (headers a list
   of `{name, value}`). The runner checks it (`Runner.check_answer/1`) and
   ends the section: the codec serves the answer instead of contacting the
-  upstream (a request phase) or in place of the upstream's response (a
-  response phase). A phase may fail on purpose with `{:error, type,
-  message}` or `{:error, type, message, status}`: `type` is a slug
-  (`Plugin.Error.valid_type?/1`), `status` the status the error asks an
-  answer to have. In place of the status, a map `%{status:, target:,
-  outputs:, header_vars:}` also names what in the request the error is
+  upstream (on the request side) or in place of the upstream's response
+  (on the response side). A step may fail on purpose with `{:error, type,
+  message}`: `type` is a slug (`Plugin.Error.valid_type?/1`). A map
+  (`t:call_failure/0`) adds `status`, the status the error asks an answer
+  to have, and names what in the request the error is
   about (`error.target`, a Fail step's `error_target`) and hands the
   error what the step's To rows selected
   from the result that failed (`error.outputs`,
@@ -222,11 +211,11 @@ defmodule AlterneraProxy.Plugin do
   `calls` the calls it made (each a map, as a Request step's summary
   lists them), which stay on the failed step's summary.
   `retry_after_ms` is when a refused call may try again (a throttle's or
-  a circuit breaker's): the error answer's `Retry-After`. A phase may end the walk
+  a circuit breaker's): the error answer's `Retry-After`. A step may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
   call the pipeline runs in, or the end of its side outside one.
 
-  `AlterneraProxy.Pipelines.Runner` is the only caller of the phases. It
+  `AlterneraProxy.Pipelines.Runner` is the only caller of `call/3`. It
   catches around each call, so a plugin may raise, throw or exit: that is
   a failure of type `crashed`, and a result outside the contract
   (`{:halt, …}` included) one of type `invalid_result`. A failure is
@@ -236,7 +225,7 @@ defmodule AlterneraProxy.Plugin do
   `load/1` that raises, throws or exits makes its step unavailable: logged,
   never run, and the pipeline's other steps still run and compile.
 
-  The context of every phase carries `:section` (`:flow` or `:on_error`),
+  The context of every step carries `:section` (`:flow` or `:on_error`),
   `:side` (`:request` above the flow's pivot and in a flow without one,
   `:response` below it; On error's is the side of the error it handles),
   `:path` (the step's place in the tree),
@@ -258,37 +247,31 @@ defmodule AlterneraProxy.Plugin do
   trace and secret token from, `Plugin.Provisional.Credentials` a token
   fetch's trace and `Plugin.Provisional.Identity` the sign-in, whether or
   not the step uses the exchange (a
-  step reads the exchange through `:view`, `exchange?/1`), and the module
+  step reads the exchange through its inputs), and the module
   whose step runs, the only plugin whose upstream its calls may reach.
 
-  Three optional callbacks describe a plugin to the runner and the editor:
-  `any_phase?/1` (the step answers or fails where the walk reaches it: in
-  a catch or On error it runs in whichever phase the error happened in;
-  Respond and Fail), `neutral?/1` (the step reads no body and writes only
-  the exchange's variables, so it can run in either phase of its side: in
-  a choice that waits for the body it runs in the body phase, in a catch or
-  On error in the phase of the error, in a called pipeline in the phase
-  the Call step first runs in; Script, Transform and Request with such
-  settings), `stoppable?/1` (the step stops itself at `time_left_ms` and
-  fails with `timeout` as an ordinary step failure, so its error policy,
-  a try and On error apply: Script, Call, For each and Request. Any other
+  The trait options describe a plugin to the runner and the editor:
+  `any_phase:` (the step answers or fails where the walk reaches it: in a
+  catch or On error it runs in whichever phase the error happened in;
+  Respond and Fail), `stoppable:` (the step stops itself at
+  `time_left_ms` and fails with `timeout` as an ordinary step failure, so
+  its error policy, a try and On error apply: Script and Request. Any other
   step is stopped at its time left by a kill of the process running the
   decision, which fails the request with `timeout` naming the step and
-  runs no policy or handler. The catalogue asks with `%{}` for the
-  options, since it has no prepared settings: the answer must not depend
-  on them), `calls/1` (the pipelines the step calls, for the editor's
-  cycle note) and `run_in_task?/1` (the step waits on I/O: the runner runs
-  it in a task of its own and kills the task at the step's time left, so
-  the step is stopped, not waited for; the Request step).
-
-  `body_handles?/1` (optional, false when absent) says the step takes the
-  bodies as the runner holds them, `Plugin.Body` handles in memory or
-  in a file, instead of binaries: its body phase gets the body as a
-  handle, its view's bodies are handles, and `Plugin.Location.read/2`
-  hands back a whole body held in a file as it is (a path reads it, at
-  most 16 MiB). The step may return the handle it got, unchanged. The
-  Request step says it, so a large source is sent from its file and never
-  read into the step's memory. Every other step gets binaries.
+  runs no policy or handler), `run_in_task:` (the step waits on I/O: the
+  runner runs it in a task of its own and kills the task at the step's
+  time left, so the step is stopped, not waited for; the Request step) and
+  `body_handles:` (the step takes the bodies as the runner holds them,
+  `Plugin.Body` handles in memory or in a file, instead of binaries, and
+  `Plugin.Location.read/2` hands back a whole body held in a file as it
+  is; the step may write back the handle it got, unchanged. The Request
+  step says it, so a large source is sent from its file and never read
+  into the step's memory). The signature answers `neutral?` (the step
+  reads no body and writes only the exchange's variables, so it can run in
+  either phase of its side: in a choice that waits for the body it runs in
+  the body phase, in a catch or On error in the phase of the error, in a
+  called pipeline in the phase the Call step first runs in), `follows?`
+  and `keeps_request_body?` (`Plugin.Signature`).
 
   ## Outputs and the To list
 
@@ -358,32 +341,29 @@ defmodule AlterneraProxy.Plugin do
   offers the plugin only there, and `Pipelines.Catalogue` reports it to
   the APIs.
 
-  `body_required?/1` (optional, false when absent) says a body step cannot
-  be left out: when the codec cannot hold the body (body transformations
+  `body_required: true` says a body step cannot be left out: when the codec cannot hold the body (body transformations
   off, over the cap, a coding it cannot decode) the step still runs, with
   an empty body and `:unheld` (the reason) in its context, and fails;
   any other body step is recorded as skipped (`Runner.run_body/6`).
 
   ## The exchange
 
-  A step that reads or writes other places of the exchange than the
-  message its phase hands it (a source and a target, `Plugin.Location`)
-  says so with `exchange?/1` for its prepared settings; the default is
-  false. Only then does its context carry `:view`, the
-  `t:AlterneraProxy.Plugin.Location.view/0` of the exchange as the earlier
-  steps left it: the request (as forwarded, in the later phases), the
-  response head, the bodies the forwarder holds and the exchange's
-  variables. The step reads its source with `Location.read/2` and returns
-  what it writes as `writes` in its extras, `[{location, value}]`, in
-  order. The runner writes them (`Location.write/3`) after the phase's own
-  result, and refuses a location the phase's direction may not write
-  (`Location.allowed/3`): any refused or failing write fails the step and
-  undoes its whole result. A `nil` value writes nothing. Variables are the
-  exchange's: set in one phase, they are in every later step's view.
+  A step reads the places of the exchange its signature names
+  (`Plugin.Location`) through `Plugin.Inputs`, as the earlier steps left
+  them: the request (as forwarded, in the later phases), the response
+  head, the bodies the forwarder holds and the exchange's variables. It
+  returns what it writes as `writes`, `[{location, value}]`, in order. The
+  runner writes them (`Location.write/3`) and refuses a location the
+  step's direction may not write (`Location.allowed/3`) or its signature
+  does not name: any refused or failing write fails the step and undoes
+  its whole result. A `nil` value writes nothing. Variables are the
+  exchange's: set in one phase, they are in every later step's inputs.
+  `exchange: true` gives a step the view of the whole exchange, beyond its
+  signature.
 
-  A step also returns what it produced as `values` in its extras, output
-  name to value (`%{"body" => …, "status" => 200, "headers" => %{…}}`), its
-  outputs whether or not a To row takes them. The runner keeps them in the
+  A step also returns what it produced as `outputs`, output name to value
+  (`%{"body" => …, "status" => 200, "headers" => %{…}}`), its outputs
+  whether or not a To row takes them. The runner keeps them in the
   exchange under the step's id (`Plugin.StepOutputs`), for the later
   steps of the same pipeline to read: the view's `:steps` (the current
   pipeline's outputs, by step id), `{"in": "steps"}` locations,
@@ -391,65 +371,44 @@ defmodule AlterneraProxy.Plugin do
   `body` and `outputs` only when a later step reads them, and fails the
   step with `step_output_too_large` when one is over the variable cap.
 
-  `follows?/1` (optional, false when absent) says a step reads a step
-  output or a variable, never its own body, and writes only exchange-level data
-  (variables) or, in an Implementation of own steps, the response it
-  makes, which is sent only when the request side ends: placed after a
-  body step it runs in the body phase, right after it, so it sees what
-  that step produced (`Pipelines.Runner`'s phase rule). Without it a head
-  step runs in the head phase, before every body step of its side.
-
-  A response step that reads the request body says so with the optional
-  `keeps_request_body?/1`: the forwarder then keeps the request body, as
-  forwarded, until the response (`Pipelines.Runner.keep_request_body?/1`),
-  and the view of the response phases carries it. Without one, the
-  response phases' view has no request body.
+  A step whose signature reads a step output or a variable, never its own
+  body, and writes only exchange-level data follows (`follows?`): placed
+  after a body step it runs in the body phase, right after it, so it sees
+  what that step produced (`Pipelines.Runner`'s phase rule). Without it a
+  head step runs in the head phase, before every body step of its side. A
+  response step whose signature reads the request body keeps it
+  (`keeps_request_body?`): the forwarder keeps the request body, as
+  forwarded, until the response (`Pipelines.Runner.keep_request_body?/1`).
 
   ## Streaming steps
 
   A body step normally gets the whole body, so the forwarder holds it
-  until the steps ran. `streams?/1` (optional) says a step can work on the
-  body as it passes instead: `true`, or `{:holds, reason}`, a short reason
-  the editor and the validation output show; a plugin that does not
-  export it holds, `"not streamable"` (`streams/2`). A step that answers
-  `true` is a filter of three callbacks, run in the forwarder's own process
-  in the order the steps are walked, each one's output the next one's
-  input:
+  until the steps ran. A plugin declared with `streams: true` can work on
+  the body as it passes instead: its `call/3` answers `{:stream, first,
+  {filter, state}, writes}`, `filter` a `Plugin.BodyFilter` module whose
+  `chunk/2` sees each piece of the decoded body and whose `finish/1` the
+  last, run in the forwarder's own process in the order the steps are
+  walked, each one's output the next one's input. Its optional
+  `stream_hold/1` names, for prepared settings, a reason a step must hold
+  the body (`streams/2` answers `{:holds, reason}`); the editor and the
+  validation output show it. `writes` may set the message's
+  `Content-Type`, nothing else. The filter's optional `abort/2` frees
+  what it holds when the stream ends before its finish; one that raises
+  is logged.
 
-    * `stream_init(opts, context)`: once, before the first byte, with the
-      context a body step gets (`content_type`, the view for an
-      `exchange?/1` step without its bodies, tenant variables). Returns
-      `{:ok, first, state}`, `first` the iodata to send before the body
-      (`[]` for nothing), `{:ok, first, state, %{content_type: value}}` to
-      send the message with that `Content-Type` (checked as a body phase's
-      is), or `{:skip, reason}` to take no part.
-    * `stream_chunk(chunk, state)`: for each piece of the decoded body, of
-      whatever size the socket or the frame gave; returns `{:ok, out,
-      state}`.
-    * `stream_finish(state)`: after the last piece; returns `{:ok, last,
-      summary}`, `summary` what the step's outcome records.
-    * `stream_abort(reason, state)` (optional): the stream ended before
-      `stream_finish/1`, for `reason` (a filter that failed, a client gone,
-      an upstream that broke off), so the filter frees what it holds. It
-      is called at most once, and never after a `stream_finish/1` that
-      answered `:ok` or a skip (one that failed is aborted with
-      `"failed"`); nothing depends on it: one that raises is logged.
-
-  `stream_chunk/2` and `stream_finish/1` may also return `{:error, type,
-  message}` when the filter cannot go on: `malformed_body` for a body
-  that turns out to be one it cannot read (JSON that breaks off partway),
-  which the side that sent it is blamed for, any other type for the step's
-  own failure (a Script's `each` that raised). The step fails with that
-  error, as a held step does; what went out cannot be taken back, so the
+  A filter's `chunk/2` and `finish/1` may answer `{:error, type, message}`
+  when it cannot go on: `malformed_body` for a body that turns out to be
+  one it cannot read (JSON that breaks off partway), which the side that
+  sent it is blamed for, any other type for the step's own failure. The
+  step fails with that error; what went out cannot be taken back, so the
   codec ends the body where it is and records the step failed
-  (`Pipelines.Runner.stream_failed/2`). A filter decides what it can
-  before it sends anything (a body that is not the shape it maps goes on
-  as it came). Any other return crashes the forwarder's process.
+  (`Pipelines.Runner.stream_failed/2`). Any other return crashes the
+  forwarder's process.
 
   A side's body streams only when every step the walk reaches in its body
-  phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held as
-  before and each step runs its `request_body/3` / `response_body/3`, so a
-  streaming plugin implements those too (the preview always runs them).
+  phase streams (`Pipelines.Runner.plan_body/3`); otherwise it is held,
+  and the adapter feeds the held body through the same filter in pieces
+  (`context.body_held?` is then true).
 
   `settings_schema/0` describes the settings `init/1` takes, as plain data
   (`t:schema_field/0`): the `reference-plugins` page of the user guide is
@@ -470,7 +429,7 @@ defmodule AlterneraProxy.Plugin do
   and puts them in the context as `:tenant_vars` (and on the view as
   `tenant_vars`, for `Plugin.Template.resolve/3`). A step that reads
   variables by a name it only knows when it runs (a script's
-  `tenant.var/1`) says so with the optional `tenant_vars?/1`.
+  `tenant.var/1`) says so with `tenant_vars: true`.
 
   The optional `exchange_templates/1` lists, for the stored settings, the
   texts the step resolves with `Plugin.Template.resolve/3`, each with a
@@ -495,7 +454,7 @@ defmodule AlterneraProxy.Plugin do
   with a computed type, a called pipeline's). A plugin without it is
   shown as raising types of its own, unnamed.
 
-  A plain reference resolves when the phase runs, never in `init/1` or
+  A plain reference resolves when the step runs, never in `init/1` or
   `load/1`. A secret reference is checked then and left as written: no
   step ever sees a secret's value, which goes in where the request is
   written to a socket (`Pipelines.WireSecrets`). A reference that does
@@ -504,9 +463,9 @@ defmodule AlterneraProxy.Plugin do
 
   ## Reserved
 
-  `{:halt, response, extras}`, a WebSocket-message phase and plugins not
-  compiled into the release are not part of the contract. The runner
-  treats a halt as an invalid result: answering is `{:respond, …}`.
+  A WebSocket-message phase and plugins not compiled into the release are
+  not part of the contract. Any result outside `call/3`'s fails the step
+  `invalid_result`: answering is `{:respond, …}`.
   """
 
   @typedoc "A step's settings as stored: string keys, JSON-safe."
@@ -552,18 +511,11 @@ defmodule AlterneraProxy.Plugin do
           optional(:large_body_recording) => :spill_to_file | :truncate
         }
 
-  @typedoc "Locations a step writes besides its phase's message (see \"The exchange\")."
+  @typedoc "Locations a step writes (see \"The exchange\")."
   @type writes :: [{AlterneraProxy.Plugin.Location.t(), term()}]
 
-  @type extras :: %{
-          optional(:directives) => directives(),
-          optional(:summary) => map(),
-          optional(:writes) => writes(),
-          optional(:values) => %{String.t() => term()}
-        }
-
   @typedoc """
-  An answer a step gives the exchange (`{:respond, answer, extras}`): its
+  An answer a step gives the exchange (`{:respond, answer, writes}`): its
   body a binary or a file (`Plugin.Body`, which the door streams and
   releases), and trailers sent after it.
   """
@@ -574,23 +526,6 @@ defmodule AlterneraProxy.Plugin do
           optional(:trailers) => [{String.t(), String.t()}],
           optional(:content_type) => String.t() | nil
         }
-
-  @type failure ::
-          {:error, atom() | String.t(), String.t()}
-          | {:error, atom() | String.t(), String.t(), 100..599}
-          | {:error, atom() | String.t(), String.t(),
-             %{
-               optional(:status) => 100..599 | nil,
-               optional(:target) => String.t() | nil,
-               optional(:on_purpose) => boolean(),
-               optional(:outputs) => map(),
-               optional(:header_vars) => map(),
-               optional(:request) => map(),
-               optional(:response) => map(),
-               optional(:outbound_us) => non_neg_integer(),
-               optional(:calls) => [map()],
-               optional(:retry_after_ms) => pos_integer() | nil
-             }}
 
   @typedoc """
   How a `call/3` step fails: a type (`Pipelines.Runner.Error`'s, or the
@@ -633,53 +568,10 @@ defmodule AlterneraProxy.Plugin do
   @type outputs :: %{String.t() => term()}
 
   @typedoc """
-  The results of a step that opens the rest of the exchange and of its
-  Close. `{:hold, held}`, in Before: the step holds `held`, a term of its
-  own, until its Close in After or the end of the exchange gives it back
-  through `c:AlterneraProxy.Plugin.Provisional.Hold.release/3`; the
-  three-element form adds a summary to the step's outcome (`held: true`
-  without one). `{:skip_to_after, type, message, refusal}`, in Before: the
-  step refused, the exchange is answered with the refusal's error answer
-  (`refusal` carries `status` and `retry_after_ms`) and After runs from
-  below the step's Close. The Close is no plugin: it is a node of the
-  pipeline language the runner runs itself, which gives back what the
-  step holds. The runner carries them out (`Pipelines.Runner`'s `held/3`,
-  `skipped_to_after/5`, `released/3`).
-  """
-  @type exchange_guard_result ::
-          {:hold, term()}
-          | {:hold, term(), map()}
-          | {:skip_to_after, atom() | String.t(), String.t(), map()}
-
-  @typedoc """
   What `raises/1` answers: error types (slugs, `Plugin.Error.valid_type?/1`),
   and `:others` when the step may fail with types its settings do not name.
   """
   @type raises :: [String.t() | :others]
-
-  @type head_result ::
-          {:cont, map()}
-          | {:cont, map(), extras()}
-          | {:skip, atom() | String.t()}
-          | {:respond, answer(), extras()}
-          | {:return, term()}
-          | exchange_guard_result()
-          | failure()
-  @typedoc "What a body phase may change besides the body."
-  @type body_extras :: %{
-          optional(:content_type) => String.t() | nil,
-          optional(:writes) => writes(),
-          optional(:values) => %{String.t() => term()}
-        }
-
-  @type body_result ::
-          {:ok, binary(), map()}
-          | {:ok, binary(), map(), body_extras()}
-          | {:skip, atom() | String.t()}
-          | {:skip, atom() | String.t(), %{content_type: String.t()}}
-          | {:respond, answer(), map()}
-          | {:return, term()}
-          | failure()
 
   @type metadata :: %{
           required(:id) => String.t(),
@@ -781,42 +673,17 @@ defmodule AlterneraProxy.Plugin do
   @callback migration_guides() :: String.t() | nil
   @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
   @callback load(settings()) :: {:ok, opts(), skipped :: [String.t()]} | {:error, [String.t()]}
-  @callback requirements(opts()) :: [phase()]
-  @callback request(map(), opts(), context()) :: head_result()
-  @callback response(map(), opts(), context()) :: head_result()
-  @callback request_body(binary(), opts(), context()) :: body_result()
-  @callback response_body(binary(), opts(), context()) :: body_result()
   # The step editor for the plugin's settings (`t:editor/0`).
   @callback editor() :: editor()
   @callback describe(settings()) :: String.t()
   @callback settings_schema() :: [schema_field()]
-  @callback exchange?(opts()) :: boolean()
-  @callback keeps_request_body?(opts()) :: boolean()
-  @callback any_phase?(opts()) :: boolean()
-  @callback neutral?(opts()) :: boolean()
-  @callback follows?(opts()) :: boolean()
-  @callback stoppable?(opts()) :: boolean()
   @callback calls(opts()) :: [String.t()]
   @callback sides() :: [:request | :response | :on_error | :pivot]
-  @callback body_required?(opts()) :: boolean()
-  @callback run_in_task?(opts()) :: boolean()
-  @callback body_handles?(opts()) :: boolean()
-  @callback streams?(opts()) :: true | {:holds, String.t()}
-  @callback stream_init(opts(), context()) ::
-              {:ok, iodata(), term()}
-              | {:ok, iodata(), term(), %{content_type: String.t()}}
-              | {:skip, atom() | String.t()}
-  @callback stream_chunk(binary(), term()) ::
-              {:ok, iodata(), term()} | {:error, atom() | String.t(), String.t()}
-  @callback stream_finish(term()) ::
-              {:ok, iodata(), map()} | {:error, atom() | String.t(), String.t()}
-  @callback stream_abort(reason :: String.t(), term()) :: :ok
   @callback side_effect?() :: boolean()
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
   @callback templates(settings()) :: [{String.t(), :plain | :secret}]
   @callback exchange_templates(settings()) :: [{label :: String.t(), text :: String.t()}]
-  @callback tenant_vars?(opts()) :: boolean()
   @callback outputs() :: [output()]
   @callback raises(settings()) :: raises()
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
@@ -825,9 +692,11 @@ defmodule AlterneraProxy.Plugin do
   The step's work, inputs in and writes out (`Plugin.CallAdapter`): it reads
   through `Plugin.Inputs` and returns the `{location, value}` pairs the
   runner writes, an answer, a hold (a plugin with `leave/3`) or a refusal
-  (one of the types `refuses:` declares). A plugin that defines it gets its
-  phase, and the callbacks its `Plugin.Signature` answers, from `use
-  AlterneraProxy.Plugin`, and may define none of them.
+  (one of the types `refuses:` declares). Every plugin defines it; where
+  the step runs follows from its `Plugin.Signature`, and what the
+  signature cannot say from `use AlterneraProxy.Plugin`'s trait options.
+  A `streams: true` plugin may answer `{:stream, first, {filter, state},
+  writes}` instead (`Plugin.BodyFilter`).
   """
   @callback call(AlterneraProxy.Plugin.Inputs.t(), opts(), context()) ::
               {:ok, writes()}
@@ -838,6 +707,7 @@ defmodule AlterneraProxy.Plugin do
               | {:respond, answer(), writes(), map()}
               | {:hold, term()}
               | {:hold, term(), map()}
+              | {:stream, iodata(), {module(), term()}, writes()}
               | {:refuse, String.t(), String.t(), pos_integer() | nil}
               | {:skip, atom() | String.t()}
               | {:return, term()}
@@ -876,35 +746,17 @@ defmodule AlterneraProxy.Plugin do
               | {:observe_body, {module(), term()}, map()}
               | {:observe_body, {module(), term()}, writes(), map()}
 
-  @optional_callbacks call: 3,
-                      leave: 3,
+  @optional_callbacks leave: 3,
                       signature: 2,
-                      body_required?: 1,
-                      request: 3,
-                      response: 3,
-                      request_body: 3,
-                      response_body: 3,
-                      keeps_request_body?: 1,
-                      any_phase?: 1,
-                      neutral?: 1,
-                      follows?: 1,
-                      stoppable?: 1,
                       calls: 1,
-                      run_in_task?: 1,
-                      body_handles?: 1,
-                      streams?: 1,
-                      stream_init: 2,
-                      stream_chunk: 2,
-                      stream_finish: 1,
-                      stream_abort: 2,
                       replay_recorded: 2,
                       templates: 1,
                       exchange_templates: 1,
-                      tenant_vars?: 1,
                       raises: 1,
                       output_keys: 1,
                       on_error: 0
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.MigrationGuides
   alias AlterneraProxy.Plugin.Recipes
 
@@ -992,11 +844,12 @@ defmodule AlterneraProxy.Plugin do
     run_in_task: :run_in_task?,
     body_handles: :body_handles?,
     exchange: :exchange?,
-    writes_url: :writes_url?
+    writes_url: :writes_url?,
+    tenant_vars: :tenant_vars?
   ]
 
   @doc false
-  # The trait options a `call/3` plugin declares, by the name `Plugin.Shape`
+  # The trait options a plugin declares, by the name `Plugin.Shape`
   # answers them under (`any_phase:` is `:any_phase?`). Each is a literal
   # boolean and defaults to false; only the ones set to true are kept.
   def trait_options, do: @trait_options
@@ -1038,21 +891,22 @@ defmodule AlterneraProxy.Plugin do
   end
 
   @doc """
-  Whether a step of `module` with `opts` streams its body (`streams?/1`):
-  `true`, or `{:holds, reason}`; `{:holds, "not streamable"}` for a plugin
-  that does not say.
+  Whether a step of `module` with `opts` streams its body: `true`, or
+  `{:holds, reason}`; `{:holds, "not streamable"}` for a plugin not
+  declared `streams: true`, and the reason its `stream_hold/1` names for
+  one that is (`Plugin.CallAdapter.streams/2`).
   """
   @spec streams(module(), map()) :: true | {:holds, String.t()}
   def streams(module, opts) do
-    if function_exported?(module, :streams?, 1),
-      do: module.streams?(opts),
+    if Map.get(module.__call__(), :streams?, false),
+      do: CallAdapter.streams(module, opts),
       else: {:holds, "not streamable"}
   end
 
   @max_content_type_bytes 256
 
   @doc """
-  Checks a `Content-Type` value a body phase sets: a non-empty string of
+  Checks a `Content-Type` value a body step sets: a non-empty string of
   at most #{@max_content_type_bytes} bytes, one header value, so no CR, LF,
   NUL or other control character (a tab included), and no leading or
   trailing space. `:ok`, or `{:error, reason}` naming what is wrong (never
@@ -1091,19 +945,16 @@ defmodule AlterneraProxy.Plugin do
   def load_via_init({:ok, opts}), do: {:ok, opts, []}
   def load_via_init({:error, messages}), do: {:error, messages}
 
-  # The defaults for a plugin that does not define its own: `requirements/1`
-  # names the request phase when the plugin has it, `settings_schema/0`
-  # describes no settings, `sides/0` allows both sides and On error,
+  # The defaults for a plugin that does not define its own:
+  # `settings_schema/0` describes no settings, `sides/0` allows both sides and On error,
   # `load/1` is `init/1` skipping nothing, `side_effect?/0` is false,
   # `outputs/0` registers none, and the four texts (`user_doc/0`,
   # `guide/0`, `recipes/0`, `migration_guides/0`) are nil.
   defmacro __before_compile__(env) do
     {call_definitions, generated} = call_adapter(env)
 
-    phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
-
     definitions =
-      for {function, definition} <- defaults(phases),
+      for {function, definition} <- text_defaults() ++ behaviour_defaults(),
           function not in generated,
           not Module.defines?(env.module, function),
           do: definition
@@ -1111,54 +962,42 @@ defmodule AlterneraProxy.Plugin do
     {:__block__, [], call_definitions ++ definitions}
   end
 
-  # A plugin written as `call/3` (`Plugin.CallAdapter`): what it may not
-  # define itself, and the definitions the adapter brings. `leave/3` makes it
-  # a holding plugin; `refuses:` gives it `on_refusal`.
+  # Every plugin is written as `call/3` (`Plugin.CallAdapter`): what it may
+  # not define itself, and the definitions the adapter brings. `leave/3`
+  # makes it a holding plugin; `refuses:` gives it `on_refusal`.
   defp call_adapter(env) do
-    alias AlterneraProxy.Plugin.CallAdapter
+    unless Module.defines?(env.module, {:call, 3}, :def) do
+      raise CompileError,
+        file: env.file,
+        description:
+          "#{inspect(env.module)} uses AlterneraProxy.Plugin but defines no call/3: " <>
+            "a plugin is written as call/3 (AlterneraProxy.Plugin.CallAdapter)"
+    end
 
-    call? = Module.defines?(env.module, {:call, 3}, :def)
     holds? = Module.defines?(env.module, {:leave, 3}, :def)
-    refuses = Module.get_attribute(env.module, :alternera_plugin_refuses)
 
     meta = %{
       holds?: holds?,
-      refuses: refuses,
+      refuses: Module.get_attribute(env.module, :alternera_plugin_refuses),
       previews: previews(Module.get_attribute(env.module, :alternera_plugin_previews), holds?),
       streams?: Module.get_attribute(env.module, :alternera_plugin_streams) == true,
       traits: Module.get_attribute(env.module, :alternera_plugin_traits) || %{}
     }
 
-    cond do
-      call? ->
-        generated = CallAdapter.generated(meta)
+    generated = CallAdapter.generated(meta)
 
-        for function <- generated ++ CallAdapter.refused(),
-            Module.defines?(env.module, function) do
-          {name, arity} = function
+    for function <- generated, Module.defines?(env.module, function) do
+      {name, arity} = function
 
-          raise CompileError,
-            file: env.file,
-            description:
-              "#{inspect(env.module)} defines call/3, so it may not define #{name}/#{arity}: " <>
-                "the call adapter derives it from the step's signature or wraps its opts"
-        end
-
-        directional? = Module.get_attribute(env.module, :alternera_plugin_directional) == true
-        {[CallAdapter.definitions(meta, directional?)], generated}
-
-      holds? or refuses != %{} or meta.streams? or meta.traits != %{} or
-          Module.defines?(env.module, {:signature, 2}) ->
-        raise CompileError,
-          file: env.file,
-          description:
-            "#{inspect(env.module)} defines leave/3 or signature/2, or declares refuses:, " <>
-              "streams: or a trait option (#{Enum.map_join(@trait_options, ", ", &"#{elem(&1, 0)}:")}), " <>
-              "which are call/3's"
-
-      true ->
-        {[], []}
+      raise CompileError,
+        file: env.file,
+        description:
+          "#{inspect(env.module)} may not define #{name}/#{arity}: " <>
+            "the call adapter derives it from the step's signature or wraps its opts"
     end
+
+    directional? = Module.get_attribute(env.module, :alternera_plugin_directional) == true
+    {[CallAdapter.definitions(meta, directional?)], generated}
   end
 
   # A step that holds skips a preview unless it says otherwise; any other
@@ -1166,10 +1005,6 @@ defmodule AlterneraProxy.Plugin do
   defp previews(nil, true), do: :skip
   defp previews(nil, false), do: :enter
   defp previews(previews, _holds?), do: previews
-
-  defp defaults(phases) do
-    text_defaults() ++ behaviour_defaults(phases)
-  end
 
   # The four texts a plugin may carry: nil without a file.
   defp text_defaults do
@@ -1182,18 +1017,8 @@ defmodule AlterneraProxy.Plugin do
     end
   end
 
-  defp behaviour_defaults(phases) do
+  defp behaviour_defaults do
     [
-      {{:requirements, 1},
-       quote do
-         @impl AlterneraProxy.Plugin
-         def requirements(_opts), do: unquote(phases)
-       end},
-      {{:exchange?, 1},
-       quote do
-         @impl AlterneraProxy.Plugin
-         def exchange?(_opts), do: false
-       end},
       {{:side_effect?, 0},
        quote do
          @impl AlterneraProxy.Plugin

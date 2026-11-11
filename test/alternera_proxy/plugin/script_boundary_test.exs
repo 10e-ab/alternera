@@ -38,8 +38,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     ],
     # The tests' runner of a Script step (`test/support/script_step.ex`).
     AlterneraProxy.ScriptStep => [
-      {AlterneraProxy.Plugins.Script, :init, 1},
-      {AlterneraProxy.Plugins.Script, :stream_init, 2}
+      {AlterneraProxy.Plugins.Script, :init, 1}
     ]
   }
 

@@ -20,21 +20,27 @@ defmodule AlterneraProxy.Pipelines.BudgetTest do
       name: "Sleeper",
       description: "Sleeps, then tags the message and reports its time left."
 
+    alias AlterneraProxy.Plugin.Signature
+
     @impl true
     def init(settings), do: {:ok, settings}
 
+    # It tags the head of the phase it runs in, either side's.
     @impl true
-    def requirements(_opts), do: [:request, :response]
+    def signature(_settings, derived),
+      do: %{
+        derived
+        | writes:
+            derived.writes ++
+              [Signature.part_entry(:request_headers), Signature.part_entry(:response_headers)]
+      }
 
     @impl true
-    def request(request, %{"ms" => ms, "tag" => tag}, context) do
+    def call(_inputs, %{"ms" => ms, "tag" => tag}, context) do
       Process.sleep(ms)
-      headers = Map.put(request.headers, tag, "1")
-      {:cont, %{request | headers: headers}, %{summary: %{time_left_ms: context.time_left_ms}}}
+      headers = if context.phase == :request, do: :request_headers, else: :response_headers
+      {:ok, [{%{in: headers, name: tag}, "1"}], %{time_left_ms: context.time_left_ms}}
     end
-
-    @impl true
-    def response(response, opts, context), do: request(response, opts, context)
 
     @impl true
     def editor, do: nil
@@ -53,7 +59,9 @@ defmodule AlterneraProxy.Pipelines.BudgetTest do
           module: Sleeper,
           opts: %{"ms" => ms, "tag" => tag},
           error: nil,
-          id: tag
+          id: tag,
+          # Either side's head: its signature names no side.
+          needs: [:request, :response]
         },
         extra
       )

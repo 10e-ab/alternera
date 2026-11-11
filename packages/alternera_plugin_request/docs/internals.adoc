@@ -95,7 +95,7 @@ a status outside `success_statuses` releases the response's file. A
 response file that a later step replaces in the exchange is not released
 by the exchange; `TempFileCleanup` removes it.
 
-The plugin says `body_handles?/1`, so the runner hands it its body and
+The plugin says `body_handles: true`, so the runner hands it its body and
 its view's bodies as `Plugin.Body` handles, unread (xref:index.adoc#body-hold[Holding a body]).
 `Location.read/2` returns a whole body held in a file as its handle, and
 `outgoing_body/2` puts that handle in the call: `ForwardCall` writes it a

@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Proxy.HeldBytesBudget
 
   defmodule Probe do
@@ -20,13 +21,21 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
       description: "Tells the test what the budget held while it ran.",
       feature: nil
 
-    def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body]
-    def exchange?(_opts), do: true
+    @own_body %{in: :request_body, path: nil}
 
-    def request_body(body, %{test: pid}, _context) do
+    def init(settings), do: {:ok, settings}
+
+    def signature(_settings, derived),
+      do: %{
+        derived
+        | reads: derived.reads ++ [%{location: @own_body, at: []}],
+          writes: derived.writes ++ [%{location: @own_body, at: []}]
+      }
+
+    def call(inputs, %{test: pid}, _context) do
       send(pid, {:ran, HeldBytesBudget.stats().held_bytes})
-      {:ok, body <> "!", %{}}
+      {:ok, body} = Inputs.read(inputs, @own_body)
+      {:ok, [{@own_body, body <> "!"}]}
     end
 
     def editor, do: __MODULE__

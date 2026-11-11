@@ -23,5 +23,5 @@ defmodule AlterneraProxy.MigrationGuideTestPlugin do
   def describe(_settings), do: "Ships a migration guide"
 
   @impl true
-  def request(request, _opts, _context), do: {:cont, request}
+  def call(_inputs, _opts, _context), do: {:ok, []}
 end

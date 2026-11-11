@@ -28,9 +28,8 @@ settings, brings the editor for them and registers under a display name.
 `use AlterneraProxy.Plugin` takes an `id` (stored in every step, so it
 never changes once shipped), a `name`, a `description` and a `feature`,
 the licence feature that gates the plugin, or `nil`, and defines
-`__plugin__/0` and, for a plugin that does not define its own, a default
-`requirements/1` that returns `[:request]` when the plugin exports
-`request/3` and `[]` otherwise. Four optional files, each a path
+`__plugin__/0`. A plugin that defines no `call/3` does not compile
+(<<plugin-sdk-shapes>>). Four optional files, each a path
 relative to the plugin's file, are read at compile time
 (`@external_resource`) and embedded in the module as a function that
 returns the text, nil for a plugin without: `docs:` is the plugin's page
@@ -81,27 +80,15 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   (`Plugins.Rewrite.Settings.load/3`, `Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
   overrides. The options of either must be plain data, because the
   compiler embeds them in the generated module as a literal.
-* `request/3` and `response/3` take the message head, the prepared
-  options and a context (tenant, pipeline id and name, step index, phase),
-  and return `{:cont, message}` or `{:cont, message, extras}`, where
-  `extras` may carry `directives`, handling instructions for the
-  forwarder, and a `summary` for the execution row.
-* `request_body/3` and `response_body/3` take the decoded body and a
-  context that also carries `content_type` (the message's `Content-Type`
-  value or nil, as an earlier body step left it), and return
-  `{:ok, body, summary}`, `{:ok, body, summary, %{content_type: value}}`
-  or `{:skip, reason}`. The four-element form is the one header a body
-  phase can change: the runner checks the value with
-  `Plugin.check_content_type/1` (a non-empty string of at most 256
-  bytes, no control character, CR, LF, NUL and tab included, no leading
-  or trailing space) and fails the step, body and type as they stood,
-  when it does not pass; a nil value changes nothing.
-* `requirements/1` names, from the prepared options, the phases the step
-  runs in. A phase runs for a step only when the plugin exports it and
-  `requirements/1` names it: a forwarder rebuilds a response head or
-  holds a body only when some step asks it to, and a plugin that exports
-  phases on both sides (Rewrite, Transform) runs on the one its settings
-  pick.
+* `call/3` runs the step: it reads what it needs through `Plugin.Inputs`
+  and returns what to write, an answer, a hold, a refusal, a skip or a
+  failure (<<plugin-sdk-call-shape>>). Which phases a step runs in comes
+  from its signature (`Signature.requirements/1`): the head of its side,
+  and that side's body phase when the signature reads or writes the
+  side's own body. A holding plugin runs in the request head only. A
+  forwarder rebuilds a response head or holds a body only when some step
+  asks it to, and a directional plugin (Rewrite, Transform) runs on the
+  side its settings pick.
 * `editor/0` and `describe/1` serve the pipelines page: the step's editor
   and a one-line summary of its settings. A built-in plugin's editor is
   `{:builtin, id}` (`{:builtin, :transform}`; Rewrite and Transform share
@@ -146,8 +133,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   cache's "Remove the cache" takes it out again
   (`EditorTree.uncache_pivot_upstream/2`).
 
-A `{:halt, response, extras}` result and a WebSocket-message phase are
-reserved; the runner treats a halt as an invalid result.
+A WebSocket-message phase is reserved.
 
 [[plugin-sdk-shapes]]
 === The plugin model
@@ -157,9 +143,7 @@ through `Plugin.Inputs` and returns what to write, an answer, a hold or a
 refusal; a plugin whose step holds something for the rest of the exchange
 defines `leave/3` beside it. `Plugin.CallAdapter` turns those answers into
 the results the runner speaks (a phase's result, a hold,
-`{:answer_below_close, …}`). The phase callbacks above are what the
-plugins not yet ported to the model still use; they go before the first
-release. The model is stable, under the behaviour's "Compatibility"
+`{:answer_below_close, …}`). The model is stable, under the behaviour's "Compatibility"
 section, which names what of it is the plugin's (`call/3`, `leave/3` and
 `signature/2`, their results, the failure's keys, the `use` options, the
 schema's signature keys and part entries, the `Location` kinds, the
@@ -167,23 +151,20 @@ context keys a `call/3` plugin may rely on, and `Plugin.Inputs`) and what
 is the host's (`Plugin.Shape` and `Plugin.CallAdapter`).
 
 `use AlterneraProxy.Plugin` records the model in `__call__/0`, `%{holds?,
-refuses, previews, streams?, traits}`, for a plugin that defines `call/3`;
-a plugin that defines `leave/3` or `signature/2`, or declares `refuses:`,
-`streams:` or a trait option set to true (below), without it does not
-compile.
-`Plugin.Shape` is what a host asks of a plugin either way: `of/1`
-(`:call`, or `:phases` for a module without `__call__/0`), `holds?/1`,
-`init/2` and `load/2` in place of the plugin's own, `phases/1` and
-`phase?/2` (the phases it may run in: the exported ones for `:phases`,
-the request head for a holding plugin, all four otherwise),
-`requirements/3`, `flag/4` (a boolean answer such as `exchange?` or
-`follows?`), `run/6` and `release/4`. The step's opts are the plugin's
-own. What the model needs besides is the host's, `extras/2` of the stored
-settings, which `Runner.Prepare` keeps beside the opts as the step's
-`shape` and the runner passes back to `Shape.run/6` (`run_plugin/3`):
-`%{signature: …}`, with `on_refusal: …` for a plugin with `refuses:`, and
-nil for one of phases. `FlowCheck`, `ApiActions` and the editor's draft
-check settings with `Shape.init/2`.
+refuses, previews, streams?, traits}`; a plugin that does not define
+`call/3` does not compile, and neither does one that defines a function
+the adapter generates (`CallAdapter.generated/1`).
+`Plugin.Shape` is what a host asks of a plugin: `holds?/1`, `streams?/1`,
+`init/2` and `load/2` in place of the plugin's own, `requirements/3`,
+`flag/4` (a boolean answer such as `exchange?` or `body_required?`, from
+the signature or the plugin's trait options), `run/6` and `release/4`.
+The step's opts are the plugin's own. What the model needs besides is the
+host's, `extras/2` of the stored settings, which `Runner.Prepare` keeps
+beside the opts as the step's `shape` and the runner passes back to
+`Shape.run/6` (`run_plugin/3`): `%{signature: …}`, with `on_refusal: …`
+for a plugin with `refuses:`. A step built by hand without a `shape`
+gets the extras of empty settings. `FlowCheck`, `ApiActions` and the
+editor's draft check settings with `Shape.init/2`.
 
 [[plugin-sdk-call-shape]]
 ==== Inputs in, writes out
@@ -301,9 +282,8 @@ redaction lists `redact_headers`, `redact_query_params`,
 `authorization_renewal`, which `Provisional.Credentials` hands Authorize.
 `CallAdapter` checks the keys only, and that the step runs in the request
 head (`context.phase` is `:request`): directives anywhere else fail
-`invalid_result`, where a plugin of phases' directives outside the
-request phase are dropped. It passes them on as the phase's
-`directives`, which the runner merges as it merges a plugin of phases'
+`invalid_result`. It passes them on as the phase's `directives`, which
+the runner merges across the steps
 (xref:index.adoc#interception[Interception]): the earliest step wins a
 key, and the redaction lists are unioned. Configuration, Authorize and
 Assert caller set them.
@@ -401,7 +381,7 @@ and `writes/2` all read it.
 
 The answers the runner needs follow from the signature or from `use`, so
 a plugin defines none of them (`use` raises a `CompileError` for one it
-does, `CallAdapter.generated/1` and `refused/0`). From the signature:
+does, `CallAdapter.generated/1`). From the signature:
 `requirements` (`Signature.requirements/1`: its side's body phase when it
 reads or writes that side's own body, else its side's head phase), and
 `neutral?`, `follows?` and `keeps_request_body?`, which a plugin cannot
@@ -412,7 +392,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the seven trait options, each a literal `true` or
+step resolves is in `templates/1`), and the eight trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -434,7 +414,12 @@ at compile time), kept in `__call__/0`'s `traits` when true
   address, whose signature touches nothing). `exchange?` is the
   signature's (`Signature.exchange?/1`) or this option;
 * `writes_url: true` (`writes_url?`): the step may write the request's
-  URL (<<plugin-sdk-call-shape>>) (Rewrite).
+  URL (<<plugin-sdk-call-shape>>) (Rewrite);
+* `tenant_vars: true` (`tenant_vars?`): the runner puts the tenant's
+  variables in the step's context even when no template of its settings
+  references one, for a step that resolves them from text it reads at run
+  time (Script). A step whose templates reference a tenant variable gets
+  them without it.
 
 `Shape.requirements/3` and `Shape.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
@@ -492,9 +477,11 @@ answered `:ok` or a skip; a finish that failed is aborted with
 `"failed"`). `writes`
 may set only the message's `Content-Type`, since the head goes out before
 the body (`CallAdapter.start_writes/1`; anything else makes the step
-invalid), and a skip keeps it. `use` generates the host's form,
-`streams?/1`, `stream_init/2`, `stream_chunk/2`, `stream_finish/1` and
-`stream_abort/2` (xref:index.adoc#streaming-steps[streaming steps]). An
+invalid), and a skip keeps it. The runner drives the filter through
+`CallAdapter.stream_init/3`, `stream_chunk/2`, `stream_finish/1` and
+`stream_abort/2` (xref:index.adoc#streaming-steps[streaming steps]), and
+asks whether a step streams with `Plugin.streams/2`, which answers
+`{:holds, "not streamable"}` for a plugin without `streams: true`. An
 optional `stream_hold(opts)` returns a reason the step must hold the body
 with these opts, or `nil`. A step that holds may answer `call/3` as any
 step does (`{:ok, writes, …}`, a skip, a failure) instead of a stream:
@@ -528,7 +515,7 @@ element cap there and skips a broken array) can tell.
 
 A streamed start reads through the step's signature, as a held one does:
 the runner puts the step's `shape` in the context it passes to
-`stream_init/2`, and `CallAdapter.stream_init/3` takes it out and builds
+`CallAdapter.stream_init/3`, which takes it out and builds
 the `Inputs` from `shape.signature`.
 
 A filter that skips must have passed its input on unchanged. The kit's
@@ -826,8 +813,8 @@ callback `Plugin.Host` declares.
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
 * `Provisional.Hold` is a step that holds something for the rest of the
-  exchange (`{:hold, held}` or `{:hold, held, summary}` from its request
-  phase) and gets it back through `release/3` exactly once, with how the
+  exchange (`{:hold, held}` or `{:hold, held, summary}` from its
+  `call/3`) and gets it back through its `leave/3` exactly once, with how the
   exchange ended: the response head as it reached its Close in After,
   `{:error, type}` for an upstream that failed, or `:not_sent`. The Close
   is `Pipelines.Constructs.Close`, the proxy's: no plugin but a node of the
@@ -836,7 +823,7 @@ callback `Plugin.Host` declares.
   (xref:index.adoc#guard-containers[Throttle and circuit breaker]). `owner/1`,
   `test_run?/1` and `recorded_refusal/1` read the three context keys the
   host puts there for such a step. A holding plugin's step holds through
-  it, its adapter answering the hold and `release/3`
+  it, its adapter answering the hold and calling `leave/3`
   (<<plugin-sdk-around-shape>>); the Throttle and Circuit breaker steps
   are such plugins.
 * `Provisional.Reads`, `Store` and `Cache` read the proxy beyond templates,

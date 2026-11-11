@@ -600,7 +600,7 @@ defmodule AlterneraProxy.Plugin.Location do
   @doc """
   Whether a step of an Implementation of own steps may write `location`
   in either phase of its side: a variable, or the response it makes,
-  which is sent only when the request side ends (`Plugin.follows?/1`).
+  which is sent only when the request side ends (`Plugin.Signature.follows?/1`).
   Nil, nothing written, counts.
   """
   @spec answer_write?(t() | nil) :: boolean()
@@ -883,7 +883,7 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   # A body held in a file is in a view only for a step that takes handles
-  # (`body_handles?/1`, the Request step): whole, it is handed back as it
+  # (`body_handles: true`, the Request step): whole, it is handed back as it
   # is, for the step to send from the file; by a path it is read into
   # memory, at most `Host.in_memory_hold_max_bytes/0`.
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do

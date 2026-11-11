@@ -26,18 +26,22 @@ defmodule AlterneraProxy.Pipelines.RunnerVariableCapTest do
     def init(%{"bytes" => bytes}), do: {:ok, %{bytes: bytes}}
 
     @impl true
-    def exchange?(_opts), do: true
-
-    @impl true
     def editor, do: nil
 
     @impl true
     def describe(_settings), do: "Puts"
 
     @impl true
-    def request(message, %{bytes: bytes}, _context) do
+    def signature(_settings, derived),
+      do: %{derived | writes: derived.writes ++ [%{location: target(), at: []}]}
+
+    @impl true
+    def call(_inputs, %{bytes: bytes}, _context),
+      do: {:ok, [{target(), String.duplicate("x", bytes)}]}
+
+    defp target do
       {:ok, target} = Location.parse(%{"in" => "vars", "name" => "big"})
-      {:cont, message, %{writes: [{target, String.duplicate("x", bytes)}]}}
+      target
     end
   end
 

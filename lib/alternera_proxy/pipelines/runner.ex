@@ -84,7 +84,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   runs in the phase the error happened in, with the error readable
   (`error.*`: its type, message and status, the failed step as `step`, a
   Request step's call and response as `request` and `response`); a
-  Respond, a Fail and a phase-neutral step (`Plugin.neutral?/1`: it reads
+  Respond, a Fail and a phase-neutral step (`Plugin.Signature.neutral?/1`: it reads
   no body and writes only variables) run in that phase whichever it is,
   and any other step that cannot run in it is `:skipped`
   (`not_in_phase`). An answer from it answers the exchange, and only the
@@ -167,6 +167,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
@@ -777,7 +778,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp holding_reason(step) do
-    case Map.get(step, :streams?) || AlterneraProxy.Plugin.streams(step.module, step.opts) do
+    case Map.get(step, :streams?) || StepKinds.streams(step.module, step.opts) do
       true ->
         nil
 
@@ -989,7 +990,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc """
   Whether a step of the applied pipelines reads the request body in a
-  response phase (`c:AlterneraProxy.Plugin.keeps_request_body?/1`), so the
+  response phase (`Plugin.Signature.keeps_request_body?/1`), so the
   request body phase keeps it in the exchange.
   """
   @spec keep_request_body?([pipeline()]) :: boolean()
@@ -1001,7 +1002,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc """
   Whether a step of the applied pipelines uses the exchange view
-  (`c:AlterneraProxy.Plugin.exchange?/1`).
+  (`Plugin.Signature.exchange?/1` or the `exchange: true` trait).
   """
   @spec uses_exchange?([pipeline()]) :: boolean()
   def uses_exchange?(pipelines) do
@@ -1017,7 +1018,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc """
   Whether any step of the applied pipelines' normal walk asks for this
-  phase (`requirements/1`). A call step asks for every phase of its
+  phase (`StepKinds.requirements/3`). A call step asks for every phase of its
   section's side (its callee is looked up when it runs).
   """
   @spec needs_phase?([pipeline()], :response | :request_body | :response_body) :: boolean()
@@ -1537,10 +1538,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   (`reason` says why: body transformations off, over the cap, a coding it
   cannot decode). A step that does not need the body to be checked is
   recorded as skipped with the reason, as before; a step whose plugin says
-  the body is required (`body_required?/1`, Validate) runs with an empty
+  the body is required (`body_required: true`, Validate) runs with an empty
   body and `:unheld` in its context, and fails, so the error handling
   (its policy, a try, On error) decides what the client gets. A step that
-  answers or fails wherever the walk reaches it (`any_phase?/1`: Respond,
+  answers or fails wherever the walk reaches it (`any_phase: true`: Respond,
   Fail) runs too: placed in the body phase because a body step comes before
   it, it would otherwise never run when there is no body to hold.
 
@@ -1566,7 +1567,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   (and the request body kept for the response) comes back in the form
   given. A file-backed body is read in the step's own process, never in
   the caller's (`invoke/4`), and comes back as the same handle when no
-  step changed it. A step whose plugin says `body_handles?/1` gets its
+  step changed it. A step whose plugin says `body_handles: true` gets its
   body and its view's bodies as `Plugin.Body` handles, never read.
   """
   @spec run_body(
@@ -1691,7 +1692,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   `{:stream, plan}` gives in `plan.filters` the steps' filters in walk
   order (`stream_start/1`, `stream_chunk/2`, `stream_finish/1`), in
   `plan.outcomes` their outcomes (`:streamed`, or `:skipped` for a step
-  whose `stream_init/2` skipped; `stream_outcomes/2` adds what each filter
+  whose `CallAdapter.stream_init/3` skipped; `stream_outcomes/2` adds what each filter
   reported), in `plan.exchange` the exchange as the walk left it, and in
   `plan.content_type` the `Content-Type` a step set for the message (nil
   when none changed it). `{:hold, reason}` names the first step
@@ -1734,7 +1735,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # Two passes: the first asks each step the walk reaches whether it
   # streams, calling no plugin, and stops at the first that holds; only a
   # walk that streams throughout is walked again to start the filters
-  # (`stream_init/2`, a `call/3` plugin's `call/3`), so a step's start never
+  # (`CallAdapter.stream_init/3`, which calls the plugin's `call/3`), so a step's start never
   # runs for a body that is then held and run again (`run_body/6`).
   defp plan_stream(pipelines, phase, exchange, content_type) do
     case walk_plan(pipelines, phase, exchange, content_type, true) do
@@ -1828,7 +1829,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   Finishes the filters: what goes out after the body (each filter's last
   piece, passed through the filters after it), and each filter's summary
   with the bytes it took and gave and `time_us`, the time spent in its
-  plugin (`stream_init/2`, every `stream_chunk/2` and `stream_finish/1`;
+  plugin (`CallAdapter.stream_init/3`, every `stream_chunk/2` and `stream_finish/1`;
   waiting for the body is not counted), and `reductions`, the same calls'
   reductions (`Plugin.Provisional.Reductions`), by its key (`stream_outcomes/2`).
   `{:error, failure}` when a filter cannot finish (a body that ended early).
@@ -1866,8 +1867,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @doc """
   Ends `filters` that will not finish, for `reason` (a filter that failed,
   a client gone, an upstream that broke off): each streaming step's
-  `stream_abort/2`, when its plugin exports one, so a filter frees what it
-  holds. The doors call it for a stream they drop before
+  `stream_abort/2` (`Plugin.CallAdapter`, the filter's optional `abort/2`),
+  so a filter frees what it holds. The doors call it for a stream they drop before
   `stream_finish/1`; `stream_start/1`, `stream_chunk/2` and
   `stream_finish/1` call it themselves for a filter that fails. Nothing
   depends on it: an abort that raises is logged and the next one runs.
@@ -1875,16 +1876,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec stream_abort([stream_filter()], String.t()) :: :ok
   def stream_abort(filters, reason) when is_list(filters) do
     Enum.each(filters, fn %{module: module, state: state} = filter ->
-      if Code.ensure_loaded?(module) and function_exported?(module, :stream_abort, 2) do
-        try do
-          module.stream_abort(reason, state)
-        catch
-          kind, error ->
-            Logger.error(
-              "Pipeline step #{inspect(filter.step.step_id)} (#{inspect(module)}) raised in " <>
-                "stream_abort/2: #{Exception.format_banner(kind, error, __STACKTRACE__)}"
-            )
-        end
+      try do
+        CallAdapter.stream_abort(reason, state)
+      catch
+        kind, error ->
+          Logger.error(
+            "Pipeline step #{inspect(filter.step.step_id)} (#{inspect(module)}) raised in " <>
+              "stream_abort/2: #{Exception.format_banner(kind, error, __STACKTRACE__)}"
+          )
       end
     end)
   end
@@ -1894,7 +1893,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def stream_outcomes(outcomes, summaries) when is_list(outcomes),
     do: Enum.map(outcomes, &stream_outcomes(&1, summaries))
 
-  # A streamed step's time and reductions are its filter's (`stream_init/2`,
+  # A streamed step's time and reductions are its filter's (`CallAdapter.stream_init/3`,
   # every chunk and `stream_finish/1`), which replace what it took to plan.
   # The reductions go on the outcome, not into the plugin's summary.
   def stream_outcomes(%{stream_key: key} = outcome, summaries) do
@@ -1977,7 +1976,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp feed(filter, input) do
     {us, {reductions, result}} =
       :timer.tc(fn ->
-        Reductions.measure(fn -> filter.module.stream_chunk(input, filter.state) end)
+        Reductions.measure(fn -> CallAdapter.stream_chunk(input, filter.state) end)
       end)
 
     case result do
@@ -2001,7 +2000,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp finish_filter(filter) do
     {us, {reductions, result}} =
-      :timer.tc(fn -> Reductions.measure(fn -> filter.module.stream_finish(filter.state) end) end)
+      :timer.tc(fn -> Reductions.measure(fn -> CallAdapter.stream_finish(filter.state) end) end)
 
     case result do
       {:ok, last, summary} ->
@@ -2761,7 +2760,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   (`Plugin.Provisional.Hold`) because its Close did not run, with
   `outcome`: `{:error, type}` for an upstream that failed, `:not_sent` for
   an exchange that ended before its response came back. The entry goes as
-  its plugin's `release/3` is called, so a second call finds nothing; a
+  its plugin's `leave/3` is called, so a second call finds nothing; a
   guard pass counts its first report only besides (`Pipelines.Guards`).
   """
   @spec release_holds(map() | nil, Hold.outcome()) :: map() | nil
@@ -2847,19 +2846,25 @@ defmodule AlterneraProxy.Pipelines.Runner do
         release_hold_observer(module, context, outcome, observe?, observing, writes, summary)
 
       other ->
-        raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
+        raise ArgumentError, "leave/3 returned #{inspect(other, limit: 5)}"
     end
   catch
     kind, reason ->
       Logger.error(
-        "Pipeline #{inspect(Map.get(context, :pipeline_name))} (#{Map.get(context, :pipeline_id)}) " <>
-          "step #{Map.get(context, :step)} (#{inspect(module)}) failed to release its hold " <>
+        "Pipeline #{inspect(held_field(context, :pipeline_name))} " <>
+          "(#{held_field(context, :pipeline_id)}) " <>
+          "step #{held_field(context, :step)} (#{inspect(module)}) failed to release its hold " <>
           "on #{inspect(outcome, limit: 5)}:\n" <>
           Exception.format(kind, reason, __STACKTRACE__)
       )
 
       %{}
   end
+
+  # A hold's context is the step's map; one that is not (a hold the
+  # runner cannot give back) still gets its failure logged.
+  defp held_field(%{} = context, key), do: Map.get(context, key)
+  defp held_field(_context, _key), do: nil
 
   defp release_hold_observer(module, context, outcome, observe?, observing, writes, summary) do
     case observing do
@@ -2875,7 +2880,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         if writes == [], do: summary, else: unwritten(module, context, summary)
 
       other ->
-        raise ArgumentError, "release/3 returned an observer #{inspect(other, limit: 5)}"
+        raise ArgumentError, "leave/3 returned an observer #{inspect(other, limit: 5)}"
     end
   end
 
@@ -4521,7 +4526,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # A step that runs in whichever phase of its side a catch or On error
   # handles the error in: one that answers or fails (Respond, Fail) and one
-  # that reads no body and writes only variables (`Plugin.neutral?/1`).
+  # that reads no body and writes only variables (`Plugin.Signature.neutral?/1`).
   defp phase_free?(step),
     do: Map.get(step, :any_phase?) == true or Map.get(step, :neutral?) == true
 
@@ -4529,11 +4534,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp step_needs(%{module: module, opts: opts} = step)
        when is_atom(module) and not is_nil(module),
-       do:
-         Enum.filter(
-           Shape.requirements(module, opts, Map.get(step, :shape)),
-           &Shape.phase?(module, &1)
-         )
+       do: StepKinds.requirements(module, opts, Map.get(step, :shape))
 
   defp step_needs(_step), do: []
 
@@ -4875,7 +4876,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # ── head phases ────────────────────────────────────────────────────────
 
-  # A step that waits on I/O (`run_in_task?/1`, the Request step) runs in a
+  # A step that waits on I/O (`run_in_task: true`, the Request step) runs in a
   # task of its own, so its timeout stops it instead of discarding a late
   # result: at the step's time left the task is killed, and what it held
   # (the call's socket) closes with it. The task is linked to nothing, so a
@@ -4895,7 +4896,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # and a file-backed one always runs the step in a task, so the exchange's
   # process never holds a spooled body; the task claims the bytes it will
   # read from the held-bytes budget first (`run_claimed/3`). A step whose plugin says
-  # `body_handles?/1` (the Request step) gets them as handles, unread: it
+  # `body_handles: true` (the Request step) gets them as handles, unread: it
   # reads what it needs itself (`Plugin.Location.read/2`).
   # Whether a step ran in this process since `forget_step_ran/0`: the
   # evaluator asks after a compiled module crashed, to tell a crash before
@@ -5056,7 +5057,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # rest went to disk, and under an unlimited hold that is the whole body.
   # A refused claim fails the step as `memory_limit` with nothing read; the
   # budget logs the refusal itself, once a second, so this adds no line. A
-  # step that takes handles (`body_handles?/1`) reads what it needs itself
+  # step that takes handles (`body_handles: true`) reads what it needs itself
   # and claims nothing.
   defp run_claimed(%{body_handles?: true} = step, phase, args), do: run_caught(step, phase, args)
 
@@ -5135,15 +5136,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp kept_request_bytes(_phase, _rest), do: 0
 
-  @doc """
-  Calls a plugin's phase callback. A tenant-variable reference that does
-  not resolve (`Plugin.UnresolvedVariableError`, raised wherever the plugin
-  resolves it) is the step's failure of type `unresolved_variable`, not a
-  crash. Every step call goes through it, inline or in a task.
-  """
-  @spec apply_plugin(module(), atom(), list()) :: term()
-  def apply_plugin(module, phase, args) do
-    apply(module, phase, args)
+  # A streaming step's start (`CallAdapter.stream_init/3`, its `call/3`). A
+  # tenant-variable reference that does not resolve
+  # (`Plugin.UnresolvedVariableError`, raised wherever the plugin resolves
+  # it) is the step's failure of type `unresolved_variable`, not a crash, as
+  # in `run_plugin/3`.
+  defp stream_start(module, opts, context) do
+    CallAdapter.stream_init(module, opts, context)
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
   end
@@ -5353,9 +5352,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       {:return, value} ->
         returned(step, frame, value)
-
-      {:hold, held} when frame.phase == :request ->
-        held(step, context, frame, held, %{held: true})
 
       {:hold, held, %{} = summary} when frame.phase == :request ->
         held(step, context, frame, held, summary)
@@ -5740,7 +5736,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp set_frame_vars(frame, vars), do: %{frame | ex: %{frame.ex | vars: vars}}
 
-  # Only a step that says it uses the exchange (`exchange?/1`) gets the
+  # Only a step that says it uses the exchange (`exchange?`) gets the
   # view, so no other step pays for building it.
   defp with_view(context, %{exchange?: true}, view_fun),
     do: Map.put(context, :view, put_view_vars(view_fun.(), context))
@@ -5957,7 +5953,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp within_cap(result, _step, _frame), do: result
 
   defp call_plan_body(step, context, frame, plan) do
-    case Map.get(step, :streams?) || AlterneraProxy.Plugin.streams(step.module, step.opts) do
+    case Map.get(step, :streams?) || StepKinds.streams(step.module, step.opts) do
       true when frame.ex.stream_probe? ->
         {:applied, frame, outcome(step, frame, :streamed, %{}, nil)}
 
@@ -5974,7 +5970,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {us, {reductions, started}} =
           :timer.tc(fn ->
             Reductions.measure(fn ->
-              apply_plugin(step.module, :stream_init, [step.opts, context])
+              stream_start(step.module, step.opts, context)
             end)
           end)
 
@@ -5987,7 +5983,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # `init`: the time and reductions `stream_init/2` took, the first part of
+  # `init`: the time and reductions `CallAdapter.stream_init/3` took, the first part of
   # the step's `time_us` and `reductions` (`stream_finish/1` adds the rest).
   defp planned({:ok, first, state}, step, frame, plan, init),
     do: plan_filter(step, frame, plan, first, state, init)
@@ -6115,7 +6111,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @doc """
   Whether any step of `pipelines`' section for `phase` (`:request_body` or
   `:response_body`) runs in that phase and requires the body
-  (`body_required?/1`): the codec then runs the phase for a body it could
+  (`body_required: true`): the codec then runs the phase for a body it could
   not hold (`run_body/6`'s `unheld:`) instead of skipping it.
   """
   @spec requires_body?([pipeline()], :request_body | :response_body) :: boolean()
@@ -6132,7 +6128,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   holds no body (`run_body/6`'s `unheld:`): a step of the side runs in
   that phase and either requires the body (`requires_body?/2`) or answers or
   fails wherever the walk reaches it (Respond, Fail) or follows the steps
-  before it (`follows?/1`). With `bodiless: true`
+  before it (`Plugin.Signature.follows?/1`). With `bodiless: true`
   (the message has no body by the protocol) only the latter count. On the
   request side it must also run when the innermost pipeline's flow has no
   pivot and a step of it runs there: the phase makes its answer (or fails
@@ -6202,13 +6198,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp caching_body?(_pipeline, _phase), do: false
 
-  # Read from the prepared step (`Prepare`, through `Plugin.Shape.flag/4`);
+  # Read from the prepared step (`Prepare`, through `StepKinds.flag/4`);
   # a step prepared before it carried the flag asks the shape.
   defp body_required?(%{body_required?: required?}), do: required? == true
 
   defp body_required?(%{module: module, opts: opts} = step) do
     Code.ensure_loaded?(module) and
-      Shape.flag(module, :body_required?, opts, Map.get(step, :shape))
+      StepKinds.flag(module, :body_required?, opts, Map.get(step, :shape))
   end
 
   defp body_required?(_step), do: false
@@ -7390,7 +7386,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: {:error, "invalid writes #{inspect(other, limit: 3)}"}
 
   defp writes_url?(%{module: module} = step),
-    do: Shape.flag(module, :writes_url?, Map.get(step, :opts), Map.get(step, :shape))
+    do: StepKinds.flag(module, :writes_url?, Map.get(step, :opts), Map.get(step, :shape))
 
   defp writes_url?(_step), do: false
 
@@ -7713,10 +7709,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp asks_for?(%{needs: needs}, phase), do: phase in needs
 
-  defp asks_for?(step, phase) do
-    Shape.phase?(step.module, phase) and
-      phase in Shape.requirements(step.module, step.opts, Map.get(step, :shape))
-  end
+  defp asks_for?(step, phase),
+    do: phase in StepKinds.requirements(step.module, step.opts, Map.get(step, :shape))
 
   defp callee_needs?(_step, _phase, depth) when depth >= @max_call_depth, do: false
 

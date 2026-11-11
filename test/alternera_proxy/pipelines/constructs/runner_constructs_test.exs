@@ -84,14 +84,14 @@ defmodule AlterneraProxy.Pipelines.Constructs.RunnerConstructsTest do
     assert log =~ "a Close reached in the request phase, where it closes nothing"
   end
 
-  test "a crash in the runner's work at a Close fails the Close as crashed" do
+  test "a hold that cannot be given back at its Close is logged, and the Close goes on" do
     p = holder("plain")
     first = request_side(p)
 
-    # A hold whose context is no map: putting the exchange's view in it at
-    # the Close raises, and so does the log line `release_hold/4` writes on
-    # a failed release, so the crash leaves the runner's release. The
-    # exchange's end, with no view to put in, still gives the hold back.
+    # A hold whose context is no map: the plugin's `leave/3` cannot be
+    # given the exchange, so the release fails, logged with what the
+    # runner can tell of the step, and the Close still takes the hold off
+    # the exchange: its end gives nothing back a second time.
     exchange = Runner.exchange(first.message)
 
     decisions =
@@ -103,11 +103,11 @@ defmodule AlterneraProxy.Pipelines.Constructs.RunnerConstructsTest do
     log =
       capture_log(fn ->
         back = response_back(p, first, %{exchange | decisions: decisions})
-        assert %{outcome: :failed, error_type: "crashed"} = outcome(back, "plain-close")
+        assert %{outcome: :applied, summary: %{released: "plain"}} = outcome(back, "plain-close")
       end)
 
-    assert log =~ "plain-close"
-    assert_received {:released, "plain", :not_sent, []}
+    assert log =~ "failed to release its hold"
+    refute_received {:released, "plain", _outcome, _context}
   end
 
   test "a pivot a walk reached fails as misplaced" do

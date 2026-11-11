@@ -10,6 +10,8 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.{Rewrite, Transform}
@@ -327,38 +329,38 @@ defmodule AlterneraProxy.Plugins.TransformTest do
       context = %{@context | phase: :request_body}
 
       {first, state} =
-        case Transform.stream_init(opts, context) do
+        case CallAdapter.stream_init(Transform, opts, context) do
           {:ok, first, state} -> {first, state}
           {:ok, first, state, _extras} -> {first, state}
         end
 
       {middle, state} =
         Enum.map_reduce(chunks, state, fn chunk, state ->
-          {:ok, out, state} = Transform.stream_chunk(chunk, state)
+          {:ok, out, state} = CallAdapter.stream_chunk(chunk, state)
           {out, state}
         end)
 
-      {:ok, last, summary} = Transform.stream_finish(state)
+      {:ok, last, summary} = CallAdapter.stream_finish(state)
       {IO.iodata_to_binary([first, middle, last]), summary}
     end
 
     test "streams an in-place step of append, prepend and replace, with or without a content type" do
       {:ok, opts} = Transform.init(request_actions([@request_body, @response_body]))
-      assert Transform.streams?(opts) == true
+      assert Plugin.streams(Transform, opts) == true
 
       {:ok, typed} =
         Transform.init(Map.put(request_actions([@request_body]), "content_type", "text/csv"))
 
-      assert Transform.streams?(typed) == true
+      assert Plugin.streams(Transform, typed) == true
 
       assert {:ok, _first, _state, %{content_type: "text/csv"}} =
-               Transform.stream_init(typed, %{@context | phase: :request_body})
+               CallAdapter.stream_init(Transform, typed, %{@context | phase: :request_body})
     end
 
     test "holds for another action, a From or To, or a secret in a value" do
       regex = %{"action" => "regex_replace", "pattern" => "a", "replacement" => "b"}
       {:ok, opts} = Transform.init(request_actions([@request_body, regex]))
-      assert {:holds, reason} = Transform.streams?(opts)
+      assert {:holds, reason} = Plugin.streams(Transform, opts)
       assert reason =~ "regex_replace"
 
       {:ok, sourced} =
@@ -366,19 +368,19 @@ defmodule AlterneraProxy.Plugins.TransformTest do
           Map.put(request_actions([@request_body]), "target", %{"in" => "vars", "name" => "v"})
         )
 
-      assert {:holds, "a From or To needs the whole body"} = Transform.streams?(sourced)
+      assert {:holds, "a From or To needs the whole body"} = Plugin.streams(Transform, sourced)
 
       secret = %{"action" => "append", "value" => "{{secret.KEY}}"}
       {:ok, secreted} = Transform.init(request_actions([secret]))
-      assert {:holds, "a value names a secret"} = Transform.streams?(secreted)
+      assert {:holds, "a value names a secret"} = Plugin.streams(Transform, secreted)
 
       # Without actions a step on its own body passes it on as it streams.
       {:ok, empty} = Transform.init(request_actions([]))
-      assert Transform.streams?(empty) == true
+      assert Plugin.streams(Transform, empty) == true
 
       # An atom-keyed action is read the same way.
       atom_keyed = %{secreted | actions: [%{action: "append", value: "{{secret.KEY}}"}]}
-      assert {:holds, "a value names a secret"} = Transform.streams?(atom_keyed)
+      assert {:holds, "a value names a secret"} = Plugin.streams(Transform, atom_keyed)
     end
 
     test "gives what the whole-body path gives, for every order and cut" do

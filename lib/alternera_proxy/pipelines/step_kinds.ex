@@ -83,10 +83,20 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
     if Constructs.module?(module), do: module.init(settings), else: Shape.init(module, settings)
   end
 
-  @doc "The phases a step of the kind may run in."
+  @phases [:request, :request_body, :response, :response_body]
+
+  @doc """
+  The phases a step of the kind may run in: a construct's own; for a
+  plugin, the request head when its step holds (`leave/3`), else any, its
+  signature picking which (`requirements/3`).
+  """
   @spec phases(module()) :: [atom()]
   def phases(module) do
-    if Constructs.module?(module), do: module.phases(), else: Shape.phases(module)
+    cond do
+      Constructs.module?(module) -> module.phases()
+      Shape.holds?(module) -> [:request]
+      true -> @phases
+    end
   end
 
   @doc "Whether a step of the kind may run in `phase`."
@@ -138,6 +148,13 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   def source(module) do
     if Constructs.module?(module), do: :built_in, else: PluginRegistry.source(module)
   end
+
+  @doc """
+  Whether some steps of the kind may stream their body (a `streams: true`
+  plugin); a construct never does.
+  """
+  @spec streaming?(module()) :: boolean()
+  def streaming?(module), do: not Constructs.module?(module) and Shape.streams?(module)
 
   @doc "Whether a step streams its body (`Plugin.streams/2`); a construct never does."
   @spec streams(module(), term()) :: true | {:holds, String.t()}

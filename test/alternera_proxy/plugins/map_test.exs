@@ -9,6 +9,8 @@ defmodule AlterneraProxy.Plugins.MapTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
 
@@ -416,10 +418,10 @@ defmodule AlterneraProxy.Plugins.MapTest do
     ]
 
     defp stream_run(opts, pieces) do
-      {:ok, first, state} = MapPlugin.stream_init(opts, @context)
+      {:ok, first, state} = CallAdapter.stream_init(MapPlugin, opts, @context)
 
       Enum.reduce_while(pieces, {[first], state}, fn piece, {out, state} ->
-        case MapPlugin.stream_chunk(piece, state) do
+        case CallAdapter.stream_chunk(piece, state) do
           {:ok, more, state} -> {:cont, {[out, more], state}}
           {:error, type, message} -> {:halt, {:error, type, message}}
         end
@@ -429,7 +431,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
           error
 
         {out, state} ->
-          case MapPlugin.stream_finish(state) do
+          case CallAdapter.stream_finish(state) do
             {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
             {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
             {:error, _type, _message} = error -> error
@@ -446,14 +448,14 @@ defmodule AlterneraProxy.Plugins.MapTest do
     end
 
     test "streams over the root array only" do
-      assert MapPlugin.streams?(init!(settings(@fields, %{"each" => ""}))) == true
-      assert MapPlugin.streams?(init!(settings(@fields, %{"each" => "$"}))) == true
+      assert Plugin.streams(MapPlugin, init!(settings(@fields, %{"each" => ""}))) == true
+      assert Plugin.streams(MapPlugin, init!(settings(@fields, %{"each" => "$"}))) == true
 
       assert {:holds, "the root object is mapped whole"} =
-               MapPlugin.streams?(init!(settings(@fields)))
+               Plugin.streams(MapPlugin, init!(settings(@fields)))
 
       assert {:holds, "each names an array inside the body"} =
-               MapPlugin.streams?(init!(settings(@fields, %{"each" => "resultSet1"})))
+               Plugin.streams(MapPlugin, init!(settings(@fields, %{"each" => "resultSet1"})))
     end
 
     test "gives what the whole-body path gives, however the body is cut" do

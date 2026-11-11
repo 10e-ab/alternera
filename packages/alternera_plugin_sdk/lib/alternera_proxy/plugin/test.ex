@@ -1,19 +1,21 @@
 defmodule AlterneraProxy.Plugin.Test do
   @moduledoc """
   What a plugin's own tests build on, with no proxy around: a well-formed
-  context, a way to run one phase the way the runner does, and the checks
+  context, a way to run a step's `call/3` in a phase the way the runner
+  does (through `Plugin.CallAdapter`), and the checks
   of the contract as plain predicates, so they work under any test
   framework. `AlterneraProxy.Plugin.Test.Contract` turns the predicates
   into ExUnit tests.
 
-      opts = Plugin.Test.prepare!(MyPlugin, %{"direction" => "response"})
-      {:ok, body, summary} = Plugin.Test.run(MyPlugin, :response_body, "{}", opts)
+      step = Plugin.Test.step!(MyPlugin, %{"direction" => "response"})
+      {:ok, body, summary} = Plugin.Test.run_step(step, :response_body, "{}")
 
   What a plugin asks of the proxy (`AlterneraProxy.Plugin.Host`) is answered by
   `AlterneraProxy.Plugin.Test.Host`, with no setup.
   """
 
   alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
@@ -21,7 +23,7 @@ defmodule AlterneraProxy.Plugin.Test do
 
   @phases [:request, :response, :request_body, :response_body]
 
-  @doc "The phases a plugin may export, in the order they run."
+  @doc "The phases a step may run in, in the order they run."
   @spec phases() :: [Plugin.phase()]
   def phases, do: @phases
 
@@ -79,7 +81,7 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   @doc """
-  A context like the one the runner hands a phase (`t:AlterneraProxy.Plugin.context/0`):
+  A context like the one the runner hands a step (`t:AlterneraProxy.Plugin.context/0`):
   nil tenant and pipeline ids, a step path, the phase `:request`, an empty
   view under `:view`; `overrides` are merged on top.
   """
@@ -121,8 +123,9 @@ defmodule AlterneraProxy.Plugin.Test do
 
   @doc """
   A step as the host prepares one: the plugin, its opts from `load/1`, and
-  the shape's data beside them (`Plugin.Shape.extras/2`), for `run_step/4`,
-  whatever the plugin's shape. Raises when the plugin refuses the settings.
+  the model's data beside them (`Plugin.Shape.extras/2`: its signature),
+  for `run_step/4`, `release/4` and `stream/5`. Raises when the plugin
+  refuses the settings.
   """
   @spec step!(module(), map()) :: %{module: module(), opts: term(), shape: term()}
   def step!(plugin, settings) do
@@ -133,7 +136,10 @@ defmodule AlterneraProxy.Plugin.Test do
     }
   end
 
-  @doc "Runs a prepared step (`step!/2`) in one phase, as `run/5` does."
+  @doc """
+  Runs a prepared step (`step!/2`) in one phase, as `run/5` does, with the
+  step's own signature: what a test of a plugin's `call/3` normally uses.
+  """
   @spec run_step(map(), Plugin.phase(), map() | binary(), map() | nil) :: term()
   def run_step(%{module: plugin, opts: opts, shape: shape}, phase, message, context \\ nil) do
     context = context || context(%{phase: phase, side: side_of(phase)})
@@ -171,19 +177,20 @@ defmodule AlterneraProxy.Plugin.Test do
   def init(plugin, settings), do: Shape.init(plugin, settings)
 
   @doc """
-  Calls one phase on `message` (a head map or a body binary) with the
-  prepared settings and a context (`context/1` with `phase` set, unless
-  one is given), the way the runner does: an
-  `AlterneraProxy.Plugin.UnresolvedVariableError` the plugin raises is the
-  step's `unresolved_variable` failure, not a crash. Returns what the
-  phase returned.
+  Runs the plugin's `call/3` in `phase` on `message` (a head map or a body
+  binary) with the prepared settings and a context (`context/1` with
+  `phase` set, unless one is given), the way the runner does, through
+  `Plugin.CallAdapter`: an `AlterneraProxy.Plugin.UnresolvedVariableError`
+  the plugin raises is the step's `unresolved_variable` failure, not a
+  crash. Returns the adapter's result, the runner's vocabulary
+  (`head_result?/1`, `body_result?/1`).
 
-  A plugin of the model (`call/3`) runs through `Plugin.Shape`, with the
-  model's data in `context.shape` (`Plugin.Shape.extras/2` of the step's
-  settings), or that of empty settings when the context has none. It reads
-  the exchange from `context.view`, as the runner hands it one: `message`
-  goes into the view's slot for the phase (`request`, `response`,
-  `request_body` or `response_body`) when the slot is empty.
+  The step's signature comes from `context.shape` (`Plugin.Shape.extras/2`
+  of the step's settings, as `run_step/4` puts it there), or that of empty
+  settings when the context has none. The step reads the exchange from
+  `context.view`, as the runner hands it one: `message` goes into the
+  view's slot for the phase (`request`, `response`, `request_body` or
+  `response_body`) when the slot is empty.
   """
   @spec run(module(), Plugin.phase(), map() | binary(), Plugin.opts(), map() | nil) :: term()
   def run(plugin, phase, message, opts, context \\ nil) when phase in @phases do
@@ -210,7 +217,11 @@ defmodule AlterneraProxy.Plugin.Test do
 
   # ── the contract, as predicates ────────────────────────────────────────
 
-  @doc "Whether `result` is one a head phase may return (`t:AlterneraProxy.Plugin.head_result/0`)."
+  @doc """
+  Whether `result` is one the adapter may hand the runner for a step run
+  in a head phase (`run/5`): `{:cont, message[, extras]}`, a skip, a hold,
+  a refusal that skips to After, or a stop (`stop?/1`).
+  """
   @spec head_result?(term()) :: boolean()
   def head_result?({:cont, %{}}), do: true
 
@@ -219,7 +230,7 @@ defmodule AlterneraProxy.Plugin.Test do
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
 
-  # The holding steps' (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
+  # A holding step's.
   def head_result?({:hold, _held}), do: true
   def head_result?({:hold, _held, summary}) when is_map(summary), do: true
 
@@ -228,7 +239,11 @@ defmodule AlterneraProxy.Plugin.Test do
 
   def head_result?(other), do: stop?(other)
 
-  @doc "Whether `result` is one a body phase may return (`t:AlterneraProxy.Plugin.body_result/0`)."
+  @doc """
+  Whether `result` is one the adapter may hand the runner for a step run
+  in a body phase (`run/5`): `{:ok, body, summary[, extras]}`, a skip, or
+  a stop (`stop?/1`).
+  """
   @spec body_result?(term()) :: boolean()
   def body_result?({:ok, body, %{}}) when is_binary(body), do: true
   def body_result?({:ok, body, %{}, %{}}) when is_binary(body), do: true
@@ -242,23 +257,34 @@ defmodule AlterneraProxy.Plugin.Test do
   def body_result?(other), do: stop?(other)
 
   @doc """
-  Streams `body` through a streaming step (`stream_init/2`, then
-  `stream_chunk/2` on pieces of at most `piece_bytes`, then
-  `stream_finish/1`), as the proxy does when the body streams. Returns
-  `{:ok, out}` with every byte the step sent, `{:skip, out, reason}` when
-  it skipped at its start or its finish, or the failure.
+  Streams `body` through a streaming step (a `streams: true` plugin's
+  `call/3`, then its filter's `chunk/2` on pieces of at most
+  `piece_bytes`, then its `finish/1`, through `Plugin.CallAdapter`), as the
+  proxy does when the body streams. `step` is a prepared step (`step!/2`),
+  whose signature the start reads through, or a plugin, run with its opts
+  and an empty signature. Returns `{:ok, out}` with every byte the step
+  sent, `{:skip, out, reason}` when it skipped at its start or its finish,
+  or the failure.
   """
-  @spec stream(module(), Plugin.opts(), binary(), Plugin.phase(), pos_integer()) ::
+  @spec stream(module() | map(), Plugin.opts(), binary(), Plugin.phase(), pos_integer()) ::
           {:ok, binary()} | {:skip, binary(), term()} | term()
-  def stream(plugin, opts, body, phase \\ :response_body, piece_bytes \\ 7) do
-    context = context(%{phase: phase, side: side_of(phase)})
+  def stream(step, opts, body, phase \\ :response_body, piece_bytes \\ 7)
 
-    case plugin.stream_init(opts, context) do
-      {:ok, first, state} ->
-        stream_pieces(plugin, pieces(body, piece_bytes), [first], state)
+  def stream(%{module: plugin, shape: shape}, opts, body, phase, piece_bytes),
+    do: stream_with(plugin, opts, shape, body, phase, piece_bytes)
 
-      {:ok, first, state, _extras} ->
-        stream_pieces(plugin, pieces(body, piece_bytes), [first], state)
+  def stream(plugin, opts, body, phase, piece_bytes) when is_atom(plugin),
+    do: stream_with(plugin, opts, nil, body, phase, piece_bytes)
+
+  defp stream_with(plugin, opts, shape, body, phase, piece_bytes) do
+    context = context(%{phase: phase, side: side_of(phase), shape: shape})
+
+    case CallAdapter.stream_init(plugin, opts, context) do
+      {:ok, first, filter} ->
+        stream_pieces(pieces(body, piece_bytes), [first], filter)
+
+      {:ok, first, filter, _extras} ->
+        stream_pieces(pieces(body, piece_bytes), [first], filter)
 
       {:skip, reason} ->
         {:skip, body, reason}
@@ -268,17 +294,17 @@ defmodule AlterneraProxy.Plugin.Test do
     end
   end
 
-  defp stream_pieces(plugin, [], out, state) do
-    case plugin.stream_finish(state) do
+  defp stream_pieces([], out, filter) do
+    case CallAdapter.stream_finish(filter) do
       {:ok, last, _summary} -> {:ok, IO.iodata_to_binary([out, last])}
       {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
       other -> other
     end
   end
 
-  defp stream_pieces(plugin, [piece | rest], out, state) do
-    case plugin.stream_chunk(piece, state) do
-      {:ok, more, state} -> stream_pieces(plugin, rest, [out, more], state)
+  defp stream_pieces([piece | rest], out, filter) do
+    case CallAdapter.stream_chunk(piece, filter) do
+      {:ok, more, filter} -> stream_pieces(rest, [out, more], filter)
       other -> other
     end
   end
@@ -297,7 +323,8 @@ defmodule AlterneraProxy.Plugin.Test do
   `Plugin.BodyFilter` rule): when streaming `body` skips (`stream/5`),
   every byte it sent is `body`'s. True when it does not skip.
   """
-  @spec skip_passes_through?(module(), Plugin.opts(), binary(), Plugin.phase()) :: boolean()
+  @spec skip_passes_through?(module() | map(), Plugin.opts(), binary(), Plugin.phase()) ::
+          boolean()
   def skip_passes_through?(plugin, opts, body, phase \\ :response_body) do
     case stream(plugin, opts, body, phase) do
       {:skip, out, _reason} -> out == body

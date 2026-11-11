@@ -126,6 +126,7 @@ defmodule AlterneraProxy.PluginContractTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "silent"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   test "a plugin that does not say whether it streams holds the body" do

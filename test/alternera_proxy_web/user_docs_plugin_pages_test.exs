@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "outside"
+    def call(_inputs, _opts, _context), do: {:ok, []}
     def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page()
   end
 
@@ -42,6 +43,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "gated"
+    def call(_inputs, _opts, _context), do: {:ok, []}
     def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page()
   end
 
@@ -55,6 +57,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "gated"
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     def user_doc,
       do: String.replace(AlterneraProxyWeb.UserDocsPluginPagesTest.page(), "\n", "\r\n")
@@ -70,6 +73,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "gated"
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     def user_doc,
       do:
@@ -88,6 +92,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "gated"
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     def user_doc do
       String.replace(
@@ -103,6 +108,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "misfiled"
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     def user_doc,
       do:
@@ -118,6 +124,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "self"
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     def user_doc do
       String.replace(
@@ -133,6 +140,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "mentions"
+    def call(_inputs, _opts, _context), do: {:ok, []}
     def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page() <> "\nlicensed: text\n"
   end
 
@@ -141,6 +149,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def init(settings), do: {:ok, settings}
     def editor, do: __MODULE__
     def describe(_settings), do: "silent"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   def page, do: @page

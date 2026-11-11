@@ -236,7 +236,10 @@ Every Script step touches the exchange (`Signature.exchange?/1`), and
 one is neutral only when it writes something. The literal tenant
 variable and secret names it uses (`Reads.literal_names/1`) are its
 templates, checked at save like a template's, and a secret or a name
-built at run time sets `secret_references`. A step with neither
+built at run time sets `secret_references`. The plugin is declared
+`tenant_vars: true`, so every Script step is prepared `tenant_vars?` and
+gets the tenant's variable scope in its context, for a name only
+known when the script runs as well as the literal ones. A step with neither
 `target` nor `targets` writes its own whole body; one whose whole-body
 target may carry a type also writes its message's `Content-Type`, which
 the SDK turns into the body's content type. A step prepared before `reads` and

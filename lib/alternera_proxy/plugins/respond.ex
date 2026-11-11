@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Plugins.Respond do
   and this pipeline's After runs on it too. In After the answer replaces
   the response that came back. In a catch
   or On error it answers in whichever phase the error happened in
-  (`any_phase?/1`), which is how On error shapes an error answer.
+  (`any_phase: true`), which is how On error shapes an error answer.
 
   `status` is an integer of 100..599 or a template (`${var.status}`,
   `${error.status}`) that must resolve to one; anything else fails the step

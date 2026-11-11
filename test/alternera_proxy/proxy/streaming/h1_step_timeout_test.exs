@@ -27,21 +27,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
     use AlterneraProxy.Plugin,
       id: "h1_timeout_sleeper",
       name: "Sleeper",
-      description: "Sleeps in the request phase.",
-      feature: nil
+      description: "Sleeps in the head phase of its side.",
+      feature: nil,
+      directional: true
 
+    # Its side is its section's (`directional: true`): a step on the
+    # response side runs in the response head.
     def init(settings), do: {:ok, settings}
-    def requirements(%{"side" => "response"}), do: [:response]
-    def requirements(_opts), do: [:request]
 
-    def request(request, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       Process.sleep(400)
-      {:ok, request, %{}}
-    end
-
-    def response(response, _opts, _context) do
-      Process.sleep(400)
-      {:ok, %{response | headers: Map.put(response.headers, "x-slept", "yes")}, %{}}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -97,7 +93,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
     cached = Pipelines.Engine.cached_pipelines(tenant.id)
     assert is_list(cached)
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
-    settings = if side == :response, do: %{"side" => "response"}, else: %{}
+    settings = if side == :response, do: %{"direction" => "response"}, else: %{}
 
     cached =
       Enum.map(cached, fn %{flow: flow} = entry ->

@@ -9,6 +9,8 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.ScriptStep
@@ -57,10 +59,10 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     end
 
     test "it streams on its own body; a Full body script holds, saying why" do
-      assert Script.streams?(init!(@each)) == true
+      assert Plugin.streams(Script, init!(@each)) == true
 
       assert {:holds, "Full body mode: the script runs on the whole body"} =
-               Script.streams?(init!("return res.body"))
+               Plugin.streams(Script, init!("return res.body"))
     end
 
     test "a Stream script that reads its whole body or writes elsewhere is refused" do
@@ -136,7 +138,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
       {:ok, first, state} = ScriptStep.stream_init(opts, @context)
 
       Enum.reduce_while(pieces, {[first], state}, fn piece, {out, state} ->
-        case Script.stream_chunk(piece, state) do
+        case CallAdapter.stream_chunk(piece, state) do
           {:ok, more, state} -> {:cont, {[out, more], state}}
           {:error, type, message} -> {:halt, {:error, type, message}}
         end
@@ -146,7 +148,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
           error
 
         {out, state} ->
-          case Script.stream_finish(state) do
+          case CallAdapter.stream_finish(state) do
             {:ok, last, summary} -> {:ok, IO.iodata_to_binary([out, last]), summary}
             {:skip, last, reason} -> {:skip, IO.iodata_to_binary([out, last]), reason}
             {:error, _type, _message} = error -> error
@@ -193,11 +195,11 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     test "the worker is gone after the body" do
       {:ok, _first, state} = ScriptStep.stream_init(init!(@each), @context)
       # The comma completes the first element: the worker starts for it.
-      {:ok, _out, state} = Script.stream_chunk(~s([{"Id":1},), state)
+      {:ok, _out, state} = CallAdapter.stream_chunk(~s([{"Id":1},), state)
       worker = worker_of(state)
       ref = Process.monitor(worker)
-      {:ok, _out, state} = Script.stream_chunk(~s({"Id":2}]), state)
-      assert {:ok, "]", %{records: 2}} = Script.stream_finish(state)
+      {:ok, _out, state} = CallAdapter.stream_chunk(~s({"Id":2}]), state)
+      assert {:ok, "]", %{records: 2}} = CallAdapter.stream_finish(state)
       assert_receive {:DOWN, ^ref, :process, ^worker, _reason}, 1_000
     end
 
@@ -205,10 +207,10 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
     # step failed) stops the worker at once, not at its idle timeout.
     test "an aborted stream stops the worker" do
       {:ok, _first, state} = ScriptStep.stream_init(init!(@each), @context)
-      {:ok, _out, state} = Script.stream_chunk(~s([{"Id":1},), state)
+      {:ok, _out, state} = CallAdapter.stream_chunk(~s([{"Id":1},), state)
       worker = worker_of(state)
       ref = Process.monitor(worker)
-      assert :ok = Script.stream_abort("client_closed", state)
+      assert :ok = CallAdapter.stream_abort("client_closed", state)
       assert_receive {:DOWN, ^ref, :process, ^worker, _reason}, 1_000
     end
 
@@ -515,7 +517,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
 
       # What comes before the array is held until it begins.
       {:ok, _first, state} = ScriptStep.stream_init(opts, @context)
-      assert {:ok, out, _state} = Script.stream_chunk(~s({"invoice":"98", ), state)
+      assert {:ok, out, _state} = CallAdapter.stream_chunk(~s({"invoice":"98", ), state)
       assert IO.iodata_to_binary(out) == ""
 
       assert {:ok, ^expected, _summary} =

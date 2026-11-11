@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Pipelines.ExchangeOpenerTest do
     def init(settings), do: {:ok, settings || %{}}
 
     @impl true
-    def request(_request, _opts, _context), do: :cont
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     @impl true
     def editor, do: {:builtin, :close}

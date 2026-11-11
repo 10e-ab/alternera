@@ -31,12 +31,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
       id: "h2_exchange_raiser",
       name: "Raiser",
       description: "Raises in the request and response phases.",
-      feature: nil
+      feature: nil,
+      directional: true
 
-    def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request, :response]
-    def request(_request, _opts, _context), do: raise("request boom")
-    def response(_response, _opts, _context), do: raise("response boom")
+    def init(settings), do: {:ok, settings}
+    def call(_inputs, _opts, %{phase: :request}), do: raise("request boom")
+    def call(_inputs, _opts, %{phase: :response}), do: raise("response boom")
     def editor, do: __MODULE__
     def describe(_settings), do: "raiser"
   end
@@ -134,8 +134,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
 
         flow = %{
           flow
-          | request: append_raiser(flow.request, request_index, identity),
-            response: append_raiser(flow.response, response_index, identity)
+          | request: append_raiser(flow.request, request_index, identity, "request"),
+            response: append_raiser(flow.response, response_index, identity, "response")
         }
 
         %{entry | flow: flow}
@@ -146,9 +146,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PipelineStepFailureExchangeTest do
   end
 
   # `Raiser` after a side's nodes, at flow path `index`.
-  defp append_raiser(nodes, index, identity) do
+  defp append_raiser(nodes, index, identity, direction) do
     path = "flow/#{index}"
-    nodes ++ [Runner.prepare_with(Raiser, %{}, path, identity, nil, policy: :continue)]
+    settings = %{"direction" => direction}
+    nodes ++ [Runner.prepare_with(Raiser, settings, path, identity, nil, policy: :continue)]
   end
 
   defp create_mock(tenant, path, body) do

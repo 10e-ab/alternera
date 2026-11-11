@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Plugins.Map.Mapper do
 
   @doc """
   One decoded element mapped and encoded, as `run/2` maps each element of
-  `each`: the streamed path (`Plugins.Map`'s `stream_chunk/2`) maps a root
+  `each`: the streamed path (the filter's `chunk/2`) maps a root
   array an element at a time through this.
   """
   @spec element(term(), map()) :: binary()

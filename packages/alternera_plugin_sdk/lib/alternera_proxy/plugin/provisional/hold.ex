@@ -5,11 +5,12 @@ defmodule AlterneraProxy.Plugin.Provisional.Hold do
 
   A step in Before that holds something for the rest of the exchange: a turn
   of a throttle, a pass of a circuit breaker, anything the plugin wants back
-  when the exchange ends. The step's request phase returns `{:hold, held}`
-  or `{:hold, held, summary}` (`t:AlterneraProxy.Plugin.head_result/0`); the
-  runner keeps `held`, opaque to it, under the step's pipeline and id, and
-  gives it back to the plugin with `c:release/3` exactly once, on whichever
-  path ends the exchange first:
+  when the exchange ends. The plugin defines `leave/3`, and its `call/3`
+  returns `{:hold, held}` or `{:hold, held, summary}`
+  (`c:AlterneraProxy.Plugin.call/3`); the runner keeps `held`, opaque to
+  it, under the step's pipeline and id, and gives it back to the plugin's
+  `c:AlterneraProxy.Plugin.leave/3` exactly once (`Plugin.CallAdapter`), on
+  whichever path ends the exchange first:
 
     * the step's Close in After (`"plugin" => "close"`, `settings: %{of: step
       id}`, a node of the pipeline language the runner runs) runs: `{:response, status, headers}`, the response head as it reached
@@ -18,7 +19,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Hold do
     * the exchange ended without After, or the request side unwound past
       the step's pipeline: `:not_sent`.
 
-  `release/3` runs in the process that ends the exchange, which for the
+  `leave/3` runs in the process that ends the exchange, which for the
   last path is the door's, so it must be short and must not block. A raise
   in it is logged with the step and the exchange goes on: nothing the
   client gets depends on the release. A summary it returns goes on the
@@ -31,10 +32,11 @@ defmodule AlterneraProxy.Plugin.Provisional.Hold do
 
   A step that holds nothing in a dry run or a pipeline test (its traffic is
   not the partner's) still returns a hold, so its Close closes it as on
-  traffic, and `release/3` gets that empty term back.
+  traffic, and `leave/3` is not called (`previews: :skip`, the default for
+  a holding plugin; `Plugin.CallAdapter`).
 
-  The three reads below are keys the host puts in the context of a request
-  phase that `t:AlterneraProxy.Plugin.context/0` does not declare; a plugin
+  The three reads below are keys the host puts in the context of a holding
+  step that `t:AlterneraProxy.Plugin.context/0` does not declare; a plugin
   reads them through this module, so that where the host keeps them can
   change without the plugin noticing.
   """
@@ -50,14 +52,6 @@ defmodule AlterneraProxy.Plugin.Provisional.Hold do
           {:response, non_neg_integer() | nil, map() | [{String.t(), String.t()}]}
           | {:error, String.t()}
           | :not_sent
-
-  @doc """
-  Gives back what the step held: `held` as the step returned it, `outcome`
-  how the exchange ended, and `context` the step's own, as the request
-  phase had it (tenant, pipeline, step id, path, owner), without the
-  exchange. `{:ok, summary}` puts `summary` on the Close's outcome.
-  """
-  @callback release(held :: term(), outcome(), context :: map()) :: :ok | {:ok, map()}
 
   @doc """
   The process the exchange belongs to, which outlives the task a step may

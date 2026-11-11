@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Plugins.TransformContractTest do
   use ExUnit.Case, async: true
   use AlterneraProxy.Plugin.Test.Contract
 
+  alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
@@ -79,7 +80,7 @@ defmodule AlterneraProxy.Plugins.TransformContractTest do
         ]
       })
 
-    assert Transform.streams?(opts) == true
+    assert Plugin.streams(Transform, opts) == true
     assert {:ok, "[body]"} = PluginTest.stream(Transform, opts, "body")
   end
 

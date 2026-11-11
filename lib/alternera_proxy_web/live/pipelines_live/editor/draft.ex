@@ -386,7 +386,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
     end
   end
 
-  # A step's `streams?/1` answer for its settings as they stand, prepared
+  # A step's `Plugin.streams/2` answer for its settings as they stand, prepared
   # as the editor prepares them (`editor_settings/3`).
   defp step_streams(plugin_id, settings, section) do
     case StepKinds.fetch(plugin_id) do
@@ -411,7 +411,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   rescue
     error ->
       Logger.warning(
-        "PipelinesLive.Editor: #{plugin_id}'s streams?/1 raised: #{Exception.message(error)}"
+        "PipelinesLive.Editor: #{plugin_id}'s streams/2 raised: #{Exception.message(error)}"
       )
 
       {:holds, "not streamable"}
@@ -419,7 +419,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
 
   @doc """
   Whether a step of this plugin, with these settings in this section,
-  asks for a body phase (`c:AlterneraProxy.Plugin.requirements/1`): a
+  asks for a body phase (`StepKinds.requirements/3`): a
   body step, which holds its side's body.
   """
   def body_step?(plugin_id, settings, section) do
@@ -429,7 +429,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
          {:ok, opts} <- StepKinds.init(plugin, settings) do
       Enum.any?(
         StepKinds.requirements(plugin, opts, StepKinds.extras(plugin, settings)),
-        &(&1 in [:request_body, :response_body] and StepKinds.phase?(plugin, &1))
+        &(&1 in [:request_body, :response_body])
       )
     else
       _ -> false
@@ -437,7 +437,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   rescue
     error ->
       Logger.warning(
-        "PipelinesLive.Editor: #{plugin_id}'s requirements/1 raised: #{Exception.message(error)}"
+        "PipelinesLive.Editor: #{plugin_id}'s requirements raised: #{Exception.message(error)}"
       )
 
       false

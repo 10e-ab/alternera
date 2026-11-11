@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.Call do
   message and exchange, so what it
   writes (the message, variables) is there for the steps after the call.
   A called step that reads no body and writes only variables
-  (`Plugin.neutral?/1`) runs in the first phase the Call step runs in on
+  (`Plugin.Signature.neutral?/1`) runs in the first phase the Call step runs in on
   that side of the exchange, once: a Call reached first in the body phase
   (inside a choice that waits for the body) runs it there. The called pipeline's host pattern, conditions, priority, On error and
   deadline do not apply to a call; it runs on the caller's budget, and its

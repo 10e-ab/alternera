@@ -22,9 +22,7 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request, :response]
-    def request(_request, _opts, _context), do: raise("boom")
-    def response(_response, _opts, _context), do: raise("boom")
+    def call(_inputs, _opts, _context), do: raise("boom")
     def editor, do: __MODULE__
     def describe(_settings), do: "boom"
   end
@@ -33,11 +31,11 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
     use AlterneraProxy.Plugin,
       id: "halter",
       name: "Halter",
-      description: "Returns the reserved halt result.",
+      description: "Returns the old reserved halt result.",
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def request(_request, _opts, _context), do: {:halt, %{status: 429}, %{}}
+    def call(_inputs, _opts, _context), do: {:halt, %{status: 429}, %{}}
     def editor, do: __MODULE__
     def describe(_settings), do: "halter"
   end
@@ -51,9 +49,9 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
 
     def init(_settings), do: {:ok, %{}}
 
-    def request(request, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       _sum = Enum.reduce(1..20_000, 0, &+/2)
-      {:cont, request}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -69,9 +67,9 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
 
     def init(_settings), do: {:ok, %{}}
 
-    def request(request, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       Process.sleep(5)
-      {:cont, request}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -101,8 +99,19 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
 
   defp config_step(settings), do: %{"plugin" => "configuration", "settings" => settings}
 
+  # Either side's head: the test plugins' signatures name no side.
   defp raw(module, extra \\ %{}),
-    do: Map.merge(%{plugin: module.__plugin__().id, module: module, opts: %{}, error: nil}, extra)
+    do:
+      Map.merge(
+        %{
+          plugin: module.__plugin__().id,
+          module: module,
+          opts: %{},
+          error: nil,
+          needs: [:request, :response]
+        },
+        extra
+      )
 
   defp outcomes(%Result{outcomes: outcomes}), do: Enum.map(outcomes, & &1.outcome)
 

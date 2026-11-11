@@ -48,7 +48,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
   * `h1_headers` — `[{name, value}]` with original casing and possible
     duplicate names.
   * `applied_pipelines` — the pipelines that matched the request, with
-    prepared steps. Only steps whose `requirements/1` name `:response` run;
+    prepared steps. Only steps whose `StepKinds.requirements/3` name `:response` run;
     when there are none the list comes back verbatim.
 
   Returns the transformed header list. A transformer crash is logged and

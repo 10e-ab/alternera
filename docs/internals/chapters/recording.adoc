@@ -614,7 +614,8 @@ for the step (`Plugin.Provisional.Reductions`), counted the same way: the runner
 reads `Reductions.now/0` before and after the step in the process that
 runs it, a Call step records 0, a script's `pipeline.call` is taken off
 the calling step as its time is, and a streamed step records its
-filter's (`stream_init/2`, every chunk, `stream_finish/1`). A Script
+filter's (the `call/3` that starts it, `CallAdapter.stream_init/3`,
+every `chunk/2` and its `finish/1`). A Script
 step runs its Lua in a sandbox process of its own
 (`Plugins.Script.Sandbox`), which sends its own count with its result
 (a record worker, with every batch the count since its last answer); the
