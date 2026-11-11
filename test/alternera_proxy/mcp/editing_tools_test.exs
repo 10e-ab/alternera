@@ -136,6 +136,14 @@ defmodule AlterneraProxy.Mcp.EditingToolsTest do
       assert message =~ "not_found"
     end
 
+    test "joining again gives the same place and token, not a second participant", ctx do
+      %{"token" => token} = join!(ctx)
+      %{"token" => again, "clients" => clients} = join!(ctx)
+
+      assert again == token
+      assert Enum.count(clients, &(&1["client_kind"] == "agent")) == 1
+    end
+
     test "an agent joins to edit while a person edits", ctx do
       {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
       assert %{"mode" => "edit"} = join!(ctx)
@@ -260,6 +268,167 @@ defmodule AlterneraProxy.Mcp.EditingToolsTest do
                    ctx.tenant
                  )
       end)
+    end
+  end
+
+  describe "the pipeline's tests on the draft" do
+    @tested """
+    name: tested orders
+    host_pattern: api.shop.example
+    before:
+      - id: tag-env
+        plugin: rewrite
+        configuration:
+          rewrites:
+            - type: headers
+              set:
+                X-Env: staging
+    implementation:
+      - id: upstream
+        plugin: upstream
+    """
+
+    @staging_test """
+    - name: sends X-Env
+      request: {method: GET, url: http://api.shop.example/orders/1}
+      expectations:
+        assertions:
+          - {type: request_header, header_name: X-Env, operator: equals, value: staging}
+    """
+
+    # A saved pipeline with a passing test, and its draft open.
+    defp tested(ctx) do
+      {:ok, %{pipeline_id: id}} =
+        AlterneraProxy.Mcp.PipelinesTools
+        |> Ash.ActionInput.for_action(
+          :save_pipeline_text,
+          %{text: @tested, tests: @staging_test},
+          actor: agent(ctx.bob),
+          tenant: ctx.tenant.id
+        )
+        |> Ash.run_action()
+
+      key = Sessions.key(ctx.tenant.id, :pipeline, to_string(id))
+      {:ok, _session} = Sessions.open(key, idle_ms: 60_000)
+
+      on_exit(fn ->
+        if pid = Sessions.lookup(key),
+          do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+      end)
+
+      to_string(id)
+    end
+
+    test "an edit answers with them: a failure it caused, then the pass when put back" do
+      ctx = setup_session()
+      id = tested(ctx)
+      %{"token" => token, "text" => text} = join!(ctx, nil, %{document_id: id, text: true})
+      broken = String.replace(text, "X-Env: staging", "X-Env: production")
+
+      assert {:ok, %{"changes" => changes, "tests" => tests}} =
+               call(
+                 :apply_editing_text,
+                 %{token: token, text: broken},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
+
+      assert changes > 0
+      assert %{"total" => 1, "passed" => 0, "failing" => [failing]} = tests
+      assert %{"name" => "sends X-Env", "outcome" => "failed", "failures" => [failure]} = failing
+      assert failure["expected"] == "staging"
+
+      assert {:ok, %{"tests" => %{"total" => 1, "passed" => 1, "failing" => []}}} =
+               call(:apply_editing_text, %{token: token, text: text}, agent(ctx.bob), ctx.tenant)
+
+      # Nothing is stored.
+      assert Ash.read!(AlterneraProxy.Testing.PipelineTestResult,
+               tenant: ctx.tenant.id,
+               authorize?: false
+             ) == []
+    end
+
+    test "an edit that changed nothing runs none" do
+      ctx = setup_session()
+      id = tested(ctx)
+      %{"token" => token, "text" => text} = join!(ctx, nil, %{document_id: id, text: true})
+
+      assert {:ok, result} =
+               call(:apply_editing_text, %{token: token, text: text}, agent(ctx.bob), ctx.tenant)
+
+      refute Map.has_key?(result, "tests")
+    end
+
+    test "get_editing_changes with tests: true runs them, after someone else's change" do
+      ctx = setup_session()
+      id = tested(ctx)
+      %{"token" => token} = join!(ctx, nil, %{document_id: id})
+      session = Sessions.lookup(Sessions.key(ctx.tenant.id, :pipeline, id))
+      {_pid, a, _snap} = join_as(session, ctx.ada, :a)
+
+      {:ok, _rev} =
+        Session.apply(session, a, %{"type" => "remove_node", "id" => "tag-env"})
+
+      assert {:ok, %{"tests" => tests}} =
+               call(
+                 :get_editing_changes,
+                 %{token: token, since_rev: 0, tests: true},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
+
+      assert %{"total" => 1, "passed" => 0, "failing" => [%{"outcome" => "failed"}]} = tests
+
+      # Without tests: true, none run.
+      assert {:ok, changes} =
+               call(
+                 :get_editing_changes,
+                 %{token: token, since_rev: 0},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
+
+      refute Map.has_key?(changes, "tests")
+    end
+
+    test "the assistant at config_only learns which assertion failed, not its values" do
+      ctx = setup_session()
+      id = tested(ctx)
+
+      assistant = %{
+        ctx.bob
+        | __metadata__:
+            Map.put(ctx.bob.__metadata__ || %{}, :api_key, %{
+              role: :tenant_admin,
+              name: "assistant",
+              conversation_id: Ecto.UUID.generate()
+            })
+      }
+
+      %{"token" => token, "text" => text} =
+        join!(ctx, assistant, %{document_id: id, text: true})
+
+      broken = String.replace(text, "X-Env: staging", "X-Env: production")
+
+      assert {:ok, %{"tests" => tests}} =
+               call(:apply_editing_text, %{token: token, text: broken}, assistant, ctx.tenant)
+
+      assert %{"failing" => [%{"failures" => [failure]}], "values" => "left out" <> _} = tests
+      assert failure == %{"type" => "request_header"}
+    end
+
+    test "a new pipeline's draft has none to run" do
+      ctx = setup_session()
+      new_draft = join!(ctx, nil, %{document_id: nil})
+      on_exit(fn -> stop_new(ctx.tenant.id, new_draft["document"]) end)
+
+      assert {:ok, %{"tests" => %{"skipped" => "only a saved pipeline's draft" <> _}}} =
+               call(
+                 :get_editing_changes,
+                 %{token: new_draft["token"], since_rev: 0, tests: true},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
     end
   end
 

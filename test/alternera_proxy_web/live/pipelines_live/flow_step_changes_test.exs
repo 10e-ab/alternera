@@ -107,6 +107,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
     assert has_element?(view, "#pipeline-flow-pipeline-changes", "X-Flow")
     assert has_element?(view, "#pipeline-flow-pipeline-changes", "X-Out")
 
+    # The recording comes second, named so and folded: no edit changes it.
+    assert has_element?(view, "#pipeline-flow-recorded-toggle", "Recorded response")
+    assert has_element?(view, "#pipeline-flow-recorded.hidden #pipeline-flow-exchange")
+
     # Its Refresh runs the dry run again.
     render_hook(view, "run_preview", %{})
     assert has_element?(view, "#pipeline-flow-pipeline-changes", "X-Out")

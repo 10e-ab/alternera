@@ -802,6 +802,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
         "may not read traffic) and read each step's outcome. If a step you changed did not apply or " <>
         "failed, fix it and preview again; when it works, stop previewing. " <>
+        "Fix or report any test your change breaks. " <>
         "People may be in the same draft. Do not save on your own: show the user what you changed " <>
         "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
         "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>

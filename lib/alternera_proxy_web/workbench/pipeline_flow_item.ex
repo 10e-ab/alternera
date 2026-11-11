@@ -636,8 +636,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
-  # The Tests mode's run, when one is due (`FlowTests.take_run/1`): Tests
-  # just shown, or the drawn pipeline changed while it is (a draft change
+  # The tests' run, when one is due (`FlowTests.take_run/1`): the flow
+  # just opened, or the drawn pipeline changed, on any tab (a draft change
   # comes as a new state from the Workbench, through `update/2`).
   # (and the Preview's dry run, `FlowState.take_dry_run/2`, the same way).
   defp run_background(socket) do

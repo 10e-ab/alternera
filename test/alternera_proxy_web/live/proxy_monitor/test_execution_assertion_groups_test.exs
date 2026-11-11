@@ -145,7 +145,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.TestExecutionAssertionGroupsTest do
     response = "#exchange-test-response-assertions-#{ctx.ex.id}"
 
     assert has_element?(view, "#{response} div.bg-gray-50.dark\\:bg-gray-900 pre")
-    assert has_element?(view, "#{response} span.text-red-800.dark\\:text-red-400")
-    assert has_element?(view, "#{response} span.text-blue-800.dark\\:text-blue-400")
+    assert has_element?(view, "#{response} span.text-red-800.dark\\:text-red-300")
+    assert has_element?(view, "#{response} span.text-blue-800.dark\\:text-blue-300")
   end
 end

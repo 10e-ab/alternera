@@ -6729,7 +6729,15 @@ without sending or recording anything:
   answer's status, headers and body, which the response head and body
   phases run on (`Streaming.MockResponseSteps` on traffic), or the
   fail-closed answer, on which no response step runs and no body phase is
-  shown;
+  shown. An answer's body in a `Content-Encoding`, as a response cache's
+  hit keeps the upstream's coding, is decoded before the body phase, as
+  `MockResponseSteps` decodes it through `BodyRewrite.rewrite/7`
+  (`Preview.answer_input/1`, with `PreviewUpstream.decoded_body/3` and the
+  preview's in-memory hold); a coding the proxy does not decode is a body
+  traffic would not hold (`head_unheld/3`), and a stream that does not
+  decode is not previewed. A test stub's body is never decoded: a stub
+  keeps the upstream's headers, `Content-Encoding` included, with the body
+  recorded decoded;
 * each body phase a step asks for (`Runner.run_body/5`) on the recorded
   body, with the `Content-Type` of the side's head after the head phase
   as the steps' `:content_type`, under `body_transformations_enabled` and

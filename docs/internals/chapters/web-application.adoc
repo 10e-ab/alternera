@@ -622,8 +622,12 @@ agent whose log entry touched it last (the entry's `"client_kind"`), and
 agent items this page has not seen into `marks`, one per place (`{node,
 field}`), `recent` for one under 15 seconds old. `EditingPresence` draws
 a mark as the agent's own pill, in place of its presence chip: in a
-step's heading (`node_chips/1`, its before and after opened under the
-heading by `node_mark_panel/1`) or on a field (`in_field/1`); a recent
+step's heading (`node_chips/1`, what changed opened under the heading by
+`node_mark_panel/1`) or on a field (`in_field/1`). The panel draws each
+change as `VersionDiff.diff_lines/1` of `DiffHelper.numbered_diff/2` over
+the whole values (a side with no value is added or removed lines only),
+and keeps the two values, cut at 2000 characters, behind a client-side
+`JS.toggle` (**Show full before/after**); a recent
 one pulses (`editing-mark-pulse`, thirteen times). **Seen** sends
 `editing_mark_seen` with the keys (`<item key>@<at>`, so a newer change
 marks the place again), which `EditingFocus` also keeps in local storage
@@ -752,7 +756,12 @@ again to watch; the editor is then read-only and tells the page
 
 *Agents.* An MCP agent has no process to send to, so it joins as a lease
 client (`join(…, lease: true)`, client id `mcp:<uuid>`): it receives
-nothing and asks instead. Each of its calls renews a five-minute lease
+nothing and asks instead. A lease join of an agent that already holds a
+lease client in the session takes that one again (`lease_of/2`: the
+same assistant conversation, whichever key it now holds, else the same
+user and API key as `identity/1` has it), renewed, in the mode asked for
+and keeping its place in the list, so an agent that joins again each
+turn is one participant; another conversation or key is another. Each of its calls renews a five-minute lease
 (`:editing_lease_ms`) and counts against 20 calls a second
 (`:editing_rate_per_s`); the heartbeat drops a lease not renewed, as a
 `:DOWN` drops a process client. To answer "what changed since revision
@@ -1056,8 +1065,18 @@ and `ran/2`), against the drawn draft merged into the tenant's pipelines
 again when what is drawn changes (`ran_for`, a hash of it). A save, from the
 flow or the editor, also runs the pipeline's enabled tests, none when they
 number more than 50, and stores that run (`PipelineTests.run_after_save/3`). `FlowState.build/3` reads the tests when a pipeline opens, so
-`FlowTests.failing/1` counts the latest stored run before **Tests** is shown,
-and nothing runs until it is. A run's
+`FlowTests.failing/1` counts the latest stored run until the first run
+here ends. On **Tests** the tests run when it is shown and after every change to
+what is drawn; on any other tab the same while a changed draft is drawn
+(an edit in
+Configuration, the editor's or an agent's, drawn after
+`FlowState.schedule_follow/1`'s 300 ms), so the **Tests** tab's failing
+count follows the draft. Off **Tests** a run is due only while a draft
+with unsaved changes is drawn: without one the stored runs describe the
+saved pipeline, so a flow opened to look or a Workbench tab runs nothing,
+and the results of a draft that went are dropped (a run still going is
+dropped by its generation). A change that draws a pipeline the tests
+already ran against starts none. A run's
 step outcomes come by pipeline (`Pipelines.TestRun`'s `pipeline_steps`:
 the request head's on each applied pipeline, then each later phase's,
 per pipeline in the same order), which `FlowState.outcomes/1` draws as
@@ -1429,7 +1448,23 @@ its new base without asking. `apply_editing_text`
 (`Mcp.EditingTools`) reads a pipeline's text, lays it over the session's
 document (`Editing.Document.from_fields/2`, which the editor's Text
 layout uses too) and applies `Editing.Diff.diff/2` of the two as the
-agent's operations.
+agent's operations. When `apply_editing_text` changed a saved
+pipeline's draft, its answer carries `tests` (`apply_editing_ops`, an
+operation or a few at a time, leaves them to `get_editing_changes` with
+`tests: true`):
+`Testing.PipelineTestApi.draft_summary/3` runs the pipeline's enabled
+tests with `Document.to_stored/1` of the draft laid over the stored
+pipeline among the tenant's (as the flow's Tests tab lays it), in the
+tool's process after the session call, from the tests' stubs, storing
+nothing: `total`, `passed` and the failing ones with their failures,
+masked as `run_pipeline_tests_on_draft` masks them. More than 50 enabled
+tests, or a key that may not run tests, answer `skipped` with the reason.
+The assistant's conversation key at `:config_only` gets each failure's
+assertion type only (`values` says so), since the expected and actual
+values come from recorded traffic. `get_editing_changes` with
+`tests: true` answers the same on demand. An exit in the run (a step's task timing out) answers
+`skipped` with the reason, never `editing_session_gone`: the edit has
+landed by then.
 
 *Tests.* A test (`Testing.Test`) is edited in the same kind of session,
 keyed `{tenant_id, :test, document_id}`. What differs is the kind's

@@ -42,8 +42,12 @@ defmodule AlterneraProxy.Editing.Session do
 
   ## Lease clients (MCP agents)
 
-  A client without a process joins with `lease: true` (`"mcp:<uuid>"`):
-  it gets no messages and asks instead, `changes_since/3` and
+  A client without a process joins with `lease: true` (`"mcp:<uuid>"`).
+  An agent that already holds one here (the same assistant conversation,
+  else the same user with the same API key) gets that one back, renewed
+  and in the mode it now asks for, so joining again never adds a second
+  participant; another conversation or key is another agent. A lease
+  client gets no messages and asks instead, `changes_since/3` and
   `apply_many/4` answering with what others did since a revision it
   names, from a history of the last `ops_history` operations (default
   500), which a save, *Take theirs*, a discard or a resync clears (a
@@ -423,10 +427,25 @@ defmodule AlterneraProxy.Editing.Session do
     if access == :granted do
       client =
         if Keyword.get(opts, :lease, false) do
-          %Client{
-            id: "mcp:" <> Ecto.UUID.generate(),
-            lease_until: now_ms() + state.lease_ms
-          }
+          case lease_of(state, actor) do
+            # Its place, not what it was doing: a note or a focus from
+            # before would tell the others it is still working there.
+            %Client{} = held ->
+              %{
+                held
+                | lease_until: now_ms() + state.lease_ms,
+                  focus: nil,
+                  field: nil,
+                  note: nil,
+                  typing: nil
+              }
+
+            nil ->
+              %Client{
+                id: "mcp:" <> Ecto.UUID.generate(),
+                lease_until: now_ms() + state.lease_ms
+              }
+          end
         else
           pid = Keyword.fetch!(opts, :pid)
 
@@ -445,7 +464,7 @@ defmodule AlterneraProxy.Editing.Session do
           client_kind: if(ApiKey.from_actor(actor), do: :agent, else: :user),
           assistant_of: assistant_of(actor),
           mode: mode,
-          joined_at: DateTime.utc_now()
+          joined_at: client.joined_at || DateTime.utc_now()
       }
 
       state = cancel_idle(%{state | clients: Map.put(state.clients, client.id, client)})
@@ -2156,6 +2175,39 @@ defmodule AlterneraProxy.Editing.Session do
 
   defp actor_id(%{id: id}), do: id
   defp actor_id(_actor), do: nil
+
+  # The lease client `actor` already holds, which a join of theirs takes
+  # again (renewed, in the mode now asked for) in place of a second chip:
+  # an agent that lost its token, or joins anew each turn, stays one
+  # participant. Held by the same assistant conversation (one conversation
+  # is one agent, whichever key it holds now: a key can be re-minted), else
+  # by the same user with the same API key (`identity/1`). Another
+  # conversation, or another key, is another agent and joins on its own.
+  defp lease_of(state, actor) do
+    case lease_identity(actor) do
+      :nobody ->
+        nil
+
+      who ->
+        Enum.find_value(state.clients, fn
+          {"mcp:" <> _, %Client{actor: held} = client} ->
+            if lease_identity(held) == who, do: client
+
+          _other ->
+            nil
+        end)
+    end
+  end
+
+  defp lease_identity(actor) do
+    case ApiKey.from_actor(actor) do
+      %{conversation_id: id} when is_binary(id) ->
+        if actor_id(actor), do: {:conversation, actor_id(actor), id}, else: :nobody
+
+      _key ->
+        identity(actor)
+    end
+  end
 
   # Who an actor is, for `held_by?/3` and `client_of/2`: its user and the key it came with.
   # An actor without a user id is nobody, and nobody holds a client.

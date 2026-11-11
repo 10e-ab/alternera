@@ -26,7 +26,7 @@ defmodule AlterneraProxyWeb.Components.AssertionDiff do
       <pre class={[
         "font-mono text-xs leading-5 overflow-y-auto",
         if(@tall, do: "max-h-[50vh]", else: "max-h-60")
-      ]}><code><%= for {type, line} <- @lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-900/30 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-300 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
+      ]}><code><%= for {type, line} <- @lines do %><%= case type do %><% :removed -> %><span class="block bg-red-100 dark:bg-red-500/15 text-red-800 dark:text-red-300 px-3">- {line}</span><% :added -> %><span class="block bg-blue-100 dark:bg-blue-500/15 text-blue-800 dark:text-blue-300 px-3">+ {line}</span><% :equal -> %><span class="block text-gray-500 dark:text-gray-300 px-3">  {line}</span><% :separator -> %><span class="block bg-blue-50 dark:bg-blue-900/20 text-blue-400 dark:text-blue-500 px-3 text-center">{line}</span><% end %><% end %></code></pre>
     </div>
     """
   end

@@ -581,7 +581,9 @@ see its changes as they happen, under the name of its API key:
    test; no id for a new one; `watch: true` to only read) returns a
    token and the draft: the document as it stands, its revision, what it
    changes compared with the saved one and who changed it, the recent
-   activity and who is there. Editing a pipeline needs `tenant_admin`, a
+   activity and who is there. Joining a draft the assistant is already in
+   gives back its place and token, so it shows once however often it
+   joins; another assistant conversation shows on its own. Editing a pipeline needs `tenant_admin`, a
    test `test_admin` or above; watching any role. `focus_editing_session`
    tells the others what the assistant is about to work on.
 3. `apply_editing_ops` applies a list of changes, each on its own:
@@ -592,7 +594,13 @@ see its changes as they happen, under the name of its API key:
    and `apply_editing_text` takes the whole text back: it is checked as
    a save would check it, and nothing changes when it fails; otherwise
    what differs lands as the assistant's changes, which the people in
-   the draft see as usual. One call does the whole change.
+   the draft see as usual. One call does the whole change. When it
+   changed a saved pipeline's draft, the answer carries `tests`: the
+   pipeline's enabled tests run against the draft as it now stands, from
+   their own mocks, sending and storing nothing (how many passed, and
+   each failing test with what failed). Past 50 enabled tests they are
+   skipped with a reason. `get_editing_changes` with `tests: true` runs them on demand:
+   after `apply_editing_ops`, or after someone else changed the draft.
 4. `get_editing_changes` returns what changed since a revision; call it
    before each decision. A call every five minutes keeps the assistant in
    the draft; after that it leaves.

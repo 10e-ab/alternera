@@ -657,11 +657,13 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
   is when there is none), or `{:error, reason}` (logged) for a coding the
   proxy does not decode on traffic either (an unknown one, or several), a
   stream that does not decode or is cut short, and one that inflates past
-  `Defaults.in_memory_hold_max_bytes/0`.
+  `Defaults.in_memory_hold_max_bytes/0`. `what` names the body in the
+  reason and the log ("the called response's", or "the answer's" for one
+  a step answered with, such as a response cache's hit).
   """
-  @spec decoded_body([{String.t(), String.t()}], binary()) ::
+  @spec decoded_body([{String.t(), String.t()}], binary(), String.t()) ::
           {:ok, binary()} | {:error, String.t()}
-  def decoded_body(headers, body) do
+  def decoded_body(headers, body, what \\ "the called response's") do
     coding = decoded_from(headers)
 
     cond do
@@ -669,7 +671,11 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
         {:ok, body}
 
       coding not in @decodable_codings ->
-        undecoded(coding, "it is in content-encoding #{inspect(coding)}, which is not decoded")
+        undecoded(
+          what,
+          coding,
+          "it is in content-encoding #{inspect(coding)}, which is not decoded"
+        )
 
       true ->
         case Compression.decompress_capped(body, coding, Defaults.in_memory_hold_max_bytes()) do
@@ -678,22 +684,20 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
 
           {:error, :decompressed_too_large} ->
             undecoded(
+              what,
               coding,
               "it inflates past the #{Defaults.in_memory_hold_max_bytes()} bytes a preview holds"
             )
 
           {:error, reason} ->
-            undecoded(coding, "it does not decode as #{coding} (#{inspect(reason)})")
+            undecoded(what, coding, "it does not decode as #{coding} (#{inspect(reason)})")
         end
     end
   end
 
-  defp undecoded(coding, why) do
-    Logger.warning(
-      "Pipeline preview: the called response's #{coding} body is not decoded: #{why}"
-    )
-
-    {:error, "the called response's body cannot be previewed: #{why}"}
+  defp undecoded(what, coding, why) do
+    Logger.warning("Pipeline preview: #{what} #{coding} body is not decoded: #{why}")
+    {:error, "#{what} body cannot be previewed: #{why}"}
   end
 
   # The response's body as kept: decoded and whole up to the preview's

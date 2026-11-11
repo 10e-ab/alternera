@@ -24,6 +24,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
   use Phoenix.Component
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
+  import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
+
+  # The lines of each side the "changed this" panel's diff compares
+  # (`mark_diff/2`).
+  @diff_max_lines 400
+
+  alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.DiffHelper
+  alias Phoenix.LiveView.JS
 
   # One colour per client, from a hash of its id: a dot on a neutral chip,
   # a solid chip on a card, a card's left bar (an inset shadow, so the
@@ -420,16 +429,98 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
           Seen
         </button>
       </div>
-      <div :for={change <- Enum.flat_map(@marks, & &1.changes)} class="mt-2">
+      <div
+        :for={{change, i} <- @marks |> Enum.flat_map(& &1.changes) |> Enum.with_index()}
+        id={"#{@id}-change-#{i}"}
+        class="mt-2"
+      >
         <div class="font-medium">{change.what}</div>
-        <div class="mt-1 text-gray-500 dark:text-gray-400">Before</div>
-        <pre class="whitespace-pre-wrap break-words rounded bg-gray-50 p-1 font-mono dark:bg-gray-900">{mark_text(change.from)}</pre>
-        <div class="mt-1 text-gray-500 dark:text-gray-400">After</div>
-        <pre class="whitespace-pre-wrap break-words rounded bg-gray-50 p-1 font-mono dark:bg-gray-900">{mark_text(change.to)}</pre>
+        <div
+          id={"#{@id}-change-#{i}-diff"}
+          class="mt-1 overflow-hidden rounded border border-gray-200 dark:border-gray-700"
+        >
+          <VersionDiff.diff_lines lines={mark_diff(change.from, change.to)} />
+        </div>
+        <p
+          :if={diff_cut?(change.from, change.to)}
+          id={"#{@id}-change-#{i}-cut"}
+          class="mt-1 text-gray-500 dark:text-gray-400"
+        >
+          The diff compares the first {diff_max_lines()} lines; Show full before/after has the rest.
+        </p>
+        <button
+          type="button"
+          id={"#{@id}-change-#{i}-toggle"}
+          phx-click={
+            JS.toggle(to: "##{@id}-change-#{i}-full")
+            |> JS.toggle_attribute({"data-open", "true"}, to: "##{@id}-change-#{i}-chevron")
+            |> JS.toggle_attribute({"aria-expanded", "true", "false"},
+              to: "##{@id}-change-#{i}-toggle"
+            )
+          }
+          aria-expanded="false"
+          aria-controls={"#{@id}-change-#{i}-full"}
+          class="mt-1 inline-flex items-center gap-1 text-blue-600 hover:underline dark:text-blue-400"
+        >
+          <.disclosure_chevron id={"#{@id}-change-#{i}-chevron"} size={:sm} spin={false} />
+          Show full before/after
+        </button>
+        <div id={"#{@id}-change-#{i}-full"} class="hidden">
+          <div class="mt-1 text-gray-500 dark:text-gray-400">Before</div>
+          <pre class="whitespace-pre-wrap break-words rounded bg-gray-50 p-1 font-mono dark:bg-gray-900">{mark_text(change.from)}</pre>
+          <div class="mt-1 text-gray-500 dark:text-gray-400">After</div>
+          <pre class="whitespace-pre-wrap break-words rounded bg-gray-50 p-1 font-mono dark:bg-gray-900">{mark_text(change.to)}</pre>
+        </div>
       </div>
     </div>
     """
   end
+
+  # The change as a line diff (`DiffHelper.numbered_diff/2`, what the
+  # version history draws) of the whole values, not `mark_text/1`'s cut.
+  # A side that had no value is no lines at all: a value that appeared
+  # reads as added lines only, one that went as removed lines only.
+  #
+  # Drawn each time the panel renders (a presence change re-renders it), so
+  # each side is cut at `@diff_max_lines` lines first: the diff stays cheap
+  # on a large Script, and `diff_cut?/2` says the rest is behind Show full.
+
+  defp mark_diff(nil, to), do: whole_side(:added, to)
+  defp mark_diff(from, nil), do: whole_side(:removed, from)
+
+  defp mark_diff(from, to),
+    do: DiffHelper.numbered_diff(diff_text(from), diff_text(to))
+
+  defp whole_side(type, value) do
+    value
+    |> diff_text()
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Enum.map(fn {line, n} ->
+      {old, new} = if type == :added, do: {nil, n}, else: {n, nil}
+      %{type: type, old: old, new: new, segments: [{:eq, line}]}
+    end)
+  end
+
+  defp diff_max_lines, do: @diff_max_lines
+
+  defp diff_text(value), do: value |> full_text() |> first_lines()
+
+  defp full_text(text) when is_binary(text), do: text
+  defp full_text(value), do: Jason.encode!(value, pretty: true)
+
+  defp first_lines(text),
+    do:
+      text
+      |> String.split("\n", parts: @diff_max_lines + 1)
+      |> Enum.take(@diff_max_lines)
+      |> Enum.join("\n")
+
+  # Whether either side runs past the lines the diff compares.
+  defp diff_cut?(from, to),
+    do: Enum.any?([from, to], &(&1 != nil and line_count(full_text(&1)) > @diff_max_lines))
+
+  defp line_count(text), do: length(String.split(text, "\n", parts: @diff_max_lines + 2))
 
   defp mark_text(nil), do: "(none)"
   defp mark_text(text) when is_binary(text), do: String.slice(text, 0, 2000)

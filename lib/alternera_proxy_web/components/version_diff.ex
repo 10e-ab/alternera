@@ -5,6 +5,7 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
 
   use Phoenix.Component
 
+  alias AlterneraProxyWeb.Components.DiffComponents
   alias AlterneraProxyWeb.DiffHelper
 
   @doc """
@@ -71,11 +72,11 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
   defp render_simple_diff(assigns) do
     ~H"""
     <div class="flex items-center gap-2 px-3 py-1 text-sm">
-      <span class="bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 px-2 py-0.5 rounded line-through font-mono">
+      <span class="bg-red-100 dark:bg-red-500/15 text-red-800 dark:text-red-300 px-2 py-0.5 rounded line-through font-mono">
         {format_value(@from)}
       </span>
       <span class="text-gray-400">&rarr;</span>
-      <span class="bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300 px-2 py-0.5 rounded font-mono">
+      <span class="bg-blue-100 dark:bg-blue-500/15 text-blue-800 dark:text-blue-300 px-2 py-0.5 rounded font-mono">
         {format_value(@to)}
       </span>
     </div>
@@ -105,8 +106,10 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
 
   def diff_lines(assigns), do: render_diff_lines(assign(assigns, :diff_lines, assigns.lines))
 
-  # A table: old and new line numbers, the +/- marker, the line. The
-  # changed words of a removed or added line carry a stronger tint. <pre>
+  # A table: old and new line numbers, the +/- marker, the line, coloured
+  # by `DiffComponents.line_class/2` (removed red, added blue) so every
+  # diff on the site reads alike. The changed words of a removed or added
+  # line carry a stronger tint of the same colour. <pre>
   # cells: HEEx leaves their content untouched, so a line keeps its
   # leading spaces.
   defp render_diff_lines(assigns) do
@@ -118,12 +121,8 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
             :for={line <- @diff_lines}
             data-diff-line={line.type}
             class={[
-              line.type == :added &&
-                "bg-green-50 dark:bg-green-900/20 text-green-800 dark:text-green-300",
-              line.type == :removed && "bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300",
-              line.type == :equal && "text-gray-600 dark:text-gray-300",
-              line.type == :separator &&
-                "bg-gray-50 dark:bg-gray-800/60 text-gray-500 dark:text-gray-400"
+              DiffComponents.line_class(line.type, false),
+              line.type == :separator && "bg-gray-50 dark:bg-gray-800/60"
             ]}
           >
             <td class="w-10 select-none pr-2 text-right align-top text-gray-400 dark:text-gray-500">
@@ -146,8 +145,8 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
     """
   end
 
-  defp changed_class(:added), do: "rounded-sm bg-green-200 dark:bg-green-700/60"
-  defp changed_class(:removed), do: "rounded-sm bg-red-200 dark:bg-red-700/60"
+  defp changed_class(:added), do: "rounded-sm bg-blue-200 dark:bg-blue-500/40"
+  defp changed_class(:removed), do: "rounded-sm bg-red-200 dark:bg-red-500/40"
   defp changed_class(_type), do: nil
 
   defp line_marker(:added), do: "+"

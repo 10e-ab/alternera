@@ -2835,8 +2835,9 @@ shows in everyone's editor as it is made.
   notification. When an assistant announces a longer change, "<name> is
   working on …" stays until its change lands. Where an assistant changed
   something, its chip becomes "<name> changed" and pulses for a few
-  seconds; it stays until you click it for the before and after and
-  press **Seen** (your browser remembers that). A newer change to the
+  seconds; it stays until you click it for what changed, line by line
+  (**Show full before/after** for the whole values), and press **Seen**
+  (your browser remembers that). A newer change to the
   same place marks it again, and saving the draft clears every mark.
 - **Changes in this draft.** Above the Activity panel, a list of what the
   draft changes compared with the saved pipeline: each field, label and
@@ -3867,7 +3868,9 @@ about as a **Warning**; an error keeps a row of its own. **Response**
 first lists what the dry run
 wrote **out of the pipeline** (its variables); its **What the pipeline
 changed** has the editor's sampling of a large body and **Run on the
-full body**.
+full body**. Both follow the draft as you edit. Below them, folded,
+**Recorded response** is what came back when the exchange went through;
+no edit changes it, so open it to compare.
 
 A Call step that passed inputs lists them on its box: **Inputs**, then
 `name = value` (six, then a count; long values cut; hover for all),
@@ -3942,12 +3945,14 @@ whose licensing leaves out version history.
 **Tests** lists the pipeline's [tests](#pipeline-tests) left of the
 diagram, 20 to a page, oldest first, and runs them as the editor's
 **Run all** does: on the draft the flow draws, else the saved pipeline,
-sending and storing nothing. They run when you open the tab and on every
-draft change while it is open; **Run again** runs them anyway. Each test
-shows that run's result in words and colour (**Passed**, **Failed**,
-**Error**, …) and its latest stored run (**Saved:**). A failure count
-shows on the **Tests** tab from the start, from the stored runs until the
-tests run here. When the pipeline has a draft the flow does not draw
+sending and storing nothing. They run when you open the tab and after
+every draft change, yours or an assistant's; while the draft has unsaved
+changes they run on the other tabs too. **Run again** runs them anyway.
+Each test shows that run's result in words and colour (**Passed**,
+**Failed**, **Error**, …) and its latest stored run (**Saved:**). The
+**Tests** tab carries a failure count that follows the draft as you edit
+in **Configuration**; without unsaved changes, and until the first run
+ends, it comes from the stored runs. When the pipeline has a draft the flow does not draw
 (someone else's, or one you left), a note says the flow and its tests
 show the saved pipeline until you open **Configuration**.
 

@@ -13,9 +13,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   against the saved pipelines; dry, nothing stored. A run goes off the
   host's process (`take_run/1` hands the host a function for
   `start_async(:flow_tests, …)`, `ran/2` takes its result): the page and
-  the Workbench tab each start it. The tests run when Tests is shown, and
-  again whenever the drawn pipeline changes while it is (a draft edit
-  here or in the editor), keyed by what was drawn (`ran_for`); **Run
+  the Workbench tab each start it. The tests run when Tests is shown and
+  whenever the drawn pipeline changes, on any tab while a draft is drawn
+  (a draft edit here, in the editor or by an agent), keyed by what was
+  drawn (`ran_for`), so the Tests tab's failing count follows the draft;
+  without a draft the stored runs give it (`take_run/1`); **Run
   again** runs them anyway. A result from a run a newer one replaced is
   dropped (`generation`).
 
@@ -209,11 +211,48 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
 
   @doc """
   A run to start, when one is due: `{state, fun}` with the state marked
-  running, or `{state, nil}`. Due while Tests is shown, the pipeline has
-  enabled tests, and what is drawn is not what they last ran against.
+  running, or `{state, nil}`. Due when the pipeline has enabled tests and
+  what is drawn is not what they last ran against: on Tests always, on
+  any other tab while a draft is drawn, so an edit in Configuration, the
+  user's or an agent's, updates the Tests tab's failing count without the
+  tab being shown. Off Tests without a draft the stored runs describe the
+  saved pipeline already, so nothing runs (a flow opened to look, a
+  Workbench tab, a drawing read only), and the results of a draft that is
+  gone are dropped for them.
   """
   @spec take_run(FlowState.t()) :: {FlowState.t(), (-> {integer(), map()}) | nil}
-  def take_run(%{details_tab: :tests, tests: %{} = tests} = state) do
+  def take_run(%{details_tab: tab, tests: %{} = tests} = state) when tab != :tests do
+    cond do
+      changed_draft?(state) ->
+        run_due(state, tests)
+
+      tests.results == %{} and tests.ran_for == nil ->
+        {state, nil}
+
+      # A run still going for the draft that went is dropped when it ends.
+      true ->
+        {%{
+           state
+           | tests: %{
+               tests
+               | results: %{},
+                 ran_for: nil,
+                 running?: false,
+                 generation: tests.generation + 1
+             }
+         }, nil}
+    end
+  end
+
+  def take_run(%{tests: %{} = tests} = state), do: run_due(state, tests)
+
+  def take_run(state), do: {state, nil}
+
+  # A draft with unsaved changes drawn: one without draws the saved pipeline.
+  defp changed_draft?(%{draft: %{dirty?: true}}), do: true
+  defp changed_draft?(_state), do: false
+
+  defp run_due(state, tests) do
     enabled = Enum.filter(tests.list, & &1.enabled)
     fingerprint = fingerprint(state)
 
@@ -244,8 +283,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
       {state, nil}
     end
   end
-
-  def take_run(state), do: {state, nil}
 
   @doc "The user's draft as a test run takes it, when the flow draws one."
   @spec draft_pipeline(FlowState.t()) :: map() | nil

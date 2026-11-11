@@ -37,6 +37,16 @@ defmodule AlterneraProxy.Editing.SessionLeaseTest do
     {id, snap}
   end
 
+  defp with_key(actor, fields) do
+    key = Map.merge(actor.__metadata__.api_key, fields)
+    %{actor | __metadata__: Map.put(actor.__metadata__, :api_key, key)}
+  end
+
+  defp agents(ctx),
+    do: Enum.filter(Session.snapshot(ctx.session).clients, &match?("mcp:" <> _, &1.id))
+
+  defp client(ctx, id), do: Enum.find(agents(ctx), &(&1.id == id))
+
   # True once `check` is, polling every 20 ms for up to two seconds.
   defp eventually(check, tries \\ 100) do
     cond do
@@ -180,6 +190,54 @@ defmodule AlterneraProxy.Editing.SessionLeaseTest do
         end)
 
       assert log =~ "calls a second"
+    end
+
+    test "an agent that joins again takes its own place, renewed, in the mode it asks", ctx do
+      {id, _snap} = join_agent(ctx)
+      assert %{mode: :edit} = client(ctx, id)
+      :ok = Session.working_on(ctx.session, id, "tag", "settings", "translating the output")
+
+      # Its place, not what it was doing: the note and focus go.
+      assert {again, _snap} = join_agent(ctx, mode: :watch)
+      assert again == id
+      assert [%{id: ^id, mode: :watch, focus: nil, field: nil, note: nil}] = agents(ctx)
+    end
+
+    test "another API key of the same user is another agent", ctx do
+      first = with_key(agent(ctx.bob), %{id: "key-1"})
+      second = with_key(agent(ctx.bob), %{id: "key-2"})
+
+      {:ok, a, _snap} = Session.join(ctx.session, first, lease: true)
+      {:ok, b, _snap} = Session.join(ctx.session, second, lease: true)
+
+      assert a != b
+      assert length(agents(ctx)) == 2
+    end
+
+    test "one assistant conversation is one place, whichever key it holds; another is another",
+         ctx do
+      conversation = Ecto.UUID.generate()
+
+      keyed = fn id, conversation ->
+        with_key(agent(ctx.bob), %{
+          id: id,
+          name: "assistant:#{conversation}",
+          conversation_id: conversation
+        })
+      end
+
+      {:ok, first, _snap} = Session.join(ctx.session, keyed.("key-1", conversation), lease: true)
+
+      # The conversation's key was re-minted: still the same place, now held by the new key.
+      {:ok, again, _snap} = Session.join(ctx.session, keyed.("key-2", conversation), lease: true)
+      assert again == first
+      assert Session.held_by?(ctx.session, first, keyed.("key-2", conversation))
+
+      {:ok, other, _snap} =
+        Session.join(ctx.session, keyed.("key-3", Ecto.UUID.generate()), lease: true)
+
+      assert other != first
+      assert length(agents(ctx)) == 2
     end
 
     test "an agent leaves", ctx do

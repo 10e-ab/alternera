@@ -3240,17 +3240,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 <% _none -> %>
               <% end %>
             <% end %>
-            <h3 class="alternera-flow-details-heading mt-4">
-              {if @flow.selected.side == :request, do: "The request", else: "The response"}
-            </h3>
-            <.live_component
-              module={AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails}
-              id={"#{@id}-exchange"}
-              exchange_id={preview.exchange_id}
-              side={@flow.selected.side}
-              tenant_id={@flow.tenant_id}
-              current_user={@current_user}
-            />
+            <%!-- With the draft's answer above, the recording is the
+                 exchange as it went through, which no edit changes:
+                 labelled so and folded, so it is not read as this
+                 draft's (a 500 above, the recorded 200 here). --%>
+            <%= if draft_response?(@flow, preview) do %>
+              <button
+                type="button"
+                id={"#{@id}-recorded-toggle"}
+                phx-click={
+                  JS.toggle(to: "##{@id}-recorded")
+                  |> JS.toggle_attribute({"data-open", "true"}, to: "##{@id}-recorded-chevron")
+                  |> JS.toggle_attribute({"aria-expanded", "true", "false"},
+                    to: "##{@id}-recorded-toggle"
+                  )
+                }
+                aria-expanded="false"
+                class="alternera-flow-details-heading mt-4 flex items-center gap-1"
+                aria-controls={"#{@id}-recorded"}
+              >
+                <.disclosure_chevron id={"#{@id}-recorded-chevron"} size={:sm} spin={false} />
+                Recorded response
+              </button>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                What came back when the exchange went through, before this draft.
+              </p>
+              <div id={"#{@id}-recorded"} class="hidden">
+                <.live_component
+                  module={AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails}
+                  id={"#{@id}-exchange"}
+                  exchange_id={preview.exchange_id}
+                  side={@flow.selected.side}
+                  tenant_id={@flow.tenant_id}
+                  current_user={@current_user}
+                />
+              </div>
+            <% else %>
+              <h3 class="alternera-flow-details-heading mt-4">
+                {if @flow.selected.side == :request, do: "The request", else: "The response"}
+              </h3>
+              <.live_component
+                module={AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails}
+                id={"#{@id}-exchange"}
+                exchange_id={preview.exchange_id}
+                side={@flow.selected.side}
+                tenant_id={@flow.tenant_id}
+                current_user={@current_user}
+              />
+            <% end %>
           <% _none -> %>
             <p id={"#{@id}-preview-none"} class="text-xs text-gray-500 dark:text-gray-400">
               No exchange to show. Connect an exchange in Executions, or send a request
@@ -3261,6 +3298,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     </aside>
     """
   end
+
+  # Whether the Response end shows the draft's answer (the preview's dry
+  # run, "What the pipeline changed"), which puts the recording second.
+  defp draft_response?(%{selected: %{side: :response}, details_tab: tab}, preview)
+       when tab in [:configuration, :executions],
+       do: match?({:ok, _result}, Map.get(preview, :dry))
+
+  defp draft_response?(_flow, _preview), do: false
 
   # Whether the ends' exchange line offers Connect on it: a writer, and
   # the exchange previewed (on any tab: the last match, the one opened, an

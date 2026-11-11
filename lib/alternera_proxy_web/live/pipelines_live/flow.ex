@@ -497,8 +497,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   # What runs off this process when it is due: the Preview's dry run
   # (`FlowState.take_dry_run/2`: the drawn pipeline changed) and the Tests
-  # mode's run (`FlowTests.take_run/1`: Tests just shown, or the drawn
-  # pipeline changed while it is).
+  # run (`FlowTests.take_run/1`: the flow just opened, or the drawn
+  # pipeline changed, on any tab).
   defp run_background(socket) do
     user = socket.assigns.current_user
     {flow, dry_run} = FlowState.take_dry_run(socket.assigns.flow, user)

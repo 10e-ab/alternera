@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Errors.Settled
   alias AlterneraProxy.Testing.Errors.StaleTest
@@ -472,25 +473,106 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
          :ok <- existing_pipeline(to_string(pipeline_id), tenant_id),
          {:ok, tests} <- read_tests(%{pipeline_id: pipeline_id}, context, tenant_id) do
       draft = ApiActions.given_fields(args)
-
-      pipelines =
-        tenant_id
-        |> PipelineTests.tenant_pipelines()
-        |> Enum.map(fn pipeline ->
-          if to_string(pipeline.id) == to_string(pipeline_id),
-            do: Map.merge(pipeline, draft),
-            else: pipeline
-        end)
-
-      results =
-        for test <- tests, test.enabled do
-          test
-          |> load_stubs(tenant_id)
-          |> PipelineTests.run(tenant_id, pipelines: pipelines)
-          |> then(&run_view(test, &1, context, tenant_id))
-        end
-
+      results = run_on_draft(tests, pipeline_id, draft, context, tenant_id)
       {:ok, %{pipeline_id: pipeline_id, stored: false, results: results}}
+    end
+  end
+
+  @draft_tests_max 50
+
+  @doc """
+  What `pipeline_id`'s enabled tests say of a shared draft of it, for an
+  agent editing that draft (`Mcp.EditingTools`): `draft` is the draft in
+  stored form (`Editing.Document.to_stored/1`), laid over the stored
+  pipeline among the tenant's as the flow's Tests tab lays it
+  (`TestsPanel.draft_pipelines/2`). Run in-process from the tests' stubs,
+  nothing sent or stored. Answers `%{total, passed, failing}`, `failing`
+  each failing test's id, name, outcome and failures as `run_draft/2`
+  shows them (masked for the caller);
+  `%{total: 0}` without enabled tests; `%{skipped: reason}` with more than
+  #{@draft_tests_max} enabled tests or when the caller may not run tests.
+  """
+  @spec draft_summary(String.t(), map(), map()) :: result()
+  def draft_summary(pipeline_id, draft, context) do
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, tests} <- read_tests(%{pipeline_id: pipeline_id}, context, tenant_id) do
+      enabled = Enum.filter(tests, & &1.enabled)
+
+      cond do
+        enabled == [] ->
+          {:ok, %{total: 0, passed: 0, failing: []}}
+
+        length(enabled) > @draft_tests_max ->
+          {:ok,
+           %{
+             skipped:
+               "#{length(enabled)} enabled tests, more than #{@draft_tests_max}: " <>
+                 "run them from the editor's Tests"
+           }}
+
+        writer(context, tenant_id, "run pipeline tests") != :ok ->
+          {:ok, %{skipped: "this API key may not run pipeline tests"}}
+
+        true ->
+          results = run_on_draft(enabled, pipeline_id, draft, context, tenant_id)
+          values? = not config_only_assistant?(context, tenant_id)
+
+          failing =
+            for result <- results, result.outcome not in [:passed, :disabled] do
+              result
+              |> Map.take([:test_id, :name, :outcome, :failures])
+              |> then(&if(values?, do: &1, else: without_values(&1)))
+            end
+
+          summary = %{
+            total: length(results),
+            passed: length(results) - length(failing),
+            failing: failing
+          }
+
+          {:ok,
+           if(values?,
+             do: summary,
+             else: Map.put(summary, :values, "left out: this assistant may not read traffic")
+           )}
+      end
+    end
+  end
+
+  # The assistant's conversation key at the tenant's `:config_only` data
+  # access gets no tool that reads traffic (`Assistant.ToolScope`), and a
+  # failure's expected and actual values come from recorded traffic: the
+  # summary an edit returns it keeps only which assertion failed.
+  defp config_only_assistant?(context, tenant_id) do
+    # A conversation key is one with a `conversation_id`
+    # (`Assistant.ToolScope.conversation_key?/1`, out of this boundary).
+    match?(%{conversation_id: id} when is_binary(id), ApiKey.from_actor(context.actor)) and
+      Settings.get_assistant_data_access(tenant_id) == :config_only
+  end
+
+  defp without_values(result) do
+    Map.update(result, :failures, [], fn failures ->
+      Enum.map(failures, &Map.take(&1, [:type]))
+    end)
+  end
+
+  # `tests`' enabled ones run with `draft` laid over `pipeline_id` among
+  # the tenant's pipelines, each shown as `run_view/4` shows it.
+  defp run_on_draft(tests, pipeline_id, draft, context, tenant_id) do
+    pipelines =
+      tenant_id
+      |> PipelineTests.tenant_pipelines()
+      |> Enum.map(fn pipeline ->
+        if to_string(pipeline.id) == to_string(pipeline_id),
+          do: Map.merge(pipeline, draft),
+          else: pipeline
+      end)
+
+    for test <- tests, test.enabled do
+      test
+      |> load_stubs(tenant_id)
+      |> PipelineTests.run(tenant_id, pipelines: pipelines)
+      |> then(&run_view(test, &1, context, tenant_id))
     end
   end
 

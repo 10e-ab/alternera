@@ -8,7 +8,9 @@ defmodule AlterneraProxyWeb.Components.DiffComponents do
   Two surfaces use it: the Tests page's stale-mock review modal and the
   pipeline editor's preview, which diffs a body before and after the
   pipeline's steps. The assertion diff in the expanded exchange's Test
-  Execution section colours its lines with `line_class/2` too.
+  Execution section colours its lines with `line_class/2` too, and so does
+  `VersionDiff`'s numbered line diff (version history, release compare,
+  what an agent changed in the editor).
 
   Every line class carries its light and its `dark:` colours. The container
   is the caller's; each one uses the same light panel with a dark
@@ -88,11 +90,13 @@ defmodule AlterneraProxyWeb.Components.DiffComponents do
   def line_class(type, true) when type in [:added, :removed],
     do: "text-gray-400 dark:text-gray-500 line-through"
 
+  # On the dark theme a bright colour at a low alpha, not a dark one: a
+  # fifth of red-900 over the dark grey panel read as brown.
   def line_class(:added, _),
-    do: "text-blue-800 bg-blue-100 dark:text-blue-400 dark:bg-blue-900/20"
+    do: "text-blue-800 bg-blue-100 dark:text-blue-300 dark:bg-blue-500/15"
 
   def line_class(:removed, _),
-    do: "text-red-800 bg-red-100 dark:text-red-400 dark:bg-red-900/20"
+    do: "text-red-800 bg-red-100 dark:text-red-300 dark:bg-red-500/15"
 
   def line_class(:separator, _), do: "text-gray-400 dark:text-gray-600"
   def line_class(_, _), do: "text-gray-700 dark:text-gray-400"

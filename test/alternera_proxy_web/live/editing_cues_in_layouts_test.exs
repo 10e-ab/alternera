@@ -120,6 +120,17 @@ defmodule AlterneraProxyWeb.EditingCuesInLayoutsTest do
       view |> render_hook("select_node", %{"path" => "pipeline"})
       assert has_element?(view, "#pipeline-flow-mark-panel", "from the agent")
 
+      # The change reads as a line diff; the whole values wait behind a
+      # client-side toggle.
+      assert has_element?(
+               view,
+               "#pipeline-flow-mark-panel-change-0-diff [data-diff-line='added']",
+               "from the agent"
+             )
+
+      assert has_element?(view, "#pipeline-flow-mark-panel-change-0-toggle")
+      assert has_element?(view, "#pipeline-flow-mark-panel-change-0-full.hidden")
+
       view |> element("#pipeline-flow-mark-panel-seen") |> render_click()
       refute has_element?(view, pipeline <> " [data-editing-mark]")
     end

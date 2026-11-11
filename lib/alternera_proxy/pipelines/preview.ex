@@ -26,7 +26,11 @@ defmodule AlterneraProxy.Pipelines.Preview do
       When the request side ended the steps it starts from what live
       traffic sends instead (`Streaming.LocalAnswer.for_stop/1`): an
       answer, with its body in the body phase, which After runs on; or
-      the fail-closed 502, which no step runs on;
+      the fail-closed 502, which no step runs on. An answer's body in a
+      `Content-Encoding` (a response cache's hit is the stored response,
+      as the upstream coded it) is decoded first, as traffic decodes it
+      (`answer_input/1`); a coding the proxy cannot decode is a body
+      traffic would not hold;
     * **bodies** — per side, the recorded body before and after the body
       phase (`Runner.run_body/4`) when a step asks for it, under the same
       gate (`body_transformations_enabled`) and cap
@@ -108,6 +112,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
@@ -116,6 +121,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
   alias AlterneraProxy.Settings
+  alias AlterneraProxy.Settings.Defaults
 
   @no_recorded_body "the exchange has no recorded body"
 
@@ -791,7 +797,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   # The body the outer pipelines' body phase starts from: the answer's own,
   # else the one this pipeline's response side read.
-  defp way_out_input(%{source: {:respond, answer}}), do: {:ok, Map.get(answer, :body) || <<>>}
+  defp way_out_input(%{source: {:respond, answer}}), do: answer_input(answer)
   defp way_out_input(ctx), do: ctx.input || {:error, @no_recorded_body}
 
   # Why traffic would not hold the body the outer pipelines run on, from
@@ -800,6 +806,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   defp way_out_unheld(:recorded, exchange), do: response_unheld(exchange)
   defp way_out_unheld({:played, played}, _exchange), do: played_unheld(played)
   defp way_out_unheld({:respond, %{body: <<>>}}, _exchange), do: Unheld.no_body(:response)
+  defp way_out_unheld({:respond, answer}, _exchange), do: answer_unheld(answer)
   defp way_out_unheld(_source, _exchange), do: nil
 
   defp held_way_out(cascade, body, type, shared, opts) do
@@ -2247,7 +2254,13 @@ defmodule AlterneraProxy.Pipelines.Preview do
   end
 
   defp response_body(prepared, _exchange, {:respond, answer}, _input, type, opts, shared) do
-    {result, shared} = body(prepared, :response_body, {:ok, answer.body}, type, opts, shared)
+    opts =
+      case answer_unheld(answer) do
+        nil -> opts
+        unheld -> Map.put(opts, :head_unheld, unheld)
+      end
+
+    {result, shared} = body(prepared, :response_body, answer_input(answer), type, opts, shared)
     {result || answer_body(answer), shared}
   end
 
@@ -2261,6 +2274,52 @@ defmodule AlterneraProxy.Pipelines.Preview do
     {result, shared} = body(prepared, :response_body, input, type, opts, shared)
     {result || recorded_answer_body(exchange, input), shared}
   end
+
+  # An answer's body as the body steps take it. A step's answer may carry a
+  # coded body: a response cache's hit is the stored response, in the
+  # `Content-Encoding` the upstream sent it in. Traffic decodes it before
+  # the body steps (`MockResponseSteps` through `BodyRewrite.rewrite/7`),
+  # so the preview does too (`PreviewUpstream.decoded_body/3`), within the
+  # preview's hold; a stream that does not decode is not previewed.
+  #
+  # A large hit's body is kept in a file (`ResponseFill.pin/2`'s handle,
+  # which traffic holds and decodes as it does a binary): read within the
+  # preview's in-memory hold, then decoded the same way.
+  defp answer_input(%{body: body} = answer) when is_binary(body) and body != <<>>,
+    do: PreviewUpstream.decoded_body(answer_headers(answer), body, "the answer's")
+
+  defp answer_input(%{body: {:file, _path, size} = handle} = answer) do
+    max = Defaults.in_memory_hold_max_bytes()
+
+    if size > max do
+      {:error,
+       "the answer's body cannot be previewed: it is #{size} bytes, past the #{max} a preview holds"}
+    else
+      try do
+        PreviewUpstream.decoded_body(answer_headers(answer), Body.read(handle), "the answer's")
+      rescue
+        error in File.Error ->
+          Logger.warning(
+            "Pipeline preview: the answer's body file not read: #{Exception.message(error)}"
+          )
+
+          {:error, "the answer's body cannot be previewed: its file could not be read"}
+      end
+    end
+  end
+
+  defp answer_input(answer), do: {:ok, Map.get(answer, :body) || <<>>}
+
+  defp answer_headers(answer),
+    do: Enum.map(answer.headers || [], fn {k, v} -> {to_string(k), to_string(v)} end)
+
+  # Why traffic would not hold an answer's body, from its head as for a
+  # recorded response (`head_unheld/3`): a 206, an event stream, a coding
+  # the proxy cannot decode; nil otherwise.
+  defp answer_unheld(%{body: <<>>}), do: nil
+
+  defp answer_unheld(answer),
+    do: head_unheld(false, answer.status, Map.new(answer.headers || []))
 
   # The body the response body phase starts from when the upstream answered:
   # the recorded one, or that of a call made from the editor. Read once, for

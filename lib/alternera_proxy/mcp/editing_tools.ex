@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelineTextTools
   alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Testing.PipelineTestApi
 
   @body_fields ~w(request_text_body request_binary_body response_text_body response_binary_body)
   @body_cut 64 * 1024
@@ -121,11 +122,20 @@ defmodule AlterneraProxy.Mcp.EditingTools do
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
       argument :since_rev, :integer, allow_nil?: false, description: "The rev you have"
 
+      argument :tests, :boolean do
+        description "Run the pipeline's tests on the draft"
+        default false
+      end
+
       run fn input, context ->
         with_session(context, input.arguments.token, "get editing changes", fn pid, client_id ->
           case Session.changes_since(pid, client_id, input.arguments.since_rev) do
             {:ok, changes} ->
-              {:ok, jsonify(Map.put(changes, :resync, false))}
+              changes
+              |> Map.put(:resync, false)
+              |> then(&if(input.arguments.tests, do: asked_tests(&1, pid, context), else: &1))
+              |> jsonify()
+              |> then(&{:ok, &1})
 
             {:resync, snapshot} ->
               {:ok, jsonify(%{resync: true, snapshot: cut_bodies(snapshot, snapshot.kind)})}
@@ -369,13 +379,17 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
         case apply_ops(pid, client_id, ops, snapshot.rev) do
           {:ok, rev, failed} ->
+            changes = length(ops) - length(failed)
+
             {:ok,
-             jsonify(%{
-               changes: length(ops) - length(failed),
+             %{
+               changes: changes,
                rev: rev,
                failed: failed ++ Enum.map(refused, &failure/1),
                warnings: warnings
-             })}
+             }
+             |> with_tests(pid, context, changes > 0)
+             |> jsonify()}
 
           {:error, reason} ->
             session_error(operation, reason)
@@ -386,6 +400,72 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
   defp stored_id("new:" <> _), do: nil
   defp stored_id(id), do: id
+
+  # ── the pipeline's tests on the draft ───────────────────────────────────
+
+  # `apply_editing_text` answers, when it changed the draft, with what the
+  # pipeline's tests say of the draft as it now stands
+  # (`PipelineTestApi.draft_summary/3`), so an agent learns at once that it
+  # broke one. One call is a whole change, so the tests run once for it;
+  # `apply_editing_ops`, an operation or a few at a time, leaves them to
+  # `get_editing_changes` with `tests: true` once its operations are done. Read after the
+  # edit, in this process: a slow run holds no session call. A test draft,
+  # a new pipeline (no tests yet) and an edit that changed nothing carry
+  # none.
+  defp with_tests(result, _pid, _context, false = _changed?), do: result
+
+  defp with_tests(result, pid, context, true) do
+    case draft_tests(pid, context, "apply editing text") do
+      nil -> result
+      tests -> Map.put(result, :tests, tests)
+    end
+  end
+
+  defp draft_tests(pid, context, operation) do
+    case Session.snapshot(pid) do
+      %{kind: :pipeline, document_id: "new:" <> _} ->
+        nil
+
+      %{kind: :pipeline, document_id: id, document: document} ->
+        summarize(id, document, context, operation)
+
+      _test_draft ->
+        nil
+    end
+  end
+
+  # The tests run outside the session: an exit in them (a step's task
+  # timing out) is the tests', never the session's, so it is answered as
+  # skipped, not as `editing_session_gone` (`with_session/4` would take it
+  # for one, after the edit had landed).
+  defp summarize(id, document, context, operation) do
+    case PipelineTestApi.draft_summary(id, Document.to_stored(document), context) do
+      {:ok, summary} ->
+        summary
+
+      {:error, error} ->
+        ErrorLog.log(operation, {:draft_tests, error})
+        message = if is_exception(error), do: Exception.message(error), else: inspect(error)
+        %{skipped: "the tests could not be run: #{message}"}
+    end
+  catch
+    :exit, reason ->
+      ErrorLog.log(operation, {:draft_tests_exit, reason})
+      %{skipped: "the tests did not finish: #{inspect(reason)}"}
+  end
+
+  # `get_editing_changes` with `tests: true`: the tests on demand (after
+  # `apply_editing_ops`, or a change someone else made); a draft with
+  # none to run says so in `tests`.
+  defp asked_tests(changes, pid, context) do
+    case draft_tests(pid, context, "get editing changes") do
+      nil ->
+        Map.put(changes, :tests, %{skipped: "only a saved pipeline's draft has tests to run"})
+
+      tests ->
+        Map.put(changes, :tests, tests)
+    end
+  end
 
   # At most 100 operations a call (`Session.apply_many/4`).
   defp apply_ops(_pid, _client_id, [], rev), do: {:ok, rev, []}

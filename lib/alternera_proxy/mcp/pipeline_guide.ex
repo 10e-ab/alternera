@@ -601,6 +601,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
        meantime) or invalid with a reason. It also returns "others": what
        other clients did after base_rev. Apply them to your copy, or join
        again when the result carries a snapshot instead.
+       apply_editing_text also returns "tests", the pipeline's tests on
+       the draft (after ops: get_editing_changes tests: true). Fix or
+       report any you broke.
     5. get_editing_changes (token, since_rev) returns what changed after
        since_rev: call it before each decision; every call keeps you in
        the draft for five minutes.

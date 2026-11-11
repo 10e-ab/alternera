@@ -156,6 +156,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
              Ash.get!(Pipeline, pipeline.id, tenant: tenant.id, authorize?: false).after
   end
 
+  test "a draft change on Configuration runs them too, and the tab counts the failure",
+       %{conn: conn, pipeline: pipeline, tenant: tenant} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    render_async(view, 10_000)
+    refute has_element?(view, "#pipeline-flow-mode-tests-failing")
+
+    # An agent's change arrives while Configuration is shown.
+    other = MaskingFixtures.member(tenant, "tenant_admin")
+    holder = spawn_link(fn -> Process.sleep(:infinity) end)
+    key = Sessions.key(tenant.id, :pipeline, pipeline.id)
+    {:ok, session} = Sessions.open(key, seed: %{})
+    {:ok, client, _snapshot} = Session.join(session, other, mode: :edit, pid: holder)
+    {:ok, _rev} = Session.apply(session, client, %{"type" => "remove_node", "id" => "tag"})
+    send(view.pid, {:editing_observed, key})
+    send(view.pid, {:flow_follow_draft, key})
+    _ = render(view)
+    render_async(view, 10_000)
+
+    assert has_element?(view, "#pipeline-flow-mode-tests-failing", "1 failing")
+
+    # Put back as it was, the tests run again and pass.
+    {:ok, _rev} =
+      Session.apply(session, client, %{
+        "type" => "insert_node",
+        "list" => "after",
+        "index" => 0,
+        "node" => %{
+          "id" => "tag",
+          "plugin" => "rewrite",
+          "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Part" => "1"}}]}
+        }
+      })
+
+    send(view.pid, {:editing_observed, key})
+    send(view.pid, {:flow_follow_draft, key})
+    _ = render(view)
+    render_async(view, 10_000)
+
+    refute has_element?(view, "#pipeline-flow-mode-tests-failing")
+  end
+
   test "a draft the flow does not draw is named, and Configuration draws it",
        %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
     # Someone else's change, in the pipeline's draft.

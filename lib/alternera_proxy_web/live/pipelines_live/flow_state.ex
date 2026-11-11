@@ -584,8 +584,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   def preview_revision_gap(_state), do: nil
 
-  # The tests are read on opening, for **Tests** to say what fails from the
-  # latest stored run; nothing runs until the tab is shown (`take_run/1`).
+  # The tests are read on opening, for **Tests** to say what fails; the
+  # host then runs them on what is drawn, on any tab (`take_run/1`).
   defp read_tests(state, _user, true), do: state
   defp read_tests(state, user, false), do: FlowTests.ensure(state, user)
 

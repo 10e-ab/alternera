@@ -1105,7 +1105,7 @@ reads the tenant's `assistant_data_access` for it (<<recording>>):
 |===
 | `assistant_data_access` | Tools | Masking
 
-| `:config_only` (default) | no traffic tools; `preview_editing_draft_outcomes` | (no traffic to mask)
+| `:config_only` (default) | no traffic tools; `preview_editing_draft_outcomes`; the `tests` of `apply_editing_text` and `get_editing_changes` without failure values | (no traffic to mask)
 | `:masked` | traffic tools offered | always masked
 | `:unmasked` | traffic tools offered | as for the user and the key's role
 |===
@@ -1114,7 +1114,8 @@ For a conversation key `ToolScope` is an allowlist, since the agent's proxy
 tools run without a permission card: every MCP tool is in exactly one of
 `offered/0` (configuration work at the user's role, with
 `preview_editing_draft_outcomes`, a draft's preview that shows no
-recorded value, and the user-guide tools, which read no tenant data), `traffic_tools/0` (offered at `:masked` and
+recorded value (the `tests` the draft tools return keep only the
+assertion type at `:config_only`, `PipelineTestApi.draft_summary/3`), and the user-guide tools, which read no tenant data), `traffic_tools/0` (offered at `:masked` and
 `:unmasked`, `preview_editing_draft` and `get_review_item` among them) and `never_for_assistant/0`, and a
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
 new tool is classified, and a source scan fails for a tool that puts a

@@ -64,7 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowResponseCachePreviewTest do
   # One entry in the saved pipeline's store, as traffic would leave it: a
   # miss on the request side, its Close keeping the response, the door
   # storing the upstream's body.
-  defp seed_entry(pipeline) do
+  defp seed_entry(pipeline, stored \\ nil) do
     prepared =
       %{id: pipeline.id, name: pipeline.name, tenant_id: pipeline.tenant_id}
       |> Map.merge(
@@ -102,12 +102,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowResponseCachePreviewTest do
     assert fills != []
 
     for fill <- fills do
-      ResponseFill.store(fill, %{
-        status: 200,
-        headers: [{"Content-Type", "text/plain"}],
-        body: "cached",
-        trailers: []
-      })
+      ResponseFill.store(
+        fill,
+        stored ||
+          %{
+            status: 200,
+            headers: [{"Content-Type", "text/plain"}],
+            body: "cached",
+            trailers: []
+          }
+      )
     end
   end
 
@@ -175,6 +179,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowResponseCachePreviewTest do
 
     view |> element("#pipeline-flow-clear-caches") |> render_click()
     assert has_element?(view, "#pipeline-flow-edit-inline-notice", "No cached responses to clear")
+  end
+
+  test "a hit stored deflate-coded is decoded before After's body steps, as traffic does",
+       %{conn: conn, tenant: tenant} do
+    script = %{
+      "id" => "script-1",
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "source" =>
+          "local input = json.decode(res.body)\nreturn json.encode(obj(\"rate\", input.rate))"
+      }
+    }
+
+    pipeline =
+      create_pipeline(
+        tenant,
+        [%{"id" => "rc", "plugin" => "response_cache", "settings" => %{"key" => "fixed"}}],
+        [%{"id" => "rc-close", "plugin" => "close", "settings" => %{"of" => "rc"}}, script]
+      )
+
+    # As the upstream sent it: deflate-coded JSON, kept as it came.
+    seed_entry(pipeline, %{
+      status: 200,
+      headers: [{"Content-Type", "application/json"}, {"Content-Encoding", "deflate"}],
+      body: :zlib.compress(~s({"rate":1.5})),
+      trailers: []
+    })
+
+    view = open(conn, tenant, pipeline)
+    assert lookup(view) == "hit"
+
+    render_hook(view, "select_node", %{"path" => "after/1"})
+    render_async(view)
+
+    refute render(view) =~ "unexpected byte"
+    refute has_element?(view, ~s|#pipeline-flow-preview-steps [data-step-outcome="failed"]|)
+    assert has_element?(view, ~s|#pipeline-flow-preview-steps [data-step-outcome="applied"]|)
   end
 
   test "a pipeline without a response cache shows neither", %{conn: conn, tenant: tenant} do
