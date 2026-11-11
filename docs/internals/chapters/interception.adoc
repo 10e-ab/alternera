@@ -3462,7 +3462,9 @@ the value `:remove` (Assert caller's, for a skipped anonymous caller)
 drops a named request or response header in every spelling and is
 refused at any other location; a
 query write replaces the parameter where it first stands, drops its
-repeats, appends a new one, and rewrites `:url` to match; a body path
+repeats, appends a new one, and puts the new query into `:url` in place
+of the old one, the rest of the URL kept as written (it is not parsed
+again; a name is decoded only when it holds a `%` or a `+`); a body path
 write goes through `JsonPath.put/3` (an empty body starts as an object);
 a variable write checks that the value encodes as JSON and that the
 exchange keeps at most 64 variables. A variable's size cap rides on the
