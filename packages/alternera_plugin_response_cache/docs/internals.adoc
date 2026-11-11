@@ -3,12 +3,15 @@
 
 `packages/alternera_plugin_response_cache` holds the Response cache step
 (`Plugins.ResponseCache`) and its editor (`Plugins.ResponseCache.Editor`).
-It depends on the SDK and the editor contract alone. What a response cache
-does, the lookup, the single flight, the hit's answer and the fill at the
-Close, is the proxy's and is shared with the cache container around
-Upstream (xref:index.adoc#response-cache-step[the Response cache step]);
-the package says what to look up with, checks its settings against the
-flow and edits them.
+It depends on the SDK and the editor contract alone. The step is a
+holding `call/3` plugin
+(xref:plugins.adoc#plugin-sdk-around-shape[Holding the rest of the
+exchange]) on the host's response cache, `Plugin.Provisional.ResponseCache`:
+the lookup, the single flight, the hit's answer, the response rules and
+the copy of the body are the proxy's, the code the cache container around
+Upstream runs (xref:index.adoc#response-cache-step[the Response cache
+step]); the package decides what the step does with each answer, checks
+its settings against the flow and edits them.
 
 [[response-cache-plugin-step]]
 === The step
@@ -19,27 +22,50 @@ flow and edits them.
 (`default_key/0` when it has none), `ttl` and `wait_ms` as whole numbers
 or nil, the store, the two condition lists, the limits it knows and the
 response rules, `statuses` at 200, 203, 204, 301, 404 and 410 unless set.
-`id`, `path`, `version` and `dry_run?` stay at the placeholders
-`new_config/1` puts there: the proxy's `Runner.Prepare` fills them in
-`with_response_cache/2`, which recognizes the config by its shape
-(`type: :cache` with an `on_miss`), from the step's place, the
-pipeline's `cache_version` and the run. A dry run and a pipeline's
-version are the run's and the pipeline's, so they are read where the
-pipeline is prepared, not from the step's context: a context is the
-exchange's, and the cache key and its version must be the same for every
-exchange of one prepared pipeline.
+The host names the cache when it looks up, from the step's place
+(`context.step`, `context.path`) and the pipeline's `cache_version`, so
+`id`, `path` and `version` stay at the placeholders `new_config/1` puts
+there.
 
-The request phase answers `Provisional.ResponseCache.look_up/1` of the
-config, `{:look_up_response, config}`, which the runner carries out
-(`looked_up/3`). `cache_settings/1`, the callback that makes a plugin a
-response cache step to the proxy, gives the stored settings without
-`on_miss`: the proxy reads the key and the store from it
+Its key is a template of the cache's own grammar that may read anything
+of the request, the variables and the earlier steps' outputs, so
+`signature/2` sets `reads_any`; with `response.status_header` it adds the
+write of the response's `x-cache-status` header. The step uses
+`previews: :enter`: a dry run looks up (the host neither writes nor leads
+a flight then) and a pipeline test reads and writes its own store.
+
+`call/3` asks `ResponseCache.look_up/3`:
+
+* a hit answers `{:respond, answer, [], %{cache: info}}`, which lands
+  below the Close; the answer carries the stored body (a file the hit
+  pinned, which the door streams and releases), its trailers and `Age`;
+* a miss with `on_miss: "fail"` fails `cache_miss` with 504, its message
+  naming the key as shown;
+* a fill is held, `{:hold, {:fill, fill, opts}, %{cache: info}}`;
+* a bypass of a request the cache does not apply to (`method`,
+  `unavailable`, `test_run`) is `{:ok, [], %{cache: info}}`, nothing held;
+* any other miss or bypass is held as `{:bypass, opts}`, so its Close can
+  say so.
+
+`leave/3` at the Close gives a fill to `ResponseCache.keep/3` with the
+exchange there and the head as it reached After: a kept one comes back as
+a body observer the step asks for with `{:observe_body, observer, writes,
+%{cache: %{status, kept: true}}}`, one the response rules or `store_when`
+refuse as `{:ok, writes, %{cache: %{status: "bypass", reason}}}`. A held
+bypass answers `{:ok, writes, %{cache: %{status: "bypass"}}}`. `writes` is
+`x-cache-status` (`miss`, or `bypass` for a refill after
+`skip_lookup_when` and every bypass) with `response.status_header`, and
+none without. A fill given back anywhere but the Close is given up
+(`give_up/1`), so its flight's waiters run uncached.
+
+`cache_settings/1`, the callback that makes a plugin a response cache
+step to the proxy, gives the stored settings without `on_miss`: the proxy
+reads the key and the store from it
 (`StepAnalysis.response_cache_settings/1`) for the key's warnings, a Store
 step's invalidate, the pipeline's cache containers and the preview's
 Clear. `exchange_opener/0` ranks it 0 with no refusal status and says that
 its hits land below the Close; `raises/1` lists `cache_miss` for
-`on_miss: "fail"`. It writes no part of the exchange and references no
-secret (`writes/2`, `secret_references?/1`).
+`on_miss: "fail"`.
 
 `flow_errors/2` (`Plugin.Provisional.Checks`) checks the settings as a
 container's, through the host: the key, `ttl`, `wait_ms`, `store`,
@@ -71,7 +97,10 @@ is one, as typed otherwise, so the save refuses it by name. It sends each
 change with `notify_step_settings_changed/2`.
 
 The package's own suite (`cd packages/alternera_plugin_response_cache &&
-mix test`) checks the plugin with the SDK's contract kit; the proxy's
+mix test`) checks the plugin with the SDK's contract kit, on the test
+host's response cache: a miss kept at the Close and hit after, a refused
+response, `X-Cache-Status`, `on_miss: "fail"`, a dry run, a fill given
+back without its Close and the signature; the proxy's
 `test/alternera_proxy/pipelines/response_cache_step_test.exs` runs the
 step through the runner and its save, and
 `editor_response_cache_step_test.exs` the editor in the pipeline editor.

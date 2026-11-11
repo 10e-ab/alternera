@@ -453,8 +453,9 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   end
 
   # A Response cache step's fill carries the head as it reached its Close
-  # (`Pipelines.Runner`'s `keep_fill/3`); every other is kept with the
-  # head the door opened the copy with.
+  # when a step above the Close changed it (`Plugins.PluginHost`'s
+  # `response_cache_keep/3`); every other is kept with the head the copy
+  # was opened with.
   defp put(target, fill, body) do
     head = Map.get(target, :head) || fill.head
 

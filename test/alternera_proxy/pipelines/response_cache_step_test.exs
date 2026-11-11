@@ -242,6 +242,25 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
     assert %{summary: %{cache: %{status: "miss"}}} = outcome_of(applied, "rc")
   end
 
+  test "a preview that plays the step reads entries but neither fills nor leads a flight",
+       %{tenant: t} do
+    played = pipeline(t, [cache()], [close()], upstream(), %{dry_run?: true, run_step_id: "rc"})
+    {request, applied} = request_side(played)
+
+    assert %{summary: %{cache: %{status: "miss", skipped_write: "dry_run"}}} =
+             outcome_of(applied, "rc")
+
+    assert Runner.response_fills(Runner.exchange(request)) == []
+
+    # A request right after it leads the flight itself, and its fill hits.
+    p = pipeline(t, [cache()], [close()])
+    {request, applied} = request_side(p)
+    assert %{summary: %{cache: %{status: "miss"}}} = outcome_of(applied, "rc")
+    response_back(p, request, applied)
+
+    assert {%{pipeline_result: %{answered_by: "cache"}}, _} = request_side(played)
+  end
+
   test "a pipeline test without a store of its own reads nothing", %{tenant: t} do
     p = pipeline(t, [cache()], [close()])
     {request, applied} = request_side(p, Map.put(@request, :pipeline_test_run, true))

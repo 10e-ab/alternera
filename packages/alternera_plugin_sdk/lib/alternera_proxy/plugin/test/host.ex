@@ -28,6 +28,11 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   without one. The signed-in caller (`Plugin.Provisional.Identity`) is the
   one `AlterneraProxy.Plugin.Test.sign_in/1` set, anonymous without one, and
   a signed assertion is `test-assertion.` and its claims as `key=value` pairs.
+  A response cache (`Plugin.Provisional.ResponseCache`) keys an entry by
+  the request's method and URL, whatever its key says, looks up GET and HEAD
+  only, and keeps what `AlterneraProxy.Plugin.Test.ResponseCacheFill`
+  observed in the calling process; a dry run reads and never fills, and a
+  response is kept when its status is one the cache keeps.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -338,6 +343,66 @@ defmodule AlterneraProxy.Plugin.Test.Host do
       {:refuse, max(div(tat - tolerance - now + 999, 1000), 1)}
     end
   end
+
+  # The proxy's request rules as far as they need no condition language:
+  # GET or HEAD, no `Authorization` unless `cache_authorized`, a HEAD that
+  # misses never fills, a preview (its played step included) only looks.
+  # `skip_lookup_when` and `store_when` are not evaluated here, and the key
+  # is the method and URL, not the cache's own grammar.
+  @impl true
+  def response_cache_look_up(cache, view, context) do
+    request = Map.get(view, :request) || %{}
+    method = request |> Map.get(:method, "GET") |> to_string() |> String.upcase()
+    key = "#{method} #{Map.get(request, :url)}"
+
+    cond do
+      method not in ["GET", "HEAD"] ->
+        {:bypass, "method", %{status: "bypass", reason: "method"}}
+
+      authorized?(request) and not cache.response.cache_authorized ->
+        {:bypass, "authorization", %{status: "bypass", reason: "authorization"}}
+
+      entry = Process.get({__MODULE__, :response_cache, key}) ->
+        answer = Map.merge(%{trailers: [], content_type: nil}, entry)
+        {:hit, answer, %{status: "hit", key: key, age_s: 0}}
+
+      Map.get(context, :dry_run?) == true or Map.get(context, :play?) == true ->
+        {:miss, "dry_run", %{status: "miss", key: key, skipped_write: "dry_run"}}
+
+      method == "HEAD" ->
+        {:miss, "head", %{status: "miss", key: key, skipped_write: "head"}}
+
+      cache.on_miss == "fail" ->
+        {:miss, "miss", %{status: "miss", key: key, skipped_write: "miss"}}
+
+      true ->
+        {:fill, %{key: key, cache: cache}, %{status: "miss", key: key}}
+    end
+  end
+
+  @impl true
+  def response_cache_keep(%{key: key, cache: cache}, view, _arrived) do
+    status = view |> Map.get(:response, %{}) |> Map.get(:status)
+
+    if status in cache.response.statuses,
+      do:
+        {:keep, {AlterneraProxy.Plugin.Test.ResponseCacheFill, %{key: key, status: status}},
+         %{status: "miss", kept: true}},
+      else: {:bypass, "status", %{status: "bypass", reason: "status"}}
+  end
+
+  @impl true
+  def response_cache_give_up(_fill), do: :ok
+
+  defp authorized?(request) do
+    request
+    |> Map.get(:headers, %{})
+    |> Enum.any?(fn {name, _value} -> String.downcase(to_string(name)) == "authorization" end)
+  end
+
+  @doc false
+  # What `Test.ResponseCacheFill` keeps, under its key.
+  def put_response(key, response), do: Process.put({__MODULE__, :response_cache, key}, response)
 
   defp stored(tenant, name), do: Process.get({__MODULE__, tenant, name}, %{})
 

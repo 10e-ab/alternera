@@ -562,11 +562,16 @@ defmodule AlterneraProxy.Plugin do
           optional(:values) => %{String.t() => term()}
         }
 
-  @typedoc "An answer a step gives the exchange (`{:respond, answer, extras}`)."
+  @typedoc """
+  An answer a step gives the exchange (`{:respond, answer, extras}`): its
+  body a binary or a file (`Plugin.Body`, which the door streams and
+  releases), and trailers sent after it.
+  """
   @type answer :: %{
           required(:status) => 100..599,
           optional(:headers) => [{String.t(), String.t()}],
-          optional(:body) => binary(),
+          optional(:body) => binary() | AlterneraProxy.Plugin.Body.t(),
+          optional(:trailers) => [{String.t(), String.t()}],
           optional(:content_type) => String.t() | nil
         }
 
@@ -637,12 +642,8 @@ defmodule AlterneraProxy.Plugin do
   step refused, the exchange is answered with the refusal's error answer
   (`refusal` carries `status` and `retry_after_ms`) and After runs from
   below the step's Close. `{:release, of}`, in After, is the Close's
-  (`Plugins.Close`): give back what step `of` holds. `{:look_up_response,
-  cache}` is deprecated here: it is
-  `t:AlterneraProxy.Plugin.Provisional.ResponseCache.result/0`, which a
-  step builds with `Provisional.ResponseCache.look_up/1`, and stays in this
-  type only for a plugin that names it. The runner carries them out
-  (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`, `looked_up/3`,
+  (`Plugins.Close`): give back what step `of` holds. The runner carries
+  them out (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`,
   `released/3`).
   """
   @type exchange_guard_result ::
@@ -650,8 +651,6 @@ defmodule AlterneraProxy.Plugin do
           | {:hold, term(), map()}
           | {:release, String.t()}
           | {:skip_to_after, atom() | String.t(), String.t(), map()}
-          # Deprecated: `AlterneraProxy.Plugin.Provisional.ResponseCache.result()`.
-          | {:look_up_response, map()}
 
   @typedoc """
   What `raises/1` answers: error types (slugs, `Plugin.Error.valid_type?/1`),
@@ -666,7 +665,6 @@ defmodule AlterneraProxy.Plugin do
           | {:respond, answer(), extras()}
           | {:return, term()}
           | exchange_guard_result()
-          | AlterneraProxy.Plugin.Provisional.ResponseCache.result()
           | failure()
   @typedoc "What a body phase may change besides the body."
   @type body_extras :: %{
@@ -861,7 +859,11 @@ defmodule AlterneraProxy.Plugin do
   What `call/3` held, given back exactly once with how the exchange ended,
   at the step's Close in After (`Plugin.CallAdapter`); `{:observe_body,
   {module, state}, summary}` asks to see the response body as it leaves,
-  `module` a `Plugin.BodyObserver`. The context's `inputs` reads the
+  `module` a `Plugin.BodyObserver`. At the Close it may write the
+  response's headers besides (`{:ok, writes, summary}`, `{:observe_body,
+  observer, writes, summary}`), of the kinds its signature writes, after
+  the observer saw the head; a write of another kind is logged and dropped
+  with the others, and a hold given back anywhere else writes nothing. The context's `inputs` reads the
   exchange as it stands at the Close (the response head, the request, the
   variables), over the step's signature; a hold given back where the
   exchange ended before its Close reads an empty exchange.
@@ -869,7 +871,11 @@ defmodule AlterneraProxy.Plugin do
   request head.
   """
   @callback leave(term(), AlterneraProxy.Plugin.Provisional.Hold.outcome(), map()) ::
-              :ok | {:ok, map()} | {:observe_body, {module(), term()}, map()}
+              :ok
+              | {:ok, map()}
+              | {:ok, writes(), map()}
+              | {:observe_body, {module(), term()}, map()}
+              | {:observe_body, {module(), term()}, writes(), map()}
 
   @optional_callbacks call: 3,
                       leave: 3,

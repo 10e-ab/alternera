@@ -634,14 +634,51 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # `view` there, and the step's signature in `signature`; a hold given
   # back anywhere else (the exchange ended before its Close) has an empty
   # view. Neither raw key reaches the plugin.
+  #
+  # `leave/3` may return writes at its Close (`{:ok, writes, summary}`,
+  # `{:observe_body, observer, writes, summary}`): the response's headers
+  # only, of the kinds its signature writes, checked here in every mode. A
+  # write outside that is logged and dropped with the others, and the
+  # rest of the result stands: nothing the client gets depends on a
+  # release.
   def release(module, {:entered, state}, outcome, context) do
     {view, context} = Map.pop(context, :view)
     {signature, context} = Map.pop(context, :signature)
     inputs = Inputs.new(view, signature || %Signature{})
-    module.leave(state, outcome, Map.put(context, :inputs, inputs))
+
+    case module.leave(state, outcome, Map.put(context, :inputs, inputs)) do
+      {:ok, writes, %{} = summary} ->
+        {:ok, left_writes(module, inputs, writes), summary}
+
+      {:observe_body, observer, writes, %{} = summary} ->
+        {:observe_body, observer, left_writes(module, inputs, writes), summary}
+
+      other ->
+        other
+    end
   end
 
   def release(_module, :none, _outcome, _context), do: :ok
+
+  defp left_writes(module, inputs, writes) do
+    with :ok <- response_headers_only(writes),
+         :ok <- Inputs.check_writes(inputs, writes) do
+      writes
+    else
+      {:error, message} ->
+        Logger.error("Plugin #{inspect(module)} returned invalid writes from leave/3: #{message}")
+        []
+    end
+  end
+
+  defp response_headers_only(writes) when is_list(writes) do
+    if Enum.all?(writes, &match?({%{in: :response_headers}, _value}, &1)),
+      do: :ok,
+      else: {:error, "leave/3 writes the response's headers only"}
+  end
+
+  defp response_headers_only(writes),
+    do: {:error, "writes are a list of {location, value} pairs, not #{shape(writes)}"}
 
   ## A streaming step (`use AlterneraProxy.Plugin, streams: true`)
 

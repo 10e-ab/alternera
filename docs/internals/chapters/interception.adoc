@@ -4398,6 +4398,8 @@ endif::[]
 
 *The request side.* Where the cascade ends on such a pipeline and the
 upstream would be called (`finish_unanswered/3`), `look_up_response/3`
+hands the cache to `Store.ResponseLookup.decide/3`, the lookup the
+Response cache step's runs too (<<response-cache-step>>), which
 applies the request rules (GET or HEAD; no `Authorization` unless
 `cache_authorized`), resolves the key (without one of its own,
 `CacheKey.default/0`, as for every container) with the request's normalised
@@ -4426,7 +4428,7 @@ goes the miss's way, which a preview, a dry run, never fills.
 for a pipeline with a response cache. `record_pivot/3` calls
 `check_response_fill/3`: a 206, a status outside `statuses`, an event
 stream, a `Set-Cookie` the container does not allow, or a `store_when`
-that does not hold give the fill up (`bypass` with the reason) and the
+that does not hold (`ResponseLookup.refusal/3`) give the fill up (`bypass` with the reason) and the
 response goes on as it came; otherwise the fill is marked active. With
 `status_header`, `x-cache-status` says `miss` for an active fill and
 `bypass` for a refused one, a fill after `skip_lookup` and a request the
@@ -4511,9 +4513,13 @@ their own case). `feed/2` hands each piece to every observer
 answer keeping the state it had) before the copy takes it, `finalize/1`
 calls `finish(trailers, state)` and `discard/2` `abort(reason, state)`;
 an observer that raises is logged and dropped, and the client's stream
-goes on. An observer of an answer made on the request side is opened
+goes on. A Response cache step's fill is such an observer
+(`Store.FillObserver`, <<response-cache-step>>). An observer of an
+answer made on the request side is opened
 with that answer's head as it reached the Close, then fed its body
-whole, in pieces, then finished (`Runner.store_local_fills/2`,
+whole, in pieces, then finished (`Runner.store_local_fills/2`, which
+`MockResponseSteps.apply/4` calls after the head phase with the
+answer's body as it holds it, before the body steps;
 `ResponseFill.observe_whole/2`). An exchange that ends before the door
 opened the copy aborts its observers in `abandon_response_fills/1`
 (`ResponseFill.abandon/2`). The end is called once per observer
@@ -4540,7 +4546,7 @@ deleted, and `Store.Sweeper` removes every `tenants/*/cache` at boot.
 trailer names arrive lower-cased from `H1ChunkedDecoder` and are kept
 so.
 
-*Hits.* `look_up_response/3` pins a file body for the hit
+*Hits.* The lookup (`ResponseLookup`) pins a file body for the hit
 (`ResponseFill.pin/2`): a hard link named as a held file
 (`<n>-held-response_…`) in the tenant's body directory, so an eviction
 during a long download takes only the store's name, `TempFileCleanup`
@@ -4585,12 +4591,10 @@ pipeline's cache containers (`Prepare.cache_containers/1`), the
 preview's Clear (`ResponseCacheStores`, `FlowState`) and the outcome
 badge (`CacheOutcome`). Its `init/1` builds the same cache spec as
 `response_cache/3` (plus `on_miss`), with
-`Provisional.ResponseCache.new_config/1`; `prepare/2`'s
-`with_response_cache/2`, which knows the spec by its shape (`type:
-:cache` with an `on_miss`), gives it the step's id, path, the
-pipeline's `cache_version` and the run's `dry_run?`, so its private
-entries live under `{:private, pipeline id, version, step id}` as a
-container's do. Its `exchange_opener/0` (rank 0, and `lands`: its hits
+`Provisional.ResponseCache.new_config/1`. The step is a holding `call/3`
+plugin on the host's response cache: no runner code is the step's own.
+Its `previews: :enter` runs it in a dry run, and its signature
+`reads_any`, so it gets the exchange's view. Its `exchange_opener/0` (rank 0, and `lands`: its hits
 always skip to below the Close) puts it among
 `FlowCheck.opener_plugins/0`, so the pairing rules, the editor's pairs
 and the canvas brackets cover it. The step checks its own settings
@@ -4606,49 +4610,61 @@ works on the response body above its Close
 (`cache_close_body_errors/2`, from the prepared steps' `needs`), and
 warns about it standing after a Throttle or Circuit breaker step.
 
-*Before.* The step returns `{:look_up_response, cache}`
-(`Provisional.ResponseCache.look_up/1`), and
-`looked_up/3` runs the lookup of the container (`response_decision/7`,
-the key reading the step's scope outputs; a pipeline test without a
-store of its own bypasses, `test_run`):
+*Before.* `call/3` asks `Provisional.ResponseCache.look_up/3`, which
+`Plugins.PluginHost.response_cache_look_up/3` answers with the lookup of
+the container (`ResponseLookup.decide/3`). The host names the cache from
+the step's context, which `Prepare.context/5` gives the pipeline's
+`cache_version`: its id and path, and that version, so its private entries
+live under `{:private, pipeline id, version, step id}` as a container's
+do. The key reads the view (the request, the variables and the step's
+scope outputs). A pipeline test without a store of its own bypasses
+(`test_run`), a test with one reads and writes it (`store_tenant`), and a
+dry run without one, and a preview with `ignore_cache?` in its context
+(`with_ignore_cache/2`), only looks. The step:
 
-* a hit answers with `hit_answer/2`, recorded as the step's
-  `:responded` outcome with `skipped_to`, the path of its Close
-  (`close_path/2`), so the answer is the pipeline's own and After runs
-  from below the Close (`answered_below`, `side_nodes/2`), as for a
-  guard's skip to After. `Result.summary/2` and `phase_summary/5` mark
-  it `answered_by: "cache"`;
-* a miss that fills leaves `{:response_fill, fill}` (with the spec) in
-  the decisions under the step's `hold_key/2`;
-* a bypass the Close should report (`status_header`) leaves
-  `{:cache_bypass, cache}` there, except `method`, `unavailable` and
-  `test_run`;
-* with `on_miss: "fail"` a lookup that found nothing (`missed` in the
-  target: a miss, a HEAD's, a dry run's) fails `cache_miss` (504,
-  `ErrorAnswer.status/1`) and joins no flight.
+* answers a hit (`ResponseLookup.hit_answer/2`) with `{:respond, answer,
+  [], summary}`, which the adapter turns into `{:answer_below_close, …}`:
+  the runner records the step's `:responded` outcome with `skipped_to`,
+  the path of its Close (`close_path/2`), so the answer is the pipeline's
+  own and After runs from below the Close (`answered_below`,
+  `side_nodes/2`), as for a guard's skip to After. `check_answer/1` keeps
+  the stored body (a file the hit pinned) and its trailers.
+  `Result.summary/2` and `phase_summary/5` mark it `answered_by: "cache"`
+  by its summary's `cache` status;
+* holds a miss this exchange fills (the host's fill, with the spec) under
+  the step's `hold_key/2`, as any hold;
+* holds a bypass or a miss that fills nothing, so its Close can report it
+  with `status_header`, except `method`, `unavailable` and `test_run`,
+  which hold nothing;
+* with `on_miss: "fail"` fails `cache_miss` (504, `ErrorAnswer.status/1`)
+  on a lookup that found nothing (a miss, a HEAD's, a dry run's), which
+  joins no flight.
 
-The step's outcome carries `cache` as a container's does, with a miss
-that may not fill (a dry run, a HEAD) shown as `miss` with
-`skipped_write`, and `ignored` when the preview ignored the entries.
+The step's outcome carries `cache` as a container's does
+(`ResponseLookup.step_info/2`), with a miss that may not fill (a dry run,
+a HEAD) shown as `miss` with `skipped_write`, and `ignored` when the
+preview ignored the entries.
 
-*The Close.* `released/3` pops the decision. A fill goes through
-`closed_fill/4`: the response rules and `store_when`
-(`response_refusal/3`) on the head as it reached the Close, `frame.msg`,
-not `arrived`. A refusal abandons the flight and counts a bypass.
-Otherwise `keep_fill/3` puts the fill back active, with the head at the
-Close as `head` when a step above it changed the head (else the door's
-upstream head, its header case kept, is used: `ResponseFill.put/3`
-reads `head` before the copy's), and `x-cache-status` is written on the
-head at the Close. For an answer made on the request side
-(`answered_at` set) the fill is marked `local?`: `response_fills/1`
-leaves it out, since the door tees no upstream body, and
-`MockResponseSteps.apply/4`, which serves every request-side answer,
-calls `Runner.store_local_fills/2` after the head phase with the
-answer's body as it holds it, before the body steps
-(`ResponseFill.store/2`). A step above the Close cannot work on the
-body, so in both cases the stored body is the one the Close saw. A fill
-whose Close never ran is abandoned by `abandon_response_fills/1`, as a
-container's is.
+*The Close.* `released/3` gives the hold back to `leave/3` with the
+response head as it reached After and the exchange at the Close as its
+inputs. A fill goes to `Provisional.ResponseCache.keep/3`,
+`response_cache_keep/3` on the host: the response rules and `store_when`
+(`ResponseLookup.refusal/3`) on the head as it reached the Close, not
+`arrived`. A refusal abandons the flight and counts a bypass. Otherwise
+the fill becomes a `Store.FillObserver`, with the head at the Close as
+`head` when a step above it changed the head (else the door's upstream
+head, its header case kept, is used: `ResponseFill.put/3` reads `head`
+before the copy's), and the step asks to observe the body with it: the
+observer opens a `ResponseFill` of its own at the door's head, takes each
+piece, stores the response at a clean end and gives the fill up at any
+other (<<response-fill-observers>>). For an answer made on the request
+side the observer is fed that answer's body whole, as every observer of
+one is. A step above the Close cannot work on the body, so in both cases
+the stored body is the one the Close saw. With `status_header` the step
+writes `x-cache-status` (`miss`, or `bypass` for a refill after
+`skip_lookup` and every bypass) at the Close (`closing_writes/4`), after
+the observer took the head. A fill given back anywhere else (an upstream
+failure, an unwound On error, the door's last cleanup) is given up.
 
 *Previews.* A preview is a dry run: the step reads entries and a hit
 skips to After as on traffic, but a miss never stores nor leads a

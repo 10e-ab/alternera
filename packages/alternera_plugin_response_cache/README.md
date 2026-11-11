@@ -8,11 +8,14 @@ The plugin keeps its module name, `AlterneraProxy.Plugins.ResponseCache`,
 which compiled pipelines name. It is shipped: `PluginRegistry` lists it in
 `@shipped`.
 
-The cache itself is the proxy's: the step answers
-`AlterneraProxy.Plugin.Provisional.ResponseCache.look_up/1` of the config its
-`init/1` builds, and the proxy's runner looks the request up, leads the
-single flight, answers a hit and fills the entry at the step's Close, as for
-the cache container around Upstream. `cache_settings/1` is what makes it a
+The cache itself is the proxy's, reached through the host capabilities of
+`AlterneraProxy.Plugin.Provisional.ResponseCache`. The step is a holding
+`call/3` plugin: `call/3` asks `look_up/3` with the config its `init/1`
+builds, answering a hit and holding a miss this exchange fills, and its
+`leave/3` at the Close gives the fill to `keep/3`, which answers the body
+observer that stores the response (or `give_up/1` anywhere else). The
+lookup, the single flight and the fill are the ones the cache container
+around Upstream runs. `cache_settings/1` is what makes it a
 response cache step to the proxy. The step's settings are checked against
 the flow with `flow_errors/2` (`AlterneraProxy.Plugin.Provisional.Checks`),
 through the proxy's own cache vocabulary.
