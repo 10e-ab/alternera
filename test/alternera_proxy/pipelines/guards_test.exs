@@ -634,7 +634,8 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       # As the door goes on: the cascade's answer, then the response side.
       {request, applied} = Runner.finish_cascade(refused.message, [Runner.applied(p, refused)])
       exchange = Runner.exchange(request)
-      assert %{answered_own: true, answered_below: "after/1"} = exchange
+      # Not a cache: a pivot here would say Before answered.
+      assert %{answered_own: true, answered_below: "after/1", answered_by: nil} = exchange
 
       back =
         Runner.run_response(

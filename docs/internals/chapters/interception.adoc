@@ -3612,10 +3612,11 @@ Transform and a whole-body Script keep their result shapes.
 records them on the pivot's outcome as `outputs`. When the pipeline's
 own request side answered and its After runs on that answer
 (`answered_own`, `answered_on_request/2`), the pivot never ran: its
-outcome is `skipped`, with the reason `Before answered` for a step of
-Before that skipped to After (`answered_below`: a Response cache hit, a
-Throttle or Circuit breaker) or `the cache answered` for a hit of the
-cache around Upstream, and its `outputs` still hold the answer's status
+outcome is `skipped`, with the reason `the cache answered` for a
+Response cache step's hit that skipped to After (`answered_below`, with
+`answered_by` set to `"cache"` from the step's `cache` summary) or for a
+hit of the cache around Upstream, and `Before answered` for a Throttle
+or Circuit breaker that skipped to After; its `outputs` still hold the answer's status
 and headers, so After reads the same either way. The flow's As recorded
 view shows a recording made before this as skipped too
 (`FlowState.pivot_skipped/1`) and puts no upstream time on the pivot.

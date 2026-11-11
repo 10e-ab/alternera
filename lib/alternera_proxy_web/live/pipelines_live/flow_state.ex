@@ -2182,16 +2182,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   @doc """
   Why the run's pivot never ran, as the runner says it (`Runner`'s
   `record_pivot`), or nil: a step of Before answered, its After running
-  from below that step's Close, or the cache around Upstream hit.
+  from below that step's Close ("the cache answered" for a Response
+  cache step's hit, "Before answered" for a Throttle or Circuit breaker),
+  or the cache around Upstream hit.
   """
   @spec answered_on_request([map()]) :: String.t() | nil
   def answered_on_request(steps) do
-    cond do
-      Enum.any?(steps, &before_answered?/1) -> "Before answered"
-      Enum.any?(steps, &(pivot_cache?(&1) and cache_status(&1) == "hit")) -> "the cache answered"
-      true -> nil
+    case Enum.find(steps, &before_answered?/1) do
+      %{} = step ->
+        if cache_status(step) == "hit", do: "the cache answered", else: "Before answered"
+
+      nil ->
+        if Enum.any?(steps, &pivot_hit?/1), do: "the cache answered"
     end
   end
+
+  defp pivot_hit?(step), do: pivot_cache?(step) and cache_status(step) == "hit"
 
   defp before_answered?(step) do
     to_string(step_field(step, :outcome)) == "responded" and

@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -404,12 +405,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
 
     refute "applied" in pills(view, "implementation/0")
     assert "skipped" in pills(view, "implementation/0")
-    assert AlterneraProxyWeb.PipelinesLive.FlowTimings.build(flow(view)).upstream_us == nil
+    assert FlowTimings.build(flow(view)).upstream_us == nil
 
-    # Its details: the outputs are Before's answer; no times of its own and
+    # Its details: the outputs are the cache's answer; no times of its own and
     # no preview controls, as nothing runs.
     render_hook(view, "select_node", %{"path" => "implementation/0"})
-    assert has_element?(view, "[id$='-outputs']", "the answer Before gave")
+    assert has_element?(view, "[id$='-outputs']", "the answer the cache gave")
     refute has_element?(view, "[id$='-timing']")
     refute has_element?(view, "[id$='-upstream-call']")
     refute has_element?(view, "[id$='-own-response']")
@@ -521,6 +522,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     elsewhere = [%{hd(steps) | "path" => "before/0"} | tl(steps)]
     assert FlowState.answered_on_request(elsewhere) == nil
     assert FlowState.pivot_skipped(elsewhere) == elsewhere
+  end
+
+  test "a recording of a Before step that skipped to After names the cache only for a hit" do
+    upstream = %{
+      "id" => "up",
+      "plugin" => "upstream",
+      "path" => "implementation/0",
+      "outcome" => "applied",
+      "summary" => %{"status" => 200}
+    }
+
+    hit = %{
+      "id" => "rc",
+      "plugin" => "response_cache",
+      "path" => "before/0",
+      "outcome" => "responded",
+      "summary" => %{"skipped_to" => "after/0", "cache" => %{"status" => "hit"}}
+    }
+
+    refused = %{
+      "id" => "turn",
+      "plugin" => "throttle",
+      "path" => "before/0",
+      "outcome" => "responded",
+      "summary" => %{"skipped_to" => "after/0", "refused" => "throttled"}
+    }
+
+    assert FlowState.answered_on_request([hit, upstream]) == "the cache answered"
+    assert FlowState.answered_on_request([refused, upstream]) == "Before answered"
+
+    assert [_hit, %{"outcome" => "skipped", "summary" => %{"reason" => "the cache answered"}}] =
+             FlowState.pivot_skipped([hit, upstream])
   end
 
   test "a Response cache step on a named store reads the entry under the cache's own key",

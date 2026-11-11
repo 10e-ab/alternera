@@ -3915,7 +3915,8 @@ and a line saying what is drawn:
   note naming the recorded steps it has no place for. When a step in
   **Before** answered (a response cache hit, a Throttle or Circuit breaker
   skipping to After), or the cache around **Upstream** hit, **Upstream**
-  is **skipped**: its outputs are the
+  is **skipped**, with the reason: *the cache answered* for a hit,
+  *Before answered* for a Throttle or Circuit breaker. Its outputs are the
   answer, which **After** reads as it would the upstream's. An
   **Upstream** that ran shows, in its details, the body it sent, before
   any step changed it, and a **Response cache** that hit shows the answer

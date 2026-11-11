@@ -127,7 +127,7 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
     assert %{outcome: :responded, summary: %{cache: %{status: "hit"}}} = outcome_of(applied, "rc")
 
     exchange = Runner.exchange(hit)
-    assert %{answered_own: true, answered_below: "after/1"} = exchange
+    assert %{answered_own: true, answered_below: "after/1", answered_by: "cache"} = exchange
 
     served =
       Runner.run_response(
@@ -140,8 +140,9 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
     refute "inside" in ran(served)
     refute "rc-close" in ran(served)
 
-    # The upstream never ran: skipped, its outputs the answer After reads.
-    assert %{outcome: :skipped, summary: %{reason: "Before answered"}, outputs: outputs} =
+    # The upstream never ran: skipped, the cache named, its outputs the
+    # answer After reads.
+    assert %{outcome: :skipped, summary: %{reason: "the cache answered"}, outputs: outputs} =
              pivot_of(served)
 
     assert outputs["status"] == 200

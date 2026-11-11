@@ -2073,7 +2073,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # error answered, its own or an outer pipeline's (`Runner`'s
   # `answered_at` and `answered_own`). A refused Throttle or Circuit
   # breaker step that skipped to After answers as its own, its After
-  # running from below the Close (`answered_below`).
+  # running from below the Close (`answered_below`), as a Response cache
+  # step's hit does (`answered_by: "cache"`).
   defp answered_at(shared, %{status: :respond} = result, prepared, handled) do
     responded =
       result.outcomes
@@ -2093,9 +2094,14 @@ defmodule AlterneraProxy.Pipelines.Preview do
     |> Map.put(:answered_at, Map.get(prepared, :id) || "preview")
     |> Map.put(:answered_own, own?)
     |> Map.put(:answered_below, below)
+    |> Map.put(:answered_by, if(is_binary(below), do: answered_by(responded)))
   end
 
   defp answered_at(shared, _result, _prepared, _handled), do: shared
+
+  # A Response cache step's hit says so (`Runner`'s `answered_by`).
+  defp answered_by(%{summary: %{cache: %{status: "hit"}}}), do: "cache"
+  defp answered_by(_responded), do: nil
 
   # What the Implementation is, as the editor shows it: `continue` or
   # `upstream` with the pivot's step id; own steps, `none` when a step can

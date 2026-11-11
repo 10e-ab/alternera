@@ -265,7 +265,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   answer (`answered_own`); a Respond in Before skips it. A Throttle or
   Circuit breaker step that refused with `on_refusal: skip_to_after` makes
   an own answer too, and its After runs from below its Close
-  (`answered_below`, the Close's path). `building` is the response an Implementation of own steps is making
+  (`answered_below`, the Close's path); a Response cache step's hit lands
+  below its Close the same way, and `answered_by` is `"cache"` then.
+  `building` is the response an Implementation of own steps is making
   (`t:building/0`), carried from the request head to the request body
   phase. `steps` holds what each step left (`Plugin.StepOutputs`), by
   scope (`{pipeline_id, call_scope}`) and step id, for the later steps of
@@ -287,6 +289,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           optional(:answered_at) => String.t() | nil,
           optional(:answered_own) => boolean(),
           optional(:answered_below) => String.t() | nil,
+          optional(:answered_by) => String.t() | nil,
           optional(:building) => building() | nil,
           optional(:steps) => %{StepOutputs.scope_key() => StepOutputs.scope()},
           optional(:path_params) => %{String.t() => %{String.t() => String.t()}},
@@ -832,6 +835,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       answered_at: nil,
       answered_own: false,
       answered_below: nil,
+      answered_by: nil,
       building: nil,
       steps: %{},
       path_params: %{},
@@ -921,6 +925,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       answered_at: answered_at(Map.get(request, :pipeline_result)),
       answered_own: answered_own?(Map.get(request, :pipeline_result)),
       answered_below: answered_below(Map.get(request, :pipeline_result)),
+      answered_by: answered_by(Map.get(request, :pipeline_result)),
       building: Map.get(state, :building),
       steps: Map.get(state, :steps, %{}),
       path_params: Map.get(state, :path_params, %{}),
@@ -957,6 +962,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: Map.get(summary, :below)
 
   defp answered_below(_summary), do: nil
+
+  # Who gave an own answer that landed below a Close: `"cache"` for a
+  # Response cache step's hit (`put_answered_by/2`), else nil.
+  defp answered_by(%{status: :respond, handled_by: nil} = summary),
+    do: Map.get(summary, :answered_by)
+
+  defp answered_by(_summary), do: nil
 
   @doc """
   The path of the Close a step's outcome skipped to: a Throttle or Circuit
@@ -2112,7 +2124,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
           result.exchange
           | answered_at: summary.pipeline_id,
             answered_own: answered_own?(summary),
-            answered_below: answered_below(summary)
+            answered_below: answered_below(summary),
+            answered_by: answered_by(summary)
         }
 
         stop(%{result | exchange: exchange}, summary)
@@ -2141,7 +2154,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
               result.exchange
               | answered_at: summary.handled_by,
                 answered_own: false,
-                answered_below: nil
+                answered_below: nil,
+                answered_by: nil
             }
 
             stop(%{result | exchange: exchange}, summary)
@@ -2722,14 +2736,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # Why the pivot never ran, or nil: the pipeline's own request side
   # answered (`answered_own`) and its After runs on that answer. A step of
-  # Before that skipped to After (`answered_below`: a Response cache hit, a
-  # Throttle or Circuit breaker), or the cache around Upstream that hit
-  # (`look_up_response/3`); an Implementation of own steps has no pivot.
+  # Before that skipped to After (`answered_below`): a Response cache hit
+  # (`answered_by: "cache"`) says the cache answered, a Throttle or Circuit
+  # breaker that Before did; the cache around Upstream that hit
+  # (`look_up_response/3`) says the cache answered too. An Implementation
+  # of own steps has no pivot.
   # Its outputs still hold the answer, so After reads the same either way.
   defp answered_on_request(%{answered_at: id, answered_own: true} = ex, pipeline)
        when is_binary(id) do
     cond do
       id != pipeline_id(pipeline) -> nil
+      Map.get(ex, :answered_by) == "cache" -> "the cache answered"
       is_binary(Map.get(ex, :answered_below)) -> "Before answered"
       true -> "the cache answered"
     end
