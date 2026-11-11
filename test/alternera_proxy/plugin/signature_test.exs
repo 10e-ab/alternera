@@ -43,6 +43,15 @@ defmodule AlterneraProxy.Plugin.SignatureTest do
     refute Signature.follows?(sig)
     refute Signature.neutral?(sig)
     assert Signature.follows?(signature("request", [%{"to" => var("b"), "from" => var("a")}]))
+    # A step that reads a variable and writes nothing (a call that only sends) follows too.
+    reads_only = %Signature{
+      direction: :request,
+      reads: [%{at: ["x"], location: %{in: :vars, name: "a"}}]
+    }
+
+    assert Signature.neutral?(reads_only)
+    assert Signature.follows?(reads_only)
+    refute Signature.neutral?(%Signature{direction: :request})
   end
 
   test "a row on its own body puts the step in the body phase; a response step reading the request body keeps it" do

@@ -200,7 +200,10 @@ check settings with `Shape.init/2`.
   handle of a step that ran pipelines (`Calls.start/1`, `Calls.call/3`;
   the adapter finishes it with `Calls.finish/2`, and the runner goes on
   from the message or body the calls left, the step's writes on top),
-  or any of them, and nothing else;
+  `record`, a JSON-ready map of the call a step made, which the runner
+  saves as the step's output when it plays the step in a preview
+  (`context.play?`; nil otherwise, which is dropped), or any of them,
+  and nothing else;
 * `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
   the step answers the exchange;
 * `{:hold, state}` or `{:hold, state, summary}`, for a holding plugin
@@ -211,16 +214,20 @@ check settings with `Shape.init/2`.
   value}`;
 * a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
-  values, target: text, on_purpose: true, outbound_us: us}}`, each key
-  optional: the status (100..599) the error answer takes, the step's
-  outputs as the step failed, what in the request the error is about
-  (`error.target`, text or nil), that the pipeline's author raised it
-  (Fail), so the error answer passes its message and status on, and the
+  values, target: text, on_purpose: true, outbound_us: us, header_vars:
+  map, request: map, response: map, calls: list, retry_after_ms: ms}}`,
+  each key optional: the status (100..599) the error answer takes, the
+  step's outputs as the step failed, what in the request the error is
+  about (`error.target`, text or nil), that the pipeline's author raised
+  it (Fail), so the error answer passes its message and status on, the
   µs the step waited on a service outside the proxy before it failed
-  (Authorize's token fetch; a whole number, 0 or more). These are the
-  keys a failure's map holds today (`CallAdapter.failure_keys/0`); the
-  runner reads more (`request`, …) from the plugins of phases, and each
-  joins the list with the first plugin that needs it.
+  (Authorize's token fetch, a Request's call; a whole number, 0 or more),
+  the variables the step's header rows name for redaction, the request
+  it sent and the response it got (cut, as the error shows them), the
+  calls it made, and the pause a `429` or `503` asked for (a whole
+  number, 0 or more). These are the keys a failure's map holds
+  (`CallAdapter.failure_keys/0`); each joined the list with the first
+  plugin that needed it, the last five with Request.
 
 A write's value is what the location takes (`Location.write/3`), or an
 op on it. A header name is matched without regard to case, a query
@@ -312,7 +319,13 @@ parses the stored rows into the step's `targets` (none when they do not
 parse, as `init/1` refuses them). `CallAdapter` checks that `outputs` is
 a map, and that every name is one `outputs/0`
 registers, then writes the rows (`Targets.writes/2`) after the step's own
-writes, both through the write check below, and hands the runner the
+writes, both through the write check below; a row's write to a place
+the step wrote itself is dropped, so a step may write a row it must
+handle itself (Request writes a body row with the response body's file
+handle) and leave the others to the SDK. A step learns which of its
+outputs a later step reads from `context.outputs_read` (`:all`, or the
+names), so it can skip an output that costs something to make (a
+Request reads its response body for the `body` output only then), and hands the runner the
 outputs as the phase's `values`, which it keeps on the step's outcome. A
 failure's `outputs` becomes what the rows pick (`Targets.selected/2`),
 the `outputs` of the runner's error, and is dropped when they pick
@@ -393,6 +406,9 @@ reads or writes that side's own body, else its side's head phase), and
 `neutral?`, `follows?` and `keeps_request_body?`, which a plugin cannot
 override. A step that touches nothing (a Configuration, a static Return)
 runs in its side's head phase too; a step with no phase would never run.
+A step that reads but writes nothing (a Request with no rows) is neutral,
+so a read of an earlier step's output makes it follow that step; one that
+touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
 step resolves is in `templates/1`), and the seven trait options, each a literal `true` or
@@ -648,8 +664,9 @@ and `packages/alternera_plugin_map/test`,
 `packages/alternera_plugin_validate/test`,
 `packages/alternera_plugin_set/test`,
 `packages/alternera_plugin_rewrite/test`,
-`packages/alternera_plugin_transform/test` and
-`packages/alternera_plugin_script/test` over their own plugins
+`packages/alternera_plugin_transform/test`,
+`packages/alternera_plugin_script/test` and
+`packages/alternera_plugin_request/test` over their own plugins
 alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change
@@ -689,10 +706,13 @@ named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_plain?/1`, `store_secret?/2` and a cache container's entries
 removed by its key, `store_invalidate/4`, `Provisional.Store`), the node's cache (`cache_get/2`,
 `cache_put/4`), an outbound call and a recorded body (`outbound_call/3`,
-`recorded_body/2`, <<plugin-sdk-outbound>>), the key a saved output's
-fingerprint is made with (`fingerprint_key/0`), a step's rate
-(`rate_check/4`, `Provisional.Rate`), a request's credentials
-(`authorization/3`, `Provisional.Credentials`) and the signed-in caller
+`recorded_body/2`, a stamped secret reference made readable,
+`unstamp/1`, <<plugin-sdk-outbound>>), the key a saved output's
+fingerprint is made with (`fingerprint_key/0`), the tenant's cap on a
+body read for inspection (`body_inspect_max_bytes/1`), a step's rate
+(`rate_check/4`, `Provisional.Rate`), a request's credentials and a
+call's (`authorization/3`, `call_authorization/3`,
+`Provisional.Credentials`) and the signed-in caller
 (`caller_claims/3`, `sign_caller/2`, `Provisional.Identity`). The proxy's
 host sits in its Plugins boundary, which reaches the auth profiles of
 `Testing` that the Pipelines boundary does not.
@@ -820,6 +840,14 @@ callback `Plugin.Host` declares.
   message, outbound_us}` when the token could not be fetched. The host
   reads the tenant, the trace and `dry_run?` from the context. The proxy
   answers it with its auth profiles (`Plugins.PluginHost.Credentials`).
+  `for_call(context, url, renew: rejected)` is the same for a call a step
+  makes itself (the Request step's `authorize`), through the host's
+  `call_authorization/3`: `{:ok, %{value:, profile:, outbound_us:}}`, or
+  `{:error, message}` (no licence for auth profiles, no profile for the
+  URL, or the call is the profile's own token fetch, which would wait on
+  itself), or `{:error, message, outbound_us}` when the token could not
+  be fetched. `renew:` the `Authorization` value a call was answered 401
+  with drops that token first. The proxy logs every refusal.
 * `Provisional.Identity` is the exchange's signed-in caller:
   `caller(context, audience, lifetime_seconds)` answers an assertion's
   claims (string keys, `"sub"` the caller) or `:anonymous`, and
@@ -830,6 +858,10 @@ callback `Plugin.Host` declares.
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
   heap limit of a body step.
+* `Plugin.Inputs.resolve_each/2` resolves a template a step declares
+  into its parts, `{:text, text}` and `{:reference, reference, value}`,
+  for a step that treats a reference's value apart from the text around
+  it (a Request encodes each value in its URL path on its own).
 * `Provisional.Inputs` parses, resolves and bounds the named inputs a step
   passes on (a Call, a For each, a Script); `Pipelines.CallInputs` delegates
   to it and keeps the analysis of the references inputs make.
@@ -868,15 +900,30 @@ whose step runs, the context's `plugin`, which the runner sets to the step's
 module; another plugin's id is refused with `invalid_request`. It builds the
 call with `opts[:timeout_ms]`, else the step's `time_left_ms`, else 10 s, the
 `send_traceparent` choice (`:tenant` by default) and the cap, else
-`ForwardCall.max_response_bytes/0`. The call then passes the guards of the
+`ForwardCall.max_response_bytes/0` (`Outbound.max_response_bytes/0`, 16 MiB).
+With `references: %{url:, header_values:, source:}`, the templates the
+call was built from, the call's exchange is told which of its parts may
+hold the exchange's stamped secret references
+(`Pipelines.SecretParts.of_call/4`); without it they may be anywhere.
+`Outbound.framing_headers/0` names the headers the forward side writes
+itself, `Outbound.unstamp/1` gives a stamped reference back as the
+setting wrote it, and `Outbound.retry_after_ms/2` reads the pause a `429`
+or `503` asks for (seconds or an HTTP date), as the guards do. The call then passes the guards of the
 containers around the step, the context's `guards`
 (xref:index.adoc#guard-containers[Throttle and circuit breaker]):
 `CallAdapter.enter_all/2` within its timeout, the time spent waiting
 taken off the call's, `CallAdapter.leave_all/3` with what came back, and
-a refusal returned as `{:error, "throttled" | "circuit_open", message}`
-without the call being sent (<<plugin-sdk-around-shape>>); a call whose time ran out while waiting gives its passes back as not
-sent and fails `timeout`, and so does a forward call that raises or exits,
-whose raise then goes on (`sent/3`). `Outbound.recorded_body/2` reads a body
+a refusal returned as `{:error, "throttled" | "circuit_open", message,
+%{sent: false, status:, retry_after_ms:}}` without the call being sent
+(<<plugin-sdk-around-shape>>); a call whose time ran out while waiting
+gives its passes back as not sent and fails `timeout` (`sent: false`),
+and a forward call that raises or exits gives them back as not sent and
+its raise goes on (`sent/3`). A failure past the guards is a 4-tuple
+too, its map holding the call's `exchange_id` when the forward side
+recorded it, and every answer carries the µs it waited for its turn
+(`waited_us`, on the response or the failure's map); a call refused
+before the guards (its `as:` or `upstream:`) is `{:error, type,
+message}`. `Outbound.recorded_body/2` reads a body
 of a recorded exchange through `RecordedBody`, an exchange without one as
 empty.
 

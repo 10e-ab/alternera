@@ -19,6 +19,8 @@ include::../../packages/alternera_plugin_sdk/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_script/docs/internals.adoc[]
 
+include::../../packages/alternera_plugin_request/docs/internals.adoc[]
+
 include::../../lib/alternera_proxy/plugins/rate_limit/docs/internals.adoc[]
 
 include::../../lib/alternera_proxy/plugins/store/docs/internals.adoc[]

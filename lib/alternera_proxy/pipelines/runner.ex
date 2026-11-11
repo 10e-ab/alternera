@@ -4874,6 +4874,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
         provisional?: provisional?(frame),
         dry_run?: dry_run?,
         test_run?: Map.get(frame.ex, :test_run?) == true,
+        # The outputs a later step reads, or all of them for the step whose
+        # body output is its pipeline's result: a step that must read a
+        # body to give it as an output (Request's spooled response) reads
+        # it only then.
+        outputs_read: outputs_read(step),
         guards: Map.get(frame.ex, :guards, []),
         owner: flight_owner(frame),
         exchange_request: exchange_request(frame),
@@ -4926,6 +4931,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: {:applied, %{frame | msg: UpstreamUrl.refresh(request)}, out}
 
   defp refresh_upstream_url(outcome), do: outcome
+
+  defp outputs_read(%{result?: true}), do: :all
+  defp outputs_read(step), do: Map.get(step, :reads_of)
 
   # The request phase runs provisionally while `Pipelines.BodyMatch` decides
   # from the head whether the body must be read: its result may be thrown
@@ -5426,11 +5434,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
     if extras == %{}, do: {:ok, body, summary}, else: {:ok, body, summary, extras}
   end
 
+  # A `call/3` step's body phase answers with its extras (`writes`, maybe
+  # empty): the saved writes take their place.
+  defp with_saved({:ok, body, %{} = summary, %{} = extras}, entry, step, tenant_id) do
+    {writes, summary} = saved_writes(entry, step, summary, tenant_id)
+    {values, summary} = saved_values(entry, summary)
+    extras = if writes == [], do: extras, else: Map.put(extras, :writes, writes)
+    {:ok, body, summary, put_present(extras, :values, values)}
+  end
+
   defp with_saved(result, _entry, _step, _tenant_id), do: result
 
-  # A saved output replays into the step's current To rows (FR-073): from
-  # the response its call got (`record`), as the rows now say, so a row
-  # changed since the call writes where it now points. A record whose body
+  # A saved output replays into the step's current To rows (FR-073, the
+  # rows `Plugin.Shape.extras/2` parsed): from the response its call got
+  # (`record`), as the rows now say, so a row changed since the call writes
+  # where it now points. A record whose body
   # was cut or is not text gives the writes saved with it instead.
   defp saved_writes(entry, step, summary, tenant_id) do
     shown = SavedStepOutputs.shown(entry, summary, tenant_id)
@@ -5452,7 +5470,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp replayed_writes(
          %{"record" => %{"response" => %{"status" => status} = response}},
-         %{plugin: "request", opts: %{targets: rows}}
+         %{shape: %{targets: rows}}
        )
        when is_list(rows) do
     case Map.get(response, "body") do

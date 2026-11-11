@@ -269,6 +269,30 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     end
   end
 
+  # A step's own call (`Credentials.for_call/3`) asks the same stub, with no
+  # request URL; a token request is no answer for a call.
+  @impl true
+  def call_authorization(context, url, _opts) do
+    case authorization(context, url, nil) do
+      {:ok, %{value: value, profile: profile} = answer} ->
+        {:ok, %{value: value, profile: profile, outbound_us: Map.get(answer, :outbound_us, 0)}}
+
+      {:token_request, profile} ->
+        {:error, "the exchange is auth profile #{inspect(profile)}'s own token request"}
+
+      error ->
+        error
+    end
+  end
+
+  # A stamped reference is `{{secret.NAME.TOKEN}}` here as in the proxy.
+  @impl true
+  def unstamp(text),
+    do: Regex.replace(~r/\{\{secret\.([A-Z0-9_]+)\.[A-Za-z0-9_-]{22}\}\}/, text, "{{secret.\\1}}")
+
+  @impl true
+  def body_inspect_max_bytes(_tenant_id), do: nil
+
   @doc false
   def put_authorization_stub(stub) when is_function(stub, 3),
     do: Process.put({__MODULE__, :authorization}, stub)

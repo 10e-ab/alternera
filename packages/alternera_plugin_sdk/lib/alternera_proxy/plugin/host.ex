@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Plugin.Host do
   proxy (`Plugin.Provisional.Outbound`) goes through the application's forward
   side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
   keyed with the application's secret. A rate (`Plugin.Provisional.Rate`)
-  is counted by the application's counter. The credentials a request is
+  is counted by the application's counter, and a stamped secret reference
+  is shown unstamped by the application's rule (`Outbound.unstamp/1`). The credentials a request is
   sent with (`Plugin.Provisional.Credentials`) and the signed-in caller an
   upstream is told of (`Plugin.Provisional.Identity`) are the
   application's. A step's settings checked against the
@@ -51,7 +52,11 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback cache_get(String.t(), term()) :: {:ok, term()} | :miss
   @callback cache_put(String.t(), term(), term(), pos_integer()) :: :ok
   @callback outbound_call(map(), map(), keyword()) ::
-              {:ok, map()} | {:error, String.t(), String.t()}
+              {:ok, map()}
+              | {:error, String.t(), String.t()}
+              | {:error, String.t(), String.t(), map()}
+  @callback unstamp(String.t()) :: String.t()
+  @callback body_inspect_max_bytes(String.t() | nil) :: pos_integer() | nil
   @callback recorded_body(map(), :request | :response) ::
               {:ok, binary()} | {:error, :none} | {:error, String.t()}
   @callback fingerprint_key() :: binary()
@@ -70,6 +75,10 @@ defmodule AlterneraProxy.Plugin.Host do
                  outbound_us: non_neg_integer()
                }}
               | {:token_request, String.t()}
+              | {:error, String.t()}
+              | {:error, String.t(), non_neg_integer()}
+  @callback call_authorization(map(), String.t(), keyword()) ::
+              {:ok, %{value: String.t(), profile: String.t(), outbound_us: non_neg_integer()}}
               | {:error, String.t()}
               | {:error, String.t(), non_neg_integer()}
   @callback caller_claims(map(), String.t(), pos_integer()) :: {:ok, map()} | :anonymous
@@ -96,6 +105,15 @@ defmodule AlterneraProxy.Plugin.Host do
   @doc "The most bytes of a body the application holds in memory at once."
   @spec in_memory_hold_max_bytes() :: pos_integer()
   def in_memory_hold_max_bytes, do: impl().in_memory_hold_max_bytes()
+
+  @doc """
+  The most bytes of a body the tenant's pipelines inspect
+  (`body_inspect_max_bytes`), or nil for the application's default. What a
+  step keeps of a body for an error (`Plugin.Error.max_body_bytes/1`) is
+  bounded by it.
+  """
+  @spec body_inspect_max_bytes(String.t() | nil) :: pos_integer() | nil
+  def body_inspect_max_bytes(tenant_id), do: impl().body_inspect_max_bytes(tenant_id)
 
   @doc false
   def impl, do: Application.fetch_env!(:alternera_plugin_sdk, :host)

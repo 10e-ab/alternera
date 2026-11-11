@@ -610,8 +610,8 @@ defmodule AlterneraProxy.Pipelines.RunnerCallInputsTest do
 
   describe "the result marks stay on the call lists" do
     # `with_call_results/1` marks the steps of `flow.call` as possible
-    # results (`result?`, a Request's `keep_body?`); the flow's own sides
-    # are prepared apart and must not carry them.
+    # results (`result?`, which keeps a Request's body output); the flow's
+    # own sides are prepared apart and must not carry it.
     test "the flow's own request and response sides are not marked" do
       prepared =
         Runner.prepare(%{
@@ -636,9 +636,7 @@ defmodule AlterneraProxy.Pipelines.RunnerCallInputsTest do
 
       assert own != [] and called != []
       refute Enum.any?(own, &Map.get(&1, :result?))
-      refute Enum.any?(own, &(Map.get(&1.opts, :keep_body?) == true))
       assert Enum.all?(called, &(Map.get(&1, :result?) == true))
-      assert Enum.any?(called, &(&1.plugin == "request" and &1.opts.keep_body? == true))
     end
   end
 

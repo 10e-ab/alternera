@@ -12,7 +12,7 @@ defmodule AlterneraPluginSdk.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger], env: [host: AlterneraProxy.Plugin.Test.Host]]
+    [extra_applications: [:logger, :inets], env: [host: AlterneraProxy.Plugin.Test.Host]]
   end
 
   defp deps do

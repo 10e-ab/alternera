@@ -1655,8 +1655,9 @@ of every step that is not any-phase, neutral or not: Transform answers
 from its signature (`Signature.follows?/1`), true for a neutral step
 that reads a step output or a variable, as its source or in an action's
 value;
-Script and Request for one that reads a step output (<<step-outputs>>)
-or a variable and is neutral, or, in an Implementation of own steps (prepared with
+Script and Request, now from their signatures too, for one that reads a
+step output (<<step-outputs>>) or a variable and is neutral (a step that
+reads but writes nothing, a Request with no rows, is neutral), or, in an Implementation of own steps (prepared with
 `answer?: true`), needs only its request head (`requirements/1`, no
 body) and writes only variables and the response, which goes out only
 when the request side ends. `prepare_loaded/6` places such a step as an
@@ -1957,12 +1958,12 @@ error. A plugin hands them over by failing with `{:error, type, message,
 instead of a bare status
 (`plugin_error/5`); a Request step does on every failure of its call:
 `request` is `%{"method", "url", "query"}` from the call's shown URL
-with secret references unstamped (`WireSecrets.unstamp/1`), the URL
+with secret references unstamped (`Outbound.unstamp/1`), the URL
 written as scheme, host, port and path; on `http_status` also `response`,
 `%{"status", "headers", "content_type", "body", "body_truncated",
 "exchange_id"}`, the body read before it is released
 (`Request.keep_error_body/2`, at most `Error.max_body_bytes/1`: the
-tenant's `body_inspect_max_bytes`, at most 1 MiB, cut on a character
+tenant's `body_inspect_max_bytes` through `Host.body_inspect_max_bytes/1`, at most 1 MiB, cut on a character
 boundary; decoded when it is whole JSON, left out when it is not UTF-8).
 A service may echo the request back, and WireSecrets cannot keep a value
 out of what an upstream writes, so a credential a forward-side pipeline
@@ -2301,7 +2302,7 @@ The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
 three ways. Script stops itself: its sandbox's wall clock is
 `time_left_ms` (`Plugins.Script.Sandbox`). A plugin whose
-`run_in_task?/1` answers true (Request), a body step over the inline
+`run_in_task?/1` answers true (Request, through `run_in_task: true`), a body step over the inline
 threshold and a step on a file-backed body are called in a task of their
 own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/4`
 under `AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
@@ -2472,8 +2473,8 @@ walk: in Before the pivot still runs, among an Implementation's own steps
 `building` holds what the steps before it wrote. The call's result is the
 Return's value or, without one, `frame.last_value`: the `body` value of
 the last step that produced one. `with_call_results/1` marks every step
-of the `call` lists `result?` (and gives a Request `keep_body?`, so its
-body is read for the result), and `keep_values/3` puts such a step's
+of the `call` lists `result?` (which a Request reads as every output read,
+`context.outputs_read`, so its body is read for the result), and `keep_values/3` puts such a step's
 `body` value on the frame (`note_last_value/3`) before the `reads_of`
 filter; a spooled body stays a handle, unread. `call_result/5` hands a
 handle as it is to whole-body rows, and reads it for any other row, or
@@ -2583,7 +2584,6 @@ lands the pipeline with that exported id under an id of its own remaps
 those calls in the tenant's other pipelines too, so importing a caller
 before its callee, one file at a time, ends with the call working.
 
-[[request-steps]]
 A `for_each` step (`Plugins.ForEach`, prepared with `for_each?: true`) is
 run by the runner as well (`Runner.for_each`). It resolves `each` and the
 step's inputs once, refuses more than `max_items` elements (default 100,
@@ -2634,72 +2634,16 @@ a discard deletes it through `LoopOrphans.clear/2` (`Session.discard/2`, or
 `Sessions.discard/2` for a draft with no session) while it is unchanged and
 nothing stored calls it.
 
+[[request-steps]]
 ==== Request steps and the forward side
 
-A `request` step (`Plugins.Request`) calls a service as a proxy user of
-the tenant. The URL's scheme, host and port are fixed at `init/1`; the
-path and query and the header values are resolved against the view
-(`Plugin.Template.resolve/2`) when it runs. `source` is the body sent.
-The step registers three outputs (`outputs/0`): `body` (the default),
-`status` and `headers`, keyed. Its To list (`"targets"`,
-`Targets.parse/3`) takes at least one row and the body to one place at
-most; a single `"target"` is one body row and keeps its old messages
-(`target is required…`). `opts.target` is the body row's location, nil
-without one, and `opts.targets` the rows; a step prepared before the
-list has only `target`, read as one row. On a response, `written/2`
-builds the values, the body as `written_value/2` reads it for the body
-row's location (a spooled file released when no row takes the body),
-the final status and `Location.headers/1` of the final response (names
-lower-cased, repeats joined with `", "`), and `Targets.writes/2` makes
-the step's `writes`, as for Transform. `replay_recorded/2` does the same
-from a recorded exchange and, without a body row, replays a body it
-cannot read as empty. The summary marks the variables its header rows
-write (`header_vars`: variable name to header name, `"*"` for all of
-them) for redaction. `requirements/1` puts the step in its direction's
-body phase when the source or the body row names that body, else in the
-head phase; since `Runner.write_one/5` refuses the response status in
-the response body phase, `init/1` refuses a status row to
-`response_status` when the body row makes the step run there. It is
-`stoppable?/1` and `run_in_task?/1`.
-
-With `"authorize": true` (a boolean, `false` by default) the call
-carries an auth profile's token. After `resolve_call/3` builds the
-request, `with_token/3` asks `Testing.AuthHostMatcher.match_url/2` with
-the call's URL (unstamped) for the profile, the one a replay to that URL
-uses, and `Testing.AuthTokenCache.authorize/5` (environment `nil`) puts
-its token in a copy of the headers and marks the copy
-`redact_credentials: true`. Only that copy is sent: the request as built
-stays the one `call_details/1`, the fingerprint and the `record` read, so
-the token is in no summary, saved output or error. No profile or no token
-is `auth_failed` with the built request's details, and nothing is sent;
-so is an installation without the `auth_profiles` licence feature, with
-a message that says so rather than naming a missing profile. So is a
-call made on the proxy's own token fetch for the same profile:
-`AuthTokenFetcher` puts `token_fetch` (`%{profile_id, environment_id}`)
-on its internal token, `Authenticator` copies it into `auth_info`, and
-`resolve_call/3` takes it from the exchange's request onto the call
-(`token_fetch/1`). `not_own_fetch/2` refuses a call whose profile is that
-one with environment `nil`, the cache key the step would ask for: that
-fetch is in flight in `AuthTokenCache`, so the call would park on it
-while the fetch waited for this pipeline, until the step's timeout ended
-both. A token fetch for another environment is another key and goes
-ahead.
-`renewed/6` takes a first result that is `http_status` 401 from a call
-that carried a token and makes the call again with `with_token/3`
-renewing the token: `AuthTokenCache.authorize/5` with `renew:` the
-`Authorization` value that was rejected deletes the cached entry only
-while it still holds that token (`:ets.delete_object/2` on the whole
-entry), then fetches through `ensure_token/4`, so concurrent renewals
-share one fetch and a token another call renewed already stays. The
-renewed call gets a round of the step's retry policy of its own
-(`renewed_attempts/4`), its attempts numbered after the first round's; a
-401 to it stays `http_status`, and a renewal that gets no token keeps the
-first result. A 401 whose response carries `auth_renewal` (the forward
-side's Authorize step on the call's host renewed already, `ForwardCall`)
-is not renewed again. `ForwardCall` copies the mark into the
-handler's `auth_info` (`redact_credentials`), so `Streaming.Recording`
-runs `Proxy.CredentialRedaction` on the call's exchange as on a token
-fetch (<<probes-variables-credentials>>).
+A `request` step (`Plugins.Request`, in
+`packages/alternera_plugin_request`) calls a service as a proxy user of
+the tenant. What the step does with its settings, its rows, an auth
+profile's token, its response, redirects and retries is in its own
+chapter (xref:plugins.adoc#request-plugin[Request]); this section is the
+forward side its call goes through, which any plugin's call
+(`Provisional.Outbound`) takes too.
 
 The call goes through `Proxy.ForwardCall.request/2`, reached through the
 application env key `:forward_call` (the plugin's tests stub it). It
@@ -2774,8 +2718,12 @@ secrets, report: {pid, ref}, deadline}`, nil on every client connection:
   Request step's `calls` entry links to and which the step keeps on its
   summary when it fails (`Runner.Error`'s `calls`). A failure before the
   handler started (depth, URL, headers, grant) is `{:error, type,
-  message}`, and `Pipelines.OutboundCall` gives a plugin's call that
-  shape always. Without a report, the response read to the close is
+  message}`. `Pipelines.OutboundCall` hands a plugin's call, the Request
+  step's among them, either as `{:error, type, message, details}`: the
+  exchange's id when there is one, the time it waited at the guards
+  (`waited_us`) and, for a call the guards refused or whose time ran out
+  waiting, `sent: false` with the refusal's `status` and
+  `retry_after_ms`. Without a report, the response read to the close is
   the result, whatever its status.
 * `deadline` is when the forward side's pipelines must be done
   (<<pipeline-time>>): the forwarder puts it on the request as
@@ -2812,37 +2760,6 @@ caller releases, a smaller one as a binary. A response over the cap, or
 one that cannot be read, is `connection`; a spool that cannot write is
 `unavailable`. The step's time left bounds the whole call; the runner's
 task kill is the backstop.
-
-The plugin's `target` takes a spooled response body as it is when it is
-a whole body (`request_body` or `response_body` without a path): the
-handle goes into the exchange, which holds it from then on. A JSON path
-or a variable target reads it whole and removes the file. A redirect or
-a status outside `success_statuses` releases the response's file. A
-response file that a later step replaces in the exchange is not released
-by the exchange; `TempFileCleanup` removes it.
-
-The plugin says `body_handles?/1`, so the runner hands it its body and
-its view's bodies as `Plugin.Body` handles, unread (<<body-hold>>).
-`Location.read/2` returns a whole body held in a file as its handle, and
-`outgoing_body/2` puts that handle in the call: `ForwardCall` writes it a
-chunk at a time with its size as `content-length`, so the body never
-enters the step's memory. A `source` with a JSON path reads the file
-whole, when the handle says it is at most
-`Defaults.in_memory_hold_max_bytes/0` (16 MiB), and is `invalid_source`
-above that without opening it. The file is the exchange's held body,
-released by the codec that spooled it; the call never releases it, and
-each retry writes it again.
-
-The plugin turns a status outside `success_statuses` into `http_status`
-with the status as the error's, follows at most five same-origin
-redirects when `follow_redirects` is on, and retries per `retry`
-(`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`), each
-attempt and delay within the step's time. Its summary carries `calls`
-(`exchange_id`, `method`, `url`, `status`, `time_ms`, `time_us`,
-`attempt`), `attempts` and `outbound_us`, the calls' `time_us` summed: the
-exchange's outbound pipeline time (<<recording>>). A failed step carries
-`outbound_us` on its error, which `Runner.fail_step/4` moves onto the
-failed outcome's summary.
 
 The depth crosses the hop in the request header `alternera-proxy-depth`
 (`ForwardCall.depth_header/0`), the caller's `call_depth` plus one. Both
@@ -3631,7 +3548,8 @@ exchange's (`DataMasker.shown_url/3` under the same `vars_scope`).
 A step leaves what it produced in the exchange under its id, for the
 later steps of the same pipeline (`Plugin.StepOutputs`). A plugin
 returns it as `values` in its extras, output name to value, beside its
-`writes`: Request `body`, `status`, `headers` (`written_and_values/2`),
+`writes`: Request `status`, `headers` and, when a later step reads it,
+`body` (its `outputs` extra, `written_and_values/3`),
 Script `body` (what it returned) and `outputs` (`put_values/5`, also
 when it returned nil: a `{:skip, _}` with values becomes an applied step
 that leaves the body as it was), a
@@ -3660,10 +3578,11 @@ caller never read each other's.
 (`Script.Reads`: `"steps.<id>.<output>"`, `"steps.<id>"` for any output,
 `steps_unknown` for a use it cannot follow, which makes every step's
 outputs read). `with_step_reads/2` puts `reads_of` (`:all` or the output
-names) on each prepared step another step reads, and `keep_body?: true`
-in a Request's options when its `body` is read: only then does the
-Request read its response body for the output (a spooled one into
-memory) instead of releasing it. `keep_values/3` stores a step's values
+names) on each prepared step another step reads; the runner hands a
+step what is read of it as `context.outputs_read` (`:all` for a step
+marked `result?`). Only when it names `body` does a Request read its
+response body for the output (a spooled one into memory) instead of
+releasing it. `keep_values/3` stores a step's values
 after it applied, `body` and `outputs` only when `reads_of` names them,
 the others always; a value over the variable cap (`var_bytes/1`, as for a
 variable; a body handle measured by its length before it is read) fails

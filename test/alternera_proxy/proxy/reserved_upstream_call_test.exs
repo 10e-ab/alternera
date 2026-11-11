@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
   end
 
   test "a call header that carries the plugin's header name is refused", ctx do
-    assert {:error, "invalid_request", message} =
+    assert {:error, "invalid_request", message, _details} =
              plugin_call(ctx, "/override", [{"MEMBER-TOKEN", "forged"}])
 
     assert message =~ "the plugin's to send"
@@ -232,7 +232,7 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
     end
 
     test "meets the SSRF guard there like any request", ctx do
-      assert {:error, _type, _message} =
+      assert {:error, _type, _message, _details} =
                without_ssrf_allowlist(fn -> plugin_call(ctx, "/moved-guarded", []) end)
 
       refute_received {:upstream_request, _}
@@ -248,7 +248,7 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
   end
 
   test "a name the plugin does not claim is refused", ctx do
-    assert {:error, "invalid_request", _message} =
+    assert {:error, "invalid_request", _message, %{waited_us: _}} =
              Outbound.call(
                context(ctx),
                %{method: "GET", url: "http://127.0.0.1:#{ctx.port}/unclaimed", headers: []},
@@ -298,7 +298,7 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
   end
 
   test "a member the plugin does not dial fails the call, and nothing is sent", ctx do
-    assert {:error, _type, _message} =
+    assert {:error, _type, _message, _details} =
              Outbound.call(
                context(ctx),
                %{method: "GET", url: "http://m2.sdktest.internal:#{ctx.port}/gone", headers: []},

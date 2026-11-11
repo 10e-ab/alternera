@@ -26,6 +26,18 @@ defmodule AlterneraProxy.Plugin.Provisional.Credentials do
   preview fetches nothing, and its value names the profile instead of
   holding a token. Whether the installation is licensed for credentials is
   the plugin's `feature:`.
+
+  `for_call/3` is the same for a call the step makes itself
+  (`Provisional.Outbound.call/3`, a Request step's `authorize`), whose
+  plugin is not gated as a whole: the host checks the licence, and refuses
+  a call made while the exchange is that profile's own token request, which
+  could only wait for itself. It answers `{:ok, %{value:, profile:,
+  outbound_us:}}`, `{:error, message}` (nothing was fetched: not licensed,
+  no credentials for the URL, the exchange is the profile's token request)
+  or `{:error, message, outbound_us}` (the fetch failed). `renew: value`, the
+  `Authorization` value a first call was answered `401` with, drops the
+  token that value holds and fetches a new one, as an OAuth client refreshes
+  on a `401`.
   """
 
   alias AlterneraProxy.Plugin.Host
@@ -46,4 +58,14 @@ defmodule AlterneraProxy.Plugin.Provisional.Credentials do
   @spec authorization(map(), String.t() | nil, String.t() | nil) :: answer()
   def authorization(context, target_url, request_url),
     do: Host.impl().authorization(context, target_url, request_url)
+
+  @type call_answer ::
+          {:ok, %{value: String.t(), profile: String.t(), outbound_us: non_neg_integer()}}
+          | {:error, String.t()}
+          | {:error, String.t(), non_neg_integer()}
+
+  @doc "The `Authorization` value for a call the step makes to `url` (see the module doc)."
+  @spec for_call(map(), String.t(), keyword()) :: call_answer()
+  def for_call(context, url, opts \\ []) when is_map(context) and is_binary(url),
+    do: Host.impl().call_authorization(context, url, opts)
 end
