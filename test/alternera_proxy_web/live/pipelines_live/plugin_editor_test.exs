@@ -48,7 +48,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.PluginEditorTest do
     module = Script.editor()
 
     assert StepBodies.step_editor(Script) == module
-    refute File.read!("lib/alternera_proxy/plugins/script/editor.ex") =~ "AlterneraProxyWeb"
+
+    refute File.read!(
+             "packages/alternera_plugin_script/lib/alternera_proxy/plugins/script/editor.ex"
+           ) =~ "AlterneraProxyWeb"
   end
 
   test "section_toggle/1 is free of presence until a heading or editing asks for it" do

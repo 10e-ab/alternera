@@ -79,11 +79,6 @@ defmodule AlterneraProxy.Plugins.Script do
   it.
   """
 
-  use Boundary,
-    top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.Pipelines, AlterneraProxy.Plugins.Script.Reads],
-    exports: :all
-
   use AlterneraProxy.Plugin,
     id: "script",
     docs: "script/docs/user.md",
