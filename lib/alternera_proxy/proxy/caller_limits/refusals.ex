@@ -165,7 +165,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Refusals do
     Enum.uniq([node() | members])
   end
 
-  @doc "Drops minute rows older than an hour and hour rows older than a day."
+  @doc "Drops minute rows older than an hour and hour rows older than two days."
   @spec sweep(integer()) :: non_neg_integer()
   def sweep(now_s \\ System.os_time(:second)) do
     :ets.select_delete(@table, [
