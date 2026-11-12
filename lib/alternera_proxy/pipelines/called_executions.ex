@@ -60,7 +60,8 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   # `calling` the caller's step entry.
   defp groups(steps, caller_id) do
     steps
-    |> collect(caller_id, nil, [])
+    |> collect(caller_id, nil, {[], 0})
+    |> elem(0)
     |> Enum.reverse()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.sort_by(fn {_key, [first | _]} -> first.order end)
@@ -71,15 +72,16 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
 
   # Walks `steps` of pipeline `caller_id`; `calling` is the caller's step
   # the walk is under (a For each's iterations, a Script's calls), nil at
-  # the top. Returns `[{key, %{entry, order}}]`, newest first.
+  # the top. Returns `{[{key, %{entry, calling, order}}], count}`, newest
+  # first, `count` the next `order`.
   defp collect(steps, caller_id, calling, acc) do
-    Enum.reduce(steps, acc, fn entry, acc ->
+    Enum.reduce(steps, acc, fn entry, {found, count} = acc ->
       calling_step = calling || entry
       callee = RecordedCalls.callee_id(entry)
 
       if callee != nil and not loop?(entry) do
         key = {caller_id, field(calling_step, :path), field(calling_step, :id), callee}
-        acc = [{key, %{entry: entry, calling: calling_step, order: length(acc)}} | acc]
+        acc = {[{key, %{entry: entry, calling: calling_step, order: count}} | found], count + 1}
         entry |> RecordedCalls.nested() |> collect(callee, nil, acc)
       else
         entry |> RecordedCalls.nested() |> collect(caller_id, calling_step, acc)

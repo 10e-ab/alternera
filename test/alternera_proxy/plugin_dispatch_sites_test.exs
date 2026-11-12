@@ -35,6 +35,9 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # step of any other plugin gives none. A `writes/1` callback naming the
     # places a step changes would replace them.
     "lib/alternera_proxy/mcp/pipeline_text_tools.ex" => 3,
+    # Not dispatch: the harness of a call test and of a called pipeline's
+    # preview builds its one Call step.
+    "lib/alternera_proxy/pipelines/call_harness.ex" => 1,
     "lib/alternera_proxy/pipelines/callers.ex" => 1,
     # The second: a Close stands at After's top level, paired with the step
     # it closes, whose plugin says it opens the exchange
@@ -44,7 +47,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # `warnings/1` callback on the plugin would replace it.
     "lib/alternera_proxy/pipelines/flow_check.ex" => 3,
     "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
-    "lib/alternera_proxy/pipelines/preview.ex" => 2,
+    "lib/alternera_proxy/pipelines/preview.ex" => 1,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,
     # The flow's Continue, the Close a refused step skips to (`close_path/2`):
     # the pairing of a Throttle or Circuit breaker step with its Close is the
