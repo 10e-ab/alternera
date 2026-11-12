@@ -187,6 +187,17 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
                run(&{:ok, written(&1, to, "x"), %{n: 1}})
     end
 
+    test "a nil write changes nothing and is not logged, as a returned nil write is skipped" do
+      to = loc(%{"in" => "vars", "name" => "a"})
+
+      assert {:cont, _message, %{writes: [{^to, "x"}], scratch: {view, [_one]}}} =
+               run(&{:ok, &1 |> written(to, "x") |> written(to, nil)})
+
+      assert view.vars == %{"a" => "x"}
+      assert {:cont, _message, out} = run(&{:ok, written(&1, to, nil)})
+      assert Map.get(out, :writes, []) == []
+    end
+
     test "a step given no view has its writes written, not its scratch adopted" do
       to = loc(%{"in" => "vars", "name" => "a"})
       Process.put(:boundary_result, &{:ok, written(&1, to, "x")})

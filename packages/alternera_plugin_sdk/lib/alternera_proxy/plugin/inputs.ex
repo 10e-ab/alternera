@@ -188,11 +188,17 @@ defmodule AlterneraProxy.Plugin.Inputs do
   @doc """
   Inputs whose reads see `value` at `location`, the write logged as one of
   the step's (`scratch/1`); `{:error, reason}` when the view refuses the
-  write, which is not logged.
+  write, which is not logged. A `nil` value writes nothing and is not
+  logged, as the runner skips a returned `{location, nil}` write.
   """
   @spec with_write(t(), Location.t(), term()) :: {:ok, t()} | {:error, term()}
   def with_write(_inputs, %{in: kind, name: :any}, _value),
     do: {:error, "#{kind} with name :any is a declaration, not a place to write"}
+
+  def with_write(%__MODULE__{} = inputs, location, nil) do
+    declared!(inputs, :writes, location)
+    {:ok, inputs}
+  end
 
   def with_write(%__MODULE__{} = inputs, location, value) do
     declared!(inputs, :writes, location)

@@ -455,7 +455,9 @@ signature that under-declares; outside it that check costs nothing.
 A step that returns its inputs (`{:ok, inputs[, summary]}`) has its
 scratch adopted: the runner takes the scratch's view as the exchange
 after the step instead of writing the writes a second time. `with_write/3`
-logs each write with the view before it, and `Inputs.scratch/1` gives the
+logs each write with the view before it, except a `nil` value, which
+writes nothing and is not logged, as the runner skips a returned
+`{location, nil}` write; and `Inputs.scratch/1` gives the
 final view and the log when the host gave the step a view, or only the
 writes when it did not (a step whose `exchange?` is false reads an empty
 exchange, which is not the one to adopt), for the runner to write. The
