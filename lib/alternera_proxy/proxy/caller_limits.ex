@@ -27,6 +27,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   alias AlterneraProxy.Proxy.CallerLimits.Plans
   alias AlterneraProxy.Proxy.CallerLimits.Quota
   alias AlterneraProxy.Proxy.CallerLimits.Rate
+  alias AlterneraProxy.Proxy.CallerLimits.Refusals
   alias AlterneraProxy.Repo
 
   # A caller's usage in the current day and month windows, and its reset.
@@ -40,6 +41,15 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   DELETE FROM caller_quota_usage
   WHERE tenant_id = $1 AND caller_key = $2
     AND ((period = 'day' AND window_start >= $3) OR (period = 'month' AND window_start >= $4))
+  """
+
+  # The subjects of one trusted issuer that used most of the current
+  # window of one period.
+  @subjects_sql """
+  SELECT caller_key, SUM(used)::bigint FROM caller_quota_usage
+  WHERE tenant_id = $1 AND left(caller_key, length($2)) = $2
+    AND period = $3 AND window_start = $4
+  GROUP BY caller_key ORDER BY 2 DESC, caller_key LIMIT $5
   """
 
   @typedoc "Where a request is counted: a reverse site's context, or the forward door."
@@ -88,15 +98,40 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
 
     with caller_key when is_binary(caller_key) <- Variables.caller_key(auth_info, client_ip),
          %{} = plan <- Plans.plan_for(plans, tenant_id, scope, auth_info) do
-      result =
-        plan
-        |> count({tenant_id, bucket(scope), caller_key}, opts)
-        |> tap(&refused(&1, plan, tenant_id, scope))
+      key = {tenant_id, bucket(scope), caller_key}
 
-      {result, plan.id}
+      owner = if Keyword.get(opts, :defer_remote, false) and plan.rate, do: Rate.remote_owner(key)
+
+      if owner do
+        {{:deferred, %{plan: plan, key: key, scope: scope, owner: owner}}, plan.id}
+      else
+        {run_check(plan, key, scope, opts), plan.id}
+      end
     else
       _ -> {:unlimited, nil}
     end
+  end
+
+  @typedoc "A check `check_with_plan/5` left for `check_deferred/1`."
+  @opaque deferred :: %{plan: map(), key: tuple(), scope: scope(), owner: node()}
+
+  @doc """
+  Runs a check that `check_with_plan/5` deferred: with `defer_remote: true`
+  it answers `{:deferred, deferred}` instead of counting when the caller's
+  rate is counted on another node, so that the HTTP/2 codec can wait for
+  that node in the stream's decision task rather than in the loop that
+  serves every stream of the connection. The answer is `check/5`'s.
+  """
+  @spec check_deferred(deferred()) ::
+          {:ok, fields()} | {:refuse, reason(), pos_integer(), fields()}
+  def check_deferred(%{plan: plan, key: key, scope: scope, owner: owner}),
+    do: run_check(plan, key, scope, owner: owner)
+
+  defp run_check(plan, {tenant_id, _bucket, _caller_key} = key, scope, opts) do
+    plan
+    |> count(key, opts)
+    |> tap(&refused(&1, plan, tenant_id, scope))
+    |> tap(&Refusals.record(&1, key))
   end
 
   defp refused({:refuse, reason, _retry_ms, _fields}, plan, tenant_id, scope) do
@@ -138,12 +173,18 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   defp check_rate(%{rate: nil}, _table, _key, _opts, _quota), do: {:ok, nil}
 
   defp check_rate(plan, table, key, opts, quota) do
-    now_us = Keyword.get_lazy(opts, :now_us, &Rate.now/0)
-
-    case Rate.check(table, key, plan.rate, now_us) do
+    case rate_check(plan, table, key, opts) do
       {:ok, state} -> {:ok, state}
       {:refuse, retry_ms, state} -> refuse(plan, :rate_limited, retry_ms, state, quota)
     end
+  end
+
+  # A table or a clock in the options (tests) counts on this node; else
+  # the key's owner counts it (`Rate.check_owned/2`).
+  defp rate_check(plan, table, key, opts) do
+    if Keyword.has_key?(opts, :rate) or Keyword.has_key?(opts, :now_us),
+      do: Rate.check(table, key, plan.rate, Keyword.get_lazy(opts, :now_us, &Rate.now/0)),
+      else: Rate.check_owned(key, plan.rate, Keyword.get(opts, :owner))
   end
 
   defp count_quota(%{quota: nil}, _table, _key, _now, _rate), do: {:ok, nil}
@@ -162,8 +203,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
 
   @doc """
   Forgets the counts on this node of `caller_key` in `tenant_id`, in every
-  bucket: the caller starts again with a full burst and, until the next
-  flush, a quota counted from the database.
+  bucket: the caller starts again with a full burst, no refusals today
+  and, until the next flush, a quota counted from the database.
   """
   @spec forget(String.t(), String.t(), keyword()) :: :ok
   def forget(tenant_id, caller_key, opts \\ []) do
@@ -177,6 +218,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
       &match?({^tenant_id, _bucket, ^caller_key, _period, _start}, &1)
     )
 
+    Refusals.forget(tenant_id, caller_key)
     :ok
   end
 
@@ -245,8 +287,9 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   @doc """
   Starts `caller_key` again in `tenant_id`: deletes its counts of the
   windows that have not ended and tells every node to forget its own
-  (`{:caller_limits_reset, tenant_id, caller_key}` on the caller limits
-  topic, which `CallerLimits.Plans` takes on each node). The caller gets a
+  (`{:caller_limits_reset, tenant_id, caller_key, origin}` on the caller
+  limits topic, which `CallerLimits.Plans` takes on each node but this
+  one, whose counts are forgotten before the call returns). The caller gets a
   full burst and an unused quota in every bucket. Not atomic across
   nodes: a flush already under way on another node can write back the
   counts it took before the broadcast arrived.
@@ -263,7 +306,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
         case Phoenix.PubSub.broadcast(
                AlterneraProxy.PubSub,
                BroadcastCallerLimitsChanged.topic(),
-               {:caller_limits_reset, tenant_id, caller_key}
+               {:caller_limits_reset, tenant_id, caller_key, node()}
              ) do
           :ok ->
             :ok
@@ -284,4 +327,151 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
         {:error, error}
     end
   end
+
+  @doc """
+  One caller's usage as its page shows it, for `plan` (a
+  `Accounts.UsagePlan`, or nil): per bucket, what it used of the current
+  window of the plan's quota and what is left, and its refusals today over
+  every node (`Refusals.today/3`). `buckets` is empty when the plan has no
+  quota, or the caller used nothing yet.
+  """
+  @spec caller_usage(String.t(), String.t(), map() | nil, DateTime.t()) ::
+          {:ok,
+           %{
+             buckets: [
+               %{
+                 bucket: String.t(),
+                 used: non_neg_integer(),
+                 left: non_neg_integer(),
+                 window_end: DateTime.t()
+               }
+             ],
+             refusals_today: non_neg_integer()
+           }}
+          | {:error, term()}
+  def caller_usage(tenant_id, caller_key, plan, now \\ DateTime.utc_now()) do
+    refusals = tenant_id |> Refusals.today([caller_key], now) |> Map.get(caller_key, 0)
+
+    case quota_of(plan) do
+      nil ->
+        {:ok, %{buckets: [], refusals_today: refusals}}
+
+      {quota, period} ->
+        with {:ok, rows} <- usage(tenant_id, caller_key, now) do
+          buckets =
+            for %{period: ^period} = row <- rows do
+              %{
+                bucket: row.bucket,
+                used: row.used,
+                left: max(quota - row.used, 0),
+                window_end: row.window_end
+              }
+            end
+
+          {:ok, %{buckets: buckets, refusals_today: refusals}}
+        end
+    end
+  end
+
+  defp quota_of(%{quota_requests: n, quota_period: period})
+       when is_integer(n) and period in [:day, :month],
+       do: {n, period}
+
+  defp quota_of(_plan), do: nil
+
+  @doc """
+  The `limit` most active callers of trusted issuer `issuer_id` that no
+  proxy user maps (caller keys `subject:<issuer_id>:<subject>`): what each
+  used of the current window of `plan`'s quota, summed over its buckets
+  (every node's counts up to its last flush, plus this node's since, as
+  `usage/3` reads them), and its refusals today. The database picks the
+  top `limit` before this node's pending counts are added, so a subject
+  whose count is mostly unflushed here can be left out until the next
+  flush: the ranking is approximate. Without a quota the subjects
+  refused today are listed by refusals alone, since nothing else is counted
+  per subject.
+  """
+  @spec issuer_subjects(String.t(), String.t(), map() | nil, pos_integer(), DateTime.t()) ::
+          {:ok,
+           [
+             %{
+               caller_key: String.t(),
+               subject: String.t(),
+               used: non_neg_integer() | nil,
+               refusals_today: non_neg_integer()
+             }
+           ]}
+          | {:error, term()}
+  def issuer_subjects(tenant_id, issuer_id, plan, limit \\ 10, now \\ DateTime.utc_now()) do
+    prefix = "subject:" <> issuer_id <> ":"
+    refusals = Refusals.today(tenant_id, {:prefix, prefix}, now)
+
+    with {:ok, used} <- subjects_used(tenant_id, prefix, quota_of(plan), limit, now) do
+      keys = Enum.uniq(Map.keys(used) ++ Map.keys(refusals))
+
+      rows =
+        keys
+        |> Enum.map(fn key ->
+          %{
+            caller_key: key,
+            subject: String.replace_prefix(key, prefix, ""),
+            used: if(quota_of(plan), do: Map.get(used, key, 0)),
+            refusals_today: Map.get(refusals, key, 0)
+          }
+        end)
+        |> Enum.sort_by(&{-(&1.used || 0), -&1.refusals_today, &1.subject})
+        |> Enum.take(limit)
+
+      {:ok, rows}
+    end
+  end
+
+  defp subjects_used(_tenant_id, _prefix, nil, _limit, _now), do: {:ok, %{}}
+
+  defp subjects_used(tenant_id, prefix, {_quota, period}, limit, now) do
+    {start, _end} = Quota.window(period, now)
+
+    case Repo.query(@subjects_sql, [
+           Ecto.UUID.dump!(tenant_id),
+           prefix,
+           Atom.to_string(period),
+           start,
+           limit
+         ]) do
+      {:ok, %{rows: rows}} ->
+        stored = Map.new(rows, fn [key, used] -> {key, used} end)
+
+        {:ok,
+         Map.merge(stored, pending_by_key(tenant_id, prefix, period, start), fn _key, a, b ->
+           a + b
+         end)}
+
+      {:error, error} ->
+        Logger.error("[CallerLimits] could not read the usage of #{prefix}*: #{inspect(error)}")
+
+        {:error, error}
+    end
+  end
+
+  # What this node counted since its last flush for the keys starting with
+  # `prefix`, in the window starting at `start`, as `usage/3` adds it.
+  defp pending_by_key(tenant_id, prefix, period, start) do
+    Quota.table()
+    |> :ets.select([
+      {{{tenant_id, :_, :"$1", Atom.to_string(period), start}, :"$2", :_}, [{:>, :"$2", 0}],
+       [{{:"$1", :"$2"}}]}
+    ])
+    |> Enum.filter(fn {key, _pending} -> String.starts_with?(key, prefix) end)
+    |> Enum.reduce(%{}, fn {key, pending}, acc ->
+      Map.update(acc, key, pending, &(&1 + pending))
+    end)
+  end
+
+  @doc """
+  The `limit` callers refused most at reverse site `site_id` over the last
+  hour, over every node, most first: `[{caller_key, count}]`.
+  """
+  @spec most_refused(String.t(), String.t(), pos_integer()) :: [{String.t(), pos_integer()}]
+  def most_refused(tenant_id, site_id, limit \\ 10),
+    do: Refusals.most_refused(tenant_id, bucket(%{site_id: site_id}), limit)
 end

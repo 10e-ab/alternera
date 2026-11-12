@@ -70,6 +70,17 @@
           class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
         >
           {unmapped_text(@usage_plans, issuer)}
+          <button
+            :if={issuer.unmapped_usage_plan_id}
+            type="button"
+            id={"show-trusted-issuer-subjects-#{issuer.id}"}
+            phx-click="show_subjects"
+            phx-value-id={issuer.id}
+            phx-target={@myself}
+            class="ml-1 inline-flex items-center gap-1 text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            <.icon name="hero-chart-bar" class="w-3.5 h-3.5" /> Usage
+          </button>
         </div>
       </:col>
       <:col :let={issuer} label="Audiences" class="w-56 flex-shrink-0">
@@ -126,6 +137,103 @@
       </:col>
     </.alternera_simple_table>
   </.alternera_section>
+
+  <%!-- Unmapped callers: the issuer's most active subjects no proxy user maps,
+        read when it opens (`CallerUsage`). --%>
+  <.alternera_modal
+    id="trusted-issuer-subjects-modal"
+    show={@subjects_issuer != nil}
+    title={"Unmapped callers of #{if @subjects_issuer, do: @subjects_issuer.name, else: ""}"}
+    on_cancel="hide_subjects"
+    on_cancel_target={@myself}
+  >
+    <:body>
+      <div :if={@subjects_issuer} id="trusted-issuer-subjects" class="space-y-3">
+        <.alternera_detail_list layout="rows">
+          <:item label="Plan">
+            <%= if @subjects_plan do %>
+              <span id="trusted-issuer-subjects-plan" class="font-medium">
+                {@subjects_plan.name}
+              </span>
+              <span class="text-gray-500 dark:text-gray-300">
+                · {UsagePlansTab.limits_text(@subjects_plan)}
+              </span>
+            <% else %>
+              <span class="text-gray-500 dark:text-gray-300">Not found</span>
+            <% end %>
+          </:item>
+        </.alternera_detail_list>
+        <%= case @subjects do %>
+          <% {:error, message} -> %>
+            <.callout id="trusted-issuer-subjects-error" kind={:error} size={:sm}>
+              {message}
+            </.callout>
+          <% {:ok, []} -> %>
+            <p id="trusted-issuer-subjects-empty" class="text-sm text-gray-500 dark:text-gray-300">
+              No unmapped caller has used the plan or been refused in the current window.
+            </p>
+          <% {:ok, rows} -> %>
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              The most active, as of the nodes' last count a few seconds ago.
+            </p>
+            <table
+              id="trusted-issuer-subjects-table"
+              class="alternera-table alternera-table-compact text-sm"
+            >
+              <thead>
+                <tr>
+                  <th>Subject</th>
+                  <th class="text-right">
+                    Used this {(@subjects_plan && @subjects_plan.quota_period) || "window"}
+                  </th>
+                  <th class="text-right">Refusals today</th>
+                  <th :if={@can_reset_usage}><span class="sr-only">Reset</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={{row, index} <- Enum.with_index(rows)}
+                  id={"trusted-issuer-subject-#{index}"}
+                >
+                  <td class="font-mono break-all">{row.subject}</td>
+                  <td class="text-right font-mono" data-role="used">
+                    {if row.used, do: CallerUsage.delimit(row.used), else: "—"}
+                  </td>
+                  <td class="text-right font-mono" data-role="refusals">
+                    {CallerUsage.delimit(row.refusals_today)}
+                  </td>
+                  <td :if={@can_reset_usage} class="text-right">
+                    <button
+                      type="button"
+                      id={"reset-trusted-issuer-subject-#{index}"}
+                      phx-click="reset_subject"
+                      phx-value-caller-key={row.caller_key}
+                      phx-target={@myself}
+                      data-confirm={"Reset the usage of #{row.subject}? Its rate starts with a full burst and this window's quota counts from zero, at every site."}
+                      class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                    >
+                      Reset
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          <% _ -> %>
+        <% end %>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        id="trusted-issuer-subjects-close"
+        type="button"
+        phx-click="hide_subjects"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Close
+      </button>
+    </:actions>
+  </.alternera_modal>
 
   <.alternera_modal
     id="trusted-issuer-modal"

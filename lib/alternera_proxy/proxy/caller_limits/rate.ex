@@ -11,11 +11,24 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   once after a quiet spell, and then one every `T`. A refused request
   changes nothing, and waits `TAT − τ − now`.
 
-  Times are monotonic microseconds: the state never leaves this node, so
-  in a cluster each node holds a caller to the rate on its own. The write is a
-  compare-and-swap (`:ets.select_replace/2` on the TAT read), retried when
-  another process moved the key in between, so concurrent callers of one
-  key never pass more than the rate allows.
+  Times are monotonic microseconds, so a key's state never leaves the node
+  that counts it. The write is a compare-and-swap (`:ets.select_replace/2`
+  on the TAT read), retried when another process moved the key in between,
+  so concurrent callers of one key never pass more than the rate allows.
+
+  In a cluster each key is counted on one owner node (`check_owned/2`): the
+  member the pipeline store's ring names (`PipelineHook.ring_owner/1`, which
+  is `Pipelines.Store.Ring.owner/1`) for
+  `{tenant_id, "caller_limits/" <> bucket, caller_key}`, asked with `:erpc`
+  and 50 ms to answer. So the cluster as a whole admits the plan's rate
+  while membership holds. An owner that does not answer in time, or cannot
+  be reached, is marked unreachable for 5 seconds: the key is counted on
+  this node meanwhile (each node then admits up to the rate on its own),
+  and the fallback is logged once per owner per mark. An owner that answers
+  after the timeout has still counted the request, so that request is
+  counted twice, which errs towards refusing. A member that joins
+  or leaves moves its share of the keys, which start at a full burst at
+  their new owner. Without distribution every key is this node's.
 
   A key whose TAT is in the past is the same as no key, so the sweep every
   minute deletes those rows.
@@ -25,9 +38,14 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
 
   require Logger
 
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+
   @table :caller_limit_rate
+  @unreachable :caller_limit_rate_unreachable
   @sweep_ms 60_000
   @max_attempts 16
+  @owner_timeout_ms 50
+  @unreachable_ms 5_000
 
   @typedoc "A rate: requests per `per_seconds`, `burst` at once."
   @type limit :: %{requests: pos_integer(), per_seconds: pos_integer(), burst: pos_integer()}
@@ -48,6 +66,111 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   @doc "Now, in the monotonic microseconds `check/4` counts in."
   @spec now() :: integer()
   def now, do: System.monotonic_time(:microsecond)
+
+  @doc """
+  Counts one request of `key` (`{tenant_id, bucket, caller_key}`) against
+  `limit` on the node that owns it: `check_here/2` on this node when it is
+  the owner or the owner is marked unreachable, else on the owner through
+  `:erpc`, falling back to this node when it does not answer within
+  #{@owner_timeout_ms} ms.
+  """
+  @spec check_owned({String.t(), String.t(), String.t()}, limit(), node() | nil) ::
+          {:ok, state()} | {:refuse, pos_integer(), state()}
+  def check_owned(key, limit, owner \\ nil) do
+    case owner || owner(key) do
+      here when here == node() -> check_here(key, limit)
+      owner -> check_remote(owner, key, limit)
+    end
+  end
+
+  @doc """
+  The node that counts `key`'s rate when it is another one believed
+  reachable, so that a check of it may wait up to the owner's timeout;
+  nil when this node counts it.
+  """
+  @spec remote_owner({String.t(), String.t(), String.t()}) :: node() | nil
+  def remote_owner(key) do
+    owner = owner(key)
+    if owner != node() and reachable?(owner), do: owner
+  end
+
+  @doc "The node that counts `key`'s rate."
+  @spec owner({String.t(), String.t(), String.t()}) :: node()
+  def owner({tenant_id, bucket, caller_key}),
+    do: PipelineHook.ring_owner({tenant_id, "caller_limits/" <> bucket, caller_key})
+
+  @doc false
+  # The owner's side of `check_owned/2`, called through `:erpc`: counted at
+  # this node's monotonic now, the only clock the key's state is kept in.
+  @spec check_here(term(), limit()) :: {:ok, state()} | {:refuse, pos_integer(), state()}
+  def check_here(key, limit), do: check(@table, key, limit, now())
+
+  defp check_remote(owner, key, limit) do
+    if reachable?(owner) do
+      try do
+        :erpc.call(owner, __MODULE__, :check_here, [key, limit], owner_timeout_ms())
+      catch
+        kind, reason ->
+          fall_back(owner, {kind, reason})
+          check_here(key, limit)
+      end
+    else
+      check_here(key, limit)
+    end
+  end
+
+  # 50 ms; the caller limits config's `:rate_owner_timeout_ms` changes it
+  # (a test that needs a wait it can see).
+  defp owner_timeout_ms do
+    :alternera_proxy
+    |> Application.get_env(:caller_limits, [])
+    |> Keyword.get(:rate_owner_timeout_ms, @owner_timeout_ms)
+  end
+
+  # Marks `owner` unreachable for @unreachable_ms and logs it, once per
+  # mark: of the requests that fail at the same time, the one whose write
+  # set the mark logs.
+  defp fall_back(owner, reason) do
+    at = System.monotonic_time(:millisecond)
+
+    marked? =
+      case :ets.lookup(@unreachable, owner) do
+        [] ->
+          :ets.insert_new(@unreachable, {owner, at})
+
+        [{^owner, old}] when at - old >= @unreachable_ms ->
+          :ets.select_replace(@unreachable, [{{owner, old}, [], [{{{:const, owner}, at}}]}]) ==
+            1
+
+        _marked ->
+          false
+      end
+
+    if marked? do
+      Logger.warning(
+        "[CallerLimits.Rate] the rate owner #{owner} did not answer " <>
+          "(#{inspect(reason, limit: 5)}); counting its keys on this node for " <>
+          "#{@unreachable_ms} ms"
+      )
+    end
+  rescue
+    # The table is the GenServer's; without it (before it started) there
+    # is nothing to mark, and the fallback still counts here.
+    ArgumentError -> :ok
+  end
+
+  @doc false
+  # True unless `owner` was marked unreachable (`fall_back/2`) less than
+  # @unreachable_ms ago: no mark, or an expired one, means try it again.
+  @spec reachable?(node()) :: boolean()
+  def reachable?(owner) do
+    case :ets.lookup(@unreachable, owner) do
+      [{^owner, at}] -> System.monotonic_time(:millisecond) - at >= @unreachable_ms
+      [] -> true
+    end
+  rescue
+    ArgumentError -> true
+  end
 
   @doc """
   Counts one request of `key` against `limit` at `now` (`now/0`), in `table`.
@@ -144,6 +267,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
       read_concurrency: true,
       write_concurrency: true
     ])
+
+    :ets.new(@unreachable, [:named_table, :public, :set, write_concurrency: true])
 
     schedule_sweep()
     {:ok, %{}}

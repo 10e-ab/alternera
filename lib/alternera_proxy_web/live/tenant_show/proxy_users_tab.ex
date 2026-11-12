@@ -19,7 +19,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.SSL.ProxyClientCertificate
   alias AlterneraProxyWeb.Live.Shared.Pagination
-  alias AlterneraProxyWeb.TenantShow.{ProxyUserForm, UsagePlansTab}
+  alias AlterneraProxyWeb.TenantShow.{CallerUsage, ProxyUserForm, UsagePlansTab}
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ProxyUserItem
 
@@ -88,6 +88,11 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:jwt_subject_error, nil)
       |> assign(:reverse_sites, [])
       |> assign(:usage_plans, [])
+      |> assign(:usage_user, nil)
+      |> assign(:usage_plan, nil)
+      |> assign(:usage, nil)
+      |> assign(:usage_site_names, %{})
+      |> assign(:can_reset_usage, false)
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
       |> assign(:pipeline_available_versions, [])
@@ -170,6 +175,65 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         %{assigns: %{workbench?: true}} = socket
       ),
       do: {:noreply, open_editor(socket, proxy_user_id)}
+
+  # Plan usage (spec 068 S6): read when the modal opens, not for every row,
+  # since each read goes to the database and asks every node.
+  def handle_event("show_usage", %{"id" => proxy_user_id}, socket) do
+    %{tenant: tenant, current_user: current_user} = socket.assigns
+
+    case Enum.find(socket.assigns.all_proxy_users, &(&1.id == proxy_user_id)) do
+      nil ->
+        Logger.warning(
+          "Proxy user #{proxy_user_id} not found in tenant #{tenant.id} — cannot show its usage"
+        )
+
+        notify_parent({:error, "That proxy user no longer exists"})
+        {:noreply, socket}
+
+      user ->
+        plan = CallerUsage.get_plan(tenant.id, user.usage_plan_id, current_user)
+
+        {:noreply,
+         socket
+         |> assign(:usage_user, user)
+         |> assign(:usage_plan, plan)
+         |> assign(:usage_site_names, CallerUsage.site_names(tenant.id, current_user))
+         |> assign(:can_reset_usage, CallerUsage.can_reset?(current_user, tenant.id))
+         |> load_usage()}
+    end
+  end
+
+  def handle_event("close_usage", _params, socket) do
+    {:noreply, socket |> assign(:usage_user, nil) |> assign(:usage, nil)}
+  end
+
+  def handle_event("reset_usage", _params, %{assigns: %{usage_user: nil}} = socket) do
+    Logger.warning("Reset usage pressed with no proxy user's usage open")
+    {:noreply, socket}
+  end
+
+  def handle_event("reset_usage", _params, socket) do
+    %{tenant: tenant, current_user: current_user, usage_user: user} = socket.assigns
+
+    if CallerUsage.can_reset?(current_user, tenant.id) do
+      case CallerUsage.reset(tenant.id, CallerUsage.user_key(user.id)) do
+        :ok ->
+          notify_parent({:success, "Usage of #{user.display_name} reset"})
+          {:noreply, load_usage(socket)}
+
+        {:error, message} ->
+          notify_parent({:error, message})
+          {:noreply, socket}
+      end
+    else
+      Logger.warning(
+        "Refused to reset the usage of proxy user #{user.id} in tenant #{tenant.id}: not a tenant admin"
+      )
+
+      notify_parent({:error, "Only a tenant admin may reset a caller's usage"})
+      {:noreply, socket}
+    end
+  end
 
   def handle_event("show_create_proxy_user_modal", _params, socket) do
     socket =
@@ -896,6 +960,15 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     send(self(), {:proxy_users_tab_notify, msg})
   end
 
+  defp load_usage(socket) do
+    %{tenant: tenant, usage_user: user, usage_plan: plan} = socket.assigns
+
+    usage =
+      if plan, do: CallerUsage.load(tenant.id, CallerUsage.user_key(user.id), plan), else: nil
+
+    assign(socket, :usage, usage)
+  end
+
   # Whether the modal offers the Add IP inputs (`ProxyUserForm.can_claim_ip?/3`).
   # Asked once when the modal opens (the single-tenant check counts tenants),
   # never per render.
@@ -1188,6 +1261,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         :allowed_networks,
         :all_reverse_sites,
         :reverse_site_ids,
+        # The row offers Plan usage only for a user with a plan.
+        :usage_plan_id,
         :mock_version,
         :spy_version,
         :compiled_pipelines_version

@@ -123,7 +123,7 @@
           Disabled
         </.alternera_badge>
       </:col>
-      <:col :let={site} label="Actions" class="w-28 flex-shrink-0">
+      <:col :let={site} label="Actions" class="w-32 flex-shrink-0">
         <div class="flex items-center space-x-2">
           <button
             type="button"
@@ -146,6 +146,17 @@
             title="Edit"
           >
             <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            id={"show-site-refused-#{site.id}"}
+            phx-click="show_refused"
+            phx-value-id={site.id}
+            phx-target={@myself}
+            class="text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-300"
+            title="Refused callers"
+          >
+            <.icon name="hero-no-symbol" class="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -173,6 +184,65 @@
       target={@myself}
     />
   </.alternera_section>
+
+  <%!-- Refused callers: who usage plans refused most at the site in the last
+        hour, read when it opens (`CallerUsage`). --%>
+  <.alternera_modal
+    id="site-refused-modal"
+    show={@refused_site != nil}
+    title={"Refused callers at #{if @refused_site, do: @refused_site.name, else: ""}"}
+    on_cancel="hide_refused"
+    on_cancel_target={@myself}
+  >
+    <:body>
+      <div :if={@refused_site} id="site-refused" class="space-y-3">
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          The callers a usage plan refused most at this site in the last hour, over every node.
+        </p>
+        <p
+          :if={@refused_callers == []}
+          id="site-refused-empty"
+          class="text-sm text-gray-500 dark:text-gray-300"
+        >
+          No refusals in the last hour.
+        </p>
+        <table
+          :if={@refused_callers != []}
+          id="site-refused-table"
+          class="alternera-table alternera-table-compact text-sm"
+        >
+          <thead>
+            <tr>
+              <th>Caller</th>
+              <th class="text-right">Refusals</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              :for={{row, index} <- Enum.with_index(@refused_callers)}
+              id={"site-refused-#{index}"}
+            >
+              <td class="break-all" title={row.caller_key} data-role="caller">{row.label}</td>
+              <td class="text-right font-mono" data-role="count">
+                {CallerUsage.delimit(row.count)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </:body>
+    <:actions>
+      <button
+        id="site-refused-close"
+        type="button"
+        phx-click="hide_refused"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Close
+      </button>
+    </:actions>
+  </.alternera_modal>
 
   <%!-- Site Modal (create/edit) --%>
   <.alternera_modal

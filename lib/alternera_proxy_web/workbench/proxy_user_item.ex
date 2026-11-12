@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
   import AlterneraProxyWeb.Components.SectionJump, only: [section_jump: 1]
 
   alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxyWeb.TenantShow.ProxyUserForm
+  alias AlterneraProxyWeb.TenantShow.{CallerUsage, ProxyUserForm}
   alias AlterneraProxyWeb.Workbench
 
   @log "[Workbench.ProxyUserItem]"
@@ -299,6 +299,26 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
       ip_error: nil
     }
     |> Map.merge(credentials(tenant_id, user, current_user))
+    |> Map.merge(plan_usage(tenant_id, user, current_user))
+  end
+
+  # What the user has used of its usage plan (spec 068 S6), read when the
+  # tab opens and after a reset: nothing for a user without a plan.
+  defp plan_usage(tenant_id, user, current_user) do
+    case user && user.usage_plan_id do
+      nil ->
+        %{usage_plan: nil, plan_usage: nil, usage_site_names: %{}, can_reset_usage: false}
+
+      plan_id ->
+        plan = CallerUsage.get_plan(tenant_id, plan_id, current_user)
+
+        %{
+          usage_plan: plan,
+          plan_usage: plan && CallerUsage.load(tenant_id, CallerUsage.user_key(user.id), plan),
+          usage_site_names: CallerUsage.site_names(tenant_id, current_user),
+          can_reset_usage: CallerUsage.can_reset?(current_user, tenant_id)
+        }
+    end
   end
 
   # The user's credentials and usage: nothing yet for a user not created.
@@ -685,6 +705,37 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
       end)
 
     {:noreply, Workbench.navigate(socket, "/monitor?" <> URI.encode_query(query), true)}
+  end
+
+  def handle_event("reset_usage", _params, socket) do
+    %{state: %{user: user, tenant_id: tenant_id} = state, current_user: current_user} =
+      socket.assigns
+
+    cond do
+      user == nil or user.usage_plan_id == nil ->
+        Logger.warning("#{@log} Reset usage pressed for a user without a usage plan")
+        {:noreply, socket}
+
+      not CallerUsage.can_reset?(current_user, tenant_id) ->
+        Logger.warning(
+          "#{@log} Refused to reset the usage of proxy user #{user.id} in tenant #{tenant_id}: not a tenant admin"
+        )
+
+        push_state(socket, state, [
+          {:notify, :error, "Only a tenant admin may reset a caller's usage"}
+        ])
+
+      true ->
+        case CallerUsage.reset(tenant_id, CallerUsage.user_key(user.id)) do
+          :ok ->
+            push_state(socket, Map.merge(state, plan_usage(tenant_id, user, current_user)), [
+              {:notify, :success, "Usage of #{user.display_name} reset"}
+            ])
+
+          {:error, message} ->
+            push_state(socket, state, [{:notify, :error, message}])
+        end
+    end
   end
 
   def handle_event(event, params, socket) do
@@ -2008,6 +2059,24 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
           </option>
         </select>
       </form>
+      <%!-- The saved plan's usage, read when the tab opens (`CallerUsage`). --%>
+      <div
+        :if={@state.user && @state.user.usage_plan_id}
+        class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"
+      >
+        <h4 class="text-sm font-medium text-gray-900 dark:text-white mb-2">Plan usage</h4>
+        <CallerUsage.usage_panel
+          id={@prefix <> "plan-usage"}
+          plan={@state.usage_plan}
+          usage={@state.plan_usage}
+          site_names={@state.usage_site_names}
+          caller_key={CallerUsage.user_key(@state.user.id)}
+          can_reset={@state.can_reset_usage}
+          reset_event="reset_usage"
+          target={@myself}
+          confirm={"Reset the usage of #{@state.user.display_name}? Its rate starts with a full burst and this window's quota counts from zero, at every site and the forward proxy port."}
+        />
+      </div>
     </section>
     """
   end

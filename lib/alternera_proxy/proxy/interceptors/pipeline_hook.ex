@@ -101,6 +101,10 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback record_exchanges?(binary()) :: boolean()
   @callback pipeline_names(binary(), [term()]) :: map()
 
+  # Which cluster member owns a key: the pipeline store's ring, which the
+  # caller limits' rate shares (`CallerLimits.Rate`).
+  @callback ring_owner({String.t(), String.t(), String.t()}) :: node()
+
   # What runs under the proxy's supervisors, at the place each list is asked for.
   @callback runtime_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
   @callback service_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
@@ -122,6 +126,19 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @doc "The id a pipeline's outcomes go by: a resource's `id`, a compiled payload's `pipeline_id`."
   @spec key(map()) :: term()
   def key(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
+
+  @doc """
+  The member node that owns `key` (`{tenant, name, key}`, all text). This
+  node when no implementation is registered (a node that runs only part of
+  the application).
+  """
+  @spec ring_owner({String.t(), String.t(), String.t()}) :: node()
+  def ring_owner(key) do
+    case :persistent_term.get(__MODULE__, nil) do
+      nil -> node()
+      module -> module.ring_owner(key)
+    end
+  end
 
   def decide(request, tenant_id, body?, opts), do: impl().decide(request, tenant_id, body?, opts)
 

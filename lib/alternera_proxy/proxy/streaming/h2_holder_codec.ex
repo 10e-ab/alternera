@@ -1396,6 +1396,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # it is answered 429 with `Retry-After` and the RateLimit fields before
   # any pipeline; one that passes carries the fields in its pending meta to
   # its response head (`put_caller_limit_fields/3`) when the site asks.
+  #
+  # The check is ETS work on this node, except in a cluster where another
+  # member counts the caller's rate (`CallerLimits.Rate`): that call may
+  # wait up to its timeout, so it is deferred to the stream's decision
+  # task (`caller_limit_check` in the arrival, `start_decision/5`) and
+  # this loop goes on serving the connection's other streams. Decided
+  # inline, the deferred check runs inline too, bounded by the same
+  # timeout.
   defp limited_stream(state, sid, decoded, end_stream?, arrival, client_ip) do
     auth_info = Map.get(arrival, :auth_info) || state.auth_info
 
@@ -1404,7 +1412,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         state.tenant_id,
         state.reverse || :forward,
         auth_info,
-        client_ip
+        client_ip,
+        defer_remote: true
       )
 
     # The plan goes on the stream's recording, a refused stream's too
@@ -1415,17 +1424,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         else: arrival
 
     case result do
-      :unlimited ->
+      {:deferred, deferred} ->
+        arrival = Map.put(arrival, :caller_limit_check, deferred)
         dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
 
-      {:ok, [_ | _] = fields}
-      when is_map(state.reverse) and state.reverse.rate_limit_fields == true ->
-        arrival = Map.put(arrival, :caller_limit_fields, fields)
-        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+      result ->
+        caller_limited(
+          state,
+          sid,
+          decoded,
+          end_stream?,
+          arrival,
+          result,
+          &dispatch_admitted_stream/5
+        )
+    end
+  end
 
-      {:ok, _fields} ->
-        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
-
+  # A caller limits answer for the stream: refused with 429, or admitted
+  # through `continue` with the fields its response is to carry.
+  defp caller_limited(state, sid, decoded, end_stream?, arrival, result, continue) do
+    case result do
       {:refuse, reason, _retry_after_ms, fields} ->
         refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
           429,
@@ -1433,8 +1452,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           fields,
           reason
         })
+
+      admitted ->
+        continue.(state, sid, decoded, end_stream?, caller_limit_fields(state, arrival, admitted))
     end
   end
+
+  defp caller_limit_fields(state, arrival, {:ok, [_ | _] = fields})
+       when is_map(state.reverse) and state.reverse.rate_limit_fields == true,
+       do: Map.put(arrival, :caller_limit_fields, fields)
+
+  defp caller_limit_fields(_state, arrival, _admitted), do: arrival
 
   # The fields a passing stream carries, on its final response head; the
   # upstream's own RateLimit fields give way to them.
@@ -1561,6 +1589,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     if pending_decisions(state) < @max_pending_decisions,
       do: start_decision(state, sid, decoded, end_stream?, arrival),
       else: decide_inline(state, sid, decoded, end_stream?, arrival)
+  end
+
+  # A caller limits check deferred to the decision (`limited_stream/6`),
+  # decided inline: it runs here, bounded by the rate owner's timeout.
+  defp decide_inline(state, sid, decoded, end_stream?, %{caller_limit_check: deferred} = arrival) do
+    arrival = Map.delete(arrival, :caller_limit_check)
+    result = CallerLimits.check_deferred(deferred)
+    caller_limited(state, sid, decoded, end_stream?, arrival, result, &decide_inline/5)
   end
 
   defp decide_inline(state, sid, decoded, end_stream?, arrival) do
@@ -1845,9 +1881,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     codec = self()
     context = task_context()
 
+    limit_check = Map.get(arrival, :caller_limit_check)
+
+    # A deferred caller limits check first (`limited_stream/6`): a refused
+    # stream runs no pipeline.
     decide = fn ->
       enter_task_context(context)
-      outcome = decide_stream(request, tenant_id, end_stream?, opts, decoded)
+
+      outcome =
+        case limit_check && CallerLimits.check_deferred(limit_check) do
+          nil ->
+            decide_stream(request, tenant_id, end_stream?, opts, decoded)
+
+          {:refuse, _reason, _retry_ms, _fields} = refused ->
+            {:caller_limits, refused}
+
+          admitted ->
+            {:caller_limits, admitted,
+             decide_stream(request, tenant_id, end_stream?, opts, decoded)}
+        end
+
       send(codec, {:pipeline_decision, sid, token, outcome})
     end
 
@@ -1923,6 +1976,30 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       _stale ->
         state
     end
+  end
+
+  # The decision task checked the stream's caller limits first
+  # (`start_decision/5`): refused, it is answered 429 as the inline check
+  # answers, and what arrived meanwhile finds the stream gone; admitted,
+  # it carries the fields on and settles as any decision.
+  defp settle_decision(state, sid, pending, {:caller_limits, refused}) do
+    state = forget_pending_decision(state, pending)
+    state = %{state | streams: Map.delete(state.streams, sid)}
+    arrival = Map.delete(pending.arrival, :caller_limit_check)
+
+    state
+    |> caller_limited(sid, pending.decoded, pending.end_stream?, arrival, refused, fn
+      state, _sid, _decoded, _end_stream?, _arrival -> state
+    end)
+    |> replay_pending(sid, pending)
+  end
+
+  defp settle_decision(state, sid, pending, {:caller_limits, admitted, outcome}) do
+    arrival =
+      state
+      |> caller_limit_fields(Map.delete(pending.arrival, :caller_limit_check), admitted)
+
+    settle_decision(state, sid, %{pending | arrival: arrival}, outcome)
   end
 
   # The decision is in: the stream goes on where the inline path went on,

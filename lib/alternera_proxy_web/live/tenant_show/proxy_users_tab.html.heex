@@ -462,6 +462,17 @@
           <p :if={user.last_used_at} class="mt-1">
             Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
           </p>
+          <button
+            :if={user.usage_plan_id}
+            type="button"
+            id={"show-proxy-user-usage-#{user.id}"}
+            phx-click="show_usage"
+            phx-target={@myself}
+            phx-value-id={user.id}
+            class="mt-1 inline-flex items-center gap-1 text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            <.icon name="hero-chart-bar" class="w-3.5 h-3.5" /> Plan usage
+          </button>
         </div>
       </:col>
 
@@ -817,6 +828,42 @@
         class="alternera-btn alternera-btn-secondary"
       >
         Cancel
+      </button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Plan usage modal: what the user has used of its usage plan, read when
+        it opens (`CallerUsage`). --%>
+  <.alternera_modal
+    id="proxy-user-usage-modal"
+    show={@usage_user != nil}
+    title={"Plan usage of #{if @usage_user, do: @usage_user.display_name, else: ""}"}
+    on_cancel="close_usage"
+    on_cancel_target={@myself}
+  >
+    <:body>
+      <CallerUsage.usage_panel
+        :if={@usage_user}
+        id="proxy-user-usage"
+        plan={@usage_plan}
+        usage={@usage}
+        site_names={@usage_site_names}
+        caller_key={CallerUsage.user_key(@usage_user.id)}
+        can_reset={@can_reset_usage}
+        reset_event="reset_usage"
+        target={@myself}
+        confirm={"Reset the usage of #{@usage_user.display_name}? Its rate starts with a full burst and this window's quota counts from zero, at every site and the forward proxy port."}
+      />
+    </:body>
+    <:actions>
+      <button
+        id="proxy-user-usage-close"
+        type="button"
+        phx-click="close_usage"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Close
       </button>
     </:actions>
   </.alternera_modal>

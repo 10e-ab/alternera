@@ -18,7 +18,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
 
   alias AlterneraProxyWeb.Live.Shared.Pagination
-  alias AlterneraProxyWeb.TenantShow.{ReverseSiteForm, UsagePlansTab}
+  alias AlterneraProxyWeb.TenantShow.{CallerUsage, ReverseSiteForm, UsagePlansTab}
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ReverseSiteItem
 
@@ -63,6 +63,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       |> assign(:list_error, nil)
       |> assign(:master_switch_error, nil)
       |> assign(:all_sites, [])
+      |> assign(:refused_site, nil)
+      |> assign(:refused_callers, [])
       |> Pagination.assign_page(:sites, [], 1)
 
     {:ok, socket}
@@ -126,6 +128,30 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   end
 
   @impl true
+  # Refused callers (spec 068 S6): the callers refused most at the site in
+  # the last hour, read when the modal opens, since the read asks every node.
+  # Reading is not a write, so it is not gated on the licence.
+  def handle_event("show_refused", %{"id" => id}, socket) do
+    case find_site(socket, id) do
+      nil ->
+        Logger.warning("Reverse site not found for its refused callers: #{id}")
+        notify_parent({:error, "Reverse site not found"})
+        {:noreply, socket}
+
+      site ->
+        %{tenant_id: tenant_id, current_user: current_user} = socket.assigns
+
+        {:noreply,
+         socket
+         |> assign(:refused_site, site)
+         |> assign(:refused_callers, CallerUsage.most_refused(tenant_id, site.id, current_user))}
+    end
+  end
+
+  def handle_event("hide_refused", _params, socket) do
+    {:noreply, socket |> assign(:refused_site, nil) |> assign(:refused_callers, [])}
+  end
+
   def handle_event("sites_page", %{"page" => page}, socket) do
     {:noreply,
      Pagination.assign_page(

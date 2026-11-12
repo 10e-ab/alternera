@@ -36,7 +36,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
 
   alias AlterneraProxy.Accounts.TrustedIssuer
   alias AlterneraProxy.Testing.AuthProfile
-  alias AlterneraProxyWeb.TenantShow.UsagePlansTab
+  alias AlterneraProxyWeb.TenantShow.{CallerUsage, UsagePlansTab}
 
   @kind_options [{"jwt", "Key set (JWT)"}, {"introspection", "Introspection"}]
   @kinds Enum.map(@kind_options, &elem(&1, 0))
@@ -53,7 +53,11 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
      |> assign(:editing_issuer, nil)
      |> assign(:issuer_form, default_form())
      |> assign(:issuer_form_error, nil)
-     |> assign(:list_error, nil)}
+     |> assign(:list_error, nil)
+     |> assign(:subjects_issuer, nil)
+     |> assign(:subjects_plan, nil)
+     |> assign(:subjects, nil)
+     |> assign(:can_reset_usage, false)}
   end
 
   @impl true
@@ -116,6 +120,69 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
          |> assign(:editing_issuer, issuer)
          |> assign(:issuer_form, issuer_to_form(issuer))
          |> assign(:issuer_form_error, nil)}
+    end
+  end
+
+  # Unmapped callers (spec 068 S6): the issuer's most active unmapped
+  # subjects, read when the modal opens, since each read goes to the
+  # database and asks every node.
+  def handle_event("show_subjects", %{"id" => id}, socket) do
+    case find_issuer(socket, id) do
+      {:ok, issuer} ->
+        %{tenant_id: tenant_id, current_user: current_user} = socket.assigns
+
+        {:noreply,
+         socket
+         |> assign(:subjects_issuer, issuer)
+         |> assign(
+           :subjects_plan,
+           CallerUsage.get_plan(tenant_id, issuer.unmapped_usage_plan_id, current_user)
+         )
+         |> assign(:can_reset_usage, CallerUsage.can_reset?(current_user, tenant_id))
+         |> load_subjects()}
+
+      {:error, message} ->
+        Logger.warning("Trusted issuer not found for its unmapped callers: #{id}")
+        notify_parent({:error, message})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("hide_subjects", _params, socket) do
+    {:noreply, socket |> assign(:subjects_issuer, nil) |> assign(:subjects, nil)}
+  end
+
+  def handle_event("reset_subject", %{"caller-key" => key}, socket) do
+    %{tenant_id: tenant_id, current_user: current_user, subjects_issuer: issuer} =
+      socket.assigns
+
+    cond do
+      issuer == nil or not String.starts_with?(key, "subject:" <> issuer.id <> ":") ->
+        Logger.warning(
+          "Refused to reset #{inspect(key)} in tenant #{tenant_id}: not an unmapped subject of the open issuer"
+        )
+
+        {:noreply, socket}
+
+      not CallerUsage.can_reset?(current_user, tenant_id) ->
+        Logger.warning(
+          "Refused to reset the usage of #{key} in tenant #{tenant_id}: not a tenant admin"
+        )
+
+        notify_parent({:error, "Only a tenant admin may reset a caller's usage"})
+        {:noreply, socket}
+
+      true ->
+        case CallerUsage.reset(tenant_id, key) do
+          :ok ->
+            subject = String.replace_prefix(key, "subject:" <> issuer.id <> ":", "")
+            notify_parent({:success, "Usage of #{subject} reset"})
+            {:noreply, load_subjects(socket)}
+
+          {:error, message} ->
+            notify_parent({:error, message})
+            {:noreply, socket}
+        end
     end
   end
 
@@ -274,6 +341,11 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   end
 
   defp notify_parent(msg), do: send(self(), {:trusted_issuers_tab_notify, msg})
+
+  defp load_subjects(socket) do
+    %{tenant_id: tenant_id, subjects_issuer: issuer, subjects_plan: plan} = socket.assigns
+    assign(socket, :subjects, CallerUsage.issuer_subjects(tenant_id, issuer.id, plan))
+  end
 
   defp find_issuer(socket, id) do
     case Map.get(socket.assigns.issuers_by_id, id) do

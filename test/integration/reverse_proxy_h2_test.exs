@@ -33,6 +33,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
 
   alias AlterneraProxy.JwtTestHelpers
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.CallerLimitsRingPeer
+  alias AlterneraProxy.Pipelines.Store.Ring
   alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.ConnectionTracker
@@ -1089,6 +1091,100 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       end
     end
 
+    test "a caller whose rate another node counts is checked in the stream's decision task",
+         ctx do
+      peer = start_rate_peer!()
+      {_user, key, rate_key} = remote_planned_caller!(ctx, peer)
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, path ->
+        send_request(sock, pair, sid, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", path},
+          {"authorization", "Bearer " <> key}
+        ])
+      end
+
+      pair = request.(pair, 1, "/h2-remote-ok")
+      assert {"200", headers, ps, pair} = read_response_head(sock, ps, pair, 1)
+      assert header_value(headers, "ratelimit") =~ ~s("rate";r=0;)
+
+      pair = request.(pair, 3, "/h2-remote-refused")
+      assert {"429", headers, ps, pair} = read_response_head(sock, ps, pair, 3)
+      assert String.to_integer(header_value(headers, "retry-after")) in 59..60
+
+      # Counted on the peer, not here.
+      assert [{^rate_key, _tat}] =
+               :erpc.call(peer, :ets, :lookup, [CallerLimits.Rate.table(), rate_key])
+
+      assert :ets.lookup(CallerLimits.Rate.table(), rate_key) == []
+
+      # The owner hangs: the stream is answered from a count kept here,
+      # starting at a full burst, after the owner's timeout.
+      os_pid = :erpc.call(peer, :os, :getpid, [])
+      signal_peer!(os_pid, "STOP")
+      on_exit(fn -> signal_peer!(os_pid, "CONT") end)
+
+      pair = request.(pair, 5, "/h2-remote-fallback")
+      assert {"200", _headers, ps, pair} = read_response_head(sock, ps, pair, 5)
+      assert [{^rate_key, _tat}] = :ets.lookup(CallerLimits.Rate.table(), rate_key)
+
+      pair = request.(pair, 7, "/h2-remote-fallback-refused")
+      assert {"429", _headers, _ps, _pair} = read_response_head(sock, ps, pair, 7)
+      :ssl.close(sock)
+    end
+
+    test "a stream waiting on a slow rate owner holds no other stream of the connection",
+         ctx do
+      peer = start_rate_peer!()
+      {_user, key, _rate_key} = remote_planned_caller!(ctx, peer)
+
+      # A wait long enough to see: inline, it would hold the stream after it.
+      limits = Application.get_env(:alternera_proxy, :caller_limits, [])
+
+      Application.put_env(
+        :alternera_proxy,
+        :caller_limits,
+        Keyword.put(limits, :rate_owner_timeout_ms, 1_500)
+      )
+
+      on_exit(fn -> Application.put_env(:alternera_proxy, :caller_limits, limits) end)
+
+      os_pid = :erpc.call(peer, :os, :getpid, [])
+      signal_peer!(os_pid, "STOP")
+      on_exit(fn -> signal_peer!(os_pid, "CONT") end)
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, path, bearer ->
+        send_request(sock, pair, sid, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", path},
+          {"authorization", "Bearer " <> bearer}
+        ])
+      end
+
+      started = System.monotonic_time(:millisecond)
+      pair = request.(pair, 1, "/h2-slow-owner", key)
+      # The setup's caller has no plan.
+      pair = request.(pair, 3, "/h2-beside-slow-owner", ctx.key)
+
+      # Stream 3 is answered first, while stream 1 still waits on its owner.
+      assert {"200", _headers, ps, pair} = read_response_head(sock, ps, pair, 3)
+      assert System.monotonic_time(:millisecond) - started < 1_000
+
+      assert {"200", _headers, _ps, _pair} = read_response_head(sock, ps, pair, 1)
+      assert System.monotonic_time(:millisecond) - started >= 1_500
+      :ssl.close(sock)
+    end
+
     test "a pipeline matches the groups of the stream's caller", ctx do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
@@ -1680,5 +1776,106 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
   defp encode_frame(type, flags, stream_id, payload) do
     length = byte_size(payload)
     <<length::24, type::8, flags::8, 0::1, stream_id::31, payload::binary>>
+  end
+
+  # A proxy user signed in by API key whose rate `peer` owns
+  # (`CallerLimits.Rate.owner/1`), on a plan of one request a minute with
+  # the RateLimit fields on at site A: `{user, key, rate_key}`.
+  defp remote_planned_caller!(ctx, peer) do
+    bucket = "site:" <> ctx.site_a.id
+
+    {user, key} =
+      Enum.find_value(1..40, fn _ ->
+        user =
+          create_proxy_user(ctx.tenant, %{
+            auth_methods: [:api_key],
+            reverse_site_ids: [ctx.site_a.id]
+          })
+
+        if CallerLimits.Rate.owner({ctx.tenant.id, bucket, "user:" <> user.id}) == peer,
+          do: {user, mint_api_key!(user, ctx.tenant)}
+      end) || flunk("no caller lands on #{peer}")
+
+    plan =
+      AlterneraProxy.Accounts.UsagePlan
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: ctx.tenant.id, name: "h2 remote", rate_requests: 1, rate_per_seconds: 60},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    user
+    |> Ash.Changeset.for_update(:update, %{usage_plan_id: plan.id}, tenant: ctx.tenant.id)
+    |> Ash.update!(authorize?: false)
+
+    RP.update_reverse_site!(ctx.site_a, %{rate_limit_fields: true})
+    :ok = CallerLimits.Plans.load(CallerLimits.Plans.table(), ctx.tenant.id)
+    on_exit(fn -> :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
+
+    on_exit(fn ->
+      :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+    end)
+
+    {user, key, {ctx.tenant.id, bucket, "user:" <> user.id}}
+  end
+
+  # Stops or resumes a peer's OS process through the shell's own `kill`:
+  # the CI image has no `kill` binary.
+  defp signal_peer!(os_pid, signal) do
+    {_, 0} = System.cmd("sh", ["-c", "kill -#{signal} #{os_pid}"])
+    :ok
+  end
+
+  # A `:peer` node in the pipeline store's ring running `CallerLimits.Rate`
+  # (`Pipelines.CallerLimitsRingPeer`), this VM made a distributed node for
+  # the test.
+  defp start_rate_peer! do
+    {_, 0} = System.cmd("epmd", ["-daemon"])
+
+    unless Node.alive?() do
+      name = :"reverse_h2_#{System.unique_integer([:positive])}@127.0.0.1"
+      {:ok, _} = :net_kernel.start([name, :longnames])
+      on_exit(fn -> :net_kernel.stop() end)
+    end
+
+    {:ok, peer, node} =
+      :peer.start_link(%{
+        name: :peer.random_name(),
+        host: ~c"127.0.0.1",
+        longnames: true,
+        connection: :standard_io,
+        args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+      })
+
+    on_exit(fn ->
+      try do
+        :peer.stop(peer)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+
+    Node.connect(node)
+    :ok = :erpc.call(node, CallerLimitsRingPeer, :boot, [node()])
+
+    assert_eventually(fn ->
+      assert Enum.sort(Ring.members()) == Enum.sort([node(), node])
+    end)
+
+    node
+  end
+
+  defp mint_api_key!(user, tenant) do
+    key =
+      AlterneraProxy.Accounts.ProxyUserApiKey
+      |> Ash.Changeset.for_create(:create, %{
+        proxy_user_id: user.id,
+        tenant_id: tenant.id,
+        name: "h2 key #{System.unique_integer([:positive])}"
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+    key.__metadata__.plaintext_key
   end
 end
