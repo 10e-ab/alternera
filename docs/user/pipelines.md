@@ -2248,7 +2248,15 @@ setting added and left empty sets nothing.
 A plugin step that leaves such a setting empty runs with the value of
 the last Configuration step that ran before it in the exchange: the
 later step in a pipeline, and an inner pipeline's over an outer one's.
-A step's own value always wins. For a value every request of the tenant
+A step's own value always wins. In a step's own editor such a setting
+says so when empty: a field reads **From Configuration**, with the
+plugin's default after it (**From Configuration, else 60**), and a
+choice starts at **From Configuration (GET)**, which leaves the setting
+to the Configuration step; picking the default itself (**GET**, **Off**)
+stores it, so the step keeps it whatever a Configuration step sets. A
+required setting left empty, such as a Request's URL, says that a
+Configuration step must set it: without one the step fails with
+`not_configured`. For a value every request of the tenant
 gets, put the Configuration step in a pipeline that matches everything
 and runs outermost (the lowest priority number, Implementation
 **Continue**); a pipeline inside it can set its own.

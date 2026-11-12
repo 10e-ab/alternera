@@ -35,15 +35,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     * **Success statuses** (comma-separated: `2xx`, `201`, `200-204`;
       blank is the default, `2xx`) and **Follow redirects**.
     * **Authorize with the auth profile for this URL** (`authorize`,
-      stored as `true`, absent when off, as Follow redirects): the call
+      stored as `true`, absent when off, as Follow redirects; each is a
+      select of From Configuration / On / Off while a Configuration step
+      may set it, Off then stored as `false`): the call
       carries the token of the tenant's auth profile for its URL, the one a
       replay to that URL uses; a 401 gets one more call with a new token.
     * **Send traceparent** (`trace_context`): as the tenant's setting (the
-      default, stored as the key's absence), always or never. While it may
+      default, stored as the key's absence), always or never; while a
+      Configuration step may set it, a first choice From Configuration is
+      the key's absence and the tenant's setting is stored. While it may
       be sent and a header row names `traceparent` or `tracestate`, a note
       says the proxy replaces them (`<prefix>-trace-context-header-note`).
     * **Retry**, behind its own toggle (`Editor.StepFields.disclosure/1`): max
       attempts, delay, backoff and the outcomes retried.
+
+  Every field a Configuration step may set says so while empty
+  (`Plugin.Editor.ByMatch`): a "From Configuration" placeholder, a first
+  method choice "From Configuration (GET)" that leaves `method` out, a
+  note under an empty URL and a hint under no headers.
 
   The step's Timeout (ms) is the pipeline editor's, under Advanced, as on
   every step.
@@ -62,6 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.StatusSuggestions
@@ -252,6 +262,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   defp field_change(socket, settings, "method", value) when value in @methods,
     do: put_settings(socket, Map.put(settings, "method", value))
 
+  # From Configuration (`ByMatch`): the method left out.
+  defp field_change(socket, settings, "method", ""),
+    do: put_settings(socket, Map.delete(settings, "method"))
+
   defp field_change(socket, settings, "url", value),
     do: put_settings(socket, Map.put(settings, "url", String.trim(value)))
 
@@ -267,20 +281,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     put_settings(socket, put_list(settings, "success_statuses", parse_statuses(value)))
   end
 
-  defp field_change(socket, settings, "follow-redirects", value) do
-    if value == "true",
-      do: put_settings(socket, Map.put(settings, "follow_redirects", true)),
-      else: put_settings(socket, Map.delete(settings, "follow_redirects"))
+  defp field_change(socket, settings, "follow-redirects", value),
+    do: put_settings(socket, put_switch(settings, "follow_redirects", value))
+
+  defp field_change(socket, settings, "authorize", value),
+    do: put_settings(socket, put_switch(settings, "authorize", value))
+
+  # While a Configuration step may set it, "" leaves it out for one and
+  # "tenant" is stored, so the step's own choice wins; otherwise "tenant"
+  # (the default) is stored as nothing.
+  defp field_change(socket, settings, "trace-context", "") do
+    put_settings(socket, Map.delete(settings, "trace_context"))
   end
 
-  defp field_change(socket, settings, "authorize", value) do
-    if value == "true",
-      do: put_settings(socket, Map.put(settings, "authorize", true)),
-      else: put_settings(socket, Map.delete(settings, "authorize"))
+  defp field_change(socket, settings, "trace-context", "tenant") do
+    if ByMatch.configurable?(Request, "trace_context"),
+      do: put_settings(socket, Map.put(settings, "trace_context", "tenant")),
+      else: put_settings(socket, Map.delete(settings, "trace_context"))
   end
-
-  defp field_change(socket, settings, "trace-context", "tenant"),
-    do: put_settings(socket, Map.delete(settings, "trace_context"))
 
   defp field_change(socket, settings, "trace-context", value)
        when value in @trace_context_values,
@@ -443,10 +461,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
       else: options
   end
 
+  # An on/off setting: a checkbox posts "true" or "false" and off is stored
+  # as nothing; while a Configuration step may set it (`ByMatch`), a select
+  # posts "" for From Configuration, and Off is stored so it wins.
+  defp put_switch(settings, key, "true"), do: Map.put(settings, key, true)
+  defp put_switch(settings, key, ""), do: Map.delete(settings, key)
+
+  defp put_switch(settings, key, _off) do
+    if ByMatch.configurable?(Request, key),
+      do: Map.put(settings, key, false),
+      else: Map.delete(settings, key)
+  end
+
+  defp switch_value(settings, key) do
+    case Map.get(settings, key) do
+      value when value in [true, "true"] -> "true"
+      value when value in [false, "false"] -> "false"
+      _absent -> ""
+    end
+  end
+
   defp trace_context(settings) do
     case Map.get(settings, "trace_context") do
       value when value in @trace_context_values -> value
-      _ -> "tenant"
+      _absent -> if ByMatch.configurable?(Request, "trace_context"), do: "", else: "tenant"
+    end
+  end
+
+  defp trace_contexts do
+    case ByMatch.choice_label(Request, "trace_context", "as the tenant's setting") do
+      nil -> @trace_contexts
+      label -> [{label, ""} | @trace_contexts]
+    end
+  end
+
+  defp methods do
+    case ByMatch.choice_label(Request, "method", "GET") do
+      nil -> @methods
+      label -> [{label, ""} | @methods]
     end
   end
 
@@ -481,8 +533,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         statuses: statuses_text(assigns.statuses_text, settings),
         retry: retry,
         trace_context: trace_context(settings),
-        trace_contexts: @trace_contexts,
-        methods: @methods,
+        trace_contexts: trace_contexts(),
         backoffs: @backoffs,
         retry_on: @retry_on,
         outputs: Request.outputs(),
@@ -515,7 +566,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               phx-target={@myself}
               class={@select_class}
             >
-              {Phoenix.HTML.Form.options_for_select(@methods, Map.get(@values, "method", "GET"))}
+              {Phoenix.HTML.Form.options_for_select(
+                methods(),
+                Map.get(
+                  @values,
+                  "method",
+                  if(ByMatch.configurable?(Request, "method"), do: "", else: "GET")
+                )
+              )}
             </select>
           </div>
           <div class="min-w-0">
@@ -526,7 +584,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               value={text(@values["url"])}
               mode="template"
               suggestions={@template_suggestions}
-              placeholder="https://api.example.com/v2/items/${var.id}"
+              placeholder={
+                ByMatch.placeholder(Request, "url",
+                  example: "https://api.example.com/v2",
+                  fallback: "https://api.example.com/v2/items/${var.id}"
+                )
+              }
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -545,6 +608,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
           <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
           {@url_error}
         </p>
+        <ByMatch.note
+          id={"#{@prefix}-url-by-match"}
+          plugin={Request}
+          key="url"
+          value={@values["url"]}
+          class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
+        />
 
         <div id={"#{@prefix}-headers"}>
           <div class="flex items-center justify-between">
@@ -559,7 +629,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               <.icon name="hero-plus" class="w-3 h-3" /> Add header
             </button>
           </div>
-          <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
+          <p
+            :if={@headers == [] and not ByMatch.configurable?(Request, "headers")}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            No headers.
+          </p>
+          <ByMatch.empty_hint
+            id={"#{@prefix}-headers-by-match"}
+            plugin={Request}
+            key="headers"
+            value={@headers}
+          />
           <div
             :for={{header, row} <- Enum.with_index(@headers)}
             id={"#{@prefix}-header-#{row}"}
@@ -679,7 +760,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               value={@statuses}
               mode="list"
               suggestions={StatusSuggestions.with_classes()}
-              placeholder="2xx"
+              placeholder={ByMatch.placeholder(Request, "success_statuses", default: "2xx")}
               spellcheck="false"
               phx-change="change"
               phx-debounce="300"
@@ -687,10 +768,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               class={[@input_class, "w-full font-mono"]}
               wrapper_class="flex-1 min-w-0"
             />
-            <.check
+            <.switch_choice
               id={"#{@prefix}-follow-redirects"}
               label="Follow redirects"
-              checked={@values["follow_redirects"] == true}
+              by_match={ByMatch.choice_label(Request, "follow_redirects", "off")}
+              value={switch_value(@values, "follow_redirects")}
+              select_class={@select_class}
               target={@myself}
             />
           </div>
@@ -700,10 +783,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         </div>
 
         <div>
-          <.check
+          <.switch_choice
             id={"#{@prefix}-authorize"}
             label="Authorize with the auth profile for this URL"
-            checked={@values["authorize"] == true}
+            by_match={ByMatch.choice_label(Request, "authorize", "off")}
+            value={switch_value(@values, "authorize")}
+            select_class={@select_class}
             target={@myself}
           />
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -731,7 +816,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
             role="note"
             class="mt-1 text-xs text-gray-600 dark:text-gray-300"
           >
-            {if @trace_context == "tenant",
+            {if @trace_context in ["tenant", ""],
               do:
                 "When the tenant sends it, the proxy replaces this step's traceparent and tracestate headers.",
               else:
@@ -806,6 +891,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   end
 
   defp template_example, do: "${var.name}"
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :by_match, :string, default: nil, doc: "the From Configuration choice; nil for a checkbox"
+  attr :value, :string, required: true, doc: "\"true\", \"false\" or \"\" (left out)"
+  attr :select_class, :any, required: true
+  attr :target, :any, required: true
+
+  # An on/off setting: a checkbox, or, while a Configuration step may set
+  # it, a select whose first choice leaves it out (`ByMatch`).
+  defp switch_choice(%{by_match: nil} = assigns) do
+    ~H"""
+    <.check id={@id} label={@label} checked={@value == "true"} target={@target} />
+    """
+  end
+
+  defp switch_choice(assigns) do
+    ~H"""
+    <label for={@id} class="inline-flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-200">
+      {@label}
+      <select id={@id} name={@id} phx-change="change" phx-target={@target} class={@select_class}>
+        {Phoenix.HTML.Form.options_for_select(
+          [{@by_match, ""}, {"On", "true"}, {"Off", "false"}],
+          @value
+        )}
+      </select>
+    </label>
+    """
+  end
 
   # A checkbox the change handler reads by name: the hidden `false` goes
   # first so an unchecked box still sends its name.

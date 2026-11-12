@@ -102,8 +102,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
     add_step(view)
 
-    # Fail by default, and nothing is written.
-    assert has_element?(view, "##{@card}-on-invalid option[selected][value='fail']")
+    # From Configuration by default (else Fail), and nothing is written.
+    assert has_element?(
+             view,
+             "##{@card}-on-invalid option[selected][value='']",
+             "From Configuration (fail the step)"
+           )
+
     assert has_element?(view, "##{@card}-to-empty")
     refute has_element?(view, "##{@card}-to-0")
 
@@ -140,10 +145,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
     assert has_element?(view, "##{@card}-to-0[data-output='valid']")
     assert has_element?(view, "##{@card}-to-1-loc-target-address[value='errors']")
 
-    # Back to Fail drops the key: the default is not stored.
+    # Back to From Configuration drops the key.
     view
     |> element("##{on_invalid}")
-    |> render_change(%{"_target" => [on_invalid], on_invalid => "fail"})
+    |> render_change(%{"_target" => [on_invalid], on_invalid => ""})
 
     save(view, ctx.pipeline)
 
@@ -151,6 +156,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
 
     refute Map.has_key?(settings, "on_invalid")
     assert length(settings["targets"]) == 2
+  end
+
+  test "On mismatch: Fail picked is stored, so it beats a Configuration step", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    type_schema(view, ~s({"type": "object"}))
+    on_invalid = "#{@card}-on-invalid"
+
+    view
+    |> element("##{on_invalid}")
+    |> render_change(%{"_target" => [on_invalid], on_invalid => "fail"})
+
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(ctx)
+    assert settings == %{"schema" => %{"type" => "object"}, "on_invalid" => "fail"}
   end
 
   test "text that is not a JSON object shows the problem and is not saved", ctx do

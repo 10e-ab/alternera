@@ -34,6 +34,8 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
   import AlterneraProxy.Plugin.Editor, only: [icon: 1, notify_step_settings_changed: 2]
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.ByMatch
+  alias AlterneraProxy.Plugins.Map, as: MapPlugin
   alias AlterneraProxy.Plugins.Map.PathSuggestions
   alias AlterneraProxy.Plugins.Map.Settings
 
@@ -174,6 +176,10 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
     put_settings(socket, settings)
   end
 
+  # From Configuration (`Editor.ByMatch`): the key left out.
+  defp typed(socket, setting, "") when setting in ~w(output missing),
+    do: put_settings(socket, Map.delete(settings(socket.assigns.settings), setting))
+
   defp typed(socket, setting, value) when setting in ~w(output missing) do
     if value in choices(setting) do
       put_settings(socket, Map.put(settings(socket.assigns.settings), setting, value))
@@ -191,6 +197,11 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
       :error -> ignore(socket, "#{part} change", row)
     end
   end
+
+  # A choice left out shows as From Configuration while a Configuration step
+  # may set it, else as the plugin's default.
+  defp choice_default(key, default),
+    do: if(ByMatch.configurable?(MapPlugin, key), do: "", else: default)
 
   defp choices("output"), do: Settings.outputs()
   defp choices("missing"), do: Settings.missing_modes()
@@ -344,8 +355,10 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
         field_paths: if(field_paths != [], do: Jason.encode!(field_paths)),
         each: if(is_binary(each), do: each, else: ""),
         each?: is_binary(each) and String.trim(each) != "",
-        output: Map.get(settings, "output", "array"),
-        missing: Map.get(settings, "missing", "null"),
+        output: Map.get(settings, "output", choice_default("output", "array")),
+        missing: Map.get(settings, "missing", choice_default("missing", "null")),
+        missing_from: ByMatch.choice_label(MapPlugin, "missing", "keep as null"),
+        output_from: ByMatch.choice_label(MapPlugin, "output", "the mapped array"),
         rows: fields(settings),
         input_class: @input_class,
         select_class: @select_class
@@ -374,6 +387,7 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
             phx-target={@myself}
             class={["w-full", @select_class]}
           >
+            <option :if={@missing_from} value="" selected={@missing == ""}>{@missing_from}</option>
             <option value="null" selected={@missing == "null"}>Keep the field as null</option>
             <option value="omit" selected={@missing == "omit"}>Leave the field out</option>
           </select>
@@ -394,7 +408,12 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
             phx-target={@myself}
             value={@each}
             suggestions={@array_paths}
-            placeholder="e.g. resultSet1, or $ for a root array"
+            placeholder={
+              ByMatch.placeholder(MapPlugin, "each",
+                example: "resultSet1",
+                fallback: "e.g. resultSet1, or $ for a root array"
+              )
+            }
             class={[@input_class, "font-mono"]}
           />
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -416,6 +435,7 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
             phx-target={@myself}
             class={["w-full", @select_class]}
           >
+            <option :if={@output_from} value="" selected={@output == ""}>{@output_from}</option>
             <option value="array" selected={@output == "array"}>
               The mapped array becomes the body
             </option>

@@ -104,7 +104,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     refute has_element?(view, "#pipeline-add-step-before option[value='assert_caller']")
   end
 
-  test "the fields show with their labels, Fail picked", %{conn: conn, pipeline: pipeline} do
+  test "the fields show with their labels, From Configuration picked", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
     add_step(view, "assert_caller")
 
@@ -113,11 +116,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     assert has_element?(view, "label[for='#{@card}-lifetime']", "Lifetime (seconds)")
     assert has_element?(view, "label[for='#{@card}-header']", "Header")
     assert has_element?(view, "input##{@card}-header[placeholder='Alternera-Caller']")
-    assert has_element?(view, "input##{@card}-lifetime[placeholder='60'][min='5'][max='3600']")
+
+    assert has_element?(
+             view,
+             "input##{@card}-audience[placeholder='From Configuration, e.g. orders-service']"
+           )
+
+    assert has_element?(view, "##{@card}-audience-by-match", "a Configuration step must set it")
+
+    assert has_element?(
+             view,
+             "input##{@card}-lifetime[placeholder='From Configuration, else 60'][min='5'][max='3600']"
+           )
+
     assert has_element?(view, "##{@card}-anonymous[role='radiogroup'].alternera-segmented")
-    assert has_element?(view, "##{@card}-anonymous-fail[aria-checked='true']", "Fail")
+
+    assert has_element?(
+             view,
+             "##{@card}-anonymous-configuration[aria-checked='true']",
+             "From Configuration (fail)"
+           )
+
+    assert has_element?(view, "##{@card}-anonymous-fail[aria-checked='false']", "Fail")
     assert has_element?(view, "##{@card}-anonymous-skip[aria-checked='false']", "Skip")
-    assert has_element?(view, "##{@card}-anonymous-help", "unauthenticated (401)")
+    assert has_element?(view, "##{@card}-anonymous-help", "Configuration")
   end
 
   test "its fields are saved as the plugin reads them", %{
@@ -155,7 +177,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
              AssertCaller.init(settings)
   end
 
-  test "blank fields and Fail are left out of the settings", %{
+  test "blank fields and From Configuration are left out of the settings, Fail is kept", %{
     conn: conn,
     tenant: tenant,
     pipeline: pipeline
@@ -167,7 +189,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     type_into(view, "#{@card}-lifetime", "30")
     type_into(view, "#{@card}-lifetime", "")
     view |> element("##{@card}-anonymous-skip") |> render_click()
-    view |> element("##{@card}-anonymous-fail") |> render_click()
+    view |> element("##{@card}-anonymous-configuration") |> render_click()
+    refute has_element?(view, "##{@card}-audience-by-match")
 
     save(view, pipeline)
 
@@ -175,5 +198,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
              request_steps(pipeline, tenant)
 
     assert settings == %{"audience" => "billing"}
+  end
+
+  test "Fail picked is stored, so it beats a Configuration step", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    add_step(view, "assert_caller")
+
+    type_into(view, "#{@card}-audience", "billing")
+    view |> element("##{@card}-anonymous-fail") |> render_click()
+    assert has_element?(view, "##{@card}-anonymous-help", "unauthenticated (401)")
+
+    save(view, pipeline)
+
+    assert [%{"plugin" => "assert_caller", "settings" => settings}] =
+             request_steps(pipeline, tenant)
+
+    assert settings == %{"audience" => "billing", "anonymous" => "fail"}
   end
 end
