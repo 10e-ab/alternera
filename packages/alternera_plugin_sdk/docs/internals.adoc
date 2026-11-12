@@ -771,7 +771,9 @@ callback `Plugin.Host` declares.
 * `Provisional.Analysis` is what the proxy asks a step's settings without
   running it, through `Pipelines.StepAnalysis`: what it reads
   (`step_reads/1`), the pipelines it calls, the stores it uses, whether it
-  references a secret, renames, warnings, whether it makes the response in an
+  references a secret, whether it may read tenant variables by a name no
+  template shows (`tenant_vars_unseen?/1`, which a release's variable
+  manifest lists as a warning), renames, warnings, whether it makes the response in an
   Implementation of own steps (`produces_response?/1`) and which parts of the
   exchange it writes (`writes/2`). `parts/0`, `location_part/1`,
   `target_parts/1` and `rows_write_response?/1` are the helpers a plugin with

@@ -238,7 +238,8 @@ variable and secret names it uses (`Reads.literal_names/1`) are its
 templates, checked at save like a template's, and a secret, a name
 built at run time or a use of `tenant` outside those calls
 (`Reads.tenant_unseen?/1`: an alias, an index) sets
-`secret_references`. A source that names
+`secret_references`; the last two also answer `tenant_vars_unseen?/1`, so
+a release's variable manifest says the step may read other variables. A source that names
 `tenant` anywhere (`Reads.tenant_vars?/1`: a word match, comments and
 strings included, so an alias such as `local t = tenant` counts) sets
 the signature's `tenant_vars`, so only such a step is prepared
