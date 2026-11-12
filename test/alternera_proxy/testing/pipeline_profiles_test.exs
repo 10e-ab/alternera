@@ -19,6 +19,9 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.ScopedEnv
   alias AlterneraProxy.SystemActor
@@ -242,27 +245,32 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     phase = :"#{direction}_body"
     context = Map.put(@step_context, :phase, phase)
 
-    # A plugin of phases or a call/3 one, held as the runner runs it.
+    # The step held, as the runner runs it.
     held =
       case PluginTest.run_step(prepared, phase, body, PluginTest.context(context)) do
         {:ok, out, _summary} -> out
         {:ok, out, _summary, extra} -> own_body_written(out, extra, phase)
       end
 
-    streams? = module.streams?(opts) == true
+    streams? = Plugin.streams(module, opts) == true
 
     if streams? do
-      {:ok, first, state} = module.stream_init(opts, context)
+      context =
+        context
+        |> Map.put(:shape, prepared.shape)
+        |> Map.put_new(:view, Location.empty_view())
+
+      {:ok, first, state} = CallAdapter.stream_init(module, opts, context)
       half = div(byte_size(body), 2)
       <<a::binary-size(^half), b::binary>> = body
 
       {out, state} =
         Enum.reduce([a, b], {[first], state}, fn piece, {out, state} ->
-          {:ok, more, state} = module.stream_chunk(piece, state)
+          {:ok, more, state} = CallAdapter.stream_chunk(piece, state)
           {[out, more], state}
         end)
 
-      {:ok, last, _summary} = module.stream_finish(state)
+      {:ok, last, _summary} = CallAdapter.stream_finish(state)
       assert IO.iodata_to_binary([out, last]) == held
     end
 

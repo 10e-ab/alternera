@@ -59,8 +59,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
 
-  @phases [:request, :response, :request_body, :response_body]
-
   @type phase :: :request | :response | :request_body | :response_body
 
   @type prepared_step :: %{
@@ -936,16 +934,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # A container has no exchange: its plugin may neither touch one (its
   # signature) nor ask for one (`exchange: true`, `Shape.flag/4`).
   defp without_exchange(module, settings) do
-    case Shape.extras(module, settings) do
-      %{signature: _signature} = extras ->
-        if Shape.flag(module, :exchange?, %{}, extras),
-          do:
-            {:error, "#{inspect(module)} reads or writes the exchange, which a container has not"},
-          else: :ok
-
-      nil ->
-        :ok
-    end
+    if Shape.flag(module, :exchange?, %{}, Shape.extras(module, settings)),
+      do: {:error, "#{inspect(module)} reads or writes the exchange, which a container has not"},
+      else: :ok
   end
 
   defp integer_setting(value) when is_integer(value) and value >= 0, do: value
@@ -1125,7 +1116,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   with a plugin the registry does not list. `opts`: `:policy` (`:fail`,
   the default, or `:continue`), `:timeout_ms`.
 
-  `load/1` and `requirements/1` are the plugin's own code, run while a cache
+  `load/1` and `signature/2` are the plugin's own code, run while a cache
   fills or a tenant compiles, so a raise, a throw or an exit there is logged
   and makes the step unavailable rather than taking the fill or the compile
   down with it.
@@ -1229,7 +1220,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           # never the shape.
           shape = StepKinds.extras(module, settings)
           optional_flag = &StepKinds.flag(module, &1, opts, shape)
-          exported = Enum.filter(@phases, &StepKinds.phase?(module, &1))
+          # The phases the step may run in (`StepKinds.phases/1`): where an
+          # any-phase, following or neutral step may be placed besides the
+          # ones its signature needs.
+          exported = StepKinds.phases(module)
           any_phase? = optional_flag.(:any_phase?)
           neutral? = not any_phase? and optional_flag.(:neutral?)
 
@@ -1238,7 +1232,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
           needs =
             StepKinds.requirements(module, opts, shape)
-            |> Enum.filter(&(&1 in exported))
             |> within_direction(ctx.direction)
             |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, passed.body_seen?)
             |> neutral_needs(neutral?, exported, ctx)
@@ -1281,7 +1274,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             stoppable?: optional_flag.(:stoppable?),
             run_in_task?: optional_flag.(:run_in_task?),
             # The codec runs the step's body phase for a body it could not
-            # hold, for the step to fail (`Runner`'s `body_required?/1`).
+            # hold, for the step to fail (the `body_required: true` trait).
             body_required?: optional_flag.(:body_required?),
             body_handles?: optional_flag.(:body_handles?),
             # `true`, or `{:holds, reason}`: whether the step can filter its
@@ -1336,7 +1329,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # An any-phase step answers or fails where the walk reaches it. After a
   # step that needs the body it runs in the body phase, so it sees what the
   # body steps before it did; otherwise in the head phase. A step that
-  # follows (`follows?/1`: it reads a step output or a variable written late
+  # follows (`Plugin.Signature.follows?/1`: it reads a step output or a variable written late
   # (`reads_late?/2`), reads no body, and writes
   # only variables or the response its Implementation makes) is placed the
   # same way, so it runs right after the body step before it and reads what
@@ -1355,7 +1348,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     end
   end
 
-  # A phase-neutral step (`Plugin.neutral?/1`: it reads no body and writes
+  # A phase-neutral step (`Plugin.Signature.neutral?/1`: it reads no body and writes
   # only variables) runs in its head phase, as it always has, except inside
   # a choice that waits for the body, where the walk reaches it only in the
   # body phase: it runs there, after the body steps before the choice.

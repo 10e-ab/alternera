@@ -1119,7 +1119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   # The one step that carries the note that body transformations are off
   # for the tenant: the first enabled step whose plugin, with its settings
-  # as they stand, asks for a body phase (`c:AlterneraProxy.Plugin.requirements/1`,
+  # as they stand, asks for a body phase (`StepKinds.requirements/3`,
   # what the runner asks), whatever the plugin: a Transform body action, a
   # Script writing or reading a body, a Map. The note is the same for every
   # such step, so it is shown once.

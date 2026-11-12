@@ -30,7 +30,7 @@ defmodule AlterneraProxy.Plugins.Script do
   reads that body (`req.body` on the request, `res.body` on the response)
   or writes it, and in the head phase otherwise, holding no body; a
   response step that reads `req.body` has the request body kept until the
-  response (`keeps_request_body?/1`). Only a step that reads or writes
+  response (`Plugin.Signature.keeps_request_body?/1`). Only a step that reads or writes
   more than its own body gets the exchange view.
 
   For a body target, a second return value sets the message's
@@ -85,6 +85,10 @@ defmodule AlterneraProxy.Plugins.Script do
     directional: true,
     streams: true,
     stoppable: true,
+    # The script reads the tenant's variables by name (`tenant.var`,
+    # `tenant.secret`): the runner loads them for it. A name only known
+    # when the script runs is checked then.
+    tenant_vars: true,
     name: "Script",
     description:
       "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
@@ -795,15 +799,6 @@ defmodule AlterneraProxy.Plugins.Script do
 
   @impl true
   def editor, do: AlterneraProxy.Plugins.Script.Editor
-
-  # The script reads the tenant's variables by name (`tenant.var`,
-  # `tenant.secret`): the runner loads them for it. A name only known when
-  # the script runs is checked then.
-  @impl true
-  def tenant_vars?(%{source: source}) when is_binary(source),
-    do: String.contains?(source, "tenant.")
-
-  def tenant_vars?(_opts), do: false
 
   # `script_error`, and the types the source's `fail(...)` calls name: a
   # quoted literal is read from the source (comments left out), any other

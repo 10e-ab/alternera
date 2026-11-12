@@ -80,10 +80,9 @@ A step is `call/3`: it reads through the inputs and returns what to write, and
 the proxy writes it. Give the settings fields a `role` in `settings_schema/0`
 (`:location` for a place the step reads, `:target` for one it writes,
 `:template` for text with `${…}`). The step's phase, and what the editor and the
-save's checks ask about it, follow from the roles, so you define none of
-`requirements/1`, `exchange?/1`, `neutral?/1`, `follows?/1`,
-`keeps_request_body?/1` or `templates/1`. A step whose settings touch nothing
-(a fixed answer) runs in its side's head phase.
+save's checks ask about it, follow from the roles; `signature/2` adds what
+they cannot say. A step whose settings touch nothing (a fixed answer) runs in
+its side's head phase.
 
 What the roles cannot say about how the step runs, you state as `use` options,
 each `true` or `false` (the default):
@@ -103,6 +102,9 @@ use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
   read into memory.
 - `exchange:` the step reads the exchange as a whole, beyond the places its
   settings name.
+- `writes_url:` the step may write the request's URL.
+- `tenant_vars:` the step gets the tenant's variables even when no template of
+  its settings references one, for text it resolves at run time.
 
 `call/3` answers `{:ok, writes}` (or with a summary for the execution row),
 `{:respond, answer, writes}` to answer the exchange, `{:refuse, type,

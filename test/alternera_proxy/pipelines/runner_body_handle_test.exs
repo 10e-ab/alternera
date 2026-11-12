@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   @moduledoc """
-  A body phase takes a `Plugin.Body` handle as well as a binary. A
+  A body step's `call/3` sees a `Plugin.Body` handle as well as a binary. A
   file-backed body reaches a step as a binary, read inside the step's own
   process (never the exchange's), under a heap limit sized from the
   handle; a body no step changed comes back as the same handle, unread; a
@@ -17,6 +17,9 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings
 
+  # The test plugins below read the body the runner hands them off the
+  # exchange's view (`exchange?: true` on their steps), as it reaches
+  # `call/3`: bytes, or a handle for a step that takes handles.
   defmodule Burner do
     use AlterneraProxy.Plugin,
       id: "body_handle_burner",
@@ -25,12 +28,10 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       feature: nil
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body]
-    def exchange?(_opts), do: true
 
-    def request_body(body, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       Enum.each(1..200_000, fn _turn -> :ok end)
-      {:ok, body, %{}}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -45,14 +46,19 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       feature: nil
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body, :response_body]
-    def exchange?(_opts), do: true
 
-    def request_body(body, opts, context), do: probe(body, opts, context)
-    def response_body(body, opts, context), do: probe(body, opts, context)
+    # It may write the body of the phase it runs in, either side's.
+    def signature(_settings, derived) do
+      bodies =
+        for body <- [:request_body, :response_body],
+            do: %{location: %{in: body, path: nil}, at: []}
 
-    defp probe(body, %{test: pid} = opts, context) do
+      %{derived | writes: derived.writes ++ bodies}
+    end
+
+    def call(_inputs, %{test: pid} = opts, %{phase: phase} = context) do
       view = Map.get(context, :view, %{})
+      body = Map.get(view, phase)
 
       send(
         pid,
@@ -64,8 +70,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       )
 
       case Map.get(opts, :append) do
-        nil -> {:ok, body, %{}}
-        suffix -> {:ok, body <> suffix, %{}}
+        nil -> {:ok, []}
+        suffix -> {:ok, [{%{in: phase, path: nil}, body <> suffix}]}
       end
     end
 
@@ -81,12 +87,10 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       feature: nil
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body]
-    def exchange?(_opts), do: true
 
-    def request_body(body, %{test: pid}, context) do
+    def call(_inputs, %{test: pid}, context) do
       send(pid, {:input, Map.get(Map.get(context, :view, %{}), :input)})
-      {:ok, body, %{}}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -101,11 +105,10 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request_body]
 
-    def request_body(body, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       list = Enum.to_list(1..40_000_000)
-      {:ok, body <> Integer.to_string(length(list)), %{}}
+      {:ok, [], %{length: length(list)}}
     end
 
     def editor, do: __MODULE__

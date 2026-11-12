@@ -31,6 +31,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: OutsideEditor
     def describe(_settings), do: "outside"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   defmodule Duplicate do
@@ -43,6 +44,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: OutsideEditor
     def describe(_settings), do: "duplicate"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   defmodule BorrowedEditor do
@@ -55,6 +57,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: {:builtin, :no_such_editor}
     def describe(_settings), do: "borrowed editor"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   defmodule Unpinned do
@@ -66,6 +69,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: OutsideEditor
     def describe(_settings), do: "unpinned"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   defmodule OtherMajor do
@@ -78,6 +82,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: OutsideEditor
     def describe(_settings), do: "other major"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   defmodule NoEditor do
@@ -90,6 +95,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: Enum
     def describe(_settings), do: "no editor"
+    def call(_inputs, _opts, _context), do: {:ok, []}
   end
 
   setup do

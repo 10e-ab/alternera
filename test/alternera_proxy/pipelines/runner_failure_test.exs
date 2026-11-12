@@ -29,10 +29,8 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request, :response, :request_body]
-    def request(_request, _opts, _context), do: throw(:thrown)
-    def response(_response, _opts, _context), do: throw(:thrown)
-    def request_body(_body, _opts, _context), do: throw(:thrown)
+    def needs, do: [:request, :response, :request_body]
+    def call(_inputs, _opts, _context), do: throw(:thrown)
     def editor, do: __MODULE__
     def describe(_settings), do: "thrower"
   end
@@ -45,10 +43,8 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request, :response, :request_body]
-    def request(_request, _opts, _context), do: exit(:gone)
-    def response(_response, _opts, _context), do: exit(:gone)
-    def request_body(_body, _opts, _context), do: exit(:gone)
+    def needs, do: [:request, :response, :request_body]
+    def call(_inputs, _opts, _context), do: exit(:gone)
     def editor, do: __MODULE__
     def describe(_settings), do: "exiter"
   end
@@ -61,11 +57,11 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request_body]
+    def needs, do: [:request_body]
 
-    def request_body(body, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       list = Enum.to_list(1..40_000_000)
-      {:ok, body <> Integer.to_string(length(list)), %{}}
+      {:ok, [], %{length: length(list)}}
     end
 
     def editor, do: __MODULE__
@@ -80,11 +76,11 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request_body]
+    def needs, do: [:request_body]
 
-    def request_body(body, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       Process.sleep(500)
-      {:ok, body, %{}}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -99,11 +95,11 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request_body]
+    def needs, do: [:request_body]
 
-    def request_body(body, %{test: pid}, _context) do
+    def call(_inputs, %{test: pid}, _context) do
       send(pid, {:ran_in, self()})
-      {:ok, body, %{}}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -118,8 +114,8 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(_settings), do: {:ok, %{}}
-    def requirements(_opts), do: [:request_body]
-    def request_body(_body, _opts, _context), do: raise("body boom")
+    def needs, do: [:request_body]
+    def call(_inputs, _opts, _context), do: raise("body boom")
     def editor, do: __MODULE__
     def describe(_settings), do: "body raiser"
   end
@@ -132,15 +128,11 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request, :response, :request_body]
+    def needs, do: [:request, :response, :request_body]
 
-    def request(_request, opts, _context), do: answer(opts)
-    def response(_response, opts, _context), do: answer(opts)
-    def request_body(_body, opts, _context), do: answer(opts)
+    def call(_inputs, %{"answer" => answer}, _context), do: {:respond, answer, []}
 
-    defp answer(%{"answer" => answer}), do: {:respond, answer, %{}}
-
-    defp answer(_opts),
+    def call(_inputs, _opts, _context),
       do:
         {:respond,
          %{
@@ -148,7 +140,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
            headers: [{"x-teapot", "yes"}],
            body: "short and stout",
            content_type: "text/plain"
-         }, %{}}
+         }, []}
 
     def editor, do: __MODULE__
     def describe(_settings), do: "answerer"
@@ -162,14 +154,15 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
       feature: nil
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request, :request_body]
+    def needs, do: [:request, :request_body]
 
-    def request(_request, %{"status" => status}, _context),
-      do: {:error, :quota, "over quota", status}
+    def call(_inputs, _opts, %{phase: :request_body}), do: {:error, "body_bad", "bad body"}
 
-    def request(_request, %{"type" => type}, _context), do: {:error, type, "custom"}
-    def request(_request, _opts, _context), do: {:error, :quota, "over quota"}
-    def request_body(_body, _opts, _context), do: {:error, "body_bad", "bad body"}
+    def call(_inputs, %{"status" => status}, _context),
+      do: {:error, :quota, "over quota", %{status: status}}
+
+    def call(_inputs, %{"type" => type}, _context), do: {:error, type, "custom"}
+    def call(_inputs, _opts, _context), do: {:error, :quota, "over quota"}
     def editor, do: __MODULE__
     def describe(_settings), do: "failer"
   end
@@ -216,7 +209,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
         feature: nil,
         opts: %{},
         error: nil,
-        needs: module.requirements(%{})
+        needs: module.needs()
       },
       extra
     )
@@ -488,7 +481,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
     end
   end
 
-  describe "{:respond, answer, extras}" do
+  describe "{:respond, answer, writes}" do
     test "ends the request walk with the answer; later steps do not run" do
       result =
         Runner.run_request(pipeline(%{on_receive: [raw(Answerer) | header_steps()]}), @request)
@@ -611,7 +604,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
         feature: nil
 
       def init(_settings), do: raise(ArgumentError, "cannot prepare")
-      def request(request, _opts, _context), do: {:cont, request}
+      def call(_inputs, _opts, _context), do: {:ok, []}
       def editor, do: __MODULE__
       def describe(_settings), do: "bad init"
     end
@@ -772,7 +765,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
         feature: nil
 
       def init(_settings), do: {:ok, %{}}
-      def request(_request, _opts, _context), do: raise("named boom")
+      def call(_inputs, _opts, _context), do: raise("named boom")
       def editor, do: __MODULE__
       def describe(_settings), do: "raises"
     end

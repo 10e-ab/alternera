@@ -3,8 +3,11 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   The plugin model: one callback, `call(inputs, opts, context)`, inputs in
   and writes out, and `leave/3` for a plugin whose step holds something for
   the rest of the exchange. The host runs a step through `Plugin.Shape`,
-  which calls `head/5`, `body/5` and `release/4` here; their results are
-  the runner's own (a phase's result, a hold, `{:answer_below_close, …}`).
+  which calls `head/5`, `body/5` and `release/4` here, and a streaming
+  step through `stream_init/3`, `stream_chunk/2`, `stream_finish/1` and
+  `stream_abort/2`; their results are the runner's own vocabulary
+  (`{:cont, message, extras}` for a head, `{:ok, body, summary[, extras]}`
+  for a body, a hold, `{:skip_to_after, …}`, `{:answer_below_close, …}`).
   The step's opts are the plugin's own, and its `Plugin.Signature` (and
   `on_refusal`) the host's, kept beside them on the step
   (`Plugin.Shape.extras/2`).
@@ -24,8 +27,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     * `{:refuse, type, message, retry_in_ms}`, for a plugin that declares
       `refuses: %{type => status}`: the step refuses the exchange with that
       status;
-    * what a phase may answer besides: `{:skip, reason}`, `{:return,
-      value}`, a failure.
+    * `{:skip, reason}`, `{:return, value}`, a failure.
 
   What the adapter does so that the plugin does not:
 
@@ -482,7 +484,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   # The error carries what the To rows pick from the outputs, as the
-  # runner's error does for a plugin of phases (`outputs`), or no
+  # runner's error does (`outputs`), or no
   # `outputs` when they pick nothing.
   defp failed_with_outputs(module, _result, %{outputs: outputs}, _extras)
        when not is_map(outputs),
@@ -581,8 +583,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         inputs = Inputs.new(Map.get(context, :view), extras.signature)
 
         case module.call(inputs, opts, context) do
+          # A hold with no summary of its own is recorded as held.
           {:hold, state} ->
-            {:hold, {:entered, state}, %{}}
+            {:hold, {:entered, state}, %{held: true}}
 
           {:hold, state, %{} = summary} ->
             {:hold, {:entered, state}, summary}
@@ -696,7 +699,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   @doc false
-  # The stream's start, in the runner's `stream_init/2` form: the filter
+  # The stream's start, in the form the runner takes: the filter
   # `{module, state}` is the state the runner carries.
   def stream_init(module, opts, context) do
     # The step's signature rides in the context's `shape` (the host's
@@ -960,51 +963,14 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   # What the adapter defines; a plugin may not define it itself.
   @doc false
-  def generated(%{holds?: holds?, refuses: refuses} = meta) do
+  def generated(%{holds?: holds?, refuses: refuses}) do
     [{:templates, 1}, {:exchange_templates, 1}, {:writes, 2}, {:secret_references?, 1}] ++
       if(refuses == %{}, do: [], else: [{:raises, 1}, {:load, 1}]) ++
-      if(holds?, do: [{:sides, 0}], else: []) ++
-      if Map.get(meta, :streams?, false),
-        do: [
-          {:streams?, 1},
-          {:stream_init, 2},
-          {:stream_chunk, 2},
-          {:stream_finish, 1},
-          {:stream_abort, 2}
-        ],
-        else: []
-  end
-
-  # What a `call/3` plugin may not define: the shape answers it
-  # (`Plugin.Shape`), or it takes opts and the shape's answer needs more.
-  @doc false
-  def refused do
-    [
-      {:request, 3},
-      {:response, 3},
-      {:request_body, 3},
-      {:response_body, 3},
-      {:release, 3},
-      {:enter, 3},
-      {:requirements, 1},
-      {:exchange?, 1},
-      {:neutral?, 1},
-      {:follows?, 1},
-      {:keeps_request_body?, 1},
-      {:stoppable?, 1},
-      {:any_phase?, 1},
-      {:body_required?, 1},
-      {:run_in_task?, 1},
-      {:body_handles?, 1},
-      {:streams?, 1},
-      {:calls, 1}
-    ]
+      if(holds?, do: [{:sides, 0}], else: [])
   end
 
   @doc false
   def definitions(%{refuses: refuses, holds?: holds?} = meta, directional?) do
-    streams? = Map.get(meta, :streams?, false)
-
     quote do
       @doc false
       def __call__, do: unquote(Macro.escape(meta))
@@ -1056,28 +1022,6 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           quote do
             @impl AlterneraProxy.Plugin
             def sides, do: [:request]
-          end
-        end
-      )
-
-      unquote(
-        if streams? do
-          quote do
-            @impl AlterneraProxy.Plugin
-            def streams?(opts), do: CallAdapter.streams(__MODULE__, opts)
-
-            @impl AlterneraProxy.Plugin
-            def stream_init(opts, context),
-              do: CallAdapter.stream_init(__MODULE__, opts, context)
-
-            @impl AlterneraProxy.Plugin
-            def stream_chunk(bytes, filter), do: CallAdapter.stream_chunk(bytes, filter)
-
-            @impl AlterneraProxy.Plugin
-            def stream_finish(filter), do: CallAdapter.stream_finish(filter)
-
-            @impl AlterneraProxy.Plugin
-            def stream_abort(reason, filter), do: CallAdapter.stream_abort(reason, filter)
           end
         end
       )

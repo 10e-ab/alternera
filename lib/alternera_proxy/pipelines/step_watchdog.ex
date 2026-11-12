@@ -31,7 +31,7 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
   would take the client's connection or the page.
 
   A plugin that stops itself at its time left and keeps its policy
-  (`stoppable?/1`: Script, whose sandbox the step's own process kills;
+  (`stoppable: true`: Script, whose sandbox the step's own process kills;
   Call and For each, whose callee's steps run armed themselves; Request,
   which runs in a task the runner kills) is not armed either: the kill
   would replace a cleaner stop.

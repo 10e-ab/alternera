@@ -21,9 +21,10 @@ body and a row writing the query (request) or the response status
 The schema's roles give the signature (`Plugin.Signature`): `to` is a
 `:target`, `from` a `:location`, `value` and `default` `:template`s,
 labelled per row as `Set value N` (`Set value N (default)` for a
-default). From it the adapter answers the phase (the direction's body
-phase when a row reads or writes its own body, else its head phase),
-`neutral?`, `follows?`, `keeps_request_body?`, `templates/1`,
+default). From it the host answers the phase (`Signature.requirements/1`:
+the direction's body phase when a row reads or writes its own body, else
+its head phase) and the `neutral?`, `follows?` and `keeps_request_body?`
+flags (`Plugin.Shape.flag/4`), and the adapter generates `templates/1`,
 `exchange_templates/1` and the parts the step writes (`writes/2`).
 
 `call/3` runs the rows in order. Each row's value is read

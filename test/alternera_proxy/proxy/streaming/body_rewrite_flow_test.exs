@@ -19,16 +19,22 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteFlowTest do
       id: "flow_wrap",
       name: "Wrap",
       description: "Streams; wraps the body in its prefix and suffix.",
-      feature: nil
+      feature: nil,
+      streams: true
+
+    @behaviour AlterneraProxy.Plugin.BodyFilter
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body, :response_body]
-    def streams?(_opts), do: true
-    def stream_init(opts, _context), do: {:ok, opts.prefix, opts}
-    def stream_chunk(chunk, opts), do: {:ok, chunk, opts}
-    def stream_finish(opts), do: {:ok, opts.suffix, %{}}
-    def request_body(body, opts, _context), do: {:ok, opts.prefix <> body <> opts.suffix, %{}}
-    def response_body(body, opts, _context), do: {:ok, opts.prefix <> body <> opts.suffix, %{}}
+
+    # A held body goes through the same filter (`Plugin.CallAdapter`).
+    def call(_inputs, opts, _context), do: {:stream, opts.prefix, {__MODULE__, opts}, []}
+
+    @impl AlterneraProxy.Plugin.BodyFilter
+    def chunk(chunk, opts), do: {:ok, chunk, opts}
+
+    @impl AlterneraProxy.Plugin.BodyFilter
+    def finish(opts), do: {:ok, opts.suffix, %{}}
+
     def editor, do: __MODULE__
     def describe(_settings), do: "wrap"
   end

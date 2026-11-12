@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
   @moduledoc """
-  The exchange a step can read and write besides its phase's message
-  (`AlterneraProxy.Plugin`, "The exchange"): only a step whose
-  `exchange?/1` says so gets the view; its `writes` go through
+  The exchange a step reads and writes (`AlterneraProxy.Plugin`, "The
+  exchange"): only a step whose signature touches it gets the view; its
+  `writes` go through
   `Plugin.Location`, checked against the phase's direction; variables
   carry from step to step, pipeline to pipeline and phase to phase; a
   refused write fails the step and undoes its result.
@@ -16,58 +16,52 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Plugin.Location
 
-  # Copies its source to its target, in the phase its settings name.
+  # Copies its source to its target, in the phase its settings name: its
+  # schema's roles give its signature the source to read and the target to
+  # write, on the side of its section (`directional: true`); a body phase
+  # adds a read of its own body.
   defmodule Copy do
     use AlterneraProxy.Plugin,
       id: "test-copy",
       name: "Copy",
-      description: "Copies a location to another."
+      description: "Copies a location to another.",
+      directional: true
 
+    alias AlterneraProxy.Plugin.Inputs
     alias AlterneraProxy.Plugin.Location
 
     @impl true
-    def init(%{"phase" => phase, "source" => source, "target" => target} = settings) do
+    def settings_schema,
+      do: [
+        %{key: "source", type: :map, required: true, description: "Read.", role: :location},
+        %{key: "target", type: :map, required: true, description: "Written.", role: :target}
+      ]
+
+    @impl true
+    def init(%{"phase" => phase, "source" => source, "target" => target}) do
+      # `direction` is the section's (`directional: true`), as the runner sets it.
       {:ok, source} = Location.parse(source)
       {:ok, target} = Location.parse(target)
-
-      {:ok,
-       %{
-         phase: String.to_existing_atom(phase),
-         source: source,
-         target: target,
-         keep: Map.get(settings, "keep", false)
-       }}
+      {:ok, %{phase: String.to_existing_atom(phase), source: source, target: target}}
     end
 
     @impl true
-    def requirements(%{phase: phase}), do: [phase]
+    def signature(%{"phase" => phase}, derived) when phase in ["request_body", "response_body"] do
+      own = %{in: Location.own_body(derived.direction), path: nil}
+      %{derived | reads: derived.reads ++ [%{location: own, at: []}]}
+    end
+
+    def signature(_settings, derived), do: derived
 
     @impl true
-    def exchange?(_opts), do: true
-
-    @impl true
-    def keeps_request_body?(%{keep: keep}), do: keep
-
-    @impl true
-    def request(request, opts, context), do: {:cont, request, extras(opts, context)}
-
-    @impl true
-    def response(response, opts, context), do: {:cont, response, extras(opts, context)}
-
-    @impl true
-    def request_body(body, opts, context), do: {:ok, body, %{}, extras(opts, context)}
-
-    @impl true
-    def response_body(body, opts, context), do: {:ok, body, %{}, extras(opts, context)}
-
-    defp extras(opts, context) do
+    def call(inputs, opts, _context) do
       value =
-        case Location.read(opts.source, context.view) do
+        case Inputs.read(inputs, opts.source) do
           {:ok, value} -> value
           _missing -> nil
         end
 
-      %{writes: [{opts.target, value}]}
+      {:ok, [{opts.target, value}]}
     end
 
     @impl true
@@ -88,14 +82,12 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
     def init(_settings), do: {:ok, %{}}
 
     @impl true
-    def request(request, _opts, context),
+    def call(_inputs, _opts, context),
       do:
-        {:cont, request,
+        {:ok, [],
          %{
-           summary: %{
-             view?: Map.has_key?(context, :view),
-             parent: OutboundCall.context_fields(context).parent_exchange_id
-           }
+           view?: Map.has_key?(context, :view),
+           parent: OutboundCall.context_fields(context).parent_exchange_id
          }}
 
     @impl true
@@ -105,8 +97,10 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
     def describe(_settings), do: "blind"
   end
 
-  defp copy(phase, source, target, extra \\ %{}) do
-    {Copy, Map.merge(%{"phase" => phase, "source" => source, "target" => target}, extra)}
+  defp copy(phase, source, target) do
+    direction = if phase in ["request", "request_body"], do: "request", else: "response"
+
+    {Copy, %{"phase" => phase, "source" => source, "target" => target, "direction" => direction}}
   end
 
   # Each step goes to the section of its phase; every step continues on a
@@ -270,9 +264,7 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
   test "the request body is kept for the response only when a step asks for it" do
     keeps =
       pipeline([
-        copy("response_body", %{"in" => "request_body", "path" => "id"}, var("from_request"), %{
-          "keep" => true
-        })
+        copy("response_body", %{"in" => "request_body", "path" => "id"}, var("from_request"))
       ])
 
     plain = pipeline([copy("response_body", %{"in" => "response_body"}, var("r"))])

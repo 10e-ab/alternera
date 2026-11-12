@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Plugins.Set do
   Set is written as `call/3` (`AlterneraProxy.Plugin`'s shapes): its
   schema's roles (`to` a target, `from` a location, `value` and `default`
   templates) give its `Plugin.Signature`, from which `Plugin.CallAdapter`
-  answers its phase, `neutral?/1`, `follows?/1`, `keeps_request_body?/1`,
+  answers its phase, `neutral?`, `follows?`, `keeps_request_body?`,
   `templates/1`, `exchange_templates/1` and the parts it writes.
 
   Rows run in order and each sees what the rows before it wrote: a row's

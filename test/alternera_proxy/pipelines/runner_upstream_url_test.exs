@@ -17,13 +17,15 @@ defmodule AlterneraProxy.Pipelines.RunnerUpstreamUrlTest do
       id: "capture-upstream-url",
       name: "Capture upstream URL",
       description: "Sends the request's upstream_url to the test.",
-      feature: nil
+      feature: nil,
+      exchange: true
 
     def init(settings), do: {:ok, settings}
 
-    def request(request, %{test: pid}, _context) do
+    # Reads the request off the view of the exchange (`exchange: true`).
+    def call(_inputs, %{test: pid}, %{view: %{request: request}}) do
       send(pid, {:upstream_url, Map.get(request, :upstream_url)})
-      {:cont, request}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -51,7 +53,8 @@ defmodule AlterneraProxy.Pipelines.RunnerUpstreamUrlTest do
       plugin: Capture.__plugin__().id,
       module: Capture,
       opts: %{test: self()},
-      error: nil
+      error: nil,
+      exchange?: true
     }
 
     pipeline =

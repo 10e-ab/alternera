@@ -1049,8 +1049,7 @@ under their `"type"`, `Node.step_kind/1` reading either), but they are nodes of 
 the runner runs itself: `Pipelines.Constructs` lists them
 (`Constructs.Call`, `Constructs.ForEach`, `Constructs.Close`,
 `Constructs.Continue`, `Constructs.Upstream`), and each is a
-`Pipelines.Construct`, a behaviour of its own with no phase callbacks and
-no `call/3`. A construct answers the descriptive callbacks under the
+`Pipelines.Construct`, a behaviour of its own with no `call/3`. A construct answers the descriptive callbacks under the
 plugin contract's names (`init/1`, `describe/1`, `raises/1`, `editor/0`,
 `sides/0`, `outputs/0`, `settings_schema/0`, `exchange_templates/1`,
 `user_doc/0`), its metadata as `__construct__/0` (the keys of
@@ -1065,7 +1064,12 @@ Response cache, Continue and Upstream after Request); `meta/1`,
 `licensed?/1` (a construct always is), `source/1`, `init/2`, `phases/1`,
 `extras/2`, `requirements/3`, `flag/4` and `streams/2` answer for either,
 a construct through its own callbacks and a plugin through `Plugin.Shape`
-(`extras/2` is nil for a construct). Which modules are constructs, by id
+(`extras/2` is nil for a construct). `phases/1`, the phases a step of
+the kind may run in, is a construct's own `phases/0`, the request head
+for a holding plugin (`Shape.holds?/1`, one that defines `leave/3`) and
+all four phases for any other plugin, whose signature picks the one it
+needs (`requirements/3`); `Prepare` places an any-phase, following or
+neutral step within them. Which modules are constructs, by id
 and by kind, are function clauses written out in `Pipelines.Constructs`,
 so a lookup of any id builds no metadata. A module named in a module
 body would be a compile-time dependency, and the constructs call back
@@ -1227,12 +1231,14 @@ does not name `sdk:`.
   `response`) into those two, one step per side.
 * *Map* (`map`, experimental, so installed only with
   `:experimental_plugins` set) and *Script* (`script`), no feature, each
-  take a required `direction`. Map is a body plugin: it exports
-  `request_body/3` and `response_body/3` and its `requirements/1` names
-  its side's body phase. Script exports the head phases too: its
-  `requirements/1` names its side's body phase when its text reads that
-  body or its `target` is it, the head phase otherwise, and nothing
-  without a source (xref:plugins.adoc#script-plugin[the Script plugin]). Map maps a JSON body with a
+  take a required `direction`. Both are `call/3` steps (`streams:
+  true`) whose phase comes from their signature
+  (`Signature.requirements/1`). Map's `signature/2` reads and writes its
+  side's own body, so a Map step runs in its side's body phase. Script's
+  names its side's body when its text reads that body or its `target` is
+  it, so the step runs in its side's body phase then and in its head
+  phase otherwise, a step without a source included
+  (xref:plugins.adoc#script-plugin[the Script plugin]). Map maps a JSON body with a
   declarative list of fields; Script runs a Lua chunk that reads the
   exchange and writes one target. <<map-and-script>> describes them.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
@@ -1561,12 +1567,14 @@ without one through `init/1`). A prepared step holds `plugin` (the
 plugin id), `id` (the stored step id, nil for a step without one), `module`,
 `feature` (the plugin's licence feature), `opts`, `error`, `skipped`,
 `contexts` (the context each phase in `needs` is called with) and `needs`
-(the phases its `requirements/1` name that the plugin exports): `module`
+(the phases `StepKinds.requirements/3` names for it: a plugin's from its
+signature, a construct's from its own `requirements/1`): `module`
 is `nil` for a plugin that is not installed; `skipped` names the entries
 `load/1` skipped, each logged at warning with the pipeline and the step;
 and `error` holds why a step cannot run: not installed or settings with
-nothing usable left, each logged at warning, or a `load/1` or
-`requirements/1` that raised, threw or exited, logged at error. Preparing never re-raises, so one plugin cannot stop a cache fill
+nothing usable left, each logged at warning, or a `load/1`,
+`signature/2` or construct callback that raised, threw or exited, logged
+at error. Preparing never re-raises, so one plugin cannot stop a cache fill
 or a compile; the step is unavailable and the pipeline's other steps run.
 The interpreted cache and the compiler both prepare, so the request path
 neither reads stored settings nor builds a context; a step with no
@@ -1700,7 +1708,8 @@ section unless an earlier step of its side runs in the body phase; it
 then runs in the body phase, after that step. `Prepare` reads this flag
 and the step's other traits (`stoppable?`, `run_in_task?`,
 `body_required?`, `body_handles?`, `exchange?`) through
-`Plugin.Shape.flag/4`, which answers them for a `call/3` plugin from its
+`StepKinds.flag/4`, a construct's from its own callbacks and a plugin's
+through `Plugin.Shape.flag/4`, which answers them from its
 `use` options (`any_phase: true`, …,
 xref:plugins.adoc#plugin-sdk-call-shape[the plugin model]); such a plugin's
 step whose signature touches nothing runs in its side's head phase. One
@@ -1709,18 +1718,18 @@ walk of one section passed (`body_seen?`, `late_vars`) to the next: Before to an
 Implementation of own steps, and in a called pipeline on to After. A
 Respond of the Implementation that reads what a Before body step wrote
 waits for it. A phase-neutral step
-(`neutral?/1`, prepared with `neutral?: true`) keeps its head phase at
+(`Signature.neutral?/1`, prepared with `neutral?: true`) keeps its head phase at
 the top level, even after a body step, so a later Rewrite still reads
-what it wrote, unless it follows. `prepare_loaded/6` asks `follows?/1`
-of every step that is not any-phase, neutral or not: Transform answers
-from its signature (`Signature.follows?/1`), true for a neutral step
-that reads a step output or a variable, as its source or in an action's
-value;
-Script and Request, now from their signatures too, for one that reads a
+what it wrote, unless it follows. `prepare_loaded/6` asks the
+`follows?` flag of every step that is not any-phase, neutral or not; a
+plugin answers it from its signature (`Signature.follows?/1`): Transform
+for a neutral step that reads a step output or a variable, as its
+source or in an action's value;
+Script and Request for one that reads a
 step output (<<step-outputs>>) or a variable and is neutral (a step that
 reads but writes nothing, a Request with no rows, is neutral), or, in an Implementation of own steps (prepared with
-`answer?: true`), needs only its request head (`requirements/1`, no
-body) and writes only variables and the response, which goes out only
+`answer?: true`), needs only its request head
+(`Signature.requirements/1`, no body) and writes only variables and the response, which goes out only
 when the request side ends. `prepare_loaded/6` places such a step as an
 any-phase one (`any_phase_needs/5`), in the body phase after a body
 step, so it runs right after the step whose output it reads. A step
@@ -1792,12 +1801,13 @@ phase. The head walk passes a waiting choice without deciding it or
 entering a branch (`visit_choice/2`, unless `handler?`: a catch decides
 at once), so the body walk decides it on the variables the body steps
 wrote (`subject/1` reads the body phase's). Its branches are prepared
-with `ctx.waiting`: a phase-neutral step there (`Plugin.neutral?/1`
+with `ctx.waiting`: a phase-neutral step there (its `neutral?` flag
 true: a Script that names no body and writes only variables, a
 Transform into a variable, a Request whose rows all write variables)
 is prepared to run in the body phase (`neutral_needs/4`), after the body
-steps before the choice; a step that cannot run in the body phase (no
-body callback: Rewrite, Configuration) is marked `stranded` and, in the
+steps before the choice; a step that cannot run in the body phase (one
+whose signature names no body and that is not neutral: Rewrite,
+Configuration) is marked `stranded` and, in the
 body walk, recorded `:skipped` with `Runner.stranded_reason/0` instead
 of passing silently; `FlowCheck` refuses one at save by preparing
 the sections and looking for that mark, so the save and the walk agree.
@@ -1901,26 +1911,30 @@ and the Throttle and Circuit breaker steps, are in their chapters
 xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]).
 
 A step that holds something for the rest of the exchange is a plugin on
-`Plugin.Provisional.Hold`: its request phase returns `{:hold, held}` or
-`{:hold, held, summary}`, a term of its own that the runner keeps without
-reading, and the plugin's `release/3` gets it back exactly once with how
-the exchange ended: `{:response, status, headers}`, `{:error, type}` or
-`:not_sent`. `held/5` keeps it in the exchange's `decisions` under
-`{:hold, pipeline id, step id}` (`hold_key/2`) as a map of the plugin
-module, the term and the step's context without the exchange (tenant,
-pipeline, step id, path, owner, `dry_run?`, `test_run?`), which rides
-the request between pipelines and into the codec's exchange, and the walk
-goes on with the summary (`held: true` without one) on the step's outcome.
-`release_hold/2` is the one place that calls `release/3`, on every path
-below; a raise there is logged with the step and the plugin and adds
-nothing, since nothing the client gets depends on the release, and the
-plugin's `{:ok, summary}` goes on the Close's outcome.
-
-A plugin of the model that defines `leave/3` holds too: its adapter answers the hold
-(`{:hold, {:entered, state}, summary}`, or `:none` for a preview it does
-not call) and hands `state` to the plugin's `leave/3` on release
-(`Plugin.Shape.release/4`). The Throttle and Circuit breaker steps in
-Before are such plugins (xref:plugins.adoc#throttle-step[Throttle],
+`Plugin.Provisional.Hold`: it defines `leave/3`, and its `call/3`
+returns `{:hold, held}` or `{:hold, held, summary}`, a term of its own
+that the runner keeps without reading. Such a step runs in the request
+head phase only (`Shape.requirements/3` answers `[:request]`,
+`StepKinds.phases/1` the same). `Plugin.CallAdapter` hands the runner
+`{:hold, {:entered, held}, summary}`, with `%{held: true}` as the
+summary when the plugin gave none, or `{:hold, :none, %{entered:
+false}}` for a preview it does not call, and the plugin's `leave/3` gets
+`held` back exactly once with how the exchange ended: `{:response,
+status, headers}`, `{:error, type}` or `:not_sent`. `held/5` keeps it in
+the exchange's `decisions` under `{:hold, pipeline id, step id}`
+(`hold_key/2`) as a map of the plugin module, the term and the step's
+context without the exchange (tenant, pipeline, step id, path, owner,
+`dry_run?`, `test_run?`), which rides the request between pipelines and
+into the codec's exchange, and the walk goes on with the summary on the
+step's outcome. `release_hold/2` is the one place that gives a hold
+back, on every path below, through `Plugin.Shape.release/4` and
+`CallAdapter.release/4`, which calls `leave/3` for an `{:entered, held}`
+and answers `:ok` for `:none`. A raise there is logged ("failed to
+release its hold") with the step and the plugin and adds nothing, since
+nothing the client gets depends on the release, and the Close goes on;
+a summary `leave/3` returns (`{:ok, summary}`, `{:ok, writes,
+summary}`) goes on the Close's outcome. The Throttle and Circuit breaker steps in Before are such
+plugins (xref:plugins.adoc#throttle-step[Throttle],
 xref:plugins.adoc#circuit-breaker-step[Circuit breaker]).
 
 A holding step that answers in its `call/3` returns
@@ -2367,8 +2381,8 @@ possibly incomplete.
 The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
 three ways. Script stops itself: its sandbox's wall clock is
-`time_left_ms` (`Plugins.Script.Sandbox`). A plugin whose
-`run_in_task?/1` answers true (Request, through `run_in_task: true`), a body step over the inline
+`time_left_ms` (`Plugins.Script.Sandbox`). A step whose
+`run_in_task?` flag is true (Request, through `run_in_task: true`), a body step over the inline
 threshold and a step on a file-backed body are called in a task of their
 own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/4`
 under `AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
@@ -2391,8 +2405,9 @@ writes a verdict under the process's pid (the step, its pipeline, its
 phase and its time left), logs the kill and kills the process. The
 runner arms only in a process that said it may be killed
 (`StepWatchdog.enable/0`, carried into every decision task by
-`PipelineHook.decision_pdict_entries/0`), and never for a `stoppable?/1`
-plugin (Script, Call, For each, Request): those stop themselves and keep
+`PipelineHook.decision_pdict_entries/0`), and never for a step whose `stoppable?`
+flag is true (Script and Request, through `stoppable: true`; Call and For
+each, through their own `stoppable?/1`): those stop themselves and keep
 their policy. A killed step therefore ends the whole decision: its
 policy, a try and On error do not run (the frame died with the process),
 and the owner of the process answers for it. The owner monitors its task
@@ -2431,14 +2446,15 @@ decision bound (`PhaseTask.bound_ms/0`:
 `config :alternera_proxy, :pipeline_decision_timeout_ms`, default the
 longest step timeout, `Runner.max_timeout_ms/0`, plus a second), the net
 under the watchdog: a phase past it is killed and the exchange fails
-closed with `timeout`. A streaming filter (`stream_chunk/2`) has no
+closed with `timeout`. A streaming filter (its `chunk/2`, through
+`CallAdapter.stream_chunk/2`) has no
 timeout: it runs per chunk in the codec's send path and is only
 measured. The watchdog is also enabled in a pipeline test run's task
 (`Pipelines.TestRun`) and a background preview's; a preview that runs in
 the editor's own process is not armed, and there a step's overrun is
 discarded after the fact (`overrun/6`), as every inline step's was
-before. `stoppable?/1` no longer decides whether the editor shows the
-Timeout field: every step has one.
+before. The `stoppable?` flag does not decide whether the editor shows
+the Timeout field: every step has one.
 
 [[pipeline-calls]]
 ==== Pipeline calls
@@ -3465,10 +3481,11 @@ variables, the step outputs, `input` and `context` a call gets
 the view into Lua tables in the call process, read by the script or not,
 so all of them count, not only those the source names.
 
-A plugin opts in with `exchange?/1` (the default, from `use
-AlterneraProxy.Plugin`, is false; a `call/3` plugin's signature answers it,
-or its `exchange: true`, as Return, Fail, Respond and Rate limit say): `Runner.prepare_with/5` stores it, and
-`keeps_request_body?/1` when the plugin has one, on the prepared step as
+A plugin opts in through its `exchange?` flag (`Plugin.Shape.flag/4`:
+true when its signature touches the exchange, or for its `exchange:
+true` option, as Return, Fail, Respond, Rate limit, Authorize, Store and
+Request say; false otherwise): `Runner.prepare_with/6` stores it, and
+the signature's `keeps_request_body?`, on the prepared step as
 `exchange?` and `keeps_request_body?`, so the compiler embeds both. Only
 a step with `exchange?: true` gets `:view` in its context, built per call.
 Every step gets `:exchange_request`, a reference to the request head, and
@@ -3697,7 +3714,7 @@ A step setting can reference the tenant's variables
 (`Testing.Variable`): `{{NAME}}` a plain one, `{{secret.NAME}}` a secret
 one (`Pipelines.TenantVars`). The kind is checked against the variable's
 `is_secret` both ways, so a plain reference never resolves a secret.
-A plain reference resolves in the phase callback only: `init/1` and
+A plain reference resolves in the step's `call/3` only: `init/1` and
 `load/1` see the text, and the prepared settings the compiler embeds
 (`Compiler.code_literal/1`), the paper_trail versions and the export
 hold the reference, never a value. A secret reference never resolves in
@@ -3714,9 +3731,11 @@ Transform action values and Script literal names on either side, since
 what they write may feed a Request step and goes to the client as
 `{{secret.NAME}}` otherwise, Request URL path and query and header values), `:plain` for
 one that certainly reaches the client or an error (response-side
-rewrites, Respond, Fail). Script declares `tenant_vars?/1` when its
-source mentions `tenant.`, and lists the literal names of its
-`tenant.var`/`tenant.secret` calls for the save check. `Runner.prepare_loaded` marks a step `tenant_vars?` from those.
+rewrites, Respond, Fail). Script is declared `tenant_vars: true` (its
+`tenant_vars?` flag), and its signature lists the literal names of its
+`tenant.var`/`tenant.secret` calls as templates for the save check.
+`Prepare`'s `prepare_loaded/6` marks a step `tenant_vars?` when its settings
+hold a reference or its plugin's flag is true.
 
 *Resolution.* `run_step` puts `TenantVars.scope(tenant_id,
 TenantVars.environment(pipeline))` in the context of a `tenant_vars?`
@@ -3749,8 +3768,9 @@ stale for a new token). Lua gets a `tenant` table
 from the state's private data; `tenant.secret` gives the stamped
 reference text. A reference that does not resolve raises
 `Plugin.UnresolvedVariableError` (Lua raises a tagged error the host maps
-the same way); `Runner.apply_plugin/3`, which every phase call and a
-task-run step go through, turns it into the step's failure of type
+the same way); the runner's `run_plugin/3`, which every step call goes
+through, inline or in a task, and its `stream_start/3`, which starts a
+streaming step, turn it into the step's failure of type
 `unresolved_variable`, a Rewrite's included: it fails the step rather
 than skipping the rewrite.
 
@@ -5706,9 +5726,9 @@ wrote. The kinds:
   `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
   skipped with the reason, a Respond or Fail placed in the body phase
   (`any_phase: true`) answers or fails, and on the request side a step whose
-  plugin says the body is required (`body_required: true` or
-  `body_required?/1`, Validate, read once by `Prepare` through
-  `Plugin.Shape.flag/4` onto the step) runs
+  plugin says the body is required (`body_required: true`, Validate,
+  read once by `Prepare` through `StepKinds.flag/4` onto the step as
+  `body_required?`) runs
   with `:unheld` in its context and fails. A bodiless response
   (`run_body/6`'s `bodiless: true`) does not check a Validate.
 * `:size`, a body over the tenant's `body_inspect_max_bytes` or a
@@ -5855,7 +5875,7 @@ transformation names changes.
 The body phases are plugin phases like the others, so the codecs do not
 know about transformations: they hold a body when
 `BodyRewrite.pipelines_for/2` finds an applied pipeline with a step whose
-`requirements/1` names that side's body phase (`Runner.needs_phase?/2`),
+`needs` name that side's body phase (`Runner.needs_phase?/2`),
 or, for the request, a step that reads the request body in a response
 phase (`Runner.keep_request_body?/1`, <<the-exchange>>).
 Rewriting a body means holding it, which a streaming proxy otherwise never
@@ -5993,7 +6013,7 @@ The steps get the handle. `Pipelines.Runner` reads a file-backed body
 inside the step's task (`run_materialized/3`, below), so the exchange's
 process never holds a spooled body; a step that returns the very bytes
 it was given hands back the handle, and a body no step changed goes on
-from its file. A step whose plugin says `body_handles?/1` (Request,
+from its file. A step whose plugin says `body_handles: true` (Request,
 <<request-steps>>) is the exception: it gets the handles unread and
 reads what it needs itself. A step's result is a binary, since plugins return
 binaries: a rewritten body is in memory, in the step's task and then in
@@ -6105,7 +6125,7 @@ the body goes on as for a bypass. Where each codec refuses:
 Two guards bound what a raised hold costs. A body step whose body is
 over the inline threshold (`BodyStorage.inline_threshold/0`, 64 KiB) runs
 in a task of its own (`Runner.invoke/4`, the same
-`Task.Supervisor.async_nolink` path as `run_in_task?/1`) under
+`Task.Supervisor.async_nolink` path as a `run_in_task?` step) under
 `max_heap_size` of `Plugin.Provisional.StepHeap.max_words/1` (16 words
 per body byte, at least 16 Mi words) with `kill: true` and
 `include_shared_binaries: true`; a kill is the step error `memory_limit`,
@@ -6395,16 +6415,20 @@ transformer's lower-cased name. HTTP/2 names are lower-case by spec.
 [[streaming-steps]]
 ==== Streaming steps
 
-A plugin says per step whether it can work on a body as it passes:
-`streams?/1` answers `true` or `{:holds, reason}` (a `call/3` plugin's
-optional `stream_hold/1` names the reason, `CallAdapter.streams/2`), and
-`AlterneraProxy.Plugin.streams/2` gives `{:holds, "not streamable"}` for a
-plugin that does not export it. A streaming step is a filter of three
-callbacks: `stream_init/2` (the body step's context without the bodies;
-the piece to send before the body, and optionally a content type),
-`stream_chunk/2` (each piece of the decoded body, of whatever size the
-socket or the frame gave) and `stream_finish/1` (the piece after the body
-and the step's summary). They run in the codec's process, in walk order,
+A plugin declared `streams: true` says per step whether it can work on a
+body as it passes: `StepKinds.streams/2` asks `AlterneraProxy.Plugin.streams/2`,
+which answers `true`, or `{:holds, reason}` when the plugin's optional
+`stream_hold/1` names a reason for these opts (`CallAdapter.streams/2`),
+and `{:holds, "not streamable"}` for a plugin not declared `streams:
+true` and for a construct. A streaming step's `call/3` answers
+`{:stream, first, {filter, state}, writes}`, `filter` a module on
+`Plugin.BodyFilter`; the runner drives it through `Plugin.CallAdapter`:
+`stream_init/3` (calls `call/3` with the body step's context without the
+bodies; the piece to send before the body, and optionally a content
+type), `stream_chunk/2` (the filter's `chunk/2` on each piece of the
+decoded body, of whatever size the socket or the frame gave) and
+`stream_finish/1` (its `finish/1`: the piece after the body and the
+step's summary). They run in the codec's process, in walk order,
 each filter's output the next one's input; a filter's first and last
 pieces pass through the filters after it, so the order of the steps
 composes as on the held path. `prepare/2` records the answer on the step
@@ -6412,8 +6436,8 @@ as `:streams?`. Transform streams, so does a Script that defines
 `each(record)` (xref:plugins.adoc#script-plugin[the Script plugin]), and so does the experimental Map for
 `each` over the root array (<<map-and-script>>).
 
-`stream_chunk/2` and `stream_finish/1` may return `{:error, type,
-message}` when the filter cannot go on: `malformed_body` for bytes it
+A filter's `chunk/2` and `finish/1` may return `{:error, type,
+message}` when it cannot go on: `malformed_body` for bytes it
 cannot read (Map and a record Script: JSON or XML that breaks off or
 stops parsing partway, an element over `JsonArrayStream`'s size limit),
 any other type for the step's own failure (a record Script's `each` that
@@ -6477,9 +6501,10 @@ comparing bytes (`Plugin.Test.skip_passes_through?/4`).
 
 A stream that ends before its finish aborts its filters: each filter's
 optional `abort(reason, state)` (`Plugin.BodyFilter`) is called once,
-through the generated `stream_abort/2`, so a filter frees what it holds
+through `CallAdapter.stream_abort/2`, so a filter frees what it holds
 (a spool, a port). `Runner.stream_abort/2` calls it for each filter it is
-given, logs a filter that raises and returns `:ok`; nothing depends on it.
+given; a filter that raises is logged and the call returns `:ok`, since
+nothing depends on it.
 The runner aborts on its own when a filter fails: on a piece, every filter
 of the chain with `"failed"`, the failed one included; at the finish, the
 failed filter and those after it (the ones before it finished). The doors
@@ -6508,7 +6533,8 @@ of every other pipeline on that side, refusing ones included. Otherwise
 it calls `Runner.plan_body/4`, which walks the side's body phase as
 `run_body/6` would (the exchange's head, variables and choices), with
 `:stream_plan` on the exchange. A step that streams adds its filter and
-the outcome `:streamed`; one whose `stream_init/2` skips is `:skipped`;
+the outcome `:streamed`; one whose `call/3` skips at the start
+(`{:skip, reason}`) is `:skipped`;
 the first step that holds marks the plan held and every later step is
 skipped. On the request side a response step that keeps the request body
 (`keep_request_body?/1`) holds the plan. The result is `{:stream, plan}`
@@ -6589,7 +6615,7 @@ bodies, as a held body's rewritten copy is. The side's outcome is
 `streamed` (`BodyRewrite.record_outcome/3`), each step's `:streamed`.
 
 The Transform filter's values are resolved once, by the `call/3` that
-starts the stream (`stream_init/2`). A
+starts the stream (`CallAdapter.stream_init/3`). A
 step whose value names a secret holds: a held request body has its
 secret references resolved as it leaves the proxy (`wire_body/2`), a
 streamed one would not.

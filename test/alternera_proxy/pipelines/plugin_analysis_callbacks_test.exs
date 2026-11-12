@@ -1,16 +1,15 @@
 defmodule AlterneraProxy.Pipelines.PluginAnalysisCallbacksTest do
   @moduledoc """
   A plugin from another project says which parts of the exchange its step
-  writes (`writes/2`) and whether it makes the response
-  (`produces_response?/1`), both `Plugin.Provisional.Analysis` callbacks,
-  and the proxy's secret parts (`Pipelines.SecretParts`) and response check
-  (`Pipelines.StepAnalysis`) take its answer.
+  writes through its signature (`signature/2`, from which the call adapter
+  derives `writes/2` and `secret_references?/1`) and whether it makes the
+  response (`produces_response?/1`, a `Plugin.Provisional.Analysis`
+  callback), and the proxy's secret parts (`Pipelines.SecretParts`) and
+  response check (`Pipelines.StepAnalysis`) take its answer.
 
   async: false: switches the global `:plugins` key.
   """
   use ExUnit.Case, async: false
-
-  import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.StepAnalysis
@@ -25,31 +24,43 @@ defmodule AlterneraProxy.Pipelines.PluginAnalysisCallbacksTest do
 
     @behaviour AlterneraProxy.Plugin.Provisional.Analysis
 
+    alias AlterneraProxy.Plugin.Location
+
     def init(settings), do: {:ok, settings}
     def describe(_settings), do: "writes"
+    def call(_inputs, _opts, _context), do: {:ok, []}
     def editor, do: __MODULE__
 
-    @impl Analysis
-    def writes(settings, _direction), do: Analysis.target_parts(settings)
+    # Each To row is a write; `"secret"` stands for a secret no template
+    # shows, which the signature says itself.
+    def signature(settings, derived) do
+      writes =
+        for %{"to" => to} <- Map.get(settings, "targets", []),
+            {:ok, location} = Location.parse(to),
+            do: %{location: location, at: []}
 
-    @impl Analysis
-    def secret_references?(settings), do: Map.get(settings, "secret") == true
+      %{
+        derived
+        | writes: derived.writes ++ writes,
+          secret_references: derived.secret_references or Map.get(settings, "secret") == true
+      }
+    end
 
     @impl Analysis
     def produces_response?(settings), do: Analysis.rows_write_response?(settings)
   end
 
-  defmodule Malformed do
+  defmodule Silent do
     use AlterneraProxy.Plugin,
       sdk: 1,
-      id: "writes_nonsense",
-      name: "Writes nonsense",
-      description: "Answers writes/2 out of shape."
+      id: "writes_nothing",
+      name: "Writes nothing",
+      description: "Says nothing of what it writes."
 
     def init(settings), do: {:ok, settings}
-    def describe(_settings), do: "nonsense"
+    def describe(_settings), do: "nothing"
+    def call(_inputs, _opts, _context), do: {:ok, []}
     def editor, do: __MODULE__
-    def writes(_settings, _direction), do: [:url, :everything]
   end
 
   @none %{plain: [], secret: []}
@@ -63,7 +74,7 @@ defmodule AlterneraProxy.Pipelines.PluginAnalysisCallbacksTest do
 
   setup do
     previous = Application.get_env(:alternera_proxy, :plugins)
-    Application.put_env(:alternera_proxy, :plugins, [Writes, Malformed])
+    Application.put_env(:alternera_proxy, :plugins, [Writes, Silent])
     Logger.put_module_level(StepAnalysis, :warning)
 
     on_exit(fn ->
@@ -75,7 +86,7 @@ defmodule AlterneraProxy.Pipelines.PluginAnalysisCallbacksTest do
     end)
   end
 
-  describe "writes/2" do
+  describe "the signature's writes" do
     test "names the parts the step writes, and only those" do
       assert SecretParts.of("writes_its_rows", @rows, "request", @none) == %{
                secret: [],
@@ -95,18 +106,6 @@ defmodule AlterneraProxy.Pipelines.PluginAnalysisCallbacksTest do
       assert SecretParts.of("writes_its_rows", @rows, "request", :unknown).secret ==
                [:request_headers, :variables]
     end
-
-    test "an answer that names no part is logged and counts every part" do
-      log =
-        capture_log(fn ->
-          assert SecretParts.of("writes_nonsense", %{}, "response", @none) == %{
-                   secret: [:response_headers, :response_body, :variables],
-                   writes: [:response_headers, :response_body, :variables]
-                 }
-        end)
-
-      assert log =~ "writes_nonsense plugin answered writes/2"
-    end
   end
 
   describe "produces_response?/1" do
@@ -123,7 +122,7 @@ defmodule AlterneraProxy.Pipelines.PluginAnalysisCallbacksTest do
                "settings" => @rows
              })
 
-      refute StepAnalysis.produces_response?(%{"plugin" => "writes_nonsense", "settings" => %{}})
+      refute StepAnalysis.produces_response?(%{"plugin" => "writes_nothing", "settings" => %{}})
     end
 
     test "the proxy's own answering steps say so, even stored without settings" do

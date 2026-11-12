@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Plugin.CallTraitsTest do
   @moduledoc """
-  Step 0b of the plugin model: the six trait options a `call/3` plugin
-  declares on `use AlterneraProxy.Plugin` (`any_phase:`, `body_required:`,
-  `stoppable:`, `run_in_task:`, `body_handles:`, `exchange:`), answered by
+  The trait options a plugin declares on `use AlterneraProxy.Plugin`
+  (`any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
+  `body_handles:`, `exchange:`, `writes_url:`, `tenant_vars:`), answered by
   `Plugin.Shape.flag/4` and so by the prepared step; and the placement of a
   step whose signature touches nothing, which runs in its side's head phase.
 
@@ -39,7 +39,9 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
       stoppable: true,
       run_in_task: true,
       body_handles: true,
-      exchange: true
+      exchange: true,
+      writes_url: true,
+      tenant_vars: true
 
     def settings_schema, do: []
     def init(settings), do: {:ok, settings}
@@ -66,7 +68,16 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
       do: {:respond, %{status: 204, headers: [], body: ""}, []}
   end
 
-  @traits [:any_phase?, :body_required?, :stoppable?, :run_in_task?, :body_handles?, :exchange?]
+  @traits [
+    :any_phase?,
+    :body_required?,
+    :stoppable?,
+    :run_in_task?,
+    :body_handles?,
+    :exchange?,
+    :writes_url?,
+    :tenant_vars?
+  ]
 
   defp flag(module, name), do: Shape.flag(module, name, %{}, Shape.extras(module, %{}))
 
@@ -81,7 +92,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
 
     test "are recorded in __call__/0, only the ones set" do
       assert Plain.__call__().traits == %{}
-      assert map_size(Every.__call__().traits) == 6
+      assert map_size(Every.__call__().traits) == 8
     end
 
     test "exchange? is the signature's or the option's" do
@@ -111,27 +122,25 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
       end
     end
 
-    test "a plugin of phases may not set one" do
-      assert_raise CompileError, ~r/a trait option/, fn ->
+    test "a plugin without call/3 is refused at compile time" do
+      assert_raise CompileError, ~r/defines no call\/3/, fn ->
         compile("""
-        defmodule AlterneraProxy.Plugin.CallTraitsTest.PhasesWithTrait do
-          use AlterneraProxy.Plugin, sdk: 1, id: "pt", name: "pt", description: "pt",
-            any_phase: true
+        defmodule AlterneraProxy.Plugin.CallTraitsTest.NoCall do
+          use AlterneraProxy.Plugin, sdk: 1, id: "nc", name: "nc", description: "nc"
           def init(s), do: {:ok, s}
-          def request(r, _o, _c), do: {:ok, r}
         end
         """)
       end
     end
 
-    test "a call/3 plugin still may not define the trait callback" do
-      assert_raise CompileError, ~r/may not define stoppable\?\/1/, fn ->
+    test "a plugin may not define what the adapter generates" do
+      assert_raise CompileError, ~r/may not define templates\/1/, fn ->
         compile("""
-        defmodule AlterneraProxy.Plugin.CallTraitsTest.DefinesTrait do
-          use AlterneraProxy.Plugin, sdk: 1, id: "dt", name: "dt", description: "dt"
+        defmodule AlterneraProxy.Plugin.CallTraitsTest.DefinesGenerated do
+          use AlterneraProxy.Plugin, sdk: 1, id: "dg", name: "dg", description: "dg"
           def init(s), do: {:ok, s}
           def call(_i, _o, _c), do: {:ok, []}
-          def stoppable?(_opts), do: true
+          def templates(_settings), do: []
         end
         """)
       end
@@ -177,7 +186,8 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
                stoppable?: true,
                run_in_task?: true,
                body_required?: true,
-               body_handles?: true
+               body_handles?: true,
+               tenant_vars?: true
              } = every
 
       assert %{needs: [:request], error: nil} = Enum.find(p.flow.request, &(&1.id == "answers"))

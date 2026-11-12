@@ -15,6 +15,7 @@ defmodule AlterneraProxy.ScriptStep do
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Script
@@ -65,14 +66,17 @@ defmodule AlterneraProxy.ScriptStep do
   def flag(name, %{settings: settings} = opts),
     do: Shape.flag(Script, name, Map.delete(opts, :settings), Shape.extras(Script, settings))
 
-  @doc "The step's stream start, as the runner calls it (`stream_init/2`), its view in `context`."
+  @doc """
+  The step's stream start, as the runner calls it
+  (`CallAdapter.stream_init/3`), its view in `context`.
+  """
   def stream_init(%{settings: settings} = opts, context) do
     context =
       context
       |> Map.put(:shape, Shape.extras(Script, settings))
       |> Map.put_new(:view, Location.empty_view())
 
-    Script.stream_init(Map.delete(opts, :settings), context)
+    CallAdapter.stream_init(Script, Map.delete(opts, :settings), context)
   end
 
   defp with_message(view, phase, body) when phase in [:request_body, :response_body] do

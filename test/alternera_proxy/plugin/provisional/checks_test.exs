@@ -26,6 +26,7 @@ defmodule AlterneraProxy.Plugin.Provisional.ChecksTest do
     def init(settings), do: {:ok, settings}
     def describe(_settings), do: "checked"
     def editor, do: __MODULE__
+    def call(_inputs, _opts, _context), do: {:ok, []}
 
     @impl AlterneraProxy.Plugin.Provisional.Checks
     def flow_errors(step, place) do

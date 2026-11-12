@@ -565,7 +565,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # A head step runs before every body step of its side (`Runner`), so one
   # that reads the output of an earlier step of that side's body phase
   # would read it missing. A step that can follow such a step runs after it
-  # (`Plugin.follows?/1`: it writes only variables, or the response of an
+  # (`Plugin.Signature.follows?/1`: it writes only variables, or the response of an
   # Implementation of own steps); any other is refused here, with what the
   # runner's own preparation says about both steps' phases.
   defp early_read_errors(sections, prepared) do

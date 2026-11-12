@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # A plugin that says what it writes and that its settings hold no secret
   # reference stamps none, unless the templates the runner resolves for it
   # name one. One that does not say may reach a secret without a template (a
-  # plugin that says `tenant_vars?/1` gets the exchange's token whatever its
+  # plugin that says `tenant_vars: true` gets the exchange's token whatever its
   # settings hold).
   defp plugin_secret(id, settings, refs, writes) do
     cond do

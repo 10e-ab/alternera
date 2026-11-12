@@ -15,48 +15,53 @@ defmodule AlterneraProxy.Pipelines.RunnerPlanBodyTest do
   alias AlterneraProxy.Pipelines.WireSecrets
 
   # A filter: `prefix` before the body, each chunk upcased when `upcase`,
-  # `suffix` after it. Its whole-body form does the same.
+  # `suffix` after it. A body held whole goes through the same filter
+  # (`Plugin.CallAdapter`).
   defmodule Filter do
     use AlterneraProxy.Plugin,
       id: "plan_filter",
       name: "Filter",
       description: "Streams.",
-      feature: nil
+      feature: nil,
+      streams: true
+
+    @behaviour AlterneraProxy.Plugin.BodyFilter
 
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body, :response_body]
-    def streams?(%{hold: reason}), do: {:holds, reason}
-    def streams?(_opts), do: true
 
-    def stream_init(%{skip: reason}, _context), do: {:skip, reason}
+    def stream_hold(%{hold: reason}), do: reason
+    def stream_hold(_opts), do: nil
 
-    def stream_init(opts, context) do
+    def call(_inputs, %{skip: reason}, _context), do: {:skip, reason}
+
+    def call(_inputs, opts, context) do
       if pid = Map.get(opts, :test), do: send(pid, {:init, context})
 
-      case Map.get(opts, :type) do
-        nil -> {:ok, Map.get(opts, :prefix, ""), opts}
-        type -> {:ok, Map.get(opts, :prefix, ""), opts, %{content_type: type}}
-      end
+      writes =
+        case Map.get(opts, :type) do
+          nil -> []
+          type -> [{%{in: headers(context.phase), name: "Content-Type"}, type}]
+        end
+
+      {:stream, Map.get(opts, :prefix, ""), {__MODULE__, opts}, writes}
     end
 
-    def stream_chunk("boom" <> _, _opts), do: {:error, :script_error, "boom"}
-    def stream_chunk("torn" <> _, _opts), do: {:error, :malformed_body, "torn"}
+    defp headers(:request_body), do: :request_headers
+    defp headers(:response_body), do: :response_headers
 
-    def stream_chunk(chunk, opts) do
+    @impl AlterneraProxy.Plugin.BodyFilter
+    def chunk("boom" <> _, _opts), do: {:error, :script_error, "boom"}
+    def chunk("torn" <> _, _opts), do: {:error, :malformed_body, "torn"}
+
+    def chunk(chunk, opts) do
       if ms = Map.get(opts, :chunk_ms), do: Process.sleep(ms)
       _sum = Enum.reduce(1..Map.get(opts, :chunk_spin, 0)//1, 0, &+/2)
       {:ok, change(chunk, opts), opts}
     end
 
-    def stream_finish(%{unfinished: true}), do: {:error, "Not A Slug", "cut short"}
-    def stream_finish(opts), do: {:ok, Map.get(opts, :suffix, ""), %{note: "done"}}
-
-    def request_body(body, opts, _context), do: whole(body, opts)
-    def response_body(body, opts, _context), do: whole(body, opts)
-
-    defp whole(body, opts),
-      do:
-        {:ok, Map.get(opts, :prefix, "") <> change(body, opts) <> Map.get(opts, :suffix, ""), %{}}
+    @impl AlterneraProxy.Plugin.BodyFilter
+    def finish(%{unfinished: true}), do: {:error, "Not A Slug", "cut short"}
+    def finish(opts), do: {:ok, Map.get(opts, :suffix, ""), %{note: "done"}}
 
     defp change(bytes, %{upcase: true}), do: String.upcase(bytes)
     defp change(_bytes, %{drop: true}), do: ""
@@ -66,13 +71,11 @@ defmodule AlterneraProxy.Pipelines.RunnerPlanBodyTest do
     def describe(_settings), do: "filter"
   end
 
-  # A body step that says nothing about streaming: it holds.
+  # A body step not declared `streams: true`: it holds.
   defmodule Holder do
     use AlterneraProxy.Plugin, id: "plan_holder", name: "Holder", description: "Holds."
     def init(settings), do: {:ok, settings}
-    def requirements(_opts), do: [:request_body, :response_body]
-    def request_body(body, _opts, _context), do: {:ok, body, %{}}
-    def response_body(body, _opts, _context), do: {:ok, body, %{}}
+    def call(_inputs, _opts, _context), do: {:ok, []}
     def editor, do: __MODULE__
     def describe(_settings), do: "holder"
   end

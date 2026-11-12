@@ -9,11 +9,21 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
   alias AlterneraProxy.Settings.Defaults
 
   defmodule Resolves do
+    use AlterneraProxy.Plugin,
+      sdk: 1,
+      id: "test_host_resolves",
+      name: "Resolves",
+      description: "Resolves a tenant variable no tenant defines."
+
     alias AlterneraProxy.Plugin.Variables
 
-    def request(_message, _opts, context) do
+    def init(settings), do: {:ok, settings}
+    def describe(_settings), do: "resolves"
+    def editor, do: __MODULE__
+
+    def call(_inputs, _opts, context) do
       Variables.resolve("{{NOPE}}", %{tenant_vars: context.vars})
-      {:cont, %{}}
+      {:ok, []}
     end
   end
 

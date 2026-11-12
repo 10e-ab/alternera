@@ -41,32 +41,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
       id: "h2_pending_sleeper",
       name: "Sleeper",
       description: "Sleeps in the request phase.",
-      feature: nil
+      feature: nil,
+      directional: true
+
+    alias AlterneraProxy.Plugin.Location
 
     def init(settings), do: {:ok, settings}
-    def requirements(%{"side" => "response"}), do: [:response]
-    def requirements(%{"side" => "response_body"}), do: [:response_body]
-    def requirements(%{"side" => "request_body"}), do: [:request_body]
-    def requirements(_opts), do: [:request]
 
-    def request(request, _opts, _context) do
-      Process.sleep(400)
-      {:cont, request}
+    # The side comes from the section (`directional: true`); a body side
+    # reads the side's own body, so the step runs in that body phase.
+    def signature(%{"side" => side}, derived) when side in ["request_body", "response_body"] do
+      own = %{in: Location.own_body(derived.direction), path: nil}
+      %{derived | reads: derived.reads ++ [%{location: own, at: []}]}
     end
 
-    def request_body(body, _opts, _context) do
-      Process.sleep(400)
-      {:ok, body, %{}}
-    end
+    def signature(_settings, derived), do: derived
 
-    def response(response, _opts, _context) do
+    def call(_inputs, _opts, _context) do
       Process.sleep(400)
-      {:cont, response}
-    end
-
-    def response_body(body, _opts, _context) do
-      Process.sleep(400)
-      {:ok, body, %{}}
+      {:ok, []}
     end
 
     def editor, do: __MODULE__
@@ -199,7 +192,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     cached = Pipelines.Engine.cached_pipelines(tenant.id)
     assert is_list(cached)
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
-    settings = if phase == :request, do: %{}, else: %{"side" => Atom.to_string(phase)}
+
+    settings =
+      if phase == :request,
+        do: %{},
+        else: %{"side" => Atom.to_string(phase), "direction" => Atom.to_string(side)}
 
     without = fn steps -> Enum.reject(steps, &(Map.get(&1, :id) == "sleeper")) end
 

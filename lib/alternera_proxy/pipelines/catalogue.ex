@@ -142,8 +142,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
       side_effect: side_effect?(plugin),
       # Some steps of it can work on a body as it passes, unheld
       # (`AlterneraProxy.Plugin`'s "Streaming steps"); which ones, its
-      # `streams?/1` says per step (`Pipelines.Validation`'s `streaming`).
-      streams: function_exported?(plugin, :stream_init, 2),
+      # `Plugin.streams/2` says per step (`Pipelines.Validation`'s `streaming`).
+      streams: StepKinds.streaming?(plugin),
       replays_recorded: function_exported?(plugin, :replay_recorded, 2),
       phases: phases(plugin),
       outputs: Enum.map(plugin.outputs(), &output/1),
