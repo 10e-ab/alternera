@@ -378,7 +378,9 @@ branch and catch conditions, and match conditions reference, with where
 each is used. A plain variable carries its value where the file was
 exported, as a suggestion; a secret carries only its name and kind, never
 its value, and a [masked export](#a-masked-export) still carries the plain
-values, which are configuration rather than recorded traffic.
+values, which are configuration rather than recorded traffic. Keep a
+token, a key or a URL with credentials in a secret variable, so that it
+never leaves with a file.
 
 When the pipelines need anything the target does not have as it is,
 **Apply Import** reads **Next: Variables** and the step indicator gains a
