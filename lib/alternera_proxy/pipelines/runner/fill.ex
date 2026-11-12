@@ -97,7 +97,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
   end
 
   defp filled_opts(step, fill, values) do
-    key = {step.module, :erlang.phash2(fill.settings), values}
+    # The stored settings themselves, not a hash of them: a collision would
+    # hand one step another's prepared settings.
+    key = {step.module, fill.settings, values}
 
     case PluginCache.get(@cache, key) do
       {:ok, result} ->

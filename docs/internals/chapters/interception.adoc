@@ -1719,7 +1719,7 @@ step per request.
    with the values merged in, and `CallAdapter.extras/2` of the same.
    Both are kept in the `Pipelines.PluginCache` named
    `pipelines_filled_settings` (2,000 entries), keyed by the module, the
-   stored settings' hash and the values. The values hold references,
+   stored settings and the values. The values hold references,
    never a secret's value;
 ** a required key still empty: the step fails `not_configured`, before
    `init/1`.
