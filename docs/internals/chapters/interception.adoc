@@ -4302,10 +4302,31 @@ reset for every run by `put_access/2`); `Script.Lua` returns the run's
 result as `{:secret_read, result}`, and `Plugins.Script` marks every
 variable, context name and outer parameter its target and To rows
 write, and its `body` and `outputs` outputs (`header_outputs`), the
-same way: the script may have put the value anywhere it writes. A
-header or body either step writes is the exchange's, redacted by the
-tenant's rules for it, not by the mark; and a later step that copies a
-marked value elsewhere does not carry the mark.
+same way: the script may have put the value anywhere it writes. A held
+record script (`each`, with `head` and `tail`) reads the flag from the
+state its last hook left (`Script.Lua.run_records/3`), so its returned
+body is marked the same way; a streamed one returns no value to mark.
+A failure after such a read keeps its type, status and Lua line, but a
+Lua error's text is withheld (`Script.Lua.error_message/2`), since the
+script may have put the value into it in any form, while a `fail()`
+message, the proxy's own store, unresolved-variable and result
+messages are scrubbed: every string of at least 4 bytes the run read
+from a secret store, at any depth in a value, an object's keys and a
+listed entry's key among them, is replaced by `[secret store value]`,
+the longer where two overlap (`Script.StoreApi.scrub/2`). Numbers,
+booleans, shorter strings and a value the script changed before it
+reached the message are not found. The texts are a set in the Luerl
+state; past 1,000 of them the set is dropped and a scrubbed message is
+withheld whole, which bounds a record script that lists a large secret
+store per record. A `fail()` type that holds one of the texts, or any
+type once the set is dropped, becomes `failed`, the type's default
+(`Script.StoreApi.scrub_type/2`): a type is matched by name and cannot
+hold the placeholder. That covers the step's error, the
+execution record, the error answer and the Script step's log line,
+which all carry the same message. A header or body either step writes
+is the exchange's, redacted by the tenant's rules for it, not by the
+mark; and a later step that copies a marked value elsewhere does not
+carry the mark.
 
 *Save warning.* `Changes.ValidateSections` warns about a store that the
 pipeline reads and that no pipeline of the tenant writes and no
