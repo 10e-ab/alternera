@@ -337,6 +337,28 @@ the prompt says. The assistant may read these texts and may not change
 them. The texts travel with the tenant's settings in an export (see
 [Export and import](import-export.md)).
 
+**Notes on a plugin.** Editing a plugin's topic replaces it; to add to
+it instead, use **Notes** on the plugin's row under **When read**. Your
+notes are given to the model after the plugin's topic, under "In this
+tenant", whether the topic is as shipped or as you edited it, so a
+release that changes the shipped text never makes them stale. Write what
+your tenant does with the plugin: the header your upstreams need, the
+variable that holds a key, which pipeline to copy. The model reads them
+only when it opens the plugin's topic, so they add nothing to other
+requests; the guide's core marks the plugin "(has notes for this
+tenant)" so the model knows to open it. A row with notes carries a **Has
+notes** badge, and **Notes** shows their size against the room the
+topic leaves: the topic and its notes share one budget, so a longer edit
+of the topic leaves less room for notes, and notes over the room are
+refused. Saving an empty box, or **Delete notes**, deletes them. A topic
+turned off leaves its notes out with it. Notes on a plugin that is not
+installed here (from an import, or a plugin since removed) are kept and
+listed under the table, where you can read or delete them; they are
+given to the model once the plugin is installed. Only tenant
+administrators write them, the assistant may not, and they travel with
+the tenant's settings in an export (see
+[Export and import](import-export.md)).
+
 **Notes** are the tenant administrators' own words to the assistant,
 added at the end of its system prompt in every conversation in the
 tenant: house advice such as "our upstreams are named after the team",

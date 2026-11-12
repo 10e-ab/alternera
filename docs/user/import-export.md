@@ -21,7 +21,7 @@ What travels:
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
-| Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`) and the parts turned off (`assistant_switches`) | The tenant's name and disabled flag           |
+| Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no proxy users or members, and no recorded traffic. Ids
@@ -494,6 +494,14 @@ is brought up to date as it is read, one version at a time:
   own [migration guides](assistant.md#migration-guides), by slug. An
   import replaces a guide of the same slug and leaves the tenant's
   others as they are.
+- Version 12 adds the settings section `assistant_plugin_notes`: the
+  tenant's [notes on each plugin](assistant.md#context-and-notes), by
+  plugin id. The preview lists each note that differs here, any of them
+  can be ticked to stay as it is, and an import replaces the note on the
+  same plugin and leaves the tenant's others as they are. A note longer
+  than the room the plugin's topic leaves here is refused, and none of
+  the section is written. A pipeline release carries no notes: they are
+  the tenant's, not a pipeline's.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

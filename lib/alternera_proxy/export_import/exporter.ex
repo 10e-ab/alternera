@@ -488,6 +488,11 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       # The tenant's own guide topics (`Assistant.GuideTopic`, format
       # version 11), by slug.
       "assistant_guides" => assistant_guides_section(tenant),
+      # The tenant's notes for the assistant per plugin
+      # (`Assistant.PluginNote`, format version 12), by plugin id. A
+      # release does not carry them: they are the tenant's, not a
+      # pipeline's.
+      "assistant_plugin_notes" => assistant_plugin_notes_section(tenant),
       # Redaction is destructive at record time: the source destroyed these
       # values before storing anything. Its own block keeps that visible to an
       # operator reading the file; the importer feeds it to the same masking
@@ -920,6 +925,15 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
       {:error, _error} ->
         %{}
+    end
+  end
+
+  # A read that fails is logged by the hook; the section is then empty, as
+  # for a tenant with no notes.
+  defp assistant_plugin_notes_section(tenant) do
+    case Hooks.plugin_notes(tenant.id) do
+      {:ok, rows} -> Map.new(rows, &{&1.plugin_id, %{"text" => &1.text}})
+      {:error, _error} -> %{}
     end
   end
 

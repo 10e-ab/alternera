@@ -682,7 +682,9 @@ xref:#assistant-migration-guides[below]) and `tool:<name>`. No row means the shi
 nothing else, so no copy of a shipped text is ever stored. An override
 counts against the budget of the part it replaces
 (`ContextOverrides.max_bytes/1`: `system_prompt`, `guide_core`,
-`guide_topic`, `migration_guide`, `largest_tool`), enforced by the resource at save, so the
+`guide_topic`, `migration_guide`, `largest_tool`; `max_bytes/2` takes
+the block of the tenant's note off a plugin's topic,
+xref:#assistant-plugin-notes[below]), enforced by the resource at save, so the
 ratchet's worst case holds. `Assistant.ContextOverrides` is the one
 place a shipped text is swapped: `text/3` takes the shipped text and
 answers the override's when one exists, stale or not; `status/3` answers
@@ -737,8 +739,9 @@ the row). The item keys (`ContextSwitch.Item`) are `area:<area>`,
 `guide:<topic>` (never `guide:core`, the guide's index), `conventions`,
 `tool:<name>`, `recipe:<slug>` and `migrate:<slug>`. The rows share the
 overrides' cache entry, which holds `%{overrides: _, disabled: _,
-guides: _}` (the third the tenant's guide topics, below), its generation
-and its drops, so one read fills all three and a write of any drops them;
+guides: _, notes: _}` (the tenant's guide topics and its plugin notes,
+below), its generation and its drops, so one read fills all four and a
+write of any drops them;
 `ContextOverrides.disabled/1`, `enabled?/2` and `disabled_names/2` read
 the set, and `disable/3` and `enable/3` write it, with the overrides'
 policies and `NotByAssistant`. The readers: `McpNormalizeInput` drops a
@@ -838,6 +841,52 @@ refuses the section. The upsert keeps the slug the file names, so
 `GuideTopic.validate_topic/2` refuses one that `GuideTopic.slug/1` would
 change (a leading, trailing or doubled underscore, besides the
 attribute's `[a-z0-9_]+` pattern): no `migrate:` name would reach it.
++
+[[assistant-plugin-notes]]
+*Plugin notes.* An override replaces a plugin's topic; a note adds to
+it. `Assistant.PluginNote` (table `assistant_plugin_notes`, identity
+`unique_plugin` on tenant and `plugin_id`) holds a tenant's `text` per
+plugin and `updated_by` (the user who saved it, nilified when the user
+goes; any other actor leaves nil), written by tenant admins with the
+overrides' policies and `NotByAssistant` through
+`Assistant.PluginNotes` (`put/5`, an upsert, where a text of only blanks
+deletes; `delete/3`). The rows are the `notes` of the overrides' cache
+entry, a map of text by plugin id (`ContextOverrides.plugin_notes/1`,
+`plugin_note/2`), dropped by a write as an override's is. A row names a
+plugin id, not an installed plugin: one for a plugin not installed (from
+an import, or a package since removed) is kept, and the Context page
+lists it under the guide's table with its size, who saved it, Show and
+Delete. `PipelineGuide.guide/3` appends the note to topic `<plugin id>`
+after the topic as the tenant reads it, its override or the shipped
+text, as `PluginNotes.block/1`: a `#### In this tenant` heading and the
+note (`note_block/2`, only for an installed plugin's part). Nothing in
+it is hashed, so it never goes stale. A topic turned off answers its
+error before the note is read, so the note goes with it. The core's
+index marks each installed plugin with a note whose topic is on "(has
+notes for this tenant)" on the plugin line; an edited core, served as
+written, gains a line naming those plugins after it instead. The note
+and its topic share the `guide_topic` budget, in bytes of text as an
+override's is: `PipelineGuide.note_room/2` is that budget less the
+heading and the topic as the tenant reads it without the note
+(`PluginNotes.room/1`), which the caller passes as the `put` action's
+`room` argument (`Assistant` may not call `Mcp`; without one the note
+is held to the whole budget less the heading), and an override of the
+plugin's topic is held to the budget less the note's block
+(`ContextOverrides.max_bytes/2`, from `ContextOverride.validate_size/2`).
+`ContextReport` measures a plugin's topic with its note, off or on, and
+gives the row its `plugin`, `note` and `note_room`; the Context page puts
+**Notes** beside Edit on that row, with the note's size against
+`note_room`, a **Has notes** badge, and an editor that saves through
+`PluginNotes.put/5`. The notes travel in the tenant settings export as
+its `assistant_plugin_notes` section (format version 12, by plugin id,
+`%{"text" => _}`, through `ExportImport.Hooks.plugin_notes/1` and
+`import_plugin_notes/3`): the preview shows each note that differs as a
+field, so each can be left out (`assistant_plugin_notes.<plugin id>`),
+and the import writes the rest in one transaction
+(`PluginNotes.import/4`, each held to the room its topic leaves in the
+target, `Application.ExportImportHooks` passing `note_room/2`), leaving
+the tenant's notes on other plugins as they are; a refusal writes none.
+A pipeline release carries no notes: they are the tenant's.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

@@ -12,6 +12,7 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
 
   alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.ExportImport.Exporter
+  alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.ExportImport.Importer
 
   setup do
@@ -47,7 +48,7 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
 
   test "the settings export carries the topics by slug", %{source: source} do
     exported = Exporter.export_settings(source)
-    assert exported["format_version"] == 11
+    assert exported["format_version"] == Format.current_version()
 
     assert %{
              "from_acme_gateway" => %{

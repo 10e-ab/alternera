@@ -70,11 +70,16 @@ defmodule AlterneraProxy.ExportImport.Format do
       so far), by slug, each with its kind, title, source platform, text
       and whether it is on. A version 10 document has no such section, and
       a missing section is no statement: nothing is converted.
+    * 12 — the tenant settings carry an `assistant_plugin_notes` section:
+      the tenant's notes for the assistant per plugin
+      (`Assistant.PluginNote`), by plugin id, each with its text. A
+      version 11 document has no such section, and a missing section is no
+      statement: nothing is converted.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 11
+  @current_version 12
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -124,6 +129,10 @@ defmodule AlterneraProxy.ExportImport.Format do
   # A version 10 document has no `assistant_guides` section: nothing to
   # convert (see version 11 above).
   def migrate(data, 10), do: migrate(data, 11)
+
+  # A version 11 document has no `assistant_plugin_notes` section: nothing
+  # to convert (see version 12 above).
+  def migrate(data, 11), do: migrate(data, 12)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

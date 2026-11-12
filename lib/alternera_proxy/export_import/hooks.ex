@@ -85,6 +85,27 @@ defmodule AlterneraProxy.ExportImport.Hooks do
   @callback import_guide_topics(topics :: [map()], tenant_id :: String.t(), actor :: term()) ::
               {:ok, non_neg_integer()} | {:error, String.t(), term()}
 
+  @doc """
+  `Assistant.PluginNotes.list/1`: the tenant's notes for the assistant per
+  plugin, for the settings export (format version 12).
+  """
+  @callback plugin_notes(tenant_id :: String.t()) :: {:ok, [struct()]} | {:error, term()}
+
+  @doc """
+  `Assistant.PluginNotes.import/4`: writes an import's plugin notes, each
+  `%{"plugin_id" => _, "text" => _}`, as `actor`, each held to the room
+  its plugin's topic leaves here (`Mcp.PipelineGuide.note_room/2`).
+  """
+  @callback import_plugin_notes(notes :: [map()], tenant_id :: String.t(), actor :: term()) ::
+              {:ok, non_neg_integer()} | {:error, String.t(), term()}
+
+  @doc "See `c:plugin_notes/1`."
+  def plugin_notes(tenant_id), do: impl().plugin_notes(tenant_id)
+
+  @doc "See `c:import_plugin_notes/3`."
+  def import_plugin_notes(notes, tenant_id, actor),
+    do: impl().import_plugin_notes(notes, tenant_id, actor)
+
   @doc "See `c:guide_topics/1`."
   def guide_topics(tenant_id), do: impl().guide_topics(tenant_id)
 

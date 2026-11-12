@@ -102,9 +102,11 @@ defmodule AlterneraProxy.Assistant.ContextOverride do
   def validate_size(changeset, _context) do
     part = Ash.Changeset.get_attribute(changeset, :part)
     text = Ash.Changeset.get_attribute(changeset, :text)
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
+    # A plugin's topic shares its budget with the tenant's note for it.
     with true <- is_binary(part) and is_binary(text),
-         max when is_integer(max) <- ContextOverrides.max_bytes(part),
+         max when is_integer(max) <- ContextOverrides.max_bytes(part, tenant_id),
          true <- byte_size(text) > max do
       {:error,
        field: :text,

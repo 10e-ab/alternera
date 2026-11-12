@@ -32,6 +32,12 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   carry nil. The tools are listed one by one (`tools`), each the bytes of
   its whole definition against the one-tool budget.
 
+  A plugin's topic is measured with the tenant's note on the plugin
+  (`Assistant.PluginNote`), which shares its budget, and carries the
+  `plugin` id, the `note` (nil for none) and the `note_room`, the bytes
+  the topic leaves for a note (`Mcp.PipelineGuide.note_room/2`); the other
+  parts carry nil.
+
   A part the tenant may turn off (`Assistant.ContextSwitch`: each tool,
   each page area, each guide topic but the core, the conventions line)
   carries its `item` and `enabled?`; the others carry nil and true. The
@@ -82,7 +88,10 @@ defmodule AlterneraProxy.Mcp.ContextReport do
           edited: String.t() | nil,
           status: ContextOverrides.status() | nil,
           item: String.t() | nil,
-          enabled?: boolean()
+          enabled?: boolean(),
+          plugin: String.t() | nil,
+          note: String.t() | nil,
+          note_room: non_neg_integer() | nil
         }
 
   @type t :: %{
@@ -359,7 +368,16 @@ defmodule AlterneraProxy.Mcp.ContextReport do
           ]
       end
 
-    [core | Enum.map(topics, &guide_part(&1, "Topic #{&1}", :guide_topic, tenant_id))] ++
+    plugin_ids = MapSet.new(StepKinds.shipped(), &StepKinds.meta(&1).id)
+
+    [
+      core
+      | Enum.map(topics, fn topic ->
+          topic
+          |> guide_part("Topic #{topic}", :guide_topic, tenant_id)
+          |> noted(tenant_id, topic, MapSet.member?(plugin_ids, topic))
+        end)
+    ] ++
       conventions
   end
 
@@ -382,21 +400,39 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   # A topic the tenant turned off is measured as it would read when on:
   # its text, the tenant's where it edited one. The shipped text (what an
   # edit is compared against) is the guide's without the tenant, so the
-  # core's whole index, whatever is off.
+  # core's whole index, whatever is off. A plugin's topic is measured with
+  # the tenant's note on it, which shares its budget.
   defp guide_part(topic, label, budget, tenant_id) do
     key = PipelineGuide.part(topic, nil)
     {:ok, shipped} = PipelineGuide.guide(topic, nil, nil)
 
     text =
       case PipelineGuide.guide(topic, nil, tenant_id) do
-        {:ok, text} -> text
-        {:error, _off} -> ContextOverrides.text(tenant_id, key, shipped)
+        {:ok, text} ->
+          text
+
+        {:error, _off} ->
+          ContextOverrides.text(tenant_id, key, shipped) <>
+            PipelineGuide.note_block(tenant_id, key)
       end
 
     "guide:#{topic || "core"}"
     |> part(label, byte_size(Jason.encode!(text)), budget, text)
     |> editable(tenant_id, key, shipped)
     |> switchable(tenant_id, if(topic, do: key))
+  end
+
+  # A plugin's topic carries the tenant's note on it and the room the
+  # topic leaves for one (`PipelineGuide.note_room/2`).
+  defp noted(row, _tenant_id, _topic, false), do: row
+
+  defp noted(row, tenant_id, plugin_id, true) do
+    %{
+      row
+      | plugin: plugin_id,
+        note: ContextOverrides.plugin_note(tenant_id, plugin_id),
+        note_room: PipelineGuide.note_room(tenant_id, plugin_id)
+    }
   end
 
   # A row per migration guide, as served; a shipped or plugin guide may be
@@ -443,7 +479,10 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       edited: nil,
       status: nil,
       item: nil,
-      enabled?: true
+      enabled?: true,
+      plugin: nil,
+      note: nil,
+      note_room: nil
     }
   end
 

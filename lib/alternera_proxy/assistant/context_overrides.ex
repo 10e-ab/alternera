@@ -39,11 +39,15 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   the notes, and `Pipelines.RecipeIndex` through `Pipelines.Hooks`).
 
   **Added.** A tenant's own guide topics (`Assistant.GuideTopic`, read by
-  `Assistant.MigrationGuides`) are kept with them: `guide_topics/1`.
+  `Assistant.MigrationGuides`) are kept with them: `guide_topics/1`; so
+  are its notes per plugin (`Assistant.PluginNote`, `plugin_notes/1`),
+  which add to a plugin's topic where an override replaces it
+  (`Assistant.PluginNotes`).
 
-  The tenant's rows of the three kinds are one entry of the settings cache
+  The tenant's rows of the four kinds are one entry of the settings cache
   (`SettingsCache.get_context_overrides/1`), the overrides by part, the
-  set of items turned off and the guide topics, filled on a miss, dropped by a write on this node and by
+  set of items turned off, the guide topics and the plugin notes by plugin
+  id, filled on a miss, dropped by a write on this node and by
   the cache's full refresh, which is how another node of a cluster sees a
   change within `Settings.Defaults.settings_refresh_ms/0`.
   """
@@ -58,6 +62,8 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   alias AlterneraProxy.Assistant.ContextSwitch.Item
   alias AlterneraProxy.Assistant.GuideTopic
   alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Assistant.PluginNote
+  alias AlterneraProxy.Assistant.PluginNotes
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
 
@@ -104,6 +110,22 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
     end
   end
 
+  @doc """
+  `max_bytes/1` in a tenant: a plugin's topic (`guide:<plugin id>`) shares
+  its budget with the tenant's note for the plugin, so an override of it
+  may hold the budget less the note's block (`PluginNotes.block/1`).
+  """
+  @spec max_bytes(String.t(), String.t() | nil) :: pos_integer() | nil
+  def max_bytes("guide:" <> slug = part, tenant_id) when is_binary(tenant_id) do
+    case {max_bytes(part), plugin_note(tenant_id, slug)} do
+      {nil, _note} -> nil
+      {max, nil} -> max
+      {max, note} -> max(max - byte_size(PluginNotes.block(note)), 0)
+    end
+  end
+
+  def max_bytes(part, _tenant_id), do: max_bytes(part)
+
   @doc "The SHA-256 of a shipped text, hex, as a row keeps it."
   @spec hash(String.t()) :: String.t()
   def hash(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
@@ -134,6 +156,18 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @spec guide_topics(String.t() | nil) :: [GuideTopic.t()]
   def guide_topics(tenant_id), do: cached(tenant_id).guides
 
+  @doc """
+  The tenant's notes per plugin (`Assistant.PluginNote`), the text by
+  plugin id, plugins not installed here included. None without a tenant,
+  and when the read fails (logged).
+  """
+  @spec plugin_notes(String.t() | nil) :: %{String.t() => String.t()}
+  def plugin_notes(tenant_id), do: cached(tenant_id).notes
+
+  @doc "The tenant's note for `plugin_id`, or nil."
+  @spec plugin_note(String.t() | nil, String.t()) :: String.t() | nil
+  def plugin_note(tenant_id, plugin_id), do: Map.get(plugin_notes(tenant_id), plugin_id)
+
   @doc "Whether the tenant has `item` on: true unless it turned it off."
   @spec enabled?(String.t() | nil, String.t()) :: boolean()
   def enabled?(tenant_id, item), do: not MapSet.member?(disabled(tenant_id), item)
@@ -152,7 +186,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
 
   # Both kinds of row are one entry of the settings cache, filled by one
   # read and dropped by a write of either.
-  defp cached(nil), do: %{overrides: %{}, disabled: MapSet.new(), guides: []}
+  defp cached(nil), do: %{overrides: %{}, disabled: MapSet.new(), guides: [], notes: %{}}
 
   defp cached(tenant_id) do
     case SettingsCache.get_context_overrides(tenant_id) do
@@ -164,8 +198,9 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
         # this read's rows out of the cache (`SettingsCache.put_context_overrides/3`).
         generation = SettingsCache.context_overrides_generation(tenant_id)
 
-        case {read(tenant_id), read_switches(tenant_id), read_guides(tenant_id)} do
-          {{:ok, rows}, {:ok, switches}, {:ok, guides}} ->
+        case {read(tenant_id), read_switches(tenant_id), read_guides(tenant_id),
+              read_notes(tenant_id)} do
+          {{:ok, rows}, {:ok, switches}, {:ok, guides}, {:ok, notes}} ->
             cached = %{
               overrides:
                 Map.new(rows, fn row ->
@@ -173,21 +208,22 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
                    %{text: row.text, shipped_hash: row.shipped_hash, updated_at: row.updated_at}}
                 end),
               disabled: MapSet.new(switches, & &1.item),
-              guides: guides
+              guides: guides,
+              notes: Map.new(notes, &{&1.plugin_id, &1.text})
             }
 
             SettingsCache.put_context_overrides(tenant_id, cached, generation)
             cached
 
-          {overrides, switches, guides} ->
+          {overrides, switches, guides, notes} ->
             Logger.error(
-              "Could not read the assistant context overrides, switches and guide topics of " <>
-                "tenant #{tenant_id}; the shipped texts are used, every item is on and the " <>
-                "tenant's own guide topics are left out: " <>
-                inspect(Enum.reject([overrides, switches, guides], &match?({:ok, _}, &1)))
+              "Could not read the assistant context overrides, switches, guide topics and " <>
+                "plugin notes of tenant #{tenant_id}; the shipped texts are used, every item " <>
+                "is on and the tenant's own guide topics and notes are left out: " <>
+                inspect(Enum.reject([overrides, switches, guides, notes], &match?({:ok, _}, &1)))
             )
 
-            %{overrides: %{}, disabled: MapSet.new(), guides: []}
+            %{overrides: %{}, disabled: MapSet.new(), guides: [], notes: %{}}
         end
     end
   end
@@ -552,6 +588,12 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   defp read_guides(tenant_id) do
     GuideTopic
     |> Ash.Query.sort(title: :asc)
+    |> Ash.read(tenant: tenant_id, actor: SystemActor.new(), authorize?: false)
+  end
+
+  defp read_notes(tenant_id) do
+    PluginNote
+    |> Ash.Query.sort(plugin_id: :asc)
     |> Ash.read(tenant: tenant_id, actor: SystemActor.new(), authorize?: false)
   end
 
