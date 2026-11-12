@@ -3726,7 +3726,8 @@ In edit mode:
   preview body's paths, and hovering a field that holds a template
   (`${steps.find.body.id}`, `{{NAME}}`) shows what it gives on the
   preview exchange at that step, masked as the preview is, or why it
-  does not resolve. A template you just typed shows its value once the
+  does not resolve (in Executions' **As recorded**, on a dry run of the
+  recorded request). A template you just typed shows its value once the
   preview has run again. **Id** and **Description** are fields too (the
   description applies as you type, the id when you leave the field; a
   duplicate id is refused with a note). **Policy** holds **On failure**
@@ -3936,7 +3937,11 @@ and a line saying what is drawn:
   keeps no condition's result); **Response** shows the status the client
   got; a step's box lists the values it wrote, and its details show its
   recorded entry. The line reads **As recorded · rev 4 · ‹time›**.
-  **Inputs** and the response cache switches are hidden: nothing runs.
+  **Inputs** and the response cache switches are hidden: nothing drawn
+  runs again. Hovering a field that holds a template in a selected step's
+  details shows what it gives on a dry run of the recorded request, which
+  the tooltip says: a template that reads what an earlier step gave can
+  differ from what the exchange got when it went through.
   An execution recorded before revisions were kept, or at a revision no
   version holds any more, is laid over the pipeline as it is now, with a
   note naming the recorded steps it has no place for. When a step in

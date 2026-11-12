@@ -731,9 +731,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   @impl Phoenix.LiveComponent
+  # A step selected As recorded starts the dry run for its editor's
+  # template values (`FlowState.take_dry_run/2`).
   def handle_event("select_node", %{"path" => path}, socket) do
     state = FlowState.select(socket.assigns.state, path, socket.assigns.current_user)
-    {:noreply, put_state(socket, state)}
+    {:noreply, socket |> put_state(state) |> run_background()}
   end
 
   def handle_event("close_node", _params, socket) do

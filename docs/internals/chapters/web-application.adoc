@@ -880,6 +880,20 @@ the field's own title; a template typed since the last dry run has no
 entry and says so. Only the flow's step editor carries them; the
 pipeline editor's cards do not.
 
+Executions' As recorded keeps no dry run (`dry` is nil, so nothing drawn
+changes), but runs one for these values alone into the preview's
+`hover_dry`: `FlowState.without_dry/1` makes it due and moves `dry_gen`
+on, so a Preview run still out is dropped when it returns, and
+`take_dry_run/2` starts it only once a step is selected (both hosts'
+`select_node` run their background work). It runs the recorded request
+and inputs, a fresh `FlowInputs.new/1` in place of Preview's edits, its
+one-shot whole-body run left alone, and does not mark the Preview
+updating; `hover_running?` lets `resume_dry_run/1` start it again after
+a Workbench tab switch. `FlowState.templates_source/1` says `:recorded`,
+the form carries it as `data-template-source`, and the hook adds that the
+value came from a dry run, not the recording: a template that reads an
+earlier step's output can differ from what the exchange got.
+
 The frames drawn inside steps (`FlowState`'s `calls`) are keyed by
 `FlowGraph.callee_nodes/1`: a Call step's or For each's by its path, and
 each pipeline a Script names to `pipeline.call` by

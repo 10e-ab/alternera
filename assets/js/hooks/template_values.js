@@ -4,6 +4,10 @@
 // against the view the step started with, and the step editor puts them
 // on its form as `data-template-values` (`{template: {ok: text} |
 // {error: message}}`, masked for the viewer; absent without a preview).
+// Executions' As recorded runs a dry run of the same exchange for these
+// values alone (`data-template-source="recorded"`), and the tooltip says
+// so: a template that reads an earlier step's output may have given
+// something else when the exchange went through.
 // A field's own title stays, after the value.
 
 const TEMPLATE = /\$\{|\{\{/;
@@ -24,10 +28,21 @@ function restore(field) {
   delete field.dataset.templateTitle;
 }
 
-function valueText(entry) {
-  if (!entry) return "No value on the preview exchange yet: the preview runs again after a change";
-  if ("ok" in entry) return entry.ok === "" ? "= (empty)" : `= ${entry.ok}`;
-  return `Does not resolve on the preview exchange: ${entry.error}`;
+const RECORDED_NOTE = "(from a dry run of this exchange, not the recording)";
+
+function valueText(entry, recorded) {
+  if (!entry) {
+    return recorded
+      ? "No value: the dry run of this exchange did not reach this step"
+      : "No value on the preview exchange yet: the preview runs again after a change";
+  }
+  if ("ok" in entry) {
+    const value = entry.ok === "" ? "= (empty)" : `= ${entry.ok}`;
+    return recorded ? `${value}\n${RECORDED_NOTE}` : value;
+  }
+  return recorded
+    ? `Does not resolve on a dry run of this exchange: ${entry.error}`
+    : `Does not resolve on the preview exchange: ${entry.error}`;
 }
 
 export default {
@@ -51,7 +66,8 @@ export default {
       }
 
       const own = ownTitle(field);
-      const text = valueText(values[field.value]);
+      const recorded = this.el.dataset.templateSource === "recorded";
+      const text = valueText(values[field.value], recorded);
       field.setAttribute("title", own ? `${text}\n\n${own}` : text);
     };
 

@@ -1368,8 +1368,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   step. Matched by the step's id as well as its path, as `step_input/2`.
   """
   @spec template_values(t(), map()) :: %{String.t() => {:ok, String.t()} | {:error, String.t()}}
-  def template_values(%{preview: %{dry: {:ok, result}}}, %{path: path, step_id: id})
+  def template_values(%{preview: %{}} = state, %{path: path, step_id: id})
       when is_binary(id) do
+    case templates_dry(state) do
+      {:ok, result} -> templates_of(result, path, id)
+      _none -> %{}
+    end
+  end
+
+  def template_values(_state, _node), do: %{}
+
+  @doc """
+  Where the step editors' template values come from (`template_values/2`):
+  `:preview`, the Preview's dry run; `:recorded`, As recorded, the dry run
+  of the same exchange made only for them (`hover_dry`), which may differ
+  from what the execution recorded where a template reads what an earlier
+  step gave; nil before either is in.
+  """
+  @spec templates_source(t()) :: :preview | :recorded | nil
+  def templates_source(%{preview: %{}} = state) do
+    case templates_dry(state) do
+      {:ok, _result} -> if recorded_view?(state), do: :recorded, else: :preview
+      _none -> nil
+    end
+  end
+
+  def templates_source(_state), do: nil
+
+  # As recorded draws the recording and keeps no dry run (`dry`), but runs
+  # one for the template values alone (`hover_dry`, `dry_ran/2`).
+  defp templates_dry(%{preview: preview} = state) do
+    if recorded_view?(state), do: Map.get(preview, :hover_dry), else: Map.get(preview, :dry)
+  end
+
+  defp templates_of(result, path, id) do
     result
     |> PreviewSetup.outcomes()
     |> Enum.filter(fn outcome ->
@@ -1386,8 +1418,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       entry -> entry
     end)
   end
-
-  def template_values(_state, _node), do: %{}
 
   defp cut_value(text) do
     if String.length(text) > @template_value_chars,
@@ -1547,6 +1577,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         # the pipeline and the calls the exchange recorded.
         runs: FlowRuns.load(state.pipeline, id, not is_nil(setup.copy_at), user, tenant_id),
         dry: nil,
+        # As recorded: the dry run of the recorded request made for the
+        # step editors' template values alone, and whether one is running
+        # (`take_dry_run/2`).
+        hover_dry: nil,
+        hover_running?: false,
         # The recorded request and what the viewer may see of it, for the
         # Request end's form (`FlowRequest`).
         request_base: FlowRequest.base(setup.exchange, tenant_id, user),
@@ -1566,11 +1601,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     )
   end
 
-  # Executions' As recorded runs nothing: the preview holds the exchange
-  # and its executions alone.
+  # Executions' As recorded draws nothing of a dry run: the preview holds
+  # the exchange and its executions, and a dry run for the step editors'
+  # template values alone is due, off the host's process (`hover_dry`).
   defp dry_run(preview, %{} = state, user) do
     if recorded_view?(state),
-      do: put_dry(preview, nil),
+      do: without_dry(preview),
       else: run_dry(preview, state, user)
   end
 
@@ -1906,13 +1942,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   """
   @spec take_dry_run(t(), term()) :: {t(), (-> {integer(), term()}) | nil}
   def take_dry_run(%{preview: %{dry_due?: true} = preview} = state, user) do
-    # As recorded runs nothing (`recorded_view?/1`).
-    if recorded_view?(state),
-      do: {%{state | preview: %{preview | dry_due?: false}}, nil},
-      else: start_dry_run(state, preview, user)
+    cond do
+      not recorded_view?(state) -> start_dry_run(state, preview, user)
+      hover_wanted?(state) -> start_hover_run(state, preview, user)
+      # Due until a step whose editor reads the values is selected.
+      true -> {state, nil}
+    end
   end
 
   def take_dry_run(state, _user), do: {state, nil}
+
+  # As recorded runs a dry run for the step editors' template values
+  # alone, and only once a step is selected: its editor is what reads them.
+  defp hover_wanted?(%{selected: %{kind: :step}}), do: true
+  defp hover_wanted?(_state), do: false
+
+  # The hover run of As recorded: the recorded request and inputs, none of
+  # what Preview's Inputs, Request end or whole-body run hold (a fresh
+  # `FlowInputs.new/1` in their place, the sampling kept), and the Preview
+  # not marked updating: nothing it draws changes.
+  defp start_hover_run(state, preview, user) do
+    generation = preview.dry_gen + 1
+    pipeline = preview_pipeline(state)
+    setup = preview.setup
+    tenant_id = state.tenant_id
+    recorded = %{preview | edit: FlowInputs.new(FlowInputs.sampling(state))}
+    {values, sample} = FlowInputs.run_values(%{state | preview: recorded}, pipeline, user)
+    opts = [ignore_cache: ignore_cache?(state)]
+
+    fun = fn ->
+      {generation, PreviewSetup.run_with(pipeline, setup, user, tenant_id, values, sample, opts)}
+    end
+
+    preview =
+      Map.merge(preview, %{dry_due?: false, dry_gen: generation, hover_running?: true})
+
+    {%{state | preview: preview}, fun}
+  end
 
   defp start_dry_run(state, preview, user) do
     generation = preview.dry_gen + 1
@@ -1936,13 +2002,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def resume_dry_run(%{preview: %{updating?: true} = preview} = state),
     do: %{state | preview: %{preview | updating?: false, dry_due?: true}}
 
+  def resume_dry_run(%{preview: %{hover_running?: true} = preview} = state),
+    do: %{state | preview: %{preview | hover_running?: false, dry_due?: true}}
+
   def resume_dry_run(state), do: state
 
   @doc "The `:flow_dry_run` result, from the host's `handle_async/3`."
   @spec dry_ran(t(), {:ok, {integer(), term()}} | {:exit, term()}) :: t()
   def dry_ran(%{preview: %{dry_gen: generation} = preview} = state, {:ok, {generation, dry}}) do
     if recorded_view?(state),
-      do: %{state | preview: %{preview | updating?: false}},
+      do: %{state | preview: Map.merge(preview, %{hover_dry: dry, hover_running?: false})},
       else: %{state | preview: %{put_dry(preview, dry) | updating?: false}}
   end
 
@@ -1950,7 +2019,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   def dry_ran(%{preview: %{} = preview} = state, {:exit, reason}) do
     Logger.error("Pipeline flow: the dry run of #{state.pipeline.id} failed: #{inspect(reason)}")
-    %{state | preview: %{preview | updating?: false}}
+    %{state | preview: Map.merge(preview, %{updating?: false, hover_running?: false})}
   end
 
   def dry_ran(state, _result), do: state
@@ -2370,11 +2439,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   @doc """
   The preview without its dry run's result, as Executions' As recorded
-  holds it: the exchange and its executions alone (`FlowExecutionMode`).
+  holds it: the exchange and its executions alone (`FlowExecutionMode`),
+  with a dry run due for the step editors' template values (`hover_dry`).
+  A run still out is dropped when it returns (`dry_gen` moves on): a
+  Preview run holds Preview's edits, which the hover leaves out.
   """
   @spec without_dry(preview() | term()) :: preview() | term()
   def without_dry(%{setup: _} = preview),
-    do: %{put_dry(preview, nil) | dry_due?: false, updating?: false}
+    do:
+      preview
+      |> put_dry(nil)
+      |> Map.update(:dry_gen, 1, &(&1 + 1))
+      |> Map.merge(%{hover_dry: nil, hover_running?: false, dry_due?: true, updating?: false})
 
   def without_dry(preview), do: preview
 

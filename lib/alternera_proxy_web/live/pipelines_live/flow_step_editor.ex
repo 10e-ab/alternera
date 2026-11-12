@@ -386,6 +386,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
             phx-target={@myself}
             phx-hook="TemplateValues"
             data-template-values={template_values_json(@flow, @node)}
+            data-template-source={FlowState.templates_source(@flow)}
           >
             <fieldset
               data-locked={to_string(not @editing?)}
@@ -476,18 +477,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   # The step's templates and what each gave in the dry run, as the
   # `TemplateValues` hook reads them: `{template: {ok: text} | {error:
-  # message}}`; nil without a dry run, so the hook says nothing.
-  defp template_values_json(%{preview: %{dry: {:ok, _result}}} = flow, node) do
-    flow
-    |> FlowState.template_values(node)
-    |> Map.new(fn
-      {template, {:ok, text}} -> {template, %{ok: text}}
-      {template, {:error, message}} -> {template, %{error: message}}
-    end)
-    |> Jason.encode!()
+  # message}}`; nil without a dry run, so the hook says nothing. As
+  # recorded's come from a dry run made for them alone
+  # (`FlowState.templates_source/1`), which the hook says.
+  defp template_values_json(flow, node) do
+    if FlowState.templates_source(flow) do
+      flow
+      |> FlowState.template_values(node)
+      |> Map.new(fn
+        {template, {:ok, text}} -> {template, %{ok: text}}
+        {template, {:error, message}} -> {template, %{error: message}}
+      end)
+      |> Jason.encode!()
+    end
   end
-
-  defp template_values_json(_flow, _node), do: nil
 
   # The inner parameters of the wrappers around the flow's own pipeline
   # (`flow.wrappers`, worked out on the stored pipeline: a draft document

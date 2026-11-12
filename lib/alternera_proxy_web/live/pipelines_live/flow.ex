@@ -418,9 +418,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     {:noreply, push_patch(socket, to: path <> "?" <> URI.encode_query(query), replace: true)}
   end
 
+  # A step selected As recorded starts the dry run for its editor's
+  # template values (`FlowState.take_dry_run/2`).
   def handle_event("select_node", %{"path" => path}, socket) do
     user = socket.assigns.current_user
-    {:noreply, update(socket, :flow, &FlowState.select(&1, path, user))}
+    {:noreply, socket |> update(:flow, &FlowState.select(&1, path, user)) |> run_background()}
   end
 
   def handle_event("close_node", _params, socket) do

@@ -251,6 +251,113 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
            )
   end
 
+  test "As recorded, a step's fields hover what their templates give on a dry run, drawing none",
+       %{conn: conn, tenant: tenant} do
+    pipeline =
+      pipeline(tenant, %{
+        before: [
+          %{
+            "id" => "tag",
+            "plugin" => "rewrite",
+            "settings" => %{
+              "rewrites" => [%{"type" => "headers", "set" => %{"X-Where" => "${method} ${path}"}}]
+            }
+          }
+        ]
+      })
+
+    execution = record(tenant, pipeline, exchange(tenant, "/templated"))
+    view = conn |> executions(pipeline) |> pick(execution)
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    # The dry run for the values runs off the page's process.
+    render_async(view)
+
+    assert has_element?(view, "#pipeline-flow-execution-mode-recorded[aria-checked='true']")
+    # Nothing of it is drawn: the canvas and details stay the recording's.
+    assert flow(view).preview.dry == nil
+    refute has_element?(view, "#pipeline-flow-live-updating")
+
+    form = element(view, "#pipeline-flow-step-editor-form")
+    assert has_element?(form) and render(form) =~ ~s(data-template-source="recorded")
+
+    [json] =
+      form
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("data-template-values")
+
+    assert Jason.decode!(json)["${method} ${path}"] == %{"ok" => "GET /templated"}
+  end
+
+  describe "As recorded's dry run for the template values" do
+    setup %{tenant: tenant} do
+      pipeline =
+        pipeline(tenant, %{
+          before: [
+            %{
+              "id" => "tag",
+              "plugin" => "rewrite",
+              "settings" => %{
+                "rewrites" => [
+                  %{"type" => "headers", "set" => %{"X-Where" => "${method} ${path}"}}
+                ]
+              }
+            }
+          ]
+        })
+
+      {:ok, templated: pipeline, execution: record(tenant, pipeline, exchange(tenant, "/kept"))}
+    end
+
+    defp hover_values(view) do
+      [json] =
+        view
+        |> element("#pipeline-flow-step-editor-form")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-template-values")
+
+      Jason.decode!(json)
+    end
+
+    test "waits for a step to be selected", %{conn: conn} = ctx do
+      view = conn |> executions(ctx.templated) |> pick(ctx.execution)
+      render_async(view)
+
+      assert flow(view).preview.dry_due?
+      assert flow(view).preview.hover_dry == nil
+    end
+
+    test "runs the recorded request, not what Preview's Request end holds",
+         %{conn: conn} = ctx do
+      view = conn |> executions(ctx.templated) |> pick(ctx.execution)
+      view |> element("#pipeline-flow-execution-mode-preview") |> render_click()
+      render_hook(view, "select_node", %{"path" => "request"})
+
+      view
+      |> form("#pipeline-flow-request-form",
+        request: %{url: "https://flow-executions.example.test/typed"}
+      )
+      |> render_change()
+
+      render_async(view)
+      assert has_element?(view, "#pipeline-flow-inputs-edited")
+
+      view |> element("#pipeline-flow-execution-mode-recorded") |> render_click()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+      render_async(view)
+
+      assert hover_values(view)["${method} ${path}"] == %{"ok" => "GET /kept"}
+    end
+
+    test "a run its host lost is due again" do
+      state = %{preview: %{hover_running?: true, updating?: false, dry_due?: false}}
+
+      assert %{preview: %{hover_running?: false, dry_due?: true}} =
+               FlowState.resume_dry_run(state)
+    end
+  end
+
   test "one execution is always picked: the newest, and the next one on another range",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     older = record(tenant, pipeline, exchange(tenant))
