@@ -427,8 +427,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # own.
   #
   # `directives` are what the step asks of the rest of the exchange
-  # (`directive_keys/0`), only in the request head; the runner merges them,
-  # earliest step first.
+  # (`directive_keys/0`), only in the request head; the runner merges them
+  # in step order, the last step to set a key winning.
   #
   # `calls` is the last `Provisional.Calls` handle of a step that called
   # pipelines while it ran: the runner goes on from the exchange the calls
@@ -896,10 +896,10 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # The stream's start, in the form the runner takes: the filter
   # `{module, state}` is the state the runner carries.
   def stream_init(module, opts, context) do
-    # The step's signature rides in the context's `shape` (the host's
+    # The step's signature rides in the context's `adapter` (the host's
     # `extras/2`), as a held body's extras carry it.
-    {shape, context} = Map.pop(context, :shape)
-    signature = (is_map(shape) && Map.get(shape, :signature)) || %Signature{}
+    {adapter, context} = Map.pop(context, :adapter)
+    signature = (is_map(adapter) && Map.get(adapter, :signature)) || %Signature{}
     inputs = Inputs.new(Map.get(context, :view), signature)
     started(module, module.call(inputs, opts, context))
   end

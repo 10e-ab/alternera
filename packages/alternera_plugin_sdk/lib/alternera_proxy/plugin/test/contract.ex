@@ -90,8 +90,8 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
         test "its signature needs only phases a step runs in" do
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
-              shape = PluginCallAdapter.extras(@contract_plugin, settings),
-              phase <- PluginCallAdapter.requirements(@contract_plugin, opts, shape) do
+              adapter = PluginCallAdapter.extras(@contract_plugin, settings),
+              phase <- PluginCallAdapter.requirements(@contract_plugin, opts, adapter) do
             assert phase in PluginTest.phases()
           end
         end
@@ -108,14 +108,14 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
-            shape = PluginCallAdapter.extras(@contract_plugin, settings)
+            adapter = PluginCallAdapter.extras(@contract_plugin, settings)
 
             in_phase =
-              &PluginTest.context(%{phase: &1, side: PluginTest.side_of(&1), shape: shape})
+              &PluginTest.context(%{phase: &1, side: PluginTest.side_of(&1), adapter: adapter})
 
             # The step runs in the phases its signature needs, as the runner
             # runs it.
-            needs = PluginCallAdapter.requirements(@contract_plugin, opts, shape)
+            needs = PluginCallAdapter.requirements(@contract_plugin, opts, adapter)
             runs? = &(&1 in needs)
 
             if runs?.(:request) do
@@ -189,7 +189,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
               AlterneraProxy.Plugin.streams(@contract_plugin, opts) == true,
               step = %{
                 module: @contract_plugin,
-                shape: PluginCallAdapter.extras(@contract_plugin, settings)
+                adapter: PluginCallAdapter.extras(@contract_plugin, settings)
               },
               body <- @contract_stream_bodies do
             assert PluginTest.skip_passes_through?(step, opts, body),

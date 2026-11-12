@@ -7,7 +7,7 @@ body actions (`Transform.Body`), its body filter (`Transform.Filter`) and
 its pattern helper (`Transform.Regex`). It depends on the SDK alone; its
 editor is the proxy's built-in one, shared with Rewrite
 (`{:builtin, :transform}`). Transform is written in the plugin model
-(xref:plugins.adoc#plugin-sdk-shapes[The plugin model]) with `streams:
+(xref:plugins.adoc#plugin-sdk-adapters[The plugin model]) with `streams:
 true` and `writes_url: true`: it defines `call/3`, `signature/2` and
 `stream_hold/1`, and nothing the signature answers.
 

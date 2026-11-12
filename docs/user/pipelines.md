@@ -2215,8 +2215,12 @@ or off, and cover HTTP exchanges, not WebSocket sessions or messages.
 A value the plugin cannot read is refused on save; a stored one
 (written by hand, or from an older release) is listed in red in the step
 and ignored until you pick a value. When several Configuration steps
-set the same key, in one pipeline or across nested ones, the earliest
-wins, key by key; the redaction lists are combined. A tenant running
+set the same key, in one pipeline or across nested ones, the last one
+to run wins, key by key: the later step in a pipeline, and the inner
+pipeline over the outer one, so a more specific pipeline overrides a
+general one around it. The redaction lists are combined instead: an
+inner pipeline can add a redaction but never drop one an outer pipeline
+asked for. A tenant running
 compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.

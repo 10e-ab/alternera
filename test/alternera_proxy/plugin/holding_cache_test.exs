@@ -65,11 +65,11 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
       Map.merge(%{"key" => "${method} ${path}", "table" => Atom.to_string(table)}, extra)
 
     {:ok, opts} = Memo.init(settings)
-    shape = CallAdapter.extras(Memo, settings)
+    adapter = CallAdapter.extras(Memo, settings)
 
     steps =
       Enum.map(p.flow.request, fn
-        %{id: "memo"} = s -> %{s | module: Memo, opts: opts, shape: shape}
+        %{id: "memo"} = s -> %{s | module: Memo, opts: opts, adapter: adapter}
         s -> s
       end)
 

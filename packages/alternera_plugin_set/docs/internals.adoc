@@ -4,7 +4,7 @@
 `packages/alternera_plugin_set` holds the Set step plugin
 (`Plugins.Set`) and its editor (`Plugins.Set.Editor`). It depends on the
 SDK and the editor contract alone. Set is written in the plugin model
-(xref:plugins.adoc#plugin-sdk-shapes[The plugin model]): it defines
+(xref:plugins.adoc#plugin-sdk-adapters[The plugin model]): it defines
 `call/3` and nothing the signature answers.
 
 A step's settings are a `"values"` list of at most 64 rows, each with a

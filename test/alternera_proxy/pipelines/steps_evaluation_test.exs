@@ -199,7 +199,7 @@ defmodule AlterneraProxy.Pipelines.StepsEvaluationTest do
     end
   end
 
-  test "directives merge earliest first across matched pipelines" do
+  test "directives merge last-wins across matched pipelines: the inner pipeline overrides" do
     first =
       pipeline(%{
         "priority" => 10,
@@ -214,7 +214,7 @@ defmodule AlterneraProxy.Pipelines.StepsEvaluationTest do
       })
 
     {tracked, _applied} = interpreted([first, second], request())
-    assert tracked.directives == %{timeout_ms: 2000, retry_policy: :safe}
+    assert tracked.directives == %{timeout_ms: 9000, retry_policy: :safe}
   end
 
   test "without the licence a Configuration step gives no directives; Transform still applies" do

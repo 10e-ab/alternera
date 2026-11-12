@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
     * `body`, `content_type` — a body phase's body and content type.
     * `answer` — `%{status, headers, body, content_type}` when `:respond`.
     * `error` — a `Runner.Error` when `:error`.
-    * `directives` — the handling instructions the steps returned, earliest
-      first (`Runner.merge_directives/1`).
+    * `directives` — the handling instructions the steps returned, the last
+      step to set a key winning (`Runner.merge_directives/1`).
     * `outcomes` — one per step the walk visited, in execution order, each
       keyed by the step's `id` and its `path` in the tree.
     * `exchange` — the exchange as the steps left it (`Runner.exchange/1`).

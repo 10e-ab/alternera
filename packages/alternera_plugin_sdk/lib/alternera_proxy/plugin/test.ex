@@ -126,12 +126,12 @@ defmodule AlterneraProxy.Plugin.Test do
   for `run_step/4`, `release/4` and `stream/5`. Raises when the plugin
   refuses the settings.
   """
-  @spec step!(module(), map()) :: %{module: module(), opts: term(), shape: term()}
+  @spec step!(module(), map()) :: %{module: module(), opts: term(), adapter: term()}
   def step!(plugin, settings) do
     %{
       module: plugin,
       opts: prepare!(plugin, settings),
-      shape: CallAdapter.extras(plugin, settings)
+      adapter: CallAdapter.extras(plugin, settings)
     }
   end
 
@@ -140,9 +140,9 @@ defmodule AlterneraProxy.Plugin.Test do
   step's own signature: what a test of a plugin's `call/3` normally uses.
   """
   @spec run_step(map(), Plugin.phase(), map() | binary(), map() | nil) :: term()
-  def run_step(%{module: plugin, opts: opts, shape: shape}, phase, message, context \\ nil) do
+  def run_step(%{module: plugin, opts: opts, adapter: adapter}, phase, message, context \\ nil) do
     context = context || context(%{phase: phase, side: side_of(phase)})
-    run(plugin, phase, message, opts, Map.put(context, :shape, shape))
+    run(plugin, phase, message, opts, Map.put(context, :adapter, adapter))
   end
 
   @doc "Gives back what a step held, as the host does at its Close (`Plugin.CallAdapter.release/4`)."
@@ -159,8 +159,8 @@ defmodule AlterneraProxy.Plugin.Test do
   step's signature.
   """
   @spec release(map(), term(), term(), map()) :: term()
-  def release(%{module: plugin, shape: shape}, held, outcome, view) do
-    signature = if is_map(shape), do: Map.get(shape, :signature)
+  def release(%{module: plugin, adapter: adapter}, held, outcome, view) do
+    signature = if is_map(adapter), do: Map.get(adapter, :signature)
     view = Map.merge(Location.empty_view(), view)
 
     CallAdapter.release(
@@ -171,7 +171,7 @@ defmodule AlterneraProxy.Plugin.Test do
     )
   end
 
-  @doc "Checks settings as the host does, the shape's own keys included (`Plugin.CallAdapter.init/2`)."
+  @doc "Checks settings as the host does, the adapter's own keys included (`Plugin.CallAdapter.init/2`)."
   @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
   def init(plugin, settings), do: CallAdapter.init(plugin, settings)
 
@@ -184,7 +184,7 @@ defmodule AlterneraProxy.Plugin.Test do
   crash. Returns the adapter's result, the runner's vocabulary
   (`head_result?/1`, `body_result?/1`).
 
-  The step's signature comes from `context.shape` (`Plugin.CallAdapter.extras/2`
+  The step's signature comes from `context.adapter` (`Plugin.CallAdapter.extras/2`
   of the step's settings, as `run_step/4` puts it there), or that of empty
   settings when the context has none. The step reads the exchange from
   `context.view`, as the runner hands it one: `message` goes into the
@@ -195,8 +195,8 @@ defmodule AlterneraProxy.Plugin.Test do
   def run(plugin, phase, message, opts, context \\ nil) when phase in @phases do
     context = context || context(%{phase: phase, side: side_of(phase)})
     context = with_message(context, phase, message)
-    shape = Map.get(context, :shape) || CallAdapter.extras(plugin, %{})
-    CallAdapter.run(plugin, phase, message, opts, shape, context)
+    adapter = Map.get(context, :adapter) || CallAdapter.extras(plugin, %{})
+    CallAdapter.run(plugin, phase, message, opts, adapter, context)
   rescue
     error in UnresolvedVariableError ->
       {:error, UnresolvedVariableError.type(), Exception.message(error)}
@@ -270,14 +270,14 @@ defmodule AlterneraProxy.Plugin.Test do
           {:ok, binary()} | {:skip, binary(), term()} | term()
   def stream(step, opts, body, phase \\ :response_body, piece_bytes \\ 7)
 
-  def stream(%{module: plugin, shape: shape}, opts, body, phase, piece_bytes),
-    do: stream_with(plugin, opts, shape, body, phase, piece_bytes)
+  def stream(%{module: plugin, adapter: adapter}, opts, body, phase, piece_bytes),
+    do: stream_with(plugin, opts, adapter, body, phase, piece_bytes)
 
   def stream(plugin, opts, body, phase, piece_bytes) when is_atom(plugin),
     do: stream_with(plugin, opts, nil, body, phase, piece_bytes)
 
-  defp stream_with(plugin, opts, shape, body, phase, piece_bytes) do
-    context = context(%{phase: phase, side: side_of(phase), shape: shape})
+  defp stream_with(plugin, opts, adapter, body, phase, piece_bytes) do
+    context = context(%{phase: phase, side: side_of(phase), adapter: adapter})
 
     case CallAdapter.stream_init(plugin, opts, context) do
       {:ok, first, filter} ->

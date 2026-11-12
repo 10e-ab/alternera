@@ -1385,7 +1385,7 @@ defmodule AlterneraProxy.Pipelines.CompiledPipelinesParityTest do
   describe "configuration steps" do
     # Both evaluators must hand the forwarders the same directives for the
     # same cascade: each matched pipeline's steps run, and the directives
-    # merge per key, first match wins.
+    # merge per key, the last (innermost) pipeline to set a key winning.
     defp override_pipelines do
       [
         pipeline(%{
@@ -1441,7 +1441,7 @@ defmodule AlterneraProxy.Pipelines.CompiledPipelinesParityTest do
       assert tracked.directives == compiled
 
       assert compiled == %{
-               timeout_ms: 2_000,
+               timeout_ms: 9_000,
                retry_policy: :safe,
                protocol_preference: :http2
              }

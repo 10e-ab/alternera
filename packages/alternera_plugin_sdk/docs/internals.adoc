@@ -29,7 +29,7 @@ settings, brings the editor for them and registers under a display name.
 never changes once shipped), a `name`, a `description` and a `feature`,
 the licence feature that gates the plugin, or `nil`, and defines
 `__plugin__/0`. A plugin that defines no `call/3` does not compile
-(<<plugin-sdk-shapes>>). Four optional files, each a path
+(<<plugin-sdk-adapters>>). Four optional files, each a path
 relative to the plugin's file, are read at compile time
 (`@external_resource`) and embedded in the module as a function that
 returns the text, nil for a plugin without: `docs:` is the plugin's page
@@ -135,7 +135,7 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
 
 A WebSocket-message phase is reserved.
 
-[[plugin-sdk-shapes]]
+[[plugin-sdk-adapters]]
 === The plugin model
 
 A plugin defines `call(inputs, opts, context)`: it reads what it needs
@@ -160,9 +160,9 @@ the adapter generates (`CallAdapter.generated/1`).
 the signature or the plugin's trait options), `run/6` and `release/4`.
 The step's opts are the plugin's own. What the model needs besides is the
 host's, `extras/2` of the stored settings, which `Runner.Prepare` keeps
-beside the opts as the step's `shape` and the runner passes back to
+beside the opts as the step's `adapter` and the runner passes back to
 `CallAdapter.run/6` (`run_plugin/3`): `%{signature: …}`, with `on_refusal: …`
-for a plugin with `refuses:`. A step built by hand without a `shape`
+for a plugin with `refuses:`. A step built by hand without an `adapter`
 gets the extras of empty settings. `FlowCheck`, `ApiActions` and the
 editor's draft check settings with `CallAdapter.init/2`.
 
@@ -292,8 +292,8 @@ redaction lists `redact_headers`, `redact_query_params`,
 head (`context.phase` is `:request`): directives anywhere else fail
 `invalid_result`. It passes them on as the phase's `directives`, which
 the runner merges across the steps
-(xref:index.adoc#interception[Interception]): the earliest step wins a
-key, and the redaction lists are unioned. Configuration, Authorize and
+(xref:index.adoc#interception[Interception]): the last step to set a key
+wins, and the redaction lists are unioned. Configuration, Authorize and
 Assert caller set them.
 
 [[plugin-sdk-call-outputs]]
@@ -543,9 +543,9 @@ filter that answers differently on a held body (Map's scanner takes no
 element cap there and skips a broken array) can tell.
 
 A streamed start reads through the step's signature, as a held one does:
-the runner puts the step's `shape` in the context it passes to
+the runner puts the step's `adapter` in the context it passes to
 `CallAdapter.stream_init/3`, which takes it out and builds
-the `Inputs` from `shape.signature`.
+the `Inputs` from `adapter.signature`.
 
 A filter that skips must have passed its input on unchanged. The kit's
 `Plugin.Test.stream/5` runs a filter over a body cut into small pieces
@@ -663,7 +663,7 @@ logged for what is no result.
 `leave_all/3` gives the rest back with the call's outcome.
 
 The kit runs a step as the host does: `Test.step!/2` (the plugin, its
-opts and `shape`), `run_step/4`, `release/3`, `release/4` (at the Close,
+opts and `adapter`), `run_step/4`, `release/3`, `release/4` (at the Close,
 with the exchange there as `leave/3`'s inputs over the step's signature)
 and `init/2`; `run/5` puts
 the message it is given in the context's view, in the phase's slot when
@@ -685,7 +685,7 @@ rule and the failed-call body cap, which `Runner.Error` delegates to),
 delegates to, `HeaderCatalogue`, the common request and response headers
 an editor suggests (<<plugin-sdk-header-suggestions>>),
 `CallAdapter`, `Signature` and `Inputs`, the plugin model
-(<<plugin-sdk-shapes>>), and `Test` with
+(<<plugin-sdk-adapters>>), and `Test` with
 `Test.Contract`, the kit a plugin's own suite checks the contract with (a
 context, `run/5` the way the runner calls a phase, `step!/2` and
 `run_step/4` the way it runs a prepared step, the result shapes as predicates, and `plugin_contract/2`,

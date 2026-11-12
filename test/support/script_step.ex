@@ -42,7 +42,7 @@ defmodule AlterneraProxy.ScriptStep do
         head -> head
       end
 
-    shape = CallAdapter.extras(Script, settings)
+    adapter = CallAdapter.extras(Script, settings)
 
     context =
       context
@@ -53,7 +53,7 @@ defmodule AlterneraProxy.ScriptStep do
     message = message || %{headers: %{}}
 
     Script
-    |> CallAdapter.run(phase, message, Map.delete(opts, :settings), shape, context)
+    |> CallAdapter.run(phase, message, Map.delete(opts, :settings), adapter, context)
     |> held(phase)
   end
 
@@ -83,7 +83,7 @@ defmodule AlterneraProxy.ScriptStep do
   def stream_init(%{settings: settings} = opts, context) do
     context =
       context
-      |> Map.put(:shape, CallAdapter.extras(Script, settings))
+      |> Map.put(:adapter, CallAdapter.extras(Script, settings))
       |> Map.put_new(:view, Location.empty_view())
 
     CallAdapter.stream_init(Script, Map.delete(opts, :settings), context)

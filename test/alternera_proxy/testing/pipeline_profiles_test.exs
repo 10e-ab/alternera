@@ -257,7 +257,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     if streams? do
       context =
         context
-        |> Map.put(:shape, prepared.shape)
+        |> Map.put(:adapter, prepared.adapter)
         |> Map.put_new(:view, Location.empty_view())
 
       {:ok, first, state} = CallAdapter.stream_init(module, opts, context)

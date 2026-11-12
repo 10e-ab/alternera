@@ -121,7 +121,16 @@ defmodule AlterneraProxy.Pipelines.ErrorDetailOverrideTest do
     assert inner(result) == @at_none
   end
 
-  test "applies to the pipelines inside, and the earliest pipeline's wins", ctx do
+  test "applies to the pipelines inside", ctx do
+    outer = pipeline(ctx.tenant, "outer", %{on_receive: [configure("pipeline")], continue: true})
+    inner_pipeline = pipeline(ctx.tenant, "inner", %{on_receive: [@fail]})
+
+    result = cascade(ctx.tenant, [outer, inner_pipeline])
+
+    assert %{"pipeline" => "inner", "step" => %{"id" => "check"}} = inner(result)
+  end
+
+  test "the inner pipeline's level wins over the outer one's", ctx do
     outer = pipeline(ctx.tenant, "outer", %{on_receive: [configure("pipeline")], continue: true})
 
     inner_pipeline =
@@ -129,7 +138,7 @@ defmodule AlterneraProxy.Pipelines.ErrorDetailOverrideTest do
 
     result = cascade(ctx.tenant, [outer, inner_pipeline])
 
-    assert %{"pipeline" => "inner", "step" => %{"id" => "check"}} = inner(result)
+    assert inner(result) == @at_none
   end
 
   test "the error.answer an On error reads is at the step's level", ctx do
