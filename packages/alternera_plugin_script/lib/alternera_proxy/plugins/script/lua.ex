@@ -659,7 +659,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
 
       {:lua_error, {:script_fail, type, message, status}, st} ->
-        {:error, {:script_fail, type, StoreApi.scrub(message, st), status}}
+        {:error,
+         {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
 
       {:lua_error, {:store_error, type, message}, st} ->
         {:error, {:store_error, type, StoreApi.scrub(message, st)}}
@@ -978,7 +979,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
 
       {:lua_error, {:script_fail, type, message, status}, st} ->
-        {:error, {:script_fail, type, StoreApi.scrub(message, st), status}}
+        {:error,
+         {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
 
       {:lua_error, {:store_error, type, message}, st} ->
         {:error, {:store_error, type, StoreApi.scrub(message, st)}}
@@ -1104,7 +1106,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
 
       {:lua_error, {:script_fail, type, message, status}, st} ->
-        {:error, {:script_fail, type, StoreApi.scrub(message, st), status}}
+        {:error,
+         {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
 
       {:lua_error, {:store_error, type, message}, st} ->
         {:error, {:store_error, type, StoreApi.scrub(message, st)}}

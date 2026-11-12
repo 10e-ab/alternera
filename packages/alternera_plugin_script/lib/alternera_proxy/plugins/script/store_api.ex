@@ -282,6 +282,21 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     end
   end
 
+  @doc """
+  The error type a script gave `fail()`, or `"failed"` (its default) when
+  the type holds a text this run read from a store marked secret, or the
+  run read more than #{@max_scrubbed_texts} of them: a type is matched by
+  name, so it cannot hold a placeholder, and keeping it would show the
+  value.
+  """
+  @spec scrub_type(String.t(), tuple()) :: String.t()
+  def scrub_type(type, st) when is_binary(type) do
+    case :luerl.get_private(@secret_texts, st) do
+      :overflow -> "failed"
+      texts -> if Enum.any?(texts, &String.contains?(type, &1)), do: "failed", else: type
+    end
+  end
+
   defp add_texts(:overflow, _value), do: :overflow
 
   defp add_texts(texts, value) do

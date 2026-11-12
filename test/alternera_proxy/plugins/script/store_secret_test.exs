@@ -200,6 +200,33 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
       assert result.error.message == "token #{StepVars.secret_placeholder()} was refused"
     end
 
+    test "a fail() type holding a value read falls back to failed", %{tenant: t} do
+      :ok =
+        Store.put(t, {:named, "tokens"}, "slug", "tok-abcd1234", limits: Store.Limits.new(%{}))
+
+      source = """
+      local v = store.get("tokens", "slug")
+      fail(v, "refused", 401)
+      """
+
+      result = run(t, [script("s", source, [])])
+      assert result.error.type == "failed"
+      assert result.error.status == 401
+      refute inspect(result.error) =~ "abcd1234"
+
+      # A type that holds nothing read stays as it was.
+      kept =
+        run(t, [
+          script(
+            "k",
+            ~s[local v = store.get("tokens", "slug")\nfail("unauthorized", "no", 401)],
+            []
+          )
+        ])
+
+      assert kept.error.type == "unauthorized"
+    end
+
     test "two values that overlap: the longer is replaced whole", %{tenant: t} do
       # "s3cr3t" is inside "s3cr3t-partner-token".
       :ok =

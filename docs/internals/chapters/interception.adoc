@@ -4318,7 +4318,10 @@ booleans, shorter strings and a value the script changed before it
 reached the message are not found. The texts are a set in the Luerl
 state; past 1,000 of them the set is dropped and a scrubbed message is
 withheld whole, which bounds a record script that lists a large secret
-store per record. That covers the step's error, the
+store per record. A `fail()` type that holds one of the texts, or any
+type once the set is dropped, becomes `failed`, the type's default
+(`Script.StoreApi.scrub_type/2`): a type is matched by name and cannot
+hold the placeholder. That covers the step's error, the
 execution record, the error answer and the Script step's log line,
 which all carry the same message. A header or body either step writes
 is the exchange's, redacted by the tenant's rules for it, not by the
