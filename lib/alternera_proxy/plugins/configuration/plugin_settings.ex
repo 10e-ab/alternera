@@ -114,23 +114,27 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
 
   @doc """
   The texts of `plugins` that take tenant-variable references, each with
-  the kind its field allows and where it is (`[id, key]`): the kind the plugin's own `templates/1` gives
-  the value in that field, `:plain` where it lists none (a value that may
-  go to the client).
+  the kind its field allows and where it is (`[id, key]`). Every text in a
+  value counts, the ones inside a list or a map too, so a reference
+  anywhere in it is checked at save. Its kind is the one the plugin's own
+  `templates/1` gives that text in the field, `:plain` where it lists none
+  (a value that may go to the client).
   """
   @spec templates(t()) :: [{String.t(), :plain | :secret, [String.t()]}]
   def templates(plugins) do
     for {id, values} <- plugins,
         {:ok, module} <- [PluginRegistry.fetch(id)],
         {key, value} <- values,
-        is_binary(value) do
-      kind =
-        module.templates(%{key => value})
-        |> Enum.find_value(:plain, fn {text, kind} -> text == value && kind end)
-
-      {value, kind, [id, key]}
+        kinds = Map.new(module.templates(%{key => value})),
+        text <- texts(value) do
+      {text, Map.get(kinds, text, :plain), [id, key]}
     end
   end
+
+  defp texts(text) when is_binary(text), do: [text]
+  defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
+  defp texts(map) when is_map(map), do: map |> Map.values() |> Enum.flat_map(&texts/1)
+  defp texts(_other), do: []
 
   @doc "One line per plugin, for the step's description."
   @spec describe(t()) :: [String.t()]

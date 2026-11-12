@@ -192,6 +192,15 @@ defmodule AlterneraProxy.Pipelines.PluginSettingsFillTest do
       settings = %{"plugins" => %{"respond" => %{"body" => "{{A}}"}}}
       assert {"{{A}}", :plain} in Configuration.templates(settings)
     end
+
+    test "lists the texts inside a list value too, so their references are checked" do
+      headers = [%{"name" => "X-Key", "value" => "{{secret.KEY}}"}]
+      settings = %{"plugins" => %{"respond" => %{"headers" => headers}}}
+
+      texts = Enum.map(Configuration.templates(settings), &elem(&1, 0))
+      assert "{{secret.KEY}}" in texts
+      assert "X-Key" in texts
+    end
   end
 
   test "merge_directives merges plugin_settings per plugin and per key" do
