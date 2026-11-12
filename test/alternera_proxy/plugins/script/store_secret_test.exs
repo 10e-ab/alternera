@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
-  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.ScriptStep
   alias AlterneraProxy.TestHelpers
 
@@ -350,8 +350,8 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
 
       {result, log} =
         with_log(fn ->
-          with {:ok, _out, state} <- Script.stream_chunk(~s([{"ok":1},{"bad":true}]), state),
-               do: Script.stream_finish(state)
+          with {:ok, _out, state} <- CallAdapter.stream_chunk(~s([{"ok":1},{"bad":true}]), state),
+               do: CallAdapter.stream_finish(state)
         end)
 
       assert {:error, :script_error, message} = result
