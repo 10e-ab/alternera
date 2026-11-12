@@ -41,10 +41,12 @@ element is decoded with `JsonPath.decode/1` and mapped by
 `Mapper.element/2`, the held path's own functions, so the output is the
 same bytes. The filter sends `[` once the opening bracket is read, `,`
 between elements and `]` at the end. A body whose first byte that is not
-whitespace is not `[` goes on as it came (summary `skipped:
-"each_not_an_array"`, or `"not_json"` for an empty one), as the held path
-skips it. An element that does not decode, an empty element, text after
-the array and a body that ends inside it fail the step with
+whitespace is not `[` goes on as it came, as the held path skips it:
+`finish/1` answers `{:skip, last, reason}`, and the runner records the
+step as skipped with the summary `reason: "each_not_an_array"`, or
+`"not_json"` for an empty body (`Pipelines.Runner.stream_outcomes/2`).
+An element that does not decode, an empty element, text after the array
+and a body that ends inside it fail the step with
 `{:error, :malformed_body, message}`, the message naming the scanner's
 reason (`element_not_json` for an element that does not decode).
 
