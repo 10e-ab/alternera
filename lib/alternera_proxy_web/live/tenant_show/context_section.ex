@@ -38,6 +38,15 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   `GuideTopic.max_bytes/0`); a tenant's guide is edited, turned off and
   deleted on its row.
 
+  **Plugin notes** (`Assistant.PluginNote`, through
+  `Assistant.PluginNotes`): each plugin's topic row has **Notes** beside
+  Edit, with the note's size against the room the topic leaves in its
+  budget (`Mcp.PipelineGuide.note_room/2`) and a **Has notes** badge. The
+  note is added under "In this tenant" after the topic as the tenant reads
+  it, shipped or edited; an empty save deletes it, as **Delete notes**
+  does. A note for a plugin not installed here is kept and listed under
+  the table, where it can be read and deleted.
+
   **Notes** (`Assistant.TenantConfig`, `notes`) are added to the end of the
   system prompt in every conversation in the tenant
   (`PageContext.notes_block/1`). Tenant admins (and super admins with
@@ -60,6 +69,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   alias AlterneraProxy.Assistant.GuideTopic
   alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Assistant.PluginNotes
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Mcp.ContextReport
@@ -81,6 +91,8 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
      |> assign(:notes, nil)
      |> assign(:form_error, nil)
      |> assign(:guide, nil)
+     |> assign(:note_editor, nil)
+     |> assign(:note_rows, %{})
      |> assign(:guide_max, GuideTopic.max_bytes())
      |> assign(:notes_max, TenantConfig.notes_max_bytes())}
   end
@@ -107,6 +119,7 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         |> assign(:editor, nil)
         |> assign(:form_error, nil)
         |> assign(:guide, nil)
+        |> assign(:note_editor, nil)
         |> assign_notes_form(notes || "", [])
         |> build_report()
       end
@@ -153,6 +166,129 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
 
   def handle_event("cancel_edit", _params, socket) do
     {:noreply, socket |> assign(:open, nil) |> assign(:editor, nil)}
+  end
+
+  ## Events: plugin notes
+
+  def handle_event("edit_note", %{"id" => id}, socket) do
+    with_edit_rights(socket, "edit the notes of #{id}", fn ->
+      case find_part(socket, id) do
+        %{plugin: plugin_id} = part when is_binary(plugin_id) ->
+          {:noreply,
+           socket
+           |> assign(:open, {id, :notes})
+           |> assign(:note_editor, %{part: part, error: nil})
+           |> assign_note_form(part.note || "", [])}
+
+        _no_plugin ->
+          Logger.warning(
+            "[TenantShow.ContextSection] notes of a part that is no plugin's topic: #{inspect(id)}"
+          )
+
+          {:noreply, socket}
+      end
+    end)
+  end
+
+  def handle_event("cancel_note", _params, socket) do
+    {:noreply, socket |> assign(:open, nil) |> assign(:note_editor, nil)}
+  end
+
+  def handle_event("validate_note", %{"note" => %{"text" => text}}, socket) do
+    case socket.assigns.note_editor do
+      nil ->
+        {:noreply, socket}
+
+      note_editor ->
+        {:noreply,
+         socket |> assign(:note_editor, %{note_editor | error: nil}) |> assign_note_form(text, [])}
+    end
+  end
+
+  def handle_event("save_note", %{"note" => %{"text" => text}}, socket) do
+    with_edit_rights(socket, "save plugin notes", fn ->
+      case socket.assigns.note_editor do
+        nil ->
+          {:noreply, socket}
+
+        %{part: part} = note_editor ->
+          %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+          case PluginNotes.put(tenant_id, part.plugin, text, user, part.note_room) do
+            {:ok, saved} ->
+              Logger.info(
+                "[TenantShow.ContextSection] notes on plugin #{part.plugin} of tenant " <>
+                  "#{tenant_id} #{if saved, do: "saved", else: "deleted"} by #{user.id}"
+              )
+
+              socket =
+                socket
+                |> assign(:open, nil)
+                |> assign(:note_editor, nil)
+                |> build_report()
+
+              message =
+                if saved,
+                  do: "Notes on #{part.plugin} saved: #{size(byte_size(text))}.",
+                  else: "Notes on #{part.plugin} deleted."
+
+              {:noreply, notify(socket, {:success, message})}
+
+            {:error, error} ->
+              Logger.error(
+                "[TenantShow.ContextSection] notes on plugin #{part.plugin} of tenant " <>
+                  "#{tenant_id} not saved for #{user.id}: #{inspect(error)}"
+              )
+
+              {field_errors, other} = split_errors(error, :text)
+
+              {:noreply,
+               socket
+               |> assign(:note_editor, %{note_editor | error: other})
+               |> assign_note_form(text, field_errors)}
+          end
+      end
+    end)
+  end
+
+  # Delete notes: from a topic's editor, or on the row of a plugin not
+  # installed here.
+  def handle_event("delete_note", %{"plugin" => plugin_id}, socket) do
+    with_edit_rights(socket, "delete the notes on #{plugin_id}", fn ->
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+      case PluginNotes.delete(tenant_id, plugin_id, user) do
+        :ok ->
+          Logger.info(
+            "[TenantShow.ContextSection] notes on plugin #{plugin_id} of tenant #{tenant_id} " <>
+              "deleted by #{user.id}"
+          )
+
+          socket =
+            socket
+            |> assign(:open, nil)
+            |> assign(:note_editor, nil)
+            |> build_report()
+
+          {:noreply, notify(socket, {:success, "Notes on #{plugin_id} deleted."})}
+
+        {:error, error} ->
+          Logger.error(
+            "[TenantShow.ContextSection] notes on plugin #{plugin_id} of tenant #{tenant_id} " <>
+              "not deleted for #{user.id}: #{inspect(error)}"
+          )
+
+          {:noreply,
+           notify(
+             socket,
+             {:error, "Notes on #{plugin_id} were not deleted: #{ErrorMessage.human(error)}"}
+           )}
+      end
+    end)
+  end
+
+  def handle_event("toggle_orphan_note", %{"plugin" => plugin_id}, socket) do
+    {:noreply, toggle(socket, {"orphan:" <> plugin_id, :text})}
   end
 
   def handle_event("validate_part", %{"override" => %{"text" => text}}, socket) do
@@ -663,8 +799,25 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         available: &McpNormalizeInput.available_tools/1
       )
 
+    # Who saved each note, and the notes on plugins not installed here
+    # (no topic row carries them).
+    note_rows =
+      case PluginNotes.list(tenant_id) do
+        {:ok, rows} -> Map.new(rows, &{&1.plugin_id, &1})
+        # Logged by `PluginNotes.list/1`; the rows' notes still show.
+        {:error, _error} -> %{}
+      end
+
+    topic_plugins =
+      for %{plugin: id} when is_binary(id) <- report.guide, into: MapSet.new(), do: id
+
     socket
     |> assign(:report, report)
+    |> assign(:note_rows, note_rows)
+    |> assign(
+      :orphan_notes,
+      note_rows |> Map.values() |> Enum.reject(&MapSet.member?(topic_plugins, &1.plugin_id))
+    )
     |> assign(:every_request_parts, report.every_request ++ List.wrap(report.notes))
     |> assign(:overridden, Enum.count(all_parts(report), &(&1.status in [:modified, :stale])))
     |> assign(:stale, Enum.count(all_parts(report), &(&1.status == :stale)))
@@ -733,6 +886,8 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
 
   # One row open at a time; the same request on the open row closes it.
   defp toggle(socket, open) do
+    socket = assign(socket, :note_editor, nil)
+
     if socket.assigns.open == open,
       do: socket |> assign(:open, nil) |> assign(:editor, nil),
       else: socket |> assign(:open, open) |> assign(:editor, nil)
@@ -742,12 +897,21 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
 
   defp assign_editor_form(socket, text, errors) do
     editor = socket.assigns.editor
-    max = ContextOverrides.max_bytes(editor.part.part)
+    # A plugin's topic shares its budget with the tenant's note on it.
+    max = ContextOverrides.max_bytes(editor.part.part, socket.assigns.tenant_id)
 
     socket
     |> assign(:editor_form, to_form(%{"text" => text}, as: :override, errors: errors))
     |> assign(:editor_bytes, byte_size(text))
     |> assign(:editor_max, max)
+  end
+
+  ## The plugin notes form
+
+  defp assign_note_form(socket, text, errors) do
+    socket
+    |> assign(:note_form, to_form(%{"text" => text}, as: :note, errors: errors))
+    |> assign(:note_bytes, byte_size(text))
   end
 
   ## The notes form
@@ -844,6 +1008,14 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   attr :editor_bytes, :integer, default: 0
   attr :editor_max, :any, default: nil
   attr :tools, :list, default: nil, doc: "the tools, listed under the tool list's row"
+  attr :note_editor, :any, default: nil
+  attr :note_form, :any, default: nil
+  attr :note_bytes, :integer, default: 0
+
+  attr :note_rows, :map,
+    default: %{},
+    doc: "the tenant's plugin notes by plugin id, who saved each"
+
   attr :target, :any, required: true
 
   defp parts_table(assigns) do
@@ -898,6 +1070,15 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
                 >
                   Modified, shipped text changed
                 </.alternera_badge>
+                <.alternera_badge
+                  :if={is_binary(part.note)}
+                  id={"context-part-noted-#{dom_id(part.id)}"}
+                  color="purple"
+                  class="ml-1"
+                  title="This tenant's notes are added to the end of this topic"
+                >
+                  Has notes
+                </.alternera_badge>
               </td>
               <.size_cells part={part} />
               <td class="text-right whitespace-nowrap">
@@ -935,6 +1116,15 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
                     />
                   <% :compare -> %>
                     <.comparison part={part} can_edit?={@can_edit?} target={@target} />
+                  <% :notes -> %>
+                    <.note_editor
+                      part={part}
+                      note_editor={@note_editor}
+                      form={@note_form}
+                      bytes={@note_bytes}
+                      saved={Map.get(@note_rows, part.plugin)}
+                      target={@target}
+                    />
                   <% :tools -> %>
                     <div id="context-tools">
                       <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
@@ -1295,6 +1485,24 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         Edit
       </button>
       <button
+        :if={@can_edit? and is_binary(@part.plugin)}
+        type="button"
+        id={"context-part-notes-#{dom_id(@part.id)}"}
+        phx-click="edit_note"
+        phx-value-id={@part.id}
+        phx-target={@target}
+        aria-expanded={to_string(@open == {@part.id, :notes})}
+        title={"This tenant's notes on #{@part.plugin}, added to the end of its topic, against the room the topic leaves in its budget"}
+        class="text-xs text-right whitespace-normal text-blue-600 hover:underline dark:text-blue-400"
+      >
+        <%!-- The size may wrap under the word, so the actions column stays
+              narrow enough for the table to fit a narrow window. --%>
+        Notes
+        <span class="whitespace-nowrap tabular-nums text-gray-500 dark:text-gray-300">
+          ({size(byte_size(@part.note || ""))} of {size(@part.note_room || 0)})
+        </span>
+      </button>
+      <button
         :if={@part.status in [:modified, :stale]}
         type="button"
         id={"context-part-compare-#{dom_id(@part.id)}"}
@@ -1401,6 +1609,189 @@ defmodule AlterneraProxyWeb.TenantShow.ContextSection do
         </.alternera_button>
       </div>
     </.form>
+    """
+  end
+
+  # The editor of the tenant's notes on a plugin: a textarea with the live
+  # size against the room the plugin's topic leaves in its budget; an
+  # empty save deletes the notes, as Delete notes does.
+  attr :part, :map, required: true
+  attr :note_editor, :map, required: true
+  attr :form, :any, required: true
+  attr :bytes, :integer, required: true
+  attr :saved, :any, default: nil, doc: "the stored note's row, with who saved it"
+  attr :target, :any, required: true
+
+  defp note_editor(assigns) do
+    room = assigns.part.note_room || 0
+    assigns = assign(assigns, room: room, over?: assigns.bytes > room)
+
+    ~H"""
+    <.form
+      for={@form}
+      id="context-note-form"
+      phx-change="validate_note"
+      phx-submit="save_note"
+      phx-target={@target}
+      class="space-y-3"
+    >
+      <.callout :if={@note_editor.error} id="context-note-error" kind={:error}>
+        {@note_editor.error}
+      </.callout>
+      <.callout id="context-note-info" kind={:info}>
+        Added to the end of the {@part.plugin} topic under "In this tenant", after the shipped text or your edit of it, so it never goes stale. The assistant reads it when it opens the topic; the guide's index marks {@part.plugin} as having notes. A topic turned off leaves its notes out.
+      </.callout>
+      <div>
+        <.input
+          field={@form[:text]}
+          type="textarea"
+          label={"Notes on #{@part.plugin} for the assistant"}
+          rows="8"
+          placeholder="Our upstreams need the X-Team header; use the shared api-key variable."
+          class="mt-2 block w-full font-mono text-xs"
+        />
+        <p
+          id="context-note-count"
+          class={[
+            "mt-1 text-xs tabular-nums",
+            if(@over?,
+              do: "text-rose-600 dark:text-rose-400 font-medium",
+              else: "text-gray-500 dark:text-gray-300"
+            )
+          ]}
+        >
+          {size(@bytes)} of {size(@room)} the topic leaves in its budget<span :if={@over?}>, {size(
+              @bytes - @room
+            )} over</span>; ~{delimit(
+            ContextReport.tokens(@bytes)
+          )} tokens when the topic is read.
+        </p>
+        <p
+          :if={@saved}
+          id="context-note-saved"
+          class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+        >
+          Last saved {Calendar.strftime(@saved.updated_at, "%Y-%m-%d %H:%M UTC")}{saved_by(@saved)}.
+        </p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <.alternera_button id="context-note-save" type="submit" variant="primary" size="sm">
+          Save notes
+        </.alternera_button>
+        <button
+          :if={@saved}
+          id="context-note-delete"
+          type="button"
+          phx-click="delete_note"
+          phx-value-plugin={@part.plugin}
+          phx-target={@target}
+          data-confirm={"Delete this tenant's notes on #{@part.plugin}? The assistant no longer reads them."}
+          class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+        >
+          Delete notes
+        </button>
+        <.alternera_button
+          id="context-note-cancel"
+          type="button"
+          variant="secondary"
+          size="sm"
+          phx-click="cancel_note"
+          phx-target={@target}
+        >
+          Cancel
+        </.alternera_button>
+      </div>
+    </.form>
+    """
+  end
+
+  # " by <name>" for a note a user saved; nothing when none is known.
+  defp saved_by(%{updated_by: %{name: name}}) when is_binary(name) and name != "",
+    do: " by #{name}"
+
+  defp saved_by(%{updated_by: %{email: email}}) when not is_nil(email), do: " by #{email}"
+  defp saved_by(_row), do: ""
+
+  # The tenant's notes on plugins not installed here: no topic serves them
+  # until the plugin is installed; each can be read and deleted.
+  attr :notes, :list, required: true
+  attr :open, :any, default: nil
+  attr :can_edit?, :boolean, required: true
+  attr :target, :any, required: true
+
+  defp orphan_notes(assigns) do
+    ~H"""
+    <div :if={@notes != []} id="context-orphan-notes" class="mt-4">
+      <p class="mb-2 text-xs text-gray-500 dark:text-gray-300">
+        Notes on plugins not installed here. They are kept, and served with the plugin's topic once it is installed.
+      </p>
+      <table id="context-orphan-notes-table" class="alternera-table alternera-table-plain text-sm">
+        <thead>
+          <tr>
+            <th>Plugin</th>
+            <th class="text-right">Size</th>
+            <th>Saved</th>
+            <th><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <%= for note <- @notes do %>
+            <tr id={"context-orphan-note-#{dom_id(note.plugin_id)}"}>
+              <td>
+                <span class="font-mono">{note.plugin_id}</span>
+                <.alternera_badge color="gray" class="ml-1">Not installed</.alternera_badge>
+              </td>
+              <td class="text-right tabular-nums" title={"#{delimit(byte_size(note.text))} bytes"}>
+                {size(byte_size(note.text))}
+              </td>
+              <td class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">
+                {Calendar.strftime(note.updated_at, "%Y-%m-%d %H:%M UTC")}{saved_by(note)}
+              </td>
+              <td class="text-right whitespace-nowrap">
+                <div class="flex flex-wrap justify-end gap-x-3 gap-y-1">
+                  <button
+                    type="button"
+                    id={"context-orphan-note-toggle-#{dom_id(note.plugin_id)}"}
+                    phx-click="toggle_orphan_note"
+                    phx-value-plugin={note.plugin_id}
+                    phx-target={@target}
+                    aria-expanded={to_string(@open == {"orphan:" <> note.plugin_id, :text})}
+                    class="text-xs text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {if @open == {"orphan:" <> note.plugin_id, :text}, do: "Hide", else: "Show"}
+                  </button>
+                  <button
+                    :if={@can_edit?}
+                    type="button"
+                    id={"context-orphan-note-delete-#{dom_id(note.plugin_id)}"}
+                    phx-click="delete_note"
+                    phx-value-plugin={note.plugin_id}
+                    phx-target={@target}
+                    data-confirm={"Delete this tenant's notes on #{note.plugin_id}?"}
+                    class="text-xs text-orange-700 hover:underline dark:text-orange-400"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              :if={@open == {"orphan:" <> note.plugin_id, :text}}
+              id={"context-orphan-note-open-#{dom_id(note.plugin_id)}"}
+            >
+              <td colspan="4" class="pb-3 max-w-0">
+                <.code_block
+                  id={"context-orphan-note-text-#{dom_id(note.plugin_id)}"}
+                  label={"Notes on #{note.plugin_id}"}
+                  title="Copy text"
+                  phx-no-format
+                >{note.text}</.code_block>
+              </td>
+            </tr>
+          <% end %>
+        </tbody>
+      </table>
+    </div>
     """
   end
 

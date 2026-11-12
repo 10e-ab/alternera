@@ -10,6 +10,8 @@ defmodule AlterneraProxy.Application.ExportImportHooks do
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ContextSwitch.Item
   alias AlterneraProxy.Assistant.MigrationGuides
+  alias AlterneraProxy.Assistant.PluginNotes
+  alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.RecipeCheck
 
   @impl true
@@ -38,6 +40,13 @@ defmodule AlterneraProxy.Application.ExportImportHooks do
   @impl true
   def import_guide_topics(topics, tenant_id, actor),
     do: MigrationGuides.import(tenant_id, topics, actor)
+
+  @impl true
+  defdelegate plugin_notes(tenant_id), to: PluginNotes, as: :list
+
+  @impl true
+  def import_plugin_notes(notes, tenant_id, actor),
+    do: PluginNotes.import(tenant_id, notes, actor, &PipelineGuide.note_room(tenant_id, &1))
 
   @impl true
   defdelegate import_recipe_create(attrs, tenant_id, actor),

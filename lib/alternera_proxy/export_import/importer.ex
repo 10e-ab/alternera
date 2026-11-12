@@ -637,6 +637,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # Not a Tenant group either: the tenant's own guide topics
   # (`Assistant.GuideTopic`), by slug, written through the hooks.
   @assistant_guides_section "assistant_guides"
+  # Nor this: the tenant's notes for the assistant per plugin
+  # (`Assistant.PluginNote`), by plugin id, written through the hooks
+  # (format version 12).
+  @plugin_notes_section "assistant_plugin_notes"
 
   # `:leave_out_settings`: `"<section>"` leaves a section of the settings
   # block out, `"<section>.<field>"` one field of it, which then stays as
@@ -654,7 +658,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
             [
               @assistant_section,
               @switches_section,
-              @assistant_guides_section | @settings_sections
+              @assistant_guides_section,
+              @plugin_notes_section | @settings_sections
             ],
             &section_kept?(Map.get(settings, &1))
           )
@@ -711,7 +716,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         end ++
           assistant_changes(Map.get(settings, @assistant_section), tenant_id) ++
           switch_changes(Map.get(settings, @switches_section), tenant_id) ++
-          assistant_guides_changes(Map.get(settings, @assistant_guides_section), tenant_id)
+          assistant_guides_changes(Map.get(settings, @assistant_guides_section), tenant_id) ++
+          plugin_notes_changes(Map.get(settings, @plugin_notes_section), tenant_id)
 
       {:error, error} ->
         Logger.error(
@@ -894,6 +900,36 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp assistant_guides_changes(_none, _tenant_id), do: []
+
+  # The file's `assistant_plugin_notes` section (format version 12): the
+  # tenant's notes per plugin by plugin id, each against the one here (nil:
+  # none), a field each, so each can be left out. A note that reads the
+  # same is left out.
+  defp plugin_notes_changes(%{} = notes, tenant_id) do
+    here =
+      case Hooks.plugin_notes(tenant_id) do
+        {:ok, rows} -> Map.new(rows, &{&1.plugin_id, &1.text})
+        # Logged by the hook: every note is shown as new.
+        {:error, _error} -> %{}
+      end
+
+    fields =
+      notes
+      |> Enum.sort()
+      |> Enum.flat_map(fn
+        {plugin_id, %{"text" => text}} when is_binary(plugin_id) and is_binary(text) ->
+          if Map.get(here, plugin_id) == text,
+            do: [],
+            else: [%{field: plugin_id, from: Map.get(here, plugin_id), to: text}]
+
+        {plugin_id, _malformed} ->
+          [%{field: to_string(plugin_id), from: nil, to: nil}]
+      end)
+
+    [%{section: @plugin_notes_section, fields: fields}]
+  end
+
+  defp plugin_notes_changes(_none, _tenant_id), do: []
 
   # A topic as the preview compares and shows it: one text. A topic with no
   # platform (which the import refuses for a migration guide) shows none,
@@ -3035,6 +3071,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
         {updated, unchanged, errors}
       )
 
+    {updated, unchanged, errors} =
+      import_plugin_notes_section(
+        Map.get(settings, @plugin_notes_section),
+        tenant.id,
+        actor,
+        {updated, unchanged, errors}
+      )
+
     errors = Enum.reverse(errors)
 
     results
@@ -3204,6 +3248,56 @@ defmodule AlterneraProxy.ExportImport.Importer do
     do:
       {updated, unchanged,
        ["assistant_guides: expected an object, got #{describe(other)}" | errors]}
+
+  # The `assistant_plugin_notes` section, one group: its notes that differ
+  # from the tenant's for the same plugin are written through the hooks
+  # (`PluginNotes.import/4`, one transaction). The tenant's notes for the
+  # plugins the file does not name stay.
+  defp import_plugin_notes_section(nil, _tenant_id, _actor, acc), do: acc
+
+  defp import_plugin_notes_section(%{} = notes, tenant_id, actor, {updated, unchanged, errors}) do
+    {valid, malformed} =
+      Enum.reduce(notes, {[], []}, fn
+        {plugin_id, %{"text" => text}}, {ok, bad} when is_binary(plugin_id) and is_binary(text) ->
+          {[%{"plugin_id" => plugin_id, "text" => text} | ok], bad}
+
+        {plugin_id, _entry}, {ok, bad} ->
+          {ok, ["#{@plugin_notes_section} #{plugin_id}: a plugin note is a text" | bad]}
+      end)
+
+    errors = Enum.reverse(malformed) ++ errors
+
+    changed =
+      case plugin_notes_changes(notes, tenant_id) do
+        [%{fields: fields}] -> MapSet.new(fields, & &1.field)
+        _none -> MapSet.new()
+      end
+
+    case Enum.filter(Enum.reverse(valid), &MapSet.member?(changed, &1["plugin_id"])) do
+      [] ->
+        {updated, unchanged + 1, errors}
+
+      to_write ->
+        case Hooks.import_plugin_notes(to_write, tenant_id, actor) do
+          {:ok, _count} ->
+            {updated + 1, unchanged, errors}
+
+          # Logged by `PluginNotes.import/4`; one transaction.
+          {:error, plugin_id, error} ->
+            {updated, unchanged,
+             [
+               "#{@plugin_notes_section} #{plugin_id}: #{one_line(error)} " <>
+                 "(none of the section was written)"
+               | errors
+             ]}
+        end
+    end
+  end
+
+  defp import_plugin_notes_section(other, _tenant_id, _actor, {updated, unchanged, errors}),
+    do:
+      {updated, unchanged,
+       ["#{@plugin_notes_section}: expected an object, got #{describe(other)}" | errors]}
 
   # The human rendering of an Ash error spans several lines ("Value: 0" on
   # its own); the results list one line per group.

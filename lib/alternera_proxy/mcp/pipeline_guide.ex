@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.MigrationGuides
+  alias AlterneraProxy.Assistant.PluginNotes
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -746,7 +747,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   query take the tenant's own recipes too (`RecipeIndex`, slugs
   `tenant/<slug>`), and the core and every topic are served as the tenant
   edited them (`Assistant.ContextOverrides`, parts `guide:core` and
-  `guide:<topic>`, `part/1`). What `get_pipeline_guide` answers.
+  `guide:<topic>`, `part/1`). A plugin's topic ends with the tenant's
+  note for the plugin under "In this tenant" (`Assistant.PluginNotes`),
+  after the shipped text or the tenant's override of it, and the core's
+  index marks each plugin with a note "(has notes for this tenant)". What
+  `get_pipeline_guide` answers.
   """
   @spec guide(String.t() | nil, String.t() | nil, String.t() | nil) ::
           {:ok, String.t()} | {:error, String.t()}
@@ -763,14 +768,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
       part == "guide:core" ->
         # Without an edit of its own, the core's index leaves out the
-        # topics the tenant turned off; an edited core is served as written.
+        # topics the tenant turned off and marks the plugins it has notes
+        # for; an edited core is served as written, with a line naming
+        # those plugins after it.
         off = ContextOverrides.disabled_names(tenant_id, "guide:")
-        {:ok, ContextOverrides.text(tenant_id, part, core(off))}
+        noted = noted_plugins(tenant_id, off)
+
+        case ContextOverrides.get(tenant_id, part) do
+          nil -> {:ok, core(off, noted)}
+          %{text: text} -> {:ok, text <> noted_line(noted)}
+        end
 
       true ->
         case {shipped_guide(topic, query, tenant_id), part} do
           {{:ok, text}, part} when is_binary(part) ->
-            {:ok, ContextOverrides.text(tenant_id, part, text)}
+            {:ok, ContextOverrides.text(tenant_id, part, text) <> note_block(tenant_id, part)}
 
           {answer, _not_a_part} ->
             answer
@@ -779,6 +791,60 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   end
 
   def guide(topic, query, tenant_id), do: shipped_guide(topic, query, tenant_id)
+
+  @doc """
+  What the tenant's note adds to the topic of part `part`
+  (`Assistant.PluginNotes.block/1`): the note of an installed plugin
+  whose topic it is, nothing for any other part.
+  """
+  @spec note_block(String.t() | nil, String.t() | nil) :: String.t()
+  def note_block(tenant_id, "guide:" <> id) when is_binary(tenant_id) do
+    if shipped_plugin(id),
+      do: PluginNotes.block(ContextOverrides.plugin_note(tenant_id, id)),
+      else: ""
+  end
+
+  def note_block(_tenant_id, _part), do: ""
+
+  @doc """
+  The bytes the plugin's topic, as the tenant reads it without the note
+  (shipped or its override), leaves for the tenant's note on it in the
+  `guide_topic` budget (`Assistant.PluginNotes.room/1`). A plugin not
+  installed here has no topic: its note may take the whole room.
+  """
+  @spec note_room(String.t() | nil, String.t()) :: non_neg_integer()
+  def note_room(tenant_id, plugin_id) do
+    case shipped_plugin(plugin_id) do
+      nil ->
+        PluginNotes.room(0)
+
+      plugin ->
+        shipped = plugin_topic(plugin, plugin_id)
+
+        PluginNotes.room(
+          byte_size(ContextOverrides.text(tenant_id, "guide:" <> plugin_id, shipped))
+        )
+    end
+  end
+
+  # The installed plugins the tenant has notes for, without those whose
+  # topic it turned off.
+  defp noted_plugins(tenant_id, off) do
+    notes = ContextOverrides.plugin_notes(tenant_id)
+
+    plugin_ids()
+    |> Enum.filter(&Map.has_key?(notes, &1))
+    |> Enum.reject(&MapSet.member?(off, &1))
+    |> MapSet.new()
+  end
+
+  defp noted_line(noted) do
+    if Enum.empty?(noted),
+      do: "",
+      else:
+        "\nPlugins with notes for this tenant (read their topic): " <>
+          Enum.join(Enum.sort(noted), ", ") <> "\n"
+  end
 
   @doc """
   The part (`Assistant.ContextOverrides`) a tenant may edit `topic` as:
@@ -925,7 +991,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   # The core, its index without the topics in `off` (slugs, plugin ids and
   # `large-bodies` a tenant turned off). The shipped core, what an edit is
   # compared against, is `core/0`: the index whole.
-  defp core(off \\ MapSet.new()) do
+  defp core(off \\ MapSet.new(), noted \\ MapSet.new()) do
     [opening, sections | _rest] = String.split(format(), ~r/^(?=#### )/m)
 
     index =
@@ -941,7 +1007,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
         do: "",
         else: "- large-bodies: when a script streams a body, with a recipe\n"
 
-    plugin_ids = Enum.reject(plugin_ids(), &MapSet.member?(off, &1))
+    plugin_ids =
+      plugin_ids()
+      |> Enum.reject(&MapSet.member?(off, &1))
+      |> Enum.map(
+        &if(MapSet.member?(noted, &1), do: &1 <> " (has notes for this tenant)", else: &1)
+      )
 
     opening <>
       sections <>

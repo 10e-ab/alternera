@@ -150,7 +150,7 @@
   <div id="context-guide">
     <.alternera_section
       title="When read"
-      description="The pipeline guide's core, its topics and the line about the tenant's conventions reach the model only when it asks for them. The core and each topic can be edited for this tenant. A topic turned off is not served and leaves the core's list of topics; the core itself is always on, since it is that list."
+      description="The pipeline guide's core, its topics and the line about the tenant's conventions reach the model only when it asks for them. The core and each topic can be edited for this tenant, and a plugin's topic can take this tenant's notes on the plugin, added after it. A topic turned off is not served and leaves the core's list of topics; the core itself is always on, since it is that list."
     >
       <.parts_table
         id="context-guide-table"
@@ -161,6 +161,16 @@
         editor_form={assigns[:editor_form]}
         editor_bytes={assigns[:editor_bytes] || 0}
         editor_max={assigns[:editor_max]}
+        note_editor={@note_editor}
+        note_form={assigns[:note_form]}
+        note_bytes={assigns[:note_bytes] || 0}
+        note_rows={@note_rows}
+        target={@myself}
+      />
+      <.orphan_notes
+        notes={assigns[:orphan_notes] || []}
+        open={@open}
+        can_edit?={@can_edit?}
         target={@myself}
       />
     </.alternera_section>
