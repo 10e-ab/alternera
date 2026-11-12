@@ -81,6 +81,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
         }
       }
       |> mark_masked(scope)
+      |> Exporter.with_requires(pipelines, tenant.id)
 
     files = [{"meta.yaml", Exporter.to_yaml(meta)}]
 

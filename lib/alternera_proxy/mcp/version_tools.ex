@@ -313,6 +313,12 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         description "Apply the pipeline recipes the file contains (default true)"
       end
 
+      argument :variables, :map do
+        description "Tenant variables to fill in from the preview's `variables`: " <>
+                      ~s({"NAME": {"value": "...", "update": "true"}}; `update` only for a ) <>
+                      "differing plain one. An empty value leaves it missing."
+      end
+
       run fn input, context ->
         tenant_id = context.tenant
 
@@ -326,7 +332,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               include_tests: input.arguments.include_tests,
               include_pipelines: input.arguments.include_pipelines,
               include_settings: input.arguments.include_settings,
-              include_recipes: input.arguments.include_recipes
+              include_recipes: input.arguments.include_recipes,
+              variables: input.arguments[:variables]
             )
 
           :error ->

@@ -70,12 +70,19 @@ defmodule AlterneraProxyWeb.ImportController do
   parts of the file are applied. The
   default applies whatever the file contains — a tests-only archive carries
   no `settings.yaml`, so it changes no tenant setting either way.
+
+  `variables` fills in the tenant variables the preview's `variables` lists
+  as missing, of the other kind, or differing:
+  `{"NAME": {"value": "...", "update": "true"}}` (`update` only for a
+  differing plain one). An empty value leaves the item; the results'
+  `variables_left` says what is still missing.
   """
   def apply_import(conn, %{"tenant_id" => tenant_id} = params) do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
          {:ok, includes} <- include_opts(params) do
-      opts = [actor: conn.assigns[:current_user]] ++ includes
+      opts =
+        [actor: conn.assigns[:current_user], variables: variables_param(params)] ++ includes
 
       case Importer.apply_import(data, tenant_id, mode, opts) do
         {:ok, results} ->
@@ -100,6 +107,17 @@ defmodule AlterneraProxyWeb.ImportController do
 
     conn |> put_status(status) |> json(body)
   end
+
+  defp variables_param(%{"variables" => %{} = variables}), do: variables
+
+  defp variables_param(%{"variables" => json}) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{} = variables} -> variables
+      _other -> nil
+    end
+  end
+
+  defp variables_param(_params), do: nil
 
   defp parse_mode(mode_str) do
     case Importer.mode_from_string(mode_str) do

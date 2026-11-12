@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.VariableManifest
   alias Ash.Error.Changes.InvalidArgument
 
   @type result :: {:ok, map()} | {:error, term()}
@@ -39,15 +40,37 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     end
   end
 
-  @doc "One release."
+  @doc """
+  One release, with `variables`: each tenant variable its pipelines
+  reference against the tenant now (`status` present, differs, missing or
+  wrong_kind; a plain one with the value its file suggested and the value
+  here), and `may_read_other_variables`, the steps that may read variables
+  by a name nothing shows.
+  """
   @spec get(map(), map()) :: result()
   def get(%{id: id}, context) do
-    with {:ok, %{releases: releases}} <- list(%{}, context) do
-      case Enum.find(releases, &(&1.id == id)) do
-        nil -> Releases.get(context.tenant, id, context.actor)
-        release -> {:ok, release}
-      end
+    with {:ok, %{releases: releases}} <- list(%{}, context),
+         {:ok, release} <- Releases.get(context.tenant, id, context.actor),
+         {:ok, items, unseen} <- Releases.variable_check(release) do
+      shown = Enum.find(releases, &(&1.id == id)) || view(release, nil)
+
+      {:ok,
+       Map.merge(shown, %{
+         variables: Enum.map(items, &variable_view/1),
+         may_read_other_variables: unseen
+       })}
     end
+  end
+
+  defp variable_view(item) do
+    %{
+      name: item.name,
+      kind: item.kind,
+      status: item.status,
+      suggested_value: item.suggestion,
+      value_here: item.current,
+      used_in: item.used_in
+    }
   end
 
   @doc """
@@ -63,12 +86,29 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     end
   end
 
-  @doc "Makes a ready release live, over what is live now."
+  @doc """
+  Makes a ready release live, over what is live now. Refused while a tenant
+  variable its pipelines reference is missing or of the other kind; the
+  refusal names them (create them through the variables API, then try
+  again), and `get/2` lists them as `variables`.
+  """
   @spec activate(map(), map()) :: result()
   def activate(%{id: id}, context) do
-    with {:ok, tenant} <- controlled_tenant(context),
-         {:ok, release} <- Releases.activate(tenant, id, context.actor) do
-      {:ok, view(release, release.id)}
+    with {:ok, tenant} <- controlled_tenant(context) do
+      case Releases.activate(tenant, id, context.actor) do
+        {:ok, release} ->
+          {:ok, view(release, release.id)}
+
+        {:error, {:missing_variables, missing}} ->
+          {:error,
+           InvalidArgument.exception(
+             field: :variables,
+             message: "the release #{VariableManifest.missing_text(missing)}"
+           )}
+
+        {:error, _error} = failed ->
+          failed
+      end
     end
   end
 

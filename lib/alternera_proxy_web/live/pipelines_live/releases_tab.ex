@@ -29,6 +29,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.VariableManifest
+  alias AlterneraProxy.Testing.ManifestVariables
+  alias AlterneraProxyWeb.Components.VariableManifestForm
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench
@@ -44,6 +47,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      |> assign(:ready, [])
      |> assign(:add_to, nil)
      |> assign(:compare_with, "live")
+     |> assign(:variable_checks, %{})
+     |> assign(:variables_for, nil)
      |> assign(:added, [])
      |> assign(:call_graph, %{})
      |> assign(:proxy_user_filter, "")}
@@ -417,6 +422,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 <.alternera_badge :if={status(release, @current_id) == :ready} color="blue">
                   Ready
                 </.alternera_badge>
+                <.alternera_badge
+                  :if={missing_count(@variable_checks, release) > 0}
+                  id={"release-needs-variables-#{release.id}"}
+                  color="orange"
+                  title="Activate is refused until these tenant variables are defined"
+                >
+                  {needs_text(missing_count(@variable_checks, release))}
+                </.alternera_badge>
                 <.alternera_badge :if={status(release, @current_id) == :active} color="green">
                   Active
                 </.alternera_badge>
@@ -446,7 +459,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 >
                   Compare
                 </button>
-                <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control do %>
+                <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
+                         missing_count(@variable_checks, release) > 0 do %>
+                  <button
+                    type="button"
+                    id={"release-variables-#{release.id}"}
+                    phx-click="open_variables"
+                    phx-value-id={release.id}
+                    phx-target={@myself}
+                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                  >
+                    Activate…
+                  </button>
+                <% end %>
+                <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control and
+                         missing_count(@variable_checks, release) == 0 do %>
                   <button
                     type="button"
                     id={"release-activate-#{release.id}"}
@@ -501,6 +528,57 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           </tbody>
         </table>
       </.alternera_section>
+
+      <% panel = variables_panel(assigns) %>
+      <div :if={panel} id="release-variables-panel">
+        <.alternera_section
+          title={"Release #{panel.release.number} needs tenant variables"}
+          description="Its pipelines reference these. Activate is refused while any is missing or of the other kind; a differing value is yours to update or keep."
+        >
+          <VariableManifestForm.variables_form
+            id="release-variables-form"
+            items={panel.items}
+            unseen={panel.unseen}
+            submit="save_variables"
+            target={@myself}
+          >
+            <:actions>
+              <button
+                type="button"
+                id="release-variables-close"
+                phx-click="close_variables"
+                phx-target={@myself}
+                class="alternera-btn alternera-btn-outline mr-auto"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                id="release-variables-save"
+                class="alternera-btn alternera-btn-secondary"
+              >
+                Save variables
+              </button>
+              <button
+                type="button"
+                id="release-variables-activate"
+                phx-click="activate"
+                phx-value-id={panel.release.id}
+                phx-target={@myself}
+                disabled={VariableManifest.missing(panel.items) != []}
+                title={
+                  if VariableManifest.missing(panel.items) != [],
+                    do: "Fill in the missing variables first"
+                }
+                data-confirm={"Everyone gets release #{panel.release.number}'s pipelines. Activate?"}
+                class="alternera-btn alternera-btn-primary"
+              >
+                Activate
+              </button>
+            </:actions>
+          </VariableManifestForm.variables_form>
+        </.alternera_section>
+      </div>
     </div>
     """
   end
@@ -615,10 +693,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case Releases.activate(tenant, id, user) do
         {:ok, release} ->
-          socket |> put_flash(:info, "Release #{release.number} is live") |> load()
+          socket
+          |> assign(:variables_for, nil)
+          |> put_flash(:info, "Release #{release.number} is live")
+          |> load()
+
+        # The variables changed since the page was drawn: the forms open.
+        {:error, {:missing_variables, missing}} ->
+          socket
+          |> load()
+          |> assign(:variables_for, id)
+          |> put_flash(:error, "The release #{VariableManifest.missing_text(missing)}")
 
         {:error, _logged} ->
           put_flash(socket, :error, "The release could not be activated")
+      end
+    end)
+  end
+
+  def handle_event("open_variables", %{"id" => id}, socket),
+    do: {:noreply, socket |> assign(:variables_for, id) |> refresh_check(id)}
+
+  def handle_event("close_variables", _params, socket),
+    do: {:noreply, assign(socket, :variables_for, nil)}
+
+  def handle_event("save_variables", params, socket) do
+    with_write(socket, "save tenant variables", fn socket ->
+      %{tenant_id: tenant_id, current_user: user, variables_for: id} = socket.assigns
+      {items, _unseen} = Map.get(socket.assigns.variable_checks, id, {[], []})
+      writes = VariableManifest.writes(items, Map.get(params, "variables", %{}))
+      result = ManifestVariables.apply(tenant_id, user, writes)
+
+      socket = refresh_check(socket, id)
+
+      case result do
+        %{failed: []} when writes == [] ->
+          put_flash(socket, :info, "Nothing to save: every field is empty or unticked")
+
+        %{failed: []} ->
+          put_flash(socket, :info, "Variables saved")
+
+        %{failed: failed} ->
+          put_flash(
+            socket,
+            :error,
+            Enum.map_join(failed, "; ", &"#{&1.name} was not saved: #{&1.message}")
+          )
       end
     end)
   end
@@ -780,6 +900,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
     ready = Enum.filter(releases, &is_nil(&1.activated_at))
 
+    # Each ready release against the tenant's variables now: a badge, and
+    # the forms Activate offers (`Releases.variable_check/1`).
+    checks =
+      for release <- ready, into: %{} do
+        case Releases.variable_check(release) do
+          {:ok, items, unseen} -> {release.id, {items, unseen}}
+          {:error, _logged} -> {release.id, {[], []}}
+        end
+      end
+
     add_to =
       if Enum.any?(ready, &(&1.id == socket.assigns.add_to)),
         do: socket.assigns.add_to,
@@ -787,6 +917,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
     socket
     |> assign(:releases, releases)
+    |> assign(:variable_checks, checks)
     |> assign(:ready, ready)
     |> assign(:add_to, add_to)
     |> assign(:current_id, current && current.id)
@@ -808,6 +939,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
       :ready -> "What activating it changes"
       :active -> "What it changed"
       :earlier -> "What rolling back to it changes"
+    end
+  end
+
+  defp missing_count(checks, release) do
+    case Map.get(checks, release.id) do
+      {items, _unseen} -> length(VariableManifest.missing(items))
+      nil -> 0
+    end
+  end
+
+  defp needs_text(1), do: "Needs 1 variable"
+  defp needs_text(n), do: "Needs #{n} variables"
+
+  defp refresh_check(socket, id) do
+    with %{} = release <- Enum.find(socket.assigns.ready, &(&1.id == id)),
+         {:ok, items, unseen} <- Releases.variable_check(release) do
+      assign(
+        socket,
+        :variable_checks,
+        Map.put(socket.assigns.variable_checks, id, {items, unseen})
+      )
+    else
+      _gone_or_logged -> socket
+    end
+  end
+
+  # The open panel's release and its items, nil when none is open or the
+  # release is no longer ready.
+  defp variables_panel(%{variables_for: nil}), do: nil
+
+  defp variables_panel(%{variables_for: id, ready: ready, variable_checks: checks}) do
+    with %{} = release <- Enum.find(ready, &(&1.id == id)),
+         {items, unseen} <- Map.get(checks, id) do
+      %{release: release, items: items, unseen: unseen}
     end
   end
 

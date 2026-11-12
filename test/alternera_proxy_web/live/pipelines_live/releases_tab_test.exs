@@ -191,4 +191,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
 
     assert has_element?(view, "#pipelines-releases-proxy-users-none")
   end
+
+  test "Activate offers the forms while a variable is missing", ctx do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(
+      :update,
+      %{
+        before: [
+          %{
+            "id" => "set-header",
+            "plugin" => "rewrite",
+            "settings" => %{
+              "rewrites" => [%{"type" => "headers", "set" => %{"X-Region" => "{{REGION}}"}}]
+            }
+          }
+        ]
+      },
+      tenant: tenant.id,
+      actor: ctx.user
+    )
+    |> Ash.update!(tenant: tenant.id)
+
+    {:ok, ready} = Releases.create(tenant.id, ctx.user, pipeline_ids: [ctx.pipeline.id])
+    view = open(ctx.conn)
+
+    assert has_element?(view, "#release-needs-variables-#{ready.id}", "Needs 1 variable")
+    refute has_element?(view, "#release-activate-#{ready.id}")
+
+    view |> element("#release-variables-#{ready.id}") |> render_click()
+    assert has_element?(view, "#release-variables-form-status-REGION", "Missing")
+    assert has_element?(view, "#release-variables-activate[disabled]")
+
+    view
+    |> form("#release-variables-form", %{"variables" => %{"REGION" => %{"value" => "eu"}}})
+    |> render_submit()
+
+    refute has_element?(view, "#release-variables-activate[disabled]")
+    view |> element("#release-variables-activate") |> render_click()
+
+    assert has_element?(view, "#release-status-#{ready.id}", "Active")
+  end
 end

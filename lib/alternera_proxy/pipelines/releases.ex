@@ -46,6 +46,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
@@ -518,14 +519,82 @@ defmodule AlterneraProxy.Pipelines.Releases do
     })
   end
 
-  @doc "Makes a ready release live, over what is live now."
+  @doc """
+  Makes a ready release live, over what is live now. Refused with
+  `{:error, {:missing_variables, items}}` while a tenant variable its
+  pipelines reference is missing here or of the other kind
+  (`variable_check/1`): the steps would fail `unresolved_variable` on
+  live traffic. It checks the tenant as it is now, so a variable deleted
+  or renamed since the import counts too.
+  """
   @spec activate(Tenant.t(), String.t(), term()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def activate(%Tenant{} = tenant, release_id, actor) do
     with {:ok, release} <- get(tenant.id, release_id, actor),
+         :ok <- variables_ready(release),
          {:ok, activated} <- change_release(release, :activate, actor) do
       follow_compiled(tenant.id)
       clear_preview_target(tenant, release_id, actor)
       {:ok, activated}
+    end
+  end
+
+  @doc """
+  The tenant variables a release's pipelines reference
+  (`Pipelines.VariableManifest`), each against the tenant now, with the
+  plain values its file suggested when it was imported: `{:ok, items,
+  unseen}`, `unseen` the steps that may read variables by a name nothing
+  shows, or `{:error, reason}` (logged) when a pinned revision cannot be
+  read. A ready release is read at its selection; an activated one at its
+  `items`.
+  """
+  @spec variable_check(PipelineRelease.t()) ::
+          {:ok, [VariableManifest.item()], [VariableManifest.place()]} | {:error, term()}
+  def variable_check(%PipelineRelease{tenant_id: tenant_id} = release) do
+    held = if release.activated_at, do: release.items, else: release.selection
+
+    with {:ok, pipelines} <- held_pipelines(tenant_id, held || %{}) do
+      manifest = VariableManifest.of(pipelines)
+      items = VariableManifest.check(manifest, tenant_id, suggestions(release))
+      {:ok, items, manifest.unseen}
+    end
+  end
+
+  defp suggestions(%{imported_from: %{"variable_suggestions" => %{} = suggestions}}),
+    do: for({name, value} <- suggestions, is_binary(value), into: %{}, do: {name, value})
+
+  defp suggestions(_release), do: %{}
+
+  defp held_pipelines(tenant_id, held) do
+    Enum.reduce_while(held, {:ok, []}, fn {id, revision}, {:ok, acc} ->
+      case Revisions.fetch_whole(tenant_id, id, revision) do
+        {:ok, pipeline, _saved_at} ->
+          {:cont, {:ok, [pipeline | acc]}}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to read pipeline #{id} at revision #{revision} for its variables: " <>
+              inspect(error)
+          )
+
+          {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp variables_ready(release) do
+    with {:ok, items, _unseen} <- variable_check(release) do
+      case VariableManifest.missing(items) do
+        [] ->
+          :ok
+
+        missing ->
+          Logger.warning(
+            "Release #{release.number} of tenant #{release.tenant_id} not activated: it " <>
+              VariableManifest.missing_text(missing)
+          )
+
+          {:error, {:missing_variables, missing}}
+      end
     end
   end
 

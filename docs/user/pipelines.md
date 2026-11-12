@@ -4422,7 +4422,16 @@ holds already moves to its saved revision. On a ready release:
 
 - **Activate** puts its pipelines live together, over what is live; a
   pipeline it does not hold keeps its released revision, so two
-  releases made side by side do not undo each other.
+  releases made side by side do not undo each other. It is refused while
+  a [tenant variable](#tenant-variables-and-secrets) the release's
+  pipelines reference is missing here or of the other kind, checked as
+  the tenant is at that moment, so a variable deleted or renamed since
+  counts too: the release is marked **Needs N variable(s)** and its
+  button reads **Activate…**, which opens the same forms as an
+  [import's Variables
+  step](import-export.md#the-variables-step). **Save variables** creates
+  or updates what you filled in; **Activate** there turns on once nothing
+  is missing.
 - **Export** downloads it as one file at the pinned revisions; [moving
   a release to another
   environment](import-export.md#moving-a-release-to-another-environment)
@@ -4452,6 +4461,11 @@ sides** turns it round. The comparison reads from the top down:
   priority moved them. Private pipelines, which only a Call runs, have a
   row of their own. A request also runs what a wider pattern matches
   (`*.example.com`, `*`), which has its own row;
+- **Tenant variables**, when a side is a release whose pipelines
+  reference any: each variable with the release's value (for an imported
+  release, a plain one's value where it was exported), the value here
+  and whether it is defined, missing, of the other kind or differs. It
+  is information; only a missing or wrong-kind one stops **Activate**;
 - **Pipelines**: a line per pipeline that differs, with its revisions and
   how many steps were added, changed or removed. Open one for its steps
   (marked as History marks them), its settings old and new, and its host,

@@ -2362,6 +2362,23 @@ to `Importer.validate/3` and `Importer.apply_import/4` as `:leave_out` and
 the mode or Keep this environment's access changes what the file would
 write. Only a release refuses Apply with every pipeline left out.
 
+When the preview's `:variables` hold an item that is not present
+(`VariableManifest.attention?/1`) and pipelines are included, Apply moves to
+a Variables step first (`:variables` in the page's `@step`), drawn by
+`Components.VariableManifestForm.variables_form/1`: a field per missing or
+wrong-kind variable (a plain one filled with the file's suggestion, a
+secret one a password field), both values and an unticked Update for a
+differing plain one, and the Script steps that may read other variables.
+**Save variables and import** hands the form's `variables` params to
+`Importer.apply_import/4`; **Skip and import** hands none. The Releases tab
+checks each ready release on load (`Releases.variable_check/1`): one with
+an item missing gets a Needs badge and an **Activate…** button that opens
+the same form in a panel, whose Save writes through
+`Testing.ManifestVariables` and checks again, and whose Activate is
+enabled once nothing is missing; an Activate the gate refuses opens the
+panel too. `Workbench.ReleaseCompareItem` shows the release side's items as
+a read-only table.
+
 The file's tests and settings take ticks of their own
 (`ImportLive.RecordPick`, two `MapSet`s in the LiveView): `:leave_out_tests`
 holds test keys (`Importer.pick_key/2`, made unique in the file's order

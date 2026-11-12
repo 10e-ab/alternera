@@ -4,6 +4,8 @@ defmodule AlterneraProxyWeb.ImportLive do
   require Logger
 
   alias AlterneraProxy.ExportImport.Importer
+  alias AlterneraProxy.Pipelines.VariableManifest
+  alias AlterneraProxyWeb.Components.VariableManifestForm
   alias AlterneraProxyWeb.Components.VersionDiff
   alias AlterneraProxyWeb.ImportLive.PipelinePick
   alias AlterneraProxyWeb.ImportLive.RecordPick
@@ -204,7 +206,15 @@ defmodule AlterneraProxyWeb.ImportLive do
           <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
           <span class={step_class(@step, :preview)}>2. Preview</span>
           <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
-          <span class={step_class(@step, :results)}>3. Results</span>
+          <%= if variables_step?(assigns) do %>
+            <span id="import-step-variables" class={step_class(@step, :variables)}>
+              3. Variables
+            </span>
+            <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+            <span class={step_class(@step, :results)}>4. Results</span>
+          <% else %>
+            <span class={step_class(@step, :results)}>3. Results</span>
+          <% end %>
         </div>
 
         <%!-- Error display --%>
@@ -642,6 +652,7 @@ defmodule AlterneraProxyWeb.ImportLive do
               </button>
               <button
                 type="button"
+                id="import-apply"
                 phx-click="apply_import"
                 disabled={!@preview.valid or PipelinePick.nothing_kept?(@pipeline_pick)}
                 title={
@@ -653,9 +664,54 @@ defmodule AlterneraProxyWeb.ImportLive do
                 }
                 class="alternera-btn alternera-btn-primary"
               >
-                Apply Import
+                {if variables_step?(assigns), do: "Next: Variables", else: "Apply Import"}
               </button>
             </div>
+          </div>
+        <% end %>
+
+        <%!-- Step 3 of 4: the tenant variables the pipelines need, as
+              forms; skipping imports without them. --%>
+        <%= if @step == :variables && @preview do %>
+          <div id="import-variables" class="alternera-card p-6">
+            <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-1">
+              Variables
+            </h2>
+            <p class="mb-4 text-sm text-gray-600 dark:text-gray-300">
+              {variables_intro(@preview)}
+            </p>
+            <VariableManifestForm.variables_form
+              id="import-variables-form"
+              items={@preview.variables}
+              unseen={@preview[:unseen_variables] || []}
+              submit="import_with_variables"
+            >
+              <:actions>
+                <button
+                  type="button"
+                  id="import-variables-back"
+                  phx-click="back_to_preview"
+                  class="alternera-btn alternera-btn-outline mr-auto"
+                >
+                  &larr; Back
+                </button>
+                <button
+                  type="button"
+                  id="import-variables-skip"
+                  phx-click="skip_variables"
+                  class="alternera-btn alternera-btn-secondary"
+                >
+                  Skip and import
+                </button>
+                <button
+                  type="submit"
+                  id="import-variables-save"
+                  class="alternera-btn alternera-btn-primary"
+                >
+                  Save variables and import
+                </button>
+              </:actions>
+            </VariableManifestForm.variables_form>
           </div>
         <% end %>
 
@@ -778,10 +834,64 @@ defmodule AlterneraProxyWeb.ImportLive do
               </div>
             </div>
 
+            <% written = @results[:variables] || %{created: [], updated: [], failed: []} %>
+            <div
+              :if={written.created != [] or written.updated != [] or written.failed != []}
+              id="import-results-variables"
+              class="mt-4 text-sm text-gray-700 dark:text-gray-300 space-y-1"
+            >
+              <p :if={written.created != []}>
+                Variables created: {Enum.join(written.created, ", ")}
+              </p>
+              <p :if={written.updated != []}>
+                Variables updated: {Enum.join(written.updated, ", ")}
+              </p>
+              <ul
+                :if={written.failed != []}
+                id="import-results-variables-failed"
+                class="list-disc pl-5 text-xs text-red-700 dark:text-red-300"
+              >
+                <li :for={failure <- written.failed}>
+                  {failure.name} was not saved: {failure.message}
+                </li>
+              </ul>
+            </div>
+            <.callout
+              :if={(@results[:variables_left] || []) != []}
+              id="import-results-variables-left"
+              kind={:warning}
+              class="mt-6"
+            >
+              <:title>
+                {if @results[:release],
+                  do: "Release #{@results.release} is not ready to activate",
+                  else: "Variables still missing"}
+              </:title>
+              {if @results[:release],
+                do:
+                  "Activate is refused until these tenant variables are defined here, as the pipelines reference them:",
+                else: "The steps that reference these fail until they are defined here:"}
+              <span class="font-mono">
+                {Enum.map_join(@results.variables_left, ", ", &VariableManifest.reference/1)}
+              </span>
+              <span :if={@results[:release]}>
+                It waits as Ready on the
+                <.link navigate={~p"/pipelines?pipelines_tab=releases"} class="underline">
+                  Releases
+                </.link>
+                tab, where Activate offers the same forms.
+              </span>
+            </.callout>
+
             <.callout :if={@results[:release_error]} kind={:error} class="mt-6">
               {@results.release_error}
             </.callout>
-            <.callout :if={@results[:release]} id="import-release-ready" kind={:success} class="mt-6">
+            <.callout
+              :if={@results[:release] && (@results[:variables_left] || []) == []}
+              id="import-release-ready"
+              kind={:success}
+              class="mt-6"
+            >
               Release {@results.release} is ready. Preview and activate it on the
               <.link navigate={~p"/pipelines?pipelines_tab=releases"} class="underline">Releases</.link>
               tab.
@@ -1015,7 +1125,29 @@ defmodule AlterneraProxyWeb.ImportLive do
     {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
   end
 
-  def handle_event("apply_import", _params, socket) do
+  # The Variables step comes first when the pipelines need anything of the
+  # tenant's variables; it can be skipped.
+  def handle_event("apply_import", _params, %{assigns: %{step: :preview}} = socket)
+      when socket.assigns.include_pipelines == true do
+    if variables_step?(socket.assigns),
+      do: {:noreply, assign(socket, :step, :variables)},
+      else: checked_apply(socket, nil)
+  end
+
+  def handle_event("apply_import", _params, socket), do: checked_apply(socket, nil)
+
+  def handle_event("back_to_preview", _params, socket),
+    do: {:noreply, assign(socket, :step, :preview)}
+
+  def handle_event("skip_variables", _params, socket), do: checked_apply(socket, nil)
+
+  def handle_event("import_with_variables", params, socket),
+    do: checked_apply(socket, Map.get(params, "variables"))
+
+  defp checked_apply(%{assigns: %{preview: %{valid: false}}} = socket, _variables),
+    do: {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
+
+  defp checked_apply(socket, variables) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
     # Read again: the roles can have changed since the page resolved them. A
@@ -1046,11 +1178,11 @@ defmodule AlterneraProxyWeb.ImportLive do
         {:noreply, refuse_test_import(socket, "apply_import", test_access)}
 
       true ->
-        apply_import(socket)
+        apply_import(socket, variables)
     end
   end
 
-  defp apply_import(socket) do
+  defp apply_import(socket, variables) do
     tenant_id = socket.assigns.import_tenant_id
     data = socket.assigns[:import_data]
     {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
@@ -1064,7 +1196,10 @@ defmodule AlterneraProxyWeb.ImportLive do
 
     opts = opts ++ pick_opts(socket.assigns)
 
-    opts = Keyword.put(opts, :actor, socket.assigns.current_user)
+    opts =
+      opts
+      |> Keyword.put(:actor, socket.assigns.current_user)
+      |> Keyword.put(:variables, if(socket.assigns.include_pipelines, do: variables))
 
     case Importer.apply_import(data, tenant_id, mode, opts) do
       {:ok, results} ->
@@ -1207,6 +1342,22 @@ defmodule AlterneraProxyWeb.ImportLive do
         "and Create only leaves them as they are. Update existing or Overwrite all writes them."
 
   defp nothing_to_do_text(_mode), do: "Everything is up to date. No changes needed."
+
+  # Whether the import asks for variables before it applies: the pipelines
+  # it writes reference one that is missing here, of the other kind, or a
+  # plain one whose value differs.
+  defp variables_step?(%{preview: %{variables: items}, include_pipelines: true}),
+    do: VariableManifest.attention?(items)
+
+  defp variables_step?(_assigns), do: false
+
+  defp variables_intro(%{release: %{}}),
+    do:
+      "The release's pipelines reference these tenant variables. Fill in what is missing now, or skip: the release then lands not ready to activate, and Activate offers the same forms."
+
+  defp variables_intro(_preview),
+    do:
+      "The pipelines reference these tenant variables. Fill in what is missing now, or skip: their steps fail until the variables are defined."
 
   defp step_class(current, step) do
     if current == step do
