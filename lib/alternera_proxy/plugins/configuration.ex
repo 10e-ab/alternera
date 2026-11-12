@@ -27,10 +27,12 @@ defmodule AlterneraProxy.Plugins.Configuration do
 
   The plugin is written as `call/3` and writes nothing: it answers the
   parsed values as directives (`{:ok, [], summary, %{directives: …}}`),
-  which the forwarder and the recorder read; when several
-  steps set the same key, the last to set it wins (in nested pipelines,
-  the innermost), except the four redaction lists, which are unioned (`Pipelines.Runner.merge_directives/1`). It is gated on its licence feature: the runner
-  does not call it on an installation without the feature.
+  which the forwarder and the recorder read; when several steps set the
+  same key, the last to set it wins (in nested pipelines, the innermost),
+  except the four redaction lists, which are unioned
+  (`Pipelines.Runner.merge_directives/1`). It is gated on its licence
+  feature: the runner does not call it on an installation without the
+  feature.
   """
 
   use AlterneraProxy.Plugin,

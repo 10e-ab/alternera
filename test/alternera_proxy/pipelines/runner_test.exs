@@ -2,8 +2,9 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
   @moduledoc """
   `Pipelines.Runner` is the only caller of plugin phases. It walks a
   pipeline's sections in order, merges the steps' directives with the
-  last step to set a key winning, and keeps one faulty, unknown or unlicensed step from affecting the
-  others or the exchange, as its error policy says.
+  last step to set a key winning, and keeps one faulty, unknown or
+  unlicensed step from affecting the others or the exchange, as its error
+  policy says.
   """
   use ExUnit.Case, async: true
 
