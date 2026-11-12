@@ -354,7 +354,7 @@ and `stream` (it does nothing: the line is read from the text,
 private flag that `call/5` and a held record run return as
 `{:secret_read, result}` around the result, and `Plugins.Script` then
 marks every place the step writes secret in its summary; the texts it
-read are kept beside the flag, and a failure after such a read has its
+read are kept beside the flag as a set of at most 1,000, and a failure after such a read has its
 Lua error text withheld by `error_message/2` and any other message
 scrubbed of those texts by `StoreApi.scrub/2`); `now`, `time.add`, `uuid` and `random.*`
 (`Script.Helpers.install/1`: the clock and IDs `os` would have given,

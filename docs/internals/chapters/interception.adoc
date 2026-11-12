@@ -4310,9 +4310,15 @@ A failure after such a read keeps its type, status and Lua line, but a
 Lua error's text is withheld (`Script.Lua.error_message/2`), since the
 script may have put the value into it in any form, while a `fail()`
 message, the proxy's own store, unresolved-variable and result
-messages are scrubbed: every text of at least 4 bytes the run read from
-a secret store, inside any value, is replaced by `[secret store value]`
-(`Script.StoreApi.scrub/2`). That covers the step's error, the
+messages are scrubbed: every string of at least 4 bytes the run read
+from a secret store, at any depth in a value, an object's keys and a
+listed entry's key among them, is replaced by `[secret store value]`,
+the longer where two overlap (`Script.StoreApi.scrub/2`). Numbers,
+booleans, shorter strings and a value the script changed before it
+reached the message are not found. The texts are a set in the Luerl
+state; past 1,000 of them the set is dropped and a scrubbed message is
+withheld whole, which bounds a record script that lists a large secret
+store per record. That covers the step's error, the
 execution record, the error answer and the Script step's log line,
 which all carry the same message. A header or body either step writes
 is the exchange's, redacted by the tenant's rules for it, not by the

@@ -112,7 +112,11 @@ returned value and named `outputs`, are recorded as
 script then fails, its error keeps its type, status and line number,
 but a Lua error's text is withheld, and the message of `fail()` has
 every text it read from a secret store replaced by
-`[secret store value]`. A header or body either step writes is part of
+`[secret store value]`. The replacement finds a value only as it was
+read: a number, a text under 4 characters or one the script changed
+first (cut, encoded) stays in the message, so a `fail()` message should
+not quote what it read. A script that read more than 1,000 texts from
+secret stores has the whole message withheld. A header or body either step writes is part of
 the exchange and follows the tenant's redaction rules for it, and a
 later step that copies the value somewhere else records the copy as it
 is.

@@ -200,6 +200,41 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
       assert result.error.message == "token #{StepVars.secret_placeholder()} was refused"
     end
 
+    test "two values that overlap: the longer is replaced whole", %{tenant: t} do
+      # "s3cr3t" is inside "s3cr3t-partner-token".
+      :ok =
+        Store.put(t, {:named, "tokens"}, "short", "s3cr3t", limits: Store.Limits.new(%{}))
+
+      source = """
+      local short = store.get("tokens", "short")
+      local long = store.get("tokens", "partner")
+      fail("unauthorized", long .. " / " .. short, 401)
+      """
+
+      result = run(t, [script("s", source, [])])
+      placeholder = StepVars.secret_placeholder()
+      assert result.error.message == "#{placeholder} / #{placeholder}"
+    end
+
+    test "a run that read over 1000 texts has its message withheld whole", %{tenant: t} do
+      limits = Store.Limits.new(%{})
+
+      for i <- 1..600,
+          do: :ok = Store.put(t, {:named, "many"}, "key-#{i}", "value-#{i}", limits: limits)
+
+      {:ok, _} = StoreConfig.upsert(t, "many", %{secret: true}, authorize?: false, tenant: t)
+
+      source = """
+      local listed = store.list("many", {limit = 1000})
+      fail("unauthorized", "first: " .. listed[1].value, 401)
+      """
+
+      result = run(t, [script("s", source, [])])
+      assert result.error.status == 401
+      refute result.error.message =~ "value-"
+      assert result.error.message =~ "withheld"
+    end
+
     test "a failure with no secret read keeps its message", %{tenant: t} do
       source = """
       local v = store.get("plain", "partner")
@@ -277,6 +312,28 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
       assert {:error, :script_error, message} = result
       refute message =~ @secret
       assert message =~ "line 2"
+      refute log =~ @secret
+    end
+
+    test "held: tail failing after a read withholds its message", %{tenant: t} do
+      source = """
+      stream { from = "items" }
+      function each(r) return r end
+      function tail(t, stats)
+        error("bad " .. store.get("tokens", "partner"))
+      end
+      """
+
+      context = Map.put(@records_context, :tenant_id, t)
+
+      {result, log} =
+        with_log(fn ->
+          ScriptStep.run(~s({"items":[{"id":1}],"after":1}), records_opts(source), context)
+        end)
+
+      assert {:error, :script_error, message} = result
+      refute message =~ @secret
+      assert message =~ "line 4"
       refute log =~ @secret
     end
 

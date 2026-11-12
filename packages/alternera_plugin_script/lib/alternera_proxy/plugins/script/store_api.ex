@@ -49,6 +49,10 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   # Shorter strings read from a secret store are not replaced in a
   # message: a value of a letter or two would garble every word holding it.
   @min_scrubbed_bytes 4
+  # The most texts a run keeps for `scrub/2`; past it a message is withheld
+  # whole, so a record script that reads a large secret store per record
+  # neither grows the state without bound nor leaks what was not kept.
+  @max_scrubbed_texts 1000
 
   @doc "Adds the `store` table to a prepared state."
   @spec install(tuple()) :: tuple()
@@ -81,7 +85,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   def put_access(st, access) do
     st = :luerl.put_private(@access, access, st)
     st = :luerl.put_private(@secret_read, false, st)
-    :luerl.put_private(@secret_texts, [], st)
+    :luerl.put_private(@secret_texts, MapSet.new(), st)
   end
 
   @doc "Whether this run read a value from a store marked secret."
@@ -93,16 +97,25 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   def secret_placeholder, do: @secret_value
 
   @doc """
-  `message` with every text string this run read from a store marked
-  secret (at least #{@min_scrubbed_bytes} bytes, inside any value) replaced
-  by `secret_placeholder/0`, longest first; as it is when the run read
-  none.
+  `message` with every text this run read from a store marked secret
+  replaced by `secret_placeholder/0`, the longest where two overlap; as it
+  is when the run read none. The texts are the strings of at least
+  #{@min_scrubbed_bytes} bytes in a value, at any depth, the keys of its
+  objects and, for `list`, the entries' keys; not numbers or booleans,
+  and not a value the script changed before it reached the message. A run
+  that read more than #{@max_scrubbed_texts} of them gets a placeholder for
+  the whole message instead.
   """
   @spec scrub(String.t(), tuple()) :: String.t()
   def scrub(message, st) when is_binary(message) do
     case :luerl.get_private(@secret_texts, st) do
-      [] -> message
-      texts -> String.replace(message, texts, @secret_value)
+      :overflow ->
+        "the message is withheld: it may hold values read from a secret store"
+
+      texts ->
+        if MapSet.size(texts) == 0,
+          do: message,
+          else: String.replace(message, MapSet.to_list(texts), @secret_value)
     end
   end
 
@@ -217,7 +230,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
         listed = Enum.map(entries, &%{"key" => &1.key, "value" => &1.value, "age" => &1.age_s})
 
         {[lua], st} =
-          to_lua(listed, note_secret(st, access, store, Enum.map(entries, & &1.value)))
+          to_lua(listed, note_secret(st, access, store, Enum.map(entries, &[&1.key, &1.value])))
 
         {[lua, truncated], st}
 
@@ -262,16 +275,28 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   defp note_secret(st, access, store, value) do
     if Store.secret?(access.tenant_id, store) do
       st = :luerl.put_private(@secret_read, true, st)
-      texts = :luerl.get_private(@secret_texts, st) ++ texts(value)
-      :luerl.put_private(@secret_texts, Enum.uniq(texts), st)
+      texts = add_texts(:luerl.get_private(@secret_texts, st), value)
+      :luerl.put_private(@secret_texts, texts, st)
     else
       st
     end
   end
 
+  defp add_texts(:overflow, _value), do: :overflow
+
+  defp add_texts(texts, value) do
+    texts = value |> texts() |> Enum.into(texts)
+    if MapSet.size(texts) > @max_scrubbed_texts, do: :overflow, else: texts
+  end
+
   defp texts(text) when is_binary(text) and byte_size(text) >= @min_scrubbed_bytes, do: [text]
-  defp texts(%Jason.OrderedObject{values: values}), do: Enum.flat_map(values, &texts(elem(&1, 1)))
-  defp texts(%{} = map) when not is_struct(map), do: Enum.flat_map(Map.values(map), &texts/1)
+
+  defp texts(%Jason.OrderedObject{values: values}),
+    do: Enum.flat_map(values, fn {key, value} -> texts(key) ++ texts(value) end)
+
+  defp texts(%{} = map) when not is_struct(map),
+    do: Enum.flat_map(map, fn {key, value} -> texts(key) ++ texts(value) end)
+
   defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
   defp texts(_value), do: []
 
