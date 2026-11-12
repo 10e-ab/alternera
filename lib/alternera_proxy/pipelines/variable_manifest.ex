@@ -262,11 +262,4 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
       :error -> Map.get(pipeline, Atom.to_string(key))
     end
   end
-
-  defp field(pipeline, key) when is_binary(key) do
-    case Map.fetch(pipeline, key) do
-      {:ok, value} -> value
-      :error -> Map.get(pipeline, String.to_existing_atom(key))
-    end
-  end
 end
