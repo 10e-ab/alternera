@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Transform
 
   defp step(settings), do: %{"plugin" => "transform", "settings" => settings}
@@ -70,7 +70,13 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
       {:ok, opts} = Transform.init(settings)
       assert opts.source == %{in: :response_body, path: nil}
       assert opts.target == opts.source
-      refute Shape.flag(Transform, :exchange?, opts, Shape.extras(Transform, settings))
+
+      refute CallAdapter.flag(
+               Transform,
+               :exchange?,
+               opts,
+               CallAdapter.extras(Transform, settings)
+             )
     end
 
     test "the direction bounds them" do
@@ -98,9 +104,9 @@ defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
       }
 
       {:ok, opts} = Transform.init(settings)
-      extras = Shape.extras(Transform, settings)
-      assert Shape.flag(Transform, :keeps_request_body?, opts, extras)
-      assert Shape.requirements(Transform, opts, extras) == [:response]
+      extras = CallAdapter.extras(Transform, settings)
+      assert CallAdapter.flag(Transform, :keeps_request_body?, opts, extras)
+      assert CallAdapter.requirements(Transform, opts, extras) == [:response]
     end
   end
 

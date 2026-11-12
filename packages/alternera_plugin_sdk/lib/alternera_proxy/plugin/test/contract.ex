@@ -37,10 +37,10 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
     # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
     quote bind_quoted: [plugin: plugin, extra_settings: settings, stream_bodies: stream_bodies] do
+      alias AlterneraProxy.Plugin.CallAdapter, as: PluginCallAdapter
       alias AlterneraProxy.Plugin.Error, as: PluginError
       alias AlterneraProxy.Plugin.MigrationGuides, as: PluginMigrationGuides
       alias AlterneraProxy.Plugin.Recipes, as: PluginRecipes
-      alias AlterneraProxy.Plugin.Shape, as: PluginShape
       alias AlterneraProxy.Plugin.Test, as: PluginTest
 
       @contract_plugin plugin
@@ -90,8 +90,8 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
         test "its signature needs only phases a step runs in" do
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
-              shape = PluginShape.extras(@contract_plugin, settings),
-              phase <- PluginShape.requirements(@contract_plugin, opts, shape) do
+              shape = PluginCallAdapter.extras(@contract_plugin, settings),
+              phase <- PluginCallAdapter.requirements(@contract_plugin, opts, shape) do
             assert phase in PluginTest.phases()
           end
         end
@@ -108,14 +108,14 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
           for settings <- @contract_settings,
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
-            shape = PluginShape.extras(@contract_plugin, settings)
+            shape = PluginCallAdapter.extras(@contract_plugin, settings)
 
             in_phase =
               &PluginTest.context(%{phase: &1, side: PluginTest.side_of(&1), shape: shape})
 
             # The step runs in the phases its signature needs, as the runner
             # runs it.
-            needs = PluginShape.requirements(@contract_plugin, opts, shape)
+            needs = PluginCallAdapter.requirements(@contract_plugin, opts, shape)
             runs? = &(&1 in needs)
 
             if runs?.(:request) do
@@ -172,7 +172,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
             case AlterneraProxy.Plugin.streams(@contract_plugin, opts) do
               true ->
-                assert PluginShape.streams?(@contract_plugin)
+                assert PluginCallAdapter.streams?(@contract_plugin)
 
               {:holds, reason} ->
                 assert is_binary(reason) and reason != ""
@@ -189,7 +189,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
               AlterneraProxy.Plugin.streams(@contract_plugin, opts) == true,
               step = %{
                 module: @contract_plugin,
-                shape: PluginShape.extras(@contract_plugin, settings)
+                shape: PluginCallAdapter.extras(@contract_plugin, settings)
               },
               body <- @contract_stream_bodies do
             assert PluginTest.skip_passes_through?(step, opts, body),

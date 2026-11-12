@@ -9,8 +9,8 @@ defmodule AlterneraProxy.Plugins.RequestContractTest do
   use ExUnit.Case, async: true
   use AlterneraProxy.Plugin.Test.Contract
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Request
 
@@ -45,12 +45,12 @@ defmodule AlterneraProxy.Plugins.RequestContractTest do
 
   defp phase(settings) do
     {:ok, opts} = Request.init(settings)
-    Shape.requirements(Request, opts, Shape.extras(Request, settings))
+    CallAdapter.requirements(Request, opts, CallAdapter.extras(Request, settings))
   end
 
   defp flag(settings, name) do
     {:ok, opts} = Request.init(settings)
-    Shape.flag(Request, name, opts, Shape.extras(Request, settings))
+    CallAdapter.flag(Request, name, opts, CallAdapter.extras(Request, settings))
   end
 
   defp settings(more),

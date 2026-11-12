@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Plugin
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
 
   # Where each construct stands in the Add step picker: after the plugin
   # with this id, as it stood when it was a plugin.
@@ -74,13 +74,15 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   def allowed_in?(module, side), do: PluginRegistry.allowed_in?(module, side)
 
   # A construct's answers come from its own callbacks
-  # (`Pipelines.Construct`); a plugin's from `Plugin.Shape`, whatever its
+  # (`Pipelines.Construct`); a plugin's from `Plugin.CallAdapter`, whatever its
   # shape.
 
-  @doc "Checks a step's stored settings: `init/1` of a construct, `Shape.init/2` of a plugin."
+  @doc "Checks a step's stored settings: `init/1` of a construct, `CallAdapter.init/2` of a plugin."
   @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
   def init(module, settings) do
-    if Constructs.module?(module), do: module.init(settings), else: Shape.init(module, settings)
+    if Constructs.module?(module),
+      do: module.init(settings),
+      else: CallAdapter.init(module, settings)
   end
 
   @phases [:request, :request_body, :response, :response_body]
@@ -94,7 +96,7 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   def phases(module) do
     cond do
       Constructs.module?(module) -> module.phases()
-      Shape.holds?(module) -> [:request]
+      CallAdapter.holds?(module) -> [:request]
       true -> @phases
     end
   end
@@ -104,33 +106,33 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   def phase?(module, phase), do: phase in phases(module)
 
   @doc """
-  The data a step of the kind keeps beside its opts (`Plugin.Shape.extras/2`),
+  The data a step of the kind keeps beside its opts (`Plugin.CallAdapter.extras/2`),
   from its stored settings: nil for a construct, which answers through its
   own callbacks. `requirements/3` and `flag/4` take it back.
   """
-  @spec extras(module(), term()) :: Shape.extras()
+  @spec extras(module(), term()) :: CallAdapter.extras()
   def extras(module, settings) do
-    if Constructs.module?(module), do: nil, else: Shape.extras(module, settings)
+    if Constructs.module?(module), do: nil, else: CallAdapter.extras(module, settings)
   end
 
   @doc "The phases a step with these opts and extras (`extras/2`) needs."
-  @spec requirements(module(), term(), Shape.extras()) :: [atom()]
+  @spec requirements(module(), term(), CallAdapter.extras()) :: [atom()]
   def requirements(module, opts, extras) do
     if Constructs.module?(module),
       do: module.requirements(opts),
-      else: Shape.requirements(module, opts, extras)
+      else: CallAdapter.requirements(module, opts, extras)
   end
 
   @doc """
   A boolean answer of a step (`neutral?`, `follows?`, `stoppable?`, …),
   with its opts and extras (`extras/2`): a construct's callback of that
-  name, false where it has none; a plugin's through `Shape.flag/4`.
+  name, false where it has none; a plugin's through `CallAdapter.flag/4`.
   """
-  @spec flag(module(), atom(), term(), Shape.extras()) :: boolean()
+  @spec flag(module(), atom(), term(), CallAdapter.extras()) :: boolean()
   def flag(module, name, opts, extras) do
     if Constructs.module?(module),
       do: construct_flag(module, name, opts),
-      else: Shape.flag(module, name, opts, extras)
+      else: CallAdapter.flag(module, name, opts, extras)
   end
 
   # `function_exported?/3` is false for a module not loaded yet.
@@ -154,7 +156,7 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   plugin); a construct never does.
   """
   @spec streaming?(module()) :: boolean()
-  def streaming?(module), do: not Constructs.module?(module) and Shape.streams?(module)
+  def streaming?(module), do: not Constructs.module?(module) and CallAdapter.streams?(module)
 
   @doc "Whether a step streams its body (`Plugin.streams/2`); a construct never does."
   @spec streams(module(), term()) :: true | {:holds, String.t()}

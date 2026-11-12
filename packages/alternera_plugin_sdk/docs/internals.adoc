@@ -148,23 +148,23 @@ section, which names what of it is the plugin's (`call/3`, `leave/3` and
 `signature/2`, their results, the failure's keys, the `use` options, the
 schema's signature keys and part entries, the `Location` kinds, the
 context keys a `call/3` plugin may rely on, and `Plugin.Inputs`) and what
-is the host's (`Plugin.Shape` and `Plugin.CallAdapter`).
+is the host's (`Plugin.CallAdapter`).
 
 `use AlterneraProxy.Plugin` records the model in `__call__/0`, `%{holds?,
 refuses, previews, streams?, traits}`; a plugin that does not define
 `call/3` does not compile, and neither does one that defines a function
 the adapter generates (`CallAdapter.generated/1`).
-`Plugin.Shape` is what a host asks of a plugin: `holds?/1`, `streams?/1`,
+`Plugin.CallAdapter` is also what a host asks of a plugin: `holds?/1`, `streams?/1`,
 `init/2` and `load/2` in place of the plugin's own, `requirements/3`,
 `flag/4` (a boolean answer such as `exchange?` or `body_required?`, from
 the signature or the plugin's trait options), `run/6` and `release/4`.
 The step's opts are the plugin's own. What the model needs besides is the
 host's, `extras/2` of the stored settings, which `Runner.Prepare` keeps
 beside the opts as the step's `shape` and the runner passes back to
-`Shape.run/6` (`run_plugin/3`): `%{signature: …}`, with `on_refusal: …`
+`CallAdapter.run/6` (`run_plugin/3`): `%{signature: …}`, with `on_refusal: …`
 for a plugin with `refuses:`. A step built by hand without a `shape`
 gets the extras of empty settings. `FlowCheck`, `ApiActions` and the
-editor's draft check settings with `Shape.init/2`.
+editor's draft check settings with `CallAdapter.init/2`.
 
 [[plugin-sdk-call-shape]]
 ==== Inputs in, writes out
@@ -303,7 +303,7 @@ A step's outputs are what later steps read as `${steps.<id>.<name>}` and
 what its To rows write (`Plugin.Targets`). A `call/3` plugin returns them
 and never writes its own rows: a schema field of role `:targets`
 (`Targets.schema_field/2`) is walked as a list whose rows' `to` are
-`:target`s, so the rows' places are in the signature, and `Shape.extras/2`
+`:target`s, so the rows' places are in the signature, and `CallAdapter.extras/2`
 parses the stored rows into the step's `targets` (none when they do not
 parse, as `init/1` refuses them). `CallAdapter` checks that `outputs` is
 a map, and that every name is one `outputs/0`
@@ -384,7 +384,7 @@ entry is a declaration: the write check and strict mode accept any write
 of its kind, masking covers the part (`Signature.parts/1`), and a write
 or a `with_write/3` to the entry itself is refused. The generated
 `__signature__/1` is the one derivation path: the schema walk over the
-settings without `on_refusal`, then `signature/2`; `Shape.extras/2`, `templates/1`, `exchange_templates/1`
+settings without `on_refusal`, then `signature/2`; `CallAdapter.extras/2`, `templates/1`, `exchange_templates/1`
 and `writes/2` all read it.
 
 The answers the runner needs follow from the signature or from `use`, so
@@ -431,7 +431,7 @@ at compile time), kept in `__call__/0`'s `traits` when true
   its source names `tenant`). A step whose templates reference a tenant
   variable gets them without either.
 
-`Shape.requirements/3` and `Shape.flag/4` answer all of them;
+`CallAdapter.requirements/3` and `CallAdapter.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
 
 `Inputs` is an opaque type. `Inputs.read/2` reads a location;
@@ -488,7 +488,7 @@ Close (`{:skip_to_after, …}`, request head only). `on_refusal` (`"fail"`,
 the default, or `"skip_to_after"`, `CallAdapter.on_refusal_values/0`) is
 a setting of every step of a plugin with `refuses:`, which the adapter
 takes off before the plugin's `init/1` sees the settings
-(`Shape.init/2`); `raises/1` and `load/1` follow from it, so such a
+(`CallAdapter.init/2`); `raises/1` and `load/1` follow from it, so such a
 plugin defines neither. A type the plugin did not declare fails the step
 `invalid_result`.
 
@@ -644,7 +644,7 @@ from the container's settings with the name resolved (`guard_wrapper/3`),
 as a `wrapper` `{module, opts}`, or `{Pipelines.Guards.Unprepared, kind}`,
 which refuses every call, when that fails (logged). It fails too for a
 plugin whose signature over the container's settings touches the exchange,
-or that declares `exchange: true` (`Shape.flag/4`): the container form
+or that declares `exchange: true` (`CallAdapter.flag/4`): the container form
 has none to read or write. The runner keeps the
 wrappers of every container around a step in the exchange's `guards`,
 innermost first, and a step that calls out enters them per call:
@@ -683,7 +683,7 @@ rule and the failed-call body cap, which `Runner.Error` delegates to),
 `Input`, `ValueType`, `JsonPath`, `Template`,
 `Variables`, the template language `HttpUtils.resolve_variables/2`
 delegates to, `HeaderCatalogue`, the common request and response headers
-an editor suggests (<<plugin-sdk-header-suggestions>>), `Shape`,
+an editor suggests (<<plugin-sdk-header-suggestions>>),
 `CallAdapter`, `Signature` and `Inputs`, the plugin model
 (<<plugin-sdk-shapes>>), and `Test` with
 `Test.Contract`, the kit a plugin's own suite checks the contract with (a

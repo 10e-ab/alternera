@@ -172,7 +172,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
@@ -2826,7 +2825,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp release_hold(%{plugin: module, held: held, context: context}, outcome, observe?, view) do
     context = if view, do: Map.put(context, :view, view), else: context
 
-    case Shape.release(module, held, outcome, context) do
+    case CallAdapter.release(module, held, outcome, context) do
       :ok ->
         %{}
 
@@ -4962,10 +4961,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_materialized(step, phase, args),
     do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
 
-  # The step's plugin in its shape (`Plugin.Shape`): its own opts,
+  # The step's plugin in its shape (`Plugin.CallAdapter`): its own opts,
   # and beside them the shape's data Prepare kept (`step.shape`).
   defp run_plugin(step, phase, [arg, opts, context]) do
-    Shape.run(step.module, phase, arg, opts, Map.get(step, :shape), context)
+    CallAdapter.run(step.module, phase, arg, opts, Map.get(step, :shape), context)
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
   end
@@ -5222,7 +5221,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp with_saved(result, _entry, _step, _tenant_id), do: result
 
   # A saved output replays into the step's current To rows (FR-073, the
-  # rows `Plugin.Shape.extras/2` parsed): from the response its call got
+  # rows `Plugin.CallAdapter.extras/2` parsed): from the response its call got
   # (`record`), as the rows now say, so a row changed since the call writes
   # where it now points. A record whose body
   # was cut or is not text gives the writes saved with it instead.

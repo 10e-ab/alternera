@@ -1063,10 +1063,10 @@ it stood when it was a plugin (Call and For each after Fail, Close after
 Response cache, Continue and Upstream after Request); `meta/1`,
 `licensed?/1` (a construct always is), `source/1`, `init/2`, `phases/1`,
 `extras/2`, `requirements/3`, `flag/4` and `streams/2` answer for either,
-a construct through its own callbacks and a plugin through `Plugin.Shape`
+a construct through its own callbacks and a plugin through `Plugin.CallAdapter`
 (`extras/2` is nil for a construct). `phases/1`, the phases a step of
 the kind may run in, is a construct's own `phases/0`, the request head
-for a holding plugin (`Shape.holds?/1`, one that defines `leave/3`) and
+for a holding plugin (`CallAdapter.holds?/1`, one that defines `leave/3`) and
 all four phases for any other plugin, whose signature picks the one it
 needs (`requirements/3`); `Prepare` places an any-phase, following or
 neutral step within them. Which modules are constructs, by id
@@ -1081,7 +1081,7 @@ plugin (`ReservedUpstreams`, the recipes, the migration guides, the guard
 containers) reads `PluginRegistry`, and `check_configured!/0` refuses a
 configured plugin that takes a construct's id. `Runner.Prepare` asks
 every step's answers through `StepKinds`, so a construct's come from its
-own callbacks and never from `Plugin.Shape`, and marks the prepared step
+own callbacks and never from `Plugin.CallAdapter`, and marks the prepared step
 `construct: :call` (`:for_each`, `:close`, `:continue`, `:upstream`, the
 kind `Constructs.kind_of/1` gives; nil for a plugin). The runner's
 `call_step/3` runs it by that key; a step prepared before it carried the
@@ -1709,7 +1709,7 @@ then runs in the body phase, after that step. `Prepare` reads this flag
 and the step's other traits (`stoppable?`, `run_in_task?`,
 `body_required?`, `body_handles?`, `exchange?`) through
 `StepKinds.flag/4`, a construct's from its own callbacks and a plugin's
-through `Plugin.Shape.flag/4`, which answers them from its
+through `Plugin.CallAdapter.flag/4`, which answers them from its
 `use` options (`any_phase: true`, …,
 xref:plugins.adoc#plugin-sdk-call-shape[the plugin model]); such a plugin's
 step whose signature touches nothing runs in its side's head phase. One
@@ -1914,7 +1914,7 @@ A step that holds something for the rest of the exchange is a plugin on
 `Plugin.Provisional.Hold`: it defines `leave/3`, and its `call/3`
 returns `{:hold, held}` or `{:hold, held, summary}`, a term of its own
 that the runner keeps without reading. Such a step runs in the request
-head phase only (`Shape.requirements/3` answers `[:request]`,
+head phase only (`CallAdapter.requirements/3` answers `[:request]`,
 `StepKinds.phases/1` the same). `Plugin.CallAdapter` hands the runner
 `{:hold, {:entered, held}, summary}`, with `%{held: true}` as the
 summary when the plugin gave none, or `{:hold, :none, %{entered:
@@ -1927,7 +1927,7 @@ context without the exchange (tenant, pipeline, step id, path, owner,
 `dry_run?`, `test_run?`), which rides the request between pipelines and
 into the codec's exchange, and the walk goes on with the summary on the
 step's outcome. `release_hold/2` is the one place that gives a hold
-back, on every path below, through `Plugin.Shape.release/4` and
+back, on every path below, through `Plugin.CallAdapter.release/4` and
 `CallAdapter.release/4`, which calls `leave/3` for an `{:entered, held}`
 and answers `:ok` for `:none`. A raise there is logged ("failed to
 release its hold") with the step and the plugin and adds nothing, since
@@ -3492,7 +3492,7 @@ variables, the step outputs, `input` and `context` a call gets
 the view into Lua tables in the call process, read by the script or not,
 so all of them count, not only those the source names.
 
-A plugin opts in through its `exchange?` flag (`Plugin.Shape.flag/4`:
+A plugin opts in through its `exchange?` flag (`Plugin.CallAdapter.flag/4`:
 true when its signature touches the exchange, or for its `exchange:
 true` option, as Return, Fail, Respond, Rate limit, Authorize, Store and
 Request say; false otherwise): `Runner.prepare_with/6` stores it, and

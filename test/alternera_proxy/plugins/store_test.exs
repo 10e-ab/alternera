@@ -157,7 +157,7 @@ defmodule AlterneraProxy.Plugins.StoreTest do
   end
 
   describe "its signature" do
-    alias AlterneraProxy.Plugin.Shape
+    alias AlterneraProxy.Plugin.CallAdapter
     alias AlterneraProxy.Plugins.Store, as: StorePlugin
 
     test "its templates are plain, labelled by field, an invalidate's inputs by name" do
@@ -196,11 +196,15 @@ defmodule AlterneraProxy.Plugins.StoreTest do
         "direction" => "request"
       }
 
-      %{signature: signature} = Shape.extras(StorePlugin, settings)
+      %{signature: signature} = CallAdapter.extras(StorePlugin, settings)
       assert [%{location: %{in: :request_body}, at: ["from"]}] = signature.reads
       assert {:ok, opts} = StorePlugin.init(settings)
 
-      assert Shape.requirements(StorePlugin, opts, Shape.extras(StorePlugin, settings)) == [
+      assert CallAdapter.requirements(
+               StorePlugin,
+               opts,
+               CallAdapter.extras(StorePlugin, settings)
+             ) == [
                :request_body
              ]
 
@@ -211,13 +215,13 @@ defmodule AlterneraProxy.Plugins.StoreTest do
         "target" => %{"in" => "vars", "name" => "got"}
       }
 
-      %{signature: signature} = Shape.extras(StorePlugin, get)
+      %{signature: signature} = CallAdapter.extras(StorePlugin, get)
       assert [%{location: %{in: :vars, name: "got"}, at: ["target"]}] = signature.writes
 
-      assert Shape.requirements(
+      assert CallAdapter.requirements(
                StorePlugin,
                elem(StorePlugin.init(get), 1),
-               Shape.extras(StorePlugin, get)
+               CallAdapter.extras(StorePlugin, get)
              ) == [:request]
     end
 
@@ -247,7 +251,7 @@ defmodule AlterneraProxy.Plugins.StoreTest do
       opts = Map.put(opts, :cache_target, %{not: :a_target})
 
       %{signature: signature} =
-        Shape.extras(StorePlugin, %{"operation" => "invalidate", "cache" => "c"})
+        CallAdapter.extras(StorePlugin, %{"operation" => "invalidate", "cache" => "c"})
 
       assert {:error, "store_invalid_value", message} =
                StorePlugin.call(Inputs.new(nil, signature), opts, %{tenant_id: "t"})

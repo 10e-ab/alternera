@@ -9,7 +9,7 @@ conversion and budget) and, when it holds any, wraps the result as
 `Script.call/3` splits it off (`split_outputs/1`) before the result is
 settled, then `put_values/3` hands what it returned and the values as
 the step's `body` and `outputs` outputs (`extra.outputs`), which the SDK
-writes through the step's To rows (the targets `Plugin.Shape.extras/2`
+writes through the step's To rows (the targets `Plugin.CallAdapter.extras/2`
 parses from the settings, the `outputs` keyed by name). A run that returned nothing but set `outputs`
 is an applied step with no writes of its own. A run that set nothing in
 `outputs` hands on none, a row without a key (the whole table) included,

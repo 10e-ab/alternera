@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Configuration
 
@@ -98,7 +98,11 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
     settings = %{"timeout_ms" => 30_000}
     {:ok, opts} = Configuration.init(settings)
 
-    assert Shape.requirements(Configuration, opts, Shape.extras(Configuration, settings)) ==
+    assert CallAdapter.requirements(
+             Configuration,
+             opts,
+             CallAdapter.extras(Configuration, settings)
+           ) ==
              [:request]
   end
 

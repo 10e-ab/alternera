@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
 
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Rewrite
 
   defp rewrite(set),
@@ -26,11 +26,11 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
   defp settings(direction, set), do: Map.put(rewrite(set)["settings"], "direction", direction)
 
   # Whether a step asks for the exchange: its signature answers
-  # (`Plugin.Shape.flag/4`).
+  # (`Plugin.CallAdapter.flag/4`).
   defp exchange?(direction, set) do
     settings = settings(direction, set)
     {:ok, opts} = Rewrite.init(settings)
-    Shape.flag(Rewrite, :exchange?, opts, Shape.extras(Rewrite, settings))
+    CallAdapter.flag(Rewrite, :exchange?, opts, CallAdapter.extras(Rewrite, settings))
   end
 
   defp pipeline(sections),

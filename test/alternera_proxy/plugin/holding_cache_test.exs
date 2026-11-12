@@ -15,7 +15,7 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
   alias AlterneraProxy.MemoCacheTestPlugin, as: Memo
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Store.ResponseFill
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
 
   @request %{
     id: "r1",
@@ -65,7 +65,7 @@ defmodule AlterneraProxy.Plugin.HoldingCacheTest do
       Map.merge(%{"key" => "${method} ${path}", "table" => Atom.to_string(table)}, extra)
 
     {:ok, opts} = Memo.init(settings)
-    shape = Shape.extras(Memo, settings)
+    shape = CallAdapter.extras(Memo, settings)
 
     steps =
       Enum.map(p.flow.request, fn

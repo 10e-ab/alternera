@@ -15,7 +15,7 @@ defmodule AlterneraProxy.Plugins.RequestTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Result
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Request
 
   defmodule StubCall do
@@ -209,16 +209,19 @@ defmodule AlterneraProxy.Plugins.RequestTest do
     test "it is stopped by its timeout and runs in a task of its own" do
       settings = Map.put(settings(), "direction", "request")
       {:ok, opts} = Request.init(settings)
-      shape = Shape.extras(Request, settings)
+      shape = CallAdapter.extras(Request, settings)
 
       for flag <- [:stoppable?, :run_in_task?, :body_handles?, :exchange?, :writes_url?],
-          do: assert(Shape.flag(Request, flag, opts, shape), "#{flag}")
+          do: assert(CallAdapter.flag(Request, flag, opts, shape), "#{flag}")
 
-      assert Shape.requirements(Request, opts, shape) == [:request]
+      assert CallAdapter.requirements(Request, opts, shape) == [:request]
 
       settings = Map.put(settings, "target", %{"in" => "request_body"})
       {:ok, opts} = Request.init(settings)
-      assert Shape.requirements(Request, opts, Shape.extras(Request, settings)) == [:request_body]
+
+      assert CallAdapter.requirements(Request, opts, CallAdapter.extras(Request, settings)) == [
+               :request_body
+             ]
     end
   end
 
