@@ -280,20 +280,23 @@ The Set step is written so (`Plugins.Set`).
 
 A step asks something of the rest of the exchange with `directives` in
 its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
-keys are atoms, those `CallAdapter.directive_keys/0` lists, sixteen:
+keys are atoms, those `CallAdapter.directive_keys/0` lists, seventeen:
 Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
 `protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
 `record_exchange`, `record_execution`, `response_decompression`,
 `send_server_timing`, `pipeline_calls_send_traceparent`, the four
 redaction lists `redact_headers`, `redact_query_params`,
 `redact_request_body`, `redact_response_body`, and `error_detail`) and
-`authorization_renewal`, which `Provisional.Credentials` hands Authorize.
+`authorization_renewal`, which `Provisional.Credentials` hands Authorize,
+and `plugin_settings`, the values Configuration's `plugins` key sets for
+other plugins (<<plugin-sdk-settings-by-match>>).
 `CallAdapter` checks the keys only, and that the step runs in the request
 head (`context.phase` is `:request`): directives anywhere else fail
 `invalid_result`. It passes them on as the phase's `directives`, which
 the runner merges across the steps
 (xref:index.adoc#interception[Interception]): the last step to set a key
-wins, and the redaction lists are unioned. Configuration, Authorize and
+wins, the redaction lists are unioned, and `plugin_settings` merges per
+plugin and per key. Configuration, Authorize and
 Assert caller set them.
 
 [[plugin-sdk-call-outputs]]

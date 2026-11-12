@@ -1692,7 +1692,43 @@ step per request.
   step's redaction entries apply: an inner pipeline cannot cancel an
   outer one's redaction. `authorization_renewal` follows the same rule,
   which it needs: the last Authorize step's token is the one the request
-  carries (<<streaming-path>>).
+  carries (<<streaming-path>>). `plugin_settings` merges per plugin id
+  and per key, the last value for a plugin's key winning
+  (<<plugin-settings-fill>>).
+* [[plugin-settings-fill]]A Configuration step's `plugins` key
+  (`Plugins.Configuration.PluginSettings`) sets other plugins'
+  configurable fields
+  (xref:plugins.adoc#plugin-sdk-settings-by-match[settings by match]) and
+  goes out as the `plugin_settings` directive. `PluginSettings.parse/1`
+  checks each value against its field: the type, an enum's values, an
+  integer's range, and no `${…}` in a `:template` field. It refuses an
+  unknown plugin, a field that is not configurable, and Configuration's
+  own id. The values become template entries of Configuration's
+  signature, at `["plugins", id, key]`, with the kind the plugin's own
+  `templates/1` gives that field, so the save checks their references.
+  `Runner.Prepare` keeps a `fill` on a step whose plugin has configurable
+  fields the step leaves empty (`Runner.Fill.prepare/2`): those keys,
+  the required ones among them, and the stored settings. Such a step
+  loads the tenant's variables (`tenant_vars?`) and counts its secret
+  parts as `:unknown`, since a filled value may reference either.
+  `run_plugin/3` and the stream start take the step's opts and adapter
+  data from `Fill.opts/3`, over the context's directives:
+** no value for a key the step leaves empty, and nothing required
+   missing: the prepared ones;
+** a value: `Plugin.CallAdapter.init_filled/2` over the stored settings
+   with the values merged in, and `CallAdapter.extras/2` of the same.
+   Both are kept in the `Pipelines.PluginCache` named
+   `pipelines_filled_settings` (2,000 entries), keyed by the module, the
+   stored settings' hash and the values. The values hold references,
+   never a secret's value;
+** a required key still empty: the step fails `not_configured`, before
+   `init/1`.
++
+A fill whose signature reads or writes differently from the prepared
+one fails the step `invalid_config`. So does settings that `init/1`
+refuses. The filled adapter differs from the prepared one only in the
+template entries of the filled fields, which the step resolves. A step
+before the Configuration step in walk order is not filled.
 * `run_response/3` runs the response head phase of the applied
   pipelines, inner to outer (<<pipeline-nesting>>), and returns a
   `Result` whose `outcomes` are one list per pipeline in cascade order
