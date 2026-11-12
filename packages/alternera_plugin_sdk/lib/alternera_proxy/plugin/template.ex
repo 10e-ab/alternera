@@ -54,6 +54,18 @@ defmodule AlterneraProxy.Plugin.Template do
   @doc "The template resolved against `view`; a template without `${` or `{{` comes back as it is."
   @spec resolve(String.t(), map(), keyword()) :: String.t()
   def resolve(template, view, opts \\ []) when is_binary(template) do
+    # Text with no `${` and no `{{` resolves as itself, with no data built.
+    if literal?(template), do: template, else: resolve_data(template, view, opts)
+  end
+
+  # A byte scan: `:binary.match/2` builds its matcher on every call, which
+  # costs more than the scan.
+  defp literal?(<<"${", _rest::binary>>), do: false
+  defp literal?(<<"{{", _rest::binary>>), do: false
+  defp literal?(<<_c, rest::binary>>), do: literal?(rest)
+  defp literal?(<<>>), do: true
+
+  defp resolve_data(template, view, opts) do
     data =
       (Map.get(view, :request) || %{})
       |> Map.put(:pipeline_vars, Map.get(view, :vars) || %{})

@@ -1116,10 +1116,17 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
+  # Only a pair whose name matches has its value decoded.
   defp query_values(query, name) do
     for pair <- String.split(query, "&", trim: true),
-        {^name, value} <- [split_pair(pair)],
-        do: value
+        pair_name(pair) == name,
+        do: elem(split_pair(pair), 1)
+  end
+
+  defp pair_name(pair) do
+    case :binary.split(pair, "=") do
+      [key | _value] -> decode_component(key)
+    end
   end
 
   defp split_pair(pair) do
@@ -1129,11 +1136,17 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
+  # Text with no `%` and no `+` decodes as itself.
   defp decode_component(text) do
-    URI.decode_www_form(text)
+    if encoded?(text), do: URI.decode_www_form(text), else: text
   rescue
     ArgumentError -> text
   end
+
+  # A byte scan: `:binary.match/2` builds its matcher on every call.
+  defp encoded?(<<c, _rest::binary>>) when c in [?%, ?+], do: true
+  defp encoded?(<<_c, rest::binary>>), do: encoded?(rest)
+  defp encoded?(<<>>), do: false
 
   ## Writing
 
@@ -1187,7 +1200,7 @@ defmodule AlterneraProxy.Plugin.Location do
         request
         |> query_string()
         |> String.split("&", trim: true)
-        |> Enum.reject(&match?({^name, _value}, split_pair(&1)))
+        |> Enum.reject(&(pair_name(&1) == name))
 
       {:ok, %{view | request: put_query_string(request, Enum.join(pairs, "&"))}}
     end
@@ -1584,10 +1597,10 @@ defmodule AlterneraProxy.Plugin.Location do
       |> query_string()
       |> String.split("&", trim: true)
       |> Enum.flat_map_reduce(false, fn raw, found? ->
-        case split_pair(raw) do
-          {^name, _value} when found? -> {[], true}
-          {^name, _value} -> {[pair], true}
-          _other -> {[raw], found?}
+        cond do
+          pair_name(raw) != name -> {[raw], found?}
+          found? -> {[], true}
+          true -> {[pair], true}
         end
       end)
 
@@ -1601,17 +1614,24 @@ defmodule AlterneraProxy.Plugin.Location do
 
     case Map.get(request, :url) do
       url when is_binary(url) ->
-        uri = URI.parse(url)
-
-        Map.put(
-          request,
-          :url,
-          URI.to_string(%{uri | query: if(query == "", do: nil, else: query)})
-        )
+        Map.put(request, :url, with_query(url, query))
 
       _none ->
         request
     end
+  end
+
+  # The URL with `query` in place of its own, its fragment kept: the text
+  # before the `?` (or the `#`) as it stands, without parsing it again.
+  defp with_query(url, query) do
+    {before_fragment, fragment} =
+      case :binary.split(url, "#") do
+        [before, fragment] -> {before, "#" <> fragment}
+        [before] -> {before, ""}
+      end
+
+    [base | _query] = :binary.split(before_fragment, "?")
+    base <> query_suffix(query) <> fragment
   end
 
   # One more value of a header that is there: one more line where the head
@@ -1684,7 +1704,7 @@ defmodule AlterneraProxy.Plugin.Location do
          %URI{scheme: scheme, host: host} = uri when scheme in @schemes and host not in [nil, ""] <-
            URI.parse(text),
          nil <- uri.userinfo && {:error, "a URL to send to carries no user information"} do
-      port = if uri.port == URI.default_port(scheme), do: nil, else: uri.port
+      port = if uri.port == default_port(scheme), do: nil, else: uri.port
 
       {:ok,
        Map.merge(request, %{
@@ -1811,7 +1831,12 @@ defmodule AlterneraProxy.Plugin.Location do
   defp port_suffix(nil, _scheme), do: ""
 
   defp port_suffix(port, scheme),
-    do: if(port == URI.default_port(scheme), do: "", else: ":#{port}")
+    do: if(port == default_port(scheme), do: "", else: ":#{port}")
+
+  # The two schemes a URL write takes (`@schemes`), without a config read.
+  defp default_port("http"), do: 80
+  defp default_port("https"), do: 443
+  defp default_port(scheme), do: URI.default_port(scheme)
 
   defp query_suffix(""), do: ""
   defp query_suffix(query), do: "?" <> query
