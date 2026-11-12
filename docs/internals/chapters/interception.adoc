@@ -3466,10 +3466,19 @@ repeats, appends a new one, and rewrites `:url` to match; a body path
 write goes through `JsonPath.put/3` (an empty body starts as an object);
 a variable write checks that the value encodes as JSON and that the
 exchange keeps at most 64 variables. A variable's size cap rides on the
-view the runner writes into (`Runner.with_limits/2`, `limits.var_bytes`):
-the tenant's `body_inspect_max_bytes`, read only when a step writes,
-with `Location.max_var_bytes/0` (65,536 bytes) as its floor and as the
-cap without a tenant. The execution summary copies the variables after
+view a write goes into (`Runner.with_limits/2`, `limits.var_bytes`):
+the tenant's `body_inspect_max_bytes`, with `Location.max_var_bytes/0`
+(65,536 bytes) as its floor and as the cap without a tenant. The cap is
+enforced where `Location.write/3` runs, in one of two places. The view a
+step gets (`with_view/4`) carries it, so a step's own scratch write
+(`Inputs.with_write/3`) refuses an oversized variable, and the runner,
+which adopts a scratch the step hands back without writing it again
+(`adopt_all/4`), checks no size itself. Writes a step returns as a list,
+and the writes of a step that got no view (one whose `exchange?` is
+false, whose scratch has no cap: `Inputs.new/2`), go through
+`write_all/4`, whose view carries the cap. The step's outputs and a
+call's inputs are held to the same cap on their own
+(`StepOutputs.check_size/3`, `CallInputs.check_size/2`). The execution summary copies the variables after
 every step that wrote, so it keeps a cut copy (`StepVars.cut/1`): a value
 whose text is over 65,536 bytes, the variable floor, becomes
 `%{"$cut" => true, "bytes" => n, "head" => …}`, which `StepVars.shown/4`
@@ -3495,11 +3504,23 @@ trace from the first and is held to its own upstream by the second
 It returns what it writes as `writes: [{location, value}]` in its extras
 (`{:cont, message, extras}`, or a body phase's fourth element); the
 runner writes them in order after the phase's own result
-(`write_all/3`), each checked by `Location.allowed/3`, a `nil` value
-writing nothing, and a request body step's query write refused because
-the codecs do not rebuild the request line after the body phase. The
-first refusal or failed write fails the step and undoes its whole result,
-body and content type included. A step that wrote records the variables
+(`write_all/4`), each checked by `Location.allowed/3`, a `nil` value
+writing nothing, and a request body step's URL or query write refused
+because the codecs do not rebuild the request line after the body phase
+(`phase_allowed/2`, which refuses a response body step's status write
+the same way). A step whose `call/3` handed back its inputs
+(xref:plugins.adoc#plugin-sdk-call-shape[`{:ok, inputs}`]) has
+`scratch: {view, log}` in its extras as well: the view the runner gave
+it with the step's writes in it, and each write with the view before
+it. `write_or_adopt/5` then takes that view as the exchange after the
+step (`adopt_all/4`) instead of writing the writes a second time,
+checking each logged write's URL flag, phase and direction as
+`write_all/4` does, and making the Changes record from the views before
+and after each write. A step that called pipelines (`adopt_calls/2`)
+has its writes written on top of what the calls left, since its scratch
+is not that exchange (`adoptable/2`). The first refusal or failed write
+fails the step and undoes its whole result, body and content type
+included. A step that wrote records the variables
 after it as `vars` on its outcome. A head phase may also return `{:skip,
 reason}`, recorded as `:skipped`.
 

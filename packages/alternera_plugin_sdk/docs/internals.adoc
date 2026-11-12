@@ -175,6 +175,14 @@ editor's draft check settings with `Shape.init/2`.
   value}` pairs that the runner writes, as it writes the `writes` a
   phase's extras carry, holding them to the tenant's limits; the step
   never returns a changed message;
+* `{:ok, inputs}` or `{:ok, inputs, summary}`: the step wrote into its
+  inputs (`Inputs.with_write/3`) and hands them back. Its writes are the
+  scratch's, in the order it made them (`Inputs.scratch/1`), checked as
+  returned writes are, and the adapter puts `scratch: {view, log}` in the
+  extras beside them, so the runner takes the scratch's view as the
+  exchange after the step instead of writing them again
+  (<<plugin-sdk-scratch,the scratch, adopted>>). A step that got no
+  view has its writes written by the runner;
 * `{:ok, writes, summary, extra}`: the same, with `extra` holding
   `outputs`, the step's outputs, a map of names its `outputs/0` registers
   to values (<<plugin-sdk-call-outputs>>), `directives`
@@ -435,22 +443,41 @@ false`, so a secret reference in it raises
 `Plugin.UnresolvedVariableError`, and an `at` that holds no template
 raises `ArgumentError` in every mode, so nothing undeclared resolves.
 `with_write/3` gives back inputs whose later reads see a value the step
-is about to write, so rows that build on each other see the earlier ones;
-the exchange gets only what `call/3` returns. In strict mode (`config
+writes, so rows that build on each other see the earlier ones; the
+exchange gets only what `call/3` returns. In strict mode (`config
 :alternera_plugin_sdk, :strict_inputs, true`, which the proxy's
 `config/test.exs` sets) a read, or a scratch or returned write, at a
 location the signature does not declare (exactly, or within a part entry
 of its kind; any read when it sets `reads_any`) raises `ArgumentError`, so a plugin's own tests show a
 signature that under-declares; outside it that check costs nothing.
 
-The scratch costs a second write: `with_write/3` writes into the step's
-view, and the runner writes the returned pairs again, about 2.4 µs for a
-step of four rows (two variables, two headers). The runner never sees
-the step's final scratch, since `call/3` returns only its writes, so it
-cannot take that view in place of writing again; a result that hands the
-inputs back would let it, keeping only the direction, phase and size
-checks. That result is not part of the contract. The phase callbacks'
-Set wrote twice the same way, so the port costs nothing here.
+[[plugin-sdk-scratch,the scratch, adopted]]
+A step that returns its inputs (`{:ok, inputs[, summary]}`) has its
+scratch adopted: the runner takes the scratch's view as the exchange
+after the step instead of writing the writes a second time. `with_write/3`
+logs each write with the view before it, except a `nil` value, which
+writes nothing and is not logged, as the runner skips a returned
+`{location, nil}` write; and `Inputs.scratch/1` gives the
+final view and the log when the host gave the step a view, or only the
+writes when it did not (a step whose `exchange?` is false reads an empty
+exchange, which is not the one to adopt), for the runner to write. The
+runner checks each logged write's URL flag, phase and direction, which
+`Location.write/3` does not, and makes the Changes record from the
+views around each write. It does not check a variable's size: the view
+the host gives a step carries the tenant's variable cap (`limits`), which
+`Inputs.new/2` keeps, so the scratch's own `Location.write/3` refuses an
+oversized variable; over a view without one (a plugin's own tests) the
+scratch holds no variable to a size, and such a step's writes are the
+runner's to write. Adoption trusts the view: a plugin changes its inputs
+only through `with_write/3`, since a change made to the opaque struct
+by other means would reach the exchange unchecked, and the production
+write check (`check_writes/2`) sees only the logged writes.
+
+Set and Rewrite return their inputs; a plugin whose writes come from
+its outputs or that never reads its own writes back returns writes. The
+double write adoption removes cost about 3 µs per Set step of four rows
+and 3 µs per Rewrite step of four rewrites (a path and a host write
+dearer than a header write).
 
 A refusal of a declared type fails the step (`{:error, type, message,
 %{status, retry_after_ms}}`) or, with the step's `on_refusal` set to

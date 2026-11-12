@@ -30,10 +30,12 @@ flags (`Plugin.Shape.flag/4`), and the adapter generates `templates/1`,
 `call/3` runs the rows in order. Each row's value is read
 (`Inputs.read/2`) or resolved (`Inputs.resolve/2`), then written into the
 step's inputs (`Inputs.with_write/3`), so a later row reads what an
-earlier one wrote; the step returns every row's `{location, value}` pair
-and the runner makes the writes under the tenant's limits. A write the
-inputs refuse ends the rows there; the runner refuses it again and fails
-the step with nothing written. A `from` with nothing there and no
+earlier one wrote, and the step returns the inputs (`{:ok, inputs,
+summary}`), whose view the runner adopts as the exchange
+(xref:plugins.adoc#plugin-sdk-scratch[the scratch, adopted]). A write
+the inputs refuse ends the rows there: the step returns the rows'
+`{location, value}` pairs up to that one instead, and the runner refuses
+it again and fails the step with nothing written. A `from` with nothing there and no
 default fails `missing_value`, one that cannot be read as asked (a body
 that is not JSON, a path through a value that is not an object)
 `unreadable_value`, and none of the rows take effect; `raises/1` names

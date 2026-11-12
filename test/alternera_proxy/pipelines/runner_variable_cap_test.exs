@@ -45,13 +45,58 @@ defmodule AlterneraProxy.Pipelines.RunnerVariableCapTest do
     end
   end
 
-  defp pipeline(tenant_id, bytes) do
+  # The same write made in its scratch (`Inputs.with_write/3`) and handed
+  # back, which the runner adopts without writing it again: the cap the
+  # step's view carries holds it.
+  defmodule PutScratch do
+    use AlterneraProxy.Plugin,
+      id: "test-put-scratch",
+      name: "Put in scratch",
+      description: "Writes a value to a variable in its inputs.",
+      exchange: true
+
+    alias AlterneraProxy.Plugin.Inputs
+    alias AlterneraProxy.Plugin.Location
+
+    @impl true
+    def init(%{"bytes" => bytes}), do: {:ok, %{bytes: bytes}}
+
+    @impl true
+    def editor, do: nil
+
+    @impl true
+    def describe(_settings), do: "Puts in scratch"
+
+    @impl true
+    def signature(_settings, derived),
+      do: %{derived | writes: derived.writes ++ [%{location: target(), at: []}]}
+
+    @impl true
+    def call(inputs, %{bytes: bytes}, _context) do
+      case Inputs.with_write(inputs, target(), String.duplicate("x", bytes)) do
+        {:ok, inputs} -> {:ok, inputs}
+        {:error, reason} -> {:error, "write_refused", reason}
+      end
+    end
+
+    defp target do
+      {:ok, target} = Location.parse(%{"in" => "vars", "name" => "big"})
+      target
+    end
+  end
+
+  defp pipeline(tenant_id, bytes, plugin) do
     %{
       id: "p",
       name: "x",
       tenant_id: tenant_id,
       on_receive: [
-        Runner.prepare_with(Put, %{"bytes" => bytes}, "on_receive/0", %{pipeline_name: "x"}, nil,
+        Runner.prepare_with(
+          plugin,
+          %{"bytes" => bytes},
+          "on_receive/0",
+          %{pipeline_name: "x"},
+          nil,
           policy: :continue
         )
       ],
@@ -62,9 +107,9 @@ defmodule AlterneraProxy.Pipelines.RunnerVariableCapTest do
   defp tenant(inspect_bytes),
     do: AlterneraProxy.TestHelpers.create_tenant(%{body_inspect_max_bytes: inspect_bytes}).id
 
-  defp run(tenant_id, bytes) do
+  defp run(tenant_id, bytes, plugin \\ Put) do
     {result, _log} =
-      with_log(fn -> Runner.run_request(pipeline(tenant_id, bytes), %{headers: %{}}) end)
+      with_log(fn -> Runner.run_request(pipeline(tenant_id, bytes, plugin), %{headers: %{}}) end)
 
     result
   end
@@ -93,6 +138,22 @@ defmodule AlterneraProxy.Pipelines.RunnerVariableCapTest do
 
   test "without a tenant the cap is 64 KiB" do
     %Result{outcomes: [outcome]} = run(nil, 70_000)
+    assert outcome.outcome == :failed
+    assert outcome.error =~ "over #{Location.max_var_bytes()}"
+  end
+
+  test "a scratch the runner adopts is held to the same cap" do
+    tenant_id = tenant(200_000)
+
+    %Result{message: request, outcomes: [outcome]} = run(tenant_id, 150_000, PutScratch)
+    assert outcome.outcome == :applied
+    assert byte_size(request.pipeline_vars["big"]) == 150_000
+
+    %Result{outcomes: [outcome]} = run(tenant_id, 250_000, PutScratch)
+    assert outcome.outcome == :failed
+    assert outcome.error =~ "over 200000"
+
+    %Result{outcomes: [outcome]} = run(nil, 70_000, PutScratch)
     assert outcome.outcome == :failed
     assert outcome.error =~ "over #{Location.max_var_bytes()}"
   end

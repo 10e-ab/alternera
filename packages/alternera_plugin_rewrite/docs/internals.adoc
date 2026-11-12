@@ -32,13 +32,16 @@ any other scheme kept; a `rewrite_url` target as the whole `url`; a
 `protocol` rewrite as `url.scheme`, a port that was the old scheme's
 default (80, 443) moved to the new one's, except on a reverse site
 (`upstream.url` reads other than the request's URL), where the port is
-the client's and the scheme alone changes. Each rewrite sees the URL the
-ones before it wrote (`Inputs.with_write/3`); nothing in the step reads
-a header or query parameter back, so those skip the scratch. A header
-rewrite leaves `Content-Length` and `Transfer-Encoding` to the proxy: it
-writes neither and names them in its summary's `skipped`. The runner
-applies the writes, makes the `Host` header follow a moved host or port,
-and records the step's `written`.
+the client's and the scheme alone changes. Every write goes into the
+step's inputs (`Inputs.with_write/3`), so each rewrite sees what the
+ones before it wrote, and `call/3` returns the inputs (`{:ok, inputs,
+summary}`). A header rewrite leaves `Content-Length` and
+`Transfer-Encoding` to the proxy: it writes neither and names them in
+its summary's `skipped`. The runner adopts the inputs' view as the
+exchange (xref:plugins.adoc#plugin-sdk-scratch[the scratch, adopted]),
+makes the `Host` header follow a moved host or port, and records the
+step's `written`. A write the inputs refuse fails the step
+`write_refused`.
 
 A header or query value is a template of the signature at
 `["rewrites", index, key, name]`, resolved by `Inputs.resolve/2` against

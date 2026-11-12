@@ -167,6 +167,58 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
     end
   end
 
+  describe "the scratch handed back (`{:ok, inputs}`)" do
+    defp written(inputs, to, value) do
+      {:ok, inputs} = Inputs.with_write(inputs, to, value)
+      inputs
+    end
+
+    test "its writes are the scratch's, in order, and its view is for the runner to adopt" do
+      to = loc(%{"in" => "vars", "name" => "a"})
+
+      assert {:cont, _message, %{writes: [{^to, "x"}, {^to, "y"}], scratch: {view, log}}} =
+               run(&{:ok, &1 |> written(to, "x") |> written(to, "y")})
+
+      assert view.vars == %{"a" => "y"}
+      assert [{^to, "x", %{vars: before}}, {^to, "y", %{vars: %{"a" => "x"}}}] = log
+      assert before == %{}
+
+      assert {:cont, _message, %{summary: %{n: 1}, writes: [{^to, "x"}], scratch: {_view, _log}}} =
+               run(&{:ok, written(&1, to, "x"), %{n: 1}})
+    end
+
+    test "a nil write changes nothing and is not logged, as a returned nil write is skipped" do
+      to = loc(%{"in" => "vars", "name" => "a"})
+
+      assert {:cont, _message, %{writes: [{^to, "x"}], scratch: {view, [_one]}}} =
+               run(&{:ok, &1 |> written(to, "x") |> written(to, nil)})
+
+      assert view.vars == %{"a" => "x"}
+      assert {:cont, _message, out} = run(&{:ok, written(&1, to, nil)})
+      assert Map.get(out, :writes, []) == []
+    end
+
+    test "a step given no view has its writes written, not its scratch adopted" do
+      to = loc(%{"in" => "vars", "name" => "a"})
+      Process.put(:boundary_result, &{:ok, written(&1, to, "x")})
+      extras = Shape.extras(Echo, @settings)
+      result = Shape.run(Echo, :request, %{headers: %{}}, @settings, extras, %{phase: :request})
+
+      assert {:cont, _message, %{writes: [{^to, "x"}]} = out} = result
+      refute Map.has_key?(out, :scratch)
+    end
+
+    test "the scratch holds a variable to the cap the view carries, and to none without one" do
+      to = loc(%{"in" => "vars", "name" => "a"})
+      big = String.duplicate("x", 100)
+      capped = Map.put(Location.empty_view(), :limits, %{var_bytes: 50})
+      signature = Shape.extras(Echo, @settings).signature
+
+      assert {:error, _reason} = Inputs.with_write(Inputs.new(capped, signature), to, big)
+      assert {:ok, _inputs} = Inputs.with_write(Inputs.new(nil, signature), to, big)
+    end
+  end
+
   describe "the results that fail invalid_result, logged" do
     setup do
       # config/test.exs silences the logger; the log line is the contract.
