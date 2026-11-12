@@ -486,6 +486,39 @@ defmodule AlterneraProxy.Plugin.LocationTest do
       assert v.request.url == "https://front.example/x?debug=0&v=2"
     end
 
+    test "a query write goes in at the `?` and keeps the fragment, a `?` in it too" do
+      request = %{@front | url: "https://front.example/x?debug=1#top?no", query_string: "debug=1"}
+      v = write!(%{front() | request: request}, %{"in" => "query", "name" => "v"}, {:append, "2"})
+
+      assert v.request.query_string == "debug=1&v=2"
+      assert v.request.url == "https://front.example/x?debug=1&v=2#top?no"
+
+      v =
+        v
+        |> write!(%{"in" => "query", "name" => "debug"}, :remove)
+        |> write!(%{"in" => "query", "name" => "v"}, :remove)
+
+      assert v.request.url == "https://front.example/x#top?no"
+    end
+
+    test "an encoded parameter name is matched decoded, the others left as written" do
+      request = %{
+        @front
+        | url: "https://front.example/x?a%20b=1&c=%41&a+b=2",
+          query_string: "a%20b=1&c=%41&a+b=2"
+      }
+
+      v = %{front() | request: request}
+      name = %{"in" => "query", "name" => "a b"}
+
+      assert Location.read(parse!(name), v) == {:ok, "1, 2"}
+      assert Location.read(parse!(%{"in" => "query", "name" => "c"}), v) == {:ok, "A"}
+
+      v = write!(v, name, :remove)
+      assert v.request.query_string == "c=%41"
+      assert v.request.url == "https://front.example/x?c=%41"
+    end
+
     test "a header: appended to a comma list, set only where present, in the client's spelling" do
       v =
         front()
