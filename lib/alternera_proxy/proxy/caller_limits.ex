@@ -456,15 +456,15 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   # What this node counted since its last flush for the keys starting with
   # `prefix`, in the window starting at `start`, as `usage/3` adds it.
   defp pending_by_key(tenant_id, prefix, period, start) do
-    period = Atom.to_string(period)
-
-    for {{^tenant_id, _bucket, key, ^period, ^start}, pending, _shared} <-
-          :ets.tab2list(Quota.table()),
-        pending > 0,
-        String.starts_with?(key, prefix),
-        reduce: %{} do
-      acc -> Map.update(acc, key, pending, &(&1 + pending))
-    end
+    Quota.table()
+    |> :ets.select([
+      {{{tenant_id, :_, :"$1", Atom.to_string(period), start}, :"$2", :_}, [{:>, :"$2", 0}],
+       [{{:"$1", :"$2"}}]}
+    ])
+    |> Enum.filter(fn {key, _pending} -> String.starts_with?(key, prefix) end)
+    |> Enum.reduce(%{}, fn {key, pending}, acc ->
+      Map.update(acc, key, pending, &(&1 + pending))
+    end)
   end
 
   @doc """
