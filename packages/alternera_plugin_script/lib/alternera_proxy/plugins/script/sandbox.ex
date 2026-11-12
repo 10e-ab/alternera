@@ -68,10 +68,11 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   `pipeline.call(name)` (`run_with_calls/5`) runs a pipeline in the
   process that asked, never in the call process: the call process sends
-  `{:call_pipeline, ref, pid, {name, inputs, scrubbed}}` (`scrubbed` what
-  the run read from secret stores so far, `Script.StoreApi.scrubbed/1`) and waits; the asking process, blocked
-  in its receive for the result, runs the pipeline with the handler it
-  was given and replies `{ref, :call_reply, reply}`. The deadline holds
+  `{:call_pipeline, ref, pid, {name, inputs, scrubbed}}` (`scrubbed`
+  holds what the run read from secret stores so far,
+  `Script.StoreApi.scrubbed/1`) and waits; the asking process, blocked in
+  its receive for the result, runs the pipeline with the handler it was
+  given and replies `{ref, :call_reply, reply}`. The deadline holds
   meanwhile, so a call counts against the step's time, and a call asked
   for after the deadline is refused.
   """
@@ -117,9 +118,11 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   end
 
   @typedoc """
-  What runs `pipeline.call(name)`: `run.({name, inputs, scrubbed}, state, time_left_ms)`
-  returns `{reply, state}` (the call gets the step's time left), the reply `{:ok, env_update}` (the `req`, `res` and `vars` the
-  script reads from then on) or `{:error, message}`.
+  What runs `pipeline.call(name)`:
+  `run.({name, inputs, scrubbed}, state, time_left_ms)` returns
+  `{reply, state}` (the call gets the step's time left), the reply
+  `{:ok, env_update}` (the `req`, `res` and `vars` the script reads from
+  then on) or `{:error, message}`.
   """
   @type calls ::
           %{run: (tuple(), term(), pos_integer() -> {term(), term()}), state: term()} | nil
