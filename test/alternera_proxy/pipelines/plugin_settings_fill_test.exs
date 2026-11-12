@@ -171,6 +171,15 @@ defmodule AlterneraProxy.Pipelines.PluginSettingsFillTest do
       assert Enum.any?(messages, &(&1 =~ "plugins.respond.body: holds a ${…} template"))
     end
 
+    test "refuses a ${…} inside a list value" do
+      headers = [%{"name" => "X-Path", "value" => "${path}"}]
+
+      assert {:error, [message]} =
+               Configuration.init(%{"plugins" => %{"respond" => %{"headers" => headers}}})
+
+      assert message =~ "plugins.respond.headers: holds a ${…} template"
+    end
+
     test "refuses Configuration's own settings" do
       assert {:error, [message]} =
                Configuration.init(%{"plugins" => %{"configuration" => %{"timeout_ms" => 1}}})

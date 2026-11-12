@@ -6,7 +6,8 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
   (`Pipelines.Runner.Fill`).
 
   A value is checked against its field's schema: the type, an enum's
-  `values`, an integer's `range`, and, for a `:template` field, no `${…}`
+  `values`, an integer's `range`, and, for a `:template` field or any text
+  inside a list or a map, no `${…}`
   (an exchange template would change what the step reads, which the
   pipeline was prepared without). `required` is not checked: a
   Configuration step sets only what it changes. An unknown plugin, an
@@ -108,8 +109,18 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
       else: {:ok, value}
   end
 
-  defp typed(%{type: :list}, value) when is_list(value), do: {:ok, value}
-  defp typed(%{type: :map}, value) when is_map(value), do: {:ok, value}
+  defp typed(%{type: type}, value)
+       when (type == :list and is_list(value)) or (type == :map and is_map(value)) do
+    # A list or a map may hold templates in its items (Respond's header
+    # values): none may be an exchange template either.
+    if Enum.any?(texts(value), &String.contains?(&1, "${")),
+      do:
+        {:error,
+         "holds a ${…} template, which only the step itself may hold; a Configuration " <>
+           "value takes text and {{NAME}} references"},
+      else: {:ok, value}
+  end
+
   defp typed(%{type: type}, _value), do: {:error, "is not a #{type}"}
 
   @doc """

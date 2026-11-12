@@ -1701,7 +1701,8 @@ step per request.
   (xref:plugins.adoc#plugin-sdk-settings-by-match[settings by match]) and
   goes out as the `plugin_settings` directive. `PluginSettings.parse/1`
   checks each value against its field: the type, an enum's values, an
-  integer's range, and no `${…}` in a `:template` field. It refuses an
+  integer's range, and no `${…}` in a `:template` field or in any text
+  inside a list or a map value. It refuses an
   unknown plugin, a field that is not configurable, and Configuration's
   own id. The values become template entries of Configuration's
   signature, at `["plugins", id, key]`, with the kind the plugin's own
