@@ -505,7 +505,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:body_held?) => boolean()
         }
 
-  @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
+  @typedoc "Handling instructions for the forwarder. The last step to set a key wins."
   @type directives :: %{
           optional(:retry_policy) => :disabled | :safe | :idempotent | :all_methods,
           optional(:timeout_ms) => pos_integer(),

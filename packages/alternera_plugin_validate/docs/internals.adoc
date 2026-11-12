@@ -16,7 +16,7 @@ pipelines name, so neither changed when it was renamed and moved.
 262,144 bytes as JSON and one `JsonSchema.check/1` cannot build, each with
 a message that names the step. The schema is kept in the prepared settings
 as given, plain data the compiler can embed. It is a `call/3` step
-(xref:plugins.adoc#plugin-sdk-shapes[The plugin model]): its
+(xref:plugins.adoc#plugin-sdk-adapters[The plugin model]): its
 `signature/2` adds a read of its side's own body, which puts it in that
 side's body phase, `call/3` reads the body through `Inputs.read/2`, and
 `use … body_required: true` says the body is required; it is not

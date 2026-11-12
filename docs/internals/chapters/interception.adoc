@@ -1667,8 +1667,8 @@ step per request.
   with `error`, a `Runner.Error`), `message` (the request, carrying
   `:pipeline_vars` and `:pipeline_state`, the decisions and budgets the
   later phases continue from), `directives` and `outcomes`. Directives
-  merge earliest first: a later step's value for a key already set is
-  dropped, except the four redaction lists, which are unioned, earlier
+  merge in step order: a later step's value for a key already set
+  replaces it, except the four redaction lists, which are unioned, earlier
   entries first, without duplicates (`@union_directive_keys`). `applied/2` puts the outcomes, the directives and the result's
   summary on the pipeline; `cascade_step/2` runs one pipeline and returns
   `{next_request, applied, continue?}`, true only when the pipeline's
@@ -1678,12 +1678,13 @@ step per request.
   marked `no_upstream?` with `no_upstream`, and puts the cascade's stop on
   the request as `:pipeline_result`.
 * `merge_directives/1` merges the directives of several pipelines the same
-  way, so across a cascade the first matched pipeline's first
-  step to set a key wins, key by key, and every matched step's redaction
-  entries apply: one pipeline cannot cancel another's redaction. The one
-  exception is `authorization_renewal` (`@last_wins_directive_keys`): the
-  last Authorize step to run wins, because its token is the one the
-  request carries (<<streaming-path>>).
+  way, in cascade order (outer to inner), so across a cascade the last
+  step to set a key wins, key by key: the innermost matched pipeline's,
+  so a specific pipeline overrides a general one around it. Every matched
+  step's redaction entries apply: an inner pipeline cannot cancel an
+  outer one's redaction. `authorization_renewal` follows the same rule,
+  which it needs: the last Authorize step's token is the one the request
+  carries (<<streaming-path>>).
 * `run_response/3` runs the response head phase of the applied
   pipelines, inner to outer (<<pipeline-nesting>>), and returns a
   `Result` whose `outcomes` are one list per pipeline in cascade order

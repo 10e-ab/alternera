@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Pipelines.RunnerTest do
   @moduledoc """
   `Pipelines.Runner` is the only caller of plugin phases. It walks a
-  pipeline's sections in order, merges the steps' directives earliest
-  first, and keeps one faulty, unknown or unlicensed step from affecting the
+  pipeline's sections in order, merges the steps' directives with the
+  last step to set a key winning, and keeps one faulty, unknown or unlicensed step from affecting the
   others or the exchange, as its error policy says.
   """
   use ExUnit.Case, async: true
@@ -299,7 +299,7 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
       assert outcomes(result) == [:applied, :applied]
     end
 
-    test "directives merge earliest first within a pipeline" do
+    test "directives merge last-wins within a pipeline" do
       pipeline =
         prepared(%{
           on_receive: [
@@ -309,17 +309,18 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
         })
 
       assert Runner.run_request(pipeline, @request).directives == %{
-               timeout_ms: 2000,
+               timeout_ms: 9000,
                retry_policy: :safe
              }
     end
 
-    test "merge_directives/1 is earliest-wins across pipelines" do
+    test "merge_directives/1 is last-wins across pipelines, outer to inner" do
       assert Runner.merge_directives([
-               %{timeout_ms: 1000},
-               %{timeout_ms: 5000, retry_policy: :safe}
+               %{timeout_ms: 1000, retry_policy: :disabled},
+               %{timeout_ms: 5000},
+               %{error_detail: :pipeline}
              ]) ==
-               %{timeout_ms: 1000, retry_policy: :safe}
+               %{timeout_ms: 5000, retry_policy: :disabled, error_detail: :pipeline}
     end
 
     test "merge_directives/1 lets the last Authorize step's renewal directive win" do
@@ -329,17 +330,17 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
       assert Runner.merge_directives([
                %{authorization_renewal: first, timeout_ms: 1000},
                %{authorization_renewal: last, timeout_ms: 5000}
-             ]) == %{authorization_renewal: last, timeout_ms: 1000}
+             ]) == %{authorization_renewal: last, timeout_ms: 5000}
     end
 
-    test "merge_directives/1 unions the redaction lists, earliest entries first" do
+    test "merge_directives/1 unions the redaction lists, earliest entries first; an inner pipeline cannot drop one" do
       assert Runner.merge_directives([
                %{record_exchange: false, redact_headers: ["a", "b"]},
                %{record_exchange: true, redact_headers: ["b", "c"], redact_query_params: ["q"]},
                %{redact_request_body: ["p"], redact_response_body: ["r"]}
              ]) ==
                %{
-                 record_exchange: false,
+                 record_exchange: true,
                  redact_headers: ["a", "b", "c"],
                  redact_query_params: ["q"],
                  redact_request_body: ["p"],

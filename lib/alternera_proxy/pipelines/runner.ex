@@ -127,12 +127,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   `run_request/2`, `run_response/3` and `run_body/5` return a
   `Runner.Result`. Outcomes carry the step's `id`, its `path` and its
-  `section`. A pipeline's directives merge earliest first, and
-  `merge_directives/1` merges pipelines the same way, so the first step to
-  set a key wins, except the redaction lists, which are the union of every
-  step's, and `authorization_renewal`, which the last step to set it wins:
-  it describes the `Authorization` value on the wire, which the last
-  Authorize step wrote (`Proxy.AuthRenewal`).
+  `section`. A pipeline's directives merge in step order, and
+  `merge_directives/1` merges pipelines the same way, outer to inner, so
+  the last step to set a key wins: the innermost pipeline's, or the later
+  step's in one pipeline. The redaction lists are the exception, the union
+  of every step's, so an inner pipeline adds a redaction and never drops
+  one an outer pipeline asked for. `authorization_renewal` wins last like
+  every key: it describes the `Authorization` value on the wire, which
+  the last Authorize step wrote (`Proxy.AuthRenewal`).
   """
 
   require Logger
@@ -1041,30 +1043,23 @@ defmodule AlterneraProxy.Pipelines.Runner do
     :redact_response_body
   ]
 
-  # The directives the last step to set them wins: what they describe is
-  # the request as it leaves, which the last writer made.
-  @last_wins_directive_keys [:authorization_renewal]
-
   @doc """
-  Merges directives in order: the first to set a key wins, except the
+  Merges directives in order: the last to set a key wins, except the
   redaction lists, which are unioned, earlier entries first, without
-  duplicates, and `authorization_renewal`, where the last wins.
+  duplicates.
   """
   @spec merge_directives([map()]) :: map()
   def merge_directives(list) when is_list(list),
     do: Enum.reduce(list, %{}, &merge_two_directives(&2, &1))
 
-  # `earlier` wins every key but the union keys.
+  # `later` wins every key but the union keys.
   defp merge_two_directives(earlier, later) do
-    Map.merge(later, earlier, fn
-      key, later_list, earlier_list when key in @union_directive_keys ->
+    Map.merge(earlier, later, fn
+      key, earlier_list, later_list when key in @union_directive_keys ->
         Enum.uniq(earlier_list ++ later_list)
 
-      key, later_value, _earlier_value when key in @last_wins_directive_keys ->
+      _key, _earlier_value, later_value ->
         later_value
-
-      _key, _later_value, earlier_value ->
-        earlier_value
     end)
   end
 
@@ -4533,7 +4528,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp step_needs(%{module: module, opts: opts} = step)
        when is_atom(module) and not is_nil(module),
-       do: StepKinds.requirements(module, opts, Map.get(step, :shape))
+       do: StepKinds.requirements(module, opts, Map.get(step, :adapter))
 
   defp step_needs(_step), do: []
 
@@ -4807,7 +4802,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # The error answer's detail level the exchange's Configuration steps set
-  # so far (`error_detail`, earliest first, `merge_directives/1`), stamped
+  # so far (`error_detail`, the last to set it winning, `merge_directives/1`), stamped
   # on a failing step's error so every door's answer to it reads it
   # (`fail_closed_answer/3`). A failure that already carries one keeps it:
   # a called pipeline's step failing is stamped where it failed, then
@@ -4961,10 +4956,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_materialized(step, phase, args),
     do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
 
-  # The step's plugin in its shape (`Plugin.CallAdapter`): its own opts,
-  # and beside them the shape's data Prepare kept (`step.shape`).
+  # The step's plugin through its adapter (`Plugin.CallAdapter`): its own opts,
+  # and beside them the adapter's data Prepare kept (`step.adapter`).
   defp run_plugin(step, phase, [arg, opts, context]) do
-    CallAdapter.run(step.module, phase, arg, opts, Map.get(step, :shape), context)
+    CallAdapter.run(step.module, phase, arg, opts, Map.get(step, :adapter), context)
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
   end
@@ -5245,7 +5240,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp replayed_writes(
          %{"record" => %{"response" => %{"status" => status} = response}},
-         %{shape: %{targets: rows}}
+         %{adapter: %{targets: rows}}
        )
        when is_list(rows) do
     case Map.get(response, "body") do
@@ -5407,7 +5402,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     context =
       context
       |> Map.take(@hold_context)
-      |> Map.put(:signature, step |> Map.get(:shape) |> held_signature())
+      |> Map.put(:signature, step |> Map.get(:adapter) |> held_signature())
 
     hold = %{plugin: step.module, held: held, context: context}
     frame = put_in(frame.ex.decisions[hold_key(frame.position, step.id)], {:hold, hold})
@@ -5415,7 +5410,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp held_signature(%{signature: signature}), do: signature
-  defp held_signature(_shape), do: nil
+  defp held_signature(_adapter), do: nil
 
   # A step that refused with `on_refusal: skip_to_after`: the exchange is
   # answered with the refusal's error answer (429 or 503, `Retry-After`,
@@ -5628,7 +5623,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # Earlier steps' directives win (`merge_directives/1`). Only the request
+  # A later step's directives win (`merge_directives/1`). Only the request
   # head phase sets them.
   defp merge_step_directives(%{directives: step_directives}, directives, :request)
        when is_map(step_directives) and map_size(step_directives) > 0,
@@ -5962,12 +5957,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
       true ->
         # A `call/3` plugin's start reads its inputs through its step's
         # signature, as a held body's does (`CallAdapter.stream_init/3`
-        # takes `shape` off again).
+        # takes `adapter` off again).
         context =
           context
           |> Map.put(:content_type, frame.content_type)
           |> with_view(step, frame, fn -> body_view(frame, nil) end)
-          |> Map.put(:shape, Map.get(step, :shape))
+          |> Map.put(:adapter, Map.get(step, :adapter))
 
         {us, {reductions, started}} =
           :timer.tc(fn ->
@@ -6201,12 +6196,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp caching_body?(_pipeline, _phase), do: false
 
   # Read from the prepared step (`Prepare`, through `StepKinds.flag/4`);
-  # a step prepared before it carried the flag asks the shape.
+  # a step prepared before it carried the flag asks the adapter.
   defp body_required?(%{body_required?: required?}), do: required? == true
 
   defp body_required?(%{module: module, opts: opts} = step) do
     Code.ensure_loaded?(module) and
-      StepKinds.flag(module, :body_required?, opts, Map.get(step, :shape))
+      StepKinds.flag(module, :body_required?, opts, Map.get(step, :adapter))
   end
 
   defp body_required?(_step), do: false
@@ -7375,7 +7370,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # A `call/3` step hands back the message or body it was given: after
   # calls, the one the calls left is the step's, its writes on top
   # (`Plugin.CallAdapter`).
-  defp called(%{shape: %{}}, _given, {_outs, _us, _reductions}, left), do: left
+  defp called(%{adapter: %{}}, _given, {_outs, _us, _reductions}, left), do: left
   defp called(_step, given, _calls, _left), do: given
 
   defp put_calls(result, nil), do: result
@@ -7496,7 +7491,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp writes_url?(%{module: module} = step),
-    do: StepKinds.flag(module, :writes_url?, Map.get(step, :opts), Map.get(step, :shape))
+    do: StepKinds.flag(module, :writes_url?, Map.get(step, :opts), Map.get(step, :adapter))
 
   defp writes_url?(_step), do: false
 
@@ -7815,7 +7810,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp asks_for?(%{needs: needs}, phase), do: phase in needs
 
   defp asks_for?(step, phase),
-    do: phase in StepKinds.requirements(step.module, step.opts, Map.get(step, :shape))
+    do: phase in StepKinds.requirements(step.module, step.opts, Map.get(step, :adapter))
 
   defp callee_needs?(_step, _phase, depth) when depth >= @max_call_depth, do: false
 

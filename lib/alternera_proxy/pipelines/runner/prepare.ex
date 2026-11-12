@@ -1213,13 +1213,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       case load(module, settings) do
         {:ok, opts, skipped} ->
           log_skipped(skipped, label(path, step_id, id), identity)
-          # The shape's data beside the plugin's own opts (`Plugin.CallAdapter`):
+          # The adapter's data beside the plugin's own opts (`Plugin.CallAdapter`):
           # a `call/3` plugin's signature, an around one's
-          # `on_refusal`. Every answer below goes through the shape; a
+          # `on_refusal`. Every answer below goes through the adapter; a
           # construct's through its own callbacks (`Pipelines.Construct`),
-          # never the shape.
-          shape = StepKinds.extras(module, settings)
-          optional_flag = &StepKinds.flag(module, &1, opts, shape)
+          # never the adapter.
+          adapter = StepKinds.extras(module, settings)
+          optional_flag = &StepKinds.flag(module, &1, opts, adapter)
           # The phases the step may run in (`StepKinds.phases/1`): where an
           # any-phase, following or neutral step may be placed besides the
           # ones its signature needs.
@@ -1231,7 +1231,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             not any_phase? and optional_flag.(:follows?) and reads_late?(ctx, passed)
 
           needs =
-            StepKinds.requirements(module, opts, shape)
+            StepKinds.requirements(module, opts, adapter)
             |> within_direction(ctx.direction)
             |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, passed.body_seen?)
             |> neutral_needs(neutral?, exported, ctx)
@@ -1252,7 +1252,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             module: module,
             feature: feature,
             opts: opts,
-            shape: shape,
+            adapter: adapter,
             error: nil,
             skipped: skipped,
             contexts:
@@ -1286,7 +1286,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # its signature for this one (a script that names `tenant`).
             tenant_vars?:
               not TenantVars.none?(refs) or optional_flag.(:tenant_vars?) or
-                signature_tenant_vars?(shape),
+                signature_tenant_vars?(adapter),
             # The parts of the exchange the step can leave a stamped secret
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
@@ -1397,7 +1397,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # A step whose signature says it reads the tenant's variables by a name
   # no template shows (`Plugin.Signature`'s `tenant_vars`).
   defp signature_tenant_vars?(%{signature: %{tenant_vars: true}}), do: true
-  defp signature_tenant_vars?(_shape), do: false
+  defp signature_tenant_vars?(_adapter), do: false
 
   @doc """
   The tenant-variable references a step's stored `settings` hold in the

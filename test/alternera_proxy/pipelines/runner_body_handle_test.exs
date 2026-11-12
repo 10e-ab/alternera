@@ -556,7 +556,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         module: AlterneraProxy.Plugins.Return,
         feature: nil,
         opts: %{from: from, value: nil, direction: :request},
-        shape:
+        adapter:
           CallAdapter.extras(AlterneraProxy.Plugins.Return, %{
             "from" => %{"in" => "request_body"},
             "direction" => "request"
