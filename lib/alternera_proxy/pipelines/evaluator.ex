@@ -708,8 +708,9 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
     })
 
     # Add tracking data to the changed request. `directives` merges the
-    # handling instructions the matched pipelines' steps returned, earliest
-    # first; the forwarders apply them per request.
+    # handling instructions the matched pipelines' steps returned, in
+    # cascade order with the last to set a key winning (the innermost); the
+    # forwarders apply them per request.
     tracked_request =
       Map.merge(transformed_request, %{
         compiled_pipelines_version: nil,

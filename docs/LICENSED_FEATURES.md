@@ -775,8 +775,9 @@ read-only with a note and can be removed but not edited. On the request path
 directives from it.
 
 **Licensed:** the step is editable; the runner calls it, each step's values
-become directives, `Runner.merge_directives/1` merges them earliest first
-across the matched pipelines, and the forwarders apply the result per request.
+become directives, `Runner.merge_directives/1` merges them in cascade order
+across the matched pipelines, the last to set a key winning (the innermost;
+the redaction lists are unioned), and the forwarders apply the result per request.
 
 **Enforcement:**
 - Data layer: `lib/alternera_proxy/pipelines/changes/validate_steps.ex` on
