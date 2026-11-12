@@ -1126,8 +1126,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       # The owner hangs: the stream is answered from a count kept here,
       # starting at a full burst, after the owner's timeout.
       os_pid = :erpc.call(peer, :os, :getpid, [])
-      {_, 0} = System.cmd("kill", ["-STOP", to_string(os_pid)])
-      on_exit(fn -> System.cmd("kill", ["-CONT", to_string(os_pid)]) end)
+      signal_peer!(os_pid, "STOP")
+      on_exit(fn -> signal_peer!(os_pid, "CONT") end)
 
       pair = request.(pair, 5, "/h2-remote-fallback")
       assert {"200", _headers, ps, pair} = read_response_head(sock, ps, pair, 5)
@@ -1155,8 +1155,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       on_exit(fn -> Application.put_env(:alternera_proxy, :caller_limits, limits) end)
 
       os_pid = :erpc.call(peer, :os, :getpid, [])
-      {_, 0} = System.cmd("kill", ["-STOP", to_string(os_pid)])
-      on_exit(fn -> System.cmd("kill", ["-CONT", to_string(os_pid)]) end)
+      signal_peer!(os_pid, "STOP")
+      on_exit(fn -> signal_peer!(os_pid, "CONT") end)
 
       {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
       pair = H2HpackCodecPair.new(4096, 4096)
@@ -1818,6 +1818,13 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
     end)
 
     {user, key, {ctx.tenant.id, bucket, "user:" <> user.id}}
+  end
+
+  # Stops or resumes a peer's OS process through the shell's own `kill`:
+  # the CI image has no `kill` binary.
+  defp signal_peer!(os_pid, signal) do
+    {_, 0} = System.cmd("sh", ["-c", "kill -#{signal} #{os_pid}"])
+    :ok
   end
 
   # A `:peer` node in the pipeline store's ring running `CallerLimits.Rate`
