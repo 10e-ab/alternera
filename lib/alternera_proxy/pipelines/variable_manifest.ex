@@ -262,4 +262,19 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
       :error -> Map.get(pipeline, Atom.to_string(key))
     end
   end
+
+  # `Flow.names/0` gives the section keys as strings; a struct or an
+  # atom-keyed map holds them as atoms. No atom is made from the key.
+  defp field(pipeline, key) when is_binary(key) do
+    case Map.fetch(pipeline, key) do
+      {:ok, value} ->
+        value
+
+      :error ->
+        Enum.find_value(Map.to_list(pipeline), fn
+          {name, value} when is_atom(name) -> if Atom.to_string(name) == key, do: value
+          _entry -> nil
+        end)
+    end
+  end
 end
