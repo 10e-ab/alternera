@@ -368,77 +368,88 @@ defmodule AlterneraProxyWeb.Layouts do
       </nav>
     </header>
 
+    <%!-- The banners sit under the header, where the open assistant
+          sidebar (fixed, `sm:w-[28rem]`, from `top-14`) would cover their
+          right end and the acknowledge button; they stop at its edge from
+          the width it takes that much at (`sm`), where `<main>` waits for
+          `lg`: a banner's × has no scrolling to reach it by. Below `sm`
+          the sidebar takes the whole width. --%>
     <div
-      :for={notification <- Enum.take(@persistent_notifications, persistent_banner_cap())}
-      data-persistent-notification={notification.severity}
-      class={[
-        "px-4 py-3 flex items-center justify-between border-b",
-        notification.severity == :error &&
-          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 dark:border-l-red-500",
-        notification.severity == :warning &&
-          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500",
-        notification.severity == :info &&
-          "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 dark:border-l-blue-500"
-      ]}
+      id="layout-banners"
+      class={assistant_sidebar_open?(@current_user) && "sm:mr-[28rem]"}
     >
-      <div class="flex items-center gap-2 min-w-0">
-        <.icon
-          name={notification_icon(notification.severity)}
-          class={[
-            "w-5 h-5 flex-shrink-0",
-            notification.severity == :error && "text-red-600 dark:text-red-400",
-            notification.severity == :warning && "text-amber-600 dark:text-amber-400",
-            notification.severity == :info && "text-blue-600 dark:text-blue-400"
-          ]}
-        />
-        <span class={[
-          "text-sm",
-          notification.severity == :error && "text-gray-900 dark:text-gray-100",
-          notification.severity == :warning && "text-gray-900 dark:text-gray-100",
-          notification.severity == :info && "text-gray-900 dark:text-gray-100"
-        ]}>
-          <strong>{notification.title}</strong>
-          <span class="hidden sm:inline">{" — " <> notification.message}</span>
-        </span>
-        <.link
-          :if={notification.link}
-          navigate={notification.link}
-          class={[
-            "text-sm underline flex-shrink-0",
-            notification.severity == :error && "text-red-700 dark:text-red-300",
-            notification.severity == :warning && "text-amber-700 dark:text-amber-300",
-            notification.severity == :info && "text-blue-700 dark:text-blue-300"
-          ]}
-        >
-          {notification.link_text || "View"}
-        </.link>
-      </div>
-      <button
-        phx-click="acknowledge_notification"
-        phx-value-id={notification.id}
+      <div
+        :for={notification <- Enum.take(@persistent_notifications, persistent_banner_cap())}
+        data-persistent-notification={notification.severity}
         class={[
-          "ml-2 p-1 rounded-md flex-shrink-0 transition-colors",
+          "px-4 py-3 flex items-center justify-between border-b",
           notification.severity == :error &&
-            "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
+            "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 dark:border-l-red-500",
           notification.severity == :warning &&
-            "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
+            "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-amber-500 dark:border-l-amber-500",
           notification.severity == :info &&
-            "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
+            "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 dark:border-l-blue-500"
         ]}
-        title="Acknowledge notification"
       >
-        <.icon name="hero-x-mark" class="w-4 h-4" />
-      </button>
-    </div>
-    <div
-      :if={length(@persistent_notifications) > persistent_banner_cap()}
-      id="persistent-notifications-overflow"
-      class="px-4 py-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300"
-    >
-      {length(@persistent_notifications) - persistent_banner_cap()} more notifications are not shown — acknowledge one above to see the next.
-    </div>
+        <div class="flex items-center gap-2 min-w-0">
+          <.icon
+            name={notification_icon(notification.severity)}
+            class={[
+              "w-5 h-5 flex-shrink-0",
+              notification.severity == :error && "text-red-600 dark:text-red-400",
+              notification.severity == :warning && "text-amber-600 dark:text-amber-400",
+              notification.severity == :info && "text-blue-600 dark:text-blue-400"
+            ]}
+          />
+          <span class={[
+            "text-sm",
+            notification.severity == :error && "text-gray-900 dark:text-gray-100",
+            notification.severity == :warning && "text-gray-900 dark:text-gray-100",
+            notification.severity == :info && "text-gray-900 dark:text-gray-100"
+          ]}>
+            <strong>{notification.title}</strong>
+            <span class="hidden sm:inline">{" — " <> notification.message}</span>
+          </span>
+          <.link
+            :if={notification.link}
+            navigate={notification.link}
+            class={[
+              "text-sm underline flex-shrink-0",
+              notification.severity == :error && "text-red-700 dark:text-red-300",
+              notification.severity == :warning && "text-amber-700 dark:text-amber-300",
+              notification.severity == :info && "text-blue-700 dark:text-blue-300"
+            ]}
+          >
+            {notification.link_text || "View"}
+          </.link>
+        </div>
+        <button
+          phx-click="acknowledge_notification"
+          phx-value-id={notification.id}
+          class={[
+            "ml-2 p-1 rounded-md flex-shrink-0 transition-colors",
+            notification.severity == :error &&
+              "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
+            notification.severity == :warning &&
+              "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700",
+            notification.severity == :info &&
+              "text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
+          ]}
+          title="Acknowledge notification"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+      <div
+        :if={length(@persistent_notifications) > persistent_banner_cap()}
+        id="persistent-notifications-overflow"
+        class="px-4 py-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm text-gray-700 dark:text-gray-300"
+      >
+        {length(@persistent_notifications) - persistent_banner_cap()} more notifications are not shown — acknowledge one above to see the next.
+      </div>
 
-    <.new_version_strip :if={@static_changed?} />
+      <.new_version_strip :if={@static_changed?} />
+    </div>
 
     <.command_palette />
     <.docs_palette_entries />
