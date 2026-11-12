@@ -10,8 +10,8 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamAbortTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
 
   # Passes the body on; fails where its settings say; tells the test
@@ -159,7 +159,14 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamAbortTest do
     context = PluginTest.context(%{phase: :response_body, side: :response})
 
     assert {:error, "probe_failed", "told to"} =
-             Shape.run(Probe, :response_body, "x", opts, Shape.extras(Probe, settings), context)
+             CallAdapter.run(
+               Probe,
+               :response_body,
+               "x",
+               opts,
+               CallAdapter.extras(Probe, settings),
+               context
+             )
 
     assert told() == [{"h", {:aborted, "failed"}}]
   end
@@ -170,7 +177,14 @@ defmodule AlterneraProxy.Pipelines.RunnerStreamAbortTest do
     context = PluginTest.context(%{phase: :response_body, side: :response})
 
     assert {:error, "probe_failed", "told to"} =
-             Shape.run(Probe, :response_body, "x", opts, Shape.extras(Probe, settings), context)
+             CallAdapter.run(
+               Probe,
+               :response_body,
+               "x",
+               opts,
+               CallAdapter.extras(Probe, settings),
+               context
+             )
 
     assert told() == [{"h", {:aborted, "failed"}}]
   end

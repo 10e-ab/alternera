@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
   The trait options a plugin declares on `use AlterneraProxy.Plugin`
   (`any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
   `body_handles:`, `exchange:`, `writes_url:`, `tenant_vars:`), answered by
-  `Plugin.Shape.flag/4` and so by the prepared step; and the placement of a
+  `Plugin.CallAdapter.flag/4` and so by the prepared step; and the placement of a
   step whose signature touches nothing, which runs in its side's head phase.
 
   async: false: switches the global `:plugins` key.
@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Signature
 
   defmodule Plain do
@@ -79,14 +79,15 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
     :tenant_vars?
   ]
 
-  defp flag(module, name), do: Shape.flag(module, name, %{}, Shape.extras(module, %{}))
+  defp flag(module, name),
+    do: CallAdapter.flag(module, name, %{}, CallAdapter.extras(module, %{}))
 
   describe "the trait options" do
     test "default to false" do
       for name <- @traits, do: refute(flag(Plain, name), "#{name}")
     end
 
-    test "answer through Shape.flag/4 when set" do
+    test "answer through CallAdapter.flag/4 when set" do
       for name <- @traits, do: assert(flag(Every, name), "#{name}")
     end
 
@@ -100,7 +101,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
       assert flag(Every, :exchange?)
       refute flag(Plain, :exchange?)
       # With no extras the option still answers.
-      assert Shape.flag(Every, :exchange?, %{}, nil)
+      assert CallAdapter.flag(Every, :exchange?, %{}, nil)
     end
 
     test "the derived flags cannot be set: there is no option for them" do
@@ -150,7 +151,10 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
   describe "a step that touches nothing" do
     test "runs in its side's head phase" do
       assert Signature.requirements(Answers.__signature__(%{})) == [:request]
-      assert Shape.requirements(Answers, %{}, Shape.extras(Answers, %{})) == [:request]
+
+      assert CallAdapter.requirements(Answers, %{}, CallAdapter.extras(Answers, %{})) == [
+               :request
+             ]
     end
 
     test "the prepared step carries the options, and the step runs" do

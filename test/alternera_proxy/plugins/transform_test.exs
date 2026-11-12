@@ -12,7 +12,6 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.{Rewrite, Transform}
   alias AlterneraProxy.Plugins.Transform.Body
@@ -42,13 +41,13 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   defp request_actions(list), do: %{"direction" => "request", "actions" => list}
   defp response_actions(list), do: %{"direction" => "response", "actions" => list}
 
-  # A Transform step's phase follows from its signature (`Plugin.Shape`).
+  # A Transform step's phase follows from its signature (`Plugin.CallAdapter`).
   defp transform_phase(settings) do
     {:ok, opts} = Transform.init(settings)
-    Shape.requirements(Transform, opts, Shape.extras(Transform, settings))
+    CallAdapter.requirements(Transform, opts, CallAdapter.extras(Transform, settings))
   end
 
-  # A body phase run as the runner runs a held body (`Plugin.Shape`).
+  # A body phase run as the runner runs a held body (`Plugin.CallAdapter`).
   defp run_body(settings, phase, body),
     do: PluginTest.run_step(PluginTest.step!(Transform, settings), phase, body)
 
@@ -274,7 +273,7 @@ defmodule AlterneraProxy.Plugins.TransformTest do
   end
 
   describe "requirements/1: one phase, by direction" do
-    # A call/3 step's phase comes from its signature (`Plugin.Shape`): the
+    # A call/3 step's phase comes from its signature (`Plugin.CallAdapter`): the
     # head of its side, with rewrites or without.
     test "Rewrite: the head of its side" do
       for {settings, phase} <- [
@@ -283,7 +282,10 @@ defmodule AlterneraProxy.Plugins.TransformTest do
             {response([@response_header]), :response}
           ] do
         {:ok, opts} = Rewrite.init(settings)
-        assert Shape.requirements(Rewrite, opts, Shape.extras(Rewrite, settings)) == [phase]
+
+        assert CallAdapter.requirements(Rewrite, opts, CallAdapter.extras(Rewrite, settings)) == [
+                 phase
+               ]
       end
     end
 

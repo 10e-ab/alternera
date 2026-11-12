@@ -17,7 +17,6 @@ defmodule AlterneraProxy.Plugin.Test do
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
   alias AlterneraProxy.Plugin.UnresolvedVariableError
 
@@ -123,7 +122,7 @@ defmodule AlterneraProxy.Plugin.Test do
 
   @doc """
   A step as the host prepares one: the plugin, its opts from `load/1`, and
-  the model's data beside them (`Plugin.Shape.extras/2`: its signature),
+  the model's data beside them (`Plugin.CallAdapter.extras/2`: its signature),
   for `run_step/4`, `release/4` and `stream/5`. Raises when the plugin
   refuses the settings.
   """
@@ -132,7 +131,7 @@ defmodule AlterneraProxy.Plugin.Test do
     %{
       module: plugin,
       opts: prepare!(plugin, settings),
-      shape: Shape.extras(plugin, settings)
+      shape: CallAdapter.extras(plugin, settings)
     }
   end
 
@@ -146,12 +145,12 @@ defmodule AlterneraProxy.Plugin.Test do
     run(plugin, phase, message, opts, Map.put(context, :shape, shape))
   end
 
-  @doc "Gives back what a step held, as the host does at its Close (`Plugin.Shape.release/4`)."
+  @doc "Gives back what a step held, as the host does at its Close (`Plugin.CallAdapter.release/4`)."
   @spec release(module() | map(), term(), term()) :: term()
   def release(%{module: plugin}, held, outcome), do: release(plugin, held, outcome)
 
   def release(plugin, held, outcome),
-    do: Shape.release(plugin, held, outcome, context())
+    do: CallAdapter.release(plugin, held, outcome, context())
 
   @doc """
   Gives back what a prepared step (`step!/2`) held at its Close, with `view`
@@ -164,7 +163,7 @@ defmodule AlterneraProxy.Plugin.Test do
     signature = if is_map(shape), do: Map.get(shape, :signature)
     view = Map.merge(Location.empty_view(), view)
 
-    Shape.release(
+    CallAdapter.release(
       plugin,
       held,
       outcome,
@@ -172,9 +171,9 @@ defmodule AlterneraProxy.Plugin.Test do
     )
   end
 
-  @doc "Checks settings as the host does, the shape's own keys included (`Plugin.Shape.init/2`)."
+  @doc "Checks settings as the host does, the shape's own keys included (`Plugin.CallAdapter.init/2`)."
   @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
-  def init(plugin, settings), do: Shape.init(plugin, settings)
+  def init(plugin, settings), do: CallAdapter.init(plugin, settings)
 
   @doc """
   Runs the plugin's `call/3` in `phase` on `message` (a head map or a body
@@ -185,7 +184,7 @@ defmodule AlterneraProxy.Plugin.Test do
   crash. Returns the adapter's result, the runner's vocabulary
   (`head_result?/1`, `body_result?/1`).
 
-  The step's signature comes from `context.shape` (`Plugin.Shape.extras/2`
+  The step's signature comes from `context.shape` (`Plugin.CallAdapter.extras/2`
   of the step's settings, as `run_step/4` puts it there), or that of empty
   settings when the context has none. The step reads the exchange from
   `context.view`, as the runner hands it one: `message` goes into the
@@ -196,8 +195,8 @@ defmodule AlterneraProxy.Plugin.Test do
   def run(plugin, phase, message, opts, context \\ nil) when phase in @phases do
     context = context || context(%{phase: phase, side: side_of(phase)})
     context = with_message(context, phase, message)
-    shape = Map.get(context, :shape) || Shape.extras(plugin, %{})
-    Shape.run(plugin, phase, message, opts, shape, context)
+    shape = Map.get(context, :shape) || CallAdapter.extras(plugin, %{})
+    CallAdapter.run(plugin, phase, message, opts, shape, context)
   rescue
     error in UnresolvedVariableError ->
       {:error, UnresolvedVariableError.type(), Exception.message(error)}

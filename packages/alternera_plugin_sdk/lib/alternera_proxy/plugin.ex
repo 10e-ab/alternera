@@ -128,8 +128,7 @@ defmodule AlterneraProxy.Plugin do
       module stamps the SDK major it was built under, and the evaluator
       refuses one built under another).
 
-  `Plugin.Shape` and `Plugin.CallAdapter` are the host's, not the
-  contract. Anything that cannot be done within these rules is a new
+  `Plugin.CallAdapter` is the host's, not the contract. Anything that cannot be done within these rules is a new
   major.
 
   ## Trust
@@ -853,7 +852,7 @@ defmodule AlterneraProxy.Plugin do
   ]
 
   @doc false
-  # The trait options a plugin declares, by the name `Plugin.Shape`
+  # The trait options a plugin declares, by the name `Plugin.CallAdapter`
   # answers them under (`any_phase:` is `:any_phase?`). Each is a literal
   # boolean and defaults to false; only the ones set to true are kept.
   def trait_options, do: @trait_options

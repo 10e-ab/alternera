@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.ScriptStep do
   @moduledoc """
   Runs a Script step in a test the way the runner runs one: through
-  `Plugin.Shape` with the step's signature, its own body in the view's slot
+  `Plugin.CallAdapter` with the step's signature, its own body in the view's slot
   for its phase. `init/1` prepares settings as `Plugins.Script.init/1` does
   and keeps them beside the opts, so `run/4` can derive the signature.
 
@@ -10,14 +10,13 @@ defmodule AlterneraProxy.ScriptStep do
   step's write of its own whole body applied, its other writes in
   `extras.writes`, its content type in `extras.content_type`, its outputs
   in `extras.values` when they are more than the new body. Any other
-  result, and a head phase's, comes back as `Plugin.Shape` gave it.
+  result, and a head phase's, comes back as `Plugin.CallAdapter` gave it.
   """
 
   use Boundary, top_level?: true, check: [in: false, out: false]
 
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Script
 
   @doc "Prepared settings, the settings kept beside them under `:settings`."
@@ -43,7 +42,7 @@ defmodule AlterneraProxy.ScriptStep do
         head -> head
       end
 
-    shape = Shape.extras(Script, settings)
+    shape = CallAdapter.extras(Script, settings)
 
     context =
       context
@@ -54,17 +53,28 @@ defmodule AlterneraProxy.ScriptStep do
     message = message || %{headers: %{}}
 
     Script
-    |> Shape.run(phase, message, Map.delete(opts, :settings), shape, context)
+    |> CallAdapter.run(phase, message, Map.delete(opts, :settings), shape, context)
     |> held(phase)
   end
 
-  @doc "The phases the step runs in (`Plugin.Shape.requirements/3`)."
+  @doc "The phases the step runs in (`Plugin.CallAdapter.requirements/3`)."
   def requirements(%{settings: settings} = opts),
-    do: Shape.requirements(Script, Map.delete(opts, :settings), Shape.extras(Script, settings))
+    do:
+      CallAdapter.requirements(
+        Script,
+        Map.delete(opts, :settings),
+        CallAdapter.extras(Script, settings)
+      )
 
-  @doc "A flag of the step (`Plugin.Shape.flag/4`): `:exchange?`, `:keeps_request_body?`, …"
+  @doc "A flag of the step (`Plugin.CallAdapter.flag/4`): `:exchange?`, `:keeps_request_body?`, …"
   def flag(name, %{settings: settings} = opts),
-    do: Shape.flag(Script, name, Map.delete(opts, :settings), Shape.extras(Script, settings))
+    do:
+      CallAdapter.flag(
+        Script,
+        name,
+        Map.delete(opts, :settings),
+        CallAdapter.extras(Script, settings)
+      )
 
   @doc """
   The step's stream start, as the runner calls it
@@ -73,7 +83,7 @@ defmodule AlterneraProxy.ScriptStep do
   def stream_init(%{settings: settings} = opts, context) do
     context =
       context
-      |> Map.put(:shape, Shape.extras(Script, settings))
+      |> Map.put(:shape, CallAdapter.extras(Script, settings))
       |> Map.put_new(:view, Location.empty_view())
 
     CallAdapter.stream_init(Script, Map.delete(opts, :settings), context)

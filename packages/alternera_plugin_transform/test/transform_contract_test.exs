@@ -9,8 +9,8 @@ defmodule AlterneraProxy.Plugins.TransformContractTest do
   use AlterneraProxy.Plugin.Test.Contract
 
   alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Transform
 
@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Plugins.TransformContractTest do
 
   defp phase(settings) do
     {:ok, opts} = Transform.init(settings)
-    Shape.requirements(Transform, opts, Shape.extras(Transform, settings))
+    CallAdapter.requirements(Transform, opts, CallAdapter.extras(Transform, settings))
   end
 
   test "the phase follows from the signature" do

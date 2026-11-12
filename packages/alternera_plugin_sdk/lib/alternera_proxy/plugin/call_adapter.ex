@@ -2,15 +2,22 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @moduledoc """
   The plugin model: one callback, `call(inputs, opts, context)`, inputs in
   and writes out, and `leave/3` for a plugin whose step holds something for
-  the rest of the exchange. The host runs a step through `Plugin.Shape`,
-  which calls `head/5`, `body/5` and `release/4` here, and a streaming
-  step through `stream_init/3`, `stream_chunk/2`, `stream_finish/1` and
+  the rest of the exchange; and what a host asks of a plugin. The host
+  runs a step through `run/6`, which calls `head/5` or `body/5`, gives
+  back what a step held through `release/4`, and runs a streaming step
+  through `stream_init/3`, `stream_chunk/2`, `stream_finish/1` and
   `stream_abort/2`; their results are the runner's own vocabulary
   (`{:cont, message, extras}` for a head, `{:ok, body, summary[, extras]}`
   for a body, a hold, `{:skip_to_after, …}`, `{:answer_below_close, …}`).
-  The step's opts are the plugin's own, and its `Plugin.Signature` (and
-  `on_refusal`) the host's, kept beside them on the step
-  (`Plugin.Shape.extras/2`).
+
+  The step's opts are the plugin's own. What the model needs besides is the
+  host's, kept beside them on the step: `extras/2`, from the stored
+  settings, gives `%{signature: …}`, with `on_refusal: …` for a plugin that
+  declares `refuses:`, `targets: rows` for one whose schema has a To list
+  (`Plugin.Targets`). The host passes those extras back to `run/6`,
+  `requirements/3` and `flag/4`, and `init/2` or the plugin's `load/1`
+  checks settings with the model's own keys taken off. `holds?/1` and
+  `streams?/1` answer from the plugin's declaration.
 
   `call/3` answers:
 
@@ -43,7 +50,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     * the phase follows from the signature (`Plugin.Signature`), and a
       holding plugin runs in the request head, on the request side;
     * a plugin with `refuses:` takes an `on_refusal` setting, popped before
-      its `init/1` sees the settings (`Plugin.Shape.init/2`): `"fail"` (the
+      its `init/1` sees the settings (`init/2`): `"fail"` (the
       default) fails the step with the refusal, `"skip_to_after"` answers
       with it and skips to After below the step's Close; `raises/1` follows;
     * with `previews: :skip` (a holding plugin's default), a dry run or a
@@ -64,12 +71,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   plugins, entered around each outbound call.
   """
 
+  alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Hold
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Targets
 
@@ -133,6 +140,147 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   def on_refusal_errors(_value),
     do: ["on_refusal is #{Enum.map_join(@on_refusal, " or ", &inspect/1)}"]
+
+  ## What a host asks of a plugin
+
+  @signature_flags [:exchange?, :neutral?, :follows?, :keeps_request_body?]
+  @trait_flags [
+    :any_phase?,
+    :body_required?,
+    :stoppable?,
+    :run_in_task?,
+    :body_handles?,
+    :writes_url?,
+    :tenant_vars?
+  ]
+
+  @typedoc "The model's data beside a step's opts; nil where a host has none."
+  @type extras ::
+          nil
+          | %{
+              required(:signature) => Signature.t(),
+              optional(:on_refusal) => String.t(),
+              optional(:targets) => [Targets.row()]
+            }
+
+  @doc "Whether the plugin's steps hold something for the rest of the exchange (`leave/3`)."
+  @spec holds?(module()) :: boolean()
+  def holds?(module), do: module.__call__().holds?
+
+  @doc "Whether the plugin is declared `streams: true` (some of its steps may stream)."
+  @spec streams?(module()) :: boolean()
+  def streams?(module), do: Map.get(module.__call__(), :streams?, false) == true
+
+  defp refuses?(module), do: module.__call__().refuses != %{}
+
+  @doc "The model's data for a step with these stored settings."
+  @spec extras(module(), term()) :: extras()
+  def extras(module, settings) do
+    if refuses?(module) do
+      {on_refusal, rest} = pop_on_refusal(settings)
+
+      %{signature: module.__signature__(rest), on_refusal: on_refusal}
+      |> with_targets(module, rest)
+    else
+      with_targets(%{signature: module.__signature__(settings)}, module, settings)
+    end
+  end
+
+  # A plugin whose schema has a To list (`role: :targets`,
+  # `Targets.schema_field/2`) gets its rows parsed once, here, for the
+  # adapter to route `call/3`'s outputs through (`targets`). Settings
+  # whose rows do not parse are ones `init/1` refuses; they route nothing.
+  defp with_targets(extras, module, settings) when is_map(settings) do
+    if Enum.any?(module.settings_schema(), &(Map.get(&1, :role) == :targets)) do
+      direction = extras.signature.direction || :request
+      settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
+      case Targets.parse(settings, module.outputs(), direction) do
+        {:ok, rows} -> Map.put(extras, :targets, rows)
+        {:error, _refused_by_init} -> Map.put(extras, :targets, [])
+      end
+    else
+      extras
+    end
+  end
+
+  defp with_targets(extras, _module, _settings), do: extras
+
+  @doc """
+  The plugin's `init/1` over the settings without the model's own keys,
+  those checked here: what a host that validates settings calls in place
+  of `init/1`.
+  """
+  @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
+  def init(module, settings) do
+    if refuses?(module) do
+      {on_refusal, rest} = pop_on_refusal(settings)
+
+      case {module.init(rest), on_refusal_errors(on_refusal)} do
+        {{:ok, opts}, []} -> {:ok, opts}
+        {{:ok, _opts}, errors} -> {:error, errors}
+        {{:error, errors}, more} -> {:error, List.wrap(errors) ++ more}
+      end
+    else
+      module.init(settings)
+    end
+  end
+
+  @doc "A refusing plugin's `load/1`: `init/2`, in `load/1`'s form."
+  @spec load(module(), term()) :: {:ok, term(), [map()]} | {:error, [String.t()]}
+  def load(module, settings), do: Plugin.load_via_init(init(module, settings))
+
+  @doc """
+  The phases the step needs, from its signature (that of empty settings
+  when `extras` is nil, as `run/6` takes it): the request head for a step
+  that holds.
+  """
+  @spec requirements(module(), term(), extras()) :: [atom()]
+  def requirements(module, _opts, extras) do
+    if holds?(module),
+      do: [:request],
+      else: Signature.requirements((extras || extras(module, %{})).signature)
+  end
+
+  @doc """
+  A boolean answer of the step (`exchange?`, `neutral?`, `follows?`,
+  `keeps_request_body?`, `any_phase?`, `stoppable?`, …). The signature
+  answers `neutral?`, `follows?` and `keeps_request_body?`, which a plugin
+  cannot override; its trait options answer `any_phase?`,
+  `body_required?`, `stoppable?`, `run_in_task?`, `body_handles?`,
+  `writes_url?` and `tenant_vars?` (`use AlterneraProxy.Plugin, stoppable:
+  true`); and `exchange?` is the signature's or the `exchange: true`
+  option. Any other name is false.
+  """
+  @spec flag(module(), atom(), term(), extras()) :: boolean()
+  def flag(module, name, _opts, extras) do
+    cond do
+      name == :exchange? ->
+        trait?(module, :exchange?) or
+          (match?(%{signature: _}, extras) and Signature.exchange?(extras.signature))
+
+      name in @signature_flags ->
+        match?(%{signature: _}, extras) and apply(Signature, name, [extras.signature]) == true
+
+      name in @trait_flags ->
+        trait?(module, name)
+
+      true ->
+        false
+    end
+  end
+
+  defp trait?(module, name), do: Map.get(Map.get(module.__call__(), :traits, %{}), name) == true
+
+  @doc "Runs the step in `phase`: a head or a body, its opts, its extras, its context."
+  @spec run(module(), atom(), term(), term(), extras(), map()) :: term()
+  def run(module, phase, arg, opts, extras, context) do
+    extras = extras || extras(module, %{})
+
+    if phase in [:request, :response],
+      do: head(module, arg, opts, extras, context),
+      else: body(module, arg, opts, extras, context)
+  end
 
   ## A step
 
@@ -275,7 +423,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   #
   # `outputs` are the step's outputs (its `outputs/0`), which the runner
   # keeps as `steps.<id>.*` (`values`), and which the step's To rows
-  # (`extras.targets`, `Shape.extras/2`) turn into writes after the step's
+  # (`extras.targets`, `extras/2`) turn into writes after the step's
   # own.
   #
   # `directives` are what the step asks of the rest of the exchange
@@ -676,7 +824,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   defp refusal_answer(refuses, type, retry_in_ms),
     do: %{status: Map.fetch!(refuses, type), retry_after_ms: retry_in_ms}
 
-  @doc false
+  @doc "Gives back what a step held (`Plugin.Provisional.Hold`), through its `leave/3`."
+  @spec release(module(), term(), term(), map()) :: :ok | {:ok, map()} | tuple()
   # `leave/3` reads the exchange as it stands at the Close through
   # `context.inputs`, over the step's signature: the host puts the view in
   # `view` there, and the step's signature in `signature`; a hold given
@@ -748,7 +897,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # `{module, state}` is the state the runner carries.
   def stream_init(module, opts, context) do
     # The step's signature rides in the context's `shape` (the host's
-    # `Shape.extras/2`), as a held body's extras carry it.
+    # `extras/2`), as a held body's extras carry it.
     {shape, context} = Map.pop(context, :shape)
     signature = (is_map(shape) && Map.get(shape, :signature)) || %Signature{}
     inputs = Inputs.new(Map.get(context, :view), signature)
@@ -1057,7 +1206,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
                 )
 
             @impl AlterneraProxy.Plugin
-            def load(settings), do: Shape.load(__MODULE__, settings)
+            def load(settings), do: CallAdapter.load(__MODULE__, settings)
           end
         end
       )
@@ -1075,7 +1224,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc false
   # The step's signature, the one derivation path (`__signature__/1`, which
-  # `Plugin.Shape.extras/2`, `templates/1`, `exchange_templates/1` and
+  # `extras/2`, `templates/1`, `exchange_templates/1` and
   # `writes/2` all go through): derived from the schema over the settings
   # without `on_refusal`, then what the plugin's own `signature/2` adds,
   # checked (`Signature.extend/2`). A `signature/2` that breaks the rules

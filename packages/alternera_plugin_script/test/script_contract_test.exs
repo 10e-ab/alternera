@@ -9,8 +9,8 @@ defmodule AlterneraProxy.Plugins.ScriptContractTest do
   use ExUnit.Case, async: false
   use AlterneraProxy.Plugin.Test.Contract
 
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Script
 
@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Plugins.ScriptContractTest do
 
   defp phase(settings) do
     {:ok, opts} = Script.init(settings)
-    Shape.requirements(Script, opts, Shape.extras(Script, settings))
+    CallAdapter.requirements(Script, opts, CallAdapter.extras(Script, settings))
   end
 
   test "the phase follows from what the script reads and where it writes" do

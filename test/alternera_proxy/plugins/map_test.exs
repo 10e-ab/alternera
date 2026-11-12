@@ -11,7 +11,6 @@ defmodule AlterneraProxy.Plugins.MapTest do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
 
   @context %{
@@ -30,18 +29,18 @@ defmodule AlterneraProxy.Plugins.MapTest do
     opts
   end
 
-  # A held body, as the proxy runs the step (`Plugin.Shape`): the same
+  # A held body, as the proxy runs the step (`Plugin.CallAdapter`): the same
   # filter as the streamed path, fed the whole body.
   defp run(settings, body), do: held(settings, :response_body, body)
 
   defp held(settings, phase, body),
     do:
-      Shape.run(
+      CallAdapter.run(
         MapPlugin,
         phase,
         body,
         init!(settings),
-        Shape.extras(MapPlugin, settings),
+        CallAdapter.extras(MapPlugin, settings),
         @context
       )
 
@@ -100,7 +99,11 @@ defmodule AlterneraProxy.Plugins.MapTest do
       for {direction, phase} <- [{"request", :request_body}, {"response", :response_body}] do
         settings = %{"direction" => direction}
 
-        assert Shape.requirements(MapPlugin, init!(settings), Shape.extras(MapPlugin, settings)) ==
+        assert CallAdapter.requirements(
+                 MapPlugin,
+                 init!(settings),
+                 CallAdapter.extras(MapPlugin, settings)
+               ) ==
                  [phase]
       end
     end

@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.RateLimit
   alias AlterneraProxy.Proxy.CallerLimits.Rate
@@ -139,7 +139,7 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
 
   test "settings carry on_refusal: skip_to_after answers the refusal at once" do
     assert {:ok, _opts} =
-             Shape.init(RateLimit, %{
+             CallAdapter.init(RateLimit, %{
                "requests" => 1,
                "per_seconds" => 1,
                "on_refusal" => "skip_to_after"

@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Validate
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
   end
 
   # A step as the runner prepares one, run in its body phase the way the
-  # runner runs it (`Plugin.Shape`): the body goes in through the view.
+  # runner runs it (`Plugin.CallAdapter`): the body goes in through the view.
   defp step!(settings), do: PluginTest.step!(Validate, Map.put_new(settings, "schema", @schema))
 
   defp check(body, settings \\ %{"direction" => "request"}, context \\ %{}) do
@@ -79,10 +79,10 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
     test "the body phase of its direction, and the body is required" do
       for {direction, phase} <- [{"request", :request_body}, {"response", :response_body}] do
         settings = %{"direction" => direction, "schema" => @schema}
-        extras = Shape.extras(Validate, settings)
-        assert Shape.requirements(Validate, init!(direction), extras) == [phase]
-        assert Shape.flag(Validate, :body_required?, init!(direction), extras)
-        refute Shape.flag(Validate, :stoppable?, init!(direction), extras)
+        extras = CallAdapter.extras(Validate, settings)
+        assert CallAdapter.requirements(Validate, init!(direction), extras) == [phase]
+        assert CallAdapter.flag(Validate, :body_required?, init!(direction), extras)
+        refute CallAdapter.flag(Validate, :stoppable?, init!(direction), extras)
       end
     end
   end

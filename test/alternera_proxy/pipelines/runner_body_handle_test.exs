@@ -12,9 +12,9 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Settings
 
   # The test plugins below read the body the runner hands them off the
@@ -557,7 +557,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         feature: nil,
         opts: %{from: from, value: nil, direction: :request},
         shape:
-          Shape.extras(AlterneraProxy.Plugins.Return, %{
+          CallAdapter.extras(AlterneraProxy.Plugins.Return, %{
             "from" => %{"in" => "request_body"},
             "direction" => "request"
           }),

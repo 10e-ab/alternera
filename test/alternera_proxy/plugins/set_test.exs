@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Plugins.SetTest do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.VarRefs
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugins.Set
 
   defp header(name), do: %{"in" => "request_headers", "name" => name}
@@ -36,16 +36,16 @@ defmodule AlterneraProxy.Plugins.SetTest do
     opts
   end
 
-  # What the step's shape answers (`Plugin.Shape`): a `call/3` plugin's
+  # What the step's shape answers (`Plugin.CallAdapter`): a `call/3` plugin's
   # phases and flags come from its signature, not from callbacks of its own.
   defp shape(direction, rows),
-    do: Shape.extras(Set, %{"direction" => direction, "values" => rows})
+    do: CallAdapter.extras(Set, %{"direction" => direction, "values" => rows})
 
   defp needs(direction, rows),
-    do: Shape.requirements(Set, opts(direction, rows), shape(direction, rows))
+    do: CallAdapter.requirements(Set, opts(direction, rows), shape(direction, rows))
 
   defp flag(name, direction, rows),
-    do: Shape.flag(Set, name, opts(direction, rows), shape(direction, rows))
+    do: CallAdapter.flag(Set, name, opts(direction, rows), shape(direction, rows))
 
   @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
 
@@ -426,10 +426,10 @@ defmodule AlterneraProxy.Plugins.SetTest do
         | request: %{headers: %{"X-Big" => big}}
       }
 
-      shape = Shape.extras(Set, %{"direction" => "request", "values" => rows})
+      shape = CallAdapter.extras(Set, %{"direction" => "request", "values" => rows})
 
       assert {:cont, _message, %{writes: [_, _]}} =
-               Shape.run(Set, :request, %{}, opts, shape, %{view: view})
+               CallAdapter.run(Set, :request, %{}, opts, shape, %{view: view})
     end
   end
 

@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.ItemMappingFixture
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.ScriptStep
@@ -35,15 +35,15 @@ defmodule AlterneraProxy.Plugins.MapScriptFixtureTest do
     %{map: map, script: script}
   end
 
-  # A held body, as the proxy runs a step of either shape (`Plugin.Shape`).
+  # A held body, as the proxy runs a step of either shape (`Plugin.CallAdapter`).
   defp held(MapPlugin, body, opts),
     do:
-      Shape.run(
+      CallAdapter.run(
         MapPlugin,
         :response_body,
         body,
         opts,
-        Shape.extras(MapPlugin, ItemMappingFixture.map_settings()),
+        CallAdapter.extras(MapPlugin, ItemMappingFixture.map_settings()),
         @context
       )
 

@@ -17,7 +17,6 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Analysis
-  alias AlterneraProxy.Plugin.Shape
   alias AlterneraProxy.Plugin.Signature
 
   defmodule Echo do
@@ -130,9 +129,13 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
 
   defp run(module \\ Echo, result, settings \\ @settings, phase \\ :request) do
     Process.put(:boundary_result, result)
-    extras = Shape.extras(module, settings)
+    extras = CallAdapter.extras(module, settings)
     view = %{Location.empty_view() | request: %{headers: %{}, url: "http://a.test/"}}
-    Shape.run(module, :request, %{headers: %{}}, settings, extras, %{view: view, phase: phase})
+
+    CallAdapter.run(module, :request, %{headers: %{}}, settings, extras, %{
+      view: view,
+      phase: phase
+    })
   end
 
   defp loc(settings) do
@@ -201,8 +204,10 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
     test "a step given no view has its writes written, not its scratch adopted" do
       to = loc(%{"in" => "vars", "name" => "a"})
       Process.put(:boundary_result, &{:ok, written(&1, to, "x")})
-      extras = Shape.extras(Echo, @settings)
-      result = Shape.run(Echo, :request, %{headers: %{}}, @settings, extras, %{phase: :request})
+      extras = CallAdapter.extras(Echo, @settings)
+
+      result =
+        CallAdapter.run(Echo, :request, %{headers: %{}}, @settings, extras, %{phase: :request})
 
       assert {:cont, _message, %{writes: [{^to, "x"}]} = out} = result
       refute Map.has_key?(out, :scratch)
@@ -212,7 +217,7 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       to = loc(%{"in" => "vars", "name" => "a"})
       big = String.duplicate("x", 100)
       capped = Map.put(Location.empty_view(), :limits, %{var_bytes: 50})
-      signature = Shape.extras(Echo, @settings).signature
+      signature = CallAdapter.extras(Echo, @settings).signature
 
       assert {:error, _reason} = Inputs.with_write(Inputs.new(capped, signature), to, big)
       assert {:ok, _inputs} = Inputs.with_write(Inputs.new(nil, signature), to, big)
@@ -456,9 +461,9 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
   end
 
   describe "one derivation path" do
-    test "Shape.extras/2, templates/1 and writes/2 see the same signature, without on_refusal" do
+    test "CallAdapter.extras/2, templates/1 and writes/2 see the same signature, without on_refusal" do
       settings = Map.put(@settings, "on_refusal", "skip_to_after")
-      %{signature: sig, on_refusal: "skip_to_after"} = Shape.extras(Echo, settings)
+      %{signature: sig, on_refusal: "skip_to_after"} = CallAdapter.extras(Echo, settings)
       assert sig == Echo.__signature__(settings)
       assert Echo.templates(settings) == [{"v", :secret}, {"s", :plain}]
       assert Echo.writes(settings, "request") == [:variables]
@@ -577,7 +582,7 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
     assert Analysis.location_part("context") == :variables
   end
 
-  test "no reader asks a plugin module for a trait directly; Plugin.Shape does" do
+  test "no reader asks a plugin module for a trait directly; Plugin.CallAdapter does" do
     traits =
       ~w(any_phase? body_required? stoppable? run_in_task? body_handles? exchange? neutral? follows? keeps_request_body? tenant_vars?)
 
@@ -585,9 +590,8 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
 
     offenders =
       for path <- Path.wildcard("lib/**/*.ex") ++ Path.wildcard("packages/*/lib/**/*.ex"),
-          # Shape is the one reader; the contract kit checks the phase
-          # callback itself, which goes with the phases.
-          not String.ends_with?(path, "plugin/shape.ex"),
+          # The contract kit checks the phase callback itself, which goes
+          # with the phases.
           not String.ends_with?(path, "plugin/test/contract.ex"),
           {line, number} <- path |> File.read!() |> String.split("\n") |> Enum.with_index(1),
           Regex.match?(pattern, line),

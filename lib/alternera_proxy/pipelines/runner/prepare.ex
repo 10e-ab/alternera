@@ -56,7 +56,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
-  alias AlterneraProxy.Plugin.Shape
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.StepOutputs
 
   @type phase :: :request | :response | :request_body | :response_body
@@ -932,9 +932,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   end
 
   # A container has no exchange: its plugin may neither touch one (its
-  # signature) nor ask for one (`exchange: true`, `Shape.flag/4`).
+  # signature) nor ask for one (`exchange: true`, `CallAdapter.flag/4`).
   defp without_exchange(module, settings) do
-    if Shape.flag(module, :exchange?, %{}, Shape.extras(module, settings)),
+    if CallAdapter.flag(module, :exchange?, %{}, CallAdapter.extras(module, settings)),
       do: {:error, "#{inspect(module)} reads or writes the exchange, which a container has not"},
       else: :ok
   end
@@ -1213,7 +1213,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       case load(module, settings) do
         {:ok, opts, skipped} ->
           log_skipped(skipped, label(path, step_id, id), identity)
-          # The shape's data beside the plugin's own opts (`Plugin.Shape`):
+          # The shape's data beside the plugin's own opts (`Plugin.CallAdapter`):
           # a `call/3` plugin's signature, an around one's
           # `on_refusal`. Every answer below goes through the shape; a
           # construct's through its own callbacks (`Pipelines.Construct`),
