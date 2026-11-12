@@ -1157,7 +1157,9 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     PipelineExecution
     |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
     |> Ash.Query.filter(pipeline_id == ^pipeline_id and exchange_id == ^exchange_id)
-    |> Ash.Query.sort(inserted_at: :desc)
+    # Its match before a run of it a step called (`PipelineExecution.called?/1`),
+    # which is all a private pipeline has.
+    |> Ash.Query.sort(called: :asc, id: :desc)
     |> Ash.Query.limit(1)
     |> Ash.read_one(actor: actor, tenant: tenant_id)
     |> case do

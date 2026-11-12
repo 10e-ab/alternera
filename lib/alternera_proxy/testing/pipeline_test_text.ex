@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
   (`AlterneraProxy.YamlText`).
 
     * `render/1` writes the draft in reading order: `name`, `enabled`,
-      `labels`, `request`, `answers`, `store_seed`, `expectations`,
+      `labels`, `call` (a call test's `parameters` and `context`, whose
+      presence makes it one), `request`, `answers`, `store_seed`, `expectations`,
       `ignored_headers`, `ignored_paths`. An empty list or map is left out.
       The editing ids (a stub's `key` and `id`, an assertion's `id`) are not
       shown, and a header is a `name` and a `value`, so that order and a
@@ -29,8 +30,10 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
   alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxy.YamlText
 
-  @fields ~w(name enabled labels request answers store_seed expectations
+  @fields ~w(name enabled labels call request answers store_seed expectations
              ignored_headers ignored_paths)
+
+  @call_fields ~w(parameters context)
 
   @request_fields ~w(method url headers body)
   @answer_fields ~w(kind pipeline_id step_id ordinal method url status_code
@@ -43,10 +46,10 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
         @fields ++
           ~w(kind pipeline_id step_id ordinal method url headers status_code response_headers
              response_body binary store key value age_ms ttl_ms combinator enabled assertions
-             groups type operator header_name side part path)
+             groups type operator header_name side part path parameters context)
       ),
     tail: ~w(body),
-    plain: ~w(labels)
+    plain: ~w(labels parameters context)
   }
 
   @type diagnostic :: YamlText.diagnostic()
@@ -62,6 +65,7 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       "name" => draft["name"] || "",
       "enabled" => draft["enabled"] != false,
       "labels" => Map.new(draft["labels"] || [], &pair/1),
+      "call" => call(draft),
       "request" => request(draft["input"] || %{}),
       "answers" => Enum.map(draft["stubs"] || [], &answer/1),
       "store_seed" => draft["store_seed"] || [],
@@ -71,6 +75,23 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
     }
     |> Map.reject(fn {_key, value} -> value in [[], %{}] end)
     |> YamlText.write(@rank)
+  end
+
+  # A call test's (`PipelineTestDraft.call?/1`): what it passes the
+  # pipeline. A request test has none; an empty call is still a call.
+  defp call(draft) do
+    if PipelineTestDraft.call?(draft) do
+      input = draft["input"]
+
+      %{
+        "parameters" => Map.new(input["inputs"] || [], &pair/1),
+        "context" => Map.new(input["context"] || [], &pair/1)
+      }
+      |> Map.reject(fn {_key, value} -> value == %{} end)
+      |> then(&if(&1 == %{}, do: %{"parameters" => nil}, else: &1))
+    else
+      %{}
+    end
   end
 
   defp request(input) do
@@ -150,6 +171,21 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
 
   defp invalid("labels", _value), do: "labels must be a map."
 
+  defp invalid("call", %{} = call) do
+    cond do
+      name = unknown(call, @call_fields) ->
+        "call: unknown field #{name}."
+
+      name = Enum.find(@call_fields, &(not values?(call[&1]))) ->
+        "call: #{name} is a map of names to values."
+
+      true ->
+        nil
+    end
+  end
+
+  defp invalid("call", _value), do: "call must be a map (parameters, context)."
+
   defp invalid("request", %{} = request) do
     cond do
       name = unknown(request, @request_fields) -> "request: unknown field #{name}."
@@ -220,6 +256,10 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
 
   defp unknown(row, known), do: row |> Map.keys() |> Enum.find(&(&1 not in known))
 
+  defp values?(nil), do: true
+  defp values?(%{} = values), do: Enum.all?(values, fn {_name, value} -> scalar?(value) end)
+  defp values?(_other), do: false
+
   defp rows?(nil), do: true
 
   defp rows?(rows) when is_list(rows) do
@@ -253,7 +293,8 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       "name" => fields["name"] || "",
       "enabled" => fields["enabled"] != false,
       "labels" => Enum.map(fields["labels"] || %{}, fn {key, value} -> [key, text(value)] end),
-      "input" => merged_input(fields["request"] || %{}),
+      "input" =>
+        fields["request"] |> Kernel.||(%{}) |> merged_input() |> Map.merge(merged_call(fields)),
       "stubs" => merged_stubs(fields["answers"] || [], draft["stubs"] || []),
       "store_seed" => fields["store_seed"] || [],
       "expectations" => merged_group(fields["expectations"] || %{}, draft["expectations"] || %{}),
@@ -270,6 +311,18 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       "body" => request["body"] || ""
     }
   end
+
+  # The text's `call` makes the draft a call test; without one it is a
+  # request test.
+  defp merged_call(%{"call" => %{} = call}),
+    do: %{
+      "kind" => "call",
+      "inputs" =>
+        Enum.map(call["parameters"] || %{}, fn {name, value} -> [name, text(value)] end),
+      "context" => Enum.map(call["context"] || %{}, fn {name, value} -> [name, text(value)] end)
+    }
+
+  defp merged_call(_fields), do: %{}
 
   # Each stub is taken once: a pasted copy of an answer is a new one.
   defp merged_stubs(rows, stubs) do

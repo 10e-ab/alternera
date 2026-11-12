@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Testing.Assertions.CallOutcomeAssertion
   alias AlterneraProxy.Testing.Assertions.StepRuns
   import AlterneraProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]
 
@@ -363,6 +364,14 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   end
 
   defp summary_of(%{"type" => "answered_by"} = assertion), do: answered_by_text(assertion)
+
+  defp summary_of(%{"type" => "call_outcome", "value" => "failed"} = assertion) do
+    case assertion["error_type"] do
+      type when is_binary(type) and type != "" -> "failed (#{type})"
+      _any -> "failed"
+    end
+  end
+
   defp summary_of(assertion), do: assertion["value"]
 
   defp present(value) when value in [nil, ""], do: nil
@@ -693,6 +702,56 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             <span class="text-sm text-gray-700 dark:text-gray-200">
               {answered_by_text(@assertion)}
             </span>
+            <%!-- A call test's: how the call ended, and the error's type
+                  when it failed (blank: any failure). --%>
+          <% "call_outcome" -> %>
+            <select
+              name="value"
+              id={"#{@dom_prefix}assertion-value-#{@path}-#{@index}"}
+              aria-label="Outcome"
+              phx-change="update_assertion_value"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="alternera-input-sm w-40 h-9"
+            >
+              <option
+                :for={outcome <- CallOutcomeAssertion.outcomes()}
+                value={outcome}
+                selected={outcome == @value}
+              >
+                {outcome}
+              </option>
+            </select>
+            <input
+              :if={@value == "failed"}
+              type="text"
+              name="value"
+              id={"#{@dom_prefix}assertion-error-type-#{@path}-#{@index}"}
+              value={Map.get(@assertion, "error_type", "")}
+              placeholder="error type, e.g. input_error (blank: any)"
+              aria-label="Error type"
+              phx-blur="update_assertion_error_type"
+              phx-value-path={@path}
+              phx-value-index={@index}
+              phx-target={@target}
+              class="alternera-input-sm flex-1 min-w-0 h-9 font-mono"
+            />
+          <% "call_result" -> %>
+            <.response_body_inputs
+              path={@path}
+              index={@index}
+              operator={@operator}
+              value={@value}
+              normalize_json={Map.get(@assertion, "normalize_json", false)}
+              ignore_fields={Map.get(@assertion, "ignore_fields", "")}
+              json_path={Map.get(@assertion, "path", "")}
+              schema={Map.get(@assertion, "schema", nil)}
+              target={@target}
+              response_body={Map.get(@exchange_data, :call_result, "")}
+              body_paths={%{}}
+              dom_prefix={@dom_prefix}
+            />
           <% "store_writes" -> %>
             <pre class="w-full text-xs font-mono whitespace-pre-wrap break-all text-gray-700 dark:text-gray-200">{structured_text(@value)}</pre>
             <%!-- Written on the flow's steps, in its sidebar: shown here, and
@@ -1319,6 +1378,11 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
 
   # Pipeline test assertion types (spec 067)
   def get_operators_for_type("answered_by"), do: ["equals"]
+  def get_operators_for_type("call_outcome"), do: ["equals"]
+
+  def get_operators_for_type("call_result"),
+    do: ["equals", "contains", "not_contains", "json_path_equals", "json_schema"]
+
   def get_operators_for_type("store_writes"), do: ["equals", "includes"]
 
   def get_operators_for_type("step_called"), do: ["exactly", "at_least", "never"]

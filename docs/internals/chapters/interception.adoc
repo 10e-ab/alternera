@@ -3202,6 +3202,58 @@ reference the test saved, never as the run's stamped value.
 pipeline's `failure_log_level`, and its step-error telemetry carries
 `test_run: true`.
 
+*Call tests.* A test whose input has `kind` `"call"` (`TestRun.call?/1`)
+runs its owner as a step of another calls it: the input adds `inputs`,
+the values passed, and `context`, which `CallHarness.with_context/2`
+puts on the request with no owner, so every step reads it. The cascade
+is not the tenant's pipelines but one caller, `CallHarness.caller/3`
+over the owner prepared by `Runner.prepare_pipeline/2`: a pipeline with
+the owner's id and name, `host_pattern` `*`, no conditions, priority 0,
+and one Call step (`call-harness`) whose callee is the owner and whose
+To row writes the call's output to the response body. The preview of a
+called pipeline (`Preview`'s `as_call`) builds the same caller with
+`dry_run?: true`. The pipelines the owner may call stay the tenant's
+(`:pipeline_call_targets`), and `Prepare.prepare_pipeline` passes an
+already prepared pipeline through.
+
+The run then observes `call` (`with_call/3`): `:failed` with the error's
+type and message when the harness step failed (a missing required input
+is `input_error`), `:answered` when the run stopped on a Respond that is
+not the harness's own answer (`own` is not true), else `:returned` with
+the response body, JSON decoded when it is JSON. `given` keeps the
+request the test gave. No request goes upstream from a call, so the run's
+forwarded request is the request as the call left it, and the
+`request_*` assertions read that. `answered_by` is nil. The steps,
+by pipeline and in the run's list, are unwrapped (`CallHarness.unwrapped/1`):
+the harness's step gives way to the owner's steps under it. A request
+test of a private owner is an `:error` naming why, since no request
+matches it.
+
+Two assertion types read `call`: `call_outcome` (`value` the outcome,
+`error_type` narrowing a failure) and `call_result`, which hands the
+result to `ResponseBodyAssertion` as JSON text (`CallResultAssertion.text/1`)
+and so takes the body operators and ignore rules. `snapshot/1` of a call
+run is `call_outcome`, then `call_result` for a returned value or the
+status, headers and body for an answered one, then the method, URL,
+headers and body of the request only where they differ from `given`
+(each header the call removed as an `absent` check), then the store
+writes. `given`'s URL is spelled as the forwarded one is (`url_parts/1`,
+`forwarded_url/1`: the port left out only when it is the scheme's own,
+an empty path `/`), so a URL the call left alone compares equal.
+
+`PipelineTestFromExchange.build/4` makes a call test for an owner that
+did not apply to the exchange but has a called row on it
+(<<called-executions>>, `summary.called_by`): the request's method, URL
+and headers and the context as the call found them (`called_by`'s
+`request` and `context`), the body the exchange came with (the call's
+record holds no body), the held call's inputs, and as stubs the calls in
+the called row's steps, under the owner's id; no upstream stub. A call
+whose record holds no request (a script's) starts from the exchange's
+request and an empty context. `call_choices/3` lists those owners after
+`owner_choices/1`. `PipelineTests.save_from_exchange/5` takes `:call`,
+the inputs and context a preview ran the call with, over the recorded
+ones.
+
 *The records.* A saved test is a `Testing.PipelineTest`:
 
 * name, labels, enabled;
@@ -5153,6 +5205,40 @@ exchanges and broadcasts each durable row on the tenant's
 `:pipeline_executions` stream; without the buffer they go out from an
 unlinked task (<<recording>>). The table has no foreign keys, which a
 partitioned table cannot carry (<<recording>>).
+
+[[called-executions]]
+A pipeline a step called (a Call step, a For each, a Script's
+`pipeline.call`) has no execution data of its own: its step entries are
+recorded under the calling step's entry (`calls`,
+`Pipelines.RecordedCalls`). `build_execution_records/4` gives it a row
+anyway, after the matched ones (`Pipelines.CalledExecutions.rows/1`),
+so that a private pipeline has executions, health and figures of its
+own. The row is one per calling step, not per call: a For each records
+up to 20 iterations, each a whole call, and a Script may call one
+pipeline many times, so a row per call would multiply one step's record.
+It holds the first call that failed, else the first: its steps as the
+row's `steps`, the callee's revision, outcome and error, and
+`summary.called_by` (`pipeline_id`, `step_id` and `path` of the calling
+step, `calls`, the held call's `inputs`, and the `request` and `context`
+the call found); the rest of the summary is the caller's. The request
+and context come from the calling step's own entry: `Runner`'s
+`call_at/2` records `call_request` (method, URL and headers, not the
+body) and `call_context` (the context the step could read,
+`visible_context/1`) on a Call step's and a For each's outcome, and not
+on a For each's iterations or a script's calls (`call_seq`), so a loop
+records them once. `StepOutcomes.summary/1` keeps them (`call_context`
+cut as a variable), `StepVars.redact_summary/3` redacts them, and
+`called_by` alike: the headers as headers, the URL's query as a URL's,
+the context as context writes, the inputs as a Call step's. A callee's own calls give rows too, at any depth. The
+called row's steps stay nested in its caller's, and the caller's
+`reductions` and `step_time_us` include them, so what reads an
+exchange's rows as the pipelines its request went through leaves called
+rows out (`PipelineExecution.called?/1`, the `called` calculation):
+`ExchangeExecutions` (the executions modal, the flow's preview, the
+connected exchange's copy, `ReplayRun`), `ExchangeChanges`,
+`PreviewInputs`, the exchange cost tools, `LastMatch.fetch/3` and the
+replay pickers. `ApiActions.execution/4` takes a pipeline's matched row
+before a called one.
 
 What ran is recorded by revision, so an old exchange's pipeline can be
 shown as it ran rather than as it was saved since. `pipelines.revision`

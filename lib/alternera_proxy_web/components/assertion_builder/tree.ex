@@ -220,6 +220,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder.Tree do
   defp defaults("response_time"), do: {"less_than", 500}
   defp defaults("status_code"), do: {"equals", "200"}
   defp defaults("request_method"), do: {"equals", "GET"}
+  defp defaults("call_outcome"), do: {"equals", "returned"}
   defp defaults(_type), do: {"equals", ""}
 
   @doc """

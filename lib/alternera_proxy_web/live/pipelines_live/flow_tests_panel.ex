@@ -22,6 +22,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Pipelines.TestRun
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
@@ -203,6 +205,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
                 <span class="min-w-0 flex-1 truncate text-xs font-semibold text-gray-900 dark:text-white">
                   {test.name}
                 </span>
+                <.alternera_badge
+                  :if={TestRun.call?(test)}
+                  id={"#{@id}-test-#{test.id}-call"}
+                  color="sky"
+                  title="A call test: runs the pipeline as a step of another calls it"
+                >
+                  call
+                </.alternera_badge>
                 <.result_pill
                   id={"#{@id}-test-#{test.id}-result"}
                   test={test}
@@ -507,6 +517,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   end
 
   # The test's request: its method and path.
+  # A call test's line: the parameters it passes.
+  defp request_line(%{input: %{"kind" => "call"} = input}) do
+    case input["inputs"] || %{} do
+      inputs when map_size(inputs) == 0 ->
+        "call, no parameters"
+
+      inputs ->
+        "call " <>
+          Enum.map_join(Enum.sort(inputs), ", ", fn {name, value} ->
+            "#{name}=#{PreviewInputs.text(value)}"
+          end)
+    end
+  end
+
   defp request_line(%{input: %{} = input}) do
     method = input["method"] || input[:method] || "GET"
     url = input["url"] || input[:url] || ""

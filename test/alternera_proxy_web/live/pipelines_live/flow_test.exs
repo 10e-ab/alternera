@@ -494,6 +494,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
              )
     end
 
+    test "a flow linked from Executions opens on the other flow's Executions, same exchange", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline,
+      callee: callee
+    } do
+      exchange = record_run(tenant, pipeline, "POST")
+
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}&pipeline_tab=executions"
+        )
+
+      render_hook(view, "select_node", %{"path" => "after/0"})
+
+      link = "/pipelines/#{callee.id}/flow?exchange=#{exchange.id}&pipeline_tab=executions"
+      assert has_element?(view, ~s(#pipeline-flow-details a[href="#{link}"]))
+    end
+
     test "the called pipelines switch draws a callee inside its Call step", %{
       conn: conn,
       tenant: tenant,

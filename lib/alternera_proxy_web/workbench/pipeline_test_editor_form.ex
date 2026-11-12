@@ -42,6 +42,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorForm do
 
   @doc "The list `add_row`/`remove_row` name, as a path into the draft, and the row it adds; nil for none."
   def row_list("input_headers", _params), do: {["input", "headers"], ["", ""]}
+  def row_list("call_inputs", _params), do: {["input", "inputs"], ["", ""]}
+  def row_list("call_context", _params), do: {["input", "context"], ["", ""]}
   def row_list("labels", _params), do: {["labels"], ["", ""]}
   def row_list("ignored_headers", _params), do: {["ignored_headers"], ""}
   def row_list("ignored_paths", _params), do: {["ignored_paths"], ""}
@@ -192,6 +194,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorForm do
 
   defp assertion_event("update_assertion_ignore_fields", tree, path, index, value),
     do: {:ok, Tree.set_field(tree, path, index, "ignore_fields", value || "")}
+
+  defp assertion_event("update_assertion_error_type", tree, path, index, value),
+    do: {:ok, Tree.set_field(tree, path, index, "error_type", String.trim(value || ""))}
 
   defp assertion_event("update_assertion_json_path", tree, path, index, value),
     do: {:ok, Tree.set_field(tree, path, index, "path", value || "")}

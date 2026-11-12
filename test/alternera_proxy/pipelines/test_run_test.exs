@@ -441,6 +441,203 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
     assert result.observed.upstream_request.headers["X-Said"] == "from the given callee"
   end
 
+  describe "a call test" do
+    defp helper(steps, attrs \\ %{}) do
+      pipeline(
+        "helper",
+        Map.merge(
+          %{
+            private: true,
+            host_pattern: "*",
+            parameters: [%{"name" => "item_number", "type" => "text", "required" => true}],
+            implementation: steps
+          },
+          attrs
+        )
+      )
+    end
+
+    defp call_test(inputs, attrs \\ %{}),
+      do:
+        Map.merge(
+          %{
+            owner_id: "helper",
+            input: %{
+              kind: "call",
+              method: "GET",
+              url: "http://call.invalid/",
+              headers: %{},
+              body: nil,
+              inputs: inputs,
+              context: %{}
+            },
+            upstream: nil,
+            calls: [],
+            seed: []
+          },
+          attrs
+        )
+
+    defp returning(template),
+      do: %{"id" => "return", "plugin" => "return", "settings" => %{"value" => template}}
+
+    test "runs the owner as a call, observing what it returns", %{tenant: t} do
+      pipelines = [helper([returning(~s({"part":"${input.item_number}"}))])]
+      result = run(call_test(%{"item_number" => "42"}), pipelines, t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert %{outcome: :returned, result: %{"part" => "42"}, error: nil} = result.observed.call
+      assert result.observed.answered_by == nil
+      assert [%{id: "return"}] = result.observed.steps
+      assert [%{id: "return"} | _] = result.observed.pipeline_steps["helper"]
+    end
+
+    test "a missing required input is the call's failure, observed", %{tenant: t} do
+      result = run(call_test(%{}), [helper([returning("x")])], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert %{outcome: :failed, error: %{type: "input_error"}} = result.observed.call
+    end
+
+    test "a Respond in the call is its answer", %{tenant: t} do
+      respond = %{
+        "id" => "answer",
+        "plugin" => "respond",
+        "settings" => %{"status" => 418, "body" => "teapot"}
+      }
+
+      result = run(call_test(%{"item_number" => "1"}), [helper([respond])], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.call.outcome == :answered
+      assert result.observed.response.status == 418
+    end
+
+    test "the request as the call left it is the request it checks", %{tenant: t} do
+      pipelines = [helper([set_header("tag", "X-Part", "${input.item_number}"), returning("ok")])]
+      result = run(call_test(%{"item_number" => "7"}), pipelines, t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-Part"] == "7"
+    end
+
+    test "a request test of a private pipeline is refused, as no request matches it",
+         %{tenant: t} do
+      test = call_test(%{"item_number" => "1"}) |> put_in([:input, :kind], "request")
+      result = run(test, [helper([returning("x")])], t)
+
+      assert result.outcome == :error
+      assert result.detail.message =~ "is private"
+    end
+
+    test "a snapshot holds the outcome, the result and only what the call changed",
+         %{tenant: t} do
+      pipelines = [
+        helper([
+          set_header("tag", "X-Part", "${input.item_number}"),
+          returning(~s({"part":"${input.item_number}"}))
+        ])
+      ]
+
+      test = call_test(%{"item_number" => "7"}, %{input: given_headers(%{"Accept" => "*/*"})})
+      first = run(test, pipelines, t)
+      snapshot = Compare.snapshot(first.observed)
+
+      assert [
+               %{"type" => "call_outcome", "value" => "returned"},
+               %{"type" => "call_result", "value" => ~s({"part":"7"}), "normalize_json" => true},
+               %{"type" => "request_header", "header_name" => "x-part", "value" => "7"}
+             ] = snapshot["assertions"]
+
+      again = run(Map.put(test, :expectations, snapshot), pipelines, t)
+      assert again.outcome == :passed, inspect(again.detail)
+
+      changed = run(Map.put(test, :expectations, snapshot), [helper([returning("{}")])], t)
+      assert changed.outcome == :failed
+
+      assert changed.detail.failed |> Enum.map(& &1.type) |> Enum.sort() ==
+               ~w(call_result request_header)
+    end
+
+    test "a URL the call left alone gives no request_url row, however it was spelled",
+         %{tenant: t} do
+      pipelines = [helper([returning("ok")])]
+
+      for url <- [
+            "https://call.invalid:443/a?b=1",
+            "https://call.invalid",
+            "http://call.invalid:80/"
+          ] do
+        test = call_test(%{"item_number" => "7"}) |> put_in([:input, :url], url)
+        snapshot = Compare.snapshot(run(test, pipelines, t).observed)
+
+        refute Enum.any?(snapshot["assertions"], &(&1["type"] == "request_url")), url
+      end
+    end
+
+    test "a port that is not the scheme's own stays on the URL the call forwards",
+         %{tenant: t} do
+      test =
+        call_test(%{"item_number" => "7"}) |> put_in([:input, :url], "https://call.invalid:80/a")
+
+      result = run(test, [helper([returning("ok")])], t)
+
+      assert result.observed.upstream_request.url == "https://call.invalid:80/a"
+    end
+
+    test "a header the call removed is snapshotted as absent", %{tenant: t} do
+      remove = %{
+        "id" => "strip",
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "remove" => ["Authorization"]}]}
+      }
+
+      test =
+        call_test(%{"item_number" => "7"}, %{
+          input: given_headers(%{"Authorization" => "Bearer t", "Accept" => "*/*"})
+        })
+
+      pipelines = [helper([remove, returning("ok")])]
+      snapshot = Compare.snapshot(run(test, pipelines, t).observed)
+
+      assert [%{"header_name" => "authorization", "operator" => "absent"}] =
+               Enum.filter(snapshot["assertions"], &(&1["type"] == "request_header"))
+
+      changed = run(Map.put(test, :expectations, snapshot), [helper([returning("ok")])], t)
+      assert changed.outcome == :failed
+      assert [%{type: "request_header"}] = changed.detail.failed
+    end
+
+    test "a failed call's snapshot expects the failure and its type", %{tenant: t} do
+      test = call_test(%{})
+      first = run(test, [helper([returning("x")])], t)
+
+      assert [%{"type" => "call_outcome", "value" => "failed", "error_type" => "input_error"}] =
+               Compare.snapshot(first.observed)["assertions"]
+
+      fixed =
+        test
+        |> put_in([:input, :inputs], %{"item_number" => "1"})
+        |> Map.put(:expectations, Compare.snapshot(first.observed))
+
+      result = run(fixed, [helper([returning("x")])], t)
+
+      assert result.outcome == :failed
+      assert [%{type: "call_outcome", actual: "returned"}] = result.detail.failed
+    end
+  end
+
+  defp given_headers(headers),
+    do: %{
+      kind: "call",
+      method: "GET",
+      url: "http://call.invalid/",
+      headers: headers,
+      body: nil,
+      inputs: %{"item_number" => "7"},
+      context: %{}
+    }
+
   test "a run records nothing and leaves the tenant's store as it was (SC-003)",
        %{tenant: t, proxy_user: user} do
     :ok = Store.put(t, {:named, "counters"}, "hits", 7)

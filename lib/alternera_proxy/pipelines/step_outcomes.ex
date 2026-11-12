@@ -39,7 +39,8 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     :cache,
     :time_us,
     :reductions,
-    :written
+    :written,
+    :call_request
   ]
 
   @doc """
@@ -181,7 +182,8 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   entries a lenient load skipped, and the variables after a step that
   wrote (a value over `StepVars.recorded_bytes/0` cut, `StepVars.cut/1`;
   redacted when the execution is recorded, `StepVars.redact_summary/3`),
-  and a Call step's `inputs` alike.
+  and a Call step's `inputs` alike, with the request (`call_request`) and
+  the context (`call_context`, cut alike) the call found.
   The description is not recorded.
   """
   @spec summary(map()) :: map()
@@ -224,6 +226,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     |> put_cut(outcome, :outputs)
     |> put_cut(outcome, :inputs)
     |> put_cut(outcome, :context)
+    |> put_cut(outcome, :call_context)
   end
 
   defp put_cut(base, outcome, key) do

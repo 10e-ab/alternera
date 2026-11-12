@@ -102,6 +102,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   alias AlterneraProxy.Pipelines.{
     BodySample,
+    CallHarness,
     Flow,
     Matcher,
     Nesting,
@@ -1015,76 +1016,21 @@ defmodule AlterneraProxy.Pipelines.Preview do
   end
 
   # The context the pipelines around this one wrote (`:inputs`' `context`,
-  # spec 063), on the runner's state as a door's request carries it. It
-  # has no owner, so every step of the previewed pipeline reads it
-  # (`Runner`'s `visible_context/1`).
-  defp with_given_context(request, values) when is_map(values) and map_size(values) > 0 do
-    context =
-      Map.new(values, fn {name, value} -> {to_string(name), %{value: value, owner: nil}} end)
-
-    Map.update(request, :pipeline_state, %{context: context}, &Map.put(&1, :context, context))
-  end
-
-  defp with_given_context(request, _values), do: request
+  # spec 063), as a call's harness takes it.
+  defp with_given_context(request, values), do: CallHarness.with_context(request, values)
 
   # The preview of a pipeline another calls, run as a call (`:inputs`'
-  # `call`, spec 059 FR-009): a caller of one Call step, the pipeline as
-  # the editor holds it its callee (`:callee`, `Runner`) with the values
-  # as a script's call passes them (`:input_values`), and a To row that
-  # makes its result the response. The call binds the values
-  # (`Declarations.bind/3`: a missing required one is `input_error`) and
-  # runs Before, own Implementation steps and After, its pivot skipped, so
-  # the preview shows what a caller gets: a Return's value, else the last
-  # producing step's output.
-  @call_step_id "preview-call"
-
+  # `call`, spec 059 FR-009): the pipeline as the editor holds it called
+  # by `CallHarness.caller/3`, so the preview shows what a caller gets.
   defp as_call(prepared, nil, _tenant_id), do: prepared
 
-  defp as_call(prepared, values, tenant_id) when is_map(values) do
-    step = %{
-      "id" => @call_step_id,
-      "plugin" => "call",
-      "settings" => %{
-        "pipeline_id" => to_string(Map.get(prepared, :id) || @call_step_id),
-        "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
-      }
-    }
-
-    caller =
-      Runner.prepare(%{implementation: [step]}, %{
-        tenant_id: tenant_id,
-        pipeline_id: Map.get(prepared, :id),
-        pipeline_name: Map.get(prepared, :name),
-        dry_run?: true
-      })
-
-    prepared
-    |> Map.take([:id, :name, :tenant_id, :deadline_ms, :body_max_bytes, :over_limit])
-    |> Map.merge(caller)
-    |> with_callee(prepared, values)
-  end
-
-  defp with_callee(%{id: @call_step_id, opts: %{} = opts} = step, callee, values),
-    do: %{step | opts: Map.merge(opts, %{callee: callee, input_values: values})}
-
-  defp with_callee(%{} = map, callee, values) when not is_struct(map),
-    do: Map.new(map, fn {key, value} -> {key, with_callee(value, callee, values)} end)
-
-  defp with_callee(list, callee, values) when is_list(list),
-    do: Enum.map(list, &with_callee(&1, callee, values))
-
-  defp with_callee(other, _callee, _values), do: other
+  defp as_call(prepared, values, tenant_id) when is_map(values),
+    do: CallHarness.caller(prepared, values, tenant_id: tenant_id, dry_run?: true)
 
   # Run as a call, the steps listed are the called pipeline's own, nested
   # under the Call step that ran them.
   defp called_outcomes(outcomes, nil), do: outcomes
-
-  defp called_outcomes(outcomes, _call) do
-    Enum.flat_map(outcomes, fn
-      %{id: @call_step_id} = outcome -> Map.get(outcome, :calls) || []
-      outcome -> [outcome]
-    end)
-  end
+  defp called_outcomes(outcomes, _call), do: CallHarness.unwrapped(outcomes)
 
   # The inner variables, with the values a wrapper's preview is given for
   # what the pipelines inside it write to its inner parameters
@@ -3156,9 +3102,38 @@ defmodule AlterneraProxy.Pipelines.Preview do
     do: mask_inputs(outcome, tenant_id, scope, marks)
 
   defp mask_inputs(%{inputs: %{} = inputs} = outcome, tenant_id, scope, marks),
-    do: %{outcome | inputs: StepVars.shown(inputs, tenant_id, scope, marks)}
+    do:
+      mask_call_at(
+        %{outcome | inputs: StepVars.shown(inputs, tenant_id, scope, marks)},
+        tenant_id,
+        scope,
+        marks
+      )
 
-  defp mask_inputs(outcome, _tenant_id, _scope, _marks), do: outcome
+  defp mask_inputs(outcome, tenant_id, scope, marks),
+    do: mask_call_at(outcome, tenant_id, scope, marks)
+
+  # The request and context a call found (`Runner`'s `call_at/2`), shown
+  # as a request's headers and URL and as context are.
+  defp mask_call_at(outcome, tenant_id, scope, marks) do
+    outcome
+    |> update_present(:call_request, fn
+      %{} = request ->
+        request
+        |> update_present(:headers, &DataMasker.shown_headers(&1, tenant_id, scope))
+        |> update_present(:url, &DataMasker.shown_url(&1, tenant_id, scope))
+
+      other ->
+        other
+    end)
+    |> update_present(:call_context, fn
+      %{} = context ->
+        StepVars.shown(context, tenant_id, scope, StepVars.context_marks(marks))
+
+      other ->
+        other
+    end)
+  end
 
   # A step's Changes record (`Pipelines.Runner`): each value shown as its
   # location's kind is, a header under its name, a query parameter under

@@ -2242,6 +2242,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # A Call or For each step's entry, or one call a Script's
   # `pipeline.call` made (`RecordedCalls`); a step that made calls holds
   # those entries under its `calls`.
+  @doc """
+  The revision of `pipeline_id` a call recorded on `executions` (a Call
+  step's `summary.pipeline_revision`, at any depth of calls), or nil: what
+  a called pipeline ran at, whose own row the exchange's executions leave
+  out (`ExchangeExecutions`).
+  """
+  @spec called_revision([map()], String.t() | Ecto.UUID.t()) :: pos_integer() | nil
+  def called_revision(executions, pipeline_id) when is_list(executions) do
+    pipeline_id = to_string(pipeline_id)
+
+    Enum.find_value(executions, fn execution ->
+      execution |> execution_steps() |> call_revision(pipeline_id)
+    end)
+  end
+
+  def called_revision(_executions, _pipeline_id), do: nil
+
+  defp call_revision(steps, pipeline_id) do
+    Enum.find_value(steps, fn step ->
+      called =
+        RecordedCalls.call?(step) and
+          to_string(RecordedCalls.callee_id(step) || "") == pipeline_id
+
+      case if(called, do: step |> step_field(:summary) |> summary_revision()) do
+        nil -> call_revision(RecordedCalls.nested(step), pipeline_id)
+        revision -> revision
+      end
+    end)
+  end
+
+  defp summary_revision(%{} = summary) do
+    case Map.get(summary, "pipeline_revision", Map.get(summary, :pipeline_revision)) do
+      revision when is_integer(revision) and revision > 0 -> revision
+      _none -> nil
+    end
+  end
+
+  defp summary_revision(_summary), do: nil
+
   defp called_steps(steps, pipeline_id) do
     Enum.find_value(steps, fn step ->
       calls = RecordedCalls.nested(step)

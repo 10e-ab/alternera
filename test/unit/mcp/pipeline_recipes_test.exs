@@ -160,6 +160,14 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
                    entry.slug
 
             {pipeline, tests}
+
+          # A helper with call tests of its own, saved only when they pass.
+          [helper, helper_tests, pipeline, tests] ->
+            assert {:ok, %{saved: true, tests: [_ | _]}} =
+                     run(ctx, :save_pipeline_text, %{text: helper, tests: helper_tests}),
+                   entry.slug
+
+            {pipeline, tests}
         end
 
       result = run(ctx, :check_pipeline_text, %{text: pipeline, tests: tests})

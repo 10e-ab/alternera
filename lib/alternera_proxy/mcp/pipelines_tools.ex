@@ -1421,7 +1421,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       description """
       List pipeline execution history with optional filtering.
 
-      Shows when pipelines matched requests and their results.
+      Shows when pipelines matched requests and their results, and the runs
+      of pipelines a step called, which carry `summary.called_by` (caller,
+      step, calls, inputs).
       """
 
       argument :pipeline_id, :string do
@@ -1580,7 +1582,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       argument :exchange_id, :uuid, allow_nil?: false, description: "The recorded exchange"
 
       argument :pipeline_id, :uuid,
-        description: "The owning pipeline; default: the innermost pipeline that applied"
+        description:
+          "The owning pipeline (one a step called: a call test); default: the innermost that applied"
 
       run fn input, context -> PipelineTestApi.create_from_exchange(input.arguments, context) end
     end

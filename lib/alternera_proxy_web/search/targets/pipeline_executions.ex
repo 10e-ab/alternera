@@ -2,7 +2,9 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   @moduledoc """
   The pipeline execution search target: `/search?search_type=pipeline_executions`.
 
-  One row per pipeline that ran on an exchange (`Pipelines.PipelineExecution`).
+  One row per pipeline that ran on an exchange (`Pipelines.PipelineExecution`):
+  each one the request matched, and each one a step of those called, which
+  the Called by a step condition picks out.
   The Pipelines page's Executions tab shows the latest of them; this searches
   every one the tenant still keeps and charts them: how many succeeded and
   failed, the time spent in each pipeline's own steps (`step_time_us`) and

@@ -1430,6 +1430,22 @@ out the priority, which only orders matching. **Preview against**
 offers **Last call** in place of **Last match**: the newest call into
 it in the day, among its callers' last 50 runs.
 
+Every run of a called pipeline, private or not, is recorded as an
+execution of its own beside its caller's, on the same exchange: its
+**Executions** list, its health and its figures in Search count the runs
+its callers' steps made. A Call step gives one execution; a **For each**
+or a Script that called the same pipeline several times gives one
+together, holding the first call that failed (else the first), and its
+record says how many calls the step made. The exchange's own views (its
+pipeline executions, its changes, the cost of its pipelines) leave these
+out: what a called pipeline did shows under the step that called it.
+
+A private pipeline's tests are [call tests](pipeline-tests.md#call-tests):
+each passes it parameters and context as a caller would and checks what
+the call returned. **Save as test** on its **Tests** tab makes one from
+the call the preview runs, and **New test** writes one with a row for
+each parameter.
+
 Pipelines that stood in for private ones before the switch existed, with
 a host ending in `.callee.invalid` or the host `[private]`, were made
 private with **Any host**; give each the host to group it under.
@@ -3895,8 +3911,11 @@ revision. The range is the monitor's control (**Today** by default,
 **‹ ›**, **Custom**), kept with the page in the address. **Refresh**
 reads the list again in the same window. One execution is always
 picked: the exchange you came from, else the newest. An exchange you
-came from outside the range is pinned on top, as is a connected exchange
-that is older or no longer stored. Picking one shows it on the diagram,
+came from outside the range is pinned on top, marked **Opened**, as is a
+connected exchange that is older or no longer stored, marked
+**Connected**. A link to another pipeline's flow from here (a caller, a
+called pipeline, a wrapper) opens that pipeline's **Executions** on the
+same exchange; from the other tabs it opens its **Configuration**. Picking one shows it on the diagram,
 and the preview stays on its exchange in **Configuration**, where
 **Preview against** names it **Selected execution**. Nothing is stored
 by picking. With a step selected, the right panel has two tabs,

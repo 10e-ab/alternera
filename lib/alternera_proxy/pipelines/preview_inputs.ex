@@ -352,6 +352,10 @@ defmodule AlterneraProxy.Pipelines.PreviewInputs do
   @spec of_executions([map()], String.t(), integer() | nil) :: t()
   def of_executions(executions, pipeline_id, priority) do
     pipeline_id = to_string(pipeline_id)
+    # The pipelines the request went through: a called pipeline's row
+    # (`PipelineExecution.called?/1`) ran inside its caller's step, not in
+    # that way, and its writes are its caller's step's, already there.
+    executions = PipelineExecution.matched(executions)
     {own, others} = Enum.split_with(executions, &own?(&1, pipeline_id))
     own_order = Enum.find_value(own, &order_of/1)
 

@@ -14,7 +14,9 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
   and `status_code` are the exchange's, copied onto the row when it is
   written; a row written before that has neither and matches no comparison.
   So are its caller and usage plan (`Proxy.RecordedCaller`), matched as the
-  HTTP catalogue matches them (`Search.CallerConditions`).
+  HTTP catalogue matches them (`Search.CallerConditions`). Called by a step
+  is the row of a pipeline a Call step, For each or Script ran
+  (`PipelineExecution`'s `called` calculation), not one the request matched.
   """
   @behaviour AlterneraProxy.Search.FieldCatalogue
 
@@ -83,6 +85,11 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
       type: :boolean,
       operators: [:eq, :not_eq],
       label: "Conditions Matched"
+    },
+    "called" => %{
+      type: :boolean,
+      operators: [:eq, :not_eq],
+      label: "Called by a step"
     },
     "step_time_us" => %{
       type: :integer,
@@ -173,7 +180,7 @@ defmodule AlterneraProxy.Search.Fields.PipelineExecution do
         )
 
   def apply_condition(query, field, operator, value, negate)
-      when field in ["success", "conditions_matched"],
+      when field in ["success", "conditions_matched", "called"],
       do:
         FieldOps.apply_boolean_field(
           query,

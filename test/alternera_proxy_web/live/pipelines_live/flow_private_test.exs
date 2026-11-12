@@ -429,4 +429,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
       refute has_element?(view, "#pipeline-flow-preview-bar", "Last match")
     end
   end
+
+  describe "Executions, opened on a caller's exchange" do
+    # The private pipeline has no execution of its own: its run is under
+    # the caller's Call step, which names the revision it ran at.
+    defp called_run(private, summary_extra) do
+      private.id
+      |> call_step()
+      |> Map.update!("summary", &Map.merge(&1, summary_extra))
+      |> Map.put("calls", [
+        %{
+          "id" => "answer",
+          "path" => "implementation/0",
+          "plugin" => "respond",
+          "outcome" => "applied"
+        }
+      ])
+    end
+
+    test "pins it as Opened, not Connected, at the revision the Call step recorded", %{
+      conn: conn,
+      tenant: tenant,
+      private: private,
+      caller: caller
+    } do
+      exchange =
+        record(tenant, caller, [called_run(private, %{"pipeline_revision" => private.revision})])
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{private}/flow?exchange=#{exchange.id}&pipeline_tab=executions")
+
+      assert has_element?(view, "#pipeline-flow-execution-pinned", "Opened")
+      refute has_element?(view, "#pipeline-flow-execution-pinned", "Connected")
+      refute has_element?(view, "#pipeline-flow-recorded-gap")
+    end
+
+    test "says so when the Call step recorded no revision", %{
+      conn: conn,
+      tenant: tenant,
+      private: private,
+      caller: caller
+    } do
+      exchange = record(tenant, caller, [called_run(private, %{})])
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{private}/flow?exchange=#{exchange.id}&pipeline_tab=executions")
+
+      assert has_element?(view, "#pipeline-flow-recorded-gap", "recorded before revisions")
+    end
+  end
 end

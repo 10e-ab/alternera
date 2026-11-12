@@ -7,7 +7,8 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
 
   `start/5` checks the role (tenant admin or test admin, as for a mock),
   reads the pipelines the exchange executed
-  (`PipelineTestFromExchange.owner_choices/1`, innermost first) and saves
+  (`PipelineTestFromExchange.owner_choices/1`, innermost first, then the
+  pipelines a step called, `call_choices/3`, whose tests are call tests) and saves
   at once when there is one. With several it assigns
   `:pipeline_test_owner_choice`, which `owner_choice_modal/1` renders: the
   pipelines by name, the innermost (the endpoint) preselected. `choose/5`
@@ -52,7 +53,10 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
   def start(socket, exchange_id, user, tenant_id, source) do
     with :granted <- access(user, tenant_id, source),
          {:ok, exchange} <- load(exchange_id, user, tenant_id, source) do
-      case PipelineTestFromExchange.owner_choices(exchange) do
+      # The pipelines a step called come after those that matched: a test
+      # of one of them is a call test.
+      case PipelineTestFromExchange.owner_choices(exchange) ++
+             PipelineTestFromExchange.call_choices(exchange, user, tenant_id) do
         [] ->
           Logger.warning(
             "#{source}: Save as pipeline test refused on #{exchange_id}: no pipeline applied"

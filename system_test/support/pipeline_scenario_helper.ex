@@ -223,18 +223,26 @@ defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
   The pipeline execution rows recorded for the exchange of `test_id`,
   waiting for them: they are written after the exchange row. Returns them
   in the order they were written. `count:` is how many to wait for (1).
+  The rows of the pipelines a step called (`summary.called_by`) are left
+  out unless `called: true`: they are written with their caller's.
   """
   def executions!(ctx, test_id, opts \\ []) do
     exchange = recorded!(ctx, test_id)
     deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :timeout_ms, 5_000)
-    wait_executions(ctx, exchange.id, Keyword.get(opts, :count, 1), deadline)
+    called? = Keyword.get(opts, :called, false)
+    wait_executions(ctx, exchange.id, Keyword.get(opts, :count, 1), called?, deadline)
   end
 
-  defp wait_executions(ctx, exchange_id, count, deadline) do
+  defp wait_executions(ctx, exchange_id, count, called?, deadline) do
     {:ok, all} =
       SystemTestHelper.list_pipeline_executions(ctx.tenant.id, limit: 500, since_seconds: 600)
 
-    mine = Enum.filter(all, &(&1["exchange_id"] == exchange_id))
+    mine =
+      Enum.filter(
+        all,
+        &(&1["exchange_id"] == exchange_id and
+            (called? or not is_map(get_in(&1, ["summary", "called_by"]))))
+      )
 
     cond do
       length(mine) >= count ->
@@ -247,7 +255,7 @@ defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
 
       true ->
         Process.sleep(150)
-        wait_executions(ctx, exchange_id, count, deadline)
+        wait_executions(ctx, exchange_id, count, called?, deadline)
     end
   end
 

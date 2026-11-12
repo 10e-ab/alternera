@@ -278,8 +278,11 @@ labels: plugin=call, private=true, side=before
 
 A private pipeline matches no request; only a Call step (by
 pipeline_name) or Lua pipeline.call runs it. Label it with its callers'
-host and path [private]; it needs no test of its own, the callers'
-tests prove it. Save the helper first, then the caller with its test.
+host and path [private]. Its own tests are call tests: `call:` gives the
+parameters and context a caller passes, and `call_outcome` and
+`call_result` check how the call ended and what it returned; the request
+checks read the request as the call left it. Save the helper with its
+call test first, then the caller with its test.
 
 ```yaml
 name: shop client header
@@ -292,6 +295,16 @@ before:
     configuration:
       values:
         - {to: {in: request_headers, name: X-Client}, value: shop-web}
+```
+
+```yaml
+- name: the helper sets X-Client
+  call: {parameters: {}}
+  request: {method: GET, url: http://api.shop.example/orders/1}
+  expectations:
+    assertions:
+      - {type: call_outcome, operator: equals, value: returned}
+      - {type: request_header, header_name: X-Client, operator: equals, value: shop-web}
 ```
 
 ```yaml

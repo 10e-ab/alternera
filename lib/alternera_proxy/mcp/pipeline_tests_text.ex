@@ -52,7 +52,9 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Pipelines.Conventions
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Explore
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTestDraft
@@ -94,7 +96,8 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   @doc """
   A test to fill in for a pipeline that has none, shaped from the
   pipeline's host, method and path condition: a request it takes, the
-  upstream's answer and one expectation. Its name is a placeholder
+  upstream's answer and one expectation; for a private pipeline a call
+  test, a value for each parameter and what the call returns. Its name is a placeholder
   `read/1` refuses, so that the template is not saved as it stands.
 
   When the pipeline's tenant has a rule for test names
@@ -120,16 +123,43 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
         _none -> ""
       end
 
-    rule <>
-      """
-      - name: #{@template_name}
-        request: {method: #{method}, url: http://#{host}#{path}}
-        answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
-        expectations:
-          assertions:
-            - {type: status_code, operator: equals, value: 200}
-            - {type: request_header, header_name: X-Example, operator: equals, value: changed}
-      """
+    if Private.private?(pipeline),
+      do: rule <> call_template(pipeline, host),
+      else: rule <> request_template(method, host, path)
+  end
+
+  # A private pipeline's tests are call tests: what a caller passes it, and
+  # what the call returns.
+  defp call_template(pipeline, host) do
+    parameters =
+      pipeline
+      |> Map.get(:parameters)
+      |> Kernel.||([])
+      |> Declarations.input_parameters()
+      |> Enum.map(&(Map.get(&1, "name") || Map.get(&1, :name)))
+      |> Enum.map_join(", ", &"#{&1}: example")
+
+    """
+    - name: #{@template_name}
+      call: {parameters: {#{parameters}}}
+      request: {method: GET, url: http://#{host}/}
+      expectations:
+        assertions:
+          - {type: call_outcome, operator: equals, value: returned}
+          - {type: call_result, operator: equals, value: '{"id":1}', normalize_json: true}
+    """
+  end
+
+  defp request_template(method, host, path) do
+    """
+    - name: #{@template_name}
+      request: {method: #{method}, url: http://#{host}#{path}}
+      answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
+      expectations:
+        assertions:
+          - {type: status_code, operator: equals, value: 200}
+          - {type: request_header, header_name: X-Example, operator: equals, value: changed}
+    """
   end
 
   defp condition(conditions, type, field) do
@@ -768,7 +798,9 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
         %{
           "name" => test.name,
           "enabled" => test.enabled,
-          "input" => %{"method" => input["method"], "url" => input["url"]},
+          "input" =>
+            %{"method" => input["method"], "url" => input["url"]}
+            |> Map.merge(shown_call(input)),
           "expectations" => shown["expectations"]
         }
         |> PipelineTestText.render()
@@ -784,6 +816,14 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
     "# A field left out of a test keeps its stored value; answers, headers and bodies\n" <>
       "# are not shown here. masked:… stands for a value masked for you.\n" <> items
   end
+
+  # A call test's parameters and context, as the draft holds them (rows).
+  defp shown_call(%{"kind" => "call"} = input) do
+    rows = fn values -> Enum.map(values || %{}, fn {name, value} -> [name, value] end) end
+    %{"kind" => "call", "inputs" => rows.(input["inputs"]), "context" => rows.(input["context"])}
+  end
+
+  defp shown_call(_input), do: %{}
 
   defp key(name), do: name |> String.trim() |> String.downcase()
 end

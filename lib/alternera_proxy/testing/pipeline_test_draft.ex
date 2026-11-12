@@ -25,6 +25,11 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
         "ignored_paths" => ["$.requestId"]
       }
 
+  A call test's input (`TestRun.call?/1`) adds `"kind" => "call"`,
+  `"inputs"` and `"context"`, each a list of `[name, text]` pairs; a new
+  test of a private pipeline is one, with a row per parameter and no
+  upstream answer.
+
   Headers and labels are lists of pairs, so the form keeps their order and
   an empty row while it is typed in. A stub whose answer was recorded as
   binary or into a file (`"binary" => true`) keeps that answer: the editor
@@ -42,7 +47,11 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.TestRun
   alias AlterneraProxy.Pipelines.TestRun.Compare
   alias AlterneraProxy.Testing.Assertions.StepSpyAssertion
   alias AlterneraProxy.Testing.PipelineTest
@@ -64,24 +73,44 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   """
   @spec new(map()) :: t()
   def new(pipeline) do
+    private? = Private.private?(pipeline)
+
     %{
-      "name" => "New test",
+      "name" => if(private?, do: "New call test", else: "New test"),
       "enabled" => true,
       "labels" => [],
-      "input" => %{
-        "method" => "GET",
-        "url" => "http://#{example_host(pipeline)}/",
-        "headers" => [],
-        "body" => ""
-      },
+      "input" =>
+        Map.merge(
+          %{
+            "method" => "GET",
+            "url" => "http://#{example_host(pipeline)}/",
+            "headers" => [],
+            "body" => ""
+          },
+          if(private?, do: new_call(pipeline), else: %{})
+        ),
+      # A call never reaches the upstream: a call test has no upstream answer.
       "stubs" =>
-        [upstream_stub()] ++
+        if(private?, do: [], else: [upstream_stub()]) ++
           (pipeline |> request_steps() |> Enum.map(&call_stub(&1, 0))),
       "store_seed" => [],
       "expectations" => empty_expectations(),
       "ignored_headers" => [],
       "ignored_paths" => []
     }
+  end
+
+  # A private pipeline's new test is a call test, a row for each parameter
+  # a caller passes, holding its default when it has one.
+  defp new_call(pipeline) do
+    inputs =
+      for parameter <- Declarations.input_parameters(Map.get(pipeline, :parameters) || []) do
+        default = Map.get(parameter, "default", Map.get(parameter, :default))
+        name = Map.get(parameter, "name", Map.get(parameter, :name))
+        [to_string(name), if(default == nil, do: "", else: PreviewInputs.text(default))]
+      end
+
+    %{"kind" => "call", "inputs" => inputs, "context" => []}
   end
 
   @doc "A stored test (its stubs loaded) as a draft."
@@ -139,7 +168,29 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "headers" => pairs(input["headers"]),
       "body" => input["body"] || ""
     }
+    |> Map.merge(draft_call(input))
   end
+
+  # A call test's inputs and context as rows of texts, a value that is not
+  # text as the text a preview shows it in (`PreviewInputs.text/1`), which
+  # the call reads back by the parameter's type.
+  defp draft_call(%{"kind" => "call"} = input),
+    do: %{
+      "kind" => "call",
+      "inputs" => text_pairs(input["inputs"]),
+      "context" => text_pairs(input["context"])
+    }
+
+  defp draft_call(_input), do: %{}
+
+  defp text_pairs(%{} = map),
+    do: map |> Enum.sort() |> Enum.map(fn {k, v} -> [to_string(k), PreviewInputs.text(v)] end)
+
+  defp text_pairs(other), do: pairs(other)
+
+  @doc "Whether `draft` is a call test's (`TestRun.call?/1`)."
+  @spec call?(t()) :: boolean()
+  defdelegate call?(draft), to: TestRun
 
   @doc """
   The cut mark of `body`, kept from a recorded body of `size` bytes (see
@@ -459,6 +510,15 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "headers" => to_map(input["headers"]),
       "body" => blank_to_nil(input["body"])
     }
+    |> Map.merge(
+      if TestRun.call?(%{input: input}),
+        do: %{
+          "kind" => "call",
+          "inputs" => to_map(input["inputs"] || []),
+          "context" => to_map(input["context"] || [])
+        },
+        else: %{}
+    )
   end
 
   defp labels(pairs) do

@@ -90,7 +90,7 @@ defmodule AlterneraProxy.Testing.Assertions.IgnoreFields do
     |> Enum.join(", ")
   end
 
-  @body_assertion_types ~w(request_body response_body)
+  @body_assertion_types ~w(request_body response_body call_result)
 
   @doc """
   Normalises the tenant-level pattern list into plain paths.

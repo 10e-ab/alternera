@@ -1,8 +1,10 @@
 defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   @moduledoc """
   Everything the Pipeline Executions modal reads for one recorded exchange:
-  the exchange itself and every pipeline execution recorded for it, as the
-  viewer may read them.
+  the exchange itself and the execution of every pipeline its request went
+  through, as the viewer may read them. The rows of the pipelines those
+  called (`PipelineExecution.called?/1`) are left out: what a called
+  pipeline did is under the Call step in its caller's.
 
   The executions come in the order their pipelines ran (`in_chain_order/1`),
   each with its pipeline loaded; a pipeline deleted since keeps the name its
@@ -97,7 +99,7 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   """
   @spec from_copy(map() | nil, term(), String.t()) :: [struct()]
   def from_copy(copy, actor, tenant_id) do
-    executions = ExchangeSnapshot.as_executions(copy)
+    executions = copy |> ExchangeSnapshot.as_executions() |> PipelineExecution.matched()
     ids = executions |> Enum.map(& &1.pipeline_id) |> Enum.uniq()
 
     stored =
@@ -169,8 +171,11 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
       PipelineExecution
       |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
       |> Ash.Query.filter(exchange_id == ^exchange_id)
+      # The pipelines the request went through: a called pipeline's run is
+      # its caller's Call step's, nested there (`PipelineExecution.called?/1`).
+      |> Ash.Query.filter(not called)
       |> Ash.Query.load(:pipeline)
-      |> Ash.Query.sort(inserted_at: :asc)
+      |> Ash.Query.sort(id: :asc)
 
     case Ash.read(query, actor: actor, tenant: tenant_id) do
       {:ok, executions} ->

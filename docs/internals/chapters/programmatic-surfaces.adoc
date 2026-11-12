@@ -387,7 +387,8 @@ read or test). `create_pipeline_tests_from_traffic`
 `untested` finding (at most 50 a call), a test from the newest of its
 exchanges (`Mcp.PipelineReplay.exchange_ids/3`, ten tried) that
 `PipelineTestApi.create_from_exchange/2` accepts, `per_pipeline` of
-them; it answers the tests' names and exchanges, no recorded value, and
+them; for a private pipeline those are the exchanges a step called it
+on (its called rows), and each test a call test; it answers the tests' names and exchanges, no recorded value, and
 the pipelines it skipped with the last refusal.
 
 Three tools read what steps cost (`Mcp.PipelinePerformanceTools`), each
