@@ -391,9 +391,60 @@ defmodule AlterneraProxy.Plugin.Test do
   def plain_data?(_other), do: true
 
   # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
-  # (`Plugin.Signature`).
+  # (`Plugin.Signature`); `configurable` and `reveal` are settings by match.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
-                [:role, :secrecy, :label_suffix, :item_label, :template_label]
+                [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
+                [:configurable, :reveal]
+
+  @doc """
+  Whether `settings` hold every required field a Configuration step may
+  fill: the runner runs no step that lacks one (`not_configured`).
+  """
+  @spec configured?(module(), map()) :: boolean()
+  def configured?(plugin, settings) do
+    plugin
+    |> AlterneraProxy.Plugin.configurable_fields()
+    |> Enum.filter(& &1.required)
+    |> Enum.all?(&(not AlterneraProxy.Plugin.empty_setting?(Map.get(settings, &1.key))))
+  end
+
+  @doc """
+  Values a Configuration step might fill `field` with, for the contract's
+  check that a fill changes nothing prepared: each value of an `:enum`, both
+  booleans, the ends of an `:integer`'s range, a plain text. A list or a map
+  gets none: it is replaced whole, and its items say nothing alone.
+  """
+  @spec sample_values(map()) :: [term()]
+  def sample_values(%{type: :enum, values: values}), do: values
+  def sample_values(%{type: :boolean}), do: [true, false]
+  def sample_values(%{type: :integer, range: {min, max}}), do: [min, max]
+  def sample_values(%{type: :integer}), do: [1]
+  def sample_values(%{type: :string}), do: ["sample"]
+  def sample_values(_field), do: []
+
+  @doc """
+  What preparing a step decides from its settings and opts, which a
+  Configuration step's fill must leave as it is: the signature's
+  direction, reads, writes and `reads_any`, the pipelines `calls/1` names
+  and the errors `raises/1` lists.
+  """
+  @spec prepared_facts(module(), map(), term()) :: map()
+  def prepared_facts(plugin, settings, opts) do
+    signature = plugin.__signature__(settings)
+
+    %{
+      direction: signature.direction,
+      reads: Enum.map(signature.reads, &Map.delete(&1, :at)),
+      writes: Enum.map(signature.writes, &Map.delete(&1, :at)),
+      reads_any: signature.reads_any,
+      calls: if(function_exported?(plugin, :calls, 1), do: plugin.calls(opts), else: []),
+      raises:
+        if(function_exported?(plugin, :raises, 1),
+          do: Enum.sort(plugin.raises(settings)),
+          else: []
+        )
+    }
+  end
 
   @doc """
   What is wrong with a `settings_schema/0` field (`t:AlterneraProxy.Plugin.schema_field/0`),
@@ -414,6 +465,14 @@ defmodule AlterneraProxy.Plugin.Test do
       if(is_binary(field[:description]) and field[:description] != "",
         do: [],
         else: ["#{field[:key]}: a description is required"]
+      ),
+      if(Map.get(field, :configurable, true) in [true, false, :only],
+        do: [],
+        else: ["#{field[:key]}: configurable is false or :only"]
+      ),
+      if(is_boolean(Map.get(field, :reveal, false)),
+        do: [],
+        else: ["#{field[:key]}: reveal must be a boolean"]
       ),
       type_problems(field)
     ])

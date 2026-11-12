@@ -43,6 +43,9 @@ defmodule AlterneraProxy.Plugins.Configuration do
     feature: :configuration_plugin
 
   alias AlterneraProxy.Plugins.Configuration.Overrides
+  alias AlterneraProxy.Plugins.Configuration.PluginSettings
+
+  @keys Overrides.keys() ++ ["plugins"]
 
   # Its overrides apply to the upstream call, decided before it starts.
   @impl true
@@ -50,21 +53,25 @@ defmodule AlterneraProxy.Plugins.Configuration do
 
   @impl true
   def init(settings) when is_map(settings) do
-    unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(Overrides.keys())
+    unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(@keys)
+    {plugins, refused} = PluginSettings.parse(plugins_of(settings))
 
-    case {unknown, Overrides.parse(settings)} do
-      {[_ | _], _} ->
+    case {unknown, Overrides.parse(settings), refused} do
+      {[_ | _], _, _} ->
         {:error, ["Unknown Configuration setting(s): #{Enum.join(unknown, ", ")}"]}
 
-      {[], {overrides, []}} ->
-        {:ok, overrides}
+      {[], {overrides, []}, []} ->
+        {:ok, with_plugins(overrides, plugins)}
 
-      {[], {_overrides, invalid}} ->
+      {[], {_overrides, []}, refused} ->
+        {:error, refused}
+
+      {[], {_overrides, invalid}, refused} ->
         {:error,
          [
            "Unreadable configuration value(s): " <>
              Enum.map_join(invalid, ", ", &Overrides.describe_invalid/1)
-         ]}
+         ] ++ refused}
     end
   end
 
@@ -75,21 +82,30 @@ defmodule AlterneraProxy.Plugins.Configuration do
   # something skipped) is refused, so the step shows unavailable.
   @impl true
   def load(settings) when is_map(settings) do
-    unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(Overrides.keys())
+    unknown = settings |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(@keys)
     {overrides, invalid} = Overrides.parse(settings)
+    {plugins, refused} = PluginSettings.parse(plugins_of(settings))
 
     skipped =
       Enum.map(unknown, &"Unknown Configuration setting: #{&1}") ++
-        Enum.map(invalid, &"Unreadable configuration value: #{Overrides.describe_invalid(&1)}")
+        Enum.map(invalid, &"Unreadable configuration value: #{Overrides.describe_invalid(&1)}") ++
+        refused
 
-    if overrides == %{} and skipped != [] do
+    if overrides == %{} and plugins == %{} and skipped != [] do
       {:error, skipped}
     else
-      {:ok, overrides, skipped}
+      {:ok, with_plugins(overrides, plugins), skipped}
     end
   end
 
   def load(settings), do: init(settings)
+
+  defp plugins_of(settings), do: Map.get(settings, "plugins", Map.get(settings, :plugins))
+
+  # The plugins' values go out as the `plugin_settings` directive, which
+  # the runner fills into their steps (`Pipelines.Runner.Fill`).
+  defp with_plugins(overrides, plugins) when plugins == %{}, do: overrides
+  defp with_plugins(overrides, plugins), do: Map.put(overrides, :plugin_settings, plugins)
 
   # It reads and writes nothing, so it runs in the request head (its
   # side's), and hands its overrides on as directives.
@@ -178,8 +194,18 @@ defmodule AlterneraProxy.Plugins.Configuration do
       enum_field(
         "error_detail",
         "Replaces the tenant's `pipeline_error_detail` for the answer the exchange sends when a pipeline step that runs after this one fails and nothing handles it: `none` names nothing internal, `pipeline` adds the pipeline and step, `full` also the call a Request step made and the upstream's own message. It may be lower or higher than the tenant's. An On error or a catch that reads `error.answer` sees the answer at this level."
-      )
+      ),
+      %{
+        key: "plugins",
+        type: :map,
+        required: false,
+        configurable: false,
+        description:
+          "Settings of other plugins for the requests the pipeline matches: an object of plugin ids, each an object of that plugin's configurable settings. A step of that plugin that leaves such a setting empty runs with the value of the last Configuration step that ran before it, an inner pipeline's over an outer one's. A value holds text and `{{NAME}}` or `{{secret.NAME}}` references, never a `${…}` template."
+      }
     ]
+    # Configuration sets other plugins' settings, never its own.
+    |> Enum.map(&Map.put(&1, :configurable, false))
   end
 
   defp enum_field(key, description, owner \\ "the tenant") do
@@ -216,21 +242,39 @@ defmodule AlterneraProxy.Plugins.Configuration do
 
   @impl true
   def describe(settings) do
-    case Overrides.parse(settings) do
-      {overrides, _invalid} when overrides == %{} ->
-        "No overrides"
+    {overrides, _invalid} = Overrides.parse(settings)
+    {plugins, _refused} = PluginSettings.parse(plugins_of(settings))
 
-      {overrides, _invalid} ->
-        Overrides.keys()
-        |> Enum.flat_map(fn key ->
-          case Map.fetch(overrides, String.to_existing_atom(key)) do
-            {:ok, value} -> ["#{key} #{describe_value(key, value)}"]
-            :error -> []
-          end
-        end)
-        |> Enum.join(", ")
+    own =
+      Enum.flat_map(Overrides.keys(), fn key ->
+        case Map.fetch(overrides, String.to_existing_atom(key)) do
+          {:ok, value} -> ["#{key} #{describe_value(key, value)}"]
+          :error -> []
+        end
+      end)
+
+    case own ++ PluginSettings.describe(plugins) do
+      [] -> "No overrides"
+      parts -> Enum.join(parts, ", ")
     end
   end
+
+  # The plugins' values take references, each of the kind its field
+  # allows (`templates/1` comes from these): the save checks them. They
+  # carry no label, so the `${…}` check of `exchange_templates/1` leaves
+  # them to `PluginSettings`, which refuses one.
+  @impl true
+  def signature(settings, derived) when is_map(settings) do
+    {plugins, _refused} = PluginSettings.parse(plugins_of(settings))
+
+    templates =
+      for {text, kind, at} <- PluginSettings.templates(plugins),
+          do: %{text: text, at: ["plugins" | at], secrecy: kind, label: nil}
+
+    %{derived | templates: derived.templates ++ templates}
+  end
+
+  def signature(_settings, derived), do: derived
 
   defp describe_value(key, value) when is_list(value) do
     noun = if key in ~w(redact_request_body redact_response_body), do: "pattern", else: "name"

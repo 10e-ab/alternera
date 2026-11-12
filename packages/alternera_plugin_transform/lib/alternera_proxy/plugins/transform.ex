@@ -524,6 +524,7 @@ defmodule AlterneraProxy.Plugins.Transform do
       Targets.schema_field(outputs(), "A Transform step takes one row."),
       %{
         key: "actions",
+        configurable: false,
         type: :list,
         required: false,
         description:
@@ -532,6 +533,8 @@ defmodule AlterneraProxy.Plugins.Transform do
       },
       %{
         key: "content_type",
+        # It writes the Content-Type header, which the signature names.
+        configurable: false,
         type: :string,
         required: false,
         description:

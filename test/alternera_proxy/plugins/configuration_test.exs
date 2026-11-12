@@ -143,7 +143,7 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
     # The generated reference documents it; this holds it to what init/1 takes.
     test "lists exactly the keys, values, aliases and range init/1 takes" do
       schema = Configuration.settings_schema()
-      assert Enum.map(schema, & &1.key) == Configuration.Overrides.keys()
+      assert Enum.map(schema, & &1.key) == Configuration.Overrides.keys() ++ ["plugins"]
       assert Enum.all?(schema, &(&1.required == false))
 
       for %{type: :enum, key: key, values: values, aliases: aliases} <- schema do

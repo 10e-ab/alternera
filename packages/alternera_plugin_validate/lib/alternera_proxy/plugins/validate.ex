@@ -316,6 +316,7 @@ defmodule AlterneraProxy.Plugins.Validate do
       },
       %{
         key: "schema",
+        configurable: false,
         type: :map,
         required: true,
         description:

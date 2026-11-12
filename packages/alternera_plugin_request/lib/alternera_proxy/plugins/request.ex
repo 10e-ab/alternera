@@ -244,8 +244,17 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   # The scheme, host and port are fixed (FR-041): no template before the
-  # path. The rest is kept as a template.
+  # path. The rest is kept as a template. Required, but a Configuration
+  # step may fill it: the runner fails the step `not_configured` when it is
+  # still empty.
   defp url(settings) do
+    case Map.get(settings, "url") do
+      empty when empty in [nil, ""] -> {:ok, nil, nil}
+      _url -> parse_url(settings)
+    end
+  end
+
+  defp parse_url(settings) do
     with url when is_binary(url) <- Map.get(settings, "url"),
          [_, scheme, authority, rest] <-
            Regex.run(~r{\A(https?)://([^/?#]+)(.*)\z}s, url) || :not_http,
@@ -1793,6 +1802,8 @@ defmodule AlterneraProxy.Plugins.Request do
       ),
       %{
         key: "proxy_user_id",
+        # Who the call is made as: the step's own choice.
+        configurable: false,
         type: :string,
         required: true,
         description:

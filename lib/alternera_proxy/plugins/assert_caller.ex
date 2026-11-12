@@ -81,10 +81,12 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
     end
   end
 
+  # Required, but a Configuration step may fill it: the runner fails the
+  # step `not_configured` when it is still empty.
   defp audience(audience) when is_binary(audience) do
     case String.trim(audience) do
       "" ->
-        {:error, "the audience is required: what the upstream calls itself"}
+        {:ok, nil}
 
       trimmed when byte_size(trimmed) <= @max_audience_bytes ->
         {:ok, trimmed}
@@ -94,7 +96,7 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
     end
   end
 
-  defp audience(nil), do: {:error, "the audience is required: what the upstream calls itself"}
+  defp audience(nil), do: {:ok, nil}
   defp audience(_other), do: {:error, "the audience must be text"}
 
   defp lifetime(nil), do: {:ok, @default_lifetime}
@@ -236,6 +238,8 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
       },
       %{
         key: "header",
+        # It names the header the step writes, which the signature holds.
+        configurable: false,
         type: :string,
         required: false,
         description:

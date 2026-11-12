@@ -290,6 +290,15 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     end
   end
 
+  # The context's `:test_secrets` stand in for the tenant's secrets.
+  @impl true
+  def reveal_secret(name, context) do
+    case Map.get(context, :test_secrets, %{}) do
+      %{^name => value} -> {:ok, value}
+      _none -> {:error, "variable {{secret.#{name}}} is not defined"}
+    end
+  end
+
   # A stamped reference is `{{secret.NAME.TOKEN}}` here as in the proxy.
   @impl true
   def unstamp(text),

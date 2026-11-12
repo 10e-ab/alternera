@@ -759,7 +759,14 @@ defmodule AlterneraProxy.Plugin.Location do
   """
   @spec schema_field(String.t(), String.t(), boolean()) :: AlterneraProxy.Plugin.schema_field()
   def schema_field(key, description, required \\ true) do
-    %{key: key, type: :map, required: required, description: description <> " " <> schema_note()}
+    # A location decides what the step reads or writes: never set by match.
+    %{
+      key: key,
+      type: :map,
+      required: required,
+      configurable: false,
+      description: description <> " " <> schema_note()
+    }
   end
 
   @doc """
