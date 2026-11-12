@@ -28,6 +28,12 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   they would have returned and write nothing. A value read that is larger
   than the script's string cap is refused with `store_value_too_large`
   before it is turned into Lua.
+
+  A value read from a store the tenant marked secret (`get`, `list`, and
+  the value `update` returns) is noted in the state (`secret_read?/1`):
+  the script may have put it anywhere it writes, so the step records
+  every place it wrote as the Store step records a secret
+  (`Plugins.Script`).
   """
 
   alias AlterneraProxy.Plugin.Provisional.Store
@@ -35,6 +41,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   alias AlterneraProxy.Plugins.Script.Lua
 
   @access :store_access
+  @secret_read :store_secret_read
 
   @doc "Adds the `store` table to a prepared state."
   @spec install(tuple()) :: tuple()
@@ -57,12 +64,21 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
 
     {table, st} = :luerl_heap.alloc_table(entries, st)
     {:ok, st} = :luerl.set_table_keys(["store"], table, st)
-    :luerl.put_private(@access, nil, st)
+    put_access(st, nil)
   end
 
   @doc "Sets what one run may reach: `%{tenant_id, dry_run?}` or nil (no tenant)."
   @spec put_access(tuple(), map() | nil) :: tuple()
-  def put_access(st, access), do: :luerl.put_private(@access, access, st)
+  # Each run starts with nothing read from a secret store: the state is
+  # cached per source and reused (`Script.Cache`).
+  def put_access(st, access) do
+    st = :luerl.put_private(@access, access, st)
+    :luerl.put_private(@secret_read, false, st)
+  end
+
+  @doc "Whether this run read a value from a store marked secret."
+  @spec secret_read?(tuple()) :: boolean()
+  def secret_read?(st), do: :luerl.get_private(@secret_read, st) == true
 
   # -- the Lua functions ----------------------------------------------------
 
@@ -81,7 +97,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
               st
             )
 
-        to_lua(value, st)
+        to_lua(value, note_secret(st, access, store))
 
       :miss ->
         {[default], st}
@@ -131,7 +147,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     ]
 
     case Store.update(access.tenant_id, store, key, mode, args) do
-      {:ok, value, _meta} -> to_lua(value, st)
+      {:ok, value, _meta} -> to_lua(value, note_secret(st, access, store))
       {:error, :store_key_not_found} -> {[false, "store_key_not_found"], st}
       {:error, reason} -> store_error(reason, "store.update", store, st)
     end
@@ -173,7 +189,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
             )
 
         listed = Enum.map(entries, &%{"key" => &1.key, "value" => &1.value, "age" => &1.age_s})
-        {[lua], st} = to_lua(listed, st)
+        {[lua], st} = to_lua(listed, note_secret(st, access, store))
         {[lua, truncated], st}
 
       {:error, reason} ->
@@ -209,6 +225,14 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
           st
         )
     end
+  end
+
+  # The value just read came from a store marked secret: noted for the
+  # step's record (`secret_read?/1`).
+  defp note_secret(st, access, store) do
+    if Store.secret?(access.tenant_id, store),
+      do: :luerl.put_private(@secret_read, true, st),
+      else: st
   end
 
   defp key!(key, _st) when is_binary(key) and key != "", do: key

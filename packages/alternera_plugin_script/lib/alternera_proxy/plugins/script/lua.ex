@@ -406,11 +406,16 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   whose To list maps them can write them (`Plugins.Script`); a value JSON
   cannot hold is `{:error, {:result, message}}`. A failed run carries
   none.
+
+  A run that read a value from a store the tenant marked secret
+  (`Script.StoreApi`) comes back wrapped once more, outermost, as
+  `{:secret_read, result}`.
   """
   @spec run(prepared(), env(), pos_integer()) ::
           {:ok, term(), String.t() | {:encoded, :json | :xml, String.t() | nil} | nil}
           | {:skip, :no_result}
           | {:outputs, %{String.t() => term()}, term()}
+          | {:secret_read, term()}
           | :memory_limit
           | {:error, {:lua | :result, String.t()}}
   def run(%{state: st, chunk: chunk, markers: markers}, env, max_string_bytes) do
@@ -1084,6 +1089,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         returned
         |> returned(st, markers, mode, max_string_bytes)
         |> with_outputs(st, markers, max_string_bytes)
+        |> with_secret_read(st)
 
       {:lua_error, {:unresolved_variable, message}, _st} ->
         {:error, {:unresolved_variable, message}}
@@ -1149,6 +1155,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   defp returned([value, content_type | _rest], st, markers, :string, _max),
     do: result(value, content_type, st, markers)
+
+  # A run that read a value from a store marked secret says so around its
+  # result (`StoreApi.secret_read?/1`); a failure carries no values.
+  defp with_secret_read({:error, _reason} = error, _st), do: error
+  defp with_secret_read(:memory_limit, _st), do: :memory_limit
+
+  defp with_secret_read(result, st),
+    do: if(StoreApi.secret_read?(st), do: {:secret_read, result}, else: result)
 
   # The named values the script set in `outputs`, beside what it returned;
   # a result that is already an error carries none.

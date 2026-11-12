@@ -486,7 +486,8 @@ defmodule AlterneraProxy.Plugins.Store do
 
       case Store.update(tenant, opts.store, key, mode, args) do
         {:ok, value, %{created: created}} ->
-          {:ok, %{"value" => value, "created" => created}, skipped(%{created: created}, context)}
+          {:ok, %{"value" => value, "created" => created},
+           secret(skipped(%{created: created}, context), tenant, opts)}
 
         {:error, reason} ->
           store_error(reason, opts, key)
@@ -549,15 +550,17 @@ defmodule AlterneraProxy.Plugins.Store do
     end
   end
 
-  # A value read from a store marked secret is recorded as a placeholder:
-  # the variables the step writes carry the secret mark, and its `value`
-  # output is redacted (`Provisional.Store`).
+  # A value read from a store marked secret (a get, a list, the value an
+  # update wrote) is recorded as a placeholder: the variables, context
+  # names and Outer pipeline parameters the step writes carry the secret
+  # mark, and its `value` output is redacted (`Provisional.Store`).
   defp secret(summary, tenant, opts) do
     if Store.secret?(tenant, opts.store) do
       vars =
-        for %{to: %{in: :vars, name: name}} <- Map.get(opts, :targets, []),
+        for %{to: %{in: kind} = to} <- Map.get(opts, :targets, []),
+            kind in [:vars, :context, :outer],
             into: %{},
-            do: {name, Store.secret_mark()}
+            do: {Location.mark_key(to), Store.secret_mark()}
 
       Map.merge(summary, %{secret_outputs: true, header_vars: vars})
     else

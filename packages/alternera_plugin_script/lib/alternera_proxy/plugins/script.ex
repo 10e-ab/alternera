@@ -99,6 +99,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
+  alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Variables
@@ -484,6 +485,7 @@ defmodule AlterneraProxy.Plugins.Script do
     {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
     elapsed = System.monotonic_time(:microsecond) - started
 
+    {secret_read?, result} = split_secret_read(result)
     {values, result} = split_outputs(result)
     {result, counts} = record_counts(result)
 
@@ -492,7 +494,48 @@ defmodule AlterneraProxy.Plugins.Script do
     |> settle(opts, {target, whole_body?, body}, elapsed, limits, context)
     |> put_counts(counts)
     |> put_values(returned(result), values)
+    |> mark_secret(secret_read?, target, opts)
     |> after_calls(calls)
+  end
+
+  # Whether the script read a value from a store marked secret
+  # (`Script.StoreApi`), beside its result.
+  defp split_secret_read({:secret_read, result}), do: {true, result}
+  defp split_secret_read(result), do: {false, result}
+
+  # A script that read from a store marked secret may have put the value
+  # anywhere it writes, so its record treats every place as the Store step
+  # treats the one it read into (`Plugins.Store`): each variable, context
+  # name and Outer pipeline parameter its target and To rows write is marked
+  # secret (`header_vars`), and its `body` and `outputs` outputs are too
+  # (`header_outputs`), so the execution record, the Changes record and
+  # what a viewer, a replay or the assistant reads of it keep the
+  # placeholder (`Pipelines.StepVars`). The step itself still gets and
+  # writes the value. A header or body it writes is the exchange's, masked
+  # by the tenant's rules for it, as a Store step's To row to one is.
+  defp mark_secret(result, false, _target, _opts), do: result
+
+  defp mark_secret({:ok, writes, summary}, true, target, opts),
+    do: {:ok, writes, secret_summary(summary, target, opts)}
+
+  defp mark_secret({:ok, writes, summary, extra}, true, target, opts),
+    do: {:ok, writes, secret_summary(summary, target, opts), extra}
+
+  defp mark_secret(result, true, _target, _opts), do: result
+
+  defp secret_summary(summary, target, opts) do
+    mark = Store.secret_mark()
+
+    vars =
+      for %{in: kind} = to <- [target | Enum.map(Map.get(opts, :outputs, []), & &1.to)],
+          kind in [:vars, :context, :outer],
+          into: %{},
+          do: {Location.mark_key(to), mark}
+
+    summary
+    |> Map.put(:secret_outputs, true)
+    |> Map.update(:header_vars, vars, &Map.merge(&1, vars))
+    |> Map.put(:header_outputs, %{"body" => mark, "outputs" => mark})
   end
 
   defp returned({:ok, value, _content_type}), do: value

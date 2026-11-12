@@ -102,9 +102,16 @@ variables it wrote, and its `value` output, as `[secret store value]`,
 whatever the tenant's redaction rules. The Stores tab and the MCP tools
 show only that a key exists and its size.
 
-A value a Script step reads from a secret store with `store.get` is not
-marked: a script that handles a secret should write it to a variable
-whose name the tenant's header redaction covers.
+The same goes for a Store step's update, and for a To row to a context
+name or an Outer pipeline parameter. A Script step that reads from a
+secret store (`store.get`, `store.list` or `store.update`) is recorded
+the same way: since the script may have put the value anywhere, every
+variable, context name and Outer pipeline parameter it wrote, and its
+returned value and named `outputs`, are recorded as
+`[secret store value]`. A header or body either step writes is part of
+the exchange and follows the tenant's redaction rules for it, and a
+later step that copies the value somewhere else records the copy as it
+is.
 
 ## The Stores tab
 
