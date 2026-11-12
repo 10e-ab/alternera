@@ -19,7 +19,10 @@ defmodule AlterneraProxy.Pipelines.SecretValueCallSitesTest do
   @readers %{
     "secret_value(" => %{
       "lib/alternera_proxy/pipelines/wire_secrets.ex" => "the wire writer itself",
-      "lib/alternera_proxy/pipelines/tenant_vars.ex" => "the definition"
+      "lib/alternera_proxy/pipelines/tenant_vars.ex" => "the definition",
+      "lib/alternera_proxy/plugins/plugin_host.ex" =>
+        "Plugin.Secret.reveal/3 for a field declared reveal: true; the value comes back " <>
+          "wrapped in %Plugin.Secret{}, which no log, output or encoder can carry"
     },
     "load_variables_with_secrets(" => %{
       "lib/alternera_proxy/pipelines/tenant_vars.ex" =>
