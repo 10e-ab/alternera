@@ -9,7 +9,8 @@ defmodule AlterneraProxy.Pipelines.Explore.Lint do
   `error` (something runs wrong: a mock answers a step that is gone, a
   store is read and never written), `warning` (likely unintended: a
   private pipeline nothing calls, a call to a disabled pipeline) or `info`
-  (worth a look: a pipeline without tests, a parameter never read). A
+  (worth a look: a pipeline without tests, a private one another calls
+  included, whose tests are call tests; a parameter never read). A
   check is a judgement on the stored pipelines; a Script that builds a
   name at run time can make a finding wrong, so each says what it saw.
 
@@ -110,9 +111,17 @@ defmodule AlterneraProxy.Pipelines.Explore.Lint do
     end
   end
 
+  # A private pipeline that no pipeline calls is `unused_private`'s; one
+  # that is called has call tests of its own (`TestRun.call?/1`).
   defp check("untested", %{overview: overview}) do
-    for %{private: false, enabled: true, tests: 0} = row <- overview do
-      finding("untested", "info", row.pipeline, "Enabled, and has no tests")
+    for %{enabled: true, tests: 0} = row <- overview,
+        not row.private or row.callers != [] do
+      message =
+        if row.private,
+          do: "Private, called by #{length(row.callers)}, and has no call tests",
+          else: "Enabled, and has no tests"
+
+      finding("untested", "info", row.pipeline, message)
     end
   end
 

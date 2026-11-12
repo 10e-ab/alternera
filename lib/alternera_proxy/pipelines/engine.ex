@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Cache
+  alias AlterneraProxy.Pipelines.CalledExecutions
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Runner
@@ -1331,7 +1332,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
   (the tenant's settings alone when nil). A variable one pipeline wrote from a
   response header is redacted as that header in every execution that shows
   it (`StepVars.header_marks/1`), so the records of one exchange are built
-  together. A pipeline without execution data is left out.
+  together. A pipeline without execution data is left out. Each pipeline
+  they called gets a record too, after theirs (`CalledExecutions.rows/1`).
   """
   @spec build_execution_records(
           [map()],
@@ -1343,6 +1345,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
       when is_list(rows) do
     redaction = redaction || tenant_id
     now = DateTime.utc_now()
+    # The pipelines they called get rows of their own (`CalledExecutions`).
+    rows = rows ++ CalledExecutions.rows(rows)
 
     marks =
       rows

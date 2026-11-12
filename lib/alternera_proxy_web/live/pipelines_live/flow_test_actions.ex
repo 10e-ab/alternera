@@ -10,7 +10,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
     * **Run and save**: the saved pipeline's tests, stored
       (`PipelineTests.run_scope/3`);
     * **Save as test** from the preview's exchange
-      (`PipelineTests.save_from_exchange/4`);
+      (`PipelineTests.save_from_exchange/5`; of a called pipeline, a call
+      test with the inputs and context the preview runs it with);
     * the pipeline's **schedule** (`TestSchedule`);
     * a test's **Check staleness** (`TestStalenessChecker`, with
       `test_staleness` licensed) and the updates it found.
@@ -30,6 +31,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
@@ -155,7 +157,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
          id when is_binary(id) <- preview_exchange(state) do
       pipeline_id = to_string(state.pipeline.id)
 
-      case PipelineTests.save_from_exchange(id, pipeline_id, user, state.tenant_id) do
+      case PipelineTests.save_from_exchange(id, pipeline_id, user, state.tenant_id,
+             call: call_values(state, user)
+           ) do
         {:ok, test} ->
           state
           |> FlowTests.reload(user)
@@ -174,6 +178,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
       nil -> notice(state, :error, "There is no stored exchange to make a test from.")
     end
   end
+
+  # The inputs and context the preview runs the pipeline's call with, when
+  # it runs as one: a test saved of a called pipeline takes them over the
+  # recorded call's (`PipelineTests.save_from_exchange/5`).
+  defp call_values(%{preview: %{setup: %{}, edit: %{}}} = state, user) do
+    {values, _sample} = FlowInputs.run_values(state, state.pipeline, user)
+
+    case Map.get(values, :call) do
+      %{} = inputs -> %{inputs: inputs, context: Map.get(values, :context)}
+      _not_a_call -> nil
+    end
+  end
+
+  defp call_values(_state, _user), do: nil
 
   @doc "The exchange the preview runs on, when it is stored (not a linked exchange's copy)."
   @spec preview_exchange(FlowState.t()) :: String.t() | nil

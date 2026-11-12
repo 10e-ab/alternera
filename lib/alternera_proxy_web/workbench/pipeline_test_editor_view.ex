@@ -41,8 +41,23 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
     {"Store writes", "store_writes"}
   ]
 
-  @doc "The assertion types a pipeline test's expectations offer, as the builder takes them."
+  @call_assertion_types [
+    {"Call outcome", "call_outcome"},
+    {"Call result", "call_result"}
+  ]
+
+  @doc """
+  The assertion types a pipeline test's expectations offer, as the builder
+  takes them; a call test's (`draft` given) start with the call's own and
+  have no Answered by, as the call answers no request of its own.
+  """
   def assertion_types, do: @assertion_types
+
+  def assertion_types(draft) do
+    if PipelineTestDraft.call?(draft),
+      do: @call_assertion_types ++ List.delete(@assertion_types, {"Answered by", "answered_by"}),
+      else: @assertion_types
+  end
 
   # ---- Heading ---------------------------------------------------------------
 
@@ -324,7 +339,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
 
   # ---- Request ---------------------------------------------------------------
 
-  @doc "The Request tab: method, URL, headers and body of the request the test replays."
+  @doc """
+  The Request tab: method, URL, headers and body of the request the test
+  replays; for a call test, the parameters and context it passes first.
+  """
   attr :draft, :map, required: true
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
@@ -337,6 +355,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
     assigns =
       assign(assigns,
         input: input,
+        call?: PipelineTestDraft.call?(assigns.draft),
         method: method,
         methods: if(method in @methods, do: @methods, else: @methods ++ [method])
       )
@@ -354,6 +373,41 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         disabled={@read_only}
         class="space-y-4"
       >
+        <div :if={@call?} id={@dom_prefix <> "pte-call"} class="space-y-4">
+          <p class="text-xs text-gray-600 dark:text-gray-300">
+            A call test runs the pipeline as a step of another calls it: with these
+            parameters, seeing this context, on the request below.
+          </p>
+          <div>
+            <h5 class="mb-1 text-xs font-semibold text-gray-700 dark:text-gray-200">Parameters</h5>
+            <.pair_rows
+              id={@dom_prefix <> "pte-call-inputs"}
+              name="input[inputs]"
+              pairs={@input["inputs"] || []}
+              list="call_inputs"
+              read_only={@read_only}
+              target={@target}
+              add_label="+ Add parameter"
+              what="parameter"
+            />
+          </div>
+          <div>
+            <h5 class="mb-1 text-xs font-semibold text-gray-700 dark:text-gray-200">Context</h5>
+            <.pair_rows
+              id={@dom_prefix <> "pte-call-context"}
+              name="input[context]"
+              pairs={@input["context"] || []}
+              list="call_context"
+              read_only={@read_only}
+              target={@target}
+              add_label="+ Add context value"
+              what="context value"
+            />
+          </div>
+          <h5 class="pt-2 text-xs font-semibold text-gray-700 dark:text-gray-200 border-t border-gray-200 dark:border-gray-700">
+            Request the call runs on
+          </h5>
+        </div>
         <div class="flex flex-wrap items-center gap-2">
           <select
             name="input[method]"
@@ -796,7 +850,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           <AssertionBuilder.assertion_builder
             assertions={@draft["expectations"]}
             target={@target}
-            assertion_types={assertion_types()}
+            assertion_types={assertion_types(@draft)}
             results={@results}
             exchange_data={@completions}
             dom_prefix={@dom_prefix <> "pte-"}
@@ -956,6 +1010,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       |> assign(:result, result)
       |> assign(:outcome, result && result.outcome)
       |> assign(:counts, result && counts(result))
+      |> assign(:call, result && get_in(result, [Access.key(:observed), Access.key(:call)]))
 
     ~H"""
     <aside id={@dom_prefix <> "pte-last-run"} class="alternera-card p-4 text-sm">
@@ -1002,6 +1057,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         <p id={@dom_prefix <> "pte-against"} class="text-xs text-gray-600 dark:text-gray-300">
           {against_text(@last_run.against)}
         </p>
+        <div
+          :if={@call}
+          id={@dom_prefix <> "pte-call-outcome"}
+          data-outcome={@call.outcome}
+          class="text-xs text-gray-700 dark:text-gray-200"
+        >
+          <p>{call_text(@call)}</p>
+          <pre
+            :if={@call.outcome == :returned and not @masked and @call.result not in [nil, ""]}
+            id={@dom_prefix <> "pte-call-result"}
+            class="mt-1 max-h-48 overflow-auto rounded bg-gray-50 dark:bg-gray-900 p-2 font-mono whitespace-pre-wrap break-all"
+          >{call_result_text(@call.result)}</pre>
+        </div>
         <TestsPanel.result_detail
           dom_id={@dom_prefix <> "pte-result"}
           result={@result}
@@ -1029,6 +1097,28 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
     </aside>
     """
   end
+
+  # How a call test's call ended (`TestRun`'s observed `call`).
+  defp call_text(%{outcome: :returned}), do: "The call returned:"
+  defp call_text(%{outcome: :answered}), do: "A step of the call answered the request itself."
+
+  defp call_text(%{outcome: :failed, error: %{} = error}) do
+    case error do
+      %{type: type, message: message} when is_binary(type) ->
+        "The call failed (#{type}): #{message}"
+
+      %{message: message} when is_binary(message) ->
+        "The call failed: #{message}"
+
+      _none ->
+        "The call failed."
+    end
+  end
+
+  defp call_text(_call), do: "The call failed."
+
+  defp call_result_text(result) when is_binary(result), do: result
+  defp call_result_text(result), do: Jason.encode!(result, pretty: true)
 
   # A call's ordinal counts from 0: the first call a step makes is "call 1".
   defp ordinal_text(ordinal) when is_integer(ordinal), do: "call #{ordinal + 1}"
@@ -1209,6 +1299,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
   attr :add_label, :string, required: true
+  attr :what, :string, default: "header", doc: "what a row is, for its labels"
 
   defp pair_rows(assigns) do
     assigns = assign(assigns, :rows, Enum.map(assigns.pairs, &pair/1))
@@ -1232,7 +1323,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           name={"#{@name}[#{index}][name]"}
           value={key}
           placeholder="name"
-          aria-label="Header name"
+          aria-label={String.capitalize(@what) <> " name"}
           phx-debounce="300"
           class="alternera-input-sm w-1/3 min-w-0 font-mono"
         />
@@ -1241,7 +1332,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           name={"#{@name}[#{index}][value]"}
           value={value}
           placeholder="value"
-          aria-label="Header value"
+          aria-label={String.capitalize(@what) <> " value"}
           phx-debounce="300"
           class="alternera-input-sm min-w-0 flex-1 font-mono"
         />
@@ -1254,8 +1345,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-value-index={index}
           phx-value-stub={@stub}
           phx-target={@target}
-          aria-label="Remove this header"
-          title="Remove this header"
+          aria-label={"Remove this " <> @what}
+          title={"Remove this " <> @what}
           class="alternera-icon-btn"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />

@@ -59,6 +59,9 @@ defmodule AlterneraProxy.Testing.Assertions.Evaluator do
     # Pipeline test assertions (spec 067)
     "answered_by" => Assertions.AnsweredByAssertion,
     "store_writes" => Assertions.StoreWritesAssertion,
+    # A call test's call (`TestRun`'s observed `call`)
+    "call_outcome" => Assertions.CallOutcomeAssertion,
+    "call_result" => Assertions.CallResultAssertion,
     # A step of the run, named by `pipeline_id` and `step_id`
     "step_called" => Assertions.StepCalledAssertion,
     "step_outcome" => Assertions.StepOutcomeAssertion,

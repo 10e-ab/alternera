@@ -112,8 +112,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   defp newest(pipeline_id, user, tenant_id) do
     floor = UUIDv7.from_datetime(DateTime.add(UUIDv7.now(), -@window_seconds, :second))
 
+    # The requests it matched: one where it was only called is its caller's
+    # to replay (`PipelineExecution.called?/1`).
     PipelineExecution
-    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor)
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor and not called)
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.limit(@newest)
     |> Ash.Query.select([

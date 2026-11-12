@@ -596,8 +596,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
     end
   end
 
-  # A private pipeline takes no request of its own, so no test can prove
-  # it: the rule asks for tests of the pipelines that call it instead.
+  # A private pipeline takes no request of its own: its tests are call
+  # tests (`TestRun.call?/1`), which the rule does not ask of it; lint's
+  # `untested` names one that is called and has none.
   defp untested_new(fields, arguments, context) do
     if arguments[:pipeline_id] in [nil, ""] and not Private.private?(fields),
       do: needs_test(context.tenant, :save_pipeline_text)

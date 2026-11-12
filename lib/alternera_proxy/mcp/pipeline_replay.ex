@@ -70,13 +70,21 @@ defmodule AlterneraProxy.Mcp.PipelineReplay do
 
   @doc """
   The ids of the newest `count` exchanges `stored` matched, newest first,
-  read as the context's actor in the tenant's default traffic window.
+  read as the context's actor in the tenant's default traffic window; for
+  a private pipeline, which no request matches, those a step called it on.
   """
   @spec exchange_ids(map(), pos_integer(), map()) :: [String.t()]
   def exchange_ids(stored, count, context) do
+    called? = Map.get(stored, :private) == true
+
     PipelineExecution
     |> Ash.Query.for_read(:by_pipeline, %{pipeline_id: stored.id})
-    |> Ash.Query.filter(conditions_matched == true and not is_nil(exchange_id))
+    # Matched, not called (`PipelineExecution.called?/1`): a replay runs the
+    # request through the pipeline as a match. A private pipeline's are its
+    # calls, which its preview and its tests run as calls.
+    |> Ash.Query.filter(
+      conditions_matched == true and not is_nil(exchange_id) and called == ^called?
+    )
     |> Ash.Query.select([:id, :exchange_id])
     |> Ash.Query.limit(count * 4)
     |> Ash.read(actor: Map.get(context, :actor), tenant: context.tenant)

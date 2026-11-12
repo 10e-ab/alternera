@@ -37,12 +37,24 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   and the tenant's pipelines in stored form, disabled ones included (the
   editor passes the owner's draft in place of its saved version). The
   result is contracts/run-result.md's.
+
+  A call test (`call?/1`, `input.kind` `"call"`) runs its owner as another
+  pipeline calls it: its `input` adds `inputs`, the values the call is
+  passed, and `context`, the context it sees, and its request is the one
+  the call runs on. The cascade is only the owner's caller
+  (`CallHarness`), so the owner runs whether a request would match it or
+  not, a private one above all, whose tests are all call tests. The run
+  observes the call (`call`: `outcome` `:returned`, `:answered` or
+  `:failed`, its `result` or `error`, and the request it was `given`), and
+  the request as the call left it is the request the request checks read:
+  no request goes upstream from a call.
   """
 
   require Logger
 
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Pipelines.CallHarness
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runner
@@ -100,15 +112,15 @@ defmodule AlterneraProxy.Pipelines.TestRun do
           %{outcome: :disabled, detail: %{pipeline_id: id_of(owner)}, observed: nil}
 
         owner ->
-          test = Map.put(test, :owner, owner)
-          scoped = Scope.new(Keyword.fetch!(opts, :tenant_id))
-
-          # The private store is dropped here, after the run ended or was
-          # stopped at its cap: a killed run has no `after` of its own.
-          try do
-            guarded(fn -> run_enabled(test, pipelines, scoped, opts) end, timeout_ms)
-          after
-            drop_scope(scoped)
+          if Map.get(owner, :private) == true and not call?(test) do
+            error(%{
+              reason: :crash,
+              message:
+                "#{Map.get(owner, :name) || "the pipeline"} is private: no request matches it, " <>
+                  "so its tests are call tests (what a caller passes it)"
+            })
+          else
+            run_owned(Map.put(test, :owner, owner), pipelines, opts, timeout_ms)
           end
       end
 
@@ -117,6 +129,18 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     |> Map.put(:duration_us, System.monotonic_time(:microsecond) - started)
     |> Map.put(:pipeline_version_id, Keyword.get(opts, :pipeline_version_id))
     |> WireSecrets.unstamp_term()
+  end
+
+  defp run_owned(test, pipelines, opts, timeout_ms) do
+    scoped = Scope.new(Keyword.fetch!(opts, :tenant_id))
+
+    # The private store is dropped here, after the run ended or was
+    # stopped at its cap: a killed run has no `after` of its own.
+    try do
+      guarded(fn -> run_enabled(test, pipelines, scoped, opts) end, timeout_ms)
+    after
+      drop_scope(scoped)
+    end
   end
 
   defp drop_scope(scoped) do
@@ -185,17 +209,142 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     with :ok <- seed(scoped, Map.get(test, :seed) || []),
          {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
       enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
-      request = request(test.input, tenant_id, scoped, outputs, enabled)
-      {request, applied} = Evaluator.run_cascade(request, tenant_id, enabled)
+
+      request =
+        test.input
+        |> request(tenant_id, scoped, outputs, enabled)
+        |> with_call_context(test)
+
+      {request, applied} =
+        Evaluator.run_cascade(request, tenant_id, cascade(test, tenant_id, enabled))
 
       test
       |> through(request, applied, body_options(tenant_id, opts))
+      |> with_call(test, request)
       |> with_store_writes(scoped, Map.get(test, :seed) || [])
       |> judged(test, applied)
     else
       {:error, detail} -> error(detail)
     end
   end
+
+  # -- a call test ---------------------------------------------------------
+
+  @doc """
+  Whether `test` is a call test: its input is what a caller passes the
+  owner (`input.kind` `"call"`, `inputs`, `context`), not a request a
+  client sends. A run's test, a stored test and an editor's draft alike:
+  `input` and `kind` under atom or string keys.
+  """
+  @spec call?(map()) :: boolean()
+  def call?(%{} = test) do
+    case Map.get(test, :input) || Map.get(test, "input") do
+      %{} = input -> to_string(Map.get(input, :kind) || Map.get(input, "kind")) == "call"
+      _none -> false
+    end
+  end
+
+  def call?(_test), do: false
+
+  # What the cascade runs: the tenant's enabled pipelines, or for a call
+  # test only the owner's caller (`CallHarness`), which every request
+  # matches. The pipelines it may call stay the tenant's (`request/5`).
+  defp cascade(test, tenant_id, enabled) do
+    if call?(test) do
+      owner =
+        test.owner
+        |> plain_map()
+        |> Map.put_new(:tenant_id, tenant_id)
+        |> then(
+          &Runner.prepare_pipeline(&1, %{
+            tenant_id: tenant_id,
+            pipeline_id: Map.get(&1, :id),
+            pipeline_name: Map.get(&1, :name)
+          })
+        )
+
+      [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)]
+    else
+      enabled
+    end
+  end
+
+  defp with_call_context(request, test) do
+    if call?(test), do: CallHarness.with_context(request, test.input.context), else: request
+  end
+
+  defp plain_map(%{__struct__: _} = struct), do: Map.from_struct(struct)
+  defp plain_map(map), do: map
+
+  # A call test's run with the call as the caller saw it (`call/3`), and
+  # the request as the call left it, for the request checks: no request
+  # goes upstream from a call.
+  defp with_call(run, test, request) do
+    if call?(test) do
+      run
+      |> Map.put(:call, run |> call(request) |> Map.put(:given, given(test.input)))
+      |> Map.put(:forwarded, %{
+        method: request.method,
+        url: forwarded_url(request),
+        headers: request.headers,
+        body: Map.get(request, :body) || ""
+      })
+    else
+      run
+    end
+  end
+
+  # The request the test gave, which the call may change: a snapshot keeps
+  # only what it changed (`Compare.snapshot/1`). Its URL is spelled as the
+  # forwarded one is, so a URL the call left alone compares equal.
+  defp given(input) do
+    %{
+      method: input.method |> to_string() |> String.upcase(),
+      url: (input.url || "") |> url_parts() |> forwarded_url(),
+      headers: Map.new(input.headers || %{}, fn {name, value} -> {to_string(name), value} end),
+      body: Map.get(input, :body) || ""
+    }
+  end
+
+  # How the call ended: `:failed` with its error, `:answered` when a step
+  # of it answered the request itself (Respond), else `:returned` with its
+  # result, which the harness made the response body (JSON decoded when it
+  # is JSON).
+  defp call(run, request) do
+    outcomes =
+      for pipeline <- Map.get(run, :applied) || [],
+          outcome <- Map.get(pipeline, :step_outcomes) || [],
+          do: outcome
+
+    harness = CallHarness.call_outcome(outcomes) || %{}
+    stop = Map.get(run, :stop) || Map.get(request, :pipeline_result)
+
+    cond do
+      Map.get(harness, :outcome) == :failed or is_binary(Map.get(harness, :error)) ->
+        %{
+          outcome: :failed,
+          result: nil,
+          error: %{type: Map.get(harness, :error_type), message: Map.get(harness, :error)}
+        }
+
+      # The caller's own answer (`own`) is the result it made the body.
+      match?(%{status: :respond}, stop) and Map.get(stop, :own) != true ->
+        %{outcome: :answered, result: nil, error: nil}
+
+      true ->
+        body = get_in(run, [:response, :body]) || ""
+        %{outcome: :returned, result: decoded(body), error: nil}
+    end
+  end
+
+  defp decoded(body) when is_binary(body) do
+    case Jason.decode(body) do
+      {:ok, value} -> value
+      {:error, _not_json} -> body
+    end
+  end
+
+  defp decoded(body), do: body
 
   # -- before the run ----------------------------------------------------
 
@@ -277,20 +426,19 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # stubs answer. The pipelines it may call are the ones given.
   defp request(input, tenant_id, scoped, outputs, enabled) do
     url = input.url || ""
-    uri = URI.parse(url)
-    query_string = uri.query || ""
+    parts = url_parts(url)
     body = Map.get(input, :body) || ""
 
     %{
       method: input.method |> to_string() |> String.upcase(),
       url: url,
       headers: Map.new(input.headers || %{}),
-      host: uri.host || "",
-      path: if(uri.path in [nil, ""], do: "/", else: uri.path),
-      query_string: query_string,
-      query_params: decode_query(query_string),
-      scheme: uri.scheme || "http",
-      port: uri.port,
+      host: parts.host,
+      path: parts.path,
+      query_string: parts.query_string,
+      query_params: decode_query(parts.query_string),
+      scheme: parts.scheme,
+      port: parts.port,
       tenant_id: tenant_id,
       body: body,
       has_body: body != "",
@@ -434,10 +582,30 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     end
   end
 
+  # The URL of `request`'s parts, its port left out only when it is its
+  # scheme's own (`https` on 443, `http` on 80).
   defp forwarded_url(request) do
     query = if request.query_string in [nil, ""], do: "", else: "?" <> request.query_string
-    port = if request.port in [nil, 80, 443], do: "", else: ":#{request.port}"
+
+    port =
+      if request.port in [nil, URI.default_port(request.scheme)],
+        do: "",
+        else: ":#{request.port}"
+
     "#{request.scheme}://#{request.host}#{port}#{request.path}#{query}"
+  end
+
+  # The parts of a test's URL as its request carries them.
+  defp url_parts(url) do
+    uri = URI.parse(url)
+
+    %{
+      host: uri.host || "",
+      path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+      query_string: uri.query || "",
+      scheme: uri.scheme || "http",
+      port: uri.port
+    }
   end
 
   defp stub_body(stub) do
@@ -725,9 +893,11 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     end
   end
 
+  # Any step's, a called pipeline's at any depth included.
   defp no_stub(applied) do
     applied
     |> Enum.flat_map(&(Map.get(&1, :step_outcomes) || []))
+    |> with_called()
     |> Enum.find_value(fn outcome ->
       if Map.get(outcome, :error_type) == "no_stub" do
         %{
@@ -739,6 +909,9 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       end
     end)
   end
+
+  defp with_called(outcomes),
+    do: Enum.flat_map(outcomes, &[&1 | with_called(List.wrap(Map.get(&1, :calls)))])
 
   # The owner's first condition that does not hold for the request as the
   # client sent it; the host pattern when that is what fails.
@@ -787,15 +960,23 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     stop = Map.get(run, :stop)
     applied = Map.get(run, :applied) || []
 
+    call = Map.get(run, :call)
+
     WireSecrets.unstamp_term(%{
       upstream_request: Map.get(run, :forwarded),
       response: Map.get(run, :response),
-      answered_by: answered_by(stop, applied, Map.get(run, :forwarded)),
+      # A call test's (`with_call/3`): nil for a request test.
+      call: call,
+      answered_by: if(call, do: nil, else: answered_by(stop, applied, Map.get(run, :forwarded))),
       store_writes: Map.get(run, :store_writes, []),
       # The stores whose writes went past what a run lists (1000 each).
       store_writes_cut: Map.get(run, :store_writes_cut, []),
       calls: calls(applied),
-      steps: applied |> Enum.flat_map(&(Map.get(&1, :step_outcomes) || [])) |> Spy.drop(),
+      steps:
+        applied
+        |> Enum.flat_map(&(Map.get(&1, :step_outcomes) || []))
+        |> CallHarness.unwrapped()
+        |> Spy.drop(),
       # Every phase's, by the pipeline that ran them (its id as a string):
       # the flow view draws the test's run on each pipeline's own steps.
       pipeline_steps: pipeline_steps(applied, Map.get(run, :phase_outcomes, []))
@@ -810,8 +991,9 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     |> Map.new(fn {pipeline, index} ->
       later = Enum.flat_map(phases, &(&1 |> Enum.at(index) |> List.wrap()))
 
+      # A call test's caller holds the owner's steps under its Call step.
       {to_string(Runner.pipeline_id(pipeline)),
-       Spy.keep((Map.get(pipeline, :step_outcomes) || []) ++ later)}
+       Spy.keep(CallHarness.unwrapped((Map.get(pipeline, :step_outcomes) || []) ++ later))}
     end)
   end
 

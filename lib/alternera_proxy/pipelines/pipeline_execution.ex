@@ -2,7 +2,14 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
   @moduledoc """
   Records the execution of a pipeline against a specific request.
 
-  One row per pipeline that ran on an exchange. `summary` holds the
+  One row per pipeline that ran on an exchange: each the request matched,
+  and each those called, one per calling step (`Pipelines.CalledExecutions`),
+  whose `summary.called_by` names the calling pipeline and step. A called
+  row's steps are also nested under that step in its caller's row, and its
+  caller's `reductions` and `step_time_us` include its own: what reads an
+  exchange's executions as the pipelines its request went through, or adds
+  up their costs, leaves called rows out (`called?/1`, the `called`
+  calculation). `summary` holds the
   pipeline-level timings and mode plus, under `steps`, each step's plugin,
   outcome, own time and reductions and the plugin's own summary;
   `reductions` is the steps' reductions in all; `success` is false and
@@ -305,5 +312,24 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
               expr(not is_nil(summary) and map_size(summary) > 0)
 
     calculate :execution_date, :date, expr(fragment("?::date", inserted_at))
+
+    # A called pipeline's row (`called?/1`), for a query to leave out.
+    calculate :called, :boolean, expr(fragment("(? -> 'called_by') IS NOT NULL", summary))
   end
+
+  @doc """
+  Whether `execution` is a called pipeline's row (`summary.called_by`), not
+  one the request matched. Reads a row, a record being written (atom keys)
+  and one read back (string keys) alike.
+  """
+  @spec called?(map()) :: boolean()
+  def called?(%{summary: %{} = summary}),
+    do: is_map(Map.get(summary, "called_by") || Map.get(summary, :called_by))
+
+  def called?(%{"summary" => %{} = summary}), do: called?(%{summary: summary})
+  def called?(_execution), do: false
+
+  @doc "`executions` without the called pipelines' rows (`called?/1`)."
+  @spec matched([map()]) :: [map()]
+  def matched(executions), do: Enum.reject(executions, &called?/1)
 end

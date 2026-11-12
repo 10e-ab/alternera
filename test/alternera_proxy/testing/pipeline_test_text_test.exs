@@ -83,6 +83,29 @@ defmodule AlterneraProxy.Testing.PipelineTestTextTest do
     assert round_trip(PipelineTestText.render(@draft), @draft) == @draft
   end
 
+  test "a call test's parameters and context are its call, read back as rows" do
+    draft =
+      Map.update!(@draft, "input", fn input ->
+        Map.merge(input, %{
+          "kind" => "call",
+          "inputs" => [["item_number", "42"]],
+          "context" => [["tenant", "acme"]]
+        })
+      end)
+
+    text = PipelineTestText.render(draft)
+    assert text =~ "call:\n  parameters:\n    item_number: '42'"
+    assert round_trip(text, draft)["input"] == draft["input"]
+
+    # Without a call the test is a request test.
+    request = round_trip(PipelineTestText.render(@draft), @draft)["input"]
+    refute Map.has_key?(request, "kind")
+
+    # A call with nothing in it is still one.
+    empty = put_in(draft, ["input", "inputs"], []) |> put_in(["input", "context"], [])
+    assert round_trip(PipelineTestText.render(empty), empty)["input"]["kind"] == "call"
+  end
+
   test "the text shows no editing ids, and reads in order" do
     text = PipelineTestText.render(@draft)
 

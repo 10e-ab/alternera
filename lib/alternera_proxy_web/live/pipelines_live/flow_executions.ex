@@ -721,16 +721,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
 
   @doc """
   The exchange open on arriving at the tab, else the connected one, when the
-  list does not hold it, for the row pinned over the list: `%{exchange_id, at}`, `at`
-  read off its id. Nil otherwise.
+  list does not hold it, for the row pinned over the list: `%{exchange_id,
+  at, connected?}`, `at` read off its id, `connected?` whether it is the
+  connected exchange rather than only the one the flow was opened with (a
+  caller's flow, a traffic row). Nil otherwise.
   """
-  @spec pinned(FlowState.t()) :: %{exchange_id: String.t(), at: DateTime.t() | nil} | nil
+  @spec pinned(FlowState.t()) ::
+          %{exchange_id: String.t(), at: DateTime.t() | nil, connected?: boolean()} | nil
   def pinned(%{executions: %{rows: rows}} = state) do
-    [state.executions.arrived, FlowState.linked_exchange_id(state)]
+    linked = FlowState.linked_exchange_id(state)
+
+    [state.executions.arrived, linked]
     |> Enum.find(&(is_binary(&1) and not Enum.any?(rows, fn row -> row.exchange_id == &1 end)))
     |> case do
       nil -> nil
-      id -> %{exchange_id: id, at: exchange_time(id)}
+      id -> %{exchange_id: id, at: exchange_time(id), connected?: id == linked}
     end
   end
 
@@ -753,8 +758,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     pipeline_id = to_string(state.pipeline.id)
 
     case Enum.find(preview.executions, &(to_string(&1.pipeline_id) == pipeline_id)) do
+      # A called pipeline's run is not among the exchange's executions
+      # (`ExchangeExecutions` leaves called rows out): it is in the calling
+      # step's entry, which recorded the revision it ran at.
       nil ->
-        %{blank(id) | status: preview_status(preview, exchange), replay_of: replay_of(exchange)}
+        %{
+          blank(id)
+          | status: preview_status(preview, exchange),
+            replay_of: replay_of(exchange),
+            revision: FlowState.called_revision(preview.executions, pipeline_id)
+        }
         |> Map.merge(exchange_fields(exchange))
 
       execution ->

@@ -4,8 +4,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
 
     * `sidebar/1`, left of the diagram: Refresh, and the time range control
       (`range_select`) over the pipeline's recorded executions in it, a page
-      at a time, newest first, the connected exchange pinned over them when
-      they do not hold it. A click previews one's exchange in the diagram.
+      at a time, newest first, the connected exchange, or the one the flow
+      was opened with, pinned over them when they do not hold it (badged
+      Connected or Opened). A click previews one's exchange in the diagram.
     * `panel/1`, in the details column: the execution picked, Replay this
       request… and Connect pipeline to this exchange. With something selected on the diagram it
       shares the column with the selection's details, a tab each
@@ -152,7 +153,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
             class="min-w-0 flex-1 text-left"
           >
             <span class="flex items-center gap-1.5">
-              <.alternera_badge color="sky">Connected</.alternera_badge>
+              <.alternera_badge :if={@pinned.connected?} color="sky">Connected</.alternera_badge>
+              <.alternera_badge :if={not @pinned.connected?} color="gray">Opened</.alternera_badge>
             </span>
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
               {at_text(@pinned.at, @current_user)}

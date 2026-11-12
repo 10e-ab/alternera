@@ -13,6 +13,9 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
     * what the client got is the `response` (`status_code`,
       `response_header`, `response_body`), with `answered_by` and
       `store_writes` beside it for those two assertion types;
+    * a call test's call (`TestRun`'s observed `call`) is the response's
+      `call`, which `call_outcome` and `call_result` check; the request
+      checks read the request as the call left it;
     * the step assertions (`step_called`, `step_outcome`, `step_summary`,
       and a spy's `step_input` and `step_output`) name a step and read
       `pipeline_steps`, every step outcome of the run (`Assertions.StepRuns`).
@@ -21,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
   every run from both sides of every body comparison.
   """
 
+  alias AlterneraProxy.Testing.Assertions.CallResultAssertion
   alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
   alias AlterneraProxy.Testing.Assertions.StepSpyAssertion
@@ -69,6 +73,8 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
       headers: Map.get(answer, :headers) || %{},
       response_text_body: Map.get(answer, :body),
       answered_by: Map.get(observed, :answered_by),
+      # A call test's call (`call_outcome`, `call_result`).
+      call: Map.get(observed, :call),
       store_writes: Map.get(observed, :store_writes) || [],
       pipeline_steps: Map.get(observed, :pipeline_steps) || %{}
     }
@@ -226,7 +232,7 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
   # Where two bodies disagree, without the paths the tenant ignores: the
   # comparison dropped those already.
   defp with_paths(%{type: type} = failure, ignored)
-       when type in ["request_body", "response_body"] do
+       when type in ["request_body", "response_body", "call_result"] do
     ignore = Enum.join(ignored, ",")
 
     paths =
@@ -258,6 +264,19 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
   them; ignore rules then leave out what changes on every run.
   """
   @spec snapshot(map()) :: map()
+  def snapshot(%{call: %{outcome: _} = call} = observed) do
+    assertions =
+      List.flatten([
+        outcome(call),
+        returned(call),
+        if(call.outcome == :answered, do: answered(Map.get(observed, :response)), else: []),
+        changed(Map.get(call, :given), Map.get(observed, :upstream_request)),
+        writes(Map.get(observed, :store_writes) || [])
+      ])
+
+    %{"combinator" => "and", "enabled" => true, "assertions" => assertions, "groups" => []}
+  end
+
   def snapshot(observed) do
     assertions =
       List.flatten([
@@ -281,6 +300,71 @@ defmodule AlterneraProxy.Pipelines.TestRun.Compare do
   end
 
   defp answered_by(_observed), do: []
+
+  # A call test's: how the call ended, what it returned, and what it did
+  # to the request it was given (only what it changed: the rest is the
+  # test's own input).
+  defp outcome(%{outcome: :failed} = call) do
+    type = get_in(call, [:error, :type])
+
+    [
+      assertion("call_outcome", "equals", %{"value" => "failed"})
+      |> then(&if(is_binary(type), do: Map.put(&1, "error_type", type), else: &1))
+    ]
+  end
+
+  defp outcome(%{outcome: outcome}),
+    do: [assertion("call_outcome", "equals", %{"value" => to_string(outcome)})]
+
+  defp returned(%{outcome: :returned, result: result}) when result not in [nil, ""] do
+    [
+      assertion("call_result", "equals", %{
+        "value" => CallResultAssertion.text(result),
+        "normalize_json" => not is_binary(result)
+      })
+    ]
+  end
+
+  defp returned(_call), do: []
+
+  defp changed(%{} = given, %{} = left) do
+    given_headers = Map.new(given.headers, fn {name, value} -> {String.downcase(name), value} end)
+
+    [
+      if(left.method != given.method,
+        do: assertion("request_method", "equals", %{"value" => left.method}),
+        else: []
+      ),
+      if(left.url != given.url,
+        do: assertion("request_url", "equals", %{"value" => left.url}),
+        else: []
+      ),
+      headers(
+        "request_header",
+        Enum.reject(left.headers || %{}, fn {name, value} ->
+          Map.get(given_headers, String.downcase(to_string(name))) == value
+        end)
+      ),
+      removed(given_headers, left.headers || %{}),
+      if((left.body || "") != given.body,
+        do: body("request_body", left.body, header(left.headers, "content-type")),
+        else: []
+      )
+    ]
+  end
+
+  defp changed(_given, _left), do: []
+
+  # The headers the test gave that the call removed, each checked absent.
+  defp removed(given_headers, left_headers) do
+    left = MapSet.new(left_headers, fn {name, _value} -> String.downcase(to_string(name)) end)
+
+    given_headers
+    |> Map.keys()
+    |> Enum.reject(&MapSet.member?(left, &1))
+    |> Enum.sort()
+    |> Enum.map(&assertion("request_header", "absent", %{"header_name" => &1}))
+  end
 
   defp sent(nil), do: []
 

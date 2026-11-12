@@ -425,8 +425,9 @@ defmodule AlterneraProxy.Mcp do
          :create_pipeline_tests_from_traffic do
       description """
       Save a pipeline test from a recent recorded exchange for each
-      pipeline named, or each enabled public pipeline without tests (lint's
-      untested). Names the tests made and the pipelines skipped, with why.
+      pipeline named, or each enabled pipeline without tests (lint's
+      untested; a private one: a call test). Names the tests made and the
+      pipelines skipped, with why.
       """
     end
 

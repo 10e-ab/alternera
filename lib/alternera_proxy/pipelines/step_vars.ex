@@ -90,6 +90,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
 
     %{summary | steps: Enum.map(steps, &redact_entry(&1, tenant_id, marks))}
     |> redact_error(tenant_id, marks)
+    |> update_present(:called_by, &redact_called_by(&1, tenant_id, marks))
   end
 
   def redact_summary(summary, _tenant_id, _marks), do: summary
@@ -102,6 +103,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
       |> redact_vars(tenant_id, marks)
       |> redact_inputs(tenant_id, marks)
       |> redact_context(tenant_id, marks)
+      |> redact_call_at({:call_request, :call_context}, tenant_id, marks)
       |> redact_outputs(tenant_id)
       |> redact_error(tenant_id, marks)
       |> redact_calls(tenant_id, marks)
@@ -204,6 +206,26 @@ defmodule AlterneraProxy.Pipelines.StepVars do
     do: %{entry | context: redact_vars_map(context, tenant_id, context_marks(marks))}
 
   defp redact_context(entry, _tenant_id, _marks), do: entry
+
+  # A called pipeline's row (`CalledExecutions`): the inputs it was given
+  # as a Call step's, the request and context it found as that step's.
+  defp redact_called_by(called_by, tenant_id, marks) do
+    called_by
+    |> redact_inputs(tenant_id, marks)
+    |> redact_call_at({:request, :context}, tenant_id, marks)
+  end
+
+  # The request and context a call found (`Runner`'s `call_at/2`): the
+  # headers as headers, the URL's query as a URL's, the context as context.
+  defp redact_call_at(entry, {request_key, context_key}, tenant_id, marks) do
+    entry
+    |> update_present(request_key, fn request ->
+      request
+      |> update_present(:headers, &DataRedactor.redact_headers(&1, tenant_id))
+      |> update_present_value(:url, &DataRedactor.redact_url_query(&1, tenant_id))
+    end)
+    |> update_present(context_key, &redact_vars_map(&1, tenant_id, context_marks(marks)))
+  end
 
   # A step's outputs (`Plugin.StepOutputs`): its `headers` are headers,
   # each redacted by its own name, and its `body` is a body, redacted by the

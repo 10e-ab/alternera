@@ -73,6 +73,7 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.ExchangeExecutions
+  alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.OutboundConnection
@@ -121,6 +122,8 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
     do: build(exchange, executions, tenant_id, actor: user)
 
   defp unread(state, executions) do
+    executions = PipelineExecution.matched(executions)
+
     %{
       state: state,
       pipeline_count: length(executions),
@@ -164,7 +167,9 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
   """
   @spec build(map(), [map()], :unmasked | String.t() | nil, keyword()) :: t()
   def build(exchange, executions, scope, opts \\ []) do
-    executions = ExchangeExecutions.in_chain_order(executions)
+    # The pipelines the request went through: a called pipeline's changes
+    # are its caller's Call step's, already among the caller's steps.
+    executions = executions |> PipelineExecution.matched() |> ExchangeExecutions.in_chain_order()
 
     # The tenant whose redaction applies, and the masking scope.
     shown = %{

@@ -21,6 +21,13 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
       callee under its own pipeline id) and the child exchanges, one per
       run of the step in recorded order (`ordinal`).
 
+  A pipeline a step called, and no request matched (a private one above
+  all), has a row of its own on the exchange (`PipelineExecution.called?/1`)
+  and makes a **call test** (`TestRun.call?/1`): the input is the request
+  with `kind` `"call"`, the inputs its held call was given and an empty
+  context; the stubs are the calls its own steps made; no upstream stub, as
+  a call never reaches the upstream. `call_choices/3` lists those owners.
+
   Bodies are copied into the stub, not referenced: an exchange's body
   file goes with the exchange's retention, a test's does not.
 
@@ -32,12 +39,15 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   whole body's. `cut_note/1` says so to whoever saved it.
   """
 
+  require Ash.Query
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.RecordedBody
+  alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.TestFromExchange
 
   @doc """
@@ -61,13 +71,131 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   """
   @spec build(map(), String.t(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def build(exchange, owner_id, actor, tenant_id) do
-    with :ok <- owned(exchange, owner_id),
-         {:ok, parts} <- parts(exchange, actor, tenant_id) do
+    owner_id = to_string(owner_id)
+
+    built =
+      if owner_id in owner_choices(exchange) do
+        parts(exchange, actor, tenant_id)
+      else
+        call_parts(exchange, owner_id, actor, tenant_id)
+      end
+
+    with {:ok, parts} <- built do
       {:ok,
        Map.merge(parts, %{
          input_digest: digest(parts.input),
          source_exchange_id: Map.get(exchange, :id)
        })}
+    end
+  end
+
+  @doc """
+  The pipelines a step of `exchange`'s pipelines called and that no
+  request matched on it (a private one above all), in the order their
+  rows were written: the owners a call test saved from it may have
+  (`PipelineExecution.called?/1`). Empty when none was called.
+  """
+  @spec call_choices(map(), term(), String.t()) :: [String.t()]
+  def call_choices(exchange, actor, tenant_id) do
+    matched = owner_choices(exchange)
+
+    exchange
+    |> called_rows(actor, tenant_id)
+    |> Enum.map(&to_string(&1.pipeline_id))
+    |> Enum.uniq()
+    |> Enum.reject(&(&1 in matched))
+  end
+
+  # A call test of `owner_id` from its row on `exchange`: the request as
+  # the held call found it, the inputs it was given and the context the
+  # pipelines around it had written (`summary.called_by`), and the calls its
+  # steps made as stubs. A call never reaches the upstream, so there is no
+  # upstream stub. The body is the one the exchange came with: the call's
+  # record holds its request's head only. A call that recorded no request
+  # (a script's) starts from the exchange's request alike.
+  defp call_parts(exchange, owner_id, actor, tenant_id) do
+    with {:ok, called_by} <- called_by(exchange, owner_id, actor, tenant_id),
+         :ok <- completed(exchange),
+         {:ok, input, input_cut} <- input(exchange),
+         {:ok, calls} <- call_stubs([owner_id], exchange, actor, tenant_id) do
+      {:ok,
+       %{
+         name: call_name(input, called_by),
+         input:
+           input
+           |> as_called(get(called_by, :request))
+           |> Map.merge(%{
+             "kind" => "call",
+             "inputs" => get(called_by, :inputs) || %{},
+             "context" => get(called_by, :context) || %{}
+           }),
+         input_body_is_truncated: input_cut != nil,
+         input_body_size: input_cut,
+         stubs: calls
+       }}
+    end
+  end
+
+  defp as_called(input, %{} = request) do
+    %{
+      input
+      | "method" => (get(request, :method) || input["method"]) |> to_string() |> String.upcase(),
+        "url" => get(request, :url) || input["url"],
+        "headers" =>
+          case get(request, :headers) do
+            %{} = headers -> headers |> Map.new() |> without_instructions()
+            _none -> input["headers"]
+          end
+    }
+  end
+
+  defp as_called(input, _none), do: input
+
+  defp called_by(exchange, owner_id, actor, tenant_id) do
+    case ApiActions.execution(owner_id, to_string(exchange.id), actor, tenant_id) do
+      {:ok, %{summary: summary}} ->
+        case get(summary, :called_by) do
+          %{} = called_by -> {:ok, called_by}
+          _matched -> {:error, "no pipeline with id #{owner_id} applied to this exchange"}
+        end
+
+      _none ->
+        {:error, "pipeline #{owner_id} neither applied to this exchange nor was called on it"}
+    end
+  end
+
+  # A step that called more than once (For each, a script's calls) holds
+  # one of them on its row: the name says the test is that one.
+  defp call_name(input, called_by) do
+    name = "Call · #{input["method"]} #{path_of(input["url"])}"
+
+    case get(called_by, :calls) do
+      calls when is_integer(calls) and calls > 1 -> "#{name} (one of #{calls} calls)"
+      _one -> name
+    end
+  end
+
+  defp called_rows(exchange, actor, tenant_id) do
+    exchange_id = to_string(exchange.id)
+
+    PipelineExecution
+    |> Ash.Query.filter(id >= ^TrafficQuery.id_floor_for(exchange_id))
+    |> Ash.Query.filter(exchange_id == ^exchange_id and called)
+    # The ids alone: the summaries, steps and all, are not read here.
+    |> Ash.Query.select([:id, :pipeline_id])
+    |> Ash.Query.sort(id: :asc)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, rows} ->
+        rows
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline test from exchange #{exchange_id}: could not read the called " <>
+            "pipelines' executions: #{inspect(error)}"
+        )
+
+        []
     end
   end
 
@@ -82,7 +210,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
     with :ok <- completed(exchange),
          {:ok, input, input_cut} <- input(exchange),
          {:ok, upstream} <- upstream_stub(exchange),
-         {:ok, calls} <- call_stubs(exchange, actor, tenant_id) do
+         {:ok, calls} <-
+           call_stubs(Map.get(exchange, :applied_pipeline_ids), exchange, actor, tenant_id) do
       {:ok,
        %{
          name: "#{input["method"]} #{path_of(input["url"])}",
@@ -96,7 +225,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
   @doc """
   A digest of an input: method, URL, headers (lower-cased, sorted) and the
-  body's hash. Capture's already-saved check compares it (FR-049).
+  body's hash, and a call test's inputs and context besides. Capture's
+  already-saved check compares it (FR-049).
   """
   @spec digest(map()) :: String.t()
   def digest(input) do
@@ -109,17 +239,19 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
     body = :crypto.hash(:sha256, input["body"] || "")
 
     :sha256
-    |> :crypto.hash(:erlang.term_to_binary([input["method"], input["url"], headers, body]))
+    |> :crypto.hash(
+      :erlang.term_to_binary([input["method"], input["url"], headers, body | call_parts(input)])
+    )
     |> Base.encode16(case: :lower)
   end
 
-  # -- checks ----------------------------------------------------------------
+  # A request test's digest is its request's alone.
+  defp call_parts(%{"kind" => "call"} = input),
+    do: [input["inputs"] || %{}, input["context"] || %{}]
 
-  defp owned(exchange, owner_id) do
-    if to_string(owner_id) in owner_choices(exchange),
-      do: :ok,
-      else: {:error, "no pipeline with id #{owner_id} applied to this exchange"}
-  end
+  defp call_parts(_input), do: []
+
+  # -- checks ----------------------------------------------------------------
 
   defp completed(exchange) do
     cond do
@@ -187,9 +319,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
     end
   end
 
-  defp call_stubs(exchange, actor, tenant_id) do
-    exchange
-    |> Map.get(:applied_pipeline_ids)
+  defp call_stubs(pipeline_ids, exchange, actor, tenant_id) do
+    pipeline_ids
     |> List.wrap()
     |> Enum.flat_map(&recorded_calls(to_string(&1), exchange, actor, tenant_id))
     |> number_calls()

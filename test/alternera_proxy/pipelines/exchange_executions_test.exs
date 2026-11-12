@@ -84,6 +84,32 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutionsTest do
       assert Enum.map(executions, & &1.pipeline.name) == ["Outer", "Inner"]
     end
 
+    test "leaves out the rows of the pipelines a step called", ctx do
+      ex = exchange(ctx.tenant)
+      matched = execution(ctx.tenant, ctx.pipeline, ex, 0)
+      callee = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Callee"})
+
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        pipeline_id: callee.id,
+        exchange_id: ex.id,
+        conditions_matched: true,
+        summary: %{
+          "steps" => [],
+          "pipeline_order" => 0,
+          "called_by" => %{"pipeline_id" => ctx.pipeline.id, "path" => "implementation/0"}
+        },
+        success: true
+      })
+      |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+      assert {:ok, %{executions: executions}} =
+               ExchangeExecutions.load(ex.id, ctx.user, ctx.tenant.id)
+
+      assert Enum.map(executions, & &1.id) == [matched.id]
+    end
+
     test "an exchange no longer stored still lists its executions", ctx do
       ex = exchange(ctx.tenant)
       execution(ctx.tenant, ctx.pipeline, ex, 0)

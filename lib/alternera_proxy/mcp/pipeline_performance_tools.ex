@@ -374,8 +374,10 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
   defp executions_of(exchange_id, context) do
     floor = TrafficQuery.id_floor_for(exchange_id)
 
+    # A called pipeline's row is left out: its costs are its caller's Call
+    # step's, already in the caller's (`PipelineExecution.called?/1`).
     PipelineExecution
-    |> Ash.Query.filter(exchange_id == ^exchange_id and id >= ^floor)
+    |> Ash.Query.filter(exchange_id == ^exchange_id and id >= ^floor and not called)
     |> Ash.Query.sort(id: :asc)
     |> Ash.Query.limit(50)
     |> Ash.read(actor: Map.get(context, :actor), tenant: context.tenant)
@@ -679,7 +681,9 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
   defp filter_present(query, :reductions), do: Ash.Query.filter(query, not is_nil(reductions))
   defp filter_present(query, :step_time_us), do: Ash.Query.filter(query, not is_nil(step_time_us))
 
-  defp filter_pipeline(query, nil), do: query
+  # With no pipeline named, an exchange once: a called pipeline's row is a
+  # part of its caller's costs (`PipelineExecution.called?/1`).
+  defp filter_pipeline(query, nil), do: Ash.Query.filter(query, not called)
 
   defp filter_pipeline(query, pipeline),
     do: Ash.Query.filter(query, pipeline_id == ^pipeline.id)

@@ -46,15 +46,36 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   why, when the exchange cannot make a test (`PipelineTestFromExchange`)
   or its run on the saved pipelines does not complete with the owner
   taking part.
+
+  A test of a pipeline a step called on the exchange is a call test
+  (`PipelineTestFromExchange`). Its inputs are those the call was given,
+  unless `opts[:call]` (`%{inputs, context}`, the values a preview ran
+  the call with) says otherwise; the other options are `save/5`'s.
   """
   @spec save_from_exchange(String.t(), String.t(), term(), String.t(), keyword()) ::
           {:ok, PipelineTest.t()} | {:error, String.t()}
   def save_from_exchange(exchange_id, owner_id, actor, tenant_id, opts \\ []) do
     with {:ok, exchange} <- load_exchange(exchange_id, actor, tenant_id),
          {:ok, params} <- PipelineTestFromExchange.build(exchange, owner_id, actor, tenant_id) do
-      save(params, owner_id, actor, tenant_id, opts)
+      params
+      |> with_call_values(Keyword.get(opts, :call))
+      |> save(owner_id, actor, tenant_id, opts)
     end
   end
+
+  defp with_call_values(%{input: %{"kind" => "call"} = input} = params, %{} = call) do
+    input =
+      Enum.reduce([inputs: "inputs", context: "context"], input, fn {key, name}, input ->
+        case Map.get(call, key) do
+          %{} = values -> Map.put(input, name, values)
+          _recorded -> input
+        end
+      end)
+
+    %{params | input: input, input_digest: PipelineTestFromExchange.digest(input)}
+  end
+
+  defp with_call_values(params, _call), do: params
 
   @doc """
   Saves a test from built `params` (`PipelineTestFromExchange.build/4`'s):
@@ -339,9 +360,14 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   defp comparable(observed, name) do
     observed
-    |> Map.take([:upstream_request, :response, :answered_by, :store_writes])
+    |> Map.take([:upstream_request, :response, :answered_by, :call, :store_writes])
     |> update_in([Access.key(:upstream_request)], fn
       %{headers: headers} = sent -> %{sent | headers: Map.delete(headers, name)}
+      none -> none
+    end)
+    # A call test's given request holds the probed header itself.
+    |> update_in([Access.key(:call)], fn
+      %{} = call -> Map.delete(call, :given)
       none -> none
     end)
   end
@@ -352,10 +378,15 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   defp atom_input(input) do
     %{
+      kind: input["kind"] || input[:kind] || "request",
       method: input["method"] || input[:method],
       url: input["url"] || input[:url],
       headers: input["headers"] || input[:headers] || %{},
-      body: input["body"] || input[:body]
+      body: input["body"] || input[:body],
+      # A call test's (`PipelineTest.call?/1`): what the call is passed and
+      # the context it sees.
+      inputs: input["inputs"] || input[:inputs] || %{},
+      context: input["context"] || input[:context] || %{}
     }
   end
 

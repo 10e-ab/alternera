@@ -73,6 +73,47 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
              run(ctx, :run_pipeline_tests, %{scope: %{"pipeline_id" => id}})
   end
 
+  @helper """
+  name: part lookup
+  host_pattern: "*"
+  private: true
+  parameters:
+    - {name: item_number, type: text, required: true}
+  implementation:
+    - id: answer
+      plugin: return
+      configuration:
+        value: '{"part":"${input.item_number}"}'
+  """
+
+  test "a private pipeline is saved with a call test, which its template is", ctx do
+    call_test = """
+    - name: returns the part
+      call: {parameters: {item_number: '42'}}
+      request: {method: GET, url: http://call.example/}
+      expectations:
+        assertions:
+          - {type: call_outcome, operator: equals, value: returned}
+          - {type: call_result, operator: equals, value: '{"part":"42"}', normalize_json: true}
+    """
+
+    assert {:ok, %{saved: true, pipeline_id: id, tests: [%{saved: true}]}} =
+             run(ctx, :save_pipeline_text, %{text: @helper, tests: call_test})
+
+    assert [test] = tests_of(ctx, id)
+    assert test.input["kind"] == "call"
+    assert test.input["inputs"] == %{"item_number" => "42"}
+    assert test.stubs == []
+
+    wrong = String.replace(call_test, ~s("part":"42"}'), ~s("part":"43"}'))
+
+    assert {:ok, %{tests_passed: false}} =
+             run(ctx, :check_pipeline_text, %{text: @helper, pipeline_id: id, tests: wrong})
+
+    helper = Ash.get!(Pipeline, id, tenant: ctx.tenant.id, authorize?: false)
+    assert PipelineTestsText.template(helper) =~ "call: {parameters: {item_number: example}}"
+  end
+
   test "a save whose test fails saves nothing and says what was observed", ctx do
     production = String.replace(@staging_test, "value: staging", "value: production")
 

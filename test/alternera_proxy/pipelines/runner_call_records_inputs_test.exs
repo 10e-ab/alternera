@@ -104,6 +104,93 @@ defmodule AlterneraProxy.Pipelines.RunnerCallRecordsInputsTest do
     assert %{"$cut" => true} = summary.inputs["blob"]
   end
 
+  test "the Call's outcome holds the request the call found, a header a step set before it",
+       %{tenant: t} do
+    cache(t, [greeting(t, [])])
+
+    set = %{
+      "id" => "tag",
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Tenant" => "t1"}}]}
+    }
+
+    caller = caller(t, [%{"name" => "name", "value" => "ada"}])
+
+    caller =
+      Map.merge(
+        caller,
+        Runner.prepare(
+          %{before: [set | caller_steps()]},
+          %{tenant_id: t, pipeline_id: "caller"}
+        )
+      )
+
+    outcome = call_outcome(Runner.run_request(caller, @request))
+
+    assert %{method: "GET", url: "http://h/", headers: %{"X-Tenant" => "t1"}} =
+             outcome.call_request
+
+    refute Map.has_key?(outcome, :call_context)
+  end
+
+  test "the record redacts the request and context a call found, and its called row's" do
+    request = %{
+      method: "GET",
+      url: "http://h/?token=abc",
+      headers: %{"authorization" => "Bearer s"}
+    }
+
+    context = %{"password" => "hunter2", "name" => "ada"}
+
+    scope = %AlterneraProxy.DataRedactor.Scope{
+      tenant_id: nil,
+      headers: ["authorization"],
+      query_params: ["token"]
+    }
+
+    %{steps: [entry], called_by: called_by} =
+      StepVars.redact_summary(
+        %{
+          steps: [
+            %{
+              plugin: "call",
+              vars: context,
+              inputs: context,
+              context: context,
+              call_request: request,
+              call_context: context
+            }
+          ],
+          called_by: %{inputs: context, request: request, context: context}
+        },
+        scope
+      )
+
+    for shown <- [entry.call_request, called_by.request] do
+      assert shown.headers["authorization"] == "[REDACTED]"
+      refute shown.url =~ "abc"
+    end
+
+    # Context as a step's context writes are, inputs as its inputs.
+    assert entry.call_context == entry.context
+    assert called_by.context == entry.context
+    assert called_by.inputs == entry.inputs
+  end
+
+  defp caller_steps do
+    [
+      %{
+        "id" => "greet",
+        "plugin" => "call",
+        "settings" => %{
+          "pipeline_id" => "greeting",
+          "inputs" => [%{"name" => "name", "value" => "ada"}],
+          "targets" => []
+        }
+      }
+    ]
+  end
+
   test "the record redacts the inputs as it redacts the variables" do
     values = %{"password" => "hunter2", "token" => "abc", "name" => "ada"}
 

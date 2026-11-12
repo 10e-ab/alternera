@@ -1375,9 +1375,17 @@ and a 5-second read timeout, as in the pipelines Executions tab. One row is
 always picked while there is one (`ensure_pick/2`, after entering and after
 every read): the pick if still listed, else the exchange the preview shows,
 else the first row. A link from an exchange carries `pipeline_tab=executions`
-(`FlowComponents.flow_path/3`, `workbench_key/3`, the option `tab: :executions`)
-and the exchange open on entering is kept as `executions.arrived`, pinned over
-the list when the window does not hold it. A picked row becomes the
+(`FlowComponents.flow_path/3`, `workbench_key/3`, the option `tab: :executions`),
+as does a link to another flow (a caller, a callee, a wrapper) from
+Executions, which the linking flow's tab passed as the third argument says;
+from the other tabs such a link opens Configuration. The exchange open on
+entering is kept as `executions.arrived`, pinned over the list when the
+window does not hold it, badged Connected when it is the connected exchange
+and Opened otherwise (`FlowExecutions.pinned/1`'s `connected?`). Pinned, a
+called pipeline's run takes its revision from the calling step
+(`FlowState.called_revision/2`): the exchange's executions the preview
+reads leave called rows out (`ExchangeExecutions`), and without it
+`FlowExecutionMode.gap/1` would read the run as recorded before revisions. A picked row becomes the
 opened exchange; it edits nothing, as History does. What the diagram
 shows of it is `PipelinesLive.FlowExecutionMode`'s, held in
 `executions.mode`. `:recorded` (As recorded), the mode on first
@@ -2119,7 +2127,15 @@ whole when `rev` moved. A new test's tab
 (`"pipeline-test:new?pipeline=<id>"`, opened as
 `"pipeline-test:new:<uuid>"`) keeps its draft only in the Workbench's
 process: a reload opens a fresh one (`storage_key/1`). Save is guarded by
-the test's `updated_at`, not by a session. The trace's open members and the exchange
+the test's `updated_at`, not by a session. A call test's draft keeps
+`kind`, `inputs` and `context` in its input (`PipelineTestDraft.call?/1`;
+`request_change` keeps them, and `PipelineTestText` writes them as
+`call:`): its Request section, on the flow's **Call in** end, draws
+**Parameters** and **Context** rows above the request, the assertion
+picker leads with `call_outcome` and `call_result` and drops
+`answered_by` (`PipelineTestEditorView.assertion_types/1`), and Last
+run says how the call ended. A new test of a private pipeline is one,
+a row per input parameter and no upstream answer (`PipelineTestDraft.new/1`). The trace's open members and the exchange
 viewer draw `http_exchange_details/1` with the same context and event
 handling (`Workbench.ExchangeDetails`: masking lists, peek through
 `MaskingReveal`, the write roles, a body's controls, the create items).

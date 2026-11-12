@@ -71,8 +71,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
   (the editor's preview exchange, an exchange's executions) when given,
   at `revision:`, in edit mode with `edit: true`, and on Executions with
-  `tab: :executions`, when given (`flow_path/3`). The third argument may be the linking flow's tab, which
-  names nothing in the link.
+  `tab: :executions`, when given (`flow_path/3`). The third argument may
+  be the linking flow's tab instead: Executions links to Executions, any
+  other tab to Configuration.
   """
   @spec workbench_key(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
   def workbench_key(pipeline_id, exchange_id \\ nil, opts \\ []) do
@@ -89,17 +90,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   exchange recorded it ran at, `Pipelines.Revisions`), `tenant_id:` is the
   tab's tenant, where a deleted pipeline's versions are read, and `edit: true`
   opens it in edit mode (`FlowEditing.open_to_edit/2`), for the list's pen, and
-  `tab: :executions` on that tab, read-only, for a link from an exchange. The
-  third argument may be the linking flow's tab, as `workbench_key/3`
-  takes it.
+  `tab: :executions` on that tab, read-only, for a link from an exchange or
+  from another flow's Executions. The third argument may be the linking
+  flow's tab, as `workbench_key/3` takes it.
   """
   @spec flow_path(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
   def flow_path(pipeline_id, exchange_id \\ nil, opts \\ []),
     do: "/pipelines/#{pipeline_id}/flow" <> flow_query(exchange_id, flow_options(opts))
 
-  # A link opens the other flow on its Configuration, whatever tab the
-  # linking flow shows.
-  defp flow_options(view) when view in [:configuration, :tests, :executions, :history], do: []
+  # A link from Executions opens the other flow's Executions, on the same
+  # exchange: a called pipeline's run there, its caller's, its wrapper's.
+  # From any other tab it opens the other flow's Configuration: Tests and
+  # History are the linking pipeline's own.
+  defp flow_options(:executions), do: [tab: :executions]
+  defp flow_options(view) when view in [:configuration, :tests, :history], do: []
 
   defp flow_options(opts) when is_list(opts), do: opts
 
@@ -1295,8 +1299,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <.link
         :for={caller <- @callers}
         id={"#{@id}-called-by-#{caller.id}"}
-        navigate={flow_path(caller.id, FlowState.link_exchange(@flow))}
-        data-workbench-open={workbench_key(caller.id, FlowState.link_exchange(@flow))}
+        navigate={flow_path(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)}
+        data-workbench-open={
+          workbench_key(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)
+        }
         class="block truncate text-blue-600 hover:underline dark:text-blue-400"
       >
         ↳ {caller.name}
@@ -1322,8 +1328,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <div :for={wrapper <- @wrappers} id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}>
         <div class="flex items-center gap-2">
           <.link
-            navigate={flow_path(wrapper.pipeline.id, FlowState.link_exchange(@flow))}
-            data-workbench-open={workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow))}
+            navigate={
+              flow_path(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
+            }
+            data-workbench-open={
+              workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
+            }
             class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
           >
             ↰ {wrapper.pipeline.name}
@@ -1374,8 +1384,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span class="alternera-flow-sheet-label">Calls</span>
       <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
         <.link
-          navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow))}
-          data-workbench-open={workbench_key(call.pipeline.id, FlowState.link_exchange(@flow))}
+          navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
+          data-workbench-open={
+            workbench_key(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
+          }
           class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
           title={"Called from step #{call.step}"}
         >

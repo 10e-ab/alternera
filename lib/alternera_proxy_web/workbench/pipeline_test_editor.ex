@@ -670,12 +670,26 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   def handle_event("request_change", %{"input" => input}, socket) do
     {:noreply,
      edit(socket, fn draft ->
-       Map.put(draft, "input", %{
-         "method" => input["method"] || "GET",
-         "url" => input["url"] || "",
-         "headers" => Form.pairs(input["headers"]),
-         "body" => input["body"] || ""
-       })
+       Map.put(
+         draft,
+         "input",
+         %{
+           "method" => input["method"] || "GET",
+           "url" => input["url"] || "",
+           "headers" => Form.pairs(input["headers"]),
+           "body" => input["body"] || ""
+         }
+         # A call test's (`PipelineTestDraft.call?/1`) stays one.
+         |> Map.merge(
+           if PipelineTestDraft.call?(draft),
+             do: %{
+               "kind" => "call",
+               "inputs" => Form.pairs(input["inputs"]),
+               "context" => Form.pairs(input["context"])
+             },
+             else: %{}
+         )
+       )
      end)}
   end
 

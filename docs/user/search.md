@@ -345,7 +345,8 @@ does not contain read the path; equals and not equals the whole URL
 with masked query values blanked), **Method**, **Status Code**,
 **Revision**, **Processing Time (ms)**, **Engine Time (ms)**, **Response
 Time (ms)**, **Reductions**, **Succeeded**, **Conditions Matched**,
-**Error Message**, **Caller**, **Usage Plan**, **Usage Plan ID** and
+**Called by a step** (the run of a pipeline a Call step, **For each** or
+Script called, not one the request matched), **Error Message**, **Caller**, **Usage Plan**, **Usage Plan ID** and
 **Execution ID**, **Pipeline ID** and **HTTP Exchange ID**, the caller
 fields matched as on the HTTP type. A new condition starts on **URL**.
 

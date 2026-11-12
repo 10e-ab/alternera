@@ -45,8 +45,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   def fetch(pipeline_id, user, tenant_id) do
     floor = UUIDv7.from_datetime(DateTime.add(UUIDv7.now(), -@window_seconds, :second))
 
+    # A match: a run inside a caller's step is not (`fetch_call/4` finds
+    # those, `PipelineExecution.called?/1`).
     PipelineExecution
-    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor)
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor and not called)
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.limit(1)
     |> Ash.Query.select([:id, :exchange_id, :inserted_at])

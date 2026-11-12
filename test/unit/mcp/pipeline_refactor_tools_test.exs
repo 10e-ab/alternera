@@ -726,6 +726,50 @@ defmodule AlterneraProxy.Mcp.PipelineRefactorToolsTest do
       end)
     end
 
+    test "a private pipeline that is called and has no call tests is untested", ctx do
+      helper =
+        AssistantEval.pipeline!(ctx, """
+        name: client header
+        host_pattern: '*'
+        private: true
+        before:
+        #{set_steps(["client"])}
+        """)
+
+      AssistantEval.pipeline!(ctx, """
+      name: lonely helper
+      host_pattern: '*'
+      private: true
+      before:
+      #{set_steps(["lonely"])}
+      """)
+
+      AssistantEval.pipeline!(
+        ctx,
+        """
+        name: orders
+        host_pattern: orders.shop.example
+        before:
+          - id: shared
+            plugin: call
+            configuration:
+              pipeline_name: client header
+        implementation:
+          - id: upstream
+            type: upstream
+        """,
+        %{"client header" => helper.id}
+      )
+
+      findings = lint(ctx, ["untested"])
+      by_pipeline = Map.new(findings, &{&1.pipeline, &1.detail})
+
+      assert by_pipeline["client header"] =~ "called by 1, and has no call tests"
+      assert by_pipeline["orders"] =~ "has no tests"
+      # Called by no one: `unused_private`'s, not this check's.
+      refute Map.has_key?(by_pipeline, "lonely helper")
+    end
+
     test "a pipeline behind one that matches its hosts first never runs", ctx do
       AssistantEval.pipeline!(ctx, """
       name: every shop

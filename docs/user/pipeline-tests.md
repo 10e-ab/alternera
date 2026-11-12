@@ -174,6 +174,48 @@ read; closing with unsaved changes asks first, and a page reload loses
 them. A member who may not change tests, or sees recorded values masked,
 gets the test read-only and masked, without **Run** or **Save**.
 
+## Call tests
+
+A [private pipeline](pipelines.md#private-pipelines) takes no request
+of its own, so its tests are **call tests**: the test runs the pipeline
+as a step of another calls it, and checks what the call did. Any
+pipeline another one calls can have them.
+
+- **Save as test** on the pipeline's **Tests** tab makes one from the
+  call the preview runs: the request the caller's exchange came with,
+  the parameters and context the preview passes, and the answers the
+  pipeline's own Request steps got. On an exchange's **Save as pipeline
+  test**, the pipelines a step called are offered after those that
+  matched. The test starts from the request (method, URL, headers) and
+  the context as the call found them, after the caller's earlier steps
+  had changed them; the body is the one the exchange came with, and a
+  script's calls start from the exchange's request. When the step called
+  it several times (a **For each**, a script), the test is the call its
+  execution holds (the first that failed, else the first), and its name
+  says how many there were.
+- **New test** on a private pipeline writes one with a row for each
+  parameter, its default filled in.
+
+In the editor, picking **Call in** on the flow shows **Parameters** and
+**Context** above the request the call runs on. A call test has no
+upstream answer, since a call never reaches the upstream, and no
+**Answered by**. Its expectations add two kinds:
+
+- **Call outcome**: `returned`, `answered` (a step of the call answered
+  the request itself, as a Respond does) or `failed`, with the error's
+  type (such as `input_error` for a missing required parameter; blank
+  takes any failure). A failure is a result like any other, so a test
+  can expect one.
+- **Call result**: the value the call returned, compared as a response
+  body is (equals, contains, JSONPath equals, JSON schema).
+
+The request checks (method, URL, headers, body) read the request as the
+call left it. Saving takes the outcome, the result and only what the
+call changed in the request: its method, URL, body, the headers it set
+and the headers it removed (checked absent). **Last run** says how the call ended and shows
+what it returned. The test list marks a call test **call**, with the
+parameters it passes.
+
 ## Reviewing failures
 
 **Review failures** walks the tests whose latest stored run failed, one
@@ -323,7 +365,8 @@ at most 100 tests: run a pipeline or a label at a time) or on a draft
 given in the request (not stored); read stored runs under
 `…/pipeline-test-runs` and a test's history; and take the review's
 actions (accept, ignore a field, check staleness and update, ignore or
-dismiss). Schedules are under `…/pipeline-test-schedules`. The roles are
+dismiss). Saving from an exchange for a pipeline a step called on it
+makes a call test. Schedules are under `…/pipeline-test-schedules`. The roles are
 the editor's, and recorded values come back masked as the monitor shows
 them to you. Both are listed in the [MCP tools](reference-mcp-tools.md)
 and [JSON:API routes](reference-json-api.md) reference.

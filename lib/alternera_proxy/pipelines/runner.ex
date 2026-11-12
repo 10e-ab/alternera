@@ -6687,6 +6687,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # caller's inputs are there again after. Its result (`call_result/5`) is
   # the Return step's value, or else what its last producing step made.
   defp run_callee_flow(step, callee, frame, depth, inputs) do
+    at = call_at(step, frame)
     side = phase_side(frame.phase)
     {entry?, frame} = call_entry(step, side, frame)
     # A callee was not matched: it reads no path values, its caller's
@@ -6758,14 +6759,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     case status do
       :cont ->
-        call_result(step, frame, sub.last_value, summary, {calls, inputs})
+        call_result(step, frame, sub.last_value, summary, {calls, inputs, at})
 
       :return ->
-        call_result(step, frame, value, summary, {calls, inputs})
+        call_result(step, frame, value, summary, {calls, inputs, at})
 
       :respond ->
         {:respond, value, frame,
-         outcome(step, frame, :called, summary, nil) |> with_calls({calls, inputs})}
+         outcome(step, frame, :called, summary, nil) |> with_calls({calls, inputs, at})}
 
       :error ->
         # The callee's failure is the calling step's (FR-072); its outcomes
@@ -6773,7 +6774,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         frame =
           record(
             frame,
-            outcome(step, frame, :called, summary, value.message) |> with_calls({calls, inputs})
+            outcome(step, frame, :called, summary, value.message)
+            |> with_calls({calls, inputs, at})
           )
 
         # Its type, message and status stay; it is the calling step's.
@@ -6792,7 +6794,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:ok, callee, items, inputs} ->
         budget = budget_left(frame)
         cap = min(budget, context.time_left_ms * 1000)
-        run = %{callee: callee, inputs: inputs, step_bound?: cap < budget, count: length(items)}
+
+        run = %{
+          callee: callee,
+          inputs: inputs,
+          step_bound?: cap < budget,
+          count: length(items),
+          at: call_at(step, frame)
+        }
 
         items
         |> Enum.with_index()
@@ -6965,7 +6974,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       frame,
       Enum.reverse(acc.results),
       for_each_summary(run, length(errors)),
-      {Enum.reverse(acc.outs), run.inputs},
+      {Enum.reverse(acc.outs), run.inputs, run.at},
       %{"errors" => errors}
     )
   end
@@ -7001,9 +7010,43 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # step's variables (`StepOutcomes`, `StepVars`). A For each's `inputs` are
   # the ones its iterations share, without the element, which that preview
   # leaves out (`PreviewInputs`): an iteration's own outcome has them all.
-  defp with_calls(outcome, {calls, inputs}) do
+  #
+  # A Call step's and a For each's own outcome also hold the request and
+  # the context as the call found them (`call_request`, `call_context`,
+  # `call_at/2`), which a test made from the call starts from
+  # (`CalledExecutions`, `PipelineTestFromExchange`).
+  defp with_calls(outcome, {calls, inputs, at}) do
     outcome = Map.put(outcome, :calls, calls)
-    if inputs == %{}, do: outcome, else: Map.put(outcome, :inputs, inputs)
+    outcome = if inputs == %{}, do: outcome, else: Map.put(outcome, :inputs, inputs)
+
+    case at do
+      %{request: request, context: context} ->
+        outcome
+        |> Map.put(:call_request, request)
+        |> then(&if(context == %{}, do: &1, else: Map.put(&1, :call_context, context)))
+
+      nil ->
+        outcome
+    end
+  end
+
+  # The request (method, URL, headers; not the body) and the context values
+  # a call starts from. Only a step's own call: a For each's iterations and
+  # a script's calls (`call_seq`) leave it to their step, which would
+  # otherwise record one copy per call.
+  defp call_at(%{call_seq: _seq}, _frame), do: nil
+
+  defp call_at(_step, frame) do
+    request = if frame.phase == :request, do: frame.msg, else: Map.get(frame.ex, :request) || %{}
+
+    %{
+      request: %{
+        method: Map.get(request, :method),
+        url: Map.get(request, :url),
+        headers: Map.get(request, :headers) || %{}
+      },
+      context: visible_context(frame)
+    }
   end
 
   # A call starts afresh: in the first phase its Call step runs in on its

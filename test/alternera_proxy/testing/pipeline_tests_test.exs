@@ -239,6 +239,104 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
     end
   end
 
+  describe "saving a call test from a pipeline a step called" do
+    setup %{tenant: tenant} do
+      helper =
+        add_pipeline(tenant, %{
+          private: true,
+          parameters: [%{"name" => "item_number", "type" => "text", "required" => true}],
+          implementation: [
+            %{
+              "id" => "return",
+              "plugin" => "return",
+              "settings" => %{"value" => ~s({"part":"${input.item_number}"})}
+            }
+          ]
+        })
+
+      caller = add_pipeline(tenant, %{})
+      ex = exchange(tenant, caller)
+
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        pipeline_id: helper.id,
+        exchange_id: ex.id,
+        summary: %{
+          "steps" => [%{"id" => "return", "plugin" => "return", "outcome" => "applied"}],
+          "called_by" => %{
+            "pipeline_id" => caller.id,
+            "step_id" => "lookup",
+            "path" => "implementation/0",
+            "calls" => 3,
+            "inputs" => %{"item_number" => "42"}
+          }
+        }
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      %{helper: helper, caller: caller, exchange: ex}
+    end
+
+    test "offers the called pipeline after those that matched",
+         %{tenant: tenant, admin: admin, helper: helper, caller: caller, exchange: ex} do
+      assert PipelineTestFromExchange.owner_choices(ex) == [to_string(caller.id)]
+      assert PipelineTestFromExchange.call_choices(ex, admin, tenant.id) == [to_string(helper.id)]
+    end
+
+    test "saves the inputs the call was given, and the snapshot passes",
+         %{tenant: tenant, admin: admin, helper: helper, exchange: ex} do
+      assert {:ok, test} = save(ex, helper, admin, tenant)
+
+      assert test.input["kind"] == "call"
+      assert test.input["inputs"] == %{"item_number" => "42"}
+      assert test.input["url"] == "http://parts.example/parts/1"
+      assert test.name =~ "one of 3 calls"
+      assert test.stubs == []
+
+      assert [%{"type" => "call_outcome", "value" => "returned"}, %{"type" => "call_result"}] =
+               test.expectations["assertions"]
+
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+    end
+
+    test "starts from the request and context the call found, when its record holds them",
+         %{tenant: tenant, admin: admin, helper: helper, caller: caller} do
+      ex = exchange(tenant, caller)
+
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        pipeline_id: helper.id,
+        exchange_id: ex.id,
+        summary: %{
+          "steps" => [%{"id" => "return", "plugin" => "return", "outcome" => "applied"}],
+          "called_by" => %{
+            "pipeline_id" => caller.id,
+            "step_id" => "lookup",
+            "path" => "implementation/0",
+            "calls" => 1,
+            "inputs" => %{"item_number" => "42"},
+            "request" => %{
+              "method" => "post",
+              "url" => "http://parts.example/v2/parts/1",
+              "headers" => %{"x-tenant" => "t1"}
+            },
+            "context" => %{"customer" => "c1"}
+          }
+        }
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      assert {:ok, test} = save(ex, helper, admin, tenant)
+
+      assert test.input["method"] == "POST"
+      assert test.input["url"] == "http://parts.example/v2/parts/1"
+      assert test.input["headers"] == %{"x-tenant" => "t1"}
+      assert test.input["context"] == %{"customer" => "c1"}
+    end
+  end
+
   describe "refusals" do
     test "an exchange the pipeline did not apply to", %{tenant: tenant, admin: admin} do
       pipeline = add_pipeline(tenant, %{})
