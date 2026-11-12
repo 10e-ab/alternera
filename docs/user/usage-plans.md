@@ -64,12 +64,18 @@ burst again or until the day or month ends.
 
 ## Across nodes
 
-The rate is counted on each node of the installation on its own, so a
-caller that reaches two nodes gets the rate on each. The quota is shared:
-each node adds its counts to the database every five seconds, so across
-nodes a caller can pass it by what the others let through in those
-seconds. Counts are kept for 90 days. A change to a plan or to who has one
-applies within seconds.
+In an installation of several nodes, each caller's rate is counted on one
+of them, whichever node its request reaches, so the installation as a
+whole lets the caller through at the plan's rate. When that node does not
+answer within 50 milliseconds, the others count the caller on their own
+for five seconds, which logs a warning: meanwhile a caller that reaches
+several nodes can get the rate on each. When a node joins or leaves, the
+callers it counted start again with a full burst.
+
+The quota is shared through the database: each node adds its counts every
+five seconds, so across nodes a caller can pass it by what the others let
+through in those seconds. Counts are kept for 90 days. A change to a plan
+or to who has one applies within seconds.
 
 ## Changing and deleting a plan
 
@@ -85,11 +91,31 @@ the trusted issuer tools, and `default_usage_plan_id`,
 
 ## Seeing and resetting a caller's usage
 
-Over the MCP tools, `get_caller_usage` shows what one caller has used of
-today's and this month's quota at each site and at the forward proxy port,
-named by `proxy_user_id` or by its caller key. `reset_caller_usage` starts
-the caller again everywhere: a full burst on every node and nothing used
-of today's or this month's quota. It changes no plan, and needs no licence.
+On the tenant page, three screens show where callers stand:
+
+- [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy): a user on a
+  plan has a **Plan usage** link in its **Usage** column. It shows the
+  plan, what the user has used of the current day's or month's quota at
+  each site and at the forward proxy port, what is left, when the window
+  ends, and how many of its requests were refused today. The same panel is
+  in the Workbench's proxy user editor, under **Usage plan**.
+- [**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in):
+  a trusted issuer whose unmapped callers have a plan has a **Usage** link
+  listing the subjects that used most of it, with their refusals today.
+- [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites): each site's
+  **Refused callers** button lists the callers a plan refused most there
+  in the last hour.
+
+**Reset usage** (a proxy user's) and **Reset** (an issuer's subject) start
+the caller again everywhere, after you confirm: a full burst on every node,
+nothing used of today's or this month's quota, and no refusals today. It
+changes no plan, and needs no licence. The used numbers include every
+node's counts up to the last few seconds; refusals are counted on each node
+since it started, so a node that restarts forgets its own.
+
+Over the MCP tools, `get_caller_usage` shows the same usage for one
+caller, named by `proxy_user_id` or by its caller key, and
+`reset_caller_usage` resets it.
 
 Each recorded exchange keeps the caller and the plan it was counted
 against, refused ones included, so [Search](app:/search) shows a

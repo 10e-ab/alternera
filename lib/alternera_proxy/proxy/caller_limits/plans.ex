@@ -160,9 +160,13 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Plans do
     {:noreply, state}
   end
 
-  # A caller reset on some node (`CallerLimits.reset/3`): this node's
-  # counts of it go too.
-  def handle_info({:caller_limits_reset, tenant_id, caller_key}, state) do
+  # A caller reset on another node (`CallerLimits.reset/3`): this node's
+  # counts of it go too. The node that reset it forgot its own already.
+  def handle_info({:caller_limits_reset, _tenant_id, _caller_key, origin}, state)
+      when origin == node(),
+      do: {:noreply, state}
+
+  def handle_info({:caller_limits_reset, tenant_id, caller_key, _origin}, state) do
     CallerLimits.forget(tenant_id, caller_key)
     {:noreply, state}
   end

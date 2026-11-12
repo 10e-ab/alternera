@@ -253,6 +253,9 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   end
 
   @impl true
+  def ring_owner(key), do: Store.Ring.owner(key)
+
+  @impl true
   def service_children do
     [
       # The pipeline store's writers (one partition owns a tenant's

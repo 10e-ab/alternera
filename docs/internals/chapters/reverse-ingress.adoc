@@ -1178,7 +1178,12 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   refusal moves nothing and waits until that holds. The write is a
   compare-and-swap (`:ets.select_replace/2`), retried up to 16 times when
   another request moved the key in between, then refused. A sweep every
-  minute drops keys whose TAT has passed, which hold a full burst.
+  minute drops keys whose TAT has passed, which hold a full burst. In a
+  cluster each key is counted on one owner (`Rate.check_owned/2`), the
+  member the pipeline store's ring names for `{tenant_id, "caller_limits/"
+  <> bucket, caller_key}` (`PipelineHook.ring_owner/1`, which is
+  `Store.Ring.owner/1`), asked with `:erpc.call/5` and a 50 ms timeout;
+  <<multi-instance-caller-limits,the cluster section>> has the fallback.
 * The quota (`CallerLimits.Quota`) counts in the ETS table
   `:caller_limit_quota`, a row per tenant, bucket, caller key, period and
   window start holding what this node counted since its last flush and the
@@ -1203,7 +1208,17 @@ refusal goes through the sign-in refusal path with its fields: 429, body
 `Too Many Requests`, recorded as `{:proxy_refused, :rate_limited}` or
 `{:proxy_refused, :quota_exceeded}` in `awaiting_response_head`, logged
 at debug only (`H1PoolForwarder.serve_caller_limited/4`;
-`H2HolderCodec.limited_stream/6` through `refuse_sign_in/6`). A request
+`H2HolderCodec.limited_stream/6` through `refuse_sign_in/6`). The
+holder codec serves every stream of a connection in one loop, so it
+asks with `defer_remote: true`: when another node counts the caller's
+rate, `check_with_plan/5` answers `{:deferred, deferred}` without
+counting, the stream carries it as `:caller_limit_check` in its arrival,
+and `CallerLimits.check_deferred/1` runs first in the stream's decision
+task (`start_decision/5`), which answers `{:caller_limits, refused}` (no
+pipeline runs) or `{:caller_limits, admitted, outcome}` for
+`settle_decision/4`. A stream decided inline (no tenant, or
+`@max_pending_decisions` waiting) runs the deferred check inline in
+`decide_inline/5`, bounded by the same 50 ms. A request
 that passes at a site with `rate_limit_fields` carries its fields to its
 final response head, in place of the upstream's fields of the same names:
 in `parsed` on the HTTP/1.1 pool path (`add_caller_limit_fields/3`, after
@@ -1269,9 +1284,28 @@ burst or the window's end. A refusal adds `Retry-After` in whole seconds,
 at least one. `ReverseSite.rate_limit_fields` (false by default) asks for
 the two fields on the responses a site passes.
 
-The three processes run under `CallerLimits.Supervisor`, after
-`AuthRateLimiter` in `Proxy.Supervisor`, one for one; each owns its table,
-so a restart starts it empty.
+`CallerLimits.Refusals` counts each refusal on the node that answered
+it, for the usage view, in the ETS table `:caller_limit_refusals`: a row
+per tenant, bucket, caller key and wall-clock UTC hour, and one per
+minute. The process joins the `:pg` group `:refusals` of the scope
+`:alternera_caller_limits`, and the tenant page reads the counts from that
+group's nodes with `:erpc.multicall/5` (2 s; a node that fails is logged
+and left out), so a connected remote shell is not asked:
+refusals today on a proxy user's row and for a trusted issuer's unmapped
+subjects (`CallerLimits.caller_usage/4`, `issuer_subjects/5`), and a
+site's callers refused most in the last hour (`most_refused/3`). A sweep
+every minute drops minute rows older than an hour and hour rows older
+than two days. The quota numbers beside them are `usage/3`'s: the
+database total plus this node's pending counts. `CallerLimits.reset/3`
+deletes the caller's rows of the current day and month windows and
+forgets the caller's counts on this node (`CallerLimits.forget/3`), then
+broadcasts `{:caller_limits_reset, tenant_id, caller_key, origin}` on the
+caller limits topic, on which every other node's `CallerLimits.Plans`
+drops the caller's rate, pending quota and refusal rows the same way.
+
+The four processes (`Rate`, `Refusals`, `Plans`, `Flusher`) run under
+`CallerLimits.Supervisor`, after `AuthRateLimiter` in `Proxy.Supervisor`,
+one for one; each owns its table, so a restart starts it empty.
 
 === Write errors
 
