@@ -646,6 +646,12 @@ defmodule AlterneraProxy.Plugin do
       default, `false` for never, `:only` for only there.
     * `reveal` — whether the step may read the secret the field references
       in-process (`Plugin.Secret.reveal/3`).
+    * `feature` — a licence feature of the proxy's that gates this field
+      alone, for a plugin usable in every edition with some settings that
+      are not (Configuration's proxy keys). Without the feature a step
+      being written may not set the field (a stored step's value may
+      stay), the editor shows it read-only, and the plugin's `call/3`
+      leaves its value unapplied. `feature:` on the plugin gates all of it.
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -658,7 +664,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:item) => :string | schema_variants() | %{fields: [schema_field()]},
           optional(:role) => :location | :target | :targets | :template,
           optional(:configurable) => false | :only,
-          optional(:reveal) => boolean()
+          optional(:reveal) => boolean(),
+          optional(:feature) => atom()
         }
 
   @typedoc """

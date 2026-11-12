@@ -1243,8 +1243,10 @@ does not name `sdk:`.
   exchange and writes one target. <<map-and-script>> describes them.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
-* *Configuration* (`configuration`, feature `configuration_plugin`) holds
-  up to fifteen keys parsed by `Plugins.Configuration.Overrides`. Five
+* *Configuration* (`configuration`, in every edition) holds up to
+  fifteen proxy keys parsed by `Plugins.Configuration.Overrides`, each
+  schema field gated alone by `feature: :configuration_plugin`, and the
+  `plugins` key, which no feature gates. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
   `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
@@ -1288,7 +1290,13 @@ does not name `sdk:`.
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
-  passes to the runner as the phase's `directives`.
+  passes to the runner as the phase's `directives`. Without the
+  `configuration_plugin` feature it passes on only the `plugin_settings`
+  directive and names the proxy keys it left in the summary
+  (`unlicensed`); `Pipelines.FlowCheck` refuses a write that adds or
+  changes a proxy key then (`StepKinds.unlicensed_values/2`, a stored
+  step's same values excepted), and the importer drops a step that sets
+  one.
 * *Authorize* (`authorize`, feature `auth_profiles`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
   `init/1` accepts `%{}` and refuses anything else. It is written as

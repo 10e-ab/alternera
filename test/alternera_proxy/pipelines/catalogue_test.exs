@@ -94,9 +94,17 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
       assert status.range == %{min: 100, max: 599}
     end
 
-    test "Configuration names its licence feature and the request side only" do
+    test "Configuration's proxy keys name their licence feature, the plugin and plugins none, the request side only" do
       config = Enum.find(Catalogue.plugins(), &(&1.id == "configuration"))
-      assert config.feature == "configuration_plugin"
+      assert config.feature == nil
+      assert config.licensed
+
+      for field <- config.settings do
+        if field.key == "plugins",
+          do: refute(Map.has_key?(field, :feature)),
+          else: assert(field.feature == "configuration_plugin")
+      end
+
       assert config.sides == ["request"]
     end
 

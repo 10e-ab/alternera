@@ -5152,14 +5152,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             }
 
           {true, {:ok, plugin}} ->
-            licensed? = StepKinds.licensed?(plugin)
+            {active?, note} = licence_note(plugin, settings)
 
             %{
               name: step_label(step),
               title: plugin.describe(settings),
               description: Step.description(step),
-              active?: licensed?,
-              note: if(licensed?, do: nil, else: "not licensed")
+              active?: active?,
+              note: note
             }
 
           {true, :error} ->
@@ -5238,6 +5238,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   # A badge's title: what the step does, why it is not applied, then the
   # step's description on a line of its own.
+  # Whether a step applies, and what its badge says when licensing holds
+  # some of it back: the plugin's own feature, or settings gated alone
+  # (Configuration's proxy keys), all it sets or only some.
+  defp licence_note(plugin, settings) do
+    unlicensed = if is_map(settings), do: StepKinds.unlicensed_values(plugin, settings), else: %{}
+
+    cond do
+      not StepKinds.licensed?(plugin) ->
+        {false, "not licensed"}
+
+      unlicensed == %{} ->
+        {true, nil}
+
+      Enum.all?(settings, fn {key, value} ->
+        Map.has_key?(unlicensed, key) or AlterneraProxy.Plugin.empty_setting?(value)
+      end) ->
+        {false, "not licensed"}
+
+      true ->
+        {true, "some settings not licensed"}
+    end
+  end
+
   defp badge_title(step) do
     title = if step.note, do: "#{step.title} (#{step.note}, not applied)", else: step.title
     if step.description, do: "#{title}\n#{step.description}", else: title

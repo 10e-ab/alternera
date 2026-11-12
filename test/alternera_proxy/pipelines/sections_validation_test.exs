@@ -188,11 +188,13 @@ defmodule AlterneraProxy.Pipelines.SectionsValidationTest do
              create_pipeline(tenant_id, %{implementation: [%{"settings" => %{}}]}, "b")
   end
 
-  test "without the feature a new Configuration step is refused", %{tenant_id: tenant_id} do
+  test "without the feature a new Configuration step's proxy key is refused", %{
+    tenant_id: tenant_id
+  } do
     Licensing.put_test_override(:features, %{configuration_plugin: false})
     result = create_pipeline(tenant_id, %{before: [@timeout], implementation: [@continue]})
     assert {:error, _} = result
-    assert Enum.any?(messages(result), &(&1 =~ "Configuration" and &1 =~ "licen"))
+    assert Enum.any?(messages(result), &(&1 =~ "timeout_ms" and &1 =~ "licen"))
 
     assert {:ok, _} =
              create_pipeline(

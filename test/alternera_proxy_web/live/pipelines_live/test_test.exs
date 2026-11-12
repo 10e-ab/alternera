@@ -409,7 +409,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
       assert has_element?(view, "#pipeline-test-matching-2-steps-1", "retry_policy: disabled")
     end
 
-    test "unlicensed: the step is listed as unlicensed and nothing applied", %{
+    test "unlicensed: the step runs and applies none of its proxy keys", %{
       conn: conn,
       pipeline: pipeline
     } do
@@ -424,7 +424,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
 
         assert has_element?(
                  view,
-                 "#pipeline-test-matching-1-steps-1[data-step-outcome='unlicensed']"
+                 "#pipeline-test-matching-1-steps-1[data-step-outcome='applied']"
                )
 
         refute has_element?(view, "#pipeline-test-matching-1-steps-1", "retry_policy: disabled")

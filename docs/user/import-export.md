@@ -315,8 +315,9 @@ mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
 
 The preview also warns about what the target cannot satisfy:
 
-- A step whose plugin is gated by a feature this installation lacks — a
-  Configuration step without `configuration_plugin` — is dropped and the
+- A step whose plugin is gated by a feature this installation lacks, or
+  that sets a setting gated alone — a Configuration step's proxy settings
+  without `configuration_plugin` — is dropped and the
   rest of the pipeline lands: `Pipeline "<name>": its configuration step
   will not be imported because this installation is not licensed for
   it`. A step that references

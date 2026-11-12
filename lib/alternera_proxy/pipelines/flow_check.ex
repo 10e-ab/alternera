@@ -2253,10 +2253,51 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     meta = StepKinds.meta(plugin)
 
     cond do
-      StepKinds.licensed?(plugin) -> :ok
-      stored?(step, ctx) -> :ok
-      true -> {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
+      not StepKinds.licensed?(plugin) and not stored?(step, ctx) ->
+        {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
+
+      not StepKinds.licensed?(plugin) ->
+        :ok
+
+      true ->
+        licensed_fields(plugin, step, ctx)
     end
+  end
+
+  # A field gated on a licence feature of its own (`feature:` in the
+  # schema, Configuration's proxy keys) may be set without the feature
+  # only as a stored step of the plugin already sets it: the values of
+  # every such field equal to a stored step's, so the rest of the step
+  # may change around them.
+  defp licensed_fields(plugin, step, ctx) do
+    case StepKinds.unlicensed_values(plugin, Node.settings(step)) do
+      set when set == %{} ->
+        :ok
+
+      set ->
+        kind = Node.step_kind(step)
+
+        if Enum.any?(ctx.stored, &stored_fields?(&1, plugin, kind, set)) do
+          :ok
+        else
+          features =
+            for {key, feature} <- StepKinds.unlicensed_fields(plugin),
+                Map.has_key?(set, key),
+                uniq: true,
+                do: feature
+
+          keys = set |> Map.keys() |> Enum.sort()
+
+          {:error,
+           "#{Enum.join(keys, ", ")} need#{if length(keys) == 1, do: "s", else: ""} the " <>
+             "#{Enum.join(features, ", ")} licence feature"}
+        end
+    end
+  end
+
+  defp stored_fields?(stored, plugin, kind, set) do
+    Node.step_kind(stored) == kind and
+      StepKinds.unlicensed_values(plugin, Node.settings(stored)) == set
   end
 
   # ── ids ────────────────────────────────────────────────────────────────

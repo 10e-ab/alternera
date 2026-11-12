@@ -109,7 +109,7 @@ group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 | Transform     | `transform`     | Changes the body of the request or of the response ([below](#the-rewrite-and-transform-plugins)) | none |
 | Set           | `set`           | [Sets](plugin-set.md) a header, parameter, body, variable or the status | none |
 | Script        | `script`        | Runs a [Lua script](plugin-script.md) on the exchange | none |
-| Configuration | `configuration` | Replaces tenant settings, or adds to them, for the requests the pipeline matches ([below](#the-configuration-plugin)) | `configuration_plugin` |
+| Configuration | `configuration` | Replaces tenant settings, or adds to them, and sets other plugins' settings, for the requests the pipeline matches ([below](#the-configuration-plugin)) | none; its proxy settings `configuration_plugin` |
 | Request       | `request`       | [Calls](plugin-request.md) an HTTP or HTTPS service through the forward side | none |
 | Respond       | `respond`       | [Answers](plugin-respond.md) the request with a status, headers and body of its own | none |
 | Fail          | `fail`          | [Stops](plugin-fail.md) its side with an error of the type and message you give | none |
@@ -2099,15 +2099,23 @@ switch above that body, and the pipeline's execution shows the two side
 by side. Both
 are masked like any recorded body.
 
-## The Configuration plugin [pro]
+## The Configuration plugin
 
-A Configuration step replaces tenant settings, or adds to them, and
-replaces a reverse site's **Add Server-Timing**, for the requests its
-pipeline matches. It never changes the request; it hands its values to
-the forwarder. It needs the `configuration_plugin` licence feature:
-without it **Add step...** does not offer it, and a stored one is kept
-but never applied
-([steps whose plugin is not available](#steps-whose-plugin-is-not-available)).
+A Configuration step does two things for the requests its pipeline
+matches. Its **proxy settings** replace tenant settings, or add to them,
+and replace a reverse site's **Add Server-Timing**; it hands them to the
+forwarder and never changes the request. Its
+[**plugin settings**](#plugin-settings) give other plugins' steps values
+they leave empty.
+
+The step is in every edition; its proxy settings need the
+`configuration_plugin` licence feature. Without it the editor shows them
+read-only under a note, a value a stored step holds is kept but not
+applied, and a save that adds or changes one is refused ("timeout_ms
+needs the configuration_plugin licence feature"); the plugin settings
+stay editable and apply.
+
+### Proxy settings [pro]
 
 | Field                     | Setting key           | Values |
 |---------------------------|-----------------------|--------|
@@ -2224,6 +2232,41 @@ asked for. A tenant running
 compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.
+
+### Plugin settings
+
+**Plugin settings**, under the proxy settings, sets other plugins'
+settings once for every request the pipeline matches, instead of in
+each of their steps: a base URL, a key, a limit. **Add plugin** lists
+the installed plugins that have such settings; pick one, then **Add
+setting** for each of its settings to set. Each is drawn as the plugin
+takes it: a choice as a list, on/off as **On**/**Off**, a number, a
+line of text, a list of entries one per line, anything else as JSON.
+The trash button removes a plugin's settings, the cross one setting; a
+setting added and left empty sets nothing.
+
+A plugin step that leaves such a setting empty runs with the value of
+the last Configuration step that ran before it in the exchange: the
+later step in a pipeline, and an inner pipeline's over an outer one's.
+A step's own value always wins. For a value every request of the tenant
+gets, put the Configuration step in a pipeline that matches everything
+and runs outermost (the lowest priority number, Implementation
+**Continue**); a pipeline inside it can set its own.
+
+Which settings a plugin offers is up to the plugin. Never one that
+decides what the step reads, writes or runs (a location, a To list, a
+script, a list of operations); a setting marked **Configuration only**
+is set here and nowhere else, such as a key the plugin's steps never
+hold themselves. A value holds text and `{{NAME}}` or `{{secret.NAME}}`
+[tenant variable](#tenant-variables-and-secrets) references, never a
+`${…}` template, and is checked against the setting on save: a number
+that is not whole, a choice the setting does not offer or JSON that does
+not parse is refused at the step. In the step's settings over the API
+and MCP it is the `plugins` key:
+
+```json
+{"plugins": {"request": {"url": "{{ORDERS_URL}}", "method": "POST"}, "fail": {"status": 418}}}
+```
 
 ## How pipelines nest
 
@@ -3075,8 +3118,12 @@ adds one.
 A stored step whose plugin is gated and not licensed shows the plugin's
 one-line description and a note that it is not applied. It is kept as
 it is on save, can be moved or removed, and cannot be edited; a new or
-changed step of such a plugin is refused ("the Configuration plugin
-needs the configuration_plugin licence feature"). A step naming a plugin
+changed step of such a plugin is refused, naming the plugin and its
+licence feature. A plugin may also gate some of its settings
+alone, as Configuration does its
+[proxy settings](#the-configuration-plugin): those are shown read-only,
+a stored value is kept but not applied, and a save that adds or changes
+one is refused. A step naming a plugin
 that is not installed says so and must be removed before the pipeline
 can be saved.
 

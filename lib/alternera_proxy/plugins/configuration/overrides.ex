@@ -54,9 +54,9 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   still carry those strings, so `parse/1` maps them onto today's values;
   anything it cannot map is reported rather than guessed at.
 
-  Applying the values is gated on the plugin's licence feature
-  (`feature/0`); `Pipelines.Runner` does not run a Configuration step on an
-  installation without it.
+  Applying the values is gated on the licence feature `feature/0`, which
+  each of their schema fields names: without it `Plugins.Configuration.call/3`
+  passes on only the other plugins' settings.
   """
 
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
@@ -162,7 +162,7 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   """
   @type invalid :: {String.t(), term()} | {String.t(), term(), String.t()}
 
-  @doc "The licence feature that gates the Configuration plugin."
+  @doc "The licence feature that gates the Configuration step's proxy keys."
   @spec feature() :: atom()
   def feature, do: @feature
 

@@ -391,10 +391,11 @@ defmodule AlterneraProxy.Plugin.Test do
   def plain_data?(_other), do: true
 
   # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
-  # (`Plugin.Signature`); `configurable` and `reveal` are settings by match.
+  # (`Plugin.Signature`); `configurable` and `reveal` are settings by match;
+  # `feature` gates one field.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
                 [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
-                [:configurable, :reveal]
+                [:configurable, :reveal, :feature]
 
   @doc """
   Whether `settings` hold every required field a Configuration step may
@@ -466,6 +467,18 @@ defmodule AlterneraProxy.Plugin.Test do
         do: [],
         else: ["#{field[:key]}: a description is required"]
       ),
+      by_match_problems(field),
+      type_problems(field)
+    ])
+  end
+
+  def schema_field_problems(other), do: ["a schema field is a map, not #{inspect(other)}"]
+
+  # Settings by match (`configurable`, `reveal`) and a field's own licence feature.
+  defp by_match_problems(field) do
+    feature = Map.get(field, :feature)
+
+    [
       if(Map.get(field, :configurable, true) in [true, false, :only],
         do: [],
         else: ["#{field[:key]}: configurable is false or :only"]
@@ -474,11 +487,12 @@ defmodule AlterneraProxy.Plugin.Test do
         do: [],
         else: ["#{field[:key]}: reveal must be a boolean"]
       ),
-      type_problems(field)
-    ])
+      if(is_atom(feature) and feature not in [true, false],
+        do: [],
+        else: ["#{field[:key]}: feature must be a licence feature's name, an atom"]
+      )
+    ]
   end
-
-  def schema_field_problems(other), do: ["a schema field is a map, not #{inspect(other)}"]
 
   defp type_problems(%{type: :enum} = field) do
     values = Map.get(field, :values)

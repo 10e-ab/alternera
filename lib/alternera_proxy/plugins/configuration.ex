@@ -30,18 +30,23 @@ defmodule AlterneraProxy.Plugins.Configuration do
   which the forwarder and the recorder read; when several steps set the
   same key, the last to set it wins (in nested pipelines, the innermost),
   except the four redaction lists, which are unioned
-  (`Pipelines.Runner.merge_directives/1`). It is gated on its licence
-  feature: the runner does not call it on an installation without the
-  feature.
+  (`Pipelines.Runner.merge_directives/1`).
+
+  The plugin runs in every edition; its fifteen proxy keys are licensed
+  apart, by the `:configuration_plugin` feature on each of their schema
+  fields. Without the feature a step may set only `plugins`: the write
+  path refuses a proxy key a step being written sets
+  (`Pipelines.FlowCheck`; a stored step's may stay), the editor shows
+  them read-only, and `call/3` passes on only `plugin_settings`.
   """
 
   use AlterneraProxy.Plugin,
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression, pipeline call traceparent or error answer detail, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches.",
-    feature: :configuration_plugin
+      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression, pipeline call traceparent or error answer detail, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches, and sets other plugins' settings."
 
+  alias AlterneraProxy.Licensing
   alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxy.Plugins.Configuration.PluginSettings
 
@@ -108,10 +113,20 @@ defmodule AlterneraProxy.Plugins.Configuration do
   defp with_plugins(overrides, plugins), do: Map.put(overrides, :plugin_settings, plugins)
 
   # It reads and writes nothing, so it runs in the request head (its
-  # side's), and hands its overrides on as directives.
+  # side's), and hands its overrides on as directives. Without the licence
+  # feature only the other plugins' settings go on; the proxy keys a stored
+  # step holds are named in the summary and not applied.
   @impl true
-  def call(_inputs, overrides, _context),
-    do: {:ok, [], %{overrides: overrides}, %{directives: overrides}}
+  def call(_inputs, overrides, _context) do
+    if Licensing.feature_enabled?(Overrides.feature()) do
+      {:ok, [], %{overrides: overrides}, %{directives: overrides}}
+    else
+      kept = Map.take(overrides, [:plugin_settings])
+      unlicensed = overrides |> Map.delete(:plugin_settings) |> Map.keys() |> Enum.sort()
+      summary = if unlicensed == [], do: %{}, else: %{unlicensed: unlicensed}
+      {:ok, [], Map.put(summary, :overrides, kept), %{directives: kept}}
+    end
+  end
 
   @impl true
   def editor, do: {:builtin, :configuration}
@@ -206,6 +221,11 @@ defmodule AlterneraProxy.Plugins.Configuration do
     ]
     # Configuration sets other plugins' settings, never its own.
     |> Enum.map(&Map.put(&1, :configurable, false))
+    # The proxy keys are licensed apart; `plugins` is in every edition.
+    |> Enum.map(fn
+      %{key: "plugins"} = field -> field
+      field -> Map.put(field, :feature, Overrides.feature())
+    end)
   end
 
   defp enum_field(key, description, owner \\ "the tenant") do

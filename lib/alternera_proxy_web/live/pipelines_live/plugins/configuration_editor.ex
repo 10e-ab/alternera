@@ -13,9 +13,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   Site Default" or an empty list leaves the key out). Values and ranges are
   `Plugins.Configuration.Overrides`'.
 
-  The pipeline editor mounts it only while the plugin's licence feature is
-  enabled; a stored Configuration step on an installation without it is
-  shown read-only by the pipeline editor instead, never through this form.
+  The plugin is in every edition, its proxy keys are not: without the
+  `:configuration_plugin` licence feature they are shown read-only under a
+  licence note (a stored value stays and is not applied) and a change to
+  one is ignored, while the Plugin settings group
+  (`ConfigurationEditor.PluginSettingsGroup`, the step's `plugins` key)
+  stays editable.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
@@ -35,10 +38,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Licensing
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsGroup
 
   @fields [
     {"retry_policy", "retry-policy"},
@@ -90,8 +95,81 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   end
 
   # A field's change. The params carry whichever of this step's fields the
-  # form sent; a field not among them keeps its value.
+  # form sent; a field not among them keeps its value. Without the licence
+  # feature the proxy keys are read-only, and a change is ignored.
   def handle_event("change", params, socket) do
+    if Licensing.feature_enabled?(Overrides.feature()) do
+      change(params, socket)
+    else
+      Logger.warning(
+        "ConfigurationEditor change refused: #{Overrides.feature()} is not licensed (#{inspect(params)})"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_plugin", %{"plugin" => id}, socket) when id != "" do
+    update_plugins(socket, &Map.put_new(&1, id, %{}))
+  end
+
+  def handle_event("remove_plugin", %{"plugin" => id}, socket) do
+    update_plugins(socket, &Map.delete(&1, id))
+  end
+
+  # The plugin's Add setting select is named `add_field[id]`: a change
+  # event carries the input's value, not its `phx-value-*`.
+  def handle_event("add_plugin_field", %{"add_field" => %{} = picked}, socket) do
+    update_plugins(socket, fn plugins ->
+      Enum.reduce(picked, plugins, fn
+        {_id, ""}, acc -> acc
+        {id, key}, acc -> Map.update(acc, id, %{key => ""}, &Map.put_new(values_of(&1), key, ""))
+      end)
+    end)
+  end
+
+  def handle_event("remove_plugin_field", %{"plugin" => id, "key" => key}, socket) do
+    update_plugins(socket, fn plugins ->
+      Map.update(plugins, id, %{}, &Map.delete(values_of(&1), key))
+    end)
+  end
+
+  # One field's input; the params carry `plugin_values[id][key]`.
+  def handle_event("plugin_value", %{"plugin_values" => %{} = changed}, socket) do
+    update_plugins(socket, fn plugins ->
+      Enum.reduce(changed, plugins, fn {id, %{} = values}, acc ->
+        Enum.reduce(values, acc, fn {key, raw}, acc ->
+          value = PluginSettingsGroup.stored_value(PluginSettingsGroup.field(id, key), raw)
+          Map.update(acc, id, %{key => value}, &Map.put(values_of(&1), key, value))
+        end)
+      end)
+    end)
+  end
+
+  def handle_event(event, params, socket) do
+    Logger.warning("ConfigurationEditor ignored #{event}: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
+  defp values_of(%{} = values), do: values
+  defp values_of(_other), do: %{}
+
+  defp update_plugins(socket, fun) do
+    settings = socket.assigns.settings || %{}
+    plugins = fun.(PluginSettingsGroup.plugins(settings))
+    notify(socket, PluginSettingsGroup.put_plugins(settings, plugins))
+  end
+
+  defp notify(socket, settings) do
+    if settings == socket.assigns.settings do
+      {:noreply, socket}
+    else
+      Editor.notify_step_settings_changed(socket.assigns, settings)
+      {:noreply, assign(socket, :settings, settings)}
+    end
+  end
+
+  defp change(params, socket) do
     prefix = socket.assigns.prefix
 
     settings =
@@ -102,17 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         end
       end)
 
-    if settings == socket.assigns.settings do
-      {:noreply, socket}
-    else
-      Editor.notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
-    end
-  end
-
-  def handle_event(event, params, socket) do
-    Logger.warning("ConfigurationEditor ignored #{event}: #{inspect(params)}")
-    {:noreply, socket}
+    notify(socket, settings)
   end
 
   defp put_setting(settings, key, value) when value in ["", nil], do: Map.delete(settings, key)
@@ -144,6 +212,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
     assigns =
       assign(assigns,
+        licensed: Licensing.feature_enabled?(Overrides.feature()),
+        plugins: PluginSettingsGroup.plugins(assigns.settings),
         overrides: overrides,
         invalid: invalid,
         timeout_min: timeout_min,
@@ -165,6 +235,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
           id={"#{@prefix}-settings-content"}
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
         >
+          <h4 class="text-xs font-semibold text-gray-700 dark:text-gray-200">Proxy settings</h4>
+          <.callout :if={not @licensed} id={"#{@prefix}-unlicensed"} kind={:info} size={:sm}>
+            Replacing the tenant's settings needs the Configuration licence. Values a stored step holds are shown and kept, but not applied; Plugin settings below work in every edition.
+          </.callout>
           <p class="text-xs text-gray-500 dark:text-gray-300">
             Replace the tenant's retry policy, read timeout, upstream protocol preference, spool threshold, large-body recording, recording, pipeline call traceparent and error answer detail settings, add to its redaction, and replace a reverse site's Server-Timing, for requests matching this pipeline.
           </p>
@@ -179,7 +253,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
               &Overrides.describe_invalid/1
             )}. Pick a value to replace them.
           </p>
-          <div class="grid grid-cols-1 gap-3">
+          <fieldset
+            id={"#{@prefix}-proxy-settings"}
+            disabled={not @licensed}
+            class="grid grid-cols-1 gap-3 disabled:opacity-60"
+          >
             <div>
               <label
                 for={"#{@prefix}-retry-policy"}
@@ -448,7 +526,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 How much the error answer tells when a step that runs after this one fails and nothing handles it, in place of the tenant's Pipeline error detail. May be lower or higher than the tenant's.
               </p>
             </div>
-          </div>
+          </fieldset>
+
+          <PluginSettingsGroup.group
+            prefix={@prefix}
+            plugins={@plugins}
+            read_only={@read_only}
+            myself={@myself}
+          />
         </div>
       </div>
     </div>

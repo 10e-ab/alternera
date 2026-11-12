@@ -115,7 +115,7 @@ Every feature falls into one of three categories:
 | `version_history` | Read-gated (UI + MCP + JSON:API) | Reading paper-trail *version history* for settings, tests, and pipelines across every surface | History still recorded; UI hidden; MCP returns `feature_not_licensed`; JSON:API reads filter to empty |
 | `auth_profiles` | Fully gated | Host-bound authorization profiles — UI tab, MCP tools, data-layer writes, and the runtime token path | No Authorization tab; MCP returns `feature_not_licensed`; writes forbidden; runtime applies no profile token (upstream auth stops) |
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
-| `configuration_plugin` | Config surface + runtime | The Configuration plugin: a pipeline step that sets `retry_policy`, `timeout_ms` or `protocol_preference` for the requests the pipeline matches; adding or changing such a step, and running it | Pipelines match and run their Rewrite and Transform steps as before; the Add step picker omits Configuration; stored Configuration steps (from a licensed period or the API) are kept, shown read-only, and skipped as `:unlicensed`; import drops them with a warning |
+| `configuration_plugin` | Config surface + runtime | The Configuration step's proxy keys (`retry_policy`, `timeout_ms`, `protocol_preference` and the other twelve): adding or changing one, and applying it | The Configuration step itself and its `plugins` key (other plugins' settings) work as licensed; the editor shows the proxy keys read-only with a note; a stored step's proxy keys are kept and not applied (`call/3` passes on only `plugin_settings`); a write that adds or changes one is refused; import drops a step that sets one, with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
 | `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, access blocks on pipelines, and usage plans: a rate and a quota per caller, assigned to proxy users, issuers and sites (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API. No plan can be created, loosened or assigned; one can be tightened, unassigned and deleted, and stored plans keep limiting |
 | `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
@@ -759,45 +759,52 @@ that table (keep forever), and nothing else removes its rows.
 
 ### `configuration_plugin` — Config surface + runtime
 
-Gates the Configuration plugin (`AlterneraProxy.Plugins.Configuration`, id
-`configuration`): a pipeline step whose settings, read by
-`Plugins.Configuration.Overrides`, are `retry_policy` (disabled | safe |
-idempotent | all_methods), `timeout_ms` (1000–600000) and
-`protocol_preference` (http1 | http2). They replace the tenant's
-`retry_policy`, `read_timeout_ms` and `outbound_protocol_preference` for the
-requests the pipeline matches. Pipelines themselves (matching and the
-Rewrite and Transform plugins) stay free.
+Gates the proxy keys of the Configuration plugin
+(`AlterneraProxy.Plugins.Configuration`, id `configuration`): the fifteen
+settings read by `Plugins.Configuration.Overrides` (`retry_policy`,
+`timeout_ms`, `protocol_preference`, `spool_threshold_bytes`, the recording,
+redaction and `error_detail` keys), which replace or add to tenant settings
+for the requests the pipeline matches. The plugin itself is in every
+edition: it declares no `feature:`, and each proxy key's schema field
+carries `feature: :configuration_plugin` instead. Its `plugins` key (other
+plugins' settings by match) carries none, so a plugin that needs a key is
+usable in every edition that ships it. Pipelines themselves (matching and
+the other plugins) stay free.
 
-**Free tier:** `PluginRegistry.available/0` leaves Configuration out, so the editor's
-Add step picker does not offer it. A stored Configuration step is shown
-read-only with a note and can be removed but not edited. On the request path
-`Pipelines.Runner` skips it as `:unlicensed`, so the forwarders get no
-directives from it.
+**Free tier:** the Add step picker offers Configuration. The editor
+(`ConfigurationEditor`) shows the proxy keys read-only in a disabled
+fieldset under a licence note and ignores a change to one; its Plugin
+settings group stays editable. On the request path `Plugins.Configuration.call/3`
+passes on only the `plugin_settings` directive and names the proxy keys it
+left in its summary (`unlicensed`), so the forwarders get none of them.
 
-**Licensed:** the step is editable; the runner calls it, each step's values
-become directives, `Runner.merge_directives/1` merges them in cascade order
-across the matched pipelines, the last to set a key winning (the innermost;
-the redaction lists are unioned), and the forwarders apply the result per request.
+**Licensed:** every key is editable; each step's values become directives,
+`Runner.merge_directives/1` merges them in cascade order across the matched
+pipelines, the last to set a key winning (the innermost; the redaction lists
+are unioned), and the forwarders apply the result per request.
 
 **Enforcement:**
-- Data layer: `lib/alternera_proxy/pipelines/changes/validate_steps.ex` on
-  every write that changes `steps` (editor, JSON:API, MCP `create_pipeline` /
-  `update_pipeline`, import) — refuses a gated step without the feature unless
-  an identical step is already stored, so a downgraded install can keep or
-  remove one but not add or change one.
-- Import: `lib/alternera_proxy/export_import/importer.ex` drops unlicensed
-  steps and the preview warns about each (`unlicensed_step_warnings/1`).
-- Runtime: `lib/alternera_proxy/pipelines/runner.ex` — `PluginRegistry.licensed?/1`
-  is checked per step in every phase; an unlicensed step is recorded as
-  `:unlicensed` in the execution's `summary.steps`. The forwarders
-  (`H1PoolForwarder`, `H2HolderCodec`) read only the merged directives.
-- UI: `lib/alternera_proxy_web/live/pipelines_live/editor.ex` (read-only
-  unlicensed step) and `index.ex` (`pipeline_steps_badges/1`, a step that is
-  not applied says so).
-- Regression tests: `test/alternera_proxy/pipelines/steps_validation_test.exs`,
+- Data layer: `Pipelines.FlowCheck` (run by
+  `lib/alternera_proxy/pipelines/changes/validate_sections.ex` on every
+  pipeline write: editor, JSON:API, MCP `create_pipeline` /
+  `update_pipeline`, import) refuses a step that sets a field whose own
+  `feature:` is off (`StepKinds.unlicensed_values/2`) unless a stored step of
+  the plugin sets the same values, so a downgraded install can keep a
+  step's proxy keys while changing its `plugins`, or remove them, but not
+  add or change one.
+- Import: `lib/alternera_proxy/export_import/importer.ex` drops a step that
+  sets an unlicensed field and the preview warns about each
+  (`unlicensed_step_warnings/1`).
+- Runtime: `Plugins.Configuration.call/3` checks
+  `Licensing.feature_enabled?(:configuration_plugin)` on every call. The
+  forwarders (`H1PoolForwarder`, `H2HolderCodec`) read only the merged
+  directives.
+- UI: `lib/alternera_proxy_web/live/pipelines_live/plugins/configuration_editor.ex`.
+- Regression tests: `test/alternera_proxy/pipelines/flow_check_licensed_fields_test.exs`,
+  `test/alternera_proxy/plugins/configuration_test.exs` (`describe "licensing"`),
   `test/alternera_proxy/pipelines/runner_test.exs`,
-  `test/alternera_proxy/plugins/configuration/overrides_test.exs`, and the
-  forwarder-level
+  `test/alternera_proxy_web/live/pipelines_live/editor_configuration_plugin_settings_test.exs`,
+  and the forwarder-level
   `test/alternera_proxy/proxy/streaming/h1_pool_forwarder_overrides_test.exs` /
   `h2_holder_codec_overrides_test.exs`.
 
@@ -946,13 +953,13 @@ code before relying on this — enforcement drifts.
 
 > **`configuration_plugin` postdates this audit.** It landed 2026-09-12 as
 > `rule_overrides` (now `configuration_plugin`) with data-layer enforcement from
-> the start. Today `Pipelines.Changes.ValidateSteps` runs on every pipeline
-> write that changes `steps` (editor, JSON:API, MCP, importer), so a
-> Configuration step cannot be added or changed without the feature, and
-> `Pipelines.Runner` skips a stored one as `:unlicensed`. Covered by
-> `test/alternera_proxy/pipelines/steps_validation_test.exs`,
-> `test/alternera_proxy/pipelines/runner_test.exs` and the forwarder override
-> tests; verify against code as with the rest.
+> the start. Since 2026-11-12 it gates the step's proxy keys, not the step:
+> `Pipelines.FlowCheck` runs on every pipeline write (editor, JSON:API, MCP,
+> importer), so a proxy key cannot be added or changed without the feature,
+> and `Plugins.Configuration.call/3` does not pass a stored one on. Covered
+> by `test/alternera_proxy/pipelines/flow_check_licensed_fields_test.exs`,
+> `test/alternera_proxy/plugins/configuration_test.exs` and the forwarder
+> override tests; verify against code as with the rest.
 
 > **`version_history` is read-gated at the data/tool layer.** Version-history
 > *reads* are blocked across UI, MCP, and JSON:API (resource read policy + MCP
@@ -973,7 +980,7 @@ code before relying on this — enforcement drifts.
 | `scheduled_scenarios` | Oban worker gate blocks cron cleanly (manual/webhook/API intentionally free) |
 | `scheduled_pipeline_tests` | Oban worker gate blocks cron cleanly (manual runs, auto-test and setting a schedule intentionally free) |
 | `reverse_proxy` | Data-layer validation on all `ReverseSite` writes (runs pre-auth, under `authorize?: false`) + `ServerCertificate` policy; listeners omitted at boot / SiteCache refuses vhost rows |
-| `configuration_plugin` | `ValidateSteps` change on every `Pipeline` write that changes `steps` (all write paths, runs under `authorize?: false` too) + `Pipelines.Runner` skips the step as `:unlicensed` on the request path |
+| `configuration_plugin` | `Pipelines.FlowCheck` on every pipeline write refuses a new or changed proxy key (a field with `feature: :configuration_plugin`) + `Plugins.Configuration.call/3` passes on only `plugin_settings` on the request path |
 
 ### Leaks found by the audit (now fixed)
 

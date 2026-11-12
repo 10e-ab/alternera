@@ -146,8 +146,9 @@ masked unless the key may see them
 A tool that belongs to a gated feature is refused without it, whatever
 the role: `compile_pipelines` and `activate_compiled_pipelines` with a
 version (`compiled_pipelines`), the variable tools (`variables`), the
-auth-profile tools (`auth_profiles`), a new or changed Configuration
-step in `create_pipeline` or `update_pipeline` (`configuration_plugin`),
+auth-profile tools (`auth_profiles`), a new or changed proxy setting of
+a Configuration step in `create_pipeline` or `update_pipeline`
+(`configuration_plugin`; its `plugins` key is in every edition),
 `add_tenant_member` and `update_member_role` (`multi_tenant`), the
 version tools (`version_history`), the server-certificate tools with
 `create_reverse_site` and `update_reverse_site` (`reverse_proxy`) and
