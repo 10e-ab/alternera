@@ -19,7 +19,10 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   on the same exchange.
 
   A called pipeline's own calls give rows too, at any depth, each under
-  the calling step of the pipeline that made it.
+  the calling step of the pipeline that made it. A row is failed when its
+  call's entry carries an error or a step of the call failed: a failure
+  deeper down is the error of every calling step it rose through
+  (`Runner`), so it fails each of their rows; one a Try caught does not.
 
   The row is its caller's with the callee's id, revision, steps, outcome
   and error, and `called_by` in its summary: `pipeline_id`, `step_id` and
