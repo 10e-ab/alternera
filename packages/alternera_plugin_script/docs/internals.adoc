@@ -351,9 +351,12 @@ message, status}`; a record script's keeps its type and message only)
 and `stream` (it does nothing: the line is read from the text,
 `Reads.stream/1`), and the `json` and `xml` tables; the `store` table
 (`Script.StoreApi.install/1`; a read from a store marked secret sets a
-private flag that `call/5` returns as `{:secret_read, result}` around
-the result, and `Plugins.Script` then marks every place the step writes
-secret in its summary); `now`, `time.add`, `uuid` and `random.*`
+private flag that `call/5` and a held record run return as
+`{:secret_read, result}` around the result, and `Plugins.Script` then
+marks every place the step writes secret in its summary; the texts it
+read are kept beside the flag, and a failure after such a read has its
+Lua error text withheld by `error_message/2` and any other message
+scrubbed of those texts by `StoreApi.scrub/2`); `now`, `time.add`, `uuid` and `random.*`
 (`Script.Helpers.install/1`: the clock and IDs `os` would have given,
 drawing from the call process's `:rand` generator, or from the
 `:exsss` state `random.seed/1` keeps under a private key, reset per call

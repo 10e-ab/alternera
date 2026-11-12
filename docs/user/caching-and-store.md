@@ -108,6 +108,10 @@ secret store (`store.get`, `store.list` or `store.update`) is recorded
 the same way: since the script may have put the value anywhere, every
 variable, context name and Outer pipeline parameter it wrote, and its
 returned value and named `outputs`, are recorded as
+`[secret store value]`. So is a record script's returned body. If the
+script then fails, its error keeps its type, status and line number,
+but a Lua error's text is withheld, and the message of `fail()` has
+every text it read from a secret store replaced by
 `[secret store value]`. A header or body either step writes is part of
 the exchange and follows the tenant's redaction rules for it, and a
 later step that copies the value somewhere else records the copy as it

@@ -14,6 +14,8 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.ScriptStep
   alias AlterneraProxy.TestHelpers
 
   @request %{
@@ -155,5 +157,150 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
     assert StepVars.shown(%{"tok" => @secret}, t, :unmasked, marks) == %{
              "tok" => StepVars.secret_placeholder()
            }
+  end
+
+  describe "a script that fails after reading a secret store" do
+    test "a Lua error's message is withheld, its line kept, in the record and the log",
+         %{tenant: t} do
+      source = """
+      local v = store.get("tokens", "partner")
+      error("rejected " .. v)
+      """
+
+      pipeline =
+        %{id: "p", name: "p", tenant_id: t}
+        |> Map.merge(
+          Runner.prepare(%{on_receive: [script("s", source, [])]}, %{
+            tenant_id: t,
+            pipeline_id: "p"
+          })
+        )
+
+      {result, log} = with_log(fn -> Runner.run_request(pipeline, @request) end)
+
+      assert result.status == :error
+      assert result.error.type == "script_error"
+      refute result.error.message =~ @secret
+      assert result.error.message =~ "line 2"
+      assert result.error.message =~ "secret store"
+      refute inspect(recorded(result, t), limit: :infinity, printable_limit: :infinity) =~ @secret
+      refute log =~ @secret
+    end
+
+    test "fail()'s own message is kept, with the values read replaced", %{tenant: t} do
+      source = """
+      local v = store.get("tokens", "partner")
+      fail("unauthorized", "token " .. v .. " was refused", 401)
+      """
+
+      result = run(t, [script("s", source, [])])
+
+      assert result.error.type == "unauthorized"
+      assert result.error.status == 401
+      assert result.error.message == "token #{StepVars.secret_placeholder()} was refused"
+    end
+
+    test "a failure with no secret read keeps its message", %{tenant: t} do
+      source = """
+      local v = store.get("plain", "partner")
+      error("rejected " .. v)
+      """
+
+      result = run(t, [script("s", source, [])])
+      assert result.error.message =~ "rejected visible"
+    end
+  end
+
+  describe "a record script that reads a secret store" do
+    @records_context %{
+      pipeline_id: "00000000-0000-0000-0000-000000000001",
+      pipeline_name: "records",
+      step: 0,
+      phase: :response_body,
+      content_type: "application/json"
+    }
+
+    defp records_opts(source, extra \\ %{}),
+      do:
+        ScriptStep.init!(
+          Map.merge(
+            %{"direction" => "response", "language" => "lua", "source" => source},
+            extra
+          )
+        )
+
+    test "held: the body it returns is marked secret", %{tenant: t} do
+      source = """
+      function each(r)
+        return obj("id", r.id, "token", store.get("tokens", "partner"))
+      end
+      """
+
+      context = Map.put(@records_context, :tenant_id, t)
+
+      assert {:ok, out, summary} =
+               ScriptStep.run(~s([{"id":1}]), records_opts(source), context)
+
+      assert out =~ @secret
+      assert summary.secret_outputs
+      assert summary.header_outputs["body"] == StepVars.secret_mark()
+    end
+
+    test "held: a read in tail is seen too", %{tenant: t} do
+      source = """
+      stream { from = "items" }
+      function each(r) return r end
+      function tail(t, stats) return obj("token", store.get("tokens", "partner")) end
+      """
+
+      context = Map.put(@records_context, :tenant_id, t)
+
+      assert {:ok, out, summary} =
+               ScriptStep.run(~s({"items":[{"id":1}],"after":1}), records_opts(source), context)
+
+      assert out =~ @secret
+      assert summary.header_outputs["body"] == StepVars.secret_mark()
+    end
+
+    test "held: an error after the read withholds its message", %{tenant: t} do
+      source = """
+      function each(r)
+        error("bad " .. store.get("tokens", "partner"))
+      end
+      """
+
+      context = Map.put(@records_context, :tenant_id, t)
+
+      {result, log} =
+        with_log(fn -> ScriptStep.run(~s([{"id":1}]), records_opts(source), context) end)
+
+      assert {:error, :script_error, message} = result
+      refute message =~ @secret
+      assert message =~ "line 2"
+      refute log =~ @secret
+    end
+
+    test "streamed: an error after the read withholds its message", %{tenant: t} do
+      source = """
+      function each(r)
+        if r.bad then error("bad " .. store.get("tokens", "partner")) end
+        return r
+      end
+      """
+
+      context = Map.put(@records_context, :tenant_id, t)
+      {:ok, _first, state} = ScriptStep.stream_init(records_opts(source), context)
+
+      {result, log} =
+        with_log(fn ->
+          with {:ok, _out, state} <- Script.stream_chunk(~s([{"ok":1},{"bad":true}]), state),
+               do: Script.stream_finish(state)
+        end)
+
+      assert {:error, :script_error, message} = result
+      refute message =~ @secret
+      assert message =~ "line 2"
+      refute log =~ @secret
+    end
   end
 end

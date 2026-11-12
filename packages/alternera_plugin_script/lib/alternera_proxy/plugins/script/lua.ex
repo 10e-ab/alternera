@@ -614,15 +614,20 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   """
   @spec call_tail(records(), term(), map()) ::
           {:ok, :drop | term()} | {:error, {atom(), String.t()}} | :memory_limit
-  def call_tail(%{tail: nil}, _object, _stats), do: {:ok, :drop}
+  def call_tail(records, object, stats) do
+    with {:ok, out, _st} <- run_tail(records, object, stats), do: {:ok, out}
+  end
 
-  def call_tail(%{tail: tail_fn} = records, object, stats) do
+  # `call_tail/3` with the state after it.
+  defp run_tail(%{tail: nil} = records, _object, _stats), do: {:ok, :drop, records.st}
+
+  defp run_tail(%{tail: tail_fn} = records, object, stats) do
     # The keys before the array, as `head` got them, when the setup had
     # them: a third argument a script may take.
     args = [object, json_object(stats)] ++ List.wrap(records.head_object)
 
-    with {:ok, out, _st} <- call_hook(records, tail_fn, "tail", args),
-         do: {:ok, omitted(out, records)}
+    with {:ok, out, st} <- call_hook(records, tail_fn, "tail", args),
+         do: {:ok, omitted(out, records), st}
   catch
     {:too_large, _cap} -> :memory_limit
   end
@@ -650,14 +655,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       {:ok, _nothing, st} ->
         {:ok, :drop, st}
 
-      {:lua_error, {:unresolved_variable, message}, _st} ->
-        {:error, {:unresolved_variable, message}}
+      {:lua_error, {:unresolved_variable, message}, st} ->
+        {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
 
-      {:lua_error, {:script_fail, type, message, status}, _st} ->
-        {:error, {:script_fail, type, message, status}}
+      {:lua_error, {:script_fail, type, message, status}, st} ->
+        {:error, {:script_fail, type, StoreApi.scrub(message, st), status}}
 
-      {:lua_error, {:store_error, type, message}, _st} ->
-        {:error, {:store_error, type, message}}
+      {:lua_error, {:store_error, type, message}, st} ->
+        {:error, {:store_error, type, StoreApi.scrub(message, st)}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
@@ -714,13 +719,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     with {:ok, body} <- held_array(Map.get(message, :body)),
          env = Map.put(env, own, Map.put(message, :body, nil)),
          {:ok, records} <- setup_records(prepared, env, max_string_bytes),
-         {:ok, outputs, _records} <- call_each(records, body) do
+         {:ok, outputs, records} <- call_each(records, body) do
       kept = Enum.reject(outputs, &(&1 == :dropped))
       json = IO.iodata_to_binary(["[", Enum.intersperse(kept, ","), "]"])
 
       {:ok,
        {:records, json, %{records: length(outputs), dropped: length(outputs) - length(kept)}},
        {:encoded, :json, Map.get(message, :content_type)}}
+      |> with_secret_read(records.st)
     end
   end
 
@@ -739,7 +745,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
          {:ok, outputs, records} <- call_each(records, elements),
          kept = Enum.reject(outputs, &(&1 == :dropped)),
          stats = %{"records" => length(outputs), "dropped" => length(outputs) - length(kept)},
-         {:ok, tail_out} <- held_tail(records, "tail" in hooks, tail, path, stats),
+         {:ok, tail_out, st} <- held_tail(records, "tail" in hooks, tail, path, stats),
          as = Map.get(env, :records_as),
          {:ok, head} <- framed(records.head_out, prefix, path, :head, as),
          {:ok, foot} <- framed(tail_out, tail, path, :tail, as) do
@@ -755,6 +761,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
           else: counts
 
       {:ok, {:records, json, counts}, {:encoded, :json, Map.get(message, :content_type)}}
+      |> with_secret_read(st)
     end
   end
 
@@ -773,11 +780,12 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     end
   end
 
-  defp held_tail(_records, false, _tail, _path, _stats), do: {:ok, :drop}
+  # `{:ok, out, st}`: the state after `tail`, which may have read a store.
+  defp held_tail(records, false, _tail, _path, _stats), do: {:ok, :drop, records.st}
 
   defp held_tail(records, true, tail, path, stats) do
     with {:ok, %{tail_object: object}} <- hook_object(%{}, true, :tail_object, tail, path),
-         do: call_tail(records, object, stats)
+         do: run_tail(records, object, stats)
   end
 
   @doc """
@@ -863,12 +871,13 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp run_xml_records(prepared, env, max_string_bytes, pieces, content_type) do
     with {:ok, elements} <- xml_records(pieces),
          {:ok, records} <- setup_records(prepared, env, max_string_bytes),
-         {:ok, outputs, _records} <- call_each(records, elements) do
+         {:ok, outputs, records} <- call_each(records, elements) do
       xml = pieces |> splice_records(outputs) |> IO.iodata_to_binary()
       dropped = Enum.count(outputs, &(&1 == :dropped))
 
       {:ok, {:records, xml, %{records: length(outputs), dropped: dropped}},
        {:encoded, :xml, content_type}}
+      |> with_secret_read(records.st)
     end
   end
 
@@ -965,14 +974,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         output = encode_record(records.format, value, st, markers, max, records.omit)
         call_each(%{records | st: st}, rest, [output | outputs])
 
-      {:lua_error, {:unresolved_variable, message}, _st} ->
-        {:error, {:unresolved_variable, message}}
+      {:lua_error, {:unresolved_variable, message}, st} ->
+        {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
 
-      {:lua_error, {:script_fail, type, message, status}, _st} ->
-        {:error, {:script_fail, type, message, status}}
+      {:lua_error, {:script_fail, type, message, status}, st} ->
+        {:error, {:script_fail, type, StoreApi.scrub(message, st), status}}
 
-      {:lua_error, {:store_error, type, message}, _st} ->
-        {:error, {:store_error, type, message}}
+      {:lua_error, {:store_error, type, message}, st} ->
+        {:error, {:store_error, type, StoreApi.scrub(message, st)}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
@@ -1091,14 +1100,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         |> with_outputs(st, markers, max_string_bytes)
         |> with_secret_read(st)
 
-      {:lua_error, {:unresolved_variable, message}, _st} ->
-        {:error, {:unresolved_variable, message}}
+      {:lua_error, {:unresolved_variable, message}, st} ->
+        {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
 
-      {:lua_error, {:script_fail, type, message, status}, _st} ->
-        {:error, {:script_fail, type, message, status}}
+      {:lua_error, {:script_fail, type, message, status}, st} ->
+        {:error, {:script_fail, type, StoreApi.scrub(message, st), status}}
 
-      {:lua_error, {:store_error, type, message}, _st} ->
-        {:error, {:store_error, type, message}}
+      {:lua_error, {:store_error, type, message}, st} ->
+        {:error, {:store_error, type, StoreApi.scrub(message, st)}}
 
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
@@ -1157,7 +1166,13 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     do: result(value, content_type, st, markers)
 
   # A run that read a value from a store marked secret says so around its
-  # result (`StoreApi.secret_read?/1`); a failure carries no values.
+  # result (`StoreApi.secret_read?/1`). A failure carries no values; the
+  # message of one the proxy found in the result is scrubbed of what the
+  # run read (`StoreApi.scrub/2`), a Lua error's was already withheld
+  # (`error_message/2`).
+  defp with_secret_read({:error, {:result, message}}, st),
+    do: {:error, {:result, StoreApi.scrub(message, st)}}
+
   defp with_secret_read({:error, _reason} = error, _st), do: error
   defp with_secret_read(:memory_limit, _st), do: :memory_limit
 
@@ -1318,6 +1333,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
             _error -> inspect(error, limit: 5)
           end
       end
+
+    # After a read from a store marked secret the text is withheld: the
+    # script may have put the value into it in any form (joined, encoded,
+    # quoted by Luerl's own formatting), which no replacement can find.
+    message =
+      if StoreApi.secret_read?(st),
+        do: "the script failed after it read from a secret store, so its message is withheld",
+        else: message
 
     case lua_line(error, st) do
       nil -> message
