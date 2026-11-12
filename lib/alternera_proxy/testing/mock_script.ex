@@ -324,6 +324,10 @@ defmodule AlterneraProxy.Testing.MockScript do
   # `outputs` is a pipeline step's way to hand values on; a mock has
   # nothing to hand them to, and its status and headers come back in the
   # returned table instead.
+  # A mock's script that read a secret store answers with what it built:
+  # the answer is the exchange's response, recorded as any response is.
+  defp settle(response, {:secret_read, result}), do: settle(response, result)
+
   defp settle(_response, {:outputs, _values, _result}),
     do:
       {:error, 500,

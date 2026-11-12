@@ -578,6 +578,58 @@ defmodule AlterneraProxy.Plugins.StoreTest do
       assert summary.header_vars == %{"tok" => StepVars.secret_mark()}
     end
 
+    test "an update on a secret store and a To row to a context name are masked too" do
+      tenant = TestHelpers.create_tenant()
+
+      {:ok, _} =
+        StoreConfig.upsert(tenant.id, "tokens", %{secret: true},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      :ok =
+        Store.put(tenant.id, {:named, "tokens"}, "partner", %{"token" => "s3cr3t"},
+          limits: Store.Limits.new(%{})
+        )
+
+      steps = [
+        step("get", %{
+          "operation" => "get",
+          "store" => "tokens",
+          "key" => "partner",
+          "targets" => [
+            %{"output" => "value", "to" => %{"in" => "context", "name" => "partner_token"}}
+          ]
+        }),
+        step("upd", %{
+          "operation" => "update",
+          "store" => "tokens",
+          "key" => "partner",
+          "mode" => "merge",
+          "value" => %{"rotated" => true},
+          "create_if_missing" => false,
+          "targets" => [
+            %{"output" => "value", "to" => %{"in" => "vars", "name" => "updated"}}
+          ]
+        })
+      ]
+
+      pipeline =
+        %{id: "p", name: "p", tenant_id: tenant.id, context: [%{"name" => "partner_token"}]}
+        |> Map.merge(
+          Runner.prepare(%{on_receive: steps}, %{tenant_id: tenant.id, pipeline_id: "p"})
+        )
+
+      {result, _log} = with_log(fn -> Runner.run_request(pipeline, @request) end)
+
+      mark = StepVars.secret_mark()
+      assert outcome(result, "get").summary.header_vars == %{"context.partner_token" => mark}
+      assert outcome(result, "upd").summary.header_vars == %{"updated" => mark}
+
+      recorded = StepVars.redact_summary(%{steps: result.outcomes}, tenant.id)
+      refute inspect(recorded, limit: :infinity, printable_limit: :infinity) =~ "s3cr3t"
+    end
+
     test "the record keeps a placeholder for marked variables and outputs" do
       entry = %{
         summary: %{

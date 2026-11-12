@@ -3599,7 +3599,9 @@ and a context name of one name keep their own marks.
 `StepVars.context_marks/1` hands a context name's marks to the record
 and the views of the context, and `StepVars.outer_marks/1` an outer
 parameter's to the values the record holds under `Location.outer_key/0`
-and the views that show them. A step's outputs carry marks of their
+and the views that show them; the Changes record (`written`) redacts a
+context name's and an outer parameter's old and new values by the same
+marks. A step's outputs carry marks of their
 own (`header_outputs` in its summary, `StepVars.output_marks/1`): a
 Transform whose source is a header marks its `body` output. The engine collects the marks across all the
 executions of the exchange before it builds any record, since a
@@ -4267,12 +4269,23 @@ failed condition is `false, err`. A real failure raises
 step error of that type. `env_state/4` gives each run
 `%{tenant_id, dry_run?}` through a private slot.
 
-*Secret stores.* A get or a list from a store whose StoreConfig says
-`secret` (`Provisional.Store.secret?/2`) marks the variables its To rows
-write with `"$secret"` (`Provisional.Store.secret_mark/0`) in
-`header_vars` and sets `secret_outputs: true` in its summary. `StepVars` then records and shows
-those variables and the step's `value` output as `[secret store value]`.
-A Lua read is not marked.
+*Secret stores.* A get, a list or an update on a store whose StoreConfig
+says `secret` (`Provisional.Store.secret?/2`) marks the variables,
+context names and outer parameters its To rows write with `"$secret"`
+(`Provisional.Store.secret_mark/0`) in `header_vars`, keyed by
+`Location.mark_key/1`, and sets `secret_outputs: true` in its summary.
+`StepVars` then records and shows those places, their Changes entries
+and the step's `value` output as `[secret store value]`. A Lua
+`store.get`, `store.list` or `store.update` on such a store sets a
+private flag in the Luerl state (`Script.StoreApi.secret_read?/1`,
+reset for every run by `put_access/2`); `Script.Lua` returns the run's
+result as `{:secret_read, result}`, and `Plugins.Script` marks every
+variable, context name and outer parameter its target and To rows
+write, and its `body` and `outputs` outputs (`header_outputs`), the
+same way: the script may have put the value anywhere it writes. A
+header or body either step writes is the exchange's, redacted by the
+tenant's rules for it, not by the mark; and a later step that copies a
+marked value elsewhere does not carry the mark.
 
 *Save warning.* `Changes.ValidateSections` warns about a store that the
 pipeline reads and that no pipeline of the tenant writes and no

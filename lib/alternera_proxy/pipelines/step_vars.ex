@@ -170,6 +170,15 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   defp redact_change_value(value, %{"in" => "vars", "name" => name}, tenant_id, marks),
     do: Map.fetch!(redact_vars_map(%{name => value}, tenant_id, marks), name)
 
+  # A context name and an Outer pipeline parameter by their own marks, as
+  # the entry's `context` and the views do (`context_marks/1`,
+  # `outer_marks/1`).
+  defp redact_change_value(value, %{"in" => "context", "name" => name}, tenant_id, marks),
+    do: Map.fetch!(redact_vars_map(%{name => value}, tenant_id, context_marks(marks)), name)
+
+  defp redact_change_value(value, %{"in" => "outer", "name" => name}, tenant_id, marks),
+    do: Map.fetch!(redact_vars_map(%{name => value}, tenant_id, outer_marks(marks)), name)
+
   defp redact_change_value(value, _at, _tenant_id, _marks), do: value
 
   defp redact_calls(%{calls: calls} = entry, tenant_id, marks) when is_list(calls),
