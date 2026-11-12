@@ -4802,8 +4802,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # The error answer's detail level the exchange's Configuration steps set
-  # so far (`error_detail`, the last to set it winning, `merge_directives/1`), stamped
-  # on a failing step's error so every door's answer to it reads it
+  # so far (`error_detail`, the last to set it winning,
+  # `merge_directives/1`), stamped on a failing step's error so every
+  # door's answer to it reads it
   # (`fail_closed_answer/3`). A failure that already carries one keeps it:
   # a called pipeline's step failing is stamped where it failed, then
   # fails the Call step, and the exchange's directives are the same.
@@ -4956,8 +4957,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_materialized(step, phase, args),
     do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
 
-  # The step's plugin through its adapter (`Plugin.CallAdapter`): its own opts,
-  # and beside them the adapter's data Prepare kept (`step.adapter`).
+  # The step's plugin through its adapter (`Plugin.CallAdapter`): its own
+  # opts, and beside them the adapter's data Prepare kept (`step.adapter`).
   defp run_plugin(step, phase, [arg, opts, context]) do
     CallAdapter.run(step.module, phase, arg, opts, Map.get(step, :adapter), context)
   rescue
