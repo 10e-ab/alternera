@@ -1295,7 +1295,8 @@ refusals today on a proxy user's row and for a trusted issuer's unmapped
 subjects (`CallerLimits.caller_usage/4`, `issuer_subjects/5`), and a
 site's callers refused most in the last hour (`most_refused/3`). A sweep
 every minute drops minute rows older than an hour and hour rows older
-than two days. The quota numbers beside them are `usage/3`'s: the
+than two days. The table holds at most 200,000 rows; past that a refusal
+is answered but not counted, and the sweep logs a warning. The quota numbers beside them are `usage/3`'s: the
 database total plus this node's pending counts. `CallerLimits.reset/3`
 deletes the caller's rows of the current day and month windows and
 forgets the caller's counts on this node (`CallerLimits.forget/3`), then
