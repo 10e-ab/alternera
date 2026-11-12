@@ -28,6 +28,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     AlterneraProxy.Testing.MockScript => [
       {@reads, :analyse, 1},
       {@reads, :reads_body?, 2},
+      {@reads, :tenant_vars?, 1},
       {@sandbox, :run, 4},
       {@settings, :hash, 1}
     ],

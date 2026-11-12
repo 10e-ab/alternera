@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Pipelines.TenantVariablesTest do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
+  alias AlterneraProxy.Pipelines.StepAnalysis
 
   setup do
     tenant = create_tenant()
@@ -209,6 +210,53 @@ defmodule AlterneraProxy.Pipelines.TenantVariablesTest do
       assert error.type == "script_error"
       refute error.message =~ "s3cr3t"
       assert error.message =~ "leak {{secret.TOKEN}}"
+    end
+
+    # The runner loads the tenant's variables only for a script whose text
+    # names `tenant` (`Script.Reads.tenant_vars?/1`, the signature's
+    # `tenant_vars`), not for every Script step.
+    test "a script that never names tenant is not given the variables", %{tenant: tenant} do
+      [plain] = pipeline(tenant, %{on_receive: [script(~s|return "x"|)]}).flow.request
+      refute plain.tenant_vars?
+
+      # Reaching the table without naming it finds no variables: the scope
+      # was never loaded for the step. `_G` is a read the analysis cannot
+      # follow, so the step runs on the request body.
+      hidden = script(~s|return _G["ten" .. "ant"].var("ENV")|, %{"in" => "request_body"})
+      p = pipeline(tenant, %{on_receive: [hidden]})
+      [step] = p.flow.request
+      refute step.tenant_vars?
+
+      %Result{status: :error, error: error} =
+        Runner.run_body([p], :request_body, "x", "text/plain", Runner.exchange(request(tenant)))
+
+      assert error.type == "unresolved_variable"
+    end
+
+    test "a script that names tenant sees the variables, by a name built at run time too",
+         %{tenant: tenant} do
+      for source <- [
+            ~s|local n = "EN" .. "V"\nreturn tenant.var(n)|,
+            ~s|local t = tenant\nreturn t["var"]("ENV")|
+          ] do
+        p = pipeline(tenant, %{on_receive: [script(source)]})
+        [step] = p.flow.request
+        assert step.tenant_vars?, source
+
+        %Result{status: :cont, message: request} = Runner.run_request(p, request(tenant))
+        assert request.headers["X-Out"] == "staging", source
+      end
+
+      # The table reached through an alias may give a secret's stamped
+      # reference, which the exchange's masking must look for.
+      aliased = %{"source" => ~s|local t = tenant\nreturn t["secret"]("TOKEN")|}
+      assert StepAnalysis.secret_references?("script", aliased)
+
+      refute StepAnalysis.secret_references?("script", %{"source" => ~s|return tenant.var("ENV")|})
+
+      # A call on another name does not stand for the alias.
+      shadowed = ~s|local mytenant = {var = print}\nmytenant.var("X")\n| <> aliased["source"]
+      assert StepAnalysis.secret_references?("script", %{"source" => shadowed})
     end
   end
 

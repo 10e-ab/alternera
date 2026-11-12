@@ -68,9 +68,11 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   `pipeline.call(name)` (`run_with_calls/5`) runs a pipeline in the
   process that asked, never in the call process: the call process sends
-  `{:call_pipeline, ref, pid, name}` and waits; the asking process, blocked
-  in its receive for the result, runs the pipeline with the handler it
-  was given and replies `{ref, :call_reply, reply}`. The deadline holds
+  `{:call_pipeline, ref, pid, {name, inputs, scrubbed}}` (`scrubbed`
+  holds what the run read from secret stores so far,
+  `Script.StoreApi.scrubbed/1`) and waits; the asking process, blocked in
+  its receive for the result, runs the pipeline with the handler it was
+  given and replies `{ref, :call_reply, reply}`. The deadline holds
   meanwhile, so a call counts against the step's time, and a call asked
   for after the deadline is refused.
   """
@@ -81,6 +83,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reaper
   alias AlterneraProxy.Plugins.Script.ReaperTable
+
+  require Logger
 
   @timeout_ms 10_000
   @min_heap_floor_words 4_096
@@ -114,12 +118,14 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   end
 
   @typedoc """
-  What runs `pipeline.call(name)`: `run.(name, state, time_left_ms)`
-  returns `{reply, state}` (the call gets the step's time left), the reply `{:ok, env_update}` (the `req`, `res` and `vars` the
-  script reads from then on) or `{:error, message}`.
+  What runs `pipeline.call(name)`:
+  `run.({name, inputs, scrubbed}, state, time_left_ms)` returns
+  `{reply, state}` (the call gets the step's time left), the reply
+  `{:ok, env_update}` (the `req`, `res` and `vars` the script reads from
+  then on) or `{:error, message}`.
   """
   @type calls ::
-          %{run: (String.t(), term(), pos_integer() -> {term(), term()}), state: term()} | nil
+          %{run: (tuple(), term(), pos_integer() -> {term(), term()}), state: term()} | nil
 
   @doc """
   `run/4` with `pipeline.call` served by `calls` (nil: the script has no
@@ -219,7 +225,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
         {killed_verdict(call), calls && calls.state}
 
       {:DOWN, ^monitor, :process, ^worker, reason} ->
-        {{:error, {:crash, crash_message(reason)}}, calls && calls.state}
+        {crash_message(reason), calls && calls.state}
     after
       min(@poll_ms, max(remaining, 0)) -> tick(call, calls, remaining)
     end
@@ -542,7 +548,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
         :ok
 
       {:DOWN, ^worker_monitor, :process, ^worker, reason} ->
-        send(w.caller, {w.ref, {:error, {:crash, crash_message(reason)}}})
+        send(w.caller, {w.ref, crash_message(reason)})
 
       {:DOWN, ^caller_monitor, :process, _caller, _reason} ->
         Process.exit(worker, :kill)
@@ -578,10 +584,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
     end
   catch
     kind, reason ->
-      send(
-        caller,
-        {ref, {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}}
-      )
+      send(caller, {ref, crash(kind, reason, __STACKTRACE__)})
   end
 
   # `snapshot` is the state just after setup, put back every
@@ -653,11 +656,43 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
         {:error, {:lua, message}}
     end
   catch
-    kind, reason -> {:error, {:crash, Exception.format_banner(kind, reason, __STACKTRACE__)}}
+    kind, reason -> crash(kind, reason, __STACKTRACE__)
   end
 
-  defp crash_message({exception, _stacktrace}) when is_exception(exception),
-    do: Exception.message(exception)
+  # The call process ended on what was no Lua error (one the run catches,
+  # `Script.Lua`): a bug of the proxy's, not the script's. The step's error
+  # names the exception and never its message or reason, which may quote
+  # what the process held, a value read from a secret store among them,
+  # with no Luerl state left to scrub it with (`StoreApi.scrub/2`). The log
+  # line says where, by the stack trace's arities, not its arguments.
+  defp crash(kind, reason, stacktrace) do
+    what =
+      case Exception.normalize(kind, reason, stacktrace) do
+        %{__struct__: module} = exception when is_exception(exception) -> inspect(module)
+        _reason -> to_string(kind)
+      end
 
-  defp crash_message(reason), do: inspect(reason, limit: 5)
+    Logger.error(
+      "A Script call process crashed (#{what}); its message is not kept, " <>
+        "since it may quote values the script read:\n" <>
+        Exception.format_stacktrace(arities(stacktrace))
+    )
+
+    {:error, {:crash, "the script process crashed (#{what})"}}
+  end
+
+  defp crash_message({exception, stacktrace}) when is_exception(exception),
+    do: crash(:error, exception, stacktrace)
+
+  defp crash_message(reason), do: crash(:exit, reason, [])
+
+  defp arities(stacktrace) do
+    Enum.map(stacktrace, fn
+      {module, function, args, location} when is_list(args) ->
+        {module, function, length(args), location}
+
+      entry ->
+        entry
+    end)
+  end
 end

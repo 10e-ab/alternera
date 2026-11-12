@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Plugin.Signature do
   write of its kind, masking covers the part, and it is never a place a
   step writes to. The schema derivation stays exact.
 
-  Two flags say what no entry can. `reads_any: true` is a step that may
+  Three flags say what no entry can. `reads_any: true` is a step that may
   read anything of the exchange, beyond the places its reads name: a
   script whose text reaches the exchange as a whole (Script's `req`,
   `vars` and `steps` tables). It reads the view itself
@@ -66,8 +66,13 @@ defmodule AlterneraProxy.Plugin.Signature do
   resolves for it (a script naming `tenant.secret`): what it writes may
   then hold a stamped reference, so the recording's masking scans the
   parts it writes (`secret_references?/1` of a `call/3` plugin answers
-  it). Both are false unless `signature/2` sets them, and it may not
-  clear one the derivation set.
+  it). `tenant_vars: true` is a step that reads the tenant's variables by
+  a name no template shows (a script's `tenant.var(name)`), so the runner
+  loads the tenant's variable scope for it, as it does for a step whose
+  templates name a variable; a plugin whose every step does says
+  `tenant_vars: true` to `use AlterneraProxy.Plugin` instead. Each is false
+  unless `signature/2` sets it, and it may not clear one the derivation
+  set.
   """
 
   alias AlterneraProxy.Plugin.Location
@@ -87,7 +92,8 @@ defmodule AlterneraProxy.Plugin.Signature do
           writes: [entry()],
           templates: [template()],
           reads_any: boolean(),
-          secret_references: boolean()
+          secret_references: boolean(),
+          tenant_vars: boolean()
         }
 
   defstruct direction: nil,
@@ -95,7 +101,8 @@ defmodule AlterneraProxy.Plugin.Signature do
             writes: [],
             templates: [],
             reads_any: false,
-            secret_references: false
+            secret_references: false,
+            tenant_vars: false
 
   # The kinds a part entry may name: those whose places have names. A
   # `reads_any` step may read a whole part of the step outputs too.
@@ -133,7 +140,7 @@ defmodule AlterneraProxy.Plugin.Signature do
         {:error, "signature/2 may only add to the derived signature, never remove from it"}
 
       cleared?(derived, extended) ->
-        {:error, "signature/2 may not clear reads_any or secret_references"}
+        {:error, "signature/2 may not clear reads_any, secret_references or tenant_vars"}
 
       not extended.reads_any and Enum.any?(extended.reads, &part_entry?/1) ->
         {:error,
@@ -163,7 +170,8 @@ defmodule AlterneraProxy.Plugin.Signature do
   defp cleared?(derived, extended),
     do:
       (derived.reads_any and not extended.reads_any) or
-        (derived.secret_references and not extended.secret_references)
+        (derived.secret_references and not extended.secret_references) or
+        (derived.tenant_vars and not extended.tenant_vars)
 
   defp bad_part?(%{location: %{in: kind, name: :any}}, kinds), do: kind not in kinds
   defp bad_part?(_entry, _kinds), do: false

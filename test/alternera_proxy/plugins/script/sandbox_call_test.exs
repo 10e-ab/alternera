@@ -34,6 +34,28 @@ defmodule AlterneraProxy.Plugins.Script.SandboxCallTest do
     for {:process, monitored} <- monitors, do: monitored
   end
 
+  # A crash of the call process outside the Lua run is the proxy's bug; its
+  # message may quote what the process held (a value read from a secret
+  # store), so the step's error names the exception only.
+  test "a crash names its exception, never the values it carries" do
+    import ExUnit.CaptureLog
+
+    # A step's outputs that are no map: building the run's `steps` table in
+    # the call process raises with them in the message.
+    env = Map.put(@env, :steps, %{"s" => "s3cr3t-partner-token"})
+    AlterneraProxy.LogLevelHelpers.raise_module_level(Sandbox, :error)
+    source = ~s(return "x")
+
+    {result, log} =
+      with_log(fn -> Sandbox.run(source, Settings.hash(source), env, timeout_ms: 1_000) end)
+
+    assert {:error, {:crash, message}} = result
+    assert message =~ ~r/^the script process crashed \(.+\)$/
+    refute message =~ "s3cr3t"
+    refute log =~ "s3cr3t"
+    assert log =~ "Script call process crashed"
+  end
+
   test "a result comes back with nothing left behind" do
     assert {:ok, "done", _type} = run(~s(return "done"), timeout_ms: 1_000)
     assert Process.info(self(), :messages) == {:messages, []}

@@ -424,10 +424,12 @@ at compile time), kept in `__call__/0`'s `traits` when true
 * `writes_url: true` (`writes_url?`): the step may write the request's
   URL (<<plugin-sdk-call-shape>>) (Rewrite);
 * `tenant_vars: true` (`tenant_vars?`): the runner puts the tenant's
-  variables in the step's context even when no template of its settings
-  references one, for a step that resolves them from text it reads at run
-  time (Script). A step whose templates reference a tenant variable gets
-  them without it.
+  variables in the context of every step of the plugin, even when no
+  template of its settings references one, for a step that resolves them
+  from text it reads at run time. A plugin that can tell per step says so
+  in its signature instead (`Signature`'s `tenant_vars`, Script's when
+  its source names `tenant`). A step whose templates reference a tenant
+  variable gets them without either.
 
 `Shape.requirements/3` and `Shape.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.

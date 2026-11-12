@@ -30,6 +30,15 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
   @secret "s3cr3t-partner-token"
 
   setup do
+    # The suite logs at :none; the log lines the refutes below read are
+    # the Script step's warnings and the call process's crash report.
+    AlterneraProxy.LogLevelHelpers.raise_module_level(AlterneraProxy.Plugins.Script, :warning)
+
+    AlterneraProxy.LogLevelHelpers.raise_module_level(
+      AlterneraProxy.Plugins.Script.Sandbox,
+      :error
+    )
+
     tenant = TestHelpers.create_tenant()
 
     {:ok, _} =
@@ -384,6 +393,156 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
       assert {:error, :script_error, message} = result
       refute message =~ @secret
       assert message =~ "line 2"
+      refute log =~ @secret
+    end
+  end
+
+  describe "a value read from a secret store that the proxy cannot encode" do
+    @bytes_context %{
+      pipeline_id: "00000000-0000-0000-0000-000000000001",
+      pipeline_name: "records",
+      step: 0,
+      phase: :response_body,
+      content_type: "application/json"
+    }
+
+    # The secret's bytes as `inspect/1` writes a binary that is not UTF-8.
+    defp quoted_bytes, do: @secret |> :binary.bin_to_list() |> Enum.take(6) |> Enum.join(", ")
+
+    defp refute_quoted(term, log) do
+      text = inspect(term, limit: :infinity, printable_limit: :infinity) <> log
+      refute text =~ @secret
+      refute text =~ quoted_bytes()
+    end
+
+    test "held: each returning it with a byte that is not UTF-8", %{tenant: t} do
+      source = """
+      function each(r)
+        return obj("t", store.get("tokens", "partner") .. "\\255")
+      end
+      """
+
+      context = Map.put(@bytes_context, :tenant_id, t)
+
+      {result, log} =
+        with_log(fn -> ScriptStep.run(~s([{"id":1}]), records_opts(source), context) end)
+
+      assert {:error, :invalid_result, message} = result
+      assert message =~ "invalid byte 0xFF"
+      refute_quoted(result, log)
+    end
+
+    test "streamed: each returning it with a byte that is not UTF-8", %{tenant: t} do
+      source = """
+      function each(r)
+        return obj("t", store.get("tokens", "partner") .. "\\255")
+      end
+      """
+
+      context = Map.put(@bytes_context, :tenant_id, t)
+      {:ok, _first, state} = ScriptStep.stream_init(records_opts(source), context)
+
+      {result, log} =
+        with_log(fn ->
+          with {:ok, _out, state} <- CallAdapter.stream_chunk(~s([{"id":1}]), state),
+               do: CallAdapter.stream_finish(state)
+        end)
+
+      assert {:error, :invalid_result, _message} = result
+      refute_quoted(result, log)
+    end
+
+    test "held and streamed: tail returning it fails the step, quoting nothing", %{tenant: t} do
+      source = """
+      stream { from = "items" }
+      function each(r) return r end
+      function tail(o, stats) return obj("t", store.get("tokens", "partner") .. "\\255") end
+      """
+
+      body = ~s({"items":[{"id":1}],"after":1})
+      context = Map.put(@bytes_context, :tenant_id, t)
+
+      {held, log} = with_log(fn -> ScriptStep.run(body, records_opts(source), context) end)
+      assert {:error, :invalid_result, message} = held
+      assert message =~ "tail returned what JSON cannot hold"
+      refute_quoted(held, log)
+
+      {:ok, _first, state} = ScriptStep.stream_init(records_opts(source), context)
+
+      {streamed, log} =
+        with_log(fn ->
+          with {:ok, _out, state} <- CallAdapter.stream_chunk(body, state),
+               do: CallAdapter.stream_finish(state)
+        end)
+
+      assert {:error, :invalid_result, _message} = streamed
+      refute_quoted(streamed, log)
+    end
+
+    test "head returning it fails the step, quoting nothing", %{tenant: t} do
+      source = """
+      stream { from = "items" }
+      function each(r) return r end
+      function head(o) return obj("t", store.get("tokens", "partner") .. "\\255") end
+      """
+
+      context = Map.put(@bytes_context, :tenant_id, t)
+
+      {held, log} =
+        with_log(fn ->
+          ScriptStep.run(~s({"before":1,"items":[{"id":1}]}), records_opts(source), context)
+        end)
+
+      assert {:error, :invalid_result, message} = held
+      assert message =~ "head returned what JSON cannot hold"
+      refute_quoted(held, log)
+    end
+
+    test "without a secret read the message still quotes the string", %{tenant: t} do
+      source = """
+      stream { from = "items" }
+      function each(r) return r end
+      function tail(o, stats) return obj("t", "plain\\255") end
+      """
+
+      context = Map.put(@bytes_context, :tenant_id, t)
+
+      assert {:error, :invalid_result, message} =
+               ScriptStep.run(~s({"items":[{"id":1}],"after":1}), records_opts(source), context)
+
+      assert message =~ "invalid byte 0xFF in <<112, 108, 97, 105, 110, 255>>"
+    end
+  end
+
+  describe "a pipeline.call after a secret store read" do
+    test "the called pipeline's failure is scrubbed of what the script read", %{tenant: t} do
+      source = """
+      local v = store.get("tokens", "partner")
+      return pipeline.call(v)
+      """
+
+      {result, log} =
+        with_log(fn ->
+          pipeline =
+            %{id: "p", name: "p", tenant_id: t}
+            |> Map.merge(
+              Runner.prepare(
+                %{
+                  on_receive: [
+                    script("s", source, [row("body", %{"in" => "vars", "name" => "v"})])
+                  ]
+                },
+                %{tenant_id: t, pipeline_id: "p"}
+              )
+            )
+
+          Runner.run_request(pipeline, @request)
+        end)
+
+      assert result.error.type == "not_found"
+      assert result.error.message =~ StepVars.secret_placeholder()
+      refute inspect(result.error) =~ @secret
+      refute inspect(recorded(result, t), limit: :infinity, printable_limit: :infinity) =~ @secret
       refute log =~ @secret
     end
   end

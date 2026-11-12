@@ -190,7 +190,7 @@ defmodule AlterneraProxy.Testing.MockScript do
       context: %{},
       error: nil,
       # Loaded per serve, so only for a script that names `tenant`.
-      tenant_vars: if(String.contains?(source, "tenant."), do: TenantVars.scope(tenant_id, nil)),
+      tenant_vars: if(Reads.tenant_vars?(source), do: TenantVars.scope(tenant_id, nil)),
       allow_secret?: true,
       store: if(is_binary(tenant_id), do: %{tenant_id: tenant_id, dry_run?: dry_run?})
     }
