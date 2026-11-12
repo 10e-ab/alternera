@@ -160,6 +160,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   end
 
   @doc false
+  # True unless `owner` was marked unreachable (`fall_back/2`) less than
+  # @unreachable_ms ago: no mark, or an expired one, means try it again.
   @spec reachable?(node()) :: boolean()
   def reachable?(owner) do
     case :ets.lookup(@unreachable, owner) do

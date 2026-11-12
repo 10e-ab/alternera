@@ -9,7 +9,10 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Refusals do
   `{{:minute, tenant_id, bucket, caller_key, minute}, count}`, where `hour`
   and `minute` are wall-clock UTC Unix seconds at the start of the hour or
   minute, so that nodes' rows line up. A sweep every minute drops minute
-  rows older than an hour and hour rows of days before yesterday.
+  rows older than an hour and hour rows older than two days. The table
+  holds at most 200,000 rows: past that (a flood of refused addresses,
+  each a caller of its own) refusals are still answered but not counted
+  until a sweep makes room, which the sweep logs.
 
   The process joins the `:pg` group `:refusals` of the scope
   `:alternera_caller_limits` (`pg_child_spec/0`, started before it), and
@@ -28,6 +31,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Refusals do
   @scope :alternera_caller_limits
   @group :refusals
   @sweep_ms 60_000
+  @max_rows 200_000
   @call_timeout_ms 2_000
 
   @doc false
@@ -48,6 +52,14 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Refusals do
   def record(result, key, now_s \\ System.os_time(:second))
 
   def record({:refuse, _reason, _retry_ms, _fields}, {tenant_id, bucket, caller_key}, now_s) do
+    if :ets.info(@table, :size) < @max_rows,
+      do: count(tenant_id, bucket, caller_key, now_s),
+      else: :ok
+  end
+
+  def record(_result, _key, _now_s), do: :ok
+
+  defp count(tenant_id, bucket, caller_key, now_s) do
     hour = {:hour, tenant_id, bucket, caller_key, now_s - rem(now_s, 3600)}
     minute = {:minute, tenant_id, bucket, caller_key, now_s - rem(now_s, 60)}
     :ets.update_counter(@table, hour, {2, 1}, {hour, 0})
@@ -58,8 +70,6 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Refusals do
     # is still answered; only its count for the usage view is lost.
     ArgumentError -> :ok
   end
-
-  def record(_result, _key, _now_s), do: :ok
 
   @doc """
   Refusals since the start of today (UTC) in `tenant_id`, per caller key,
@@ -187,6 +197,13 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Refusals do
 
   @impl GenServer
   def handle_info(:sweep, state) do
+    if :ets.info(@table, :size) >= @max_rows do
+      Logger.warning(
+        "[CallerLimits.Refusals] the refusal counts are full (#{@max_rows} rows); " <>
+          "refusals were not counted for the usage view until this sweep"
+      )
+    end
+
     sweep()
     schedule_sweep()
     {:noreply, state}
