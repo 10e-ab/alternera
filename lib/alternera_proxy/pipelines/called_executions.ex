@@ -139,8 +139,16 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
       _none ->
         case Enum.find(RecordedCalls.nested(entry), &(to_string(field(&1, :outcome)) == "failed")) do
           nil -> nil
-          step -> "step #{field(step, :id) || field(step, :plugin)}: #{field(step, :error)}"
+          step -> "step #{field(step, :id) || field(step, :plugin)}: #{failure(step)}"
         end
+    end
+  end
+
+  # A failed step records its error; one that records none still failed.
+  defp failure(step) do
+    case field(step, :error) do
+      error when is_binary(error) and error != "" -> error
+      _none -> "failed"
     end
   end
 

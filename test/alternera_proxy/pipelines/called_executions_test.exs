@@ -120,6 +120,15 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
     assert data.error_message == "step boom: bad"
   end
 
+  test "a failed step that recorded no error still says it failed" do
+    assert [%{execution_data: data}] =
+             CalledExecutions.rows([
+               row([call("implementation/0", @callee, [step("boom", "failed")])])
+             ])
+
+    assert data.error_message == "step boom: failed"
+  end
+
   test "a failure deeper down fails each row it bubbled up through" do
     # A callee's failure is its calling step's (`Runner`, FR-072): the
     # inner Call's entry carries the error, and so does the outer's.
