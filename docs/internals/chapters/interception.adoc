@@ -3754,11 +3754,17 @@ Transform action values and Script literal names on either side, since
 what they write may feed a Request step and goes to the client as
 `{{secret.NAME}}` otherwise, Request URL path and query and header values), `:plain` for
 one that certainly reaches the client or an error (response-side
-rewrites, Respond, Fail). Script is declared `tenant_vars: true` (its
-`tenant_vars?` flag), and its signature lists the literal names of its
-`tenant.var`/`tenant.secret` calls as templates for the save check.
-`Prepare`'s `prepare_loaded/6` marks a step `tenant_vars?` when its settings
-hold a reference or its plugin's flag is true.
+rewrites, Respond, Fail). A Script's signature lists the literal names
+of its `tenant.var`/`tenant.secret` calls as templates for the save
+check, and sets `tenant_vars` (`Plugin.Signature`) when its text names
+`tenant` at all (`Script.Reads.tenant_vars?/1`), for a name built at run
+time or the table reached through an alias. `Prepare`'s
+`prepare_loaded/6` marks a step `tenant_vars?` when its settings hold a
+reference, its plugin says `tenant_vars: true` for every step, or its
+signature sets `tenant_vars`; a step that is not `tenant_vars?` gets no
+scope and costs no ETS read. A script that reaches the table without
+naming it (`_G["ten" .. "ant"]`) finds no variables, and its call fails
+`unresolved_variable`.
 
 *Resolution.* `run_step` puts `TenantVars.scope(tenant_id,
 TenantVars.environment(pipeline))` in the context of a `tenant_vars?`
@@ -4346,10 +4352,37 @@ type once the set is dropped, becomes `failed`, the type's default
 (`Script.StoreApi.scrub_type/2`): a type is matched by name and cannot
 hold the placeholder. That covers the step's error, the
 execution record, the error answer and the Script step's log line,
-which all carry the same message. A header or body either step writes
-is the exchange's, redacted by the tenant's rules for it, not by the
-mark; and a later step that copies a marked value elsewhere does not
-carry the mark.
+which all carry the same message.
+
+Three more failures are built where no scrub reaches by itself, and
+each is handled where the run's state still is. A record script's
+`each`, `head` or `tail` that returns what JSON cannot write (a string
+that is not UTF-8) fails `invalid_result` in the call process, with the
+state after that call (`Script.Lua.record_output/3`,
+`hook_output/3`); `head` and `tail` are checked there because the frame
+around the array is written later, by a streamed body's filter in the
+process that runs the step. After a secret read the message names the
+byte and quotes nothing (`encode_failure/2`): Jason quotes the whole
+string, as a list of bytes when it is not UTF-8, which the replacement
+cannot find. A `pipeline.call` sends what the run has read so far with
+the call (`StoreApi.scrubbed/1`, `{:call_pipeline, ref, pid, {name,
+inputs, scrubbed}}`), and the step scrubs the called pipeline's failure
+with it (`StoreApi.scrub_with/2`, `scrub_type_with/2`) before it
+becomes the step's error, since the script may have passed the value on
+in the name or the inputs. A crash of the call process outside the Lua
+run (`Script.Sandbox`'s `crash/3`) is a proxy bug, with no state left to
+scrub with: the step's error names only the exception (`the script
+process crashed (MatchError)`), and the log line gives the stack trace
+by arity, never its arguments or the exception's message.
+
+A header or body either step writes is the exchange's, redacted by the
+tenant's rules for it, not by the mark. A later step that copies a
+marked value elsewhere does not carry the mark: the mark is the reading
+step's account of what it wrote, and following a value through the
+steps that read it would mean every step marking what it writes from
+what it read, which no plugin's contract says. The same holds for a
+called pipeline the script passed the value to as an input: the
+callee's steps record their own inputs and writes.
 
 *Save warning.* `Changes.ValidateSections` warns about a store that the
 pipeline reads and that no pipeline of the tenant writes and no

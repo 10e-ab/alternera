@@ -431,7 +431,9 @@ defmodule AlterneraProxy.Plugin do
   and puts them in the context as `:tenant_vars` (and on the view as
   `tenant_vars`, for `Plugin.Template.resolve/3`). A step that reads
   variables by a name it only knows when it runs (a script's
-  `tenant.var/1`) says so with `tenant_vars: true`.
+  `tenant.var/1`) says so in its signature (`Plugin.Signature`'s
+  `tenant_vars`), or, for every step of the plugin, with
+  `tenant_vars: true`.
 
   The optional `exchange_templates/1` lists, for the stored settings, the
   texts the step resolves with `Plugin.Template.resolve/3`, each with a

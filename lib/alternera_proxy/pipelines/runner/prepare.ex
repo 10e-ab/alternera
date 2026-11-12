@@ -1281,8 +1281,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # body as it passes (`plan_body/3`).
             streams?: StepKinds.streams(module, opts),
             # Whether the step reads the tenant's variables: a reference in
-            # a setting that takes one, or a name only known at run time.
-            tenant_vars?: not TenantVars.none?(refs) or optional_flag.(:tenant_vars?),
+            # a setting that takes one, or a name only known at run time,
+            # which its plugin says for every step (`tenant_vars: true`) or
+            # its signature for this one (a script that names `tenant`).
+            tenant_vars?:
+              not TenantVars.none?(refs) or optional_flag.(:tenant_vars?) or
+                signature_tenant_vars?(shape),
             # The parts of the exchange the step can leave a stamped secret
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
@@ -1389,6 +1393,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp played_step?(identity, step_id),
     do: is_binary(step_id) and Map.get(identity, :run_step_id) == step_id
+
+  # A step whose signature says it reads the tenant's variables by a name
+  # no template shows (`Plugin.Signature`'s `tenant_vars`).
+  defp signature_tenant_vars?(%{signature: %{tenant_vars: true}}), do: true
+  defp signature_tenant_vars?(_shape), do: false
 
   @doc """
   The tenant-variable references a step's stored `settings` hold in the

@@ -650,7 +650,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
     case :luerl.call_function(function, args, st) do
       {:ok, [value | _rest], st} when value != nil ->
-        {:ok, from_lua(value, st, markers, max), st}
+        hook_output(name, value, st, markers, max)
 
       {:ok, _nothing, st} ->
         {:ok, :drop, st}
@@ -668,10 +668,27 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
-  rescue
-    error in [ArgumentError, Protocol.UndefinedError] ->
-      {:error, {:result, "#{name} returned what JSON cannot hold: #{Exception.message(error)}"}}
   end
+
+  # What `head` or `tail` returned, checked here, in the call process and
+  # with the state after the call, for what JSON cannot write (a string
+  # that is not UTF-8): the frame around the array is written later
+  # (`framed/5`), by a streamed body's filter in the process that runs the
+  # step, which has no state to scrub a message with.
+  defp hook_output(name, value, st, markers, max) do
+    out = from_lua(value, st, markers, max)
+
+    case Jason.encode_to_iodata(out) do
+      {:ok, _iodata} -> {:ok, out, st}
+      {:error, error} -> hook_failure(name, error, st)
+    end
+  rescue
+    error in [ArgumentError, Protocol.UndefinedError] -> hook_failure(name, error, st)
+  end
+
+  defp hook_failure(name, error, st),
+    do:
+      {:error, {:result, "#{name} returned what JSON cannot hold: " <> encode_failure(error, st)}}
 
   @doc """
   A record script on a whole held body: the body (the step's own message's,
@@ -958,7 +975,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp call_each(records, [], outputs), do: {:ok, Enum.reverse(outputs), records}
 
   defp call_each(
-         %{st: st, each: each, markers: markers, max: max} = records,
+         %{st: st, each: each, markers: markers} = records,
          [element | rest],
          outputs
        ) do
@@ -972,8 +989,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         call_each(%{records | st: st}, rest, [:dropped | outputs])
 
       {:ok, [value | _rest], st} ->
-        output = encode_record(records.format, value, st, markers, max, records.omit)
-        call_each(%{records | st: st}, rest, [output | outputs])
+        case record_output(records, value, st) do
+          {:error, _reason} = error -> error
+          :memory_limit -> :memory_limit
+          output -> call_each(%{records | st: st}, rest, [output | outputs])
+        end
 
       {:lua_error, {:unresolved_variable, message}, st} ->
         {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
@@ -988,12 +1008,46 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       {:lua_error, error, st} ->
         {:error, {:lua, error_message(error, st)}}
     end
-  rescue
-    error in [ArgumentError, Jason.EncodeError, Protocol.UndefinedError] ->
-      {:error, {:result, "each returned what JSON cannot hold: #{Exception.message(error)}"}}
   catch
     {:too_large, _cap} -> :memory_limit
-    {:not_xml, message} -> {:error, {:result, "each returned what XML cannot hold: " <> message}}
+  end
+
+  # What `each` returned as the record's output (`encode_record/6`), or the
+  # failure to write it, told in the state after the call, so it is
+  # scrubbed of what that call read from a secret store too.
+  defp record_output(%{markers: markers, max: max} = records, value, st) do
+    encode_record(records.format, value, st, markers, max, records.omit)
+  rescue
+    error in [ArgumentError, Jason.EncodeError, Protocol.UndefinedError] ->
+      {:error, {:result, "each returned what JSON cannot hold: " <> encode_failure(error, st)}}
+  catch
+    {:too_large, _cap} ->
+      :memory_limit
+
+    {:not_xml, message} ->
+      {:error, {:result, "each returned what XML cannot hold: " <> StoreApi.scrub(message, st)}}
+  end
+
+  # The text of a failure to write what a record script returned as JSON.
+  # After a read from a secret store it quotes nothing of the value: Jason
+  # quotes the whole string a byte that is not UTF-8 is in, as a list of
+  # bytes when it is not UTF-8, which no replacement finds
+  # (`StoreApi.scrub/2`), and a value no encoder takes as `inspect/1`
+  # writes it.
+  defp encode_failure(error, st) do
+    message =
+      case {StoreApi.secret_read?(st), error} do
+        {true, %Jason.EncodeError{message: "invalid byte " <> _rest = message}} ->
+          String.replace(message, ~r/ in .*\z/s, " in a string")
+
+        {true, %Protocol.UndefinedError{}} ->
+          "a value of a type JSON cannot hold"
+
+        {_read?, error} ->
+          Exception.message(error)
+      end
+
+    StoreApi.scrub(message, st)
   end
 
   # A JSON record's output is what `each` returned, JSON-encoded. An XML
@@ -1566,7 +1620,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
     with {:ok, inputs} <- call_inputs(rest, st, markers),
          %{pid: pid, ref: ref} <- :luerl.get_private(@pipeline_call, st) do
-      send(pid, {:call_pipeline, ref, self(), {name, inputs}})
+      # What the run read from a secret store goes with the call, so the
+      # called pipeline's failure, which becomes the step's, is scrubbed of
+      # it: the script may have passed it on in the name or the inputs.
+      send(pid, {:call_pipeline, ref, self(), {name, inputs, StoreApi.scrubbed(st)}})
 
       receive do
         {^ref, :call_reply, {:ok, env}} ->

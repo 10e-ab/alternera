@@ -74,6 +74,31 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
 
   @tenant_call ~r/tenant\s*\.\s*(var|secret)\s*\(?\s*(?:"([A-Z0-9_]+)"|'([A-Z0-9_]+)')?/
 
+  @tenant_word ~r/(?<![A-Za-z0-9_])tenant(?![A-Za-z0-9_])/
+  # `@tenant_call` where `tenant` is the whole name, so a call on
+  # `mytenant` counts as neither.
+  @tenant_word_call ~r/(?<![A-Za-z0-9_])tenant\s*\.\s*(?:var|secret)\b/
+
+  @doc """
+  Whether `source` may read the tenant's variables: it names the global
+  `tenant` anywhere (`tenant.var(name)`, `tenant["secret"]`, `local t =
+  tenant`), comments and strings included. The runner loads the tenant's
+  variable scope only for such a script; one that reaches the table without
+  naming it (`_G["ten" .. "ant"]`) finds no variables, and its call fails
+  `unresolved_variable`.
+  """
+  @spec tenant_vars?(String.t()) :: boolean()
+  def tenant_vars?(source) when is_binary(source), do: Regex.match?(@tenant_word, source)
+
+  @doc """
+  Whether `source` names `tenant` other than in the `tenant.var(...)` and
+  `tenant.secret(...)` calls `literal_names/1` reads (an alias, an index,
+  a comment): what such a use reads, a secret among them, cannot be seen.
+  """
+  @spec tenant_unseen?(String.t()) :: boolean()
+  def tenant_unseen?(source) when is_binary(source),
+    do: length(Regex.scan(@tenant_word, source)) > length(Regex.scan(@tenant_word_call, source))
+
   @doc """
   The tenant variables `source` reads, by kind: the names its
   `tenant.var(...)` and `tenant.secret(...)` calls pass as a string

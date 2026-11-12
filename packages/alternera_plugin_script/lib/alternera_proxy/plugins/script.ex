@@ -85,10 +85,6 @@ defmodule AlterneraProxy.Plugins.Script do
     directional: true,
     streams: true,
     stoppable: true,
-    # The script reads the tenant's variables by name (`tenant.var`,
-    # `tenant.secret`): the runner loads them for it. A name only known
-    # when the script runs is checked then.
-    tenant_vars: true,
     name: "Script",
     description:
       "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
@@ -114,6 +110,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Starter
+  alias AlterneraProxy.Plugins.Script.StoreApi
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
@@ -280,9 +277,12 @@ defmodule AlterneraProxy.Plugins.Script do
   #     its tables are the exchange (`Inputs.view/1`), with the variables
   #     and step outputs it names as reads, so a step that reads them
   #     follows the body step before it;
-  #   * the tenant variables and secrets it names, as templates, and
-  #     `secret_references` when it names a secret or one built at run
-  #     time.
+  #   * the tenant variables and secrets it names, as templates;
+  #     `secret_references` when it names a secret, one built at run
+  #     time, or `tenant` where the calls cannot be read; and
+  #     `tenant_vars` when its text names `tenant` at all, so the runner
+  #     loads the tenant's variables only for a script that can read them
+  #     (`Reads.tenant_vars?/1`).
   @impl true
   def signature(settings, derived) do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
@@ -294,7 +294,8 @@ defmodule AlterneraProxy.Plugins.Script do
       derived = %{
         derived
         | templates: derived.templates ++ name_templates(names),
-          secret_references: names.secret != [] or names.dynamic
+          secret_references: names.secret != [] or names.dynamic or Reads.tenant_unseen?(source),
+          tenant_vars: Reads.tenant_vars?(source)
       }
 
       # Where the value goes needs a direction; settings without one (a
@@ -713,8 +714,11 @@ defmodule AlterneraProxy.Plugins.Script do
   defp calls(handle, context, opts, mode) do
     %{
       state: %{inner: handle, called?: false, current: nil, error: nil},
-      run: fn name, acc, time_left_ms ->
-        case Calls.call(acc.inner, name, time_left_ms) do
+      # The call as `Script.Lua` asks for it, with what the run read from
+      # secret stores so far (`StoreApi.scrubbed/1`): the call's failure
+      # becomes the step's (`after_calls/2`), scrubbed as the script's own.
+      run: fn {name, inputs, scrubbed}, acc, time_left_ms ->
+        case Calls.call(acc.inner, {name, inputs}, time_left_ms) do
           {{:ok, %{current: current} = reply}, inner} ->
             body = if is_map(current), do: nil, else: current
             env = env(body, opts, called_context(context, reply), mode)
@@ -727,7 +731,10 @@ defmodule AlterneraProxy.Plugins.Script do
             {{:ok, env}, %{acc | inner: inner, called?: true, current: current, error: nil}}
 
           {{:error, type, message}, inner} ->
-            {{:error, message}, %{acc | inner: inner, called?: true, error: {type, message}}}
+            error =
+              {StoreApi.scrub_type_with(type, scrubbed), StoreApi.scrub_with(message, scrubbed)}
+
+            {{:error, message}, %{acc | inner: inner, called?: true, error: error}}
         end
       end
     }

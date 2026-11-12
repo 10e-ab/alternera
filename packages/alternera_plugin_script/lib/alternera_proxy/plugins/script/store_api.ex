@@ -107,16 +107,28 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   the whole message instead.
   """
   @spec scrub(String.t(), tuple()) :: String.t()
-  def scrub(message, st) when is_binary(message) do
-    case :luerl.get_private(@secret_texts, st) do
-      :overflow ->
-        "the message is withheld: it may hold values read from a secret store"
+  def scrub(message, st) when is_binary(message), do: scrub_with(message, scrubbed(st))
 
-      texts ->
-        if MapSet.size(texts) == 0,
-          do: message,
-          else: String.replace(message, MapSet.to_list(texts), @secret_value)
-    end
+  @typedoc """
+  What `scrub/2` replaces, taken out of the state (`scrubbed/1`) for a
+  message the run's process does not see: the texts the run read from a
+  store marked secret, or `:overflow` past #{@max_scrubbed_texts} of them.
+  """
+  @type scrubbed :: MapSet.t(String.t()) | :overflow
+
+  @doc "What this run read from a store marked secret, for `scrub_with/2` elsewhere."
+  @spec scrubbed(tuple()) :: scrubbed()
+  def scrubbed(st), do: :luerl.get_private(@secret_texts, st) || MapSet.new()
+
+  @doc "`scrub/2` with the texts `scrubbed/1` took out of a run's state."
+  @spec scrub_with(String.t(), scrubbed()) :: String.t()
+  def scrub_with(_message, :overflow),
+    do: "the message is withheld: it may hold values read from a secret store"
+
+  def scrub_with(message, texts) when is_binary(message) do
+    if MapSet.size(texts) == 0,
+      do: message,
+      else: String.replace(message, MapSet.to_list(texts), @secret_value)
   end
 
   # -- the Lua functions ----------------------------------------------------
@@ -290,12 +302,14 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   value.
   """
   @spec scrub_type(String.t(), tuple()) :: String.t()
-  def scrub_type(type, st) when is_binary(type) do
-    case :luerl.get_private(@secret_texts, st) do
-      :overflow -> "failed"
-      texts -> if Enum.any?(texts, &String.contains?(type, &1)), do: "failed", else: type
-    end
-  end
+  def scrub_type(type, st) when is_binary(type), do: scrub_type_with(type, scrubbed(st))
+
+  @doc "`scrub_type/2` with the texts `scrubbed/1` took out of a run's state."
+  @spec scrub_type_with(String.t(), scrubbed()) :: String.t()
+  def scrub_type_with(_type, :overflow), do: "failed"
+
+  def scrub_type_with(type, texts) when is_binary(type),
+    do: if(Enum.any?(texts, &String.contains?(type, &1)), do: "failed", else: type)
 
   defp add_texts(:overflow, _value), do: :overflow
 

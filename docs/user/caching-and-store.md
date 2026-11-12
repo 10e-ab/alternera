@@ -118,10 +118,15 @@ first (cut, encoded) stays in the message, so a `fail()` message should
 not quote what it read. A `fail()` error type that holds a text it read
 becomes `failed`. A script that read more than 1,000 texts from secret
 stores has the whole message withheld, and its `fail()` type becomes
-`failed`. A header or body either step writes is part of
-the exchange and follows the tenant's redaction rules for it, and a
-later step that copies the value somewhere else records the copy as it
-is.
+`failed`. When a record script's `each`, `head` or `tail` returns
+something JSON cannot hold, such as text that is not UTF-8, after such a
+read, the error names the byte but quotes none of the text. When the
+script calls a pipeline with `pipeline.call` and that pipeline fails,
+the failure, which becomes the step's, is replaced the same way as a
+`fail()` message. A header or body either step writes is part of
+the exchange and follows the tenant's redaction rules for it. A later
+step that copies the value somewhere else records the copy as it is,
+and so does a pipeline the script passed the value to as an input.
 
 ## The Stores tab
 
