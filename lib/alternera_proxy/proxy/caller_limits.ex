@@ -47,7 +47,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   # window of one period.
   @subjects_sql """
   SELECT caller_key, SUM(used)::bigint FROM caller_quota_usage
-  WHERE tenant_id = $1 AND caller_key LIKE $2 AND period = $3 AND window_start = $4
+  WHERE tenant_id = $1 AND left(caller_key, length($2)) = $2
+    AND period = $3 AND window_start = $4
   GROUP BY caller_key ORDER BY 2 DESC, caller_key LIMIT $5
   """
 
@@ -383,7 +384,10 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   proxy user maps (caller keys `subject:<issuer_id>:<subject>`): what each
   used of the current window of `plan`'s quota, summed over its buckets
   (every node's counts up to its last flush, plus this node's since, as
-  `usage/3` reads them), and its refusals today. Without a quota the subjects
+  `usage/3` reads them), and its refusals today. The database picks the
+  top `limit` before this node's pending counts are added, so a subject
+  whose count is mostly unflushed here can be left out until the next
+  flush: the ranking is approximate. Without a quota the subjects
   refused today are listed by refusals alone, since nothing else is counted
   per subject.
   """
@@ -429,7 +433,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
 
     case Repo.query(@subjects_sql, [
            Ecto.UUID.dump!(tenant_id),
-           prefix <> "%",
+           prefix,
            Atom.to_string(period),
            start,
            limit
