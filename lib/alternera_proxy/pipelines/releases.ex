@@ -581,6 +581,10 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end)
   end
 
+  # An activated release is refused by `change_release/3` for that; its
+  # variables are not the reason.
+  defp variables_ready(%PipelineRelease{activated_at: %DateTime{}}), do: :ok
+
   defp variables_ready(release) do
     with {:ok, items, _unseen} <- variable_check(release) do
       case VariableManifest.missing(items) do

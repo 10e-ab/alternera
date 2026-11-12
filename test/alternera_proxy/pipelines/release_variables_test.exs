@@ -168,10 +168,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseVariablesTest do
     assert VariableManifest.missing(items) == []
     assert %{status: :differs} = Enum.find(items, &(&1.name == "BASE_URL"))
 
-    AlterneraProxy.Testing.Variable
-    |> Ash.Query.filter(key == "REGION")
-    |> Ash.read_one!(tenant: ctx.prod.id, authorize?: false)
-    |> Ash.destroy!(tenant: ctx.prod.id, authorize?: false)
+    destroy_variable!(ctx.prod.id, "REGION")
 
     assert {:error, {:missing_variables, [%{name: "REGION"}]}} =
              Releases.activate(ctx.prod, landed.id, ctx.prod_user)
@@ -181,6 +178,14 @@ defmodule AlterneraProxy.Pipelines.ReleaseVariablesTest do
 
     assert %{status: :missing, suggested_value: "eu"} =
              Enum.find(variables, &(&1.name == "REGION"))
+
+    create_variable(ctx.prod.id, "REGION", "eu")
+    {:ok, _activated} = Releases.activate(ctx.prod, landed.id, ctx.prod_user)
+    destroy_variable!(ctx.prod.id, "REGION")
+
+    # Activated already: that is the refusal, not the variable.
+    assert {:error, error} = Releases.activate(ctx.prod, landed.id, ctx.prod_user)
+    refute match?({:missing_variables, _}, error)
   end
 
   test "a kind mismatch filled in becomes the kind the pipelines use", ctx do
@@ -198,5 +203,12 @@ defmodule AlterneraProxy.Pipelines.ReleaseVariablesTest do
 
     assert %{status: :differs, current: "https://prod.example"} =
              Enum.find(items, &(&1.name == "BASE_URL"))
+  end
+
+  defp destroy_variable!(tenant_id, key) do
+    AlterneraProxy.Testing.Variable
+    |> Ash.Query.filter(key == ^key)
+    |> Ash.read_one!(tenant: tenant_id, authorize?: false)
+    |> Ash.destroy!(tenant: tenant_id, authorize?: false)
   end
 end
