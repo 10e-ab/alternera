@@ -1004,20 +1004,34 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
 
   defp find_node(_other, _step_id), do: nil
 
+  # The step's opts as the runner prepares them (`Runner.prepare/2`), with
+  # the direction its place gives it: a Request step in an Implementation of
+  # own steps may write the response, which its bare settings, prepared
+  # with no place, are refused for ("there is no response yet"). A step
+  # prepared more than once (On error, for each direction) takes the first
+  # preparation its plugin accepts.
   defp step_opts(module, pipeline, step_id) do
-    settings =
-      case find_step(pipeline, step_id) do
-        %{} = node -> node["settings"] || node[:settings] || %{}
-        nil -> %{}
-      end
+    prepared =
+      pipeline
+      |> Map.take(Flow.keys())
+      |> Runner.prepare(%{
+        pipeline_id: Map.get(pipeline, :id),
+        tenant_id: Map.get(pipeline, :tenant_id)
+      })
+      |> Runner.steps()
+      |> Enum.filter(&(&1.id == step_id and &1.module == module))
 
-    case StepKinds.init(module, settings) do
-      {:ok, opts} ->
+    case Enum.find(prepared, &is_nil(&1.error)) || List.first(prepared) do
+      %{error: nil, opts: opts} ->
         {:ok, opts}
 
-      {:error, messages} ->
+      %{error: messages} ->
         Logger.info("Step #{step_id} has settings its plugin refuses: #{inspect(messages)}")
         {:error, invalid(:step_id, "step #{step_id} has settings its plugin refuses")}
+
+      nil ->
+        Logger.info("Step #{step_id} is not among the pipeline's prepared steps")
+        {:error, invalid(:step_id, "the pipeline has no step #{inspect(step_id)}")}
     end
   end
 

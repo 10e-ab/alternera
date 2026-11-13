@@ -3188,8 +3188,13 @@ mode, timing or telemetry. The request carries:
 
 *Call stubs.* Each stub is turned into the output its step takes, as
 "Use the recorded call" does (`ApiActions.output_from_call/5`,
-`replay_recorded/2`). A test run holds them as a list per step, one per
-call in order. Each run of the step takes the next (`call_ordinals`,
+`replay_recorded/2`). The replay takes the step's opts from the pipeline
+as `Runner.prepare/2` prepares it, so the step has the direction its
+place gives it: a Request step that is an Implementation's own writes the
+response through its To rows, which its settings prepared with no place
+are refused for. A stub the replay cannot use fails the run before it
+starts, as `no_stub_for_call` naming the step. A test run holds them
+as a list per step, one per call in order. Each run of the step takes the next (`call_ordinals`,
 which ride the runner's state across phases). A step with none left
 fails with the type `no_stub`, and the run reports it as an error rather
 than calling.

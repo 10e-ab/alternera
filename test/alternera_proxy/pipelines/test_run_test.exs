@@ -270,6 +270,52 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       refute_received {:called, _}
     end
 
+    # A Request step that is the whole Implementation writes the response
+    # through its To rows: its settings are prepared with the place's
+    # `answer` direction, so the stub replays against the step as it runs,
+    # not against bare settings a request step is refused for.
+    test "a step whose To rows write the response is answered from its stub",
+         %{tenant: t, proxy_user: user} do
+      file = %{
+        "id" => "file",
+        "plugin" => "request",
+        "settings" => %{
+          "url" => "https://files.example/stream",
+          "method" => "GET",
+          "proxy_user_id" => user.id,
+          "targets" => [
+            %{"output" => "body", "to" => %{"in" => "response_body"}},
+            %{"output" => "status", "to" => %{"in" => "response_status"}},
+            %{
+              "output" => "headers",
+              "key" => "content-type",
+              "to" => %{"in" => "response_headers", "name" => "Content-Type"}
+            }
+          ]
+        }
+      }
+
+      endpoint = pipeline("endpoint", %{implementation: [file]})
+
+      stub =
+        "file"
+        |> call_stub(0, "PDF-BYTES")
+        |> Map.merge(%{
+          method: "GET",
+          url: "https://files.example/stream",
+          status_code: 201,
+          response_headers: %{"content-type" => "application/pdf"}
+        })
+
+      result = run(test_case(%{upstream: nil, calls: [stub]}), [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.response.status == 201
+      assert result.observed.response.body == "PDF-BYTES"
+      assert result.observed.response.headers["Content-Type"] == "application/pdf"
+      refute_received {:called, _}
+    end
+
     test "stubs with a gap in their ordinals are refused, naming the missing call",
          %{tenant: t, proxy_user: user} do
       endpoint = pipeline("endpoint", %{before: [token_step(user)]})
