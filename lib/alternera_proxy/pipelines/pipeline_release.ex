@@ -278,7 +278,9 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
 
     attribute :imported_from, :map do
       public? true
-      description "The release it was imported from: its name, number and export time."
+
+      description "The release it was imported from: its name, number and export time, " <>
+                    "and the plain values its file suggested for its variables."
     end
 
     create_timestamp :inserted_at

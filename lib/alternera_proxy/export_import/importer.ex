@@ -31,8 +31,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.ManifestVariables
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxy.Testing.TestMasking
@@ -164,7 +166,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
              revisions: revisions,
              name: release["name"],
              note: release["note"],
-             imported_from: Map.take(release, ["name", "number", "exported_at"])
+             imported_from:
+               release
+               |> Map.take(["name", "number", "exported_at"])
+               |> put_suggestions(parsed)
            ) do
       Map.put(results, :release, created.number)
     else
@@ -174,6 +179,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp land_release(_parsed, _tenant_id, _actor, results), do: results
+
+  # The plain values the release's file suggests for its variables, kept on
+  # the release for the forms Activate offers (`Releases.variable_check/2`).
+  defp put_suggestions(imported_from, parsed) do
+    case variable_suggestions(parsed) do
+      empty when map_size(empty) == 0 -> imported_from
+      suggestions -> Map.put(imported_from, "variable_suggestions", suggestions)
+    end
+  end
 
   defp landed_revisions(pipelines, tenant_id) do
     case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
@@ -978,6 +992,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   `:include_tests`, `:include_pipelines`, `:include_settings` and
   `:include_recipes` (each `true` by default) leave a whole group out.
+
+  `:variables` fills in the tenant variables the pipelines need (the
+  preview's `:variables`, `Pipelines.VariableManifest`): `%{name =>
+  %{"value" => text, "update" => "true"}}`, read by
+  `VariableManifest.writes/2` and written first, as the actor
+  (`Testing.ManifestVariables`), with the pipelines. The results say what
+  was written (`:variables`) and what is still missing after the import
+  (`:variables_left`): an import can finish with items left, and a release
+  is then not ready to activate.
   A recipe (format version 8) is matched by its slug: created when the
   tenant has none, skipped under Create only when it has one, and
   replaced otherwise (`import_recipes/5`). Its check runs again here and a
@@ -1027,6 +1050,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
       include_recipes = Keyword.get(opts, :include_recipes, true)
 
       results =
+        if include_pipelines,
+          do: import_variables(results, parsed, tenant_id, actor, Keyword.get(opts, :variables)),
+          else: results
+
+      results =
         if include_tests, do: import_tests(parsed, tenant_id, mode, actor, results), else: results
 
       results =
@@ -1034,7 +1062,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
           do:
             parsed
             |> import_pipelines(tenant_id, mode, actor, results)
-            |> then(&land_release(parsed, tenant_id, actor, &1)),
+            |> then(&land_release(parsed, tenant_id, actor, &1))
+            |> variables_left(parsed, tenant_id),
           else: results
 
       results =
@@ -1506,6 +1535,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: pipelines,
       tests: resolved_tests,
       recipes: recipes,
+      requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++ test_errors ++ pipeline_errors ++ recipe_errors ++ settings_errors
     }
@@ -1633,9 +1663,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
     %{
       format_version: data["format_version"] || 1,
       settings: nil,
-      pipelines: [data],
+      pipelines: [Map.delete(data, "requires")],
       tests: [],
       recipes: [],
+      requires: data["requires"],
       errors: []
     }
   end
@@ -1648,6 +1679,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       tests: [],
       recipes: [],
       release: Map.take(data, ["name", "note", "number", "exported_at"]),
+      requires: data["requires"],
       errors: []
     }
   end
@@ -1766,7 +1798,6 @@ defmodule AlterneraProxy.ExportImport.Importer do
         both_keys_warnings(parsed.pipelines) ++
         unlicensed_step_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
-        undefined_variable_warnings(parsed.pipelines, tenant_id) ++
         unresolved_call_warnings(parsed.pipelines, tenant_id) ++
         unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
@@ -1787,6 +1818,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
         settings: settings_summary
       },
       changes: changes,
+      # What the pipelines need of the tenant's variables, against it now:
+      # the wizard's forms (`VariableManifest.check/3`).
+      variables: variable_items(parsed, tenant_id),
+      unseen_variables: variable_manifest(parsed).unseen,
       # The whole block, what is left out included: the page ticks it
       # there and must be able to untick it.
       settings_changes:
@@ -3884,16 +3919,34 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # The variables an imported pipeline references that the tenant does not
   # define: imported all the same (variables are not exported), each step
   # fails with `unresolved_variable` until the variable exists.
-  defp undefined_variable_warnings(pipelines, tenant_id) do
-    for %{} = pipeline <- pipelines,
-        warning <-
-          TenantVars.warnings(
-            Map.new(Flow.names(), &{&1, List.wrap(Map.get(pipeline, &1))}),
-            Map.get(pipeline, "conditions"),
-            tenant_id
-          ) do
-      "Pipeline #{inspect(pipeline["name"])}: #{warning}"
-    end
+  # The file's pipelines as the import writes them (those left out gone),
+  # the disabled ones needing nothing.
+  defp variable_manifest(parsed),
+    do: parsed.pipelines |> Enum.filter(&is_map/1) |> VariableManifest.of()
+
+  defp variable_suggestions(parsed),
+    do: parsed |> Map.get(:requires) |> VariableManifest.suggestions()
+
+  defp variable_items(parsed, tenant_id) when is_binary(tenant_id),
+    do: VariableManifest.check(variable_manifest(parsed), tenant_id, variable_suggestions(parsed))
+
+  defp variable_items(_parsed, _tenant_id), do: []
+
+  # The variables the wizard's forms ask for (`:variables`, read by
+  # `VariableManifest.writes/2` against the tenant now), written before the
+  # pipelines so that they land with what they reference.
+  defp import_variables(results, parsed, tenant_id, actor, %{} = params)
+       when map_size(params) > 0 and is_binary(tenant_id) do
+    writes = parsed |> variable_items(tenant_id) |> VariableManifest.writes(params)
+    Map.put(results, :variables, ManifestVariables.apply(tenant_id, actor, writes))
+  end
+
+  defp import_variables(results, _parsed, _tenant_id, _actor, _params),
+    do: Map.put(results, :variables, %{created: [], updated: [], failed: []})
+
+  defp variables_left(results, parsed, tenant_id) do
+    left = parsed |> variable_items(tenant_id) |> VariableManifest.missing()
+    Map.put(results, :variables_left, left)
   end
 
   # A context read of a name no pipeline declares, of the import or of the

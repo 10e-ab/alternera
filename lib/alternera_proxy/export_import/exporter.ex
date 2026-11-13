@@ -16,6 +16,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Recipe
+  alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Testing.PipelineTests
 
   @inline_threshold 64 * 1024
@@ -218,8 +219,25 @@ defmodule AlterneraProxy.ExportImport.Exporter do
              tests = frozen_tests(release, pipeline, scope)
              export_pipeline(pipeline, names, users, scope: scope, tests: tests)
            end)
-       }}
+       }
+       |> with_requires(pipelines, tenant_id)}
     end
+  end
+
+  @doc """
+  `doc` with `requires`, what `pipelines` need from the environment
+  (`Pipelines.VariableManifest`): every tenant variable they reference, a
+  plain one with its value in `tenant_id` as the importer's suggestion, a
+  secret by name and kind only. Left out when they need nothing. A masking
+  scope does not change it: a plain value is configuration, not traffic.
+  """
+  @spec with_requires(map(), [map()], String.t() | nil) :: map()
+  def with_requires(doc, pipelines, tenant_id) do
+    manifest = VariableManifest.of(pipelines)
+
+    if VariableManifest.empty?(manifest),
+      do: doc,
+      else: Map.put(doc, "requires", VariableManifest.to_file(manifest, tenant_id))
   end
 
   defp frozen_tests(%{pinned_tests: %{} = pinned, tenant_id: tenant_id}, pipeline, scope) do
@@ -603,7 +621,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
              priority deadline_ms body_max_bytes over_limit failure_log_level
              access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
              output path operator value),
-    tail: ~w(branches steps otherwise catches before implementation after on_error tests),
+    tail:
+      ~w(branches steps otherwise catches before implementation after on_error tests requires),
     plain: ~w(configuration labels)
   }
 
@@ -612,9 +631,10 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     @pipeline_key_rank
     | head:
         Enum.uniq(
-          ~w(format_version resource_type name note number exported_at) ++ @pipeline_key_rank.head
+          ~w(format_version resource_type name note number exported_at requires) ++
+            @pipeline_key_rank.head
         ),
-      tail: @pipeline_key_rank.tail ++ ~w(pipelines)
+      tail: (@pipeline_key_rank.tail -- ~w(requires)) ++ ~w(pipelines)
   }
 
   @doc """

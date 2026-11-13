@@ -77,6 +77,14 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   @doc "Whether the step may write a tenant secret into what it writes."
   @callback secret_references?(settings :: map()) :: boolean()
 
+  @doc """
+  Whether the step may read tenant variables by a name its settings do not
+  show as a template (a script's `tenant.var(name)` with a name built while
+  it runs): a release's manifest of the variables it needs cannot list
+  those, and says the step may read others.
+  """
+  @callback tenant_vars_unseen?(settings :: map()) :: boolean()
+
   @doc "Whether the plugin limits its own heap, so the runner does not limit the step's."
   @callback own_heap?() :: boolean()
 
@@ -163,6 +171,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
                       pipelines_called: 1,
                       stores: 1,
                       secret_references?: 1,
+                      tenant_vars_unseen?: 1,
                       own_heap?: 0,
                       rename: 4,
                       output_renames: 2,

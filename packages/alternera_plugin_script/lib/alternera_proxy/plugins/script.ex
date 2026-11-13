@@ -141,6 +141,17 @@ defmodule AlterneraProxy.Plugins.Script do
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def own_heap?, do: true
 
+  # A `tenant.var`/`tenant.secret` call with a name built at run time, or
+  # `tenant` named where the calls cannot be read: `Reads.literal_names/1`
+  # gives only the literal names.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def tenant_vars_unseen?(settings) do
+    case source_of(settings) do
+      nil -> false
+      source -> Reads.literal_names(source).dynamic or Reads.tenant_unseen?(source)
+    end
+  end
+
   # Where the declared named values and the script's `outputs.<name> =`
   # disagree, and a nudge to declare them (`Script.DeclaredOutputs`).
   @impl AlterneraProxy.Plugin.Provisional.Analysis

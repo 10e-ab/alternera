@@ -245,7 +245,11 @@ the caller) and `DELETE …/:id` for a ready release.
 `POST …/preview-token` (`hours`, at most 720) answers the token, once,
 and `DELETE …/preview-token` revokes it. Members read and tenant admins
 write. Activating and a new token answer an error while the tenant's
-release control is off.
+release control is off. `GET …/:id` also answers `variables`, each tenant
+variable the release's pipelines reference with its `status` (`present`,
+`differs`, `missing` or `wrong_kind`), and `may_read_other_variables`;
+activating answers an error naming the variables that are missing or of
+the other kind until they are created through the variables API.
 
 ### Trusted roots
 

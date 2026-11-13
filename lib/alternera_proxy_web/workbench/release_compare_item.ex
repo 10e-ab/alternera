@@ -36,8 +36,11 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
   import AlterneraProxyWeb.NotificationHelpers
 
+  alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Revisions
+  alias AlterneraProxy.Pipelines.VariableManifest
+  alias AlterneraProxyWeb.Components.VariableManifestForm
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompare
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompareView
@@ -101,6 +104,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
          lanes_open: MapSet.new(),
          texts: %{},
          editable: editable(to_side, user, tenant_id),
+         variables: variables(from_side, to_side, current),
          picked: MapSet.new(),
          taken_out: %{}
        }}
@@ -141,6 +145,18 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   end
 
   defp editable(_side, _user, _tenant_id), do: nil
+
+  # A release's variables against the tenant's now, as information: the
+  # one compared to, else the one compared from (`Releases.variable_check/1`).
+  defp variables(from_side, to_side, current) do
+    with %PipelineRelease{} = release <-
+           Enum.find([to_side, from_side], &match?(%PipelineRelease{}, &1)),
+         {:ok, [_ | _] = items, _unseen} <- Releases.variable_check(release) do
+      %{label: label(release, current), items: items, imported?: release.imported_from != nil}
+    else
+      _none_or_logged -> nil
+    end
+  end
 
   defp choosable(tenant_id, id, row, held) do
     since = row.released_revision || 0
@@ -387,6 +403,32 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
         </p>
       </.alternera_section>
 
+      <.alternera_section
+        :if={@state[:variables]}
+        title="Tenant variables"
+        description={variables_description(@state.variables)}
+        padding="compact"
+      >
+        <table id={"#{@p}-variables"} class="alternera-table alternera-table-compact text-sm">
+          <thead>
+            <tr>
+              <th>Variable</th>
+              <th>{@state.variables.label}</th>
+              <th>Here</th>
+              <th>State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={item <- @state.variables.items} id={"#{@p}-variable-#{item.name}"}>
+              <td class="font-mono break-all">{VariableManifest.reference(item)}</td>
+              <td class="font-mono break-all">{shown_value(item, :suggestion)}</td>
+              <td class="font-mono break-all">{shown_value(item, :current)}</td>
+              <td><VariableManifestForm.status_badge status={item.status} /></td>
+            </tr>
+          </tbody>
+        </table>
+      </.alternera_section>
+
       <.alternera_section title="Pipelines" padding="compact">
         <div
           :if={@state.editable}
@@ -448,6 +490,17 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
   # Single changes can be taken out of a changed pipeline the release holds
   # when it is live: they go back as they are live.
+  defp variables_description(%{imported?: true}),
+    do:
+      "The variables its pipelines reference: a plain one's value in the environment it was exported from, against this tenant's. Information only; Activate needs every one defined here."
+
+  defp variables_description(_variables),
+    do:
+      "The variables its pipelines reference, against this tenant's. Information only; Activate needs every one defined here."
+
+  defp shown_value(%{kind: :secret}, _side), do: "(secret)"
+  defp shown_value(item, side), do: Map.get(item, side) || "—"
+
   defp split?(%{live: live}) when live != nil, do: true
   defp split?(_edit), do: false
 

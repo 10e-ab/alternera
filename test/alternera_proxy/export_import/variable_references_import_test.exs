@@ -3,7 +3,8 @@ defmodule AlterneraProxy.ExportImport.VariableReferencesImportTest do
   Tenant variables across export and import (046 Sc11, Sc12): an export
   keeps a step's `{{secret.NAME}}` and `{{NAME}}` as the reference text and
   never a value; importing into a tenant that does not define the names
-  imports the step all the same and warns, naming each; and an installation
+  imports the step all the same and lists each in the preview's
+  `variables` (`Pipelines.VariableManifest`); and an installation
   not licensed for variables drops the steps that reference them, saying so.
   """
   use AlterneraProxy.DataCase, async: true
@@ -60,17 +61,15 @@ defmodule AlterneraProxy.ExportImport.VariableReferencesImportTest do
     refute yaml =~ @secret_value
   end
 
-  test "an import into a tenant without the variables warns and keeps the step", %{
+  test "an import into a tenant without the variables lists them and keeps the step", %{
     yaml: yaml,
     target: target
   } do
     assert {:ok, preview} = Importer.validate(yaml, target.id)
     assert preview.valid
 
-    for name <- ["TOKEN", "ENV"] do
-      assert Enum.any?(preview.warnings, &(&1 =~ "Uses variables" and &1 =~ name)),
-             "no warning names #{name}: #{inspect(preview.warnings)}"
-    end
+    assert preview.variables |> Enum.map(&{&1.name, &1.kind, &1.status}) |> Enum.sort() ==
+             [{"ENV", :plain, :missing}, {"TOKEN", :secret, :missing}]
 
     assert {:ok, _} = Importer.apply_import(yaml, target.id, :create_only)
     assert [pipeline] = imported(target)

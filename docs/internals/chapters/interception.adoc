@@ -3869,7 +3869,8 @@ a reference the stored pipeline did not already hold needs the
 `variables` feature, and one whose kind disagrees with the tenant's
 variable is refused (`kind_errors/2`, skipped on import). A name the
 tenant does not define is accepted; `TenantVars.warnings/3` names it for
-the editor and the import preview. The importer drops a step holding a
+the editor. An import and a release check the whole set against the tenant
+instead, through the variable manifest (below). The importer drops a step holding a
 reference on an installation not licensed for variables, as it drops a
 gated plugin's. The run reads variables as the system, so a lapse never
 stops a stored reference.
@@ -5806,6 +5807,46 @@ takes the file's state, and creates a ready release from the revisions the
 pipelines landed at, with `imported_from` naming the source. A failed
 pipeline leaves the rest written and creates no release, since that release
 would hold something other than the file.
+
+*The variable manifest.* `Pipelines.VariableManifest.of/1` lists what a set
+of pipelines needs of the tenant's variables: each `{{NAME}}` and
+`{{secret.NAME}}` its texts reference, read as the save checks read them
+(`TenantVars.placed_templates/2`: every text a step's plugin names in
+`templates/1`, branch, catch and cache conditions, then the match
+conditions), by name and kind, with the pipeline and node id where each is
+used; a disabled pipeline adds nothing. A step whose plugin answers
+`tenant_vars_unseen?/1` (`Plugin.Provisional.Analysis`, through
+`StepAnalysis`; Script for a `tenant.var` or `tenant.secret` call whose name
+is no literal, or `tenant` named where its calls cannot be read) is listed
+under `unseen`, a warning only. `Exporter.with_requires/3` writes it as
+`requires` into a release document, a single pipeline's export and an
+archive's `meta.yaml`: a plain variable with its value in the exporting
+tenant as a suggestion, a secret by name and kind only, under any masking
+scope, since a plain value is configuration. `VariableManifest.check/3`
+compares it with a tenant now (`TenantVars.scope/2`): `:present`,
+`:differs` (a plain one whose value here is not the suggestion), `:missing`,
+or `:wrong_kind` (the tenant holds the name as the other kind, which counts
+as missing because the reference does not resolve); secrets are never
+compared. The importer's preview answers these items as `:variables`, in
+place of the per-name warnings it gave before, and `apply_import/4` takes
+the forms' answers as `:variables`, turned into writes by
+`VariableManifest.writes/2` (an empty field writes nothing, a differing
+value only with its Update ticked) and written first, as the actor,
+through `Testing.ManifestVariables` (a global variable created, its value
+updated, or its kind and value changed), each write standing alone. The
+results carry `:variables` and `:variables_left`, the items still missing
+after the import. A release keeps the file's plain suggestions in
+`imported_from["variable_suggestions"]`.
+
+`Releases.activate/3` refuses with `{:error, {:missing_variables, items}}`
+while `Releases.variable_check/1` finds an item missing or of the wrong
+kind: it reads the release's pipelines at its selection (`items` once
+activated) with `Revisions.fetch_whole/3` and checks them against the
+tenant at that moment, so a variable deleted or renamed since the import
+counts. `ReleaseApi.activate/2` turns the refusal into an
+`InvalidArgument` on `variables` naming the references, and
+`ReleaseApi.get/2` answers the items. A rollback and turning release
+control on are not checked: what they put live ran before.
 
 The import page chooses what of the file to import before anything is
 written. `Importer.pick_sides/3` builds the file's pipelines as the

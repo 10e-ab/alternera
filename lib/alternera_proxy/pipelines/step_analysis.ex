@@ -132,6 +132,17 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   end
 
   @doc """
+  Whether `step` may read tenant variables by a name no template of its
+  shows (`c:AlterneraProxy.Plugin.Provisional.Analysis.tenant_vars_unseen?/1`);
+  false when its plugin does not say.
+  """
+  @spec tenant_vars_unseen?(map()) :: boolean()
+  def tenant_vars_unseen?(step) do
+    step = %{"plugin" => field(step, "plugin"), "settings" => Node.settings(step)}
+    ask(step, :tenant_vars_unseen?, false) == true
+  end
+
+  @doc """
   Whether `step` makes the response in an Implementation of own steps
   (`c:AlterneraProxy.Plugin.Provisional.Analysis.produces_response?/1`); false
   when its plugin does not say.

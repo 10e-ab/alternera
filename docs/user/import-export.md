@@ -125,11 +125,21 @@ in one environment is what goes live in the next.
    changes. If what is left would be refused on save, nothing is
    written and the page says why. An import over the API takes the
    whole file.
-5. The release appears on the target as **Ready**, marked **imported**.
-   Pick it under **Preview traffic gets**, make a **New token (30
-   days)**, and try it on real traffic.
-6. Press **Activate** when you are ready. A pipeline of the target's own
-   that the file does not hold is left as it is.
+5. When the pipelines reference
+   [tenant variables](pipelines.md#tenant-variables-and-secrets) the
+   target is missing, holds as the other kind, or holds with another
+   value, **Next: Variables** opens the [Variables
+   step](#the-variables-step) before anything is written. Fill in what
+   you can, or **Skip and import**.
+6. The release appears on the target as **Ready**, marked **imported**.
+   If a variable it needs is still missing, the results say it is **not
+   ready to activate** and name what is missing. Pick it under **Preview
+   traffic gets**, make a **New token (30 days)**, and try it on real
+   traffic.
+7. Press **Activate** when you are ready. It is refused while a variable
+   the release needs is missing or of the other kind, and offers the
+   same forms (see [Releases](pipelines.md#releases)). A pipeline of the
+   target's own that the file does not hold is left as it is.
 
 If a pipeline in the file fails to import, the results say so and no
 release is created; the pipelines that did import stay saved and not
@@ -166,7 +176,7 @@ answers `403` "You do not have access to this tenant".
 The ZIP is laid out for reading and for version control:
 
 ```
-meta.yaml              format version, export time, source tenant, counts
+meta.yaml              format version, export time, source tenant, counts, requires
 settings.yaml          Export all only
 pipelines/<name>.yaml
 recipes/<slug>.yaml    Export all only
@@ -201,6 +211,13 @@ a Call step's `pipeline_name`, a [Request](plugin-request.md) step's
 `proxy_user_name` and an access block's `access_proxy_user_names` (each
 of its `access_proxy_users` ids to its proxy user's name);
 [the import](#importing) uses them when the target lacks the id.
+
+A release file, a single pipeline's file and the ZIP's `meta.yaml` carry
+`requires` when the pipelines reference tenant variables: a `variables`
+list (`name`, `kind` `plain` or `secret`, `used_in` as pipeline and step,
+and `value` for a plain one the source tenant defines) and
+`may_read_other_variables`, the steps that read variables by a name built
+while they run. A disabled pipeline needs nothing and adds nothing.
 
 Settings are grouped by the field groups the tenant page shows, one
 section each, so a file reads alongside the tenant page's
@@ -323,10 +340,8 @@ The preview also warns about what the target cannot satisfy:
   [tenant variables](pipelines.md#tenant-variables-and-secrets) is
   dropped the same way when variables are not licensed.
 - A pipeline travels with its variable references (`{{NAME}}`,
-  `{{secret.NAME}}`), never their values. The preview names each
-  variable the target does not define (`Pipeline "<name>": references
-  {{NAME}}, which this tenant does not define`); the step fails with
-  `unresolved_variable` until it is created there.
+  `{{secret.NAME}}`); what they need of the target is the [Variables
+  step](#the-variables-step)'s, below.
 - A Call step whose pipeline the target has under another id is pointed
   at the target's pipeline of that name. A Request step whose proxy user
   the target lacks by id takes the target's one proxy user of that name
@@ -354,6 +369,47 @@ The preview also warns about what the target cannot satisfy:
   the results list it under **Pipelines**. Switch it on once it is
   renamed, or after deciding the rule does not apply. A test whose name
   breaks one comes in as it is.
+
+### The Variables step
+
+A file records what its pipelines need from the environment: every
+[tenant variable](pipelines.md#tenant-variables-and-secrets) their steps,
+branch and catch conditions, and match conditions reference, with where
+each is used. A plain variable carries its value where the file was
+exported, as a suggestion; a secret carries only its name and kind, never
+its value, and a [masked export](#a-masked-export) still carries the plain
+values, which are configuration rather than recorded traffic. Keep a
+token, a key or a URL with credentials in a secret variable, so that it
+never leaves with a file.
+
+When the pipelines need anything the target does not have as it is,
+**Apply Import** reads **Next: Variables** and the step indicator gains a
+**Variables** step:
+
+- each **missing** variable is a field. A plain one is filled with the
+  file's value, marked as the value in the source environment, for you
+  to keep, change or clear; a secret one is empty. Saving creates the
+  variable with what its field holds; an empty field leaves it missing;
+- a variable the target holds as the **other kind** (`{{NAME}}` where it
+  is a secret, or the reverse) counts as missing, since a reference of
+  the wrong kind does not resolve. Filling it in makes it the kind the
+  pipelines use, which every other use of the name follows;
+- a plain variable whose value here **differs** from the file's shows both
+  values and an **Update the value here** tick, unticked: the target's
+  value stays unless you tick it. Secrets are never compared;
+- a Script step that reads `tenant.var` or `tenant.secret` with a name
+  built while it runs is listed under **May read other variables**: the
+  list cannot hold what it reads, so check those by hand.
+
+**Save variables and import** writes the variables, then the file;
+**Skip and import** writes the file alone. Either way the import can
+finish with variables left: the results list them, and a release lands
+not ready to activate until they are defined. A single pipeline's file
+and a ZIP get the same step; after them, nothing is gated, and the steps
+that reference a missing variable fail with `unresolved_variable` until
+it is created. Creating a variable needs the role that may write
+variables (tenant admin or test admin); one the import cannot write is
+listed under the results with the reason.
 
 ### Choosing an import mode
 
@@ -411,7 +467,9 @@ lists it as a failed settings group, while the rest of the file lands.
 **Results** shows **Created**, **Updated**, **Unchanged**, **Skipped**
 and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 **Unchanged**, **Skipped** and **Failed** for recipes, and **Updated**,
-**Unchanged** and **Failed** settings groups. A recipe that landed stale
+**Unchanged** and **Failed** settings groups. Below them, the variables
+the [Variables step](#the-variables-step) created or updated, any it
+could not write, and the ones still missing. A recipe that landed stale
 is listed under **Recipes** with the reason; one past the tenant's 200 is
 listed as failed. A test or pipeline the
 import writes without changing anything counts as **Unchanged**, as the
@@ -448,6 +506,17 @@ recipes as `create`, `replace` and `skip`. The **Include:** checkboxes
 are `include_tests`, `include_pipelines`, `include_settings` and
 `include_recipes`, `true` or `false` and `true` when omitted; any other
 value answers `400`. MCP's `import_apply` takes the same four.
+
+The preview's `variables` lists each tenant variable the pipelines
+reference with its `status` (`present`, `differs`, `missing` or
+`wrong_kind`), the file's `suggestion` for a plain one and its `current`
+value here, and `unseen_variables` the steps that may read others. Apply
+takes `variables`, as the [Variables step](#the-variables-step) fills
+them in: `{"NAME": {"value": "...", "update": "true"}}`, `update` only
+for a differing plain one, an empty `value` leaving the item; MCP's
+`import_apply` takes it too. Apply answers what it wrote under
+`variables` (`created`, `updated`, `failed`) and what is still missing
+under `variables_left`.
 
 ## Format versions
 

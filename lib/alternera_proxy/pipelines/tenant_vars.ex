@@ -394,18 +394,29 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   """
   @spec templates_of(map(), list() | nil) :: [{String.t(), :plain | :secret}]
   def templates_of(lists, conditions \\ nil) do
+    lists
+    |> placed_templates(conditions)
+    |> Enum.flat_map(fn {_place, templates} -> templates end)
+  end
+
+  @doc """
+  `templates_of/2` by where each text is: `{node, templates}` for every node
+  of the lists, depth first, then `{:conditions, templates}` for the match
+  conditions. A release's manifest (`Pipelines.VariableManifest`) names
+  where each variable is used from it.
+  """
+  @spec placed_templates(map(), list() | nil) :: [{map() | :conditions, list()}]
+  def placed_templates(lists, conditions \\ nil) do
     in_lists =
       Enum.flat_map(lists, fn {key, nodes} ->
         key
         |> sided(List.wrap(nodes))
         |> Enum.flat_map(fn {node, direction} ->
-          [node]
-          |> Node.walk(key, fn node, _path -> node_templates(node, direction) end)
-          |> Enum.concat()
+          Node.walk([node], key, fn node, _path -> {node, node_templates(node, direction)} end)
         end)
       end)
 
-    in_lists ++ condition_templates(conditions)
+    in_lists ++ [{:conditions, condition_templates(conditions)}]
   end
 
   # Each top-level node with the direction its section gives it, as the
