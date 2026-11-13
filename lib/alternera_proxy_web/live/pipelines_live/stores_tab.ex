@@ -761,9 +761,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
           secret: secret?,
           kind: entry.kind,
           bytes: entry.bytes,
-          age_s: entry.age_s,
-          json: if(secret?, do: nil, else: pretty(entry))
+          age_s: entry.age_s
         }
+        |> Map.merge(if(secret?, do: %{json: nil}, else: preview(entry)))
 
       :miss ->
         %{key: key, found: false}
@@ -776,6 +776,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
         %{key: key, found: false, error: to_string(reason)}
     end
+  end
+
+  # The JSON shown, cut at `@preview_bytes` (on a character boundary): a
+  # cached response or a cache container's entry may hold a body of
+  # megabytes, which the page should not carry whole.
+  @preview_bytes 64 * 1024
+
+  defp preview(entry) do
+    json = pretty(entry)
+
+    if byte_size(json) > @preview_bytes,
+      do: %{json: String.byte_slice(json, 0, @preview_bytes), json_bytes: byte_size(json)},
+      else: %{json: json, json_bytes: nil}
   end
 
   # Shown as the plain data a Store step reads (`Store.Readable.json/2`): a

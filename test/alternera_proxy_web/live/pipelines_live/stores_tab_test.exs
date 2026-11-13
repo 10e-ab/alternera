@@ -161,6 +161,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
     assert has_element?(view, "#pipelines-store-lookup-value", ~s("binary_bytes"))
   end
 
+  test "lookup cuts a large value's JSON and says so", ctx do
+    put!(ctx.tenant, "big", "k", String.duplicate("a", 100_000))
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open(view, "big")
+    look_up(view, "k")
+
+    assert has_element?(view, "#pipelines-store-lookup-truncated", "Showing the first")
+    refute render(view) =~ String.duplicate("a", 70_000)
+
+    put!(ctx.tenant, "big", "small", "b")
+    look_up(view, "small")
+    refute has_element?(view, "#pipelines-store-lookup-truncated")
+  end
+
   test "a secret store never shows the value", ctx do
     {:ok, _} =
       StoreConfig.upsert(ctx.tenant.id, "creds", %{secret: true},
