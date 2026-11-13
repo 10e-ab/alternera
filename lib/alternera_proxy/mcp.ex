@@ -1183,6 +1183,39 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a trusted issuer; its tokens stop signing in on the next request."
     end
 
+    tool :list_pipeline_schedules,
+         AlterneraProxy.Mcp.ScheduleTools,
+         :list_pipeline_schedules do
+      description """
+      List the tenant's pipeline schedules (a pipeline run on cron, at an
+      interval, or continuously as a queue consumer) with their counters
+      and last run.
+      """
+    end
+
+    tool :get_pipeline_schedule, AlterneraProxy.Mcp.ScheduleTools, :get_pipeline_schedule do
+      description "One pipeline schedule with its settings, counters and last 50 runs."
+    end
+
+    tool :save_pipeline_schedule, AlterneraProxy.Mcp.ScheduleTools, :save_pipeline_schedule do
+      description """
+      Create a pipeline schedule or change one (schedule_id), switching it
+      on or off with enabled. Runs need the pipeline_schedules licence.
+      """
+    end
+
+    tool :delete_pipeline_schedule,
+         AlterneraProxy.Mcp.ScheduleTools,
+         :delete_pipeline_schedule do
+      description "Delete a pipeline schedule and its state."
+    end
+
+    tool :run_pipeline_schedule_now,
+         AlterneraProxy.Mcp.ScheduleTools,
+         :run_pipeline_schedule_now do
+      description "Start one run of an enabled pipeline schedule now."
+    end
+
     tool :list_usage_plans, AlterneraProxy.Mcp.UsagePlanTools, :list_usage_plans do
       description "List the tenant's usage plans: the rate and quota each lets one caller send."
     end
@@ -1500,6 +1533,16 @@ defmodule AlterneraProxy.Mcp do
     tool :update_tenant_monitor, AlterneraProxy.Mcp.SettingsTools, :update_tenant_monitor do
       description """
       Update the monitor row-scan cap. Set to null for the global default.
+      """
+    end
+
+    tool :update_tenant_schedules,
+         AlterneraProxy.Mcp.SettingsTools,
+         :update_tenant_schedules do
+      description """
+      Update the pipeline schedules limit: the most scheduled runs the tenant
+      may have in flight at once (max_scheduled_runs, the sum of
+      max_parallel over its enabled schedules).
       """
     end
 
@@ -2201,6 +2244,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.SettingsTools
     resource AlterneraProxy.Mcp.AdminTools
     resource AlterneraProxy.Mcp.UsagePlanTools
+    resource AlterneraProxy.Mcp.ScheduleTools
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools
     resource AlterneraProxy.Mcp.StoreTools

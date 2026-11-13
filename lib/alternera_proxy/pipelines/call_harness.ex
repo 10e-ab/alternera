@@ -25,6 +25,9 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
 
   @step_id "call-harness"
 
+  # The variable a schedule's run keeps the call's result in.
+  @result_var "schedule_result"
+
   @doc "The id of the harness's Call step."
   @spec step_id() :: String.t()
   def step_id, do: @step_id
@@ -59,6 +62,65 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     |> Map.merge(harness)
     |> with_callee(prepared, values)
   end
+
+  @doc """
+  The caller of `prepared` that a schedule's run uses
+  (`Pipelines.Schedules.Run`): its Call step passes `templates`, a map of
+  input name to template, as a Call step's stored inputs, so they resolve
+  in the run's exchange (tenant variables and secrets among them) as any
+  Call step's do. `opts`: `:tenant_id`.
+  """
+  @spec scheduled_caller(map(), %{String.t() => String.t()}, keyword()) :: map()
+  def scheduled_caller(prepared, templates, opts) when is_map(templates) do
+    inputs =
+      templates
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.map(fn {name, template} -> %{"name" => name, "value" => template} end)
+
+    # The result goes to a variable and the Respond step answers with it, so
+    # the run always answers: with an empty body when the call returned
+    # nothing, which a To row into the response body would leave unanswered.
+    step = %{
+      "id" => @step_id,
+      "plugin" => "call",
+      "settings" => %{
+        "pipeline_id" => to_string(Map.get(prepared, :id) || @step_id),
+        "inputs" => inputs,
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => @result_var}}]
+      }
+    }
+
+    answer = %{
+      "id" => @step_id <> "-answer",
+      "plugin" => "respond",
+      "settings" => %{"status" => 200, "body_from" => %{"in" => "vars", "name" => @result_var}}
+    }
+
+    harness =
+      Runner.prepare(%{implementation: [step, answer]}, %{
+        tenant_id: Keyword.get(opts, :tenant_id),
+        pipeline_id: Map.get(prepared, :id),
+        pipeline_name: Map.get(prepared, :name),
+        dry_run?: false
+      })
+
+    prepared
+    |> Map.take([:id, :name, :tenant_id, :deadline_ms, :body_max_bytes, :over_limit])
+    |> Map.merge(%{host_pattern: "*", conditions: [], priority: 0, enabled: true})
+    |> Map.merge(harness)
+    |> with_callee_only(prepared)
+  end
+
+  defp with_callee_only(%{id: @step_id, opts: %{} = opts} = step, callee),
+    do: %{step | opts: Map.put(opts, :callee, callee)}
+
+  defp with_callee_only(%{} = map, callee) when not is_struct(map),
+    do: Map.new(map, fn {key, value} -> {key, with_callee_only(value, callee)} end)
+
+  defp with_callee_only(list, callee) when is_list(list),
+    do: Enum.map(list, &with_callee_only(&1, callee))
+
+  defp with_callee_only(other, _callee), do: other
 
   @doc """
   The outcomes of a run of the caller with the harness's own Call step

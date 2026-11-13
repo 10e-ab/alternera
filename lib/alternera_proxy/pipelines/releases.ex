@@ -506,7 +506,9 @@ defmodule AlterneraProxy.Pipelines.Releases do
   @doc """
   A ready release: nothing live changes until `activate/3`. `opts`:
   `:pipeline_ids` (pinned at their current revision), or `:revisions`
-  (pipeline id => revision), and `:name`, `:note`, `:imported_from`.
+  (pipeline id => revision), and `:name`, `:note`, `:imported_from`, and
+  `:schedules` (pipeline id => schedule documents) in place of the saved
+  ones.
   """
   @spec create(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def create(tenant_id, actor, opts \\ []) do
@@ -515,7 +517,8 @@ defmodule AlterneraProxy.Pipelines.Releases do
       note: opts[:note],
       imported_from: opts[:imported_from],
       pipeline_ids: opts[:pipeline_ids],
-      revisions: opts[:revisions]
+      revisions: opts[:revisions],
+      schedules: opts[:schedules]
     })
   end
 

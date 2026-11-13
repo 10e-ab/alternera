@@ -1,0 +1,398 @@
+defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
+  @moduledoc """
+  The Schedules tab of the Pipelines page (`/pipelines?pipelines_tab=schedules`,
+  `PipelinesLive.SchedulesTab`) and the schedule editor in the Workbench
+  (`Workbench.ScheduleItem`): the list with its state, the on/off switch and
+  a refused enable, Run now without the licence, delete, New and Edit
+  opening the editor, and creating and editing a schedule there; and the
+  flow's Schedules sheet (`PipelinesLive.FlowSchedules`).
+  """
+  use AlterneraProxyWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
+
+  require Ash.Query
+
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.ScheduleState
+  alias AlterneraProxyWeb.Workbench.ScheduleItem
+  alias AlterneraProxyWeb.WorkbenchLive
+
+  @tab_path "/pipelines?pipelines_tab=schedules"
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+    proxy_user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+
+    pipeline =
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "Queue consumer",
+        private: true,
+        parameters: [
+          %{"name" => "queue", "required" => true, "description" => "The queue to poll"},
+          %{"name" => "batch", "required" => false}
+        ]
+      })
+
+    {:ok,
+     conn: log_in_user(conn, user),
+     tenant: tenant,
+     user: user,
+     proxy_user: proxy_user,
+     pipeline: pipeline}
+  end
+
+  defp put_features(overrides) do
+    features = Map.new(Licensing.configured_features())
+    Licensing.put_test_override(:features, Enum.into(overrides, features))
+  end
+
+  defp schedule!(ctx, attrs \\ %{}) do
+    Schedule
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "s#{System.unique_integer([:positive])}",
+          pipeline_id: ctx.pipeline.id,
+          proxy_user_id: ctx.proxy_user.id,
+          mode: :interval,
+          interval_ms: 60_000,
+          inputs: %{"queue" => "orders"}
+        },
+        attrs
+      ),
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false)
+  end
+
+  defp reload(schedule), do: Ash.get!(Schedule, schedule.id, authorize?: false)
+
+  defp row(schedule), do: "[data-row-id='#{schedule.id}'] > .main-row-content"
+
+  describe "the tab" do
+    test "is a tab of the Pipelines page, with its help link and an empty state", ctx do
+      put_features(pipeline_schedules: true)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#pipelines-schedules-tab a[data-help-topic=pipeline_schedules]")
+      assert has_element?(view, "#pipelines-schedules-empty")
+      assert has_element?(view, "#pipelines-schedules-empty-new")
+      refute has_element?(view, "#pipelines-schedules-unlicensed")
+      refute has_element?(view, "#pipelines-filter-form")
+    end
+
+    test "lists a schedule with its pipeline, timing, last run and counters", ctx do
+      schedule = schedule!(ctx, %{name: "orders-consumer"})
+
+      Ash.Seed.seed!(ScheduleState, %{
+        schedule_id: schedule.id,
+        tenant_id: ctx.tenant.id,
+        started: 4,
+        done: 2,
+        empty: 1,
+        failed: 1,
+        skipped: 3,
+        failures_in_row: 1,
+        lease_node: "node-a@host",
+        lease_expires_at: DateTime.add(DateTime.utc_now(), 60, :second),
+        last_runs: [
+          %{
+            "at" => DateTime.to_iso8601(DateTime.utc_now()),
+            "outcome" => "failed",
+            "duration_ms" => 12,
+            "error" => "queue unreachable",
+            "exchange_id" => nil
+          },
+          %{
+            "at" => DateTime.to_iso8601(DateTime.utc_now()),
+            "outcome" => "done",
+            "duration_ms" => 1500,
+            "error" => nil,
+            "exchange_id" => Ecto.UUID.generate()
+          }
+        ]
+      })
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#{row(schedule)} [data-col-id=name]", "orders-consumer")
+      assert has_element?(view, "#{row(schedule)} [data-col-id=pipeline]", "Queue consumer")
+      assert has_element?(view, "#{row(schedule)} [data-col-id=timing]", "every 60 s")
+
+      assert has_element?(
+               view,
+               "#{row(schedule)} [data-col-id=last-run] [data-outcome=failed]",
+               "Failed"
+             )
+
+      assert has_element?(view, "#{row(schedule)} [data-col-id=done]", "2")
+      assert has_element?(view, "#{row(schedule)} [data-col-id=skipped]", "3")
+      assert has_element?(view, "#{row(schedule)} [data-col-id=node]", "node-a@host")
+
+      refute has_element?(view, "#pipelines-schedule-details-#{schedule.id}")
+      view |> element(row(schedule)) |> render_click()
+
+      assert has_element?(view, "#pipelines-schedule-run-#{schedule.id}-0", "queue unreachable")
+      assert has_element?(view, "#pipelines-schedule-run-#{schedule.id}-1 [data-workbench-open]")
+    end
+
+    test "switches a schedule on", ctx do
+      schedule = schedule!(ctx)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element("#pipelines-schedule-enabled-#{schedule.id}") |> render_click()
+
+      assert reload(schedule).enabled
+      assert has_element?(view, "#pipelines-schedule-enabled-#{schedule.id}[aria-checked=true]")
+    end
+
+    test "a refused enable shows its message", ctx do
+      # Past the tenant's max_scheduled_runs (20 by default).
+      schedule = schedule!(ctx, %{max_parallel: 50})
+      raise_module_level(AlterneraProxyWeb.PipelinesLive.SchedulesTab, :none)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element("#pipelines-schedule-enabled-#{schedule.id}") |> render_click()
+
+      refute reload(schedule).enabled
+      assert has_element?(view, "#pipelines-schedules-error")
+      assert has_element?(view, "#pipelines-schedule-enabled-#{schedule.id}[aria-checked=false]")
+    end
+
+    test "Run now on an unlicensed install says why", ctx do
+      put_features(pipeline_schedules: false)
+      schedule = schedule!(ctx, %{enabled: true})
+      raise_module_level(AlterneraProxyWeb.PipelinesLive.SchedulesTab, :none)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#pipelines-schedules-unlicensed")
+
+      view |> element("#pipelines-schedule-run-#{schedule.id}") |> render_click()
+      assert has_element?(view, "#pipelines-schedules-error-text", "licensed")
+    end
+
+    test "deletes a schedule", ctx do
+      schedule = schedule!(ctx)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element("#pipelines-schedule-delete-#{schedule.id}") |> render_click()
+
+      assert [] = Schedule |> Ash.Query.filter(id == ^schedule.id) |> Ash.read!(authorize?: false)
+      refute has_element?(view, row(schedule))
+      assert has_element?(view, "#pipelines-schedules-empty")
+    end
+
+    test "New and Edit open the editor in the Workbench", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      schedule = schedule!(ctx)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element("#pipelines-schedules-new") |> render_click()
+      new_key = ScheduleItem.key(ctx.tenant.id, :new)
+      assert_push_event(view, "workbench:open", %{item: ^new_key})
+
+      view |> element("#pipelines-schedule-edit-#{schedule.id}") |> render_click()
+      edit_key = ScheduleItem.key(ctx.tenant.id, schedule.id)
+      assert_push_event(view, "workbench:open", %{item: ^edit_key})
+    end
+
+    test "a member who is not a tenant admin sees no write controls", ctx do
+      schedule = schedule!(ctx)
+      viewer = create_user()
+      create_membership(viewer, ctx.tenant, "log_viewer")
+
+      viewer =
+        Ash.update!(viewer, %{current_tenant_id: ctx.tenant.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      {:ok, view, _html} = live(log_in_user(build_conn(), viewer), @tab_path)
+
+      assert has_element?(view, row(schedule))
+      refute has_element?(view, "#pipelines-schedules-new")
+      refute has_element?(view, "#pipelines-schedule-menu-#{schedule.id}")
+      assert has_element?(view, "#pipelines-schedule-enabled-#{schedule.id}[disabled]")
+    end
+  end
+
+  describe "the editor" do
+    setup do
+      set_feature_flag(:workbench_enabled, true)
+      raise_module_level(WorkbenchLive, :info)
+      :ok
+    end
+
+    defp mount_workbench(conn, key) do
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+      render_hook(view, "open", %{"item" => key})
+      view
+    end
+
+    defp change(view, params) do
+      view
+      |> form("#p0-schedule-form", %{"schedule_form" => params})
+      |> render_change()
+    end
+
+    test "creates a schedule with an input and takes its key", ctx do
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+
+      assert has_element?(view, "#workbench-tab-0-select", "New schedule")
+      assert has_element?(view, "#p0-schedule-inputs-none")
+
+      change(view, %{"pipeline_name" => ctx.pipeline.name})
+      assert has_element?(view, "#p0-schedule-input-queue")
+      assert has_element?(view, "#p0-schedule-input-batch")
+
+      view |> element("#p0-schedule-mode-continuous") |> render_click()
+      assert has_element?(view, "#p0-schedule-placement")
+      refute has_element?(view, "#p0-schedule-interval")
+
+      change(view, %{
+        "name" => "orders",
+        "pipeline_name" => ctx.pipeline.name,
+        "proxy_user_name" => ctx.proxy_user.username,
+        "max_parallel" => "2",
+        "inputs" => %{"queue" => "orders", "batch" => ""}
+      })
+
+      view |> element("#wb-schedule-save") |> render_click()
+
+      [created] =
+        Schedule |> Ash.Query.filter(name == "orders") |> Ash.read!(authorize?: false)
+
+      assert created.tenant_id == ctx.tenant.id
+      assert created.mode == :continuous
+      assert created.max_parallel == 2
+      assert created.inputs == %{"queue" => "orders"}
+      refute created.enabled
+
+      assert has_element?(view, "#workbench-tab-0-select", "orders")
+    end
+
+    test "the pipeline is picked by name, and a name that matches none says so", ctx do
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+
+      assert view |> element("#p0-schedule-pipeline") |> render() =~ ctx.pipeline.name
+
+      change(view, %{"name" => "typo", "pipeline_name" => "no-such-pipeline"})
+      refute render(view) =~ "No pipeline is named"
+      assert has_element?(view, "#p0-schedule-inputs-none")
+
+      view |> element("#wb-schedule-save") |> render_click()
+      assert render(view) =~ "No pipeline is named no-such-pipeline."
+
+      change(view, %{"pipeline_name" => ctx.pipeline.name})
+      refute render(view) =~ "No pipeline is named"
+      assert has_element?(view, "#p0-schedule-input-queue")
+    end
+
+    test "a required input left blank shows its message under the inputs", ctx do
+      raise_module_level(ScheduleItem, :none)
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+
+      change(view, %{
+        "name" => "no-queue",
+        "pipeline_name" => ctx.pipeline.name,
+        "proxy_user_name" => ctx.proxy_user.username
+      })
+
+      view |> element("#wb-schedule-save") |> render_click()
+
+      assert has_element?(view, "#p0-schedule-inputs-error", "queue")
+      assert [] = Schedule |> Ash.Query.filter(name == "no-queue") |> Ash.read!(authorize?: false)
+    end
+
+    test "edits a schedule", ctx do
+      schedule = schedule!(ctx, %{name: "edit-me"})
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      assert has_element?(view, "#p0-schedule-interval")
+      view |> element("#p0-schedule-mode-cron") |> render_click()
+
+      change(view, %{"cron" => "0 6 * * *", "timezone" => "Europe/Stockholm", "timeout_s" => "30"})
+
+      view |> element("#wb-schedule-save") |> render_click()
+
+      updated = reload(schedule)
+      assert updated.mode == :cron
+      assert updated.cron == "0 6 * * *"
+      assert updated.timezone == "Europe/Stockholm"
+      assert updated.timeout_ms == 30_000
+    end
+
+    test "a bad cron shows its message under the cron field", ctx do
+      raise_module_level(ScheduleItem, :none)
+      schedule = schedule!(ctx)
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      view |> element("#p0-schedule-mode-cron") |> render_click()
+      change(view, %{"cron" => "not a cron"})
+      view |> element("#wb-schedule-save") |> render_click()
+
+      assert has_element?(view, "#p0-schedule-cron.alternera-input-error")
+      assert reload(schedule).mode == :interval
+    end
+  end
+
+  describe "the flow's Schedules sheet" do
+    test "lists the pipeline's schedules, opens each, and adds one for it", ctx do
+      put_features(pipeline_schedules: true)
+      schedule = schedule!(ctx, %{name: "orders-poll", enabled: true})
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+
+      row = "#pipeline-flow-schedule-#{schedule.id}"
+      assert has_element?(view, row, "orders-poll")
+      assert has_element?(view, row, "every 60 s")
+
+      assert has_element?(
+               view,
+               ~s|#{row}[data-workbench-open="#{ScheduleItem.key(ctx.tenant.id, schedule.id)}"]|
+             )
+
+      add_key = ScheduleItem.key(ctx.tenant.id, {:new, ctx.pipeline.id})
+
+      assert has_element?(
+               view,
+               ~s|#pipeline-flow-schedules-add[data-workbench-open="#{add_key}"]|
+             )
+
+      # A schedule saved elsewhere shows up (`Schedules.changed/1`).
+      other = schedule!(ctx, %{name: "nightly"})
+      Schedules.changed(ctx.tenant.id)
+      assert has_element?(view, "#pipeline-flow-schedule-#{other.id}", "nightly")
+    end
+
+    test "is not drawn where schedules are unlicensed and the pipeline has none", ctx do
+      put_features(pipeline_schedules: false)
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+      refute has_element?(view, "#pipeline-flow-schedules")
+    end
+
+    test "Add schedule opens a new schedule with the pipeline picked", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      raise_module_level(WorkbenchLive, :info)
+
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, {:new, ctx.pipeline.id}))
+
+      assert view |> element("#p0-schedule-pipeline") |> render() =~
+               ~s(value="#{ctx.pipeline.name}")
+
+      assert has_element?(view, "#p0-schedule-input-queue")
+      refute has_element?(view, "#wb-schedule-unsaved")
+    end
+  end
+end

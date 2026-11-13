@@ -60,6 +60,10 @@ config :alternera_proxy, exchange_buffer_enabled: false
 # executions from a task on the test's sandbox allowance.
 config :alternera_proxy, pipeline_execution_buffer_enabled: false
 
+# The schedule engine starts no runners in the suite; its tests drive a
+# `Pipelines.Schedules.Runner` themselves.
+config :alternera_proxy, pipeline_schedules_enabled: false
+
 # A real ladder for direct recording writers, zeroed: the retries actually run,
 # so the suite exercises the production shape, but no test pays wall-clock for
 # them. The failure that used to make this expensive — DBConnection.Ownership-

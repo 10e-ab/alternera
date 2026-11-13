@@ -74,6 +74,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -84,6 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
+  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -110,6 +112,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         # an earlier revision observes none (`FlowState.observe_draft/2`).
         if connected?(socket) do
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:#{pipeline.tenant_id}")
+
+          Phoenix.PubSub.subscribe(
+            AlterneraProxy.PubSub,
+            Schedules.tenant_topic(pipeline.tenant_id)
+          )
+
           FlowState.observe_draft(flow)
         end
 
@@ -576,6 +584,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       user = socket.assigns.current_user
       flow = FlowState.follow_saved(socket.assigns.flow, id, meta, user)
       {:noreply, socket |> assign(:flow, flow) |> run_background()}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # The tenant's schedules changed: the Schedules sheet reads its own again.
+  def handle_info({:schedules_changed, tenant_id}, socket) do
+    flow = socket.assigns.flow
+
+    if to_string(tenant_id) == to_string(flow.tenant_id) do
+      {:noreply, assign(socket, :flow, FlowSchedules.refresh(flow, socket.assigns.current_user))}
     else
       {:noreply, socket}
     end

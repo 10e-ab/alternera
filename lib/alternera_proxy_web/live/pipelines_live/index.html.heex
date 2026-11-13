@@ -133,6 +133,7 @@
           <:tab id="pipelines" label="Pipelines" />
           <:tab id="executions" label="Executions" />
           <:tab id="stores" label="Stores" />
+          <:tab id="schedules" label="Schedules" />
           <:tab id="releases" label="Releases" />
         </.alternera_tabs>
       </div>
@@ -813,6 +814,17 @@
         tenant_id={@tenant_id}
         current_user={@current_user}
         return_to={@current_uri}
+        write_access={@pipeline_write_access}
+      />
+
+      <%!-- Schedules Tab: pipelines that run on their own --%>
+      <.live_component
+        :if={@active_tab == "schedules"}
+        module={AlterneraProxyWeb.PipelinesLive.SchedulesTab}
+        id="pipelines-schedules-tab-component"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
         write_access={@pipeline_write_access}
       />
 

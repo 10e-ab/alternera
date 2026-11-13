@@ -115,6 +115,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   import AlterneraProxyWeb.NotificationHelpers
 
+  alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxyWeb.LiveUserAuth
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.Item
@@ -982,9 +983,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
-  # A pipeline saved: every tab hears of it, since several can draw the
-  # same pipeline, or call it, and none of them stops the others.
-  defp route_to_items(socket, {:pipeline_changed, _tenant_id, _id, _meta} = message) do
+  # A pipeline saved, or a tenant's schedules changed: every tab hears of
+  # it, since several can draw the same pipeline, or call it, and none of
+  # them stops the others.
+  defp route_to_items(socket, message)
+       when elem(message, 0) in [:pipeline_changed, :schedules_changed] do
     socket =
       Enum.reduce(socket.assigns.tabs.tabs, socket, fn %{key: key}, socket ->
         # A tab an earlier one's effects closed is not offered it.
@@ -1319,10 +1322,19 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   # The page tenant's pipeline saves (`Changes.Meta`), whoever made them:
   # a flow tab draws a save made outside its draft, an agent's or another
-  # user's, which no editing session tells it of (`route_to_items/2`).
+  # user's, which no editing session tells it of (`route_to_items/2`). Its
+  # schedule changes likewise, for a flow tab's Schedules sheet.
   defp follow_pipelines(old, new) do
-    if old, do: Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, "pipelines:#{old}")
-    if new, do: Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:#{new}")
+    if old do
+      Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, "pipelines:#{old}")
+      Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, Schedules.tenant_topic(old))
+    end
+
+    if new do
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:#{new}")
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, Schedules.tenant_topic(new))
+    end
+
     :ok
   end
 

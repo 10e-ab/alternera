@@ -51,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowRequest
   alias AlterneraProxyWeb.PipelinesLive.FlowRequestForm
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
+  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -63,9 +64,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
+  alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.ScheduleItem
 
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
@@ -800,6 +803,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                   ctx={@ctx}
                 />
                 <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
+                <.schedules_box
+                  :if={FlowSchedules.offered?(@state)}
+                  id={@id}
+                  schedules={@state.schedules}
+                  pipeline_id={@state.pipeline.id}
+                  tenant_id={@state.tenant_id}
+                  can_write={@state.can_write?}
+                />
                 <.wrapped_by
                   :if={wrappers_offered?(@state)}
                   id={@id}
@@ -1307,6 +1318,68 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       >
         ↳ {caller.name}
       </.link>
+    </div>
+    """
+  end
+
+  # The schedules that run this pipeline, under its card as its callers
+  # are (`FlowSchedules`): each opens in the Workbench, and Add schedule
+  # opens a new one with this pipeline picked.
+  attr :id, :string, required: true
+  attr :schedules, :list, required: true
+  attr :pipeline_id, :string, required: true
+  attr :tenant_id, :string, required: true
+  attr :can_write, :boolean, default: false
+
+  defp schedules_box(assigns) do
+    ~H"""
+    <div id={"#{@id}-schedules"} class="alternera-flow-called-by">
+      <div class="flex items-center justify-between gap-2">
+        <span class="alternera-flow-sheet-label">
+          <.icon name="hero-clock" class="h-3 w-3" /> Schedules
+        </span>
+        <button
+          :if={@can_write}
+          type="button"
+          id={"#{@id}-schedules-add"}
+          data-workbench-open={ScheduleItem.key(@tenant_id, {:new, @pipeline_id})}
+          title="Run this pipeline on a cron expression, at an interval, or continuously"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          <.icon name="hero-plus" class="h-3 w-3 mr-1" /> Add schedule
+        </button>
+      </div>
+      <span :if={@schedules == []} class="text-gray-500 dark:text-gray-400">
+        none: runs come only from traffic and calls
+      </span>
+      <button
+        :for={schedule <- @schedules}
+        type="button"
+        id={"#{@id}-schedule-#{schedule.id}"}
+        data-workbench-open={ScheduleItem.key(@tenant_id, schedule.id)}
+        title={"Open the schedule #{schedule.name}"}
+        class="block w-full text-left"
+      >
+        <span class="flex items-center gap-2">
+          <span class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400">
+            {schedule.name}
+          </span>
+          <.alternera_badge color={if(schedule.enabled, do: "sky", else: "gray")} class="shrink-0">
+            {if schedule.enabled, do: "On", else: "Off"}
+          </.alternera_badge>
+          <.alternera_badge
+            :if={schedule.last_outcome}
+            color={SchedulesTab.outcome_colour(schedule.last_outcome)}
+            class="shrink-0"
+            data-outcome={schedule.last_outcome}
+          >
+            Last: {String.capitalize(schedule.last_outcome)}
+          </.alternera_badge>
+        </span>
+        <span class="block truncate text-gray-500 dark:text-gray-400">
+          {SchedulesTab.mode_label(schedule.mode)} · {schedule.timing}
+        </span>
+      </button>
     </div>
     """
   end

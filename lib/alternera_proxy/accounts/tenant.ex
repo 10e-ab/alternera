@@ -206,6 +206,11 @@ defmodule AlterneraProxy.Accounts.Tenant do
     :cache_wait_ms
   ]
 
+  # Pipeline schedules: the cap on a tenant's scheduled runs in flight, the
+  # sum of `max_parallel` over its enabled schedules
+  # (`Pipelines.Schedules.Validate`).
+  @schedule_fields [:max_scheduled_runs]
+
   # Feature 026: reverse-proxy gating layer 3 (tenant-level enable switch) +
   # per-tenant site cap. `reverse_proxy_enabled` additionally requires the
   # `:reverse_proxy` licensed feature to be flipped true->true — enforced in
@@ -257,6 +262,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
                             @monitor_fields ++
                             @connection_quota_fields ++
                             @store_fields ++
+                            @schedule_fields ++
                             @testing_fields ++
                             @tree_view_fields ++
                             @reverse_proxy_fields
@@ -503,6 +509,12 @@ defmodule AlterneraProxy.Accounts.Tenant do
       accept @store_fields
       require_atomic? false
       description "Update pipeline Store and cache limits"
+    end
+
+    update :update_schedules do
+      accept @schedule_fields
+      require_atomic? false
+      description "Update the pipeline schedules limit"
     end
 
     update :update_testing do
@@ -1596,6 +1608,15 @@ defmodule AlterneraProxy.Accounts.Tenant do
       constraints min: 0, max: 60_000
     end
 
+    attribute :max_scheduled_runs, :integer do
+      allow_nil? false
+      default 20
+      public? true
+      constraints min: 0, max: 1_000
+
+      description "Most scheduled pipeline runs this tenant may have in flight at once: the sum of max_parallel over its enabled schedules. Checked when a schedule is saved or enabled, so lowering it leaves running schedules running. Default 20."
+    end
+
     # Connection quota settings
     attribute :max_concurrent_connections, :integer do
       description "Maximum concurrent proxy connections for this tenant (empty = unlimited, minimum 1)"
@@ -2121,6 +2142,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       {:monitor, :update_monitor, @monitor_fields},
       {:connection_quota, :update_connection_quota, @connection_quota_fields},
       {:store, :update_store, @store_fields},
+      {:schedules, :update_schedules, @schedule_fields},
       {:testing, :update_testing, @testing_fields},
       {:tree_views, :update_tree_views, @tree_view_fields},
       {:reverse_proxy, :update_reverse_proxy, @reverse_proxy_fields}

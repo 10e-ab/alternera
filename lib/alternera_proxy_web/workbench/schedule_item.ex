@@ -1,0 +1,1112 @@
+defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
+  @moduledoc """
+  A pipeline schedule's editor as a Workbench item
+  (`AlterneraProxyWeb.Workbench.Item`), opened from the Pipelines page's
+  Schedules tab (`PipelinesLive.SchedulesTab`).
+
+  ## Keys
+
+    * `"pipeline-schedule:<tenant id>:<schedule id>"`: a saved schedule;
+    * `"pipeline-schedule:<tenant id>:new"`: a schedule not created yet,
+      which takes the saved schedule's key when it is created
+      (`{:rekey, key}`);
+    * `"pipeline-schedule:<tenant id>:new:<pipeline id>"`: the same with
+      that pipeline already picked (the flow's Schedules sheet).
+
+  The tenant is in the key, as in `Workbench.ReverseSiteItem`, and the tab
+  opens with `tenant: :key`; `load/2` reads the schedule, the tenant's
+  pipelines and its proxy users granted to pipelines as the signed-in user,
+  so the resource policies decide what it may see.
+
+  ## The tab
+
+  One form of strings (`schedule_form[...]`), merged on every change, so a
+  field the current mode hides keeps its value. The mode, the overlap and
+  the placement are segmented controls (`set_choice`). The inputs are one
+  text row per declared call input of the selected pipeline
+  (`Declarations.input_parameters/1`), redrawn when the pipeline changes;
+  Save stores the non-blank ones as the `inputs` map, so a required input
+  left blank is refused by `Schedules.Validate`. Seconds in the form are
+  milliseconds in the resource (`interval_ms`, `timeout_ms`).
+
+  Save creates or updates the schedule as the user; a refusal shows each
+  field's message under its field (`errors`) and any other in the error
+  callout. Close with unsaved changes asks first.
+  """
+
+  use AlterneraProxyWeb, :live_component
+
+  @behaviour AlterneraProxyWeb.Workbench.Item
+
+  require Logger
+  require Ash.Query
+
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxyWeb.Workbench
+
+  @log "[Workbench.ScheduleItem]"
+
+  @modes [{"cron", "Cron"}, {"interval", "Interval"}, {"continuous", "Continuous"}]
+  @overlaps [{"skip", "Skip"}, {"coalesce", "Run after"}, {"allow", "Allow"}]
+  @placements [{"one_node", "One instance"}, {"spread", "Spread"}]
+
+  # The posted strings each choice accepts, mapped to their atoms here so
+  # user input never reaches `String.to_atom/1`.
+  @choices %{
+    "mode" => %{"cron" => :cron, "interval" => :interval, "continuous" => :continuous},
+    "overlap" => %{"skip" => :skip, "coalesce" => :coalesce, "allow" => :allow},
+    "placement" => %{"one_node" => :one_node, "spread" => :spread}
+  }
+
+  # Resource fields shown under another form field.
+  @form_field %{interval_ms: "interval_s", timeout_ms: "timeout_s"}
+
+  @defaults %{
+    "name" => "",
+    "description" => "",
+    "pipeline_id" => "",
+    "pipeline_name" => "",
+    "proxy_user_id" => "",
+    "proxy_user_name" => "",
+    "enabled" => "false",
+    "mode" => "interval",
+    "cron" => "",
+    "timezone" => "Etc/UTC",
+    "interval_s" => "60",
+    "max_parallel" => "1",
+    "overlap" => "skip",
+    "placement" => "one_node",
+    "timeout_s" => "60",
+    "inputs" => %{},
+    "record_runs" => "true",
+    "idle_delay_ms" => "0",
+    "backoff_base_ms" => "1000",
+    "backoff_max_ms" => "300000",
+    "notify_after_failures" => "5"
+  }
+
+  # ---- Keys ------------------------------------------------------------------
+
+  @doc "The key of `schedule_id`'s tab in `tenant_id`; `:new` for a schedule not created yet."
+  @spec key(String.t(), String.t() | :new | {:new, String.t()}) :: String.t()
+  def key(tenant_id, :new), do: "pipeline-schedule:#{tenant_id}:new"
+  def key(tenant_id, {:new, pipeline_id}), do: "pipeline-schedule:#{tenant_id}:new:#{pipeline_id}"
+  def key(tenant_id, schedule_id), do: "pipeline-schedule:#{tenant_id}:#{schedule_id}"
+
+  # ---- Item ------------------------------------------------------------------
+
+  @impl Workbench.Item
+  def type, do: "pipeline-schedule"
+
+  @impl Workbench.Item
+  def pins_frame?, do: true
+
+  @impl Workbench.Item
+  def valid_id?(id), do: parse_id(id) != :error
+
+  defp parse_id(id) do
+    case String.split(id, ":") do
+      [tenant_id, "new"] ->
+        if uuid?(tenant_id), do: {tenant_id, :new}, else: :error
+
+      [tenant_id, "new", pipeline_id] ->
+        if uuid?(tenant_id) and uuid?(pipeline_id),
+          do: {tenant_id, {:new, pipeline_id}},
+          else: :error
+
+      [tenant_id, schedule_id] ->
+        if uuid?(tenant_id) and uuid?(schedule_id), do: {tenant_id, schedule_id}, else: :error
+
+      _other ->
+        :error
+    end
+  end
+
+  defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  @impl Workbench.Item
+  def load(id, %{current_user: current_user}) do
+    {tenant_id, schedule_id} = parse_id(id)
+
+    case read_schedule(schedule_id, tenant_id, current_user) do
+      {:ok, schedule} ->
+        {:ok, new_state(tenant_id, schedule, current_user, for_pipeline(schedule_id))}
+
+      {:error, :not_found} ->
+        {:error, "schedule #{schedule_id} not found in tenant #{tenant_id}"}
+
+      {:error, error} ->
+        {:error,
+         "schedule #{schedule_id} not readable in tenant #{tenant_id} (#{inspect(error)})"}
+    end
+  end
+
+  defp read_schedule(:new, _tenant_id, _current_user), do: {:ok, nil}
+  defp read_schedule({:new, _pipeline_id}, _tenant_id, _current_user), do: {:ok, nil}
+
+  defp read_schedule(schedule_id, tenant_id, current_user) do
+    Schedule
+    |> Ash.Query.filter(id == ^schedule_id and tenant_id == ^tenant_id)
+    |> Ash.read_one(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, nil} -> {:error, :not_found}
+      {:ok, schedule} -> {:ok, schedule}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  @impl Workbench.Item
+  def key(%{tenant_id: tenant_id, schedule: nil, for_pipeline: nil}), do: key(tenant_id, :new)
+
+  def key(%{tenant_id: tenant_id, schedule: nil, for_pipeline: pipeline_id}),
+    do: key(tenant_id, {:new, pipeline_id})
+
+  def key(%{tenant_id: tenant_id, schedule: schedule}), do: key(tenant_id, schedule.id)
+
+  @impl Workbench.Item
+  def title(%{schedule: nil}), do: "New schedule"
+  def title(%{schedule: schedule}), do: schedule.name
+
+  @impl Workbench.Item
+  def heading(%{schedule: nil}), do: "New schedule"
+  def heading(%{schedule: schedule}), do: "Schedule · " <> schedule.name
+
+  @impl Workbench.Item
+  def request_close(%{state: state}) do
+    if dirty?(state), do: {:ask, %{state | close_warning: true}}, else: :close
+  end
+
+  @impl Workbench.Item
+  def closing?(state), do: state.close_warning
+
+  @impl Workbench.Item
+  def deactivate(%{state: state}), do: %{state | close_warning: false}
+
+  @impl Workbench.Item
+  def handle_info({:schedule_item, key, state, effects}, %{key: key}, _ctx),
+    do: {:ok, state, effects}
+
+  def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  @doc """
+  The footer: Save (with Discard while there are unsaved changes), or the
+  question Close asks while the tab has unsaved changes.
+  """
+  attr :state, :map, required: true
+  attr :target, :string, required: true
+  attr :pane, :integer, required: true
+
+  @impl Workbench.Item
+  def actions(assigns) do
+    assigns =
+      Map.merge(assigns, %{
+        id_prefix: Workbench.pane_id("wb-schedule", assigns.pane),
+        dirty?: dirty?(assigns.state)
+      })
+
+    ~H"""
+    <div
+      :if={@state.close_warning}
+      id={@id_prefix <> "-close-warning"}
+      role="alertdialog"
+      class="flex flex-wrap items-center gap-2"
+    >
+      <span class="text-sm text-gray-700 dark:text-gray-300">
+        Discard your unsaved changes?
+      </span>
+      <button
+        type="button"
+        id={@id_prefix <> "-keep-editing"}
+        phx-click="keep_editing"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Keep editing
+      </button>
+      <button
+        type="button"
+        id={@id_prefix <> "-discard-close"}
+        phx-click="discard_and_close"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-danger w-full sm:w-auto"
+      >
+        Discard and close
+      </button>
+    </div>
+    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
+      <span
+        :if={@dirty?}
+        id={@id_prefix <> "-unsaved"}
+        class="text-sm text-gray-500 dark:text-gray-300"
+      >
+        Unsaved changes
+      </span>
+      <button
+        :if={@dirty? and @state.schedule}
+        type="button"
+        id={@id_prefix <> "-discard"}
+        phx-click="discard"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Discard
+      </button>
+      <button
+        type="button"
+        id={@id_prefix <> "-save"}
+        phx-click="save"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
+      >
+        {if @state.schedule, do: "Save", else: "Create schedule"}
+      </button>
+    </div>
+    """
+  end
+
+  # ---- State -----------------------------------------------------------------
+
+  defp for_pipeline({:new, pipeline_id}), do: pipeline_id
+  defp for_pipeline(_id), do: nil
+
+  defp new_state(tenant_id, schedule, current_user, for_pipeline) do
+    pipelines = load_pipelines(tenant_id, current_user)
+    proxy_users = load_proxy_users(tenant_id, current_user, schedule)
+
+    saved_form =
+      cond do
+        schedule -> form_for(schedule, pipelines, proxy_users)
+        for_pipeline -> new_form_for(for_pipeline, pipelines)
+        true -> @defaults
+      end
+
+    %{
+      tenant_id: tenant_id,
+      schedule: schedule,
+      form: saved_form,
+      saved_form: saved_form,
+      errors: %{},
+      error: nil,
+      close_warning: false,
+      licensed: Licensing.feature_enabled?(:pipeline_schedules),
+      for_pipeline: for_pipeline,
+      pipelines: pipelines,
+      proxy_users: proxy_users
+    }
+  end
+
+  # A new schedule's form with `pipeline_id` picked, when it is one of the
+  # tenant's pipelines the user may read.
+  defp new_form_for(pipeline_id, pipelines) do
+    case name_of(pipelines, pipeline_id) do
+      "" -> @defaults
+      name -> %{@defaults | "pipeline_id" => pipeline_id, "pipeline_name" => name}
+    end
+  end
+
+  defp form_for(schedule, pipelines, proxy_users) do
+    %{
+      "name" => schedule.name,
+      "description" => schedule.description || "",
+      "pipeline_id" => schedule.pipeline_id,
+      "pipeline_name" => name_of(pipelines, schedule.pipeline_id),
+      "proxy_user_id" => schedule.proxy_user_id,
+      "proxy_user_name" => name_of(proxy_users, schedule.proxy_user_id),
+      "enabled" => to_string(schedule.enabled),
+      "mode" => to_string(schedule.mode),
+      "cron" => schedule.cron || "",
+      "timezone" => schedule.timezone,
+      "interval_s" => seconds_text(schedule.interval_ms, @defaults["interval_s"]),
+      "max_parallel" => to_string(schedule.max_parallel),
+      "overlap" => to_string(schedule.overlap),
+      "placement" => to_string(schedule.placement),
+      "timeout_s" => seconds_text(schedule.timeout_ms, @defaults["timeout_s"]),
+      "inputs" => Map.new(schedule.inputs || %{}, fn {k, v} -> {to_string(k), to_string(v)} end),
+      "record_runs" => to_string(schedule.record_runs),
+      "idle_delay_ms" => to_string(schedule.idle_delay_ms),
+      "backoff_base_ms" => to_string(schedule.backoff_base_ms),
+      "backoff_max_ms" => to_string(schedule.backoff_max_ms),
+      "notify_after_failures" => to_string(schedule.notify_after_failures)
+    }
+  end
+
+  defp seconds_text(nil, default), do: default
+  defp seconds_text(ms, _default) when rem(ms, 1000) == 0, do: to_string(div(ms, 1000))
+  defp seconds_text(ms, _default), do: to_string(ms / 1000)
+
+  defp load_pipelines(tenant_id, current_user) do
+    Pipeline
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.select([:id, :name, :parameters, :private, :host_pattern])
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        pipelines
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} Could not read the pipelines of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  # The proxy users a run may be made as: active and granted to pipelines.
+  # The schedule's own, if it has lost that since, stays listed so the
+  # form shows it.
+  defp load_proxy_users(tenant_id, current_user, schedule) do
+    query =
+      case schedule do
+        nil ->
+          Ash.Query.filter(
+            ProxyUser,
+            tenant_id == ^tenant_id and active == true and pipelines_may_act_as == true
+          )
+
+        %{proxy_user_id: own_id} ->
+          Ash.Query.filter(
+            ProxyUser,
+            tenant_id == ^tenant_id and
+              ((active == true and pipelines_may_act_as == true) or id == ^own_id)
+          )
+      end
+
+    query
+    |> Ash.Query.select([:id, :username, :display_name, :active, :pipelines_may_act_as])
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, users} ->
+        users
+        |> Enum.map(fn user ->
+          %{
+            id: user.id,
+            name: user.username,
+            display_name: user.display_name,
+            granted?: user.active and user.pipelines_may_act_as
+          }
+        end)
+        |> Enum.sort_by(&String.downcase(&1.name))
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} Could not read the proxy users of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp dirty?(state), do: state.form != state.saved_form
+
+  # The declared call inputs of the form's pipeline.
+  defp declared_inputs(state) do
+    case Enum.find(state.pipelines, &(&1.id == state.form["pipeline_id"])) do
+      nil -> []
+      pipeline -> Declarations.input_parameters(pipeline.parameters)
+    end
+  end
+
+  # ---- Component -------------------------------------------------------------
+
+  @impl Phoenix.LiveComponent
+  def update(assigns, socket) do
+    %{tab: tab, current_user: current_user} = assigns
+
+    {:ok,
+     socket
+     |> assign(:key, tab.key)
+     |> assign(:state, tab.state)
+     |> assign(:current_user, current_user)
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0) <> "schedule-")}
+  end
+
+  @impl Phoenix.LiveComponent
+  def handle_event("change", %{"schedule_form" => params}, socket) do
+    state = socket.assigns.state
+
+    form =
+      state.form
+      |> merge_form(params)
+      |> pick_by_name(params, "pipeline", state.pipelines)
+      |> pick_by_name(params, "proxy_user", state.proxy_users)
+
+    push_state(socket, %{state | form: form, error: nil})
+  end
+
+  def handle_event("set_choice", %{"field" => field, "choice" => choice}, socket) do
+    state = socket.assigns.state
+
+    case @choices do
+      %{^field => %{^choice => _atom}} ->
+        push_state(socket, %{state | form: Map.put(state.form, field, choice)})
+
+      _other ->
+        Logger.warning("#{@log} Ignored choice #{inspect(field)}=#{inspect(choice)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("save", _params, socket), do: save(socket)
+
+  def handle_event("discard", _params, socket) do
+    state = socket.assigns.state
+    push_state(socket, %{state | form: state.saved_form, errors: %{}, error: nil})
+  end
+
+  def handle_event("keep_editing", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | close_warning: false})
+
+  def handle_event("discard_and_close", _params, socket),
+    do: push_state(socket, socket.assigns.state, [:close])
+
+  def handle_event(event, params, socket) do
+    Logger.warning(
+      "#{@log} Ignoring #{inspect(event)} (#{inspect(Map.keys(params))}): the schedule tab does not offer it"
+    )
+
+    {:noreply, socket}
+  end
+
+  # A posted form merged into the one the state holds: the known fields
+  # only, LiveView's `_unused_` markers out, and the inputs merged by name.
+  defp merge_form(form, params) do
+    Enum.reduce(params, form, fn
+      {"inputs", inputs}, acc when is_map(inputs) ->
+        posted = Map.new(inputs, fn {k, v} -> {k, to_string(v)} end)
+        Map.update(acc, "inputs", posted, &Map.merge(&1, posted))
+
+      {name, value}, acc when is_binary(value) ->
+        if Map.has_key?(@defaults, name), do: Map.put(acc, name, value), else: acc
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  # The Pipeline and Run as fields are typed or picked by name: the id
+  # follows the pipeline (proxy user) of exactly that name, and is blank
+  # while the name matches none.
+  defp pick_by_name(form, params, field, records) do
+    key = field <> "_name"
+
+    case params do
+      %{^key => name} when is_binary(name) ->
+        id =
+          case Enum.find(records, &(&1.name == String.trim(name))) do
+            nil -> ""
+            record -> record.id
+          end
+
+        Map.put(form, field <> "_id", id)
+
+      _other ->
+        form
+    end
+  end
+
+  defp name_of(records, id) do
+    case Enum.find(records, &(&1.id == id)) do
+      nil -> ""
+      record -> record.name
+    end
+  end
+
+  defp pipeline_suggestions(pipelines) do
+    Enum.map(pipelines, fn pipeline ->
+      %{
+        value: pipeline.name,
+        description: if(pipeline.private, do: "private", else: pipeline.host_pattern)
+      }
+    end)
+  end
+
+  defp proxy_user_suggestions(users) do
+    Enum.map(users, fn user ->
+      notes = [user.display_name, if(not user.granted?, do: "not granted to pipelines")]
+      %{value: user.name, description: notes |> Enum.reject(&is_nil/1) |> Enum.join(" · ")}
+    end)
+  end
+
+  # The error a save left under a by-name field, naming the typed name when
+  # it matches nothing. Not shown while typing: a name half typed matches
+  # nothing either; gone once the name matches.
+  defp name_error(form, errors, field, noun) do
+    error = first_error(errors, field <> "_id")
+    name = String.trim(form[field <> "_name"] || "")
+
+    cond do
+      is_nil(error) -> nil
+      form[field <> "_id"] not in [nil, ""] -> nil
+      name != "" -> "No #{noun} is named #{name}."
+      true -> error
+    end
+  end
+
+  defp push_state(socket, state, effects \\ []) do
+    send(self(), {:schedule_item, socket.assigns.key, state, effects})
+    {:noreply, assign(socket, :state, state)}
+  end
+
+  # ---- Save ----
+
+  defp save(socket) do
+    %{state: state, current_user: current_user} = socket.assigns
+
+    case attrs(state) do
+      {:ok, attrs} ->
+        case write(state, attrs, current_user) do
+          {:ok, schedule} ->
+            saved(socket, state, schedule, current_user)
+
+          {:error, error} ->
+            Logger.error(
+              "#{@log} Could not save schedule #{inspect(state.schedule && state.schedule.id)} " <>
+                "in tenant #{state.tenant_id}: #{inspect(error)}"
+            )
+
+            {errors, rest} = field_errors(error)
+            push_state(socket, %{state | errors: errors, error: rest})
+        end
+
+      {:error, errors} ->
+        Logger.warning(
+          "#{@log} Schedule form refused in tenant #{state.tenant_id}: #{inspect(errors)}"
+        )
+
+        push_state(socket, %{state | errors: errors, error: "Some fields need a fix."})
+    end
+  end
+
+  defp write(%{schedule: nil, tenant_id: tenant_id}, attrs, user),
+    do: Schedule.create(Map.put(attrs, :tenant_id, tenant_id), actor: user, tenant: tenant_id)
+
+  defp write(%{schedule: schedule, tenant_id: tenant_id}, attrs, user),
+    do: Schedule.update(schedule, attrs, actor: user, tenant: tenant_id)
+
+  defp saved(socket, state, schedule, current_user) do
+    new? = is_nil(state.schedule)
+    fresh = new_state(state.tenant_id, schedule, current_user, nil)
+
+    effects =
+      [{:notify, :success, if(new?, do: "Schedule created", else: "Schedule saved")}] ++
+        if(new?, do: [{:rekey, key(fresh)}], else: [])
+
+    push_state(socket, fresh, effects)
+  end
+
+  # The form as the resource's attributes, or the form's own field errors
+  # (a number that is not one).
+  defp attrs(state) do
+    form = state.form
+    mode = @choices["mode"][form["mode"]] || :interval
+
+    placement =
+      if mode == :continuous,
+        do: @choices["placement"][form["placement"]] || :one_node,
+        else: :one_node
+
+    declared = state |> declared_inputs() |> Enum.map(&param(&1, "name"))
+
+    inputs =
+      for {name, value} <- form["inputs"] || %{},
+          name in declared,
+          String.trim(value) != "",
+          into: %{},
+          do: {name, value}
+
+    numbers = [
+      {:interval_ms, "interval_s", :seconds, mode == :interval},
+      {:max_parallel, "max_parallel", :integer, true},
+      {:timeout_ms, "timeout_s", :seconds, true},
+      {:idle_delay_ms, "idle_delay_ms", :integer, true},
+      {:backoff_base_ms, "backoff_base_ms", :integer, true},
+      {:backoff_max_ms, "backoff_max_ms", :integer, true},
+      {:notify_after_failures, "notify_after_failures", :integer, true}
+    ]
+
+    {parsed, errors} =
+      Enum.reduce(numbers, {%{}, %{}}, fn {attr, field, kind, required?}, {acc, errs} ->
+        case parse_number(form[field], kind) do
+          {:ok, nil} when required? -> {acc, Map.put(errs, field, ["needs a value"])}
+          {:ok, nil} -> {acc, errs}
+          {:ok, number} -> {Map.put(acc, attr, number), errs}
+          :error -> {acc, Map.put(errs, field, ["must be a number"])}
+        end
+      end)
+
+    if errors == %{} do
+      {:ok,
+       Map.merge(parsed, %{
+         name: String.trim(form["name"] || ""),
+         description: blank_nil(form["description"]),
+         pipeline_id: blank_nil(form["pipeline_id"]),
+         proxy_user_id: blank_nil(form["proxy_user_id"]),
+         enabled: form["enabled"] == "true",
+         mode: mode,
+         cron: blank_nil(form["cron"]),
+         timezone: blank_nil(form["timezone"]) || "Etc/UTC",
+         overlap: @choices["overlap"][form["overlap"]] || :skip,
+         placement: placement,
+         record_runs: form["record_runs"] == "true",
+         inputs: inputs
+       })}
+    else
+      {:error, errors}
+    end
+  end
+
+  defp blank_nil(nil), do: nil
+
+  defp blank_nil(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp parse_number(value, kind) do
+    case blank_nil(value) do
+      nil ->
+        {:ok, nil}
+
+      text ->
+        case {kind, Integer.parse(text), Float.parse(text)} do
+          {:integer, {n, ""}, _float} -> {:ok, n}
+          {:seconds, {n, ""}, _float} -> {:ok, n * 1000}
+          {:seconds, _int, {f, ""}} -> {:ok, round(f * 1000)}
+          _other -> :error
+        end
+    end
+  end
+
+  # An Ash error as messages under their form fields, and the rest as one
+  # sentence (nil when every message found its field).
+  defp field_errors(%Ash.Error.Invalid{errors: errors}) do
+    {by_field, rest} =
+      Enum.reduce(errors, {%{}, []}, fn error, {acc, rest} ->
+        case error_field(error) do
+          nil ->
+            {acc, [ErrorMessage.human(error) | rest]}
+
+          field ->
+            message = ErrorMessage.field_message(error)
+            {Map.update(acc, field, [message], &(&1 ++ [message])), rest}
+        end
+      end)
+
+    general =
+      case rest do
+        [] -> if by_field == %{}, do: "The schedule could not be saved.", else: nil
+        messages -> messages |> Enum.reverse() |> Enum.join("; ")
+      end
+
+    {by_field, general}
+  end
+
+  defp field_errors(error), do: {%{}, ErrorMessage.human(error)}
+
+  defp error_field(%{field: field}) when is_atom(field) and not is_nil(field) do
+    Map.get(@form_field, field, to_string(field))
+  end
+
+  defp error_field(%{fields: [field | _]}) when is_atom(field),
+    do: Map.get(@form_field, field, to_string(field))
+
+  defp error_field(_error), do: nil
+
+  # ---- Render ----------------------------------------------------------------
+
+  @impl Phoenix.LiveComponent
+  def render(assigns) do
+    state = assigns.state
+
+    assigns =
+      assign(assigns,
+        form: state.form,
+        errors: state.errors,
+        mode: state.form["mode"],
+        inputs: declared_inputs(state),
+        pipeline_suggestions: pipeline_suggestions(state.pipelines),
+        pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
+        proxy_user_suggestions: proxy_user_suggestions(state.proxy_users),
+        proxy_user_error: name_error(state.form, state.errors, "proxy_user", "proxy user"),
+        modes: @modes,
+        overlaps: @overlaps,
+        placements: @placements
+      )
+
+    ~H"""
+    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key} class="text-sm">
+      <form id={@dom_prefix <> "form"} phx-change="change" phx-submit="save" phx-target={@myself}>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pb-4 border-b border-gray-200 dark:border-gray-700">
+          <div class="flex-1 min-w-[14rem]">
+            <.alternera_input
+              id={@dom_prefix <> "name"}
+              label="Name"
+              name="schedule_form[name]"
+              value={@form["name"]}
+              placeholder="nightly-report"
+              autocomplete="off"
+              phx-debounce="300"
+              class="font-mono"
+              error={first_error(@errors, "name")}
+              help="Letters, digits, underscore, dot and hyphen. Runs are recorded under http://schedules.alternera/<name>."
+            />
+          </div>
+          <.help_link topic={:pipeline_schedule_editor} />
+        </div>
+
+        <.callout
+          :if={not @state.licensed}
+          id={@dom_prefix <> "unlicensed"}
+          kind={:info}
+          size={:sm}
+          class="mt-4"
+        >
+          The schedule is saved, but it runs only where the pipeline schedules feature is licensed.
+        </.callout>
+
+        <.callout :if={@state.error} id={@dom_prefix <> "error"} kind={:error} size={:sm} class="mt-4">
+          {@state.error}
+        </.callout>
+
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <section id={@dom_prefix <> "what"} class="py-5 space-y-4">
+            <.alternera_input
+              id={@dom_prefix <> "description"}
+              label="Description"
+              type="textarea"
+              rows={2}
+              name="schedule_form[description]"
+              value={@form["description"]}
+              phx-debounce="300"
+              error={first_error(@errors, "description")}
+            />
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  for={@dom_prefix <> "pipeline"}
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Pipeline
+                </label>
+                <.suggest_input
+                  id={@dom_prefix <> "pipeline"}
+                  name="schedule_form[pipeline_name]"
+                  value={@form["pipeline_name"]}
+                  suggestions={@pipeline_suggestions}
+                  placeholder="Type to find a pipeline"
+                  phx-debounce="200"
+                  class={[
+                    "alternera-input w-full font-mono",
+                    @pipeline_error && "alternera-input-error"
+                  ]}
+                />
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  Its Before, own Implementation steps and After run; no upstream is contacted.
+                </p>
+                <p :if={@pipeline_error} class="text-sm text-red-600 dark:text-red-400 mt-1">
+                  {@pipeline_error}
+                </p>
+              </div>
+              <div>
+                <label
+                  for={@dom_prefix <> "proxy-user"}
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Run as
+                </label>
+                <.suggest_input
+                  id={@dom_prefix <> "proxy-user"}
+                  name="schedule_form[proxy_user_name]"
+                  value={@form["proxy_user_name"]}
+                  suggestions={@proxy_user_suggestions}
+                  placeholder="Type to find a proxy user"
+                  phx-debounce="200"
+                  class={[
+                    "alternera-input w-full font-mono",
+                    @proxy_user_error && "alternera-input-error"
+                  ]}
+                />
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  An active proxy user that pipelines may act as.
+                </p>
+                <p :if={@proxy_user_error} class="text-sm text-red-600 dark:text-red-400 mt-1">
+                  {@proxy_user_error}
+                </p>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-6">
+              <.enabled_switch
+                id={@dom_prefix <> "enabled"}
+                name="schedule_form[enabled]"
+                checked={@form["enabled"] == "true"}
+              >
+                Enabled
+              </.enabled_switch>
+              <.enabled_switch
+                id={@dom_prefix <> "record-runs"}
+                name="schedule_form[record_runs]"
+                checked={@form["record_runs"] == "true"}
+              >
+                Record runs
+              </.enabled_switch>
+            </div>
+          </section>
+
+          <section id={@dom_prefix <> "inputs"} class="py-5 space-y-3">
+            <div>
+              <h3 class="text-sm font-medium text-gray-900 dark:text-white">Inputs</h3>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
+                A value for each of the pipeline's call inputs. Values may hold tenant variables and secrets, filled in at each run.
+              </p>
+            </div>
+            <p
+              :if={@inputs == []}
+              id={@dom_prefix <> "inputs-none"}
+              class="text-xs text-gray-500 dark:text-gray-300"
+            >
+              {if @form["pipeline_id"] in [nil, ""],
+                do: "Pick a pipeline to fill its inputs.",
+                else: "The pipeline declares no call inputs."}
+            </p>
+            <.alternera_input
+              :for={input <- @inputs}
+              id={@dom_prefix <> "input-" <> param(input, "name")}
+              label={param(input, "name")}
+              name={"schedule_form[inputs][#{param(input, "name")}]"}
+              value={Map.get(@form["inputs"] || %{}, param(input, "name"), "")}
+              required={param(input, "required") == true}
+              placeholder={default_text(input)}
+              phx-debounce="300"
+              class="font-mono"
+              help={param(input, "description")}
+            />
+            <p
+              :if={first_error(@errors, "inputs")}
+              id={@dom_prefix <> "inputs-error"}
+              class="text-sm text-red-600 dark:text-red-400"
+            >
+              {first_error(@errors, "inputs")}
+            </p>
+          </section>
+
+          <section id={@dom_prefix <> "timing"} class="py-5 space-y-4">
+            <h3 class="text-sm font-medium text-gray-900 dark:text-white">Timing</h3>
+            <.segmented
+              id={@dom_prefix <> "mode"}
+              label="Mode"
+              field="mode"
+              value={@mode}
+              options={@modes}
+              myself={@myself}
+            />
+
+            <div :if={@mode == "cron"} class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <.alternera_input
+                id={@dom_prefix <> "cron"}
+                label="Cron"
+                name="schedule_form[cron]"
+                value={@form["cron"]}
+                placeholder="0 6 * * 1-5"
+                phx-debounce="300"
+                class="font-mono"
+                error={first_error(@errors, "cron")}
+                help="Five fields (minute hour day month weekday), or six with seconds first."
+              />
+              <.alternera_input
+                id={@dom_prefix <> "timezone"}
+                label="Time zone"
+                name="schedule_form[timezone]"
+                value={@form["timezone"]}
+                placeholder="Etc/UTC"
+                phx-debounce="300"
+                error={first_error(@errors, "timezone")}
+              />
+            </div>
+
+            <.alternera_input
+              :if={@mode == "interval"}
+              id={@dom_prefix <> "interval"}
+              label="Every (seconds)"
+              type="number"
+              name="schedule_form[interval_s]"
+              value={@form["interval_s"]}
+              min="1"
+              step="any"
+              phx-debounce="300"
+              error={first_error(@errors, "interval_s")}
+              help="From one run's start to the next; 1 to 86400."
+            />
+
+            <div :if={@mode == "continuous"} class="space-y-4">
+              <.segmented
+                id={@dom_prefix <> "placement"}
+                label="Placement"
+                field="placement"
+                value={@form["placement"]}
+                options={@placements}
+                myself={@myself}
+                error={first_error(@errors, "placement")}
+              />
+              <.alternera_input
+                id={@dom_prefix <> "idle-delay"}
+                label="Wait after an empty run (ms)"
+                type="number"
+                name="schedule_form[idle_delay_ms]"
+                value={@form["idle_delay_ms"]}
+                min="0"
+                phx-debounce="300"
+                error={first_error(@errors, "idle_delay_ms")}
+              />
+            </div>
+
+            <.segmented
+              :if={@mode in ["cron", "interval"]}
+              id={@dom_prefix <> "overlap"}
+              label="When a run falls due while one is in flight"
+              field="overlap"
+              value={@form["overlap"]}
+              options={@overlaps}
+              myself={@myself}
+              error={first_error(@errors, "overlap")}
+            />
+          </section>
+
+          <section id={@dom_prefix <> "limits"} class="py-5 space-y-4">
+            <h3 class="text-sm font-medium text-gray-900 dark:text-white">Limits and failures</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <.alternera_input
+                id={@dom_prefix <> "max-parallel"}
+                label={if @mode == "continuous", do: "Loops", else: "Parallel runs"}
+                type="number"
+                name="schedule_form[max_parallel]"
+                value={@form["max_parallel"]}
+                min="1"
+                max="100"
+                phx-debounce="300"
+                error={first_error(@errors, "max_parallel")}
+              />
+              <.alternera_input
+                id={@dom_prefix <> "timeout"}
+                label="Timeout (seconds)"
+                type="number"
+                name="schedule_form[timeout_s]"
+                value={@form["timeout_s"]}
+                min="1"
+                max="900"
+                step="any"
+                phx-debounce="300"
+                error={first_error(@errors, "timeout_s")}
+              />
+              <.alternera_input
+                id={@dom_prefix <> "backoff-base"}
+                label="Backoff base (ms)"
+                type="number"
+                name="schedule_form[backoff_base_ms]"
+                value={@form["backoff_base_ms"]}
+                min="100"
+                phx-debounce="300"
+                error={first_error(@errors, "backoff_base_ms")}
+              />
+              <.alternera_input
+                id={@dom_prefix <> "backoff-max"}
+                label="Backoff cap (ms)"
+                type="number"
+                name="schedule_form[backoff_max_ms]"
+                value={@form["backoff_max_ms"]}
+                min="100"
+                phx-debounce="300"
+                error={first_error(@errors, "backoff_max_ms")}
+              />
+              <.alternera_input
+                id={@dom_prefix <> "notify-after"}
+                label="Notify after this many failures in a row"
+                type="number"
+                name="schedule_form[notify_after_failures]"
+                value={@form["notify_after_failures"]}
+                min="1"
+                phx-debounce="300"
+                error={first_error(@errors, "notify_after_failures")}
+              />
+            </div>
+          </section>
+        </div>
+      </form>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :field, :string, required: true
+  attr :value, :string, default: nil
+  attr :options, :list, required: true
+  attr :myself, :any, required: true
+  attr :error, :string, default: nil
+
+  defp segmented(assigns) do
+    ~H"""
+    <div>
+      <div
+        id={@id <> "-label"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        {@label}
+      </div>
+      <div id={@id} role="radiogroup" aria-labelledby={@id <> "-label"} class="alternera-segmented">
+        <button
+          :for={{choice, text} <- @options}
+          type="button"
+          id={@id <> "-" <> choice}
+          role="radio"
+          aria-checked={to_string(@value == choice)}
+          phx-click="set_choice"
+          phx-value-field={@field}
+          phx-value-choice={choice}
+          phx-target={@myself}
+          class="alternera-segment px-3"
+        >
+          {text}
+        </button>
+      </div>
+      <p :if={@error} class="text-sm text-red-600 dark:text-red-400 mt-1">{@error}</p>
+    </div>
+    """
+  end
+
+  defp first_error(errors, field) do
+    case Map.get(errors, field) do
+      [message | _] -> message
+      _none -> nil
+    end
+  end
+
+  # A declared parameter's key, written with string or atom keys.
+  defp param(entry, key) do
+    value =
+      case Map.fetch(entry, key) do
+        {:ok, value} -> value
+        :error -> Map.get(entry, String.to_existing_atom(key))
+      end
+
+    if key == "name" and is_binary(value), do: String.trim(value), else: value
+  end
+
+  defp default_text(input) do
+    case param(input, "default") do
+      nil -> nil
+      default -> "Default: #{default}"
+    end
+  end
+end

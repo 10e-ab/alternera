@@ -47,6 +47,16 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
       on_behalf_of: CallerAssertion.on_behalf_of(Map.get(request, :auth_info)),
       depth: Map.get(context, :call_depth, 0) + 1
     }
+    |> with_record_exchange(request)
+  end
+
+  # An exchange that is not recorded (a schedule's run with recording off)
+  # makes calls that are not recorded either (`Proxy.ForwardCall`).
+  defp with_record_exchange(fields, request) do
+    case Map.get(request, :auth_info) do
+      %{record_exchange: false} -> Map.put(fields, :record_exchange, false)
+      _recorded -> fields
+    end
   end
 
   @doc """

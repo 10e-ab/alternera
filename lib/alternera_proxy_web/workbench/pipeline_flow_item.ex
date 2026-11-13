@@ -79,6 +79,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
+  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -363,6 +364,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       ctx.shown? -> {:ok, FlowState.follow_saved(state, id, meta, ctx.current_user), []}
       true -> {:ok, state, []}
     end
+  end
+
+  # The tenant's schedules changed: the Schedules sheet reads its own again
+  # (`FlowSchedules.refresh/2`).
+  def handle_info({:schedules_changed, tenant_id}, %{state: state}, ctx) do
+    if to_string(tenant_id) == to_string(state.tenant_id),
+      do: {:ok, FlowSchedules.refresh(state, ctx.current_user), []},
+      else: :unhandled
   end
 
   # A new pipeline's draft ended, by someone else or by this tab: looked at

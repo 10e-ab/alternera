@@ -119,7 +119,9 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
     {files, used} =
       Enum.reduce(pipelines, {files, used}, fn pipeline, {acc_files, used} ->
-        pipeline_map = Exporter.export_pipeline(pipeline, names, users, scope: scope)
+        pipeline_map =
+          Exporter.export_pipeline(pipeline, names, users, scope: scope, schedules: :read)
+
         filename = unique_filename("pipelines/#{sanitize_filename(pipeline.name)}.yaml", used)
         {[{filename, Exporter.to_yaml(pipeline_map)} | acc_files], MapSet.put(used, filename)}
       end)

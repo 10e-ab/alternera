@@ -112,7 +112,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
           optional(:on_behalf_of) => map() | nil,
-          optional(:depth) => non_neg_integer()
+          optional(:depth) => non_neg_integer(),
+          optional(:record_exchange) => boolean(),
+          optional(:candidates) => [map()]
         }
 
   @type response :: %{
@@ -407,6 +409,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       proxy_user_id: nil
     }
     |> with_on_behalf_of(Map.get(call, :on_behalf_of))
+    |> with_record_exchange(call)
   end
 
   defp auth_info(user, call) do
@@ -422,6 +425,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       compiled_pipelines_version: user.compiled_pipelines_version
     }
     |> with_on_behalf_of(Map.get(call, :on_behalf_of))
+    |> with_record_exchange(call)
   end
 
   defp serve(call, uri, user, depth, exchange_id, deadline, read) do
@@ -498,7 +502,10 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         # own deadline, so a step of theirs that runs long fails there, and
         # the call's exchange and its pipelines' executions are recorded,
         # instead of ending with the handler when the call gives up.
-        deadline: handler_deadline(deadline, call.timeout_ms)
+        deadline: handler_deadline(deadline, call.timeout_ms),
+        # A schedule's run (`Pipelines.Schedules.Run`): the pipelines the
+        # exchange runs in place of the ones its host matches.
+        candidates: Map.get(call, :candidates)
       }
     ]
 
@@ -540,6 +547,15 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
   defp with_on_behalf_of(info, nil), do: info
   defp with_on_behalf_of(info, on_behalf_of), do: Map.put(info, :on_behalf_of, on_behalf_of)
+
+  # A call made in an exchange that is not recorded (a schedule's run with
+  # recording off) is not recorded either: the flag rides in `auth_info`,
+  # where the forward door reads it (`H1PoolForwarder.record_exchange?/1`),
+  # and the call's own calls take it from there (`OutboundCall`).
+  defp with_record_exchange(info, %{record_exchange: false}),
+    do: Map.put(info, :record_exchange, false)
+
+  defp with_record_exchange(info, _call), do: info
 
   defp handle(listen, opts, timeout) do
     case :gen_tcp.accept(listen, timeout) do

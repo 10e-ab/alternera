@@ -43,6 +43,8 @@ defmodule AlterneraProxy.Pipelines do
     resource AlterneraProxy.Pipelines.CompiledModule
     resource AlterneraProxy.Pipelines.Convention
     resource AlterneraProxy.Pipelines.Recipe
+    resource AlterneraProxy.Pipelines.Schedule
+    resource AlterneraProxy.Pipelines.ScheduleState
   end
 
   authorization do

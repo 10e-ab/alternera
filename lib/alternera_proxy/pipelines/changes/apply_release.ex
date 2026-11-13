@@ -9,7 +9,12 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   (`Revisions.pin/2`), and a revision that cannot be read refuses the release.
   The chosen pipelines' tests are frozen with them (`pinned_tests`), or on
   activation for a release made before that; a rollback keeps the ones of
-  the release it goes back to.
+  the release it goes back to. Their schedules are frozen the same way
+  (`pinned_schedules`, `Schedules.Transfer`) and written once an activation
+  commits: one the release creates arrives disabled, one that exists takes
+  the release's settings and keeps whether it is on, and one the release
+  does not hold is left alone. A schedule that cannot be written is logged
+  and does not undo the activation.
   Activating, one `UPDATE` then moves every
   pipeline's `released_revision` to its entry in `items`, or to null for a
   pipeline the set does not hold, so it is all or nothing and neither takes a
@@ -29,7 +34,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
+  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Repo
+  alias AlterneraProxy.SystemActor
   alias Ecto.Adapters.SQL
 
   @impl true
@@ -57,6 +64,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     |> Ash.Changeset.after_transaction(fn
       _changeset, {:ok, release} = result ->
         ClearCacheAfterChange.announce(release.tenant_id)
+        write_schedules(release)
         result
 
       _changeset, {:error, _error} = result ->
@@ -77,11 +85,13 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, number} <- next_number(tenant_id),
          {:ok, set} <- chosen_set(changeset, tenant_id),
          :ok <- Revisions.pin(tenant_id, set),
-         {:ok, tests} <- pinned_tests(changeset, set, tenant_id) do
+         {:ok, tests} <- pinned_tests(changeset, set, tenant_id),
+         {:ok, schedules} <- pinned_schedules(changeset, set, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:number, number)
       |> Ash.Changeset.force_change_attribute(:selection, set)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
+      |> Ash.Changeset.force_change_attribute(:pinned_schedules, schedules)
       |> put_activated(activate?, set)
     else
       {:error, error} -> refuse(changeset, tenant_id, error)
@@ -101,6 +111,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       changeset
       |> put_activated(true, items)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
+      |> Ash.Changeset.force_change_attribute(
+        :pinned_schedules,
+        changeset.data.pinned_schedules || frozen_schedules(selection, tenant_id)
+      )
     else
       {:error, error} -> refuse(changeset, tenant_id, error)
     end
@@ -117,6 +131,45 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       release_id -> earlier_tests(release_id)
     end
   end
+
+  defp pinned_schedules(changeset, set, tenant_id) do
+    case {Ash.Changeset.get_argument(changeset, :schedules),
+          Ash.Changeset.get_argument(changeset, :from_release_id)} do
+      {%{} = given, _release_id} -> {:ok, given}
+      {nil, nil} -> {:ok, frozen_schedules(set, tenant_id)}
+      {nil, release_id} -> earlier_schedules(release_id)
+    end
+  end
+
+  defp frozen_schedules(set, tenant_id), do: Transfer.documents(Map.keys(set), tenant_id)
+
+  # A release made before schedules were frozen holds none: going back to
+  # it leaves the schedules alone.
+  defp earlier_schedules(release_id) do
+    case SQL.query(Repo, "SELECT pinned_schedules FROM pipeline_releases WHERE id = $1", [
+           Ecto.UUID.dump!(release_id)
+         ]) do
+      {:ok, %{rows: [[schedules]]}} -> {:ok, schedules || %{}}
+      {:ok, %{rows: []}} -> {:error, :release_not_found}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # After the commit, so a schedule's own save (and its announcement to the
+  # runners) sees the pipelines the release put live. A pipeline the
+  # release holds that was deleted since has no schedules to write.
+  defp write_schedules(%{pinned_schedules: %{} = pinned, tenant_id: tenant_id, items: items})
+       when map_size(pinned) > 0 do
+    live = items || %{}
+
+    for {pipeline_id, [_ | _] = docs} <- pinned, Map.has_key?(live, pipeline_id) do
+      Transfer.write(pipeline_id, docs, tenant_id, SystemActor.new())
+    end
+
+    :ok
+  end
+
+  defp write_schedules(_release), do: :ok
 
   defp earlier_tests(release_id) do
     case SQL.query(Repo, "SELECT pinned_tests FROM pipeline_releases WHERE id = $1", [

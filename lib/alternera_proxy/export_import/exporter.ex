@@ -16,6 +16,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Recipe
+  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Testing.PipelineTests
 
@@ -111,7 +112,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   and `proxy_user_names/1`); without them the names are read. `opts`:
   `:scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`),
   which masks the recorded values of the pipeline's tests
-  (`Testing.PipelineTests.export_tests/3`).
+  (`Testing.PipelineTests.export_tests/3`); `:schedules`, `:read` to write
+  the pipeline's schedules (`Pipelines.Schedules.Transfer`) or the
+  documents to write, none by default.
   """
   def export_pipeline(%{} = rule, names \\ nil, users \\ nil, opts \\ []) do
     names = export_names(rule, names, users)
@@ -143,7 +146,27 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     |> put_access(rule, names.users)
     |> Map.merge(declarations(rule))
     |> with_tests(rule, Keyword.get(opts, :scope, :unmasked), Keyword.get(opts, :tests))
+    |> with_schedules(rule, users, Keyword.get(opts, :schedules))
   end
+
+  # The pipeline's schedules (`Pipelines.Schedules.Transfer`), only when
+  # asked for (`schedules: :read`, or the documents a release froze) and
+  # only when it has any: a version, a diff and the text view have none.
+  defp with_schedules(exported, _rule, _users, nil), do: exported
+  defp with_schedules(exported, _rule, _users, []), do: exported
+
+  defp with_schedules(exported, _rule, _users, [_ | _] = frozen),
+    do: Map.put(exported, "schedules", frozen)
+
+  defp with_schedules(exported, %{id: id, tenant_id: tenant_id}, users, :read)
+       when not is_nil(id) do
+    case Transfer.documents([to_string(id)], tenant_id, users) do
+      %{} = none when map_size(none) == 0 -> exported
+      %{} = docs -> Map.put(exported, "schedules", docs |> Map.values() |> hd())
+    end
+  end
+
+  defp with_schedules(exported, _rule, _users, :read), do: exported
 
   # The pipeline's tests (spec 067, format 7), only when it has any, so a
   # pipeline without tests exports as before. They hold recorded values, so
@@ -217,7 +240,13 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "pipelines" =>
            Enum.map(pipelines, fn pipeline ->
              tests = frozen_tests(release, pipeline, scope)
-             export_pipeline(pipeline, names, users, scope: scope, tests: tests)
+             schedules = frozen_schedules(release, pipeline)
+
+             export_pipeline(pipeline, names, users,
+               scope: scope,
+               tests: tests,
+               schedules: schedules
+             )
            end)
        }
        |> with_requires(pipelines, tenant_id)}
@@ -245,6 +274,12 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   end
 
   defp frozen_tests(_release, _pipeline, _scope), do: nil
+
+  # A release made before it froze schedules carries none.
+  defp frozen_schedules(%{pinned_schedules: %{} = pinned}, pipeline),
+    do: Map.get(pinned, to_string(pipeline.id), [])
+
+  defp frozen_schedules(_release, _pipeline), do: nil
 
   # A Call to a pipeline the file does not hold keeps its name, the only way
   # the target tenant can find the pipeline it means.
@@ -547,6 +582,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         "cache_spill_threshold_bytes" => tenant.cache_spill_threshold_bytes,
         "cache_wait_ms" => tenant.cache_wait_ms
       },
+      "schedules" => %{"max_scheduled_runs" => tenant.max_scheduled_runs},
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections
       },

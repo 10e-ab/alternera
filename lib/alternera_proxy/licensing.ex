@@ -71,6 +71,7 @@ defmodule AlterneraProxy.Licensing do
     scheduled_probes
     scheduled_scenarios
     scheduled_pipeline_tests
+    pipeline_schedules
     advanced_staleness
     test_staleness
     metrics
@@ -173,6 +174,8 @@ defmodule AlterneraProxy.Licensing do
     scheduled_scenarios: "Runs a scenario on a schedule and records each execution.",
     scheduled_pipeline_tests:
       "Runs a pipeline's tests, or those of a group of pipelines, on a schedule and stores each run.",
+    pipeline_schedules:
+      "Runs a pipeline on its own: on a cron expression, at an interval, or continuously as a queue consumer, as a call recorded on the forward side.",
     advanced_staleness:
       "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
