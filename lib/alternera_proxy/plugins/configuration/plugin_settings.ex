@@ -12,10 +12,30 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
   pipeline was prepared without). `required` is not checked: a
   Configuration step sets only what it changes. An unknown plugin, an
   unknown key and a field that is not configurable are refused.
+
+  `step_defaults` is a reserved key beside a plugin's fields, the same for
+  every plugin, one with no configurable fields included: the `on_error`
+  (`"fail"` / `"continue"`) and `timeout_ms` that the editor writes into a
+  step of that plugin when one is added to this pipeline
+  (`Plugins.Configuration.StepDefaults`). It is edit-time only: `parse/1`
+  checks it and leaves it out of the values, so the `plugin_settings`
+  directive does not carry it and the runner's fill never sees it;
+  `step_defaults/1` reads it.
   """
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugin
+
+  @step_defaults "step_defaults"
+  @default_keys ~w(on_error timeout_ms)
+
+  @typedoc "Plugin id to that plugin's step defaults, `on_error` and `timeout_ms`, each optional."
+  @type defaults :: %{String.t() => %{String.t() => String.t() | pos_integer()}}
+
+  @doc "The reserved key of a plugin's entry that holds its step defaults."
+  @spec step_defaults_key() :: String.t()
+  def step_defaults_key, do: @step_defaults
 
   @typedoc "Plugin id to that plugin's values, by key."
   @type t :: %{String.t() => %{String.t() => term()}}
@@ -54,7 +74,7 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
         |> Enum.reduce({%{}, []}, fn {key, value}, {kept, refused} ->
           key = to_string(key)
 
-          case field_value(Map.get(fields, key), value) do
+          case entry_value(key, Map.get(fields, key), value) do
             :empty -> {kept, refused}
             {:ok, value} -> {Map.put(kept, key, value), refused}
             {:error, why} -> {kept, refused ++ ["plugins.#{id}.#{key}: #{why}"]}
@@ -68,6 +88,68 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
 
   defp plugin_values(id, _values),
     do: {%{}, ["plugins.#{id} is an object of setting names to values"]}
+
+  # The step defaults are checked here and kept out of the values: they
+  # are not settings, and the directive must not carry them.
+  defp entry_value(@step_defaults, _field, value) do
+    case defaults_value(value) do
+      {:ok, _defaults} -> :empty
+      {:error, why} -> {:error, why}
+    end
+  end
+
+  defp entry_value(_key, field, value), do: field_value(field, value)
+
+  defp defaults_value(nil), do: {:ok, %{}}
+
+  defp defaults_value(value) when is_map(value) do
+    value = Map.new(value, fn {key, item} -> {to_string(key), item} end)
+
+    case Map.keys(value) -- @default_keys do
+      [] ->
+        errors =
+          Enum.flat_map(@default_keys, fn key ->
+            case default_error(key, Map.get(value, key)) do
+              nil -> []
+              why -> [why]
+            end
+          end)
+
+        if errors == [],
+          do:
+            {:ok,
+             value |> Map.take(@default_keys) |> Map.reject(fn {_k, v} -> v in [nil, ""] end)},
+          else: {:error, Enum.join(errors, "; ")}
+
+      unknown ->
+        {:error, "holds only on_error and timeout_ms, not #{Enum.join(Enum.sort(unknown), ", ")}"}
+    end
+  end
+
+  defp defaults_value(_value), do: {:error, "is an object with on_error and timeout_ms"}
+
+  defp default_error(_key, value) when value in [nil, ""], do: nil
+  defp default_error("on_error", value), do: Step.policy_error(value)
+  defp default_error("timeout_ms", value), do: Step.timeout_error(value)
+
+  @doc """
+  The readable step defaults of `plugins` (the raw key, as `parse/1`
+  takes it), by plugin id; a plugin whose defaults do not read, or set
+  nothing, is left out. An uninstalled plugin's are kept: they are read
+  only when a step of it is added, which needs it installed.
+  """
+  @spec step_defaults(term()) :: defaults()
+  def step_defaults(plugins) when is_map(plugins) do
+    for {id, values} <- plugins,
+        is_map(values),
+        raw = Map.get(values, @step_defaults, Map.get(values, :step_defaults)),
+        {:ok, defaults} <- [defaults_value(raw)],
+        defaults != %{},
+        into: %{},
+        do: {to_string(id), defaults}
+  end
+
+  def step_defaults(_plugins), do: %{}
 
   defp field_value(nil, _value),
     do: {:error, "not a setting a Configuration step may set"}
@@ -147,11 +229,30 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
   defp texts(map) when is_map(map), do: map |> Map.values() |> Enum.flat_map(&texts/1)
   defp texts(_other), do: []
 
-  @doc "One line per plugin, for the step's description."
-  @spec describe(t()) :: [String.t()]
-  def describe(plugins) do
-    for {id, values} <- Enum.sort(plugins) do
-      "#{id} #{values |> Map.keys() |> Enum.sort() |> Enum.join(", ")}"
+  @doc """
+  One line per plugin, for the step's description: the keys it sets, and
+  its step defaults (`defaults`, from `step_defaults/1`).
+  """
+  @spec describe(t(), defaults()) :: [String.t()]
+  def describe(plugins, defaults \\ %{}) do
+    ids = (Map.keys(plugins) ++ Map.keys(defaults)) |> Enum.uniq() |> Enum.sort()
+
+    for id <- ids do
+      keys = plugins |> Map.get(id, %{}) |> Map.keys() |> Enum.sort()
+      new_steps = defaults |> Map.get(id, %{}) |> describe_defaults()
+      "#{id} #{Enum.join(keys ++ new_steps, ", ")}"
     end
+  end
+
+  defp describe_defaults(defaults) when defaults == %{}, do: []
+
+  defp describe_defaults(defaults) do
+    parts =
+      for {key, label} <- [{"on_error", "on error"}, {"timeout_ms", "timeout"}],
+          value = Map.get(defaults, key),
+          value != nil,
+          do: if(key == "timeout_ms", do: "#{label} #{value} ms", else: "#{label} #{value}")
+
+    ["new steps " <> Enum.join(parts, " and ")]
   end
 end

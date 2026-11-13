@@ -105,6 +105,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     end
   end
 
+  # Apply to steps… in a Configuration step's review of a changed step
+  # default (`ConfigurationEditor.StepDefaultsReview`).
+  def update(%{apply_step_defaults: changes}, %{assigns: %{editing?: true}} = socket) do
+    case FlowState.apply_step_defaults(socket.assigns.flow, changes) do
+      :ok -> {:ok, assign(socket, :message, nil)}
+      {:error, message} -> {:ok, assign(socket, :message, {:error, message})}
+    end
+  end
+
+  def update(%{apply_step_defaults: _changes}, socket) do
+    Logger.warning(
+      "PipelinesLive.FlowStepEditor: step defaults applied to #{socket.assigns.node.path} while locked, dropped"
+    )
+
+    {:ok, socket}
+  end
+
   # Make it a pipeline (`LoopPipeline`), asked for by the For each's editor.
   def update(%{make_loop_pipeline: _key}, %{assigns: %{editing?: true}} = socket) do
     %{flow: flow, node: node, current_user: user} = socket.assigns

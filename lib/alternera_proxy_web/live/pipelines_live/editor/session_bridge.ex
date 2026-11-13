@@ -82,6 +82,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Plugins.Configuration.StepDefaults
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.EditingPostedFields
   alias AlterneraProxyWeb.PipelinesLive.EditingInside
@@ -448,6 +450,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
         |> assign(:editing, %{editing | doc: doc, rev: rev})
         |> put_dirty(socket.assigns.editing_dirty or ops != [])
         |> apply_renames(ops)
+        |> show_step_defaults(doc, ops)
         |> assign(:editing_refused, refused)
         |> show_refusals(refused)
 
@@ -507,6 +510,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     end
   catch
     :exit, reason -> {:error, {:session_down, reason}}
+  end
+
+  # The session writes the pipeline's step defaults into a step it inserts
+  # (`Editing.Document`, `Plugins.Configuration.StepDefaults`), and so does
+  # `Diff.diff/2`, whose copy and operations come back with them; the
+  # editor's tree still holds the step as it was built. When a step of a
+  # plugin with defaults was inserted, the editor shows the copy, so the
+  # new step's On error and timeout read as stored.
+  defp show_step_defaults(socket, doc, ops) do
+    defaults = StepDefaults.of_flow(doc)
+
+    inserted? =
+      defaults != %{} and
+        Enum.any?(ops, fn
+          %{"type" => "insert_node", "node" => %{} = node} ->
+            node
+            |> List.wrap()
+            |> Node.steps_in()
+            |> Enum.any?(&Map.has_key?(defaults, Node.step_kind(&1)))
+
+          _other ->
+            false
+        end)
+
+    if inserted?, do: show_document(socket, doc), else: socket
   end
 
   defp doc_with(doc, ops) do

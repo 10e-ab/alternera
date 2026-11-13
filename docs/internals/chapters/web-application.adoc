@@ -18,7 +18,7 @@ about the patterns the pages share, not a tour of each page.
 | Monitor (`/`, `/monitor`) | `ProxyMonitorLive` with tab components for HTTP, WebSocket sessions and messages, connections, certificate errors, passthrough and metrics.
 | Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`, `Search.Targets.PipelineExecutions`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
-| Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset disabled without the `configuration_plugin` feature, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list.
+| Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module. `ConfigurationEditor` draws the proxy keys in a fieldset disabled without the `configuration_plugin` feature, and its Plugin settings group (`ConfigurationEditor.PluginSettingsGroup`) draws each chosen plugin's configurable fields (`Plugin.configurable_fields/1`) from their schema, stored under the step's `plugins` key, and its step defaults (<<step-defaults>>) under New steps in this pipeline; any step plugin may be chosen, Configuration, the pivots and the container plugins left out. The step editors mark the fields a Configuration step may fill with `Plugin.Editor.ByMatch`: a "From Configuration" placeholder, a first choice that leaves the key out (the default itself, picked, is then stored), a note under a required field left empty and a hint under an empty list.
 | Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings, laid out as the tenant page is: a stat line (the user's email, API key count and tenant count) and a grouped side navigation whose entries are `?settings_tab=` ids: `preferences` and `assistant` (`Settings.UserTab`, one page each), `email` and `password` (`Settings.SecurityTab`, one page each; `email` only with `:multi_user`), `api` (`TenantShow.UserApiTab`) and `certificates`. `assistant` shows while `Assistant.Access.offered?/2` holds in the current tenant. The old ids `user` and `security` open Preferences and Password (`SettingsLive.legacy_page/1`); a resolved id replaces the URL's. `Settings.UserTab` saves both its pages on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`; the email and password forms keep a submit button, since each asks for the current password.
 | Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, API keys, history, proxy users, reverse sites, caller sign-in, usage plans, certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
 | Admin (`/admin`) | `AdminLive`, super-admin only, laid out as the tenant page is: a stat line (tenants, users, pending installation notifications, licence state) and a grouped side navigation of `?admin_tab=` ids (`AdminLive.pages/0`): `tenants`, `users`, `trusted_roots`, `allowed_addresses` (`Admin.AllowedAddressesPage`), `email` (`Admin.EmailPage`), `assistant` (`Admin.AssistantCard`, <<assistant>>), `notifications` and `license` (the licensable edition only). `allowed_addresses`, `email` and `assistant` are the old System tab split in three (`AdminLive.system_pages/0`); `allowed_addresses` and `email` show with the `multi_user` feature, `assistant` while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off. Each of them edits in place with `Components.SettingRow` and `Components.SaveBar`, reports its unsaved count to the page (`{:admin_page_dirty, n}`), and the side navigation asks before leaving, as on the tenant page. `?admin_tab=system` opens the first of them shown, and a page id that does not show lands on the first page that does; a resolved id replaces the URL's. A super admin without `super_admin_bypass` is admitted to those three pages alone when `:multi_user` is on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to them. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card, keeps its save bar there, and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
@@ -255,6 +255,43 @@ applied one by one (`apply_each/2`): a refused id moves nothing, but a
 later operation refused (its node removed meanwhile) leaves the ones
 before it applied. `Document.apply/2` itself renames nothing: an API or
 MCP `set_node` changes the step alone.
+
+[[step-defaults]]
+A pipeline's step defaults, per plugin an `on_error` and a `timeout_ms`
+under `plugins.<id>.step_defaults` of its Configuration steps, are
+edit-time only (`Plugins.Configuration.StepDefaults`): nothing reads them
+when the pipeline compiles or runs. `StepDefaults.of_flow/1` reads them
+from the Configuration steps of Before, Implementation and After and the
+body of a Try or an around container among them, enabled ones only (not a
+Choice's branch, a catch, a Cache, a guard, a For each or On error), the
+last in walk order winning key by key. `StepDefaults.stamp/2` writes them
+into a new step: the timeout where it has none, On error where the step
+still holds its plugin's own (`Step.initial_policy/1`, `"fail"` stored as
+no key, so an absent key cannot tell a choice from none). Every add that
+goes through the session meets them twice: `Document.apply/2` stamps the
+node of an `insert_node` with the document's defaults, and
+`Diff.diff/2` stamps the nodes of the wanted document whose ids the
+current one lacks (`StepDefaults.stamp_new/2`) before it diffs, or its
+field pass would send a `set_node` back to the client's value. The
+Parallel editor's tree holds the step as it built it, so
+`SessionBridge.sync_session/1` shows the copy again after an insert of a
+plugin that has defaults. The MCP `create_pipeline` and `update_pipeline`
+actions, which `save_pipeline_text` also runs, write without a session
+and call `stamp_new/2` against the stored pipeline. Import, a release,
+Edit a copy and a restored version go through none of these and keep
+what they carry. A Text-layout step whose id was retyped is a removal and
+an insert, so it is stamped as new.
+
+The Configuration editor's review (`ConfigurationEditor.StepDefaultsReview`)
+compares the open draft's defaults with the saved pipeline's, read by the
+pipeline id from the session (`Sessions.lookup/1`) and the row. For a
+plugin whose defaults differ, `StepDefaults.holders/3` lists the draft's
+steps not on the new value, ticked when they hold the previous one or
+none, On error compared as it acts. The callout shows while one is
+ticked. Apply sends `%{apply_step_defaults: %{step_id => values}}` to the
+hosting editor: the Parallel editor sets its tree's fields and syncs, the
+flow's step editor sends a `set_node` per field to the draft
+(`FlowState.apply_step_defaults/2`).
 
 `Pipelines.Refs` is the one model of the names a pipeline uses, under
 the finders the save checks call. `Refs.sites/2` returns every place a

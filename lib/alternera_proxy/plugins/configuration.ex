@@ -216,7 +216,7 @@ defmodule AlterneraProxy.Plugins.Configuration do
         required: false,
         configurable: false,
         description:
-          "Settings of other plugins for the requests the pipeline matches: an object of plugin ids, each an object of that plugin's configurable settings. A step of that plugin that leaves such a setting empty runs with the value of the last Configuration step that ran before it, an inner pipeline's over an outer one's. A value holds text and `{{NAME}}` or `{{secret.NAME}}` references, never a `${…}` template."
+          "Settings of other plugins for the requests the pipeline matches: an object of plugin ids, each an object of that plugin's configurable settings. A step of that plugin that leaves such a setting empty runs with the value of the last Configuration step that ran before it, an inner pipeline's over an outer one's. A value holds text and `{{NAME}}` or `{{secret.NAME}}` references, never a `${…}` template. A plugin's entry may also hold `step_defaults`, any installed plugin's: `on_error` (`fail` or `continue`) and `timeout_ms` (1 to 600000), written into a step of that plugin when one is added to this pipeline; they never change a step that exists, and nothing reads them when a request runs."
       }
     ]
     # Configuration sets other plugins' settings, never its own.
@@ -273,7 +273,8 @@ defmodule AlterneraProxy.Plugins.Configuration do
         end
       end)
 
-    case own ++ PluginSettings.describe(plugins) do
+    case own ++
+           PluginSettings.describe(plugins, PluginSettings.step_defaults(plugins_of(settings))) do
       [] -> "No overrides"
       parts -> Enum.join(parts, ", ")
     end

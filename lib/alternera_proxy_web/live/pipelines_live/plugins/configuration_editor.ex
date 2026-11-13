@@ -22,7 +22,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
-  `settings`, `errors`, `tenant_id`, `read_only` and `notify` (it ignores
+  `settings`, `errors`, `tenant_id`, `pipeline_id` (for the review of a
+  changed step default, `ConfigurationEditor.StepDefaultsReview`, which
+  asks `notify` to apply it with `%{apply_step_defaults: changes}`),
+  `read_only` and `notify` (it ignores
   the others the pipeline
   editor passes every step editor). Each field reports its change on its
   own, the timeout, the spool threshold and the four lists as they are
@@ -44,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsGroup
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.StepDefaultsReview
 
   @fields [
     {"retry_policy", "retry-policy"},
@@ -80,9 +84,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
       |> assign_new(:read_only, fn -> false end)
       |> assign_new(:editing_in, fn -> nil end)
       |> assign_new(:name_hints, fn -> %{} end)
+      |> assign_new(:pipeline_id, fn -> nil end)
+      |> assign_new(:tenant_id, fn -> nil end)
+      |> assign_new(:review_open, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
+      |> assign_review()
 
     {:ok, socket}
+  end
+
+  # A step default changed against the saved pipeline, for the plugins
+  # this step names (`StepDefaultsReview`). A review open on a plugin that
+  # no longer needs one closes.
+  defp assign_review(socket) do
+    ids = socket.assigns.settings |> PluginSettingsGroup.plugins() |> Map.keys()
+    names = Map.new(PluginSettingsGroup.offered(), fn {id, name, _module} -> {id, name} end)
+
+    review =
+      StepDefaultsReview.for_plugins(
+        socket.assigns.tenant_id,
+        socket.assigns.pipeline_id,
+        ids,
+        names
+      )
+
+    socket = assign(socket, review: review, review_names: names)
+
+    if socket.assigns.review_open && not Map.has_key?(review, socket.assigns.review_open),
+      do: assign(socket, :review_open, nil),
+      else: socket
   end
 
   @impl true
@@ -111,6 +141,71 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
 
   def handle_event("add_plugin", %{"plugin" => id}, socket) when id != "" do
     update_plugins(socket, &Map.put_new(&1, id, %{}))
+  end
+
+  # A plugin's step default (`step_defaults`): On error or the timeout.
+  def handle_event("plugin_default", %{"plugin_defaults" => %{} = changed}, socket) do
+    update_plugins(socket, fn plugins ->
+      Enum.reduce(changed, plugins, fn {id, %{} = values}, acc ->
+        Enum.reduce(values, acc, fn {key, raw}, acc ->
+          value = PluginSettingsGroup.stored_default(key, raw)
+
+          Map.update(
+            acc,
+            id,
+            PluginSettingsGroup.put_default(%{}, key, value),
+            &PluginSettingsGroup.put_default(values_of(&1), key, value)
+          )
+        end)
+      end)
+    end)
+  end
+
+  # Apply to steps…: the review of a changed default opens.
+  def handle_event("step_defaults_review", %{"plugin" => id}, socket) do
+    case Map.fetch(socket.assigns.review, id) do
+      {:ok, item} ->
+        {:noreply,
+         assign(socket,
+           review_open: id,
+           review_ticked: StepDefaultsReview.initially_ticked(item),
+           review_tests:
+             StepDefaultsReview.tests(socket.assigns.tenant_id, socket.assigns.pipeline_id)
+         )}
+
+      :error ->
+        Logger.warning("ConfigurationEditor: no step defaults review for #{inspect(id)}")
+        {:noreply, socket}
+    end
+  end
+
+  # A tick changed: the form carries every step (`seen`) and the ticked ones.
+  def handle_event("step_defaults_tick", params, socket) do
+    ticked =
+      params
+      |> Map.get("ticked", %{})
+      |> Enum.filter(fn {_id, value} -> value == "true" end)
+      |> MapSet.new(fn {id, _value} -> id end)
+
+    {:noreply, assign(socket, :review_ticked, ticked)}
+  end
+
+  def handle_event("step_defaults_cancel", _params, socket),
+    do: {:noreply, assign(socket, :review_open, nil)}
+
+  # Apply: the ticked steps' new values go to the pipeline editor hosting
+  # this one, which changes them in the draft.
+  def handle_event("step_defaults_apply", _params, socket) do
+    with id when is_binary(id) <- socket.assigns.review_open,
+         {:ok, item} <- Map.fetch(socket.assigns.review, id) do
+      changes = StepDefaultsReview.changes(item, socket.assigns.review_ticked)
+      send_update(socket.assigns.notify, %{apply_step_defaults: changes})
+      {:noreply, assign(socket, :review_open, nil)}
+    else
+      _none ->
+        Logger.warning("ConfigurationEditor: Apply with no step defaults review open")
+        {:noreply, assign(socket, :review_open, nil)}
+    end
   end
 
   def handle_event("remove_plugin", %{"plugin" => id}, socket) do
@@ -532,6 +627,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
             prefix={@prefix}
             plugins={@plugins}
             read_only={@read_only}
+            review={@review}
+            myself={@myself}
+          />
+          <StepDefaultsReview.modal
+            :if={@review_open && Map.has_key?(@review, @review_open)}
+            id={"#{@prefix}-step-defaults-review"}
+            name={@review_names[@review_open] || @review_open}
+            item={@review[@review_open]}
+            ticked={@review_ticked}
+            tests={@review_tests}
             myself={@myself}
           />
         </div>

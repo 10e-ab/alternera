@@ -2238,8 +2238,9 @@ overrides each step contributed to a request.
 **Plugin settings**, under the proxy settings, sets other plugins'
 settings once for every request the pipeline matches, instead of in
 each of their steps: a base URL, a key, a limit. **Add plugin** lists
-the installed plugins that have such settings; pick one, then **Add
-setting** for each of its settings to set. Each is drawn as the plugin
+the installed step plugins; pick one, then **Add setting** for each of
+its settings to set (a plugin with none to offer has only its
+[step defaults](#step-defaults)). Each is drawn as the plugin
 takes it: a choice as a list, on/off as **On**/**Off**, a number, a
 line of text, a list of entries one per line, anything else as JSON.
 The trash button removes a plugin's settings, the cross one setting; a
@@ -2276,6 +2277,46 @@ and MCP it is the `plugins` key:
 
 ```json
 {"plugins": {"request": {"url": "{{ORDERS_URL}}", "method": "POST"}, "fail": {"status": 418}}}
+```
+
+### Step defaults
+
+Under each plugin in **Plugin settings**, **New steps in this
+pipeline** holds what a step of that plugin starts with when you add
+it to this pipeline: its **On error** (**Fail** or **Continue**; **The
+plugin's own** leaves the plugin's choice) and its **Timeout** (1 to
+600000 ms; empty leaves the [default](#timeouts-and-the-deadline)).
+Any step plugin may have them, one with no settings to offer too.
+
+They only fill in a new step, as if you had picked the values yourself;
+a step that exists keeps its own, and nothing reads them while a
+request runs, so changing them changes no step and recompiles nothing.
+A step counts as new however it is added: the **Add step...** picker,
+the flow, the Parallel and Text layouts, or the assistant and MCP
+tools. An imported pipeline, a release, **Edit a copy** of a recipe and
+a pipeline restored from history keep the values they carry.
+
+They come from this pipeline's Configuration steps that always run:
+those in Before, Implementation and After, also inside a Try or around
+container, but not inside a Choice, a catch or On error, and not a
+disabled one. When several set them, the last one in the flow wins,
+value by value. A pipeline around this one does not count: which
+pipelines run around it depends on the request.
+
+When you change a default and steps of that plugin in the pipeline
+still hold the old value, the plugin's group says how many (**2 Request
+steps in this pipeline hold the old timeout**) and offers **Apply to
+steps...**. It lists those steps with their value now and after, and
+the pipeline's tests. A step on the old default or on none is ticked;
+a step whose value was chosen for it is listed unticked. **Apply**
+changes the ticked steps in your draft; **Save** saves them with the
+Configuration step as the pipeline's next version.
+
+Over the API and MCP they are the `step_defaults` key of the plugin's
+entry, checked on save like the rest:
+
+```json
+{"plugins": {"request": {"url": "{{ORDERS_URL}}", "step_defaults": {"on_error": "continue", "timeout_ms": 8000}}}}
 ```
 
 ## How pipelines nest
