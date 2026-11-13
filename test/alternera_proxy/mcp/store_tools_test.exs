@@ -194,6 +194,7 @@ defmodule AlterneraProxy.Mcp.StoreToolsTest do
     ref = make_ref()
     assert Store.Readable.plain(:cache, %{handle: ref}) == %{"handle" => inspect(ref)}
     assert Store.plain(Store.Readable.plain(:cache, %{pid: self()})) == :ok
+    assert Store.Readable.json(:cache, [1, 2 | :tail]) == [1, 2, "tail"]
   end
 
   test "an atom key never takes the place of a string key with its text" do

@@ -69,7 +69,7 @@ defmodule AlterneraProxy.Pipelines.Store.Readable do
     Map.new(map, fn {k, v} -> {key(k, strings, mode), walk(v, mode)} end)
   end
 
-  defp walk(list, mode) when is_list(list), do: Enum.map(list, &walk(&1, mode))
+  defp walk(list, mode) when is_list(list), do: walk_list(list, mode)
 
   # A body the delta read (`Plugin.Body`).
   defp walk({:inline, bytes}, mode) when is_binary(bytes), do: walk(bytes, mode)
@@ -88,6 +88,14 @@ defmodule AlterneraProxy.Pipelines.Store.Readable do
   defp walk(value, _mode) when is_binary(value) or is_number(value), do: value
   # A pid, reference, port or function: no plain or JSON form.
   defp walk(value, _mode), do: inspect(value)
+
+  # An improper list's tail becomes its last element.
+  defp walk_list([], _mode), do: []
+
+  defp walk_list([head | tail], mode) when is_list(tail),
+    do: [walk(head, mode) | walk_list(tail, mode)]
+
+  defp walk_list([head | tail], mode), do: [walk(head, mode), walk(tail, mode)]
 
   # The string keys of a map or an ordered object's pairs, which an atom
   # or number key must not take over.
