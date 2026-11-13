@@ -74,8 +74,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxyWeb.Components.ReplayModal
-  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -85,6 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
+  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -114,7 +115,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
           Phoenix.PubSub.subscribe(
             AlterneraProxy.PubSub,
-            AlterneraProxy.Pipelines.Schedules.tenant_topic(pipeline.tenant_id)
+            Schedules.tenant_topic(pipeline.tenant_id)
           )
 
           FlowState.observe_draft(flow)

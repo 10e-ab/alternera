@@ -87,26 +87,29 @@ defmodule AlterneraProxy.Pipelines.Schedules.Timing do
   defp next_local(_expression, _timezone, _from, _after, 0), do: :none
 
   defp next_local(expression, timezone, from, since, tries) do
-    with {:ok, naive} <- Scheduler.get_next_run_date(expression, from) do
-      next = NaiveDateTime.add(naive, 1)
-
-      case DateTime.from_naive(naive, timezone) do
-        {:ok, local} ->
-          later_than(local, since, fn -> next_local(expression, timezone, next, since, tries) end)
-
-        {:ambiguous, first, _second} ->
-          later_than(first, since, fn -> next_local(expression, timezone, next, since, tries) end)
-
-        # The whole gap is skipped at once: the walk goes on from the first
-        # local time after it.
-        {:gap, _before, first_after} ->
-          next_local(expression, timezone, DateTime.to_naive(first_after), since, tries - 1)
-
-        {:error, _reason} ->
-          :none
-      end
-    else
+    case Scheduler.get_next_run_date(expression, from) do
+      {:ok, naive} -> next_local_at(expression, timezone, naive, since, tries)
       _none -> :none
+    end
+  end
+
+  defp next_local_at(expression, timezone, naive, since, tries) do
+    next = NaiveDateTime.add(naive, 1)
+
+    case DateTime.from_naive(naive, timezone) do
+      {:ok, local} ->
+        later_than(local, since, fn -> next_local(expression, timezone, next, since, tries) end)
+
+      {:ambiguous, first, _second} ->
+        later_than(first, since, fn -> next_local(expression, timezone, next, since, tries) end)
+
+      # The whole gap is skipped at once: the walk goes on from the first
+      # local time after it.
+      {:gap, _before, first_after} ->
+        next_local(expression, timezone, DateTime.to_naive(first_after), since, tries - 1)
+
+      {:error, _reason} ->
+        :none
     end
   end
 

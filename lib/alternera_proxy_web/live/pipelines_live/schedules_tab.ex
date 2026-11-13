@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.Schedules.Lease
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench
@@ -664,7 +665,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   defp lease_node(%{lease_node: node, lease_expires_at: %DateTime{} = until})
        when is_binary(node) do
     if DateTime.compare(until, DateTime.utc_now()) == :gt,
-      do: AlterneraProxy.Pipelines.Schedules.Lease.node_name(node),
+      do: Lease.node_name(node),
       else: nil
   end
 

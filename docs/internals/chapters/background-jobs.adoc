@@ -243,7 +243,9 @@ every 5 000 ms. `acquire` answers `:renewed` (held by this node), `:free`
 (no holder, or one released at shutdown: runs may start at once),
 `:expired` (another node held it and was lost) or `:held`. On `:expired`
 the runner waits the schedule's `timeout_ms` before its first run, so a run
-the lost node may still have in flight has ended. A runner that finds the
+the lost node may still have in flight has ended: `ForwardCall.request/2`
+gives every run that deadline. A stopping runner stops renewing, so the
+same wait covers the runs it is still ending. A runner that finds the
 lease `:held`, or cannot read it, stops starting runs until a later renewal
 takes it. A spread schedule takes no lease: the queue's
 own locks keep two loops off one message. A schedule switched to spread
@@ -259,7 +261,8 @@ run is a task under `AlterneraProxy.TaskSupervisor`
   interval schedules re-arm a `:tick` timer at each tick. An update re-arms
   it only when the timing changed (mode, `cron`, `timezone`,
   `interval_ms`), so a save of anything else does not start an interval
-  schedule's run early. A tick that falls
+  schedule's run early; a retimed interval schedule runs at once, as a new
+  runner does. A tick that falls
   while a run is in flight follows `overlap`: `skip` counts it skipped,
   `coalesce` starts one run when the current one ends however many fell
   due, `allow` starts it while fewer than `max_parallel` are in flight.

@@ -13,7 +13,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   An update re-arms a cron or interval timer only when the timing
   changed (mode, cron, zone, interval): a save of anything else keeps the
-  next run where it was.
+  next run where it was. A retimed interval schedule runs at once and
+  then every new `interval_ms`, as a new runner would.
 
   ## Placement
 
@@ -176,6 +177,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   end
 
   @impl true
+  # A stopping runner lets its lease lapse while its last runs end. A node
+  # that takes it as `:expired` waits `timeout_ms` first, which bounds
+  # those runs: `ForwardCall.request/2` gives each run that deadline.
   def handle_info(:renew, %{stopping?: true} = state), do: {:noreply, %{state | renew: nil}}
 
   # A schedule that takes no lease any more (switched to spread) stops
@@ -476,22 +480,20 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     Enum.reduce_while(Stream.repeatedly(fn -> :wait end), state, fn :wait, acc ->
       left = deadline - now()
 
-      cond do
-        map_size(acc.in_flight) == 0 or left <= 0 ->
-          {:halt, acc}
+      if map_size(acc.in_flight) == 0 or left <= 0 do
+        {:halt, acc}
+      else
+        receive do
+          {ref, result} when is_map_key(acc.in_flight, ref) ->
+            Process.demonitor(ref, [:flush])
+            acc = %{acc | in_flight: Map.delete(acc.in_flight, ref)}
+            {:cont, Map.update!(acc, :pending, &State.add_run(&1, result))}
 
-        true ->
-          receive do
-            {ref, result} when is_map_key(acc.in_flight, ref) ->
-              Process.demonitor(ref, [:flush])
-              acc = %{acc | in_flight: Map.delete(acc.in_flight, ref)}
-              {:cont, Map.update!(acc, :pending, &State.add_run(&1, result))}
-
-            {:DOWN, ref, :process, _pid, _reason} when is_map_key(acc.in_flight, ref) ->
-              {:cont, %{acc | in_flight: Map.delete(acc.in_flight, ref)}}
-          after
-            left -> {:halt, acc}
-          end
+          {:DOWN, ref, :process, _pid, _reason} when is_map_key(acc.in_flight, ref) ->
+            {:cont, %{acc | in_flight: Map.delete(acc.in_flight, ref)}}
+        after
+          left -> {:halt, acc}
+        end
       end
     end)
   end

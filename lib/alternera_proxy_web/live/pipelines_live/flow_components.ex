@@ -33,9 +33,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
-  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
-  alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
-  alias AlterneraProxyWeb.Workbench.ScheduleItem
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
@@ -54,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowRequest
   alias AlterneraProxyWeb.PipelinesLive.FlowRequestForm
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
+  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -66,9 +64,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
+  alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.ScheduleItem
 
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`

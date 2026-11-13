@@ -22,8 +22,9 @@ defmodule AlterneraProxy.Pipelines.Schedules do
   require Ash.Query
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Pipelines.ScheduleState
+  alias AlterneraProxy.Pipelines.Schedules.Run
   alias AlterneraProxy.Pipelines.Schedules.Runner
+  alias AlterneraProxy.Pipelines.ScheduleState
 
   @topic "pipeline_schedules"
 
@@ -77,7 +78,7 @@ defmodule AlterneraProxy.Pipelines.Schedules do
   pipeline executions apart from traffic's.
   """
   @spec run_url_prefix() :: String.t()
-  def run_url_prefix, do: "http://#{AlterneraProxy.Pipelines.Schedules.Run.host()}/"
+  def run_url_prefix, do: "http://#{Run.host()}/"
 
   @doc "Whether schedules run on this installation: licensed and switched on."
   @spec running?() :: boolean()

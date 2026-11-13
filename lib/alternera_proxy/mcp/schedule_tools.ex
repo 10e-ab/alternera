@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.Schedules.Lease
 
   @fields Schedule.writable_fields()
 
@@ -261,7 +262,7 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
   defp counters(state) do
     state
     |> Map.take([:started, :done, :empty, :failed, :skipped, :failures_in_row])
-    |> Map.put(:node, AlterneraProxy.Pipelines.Schedules.Lease.node_name(state.lease_node))
+    |> Map.put(:node, Lease.node_name(state.lease_node))
   end
 
   defp runs(nil, _shown), do: []

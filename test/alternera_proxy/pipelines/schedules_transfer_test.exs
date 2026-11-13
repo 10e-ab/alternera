@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesTransferTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.ExportImport.Importer
   alias AlterneraProxy.Pipelines.Pipeline
@@ -120,7 +121,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesTransferTest do
 
       [landed] = schedules(ctx.prod)
       [prod_pipeline] = Ash.read!(Pipeline, tenant: ctx.prod.id, authorize?: false)
-      [prod_runner] = AlterneraProxy.Accounts.ProxyUser.granted_proxy_users(ctx.prod.id)
+      [prod_runner] = ProxyUser.granted_proxy_users(ctx.prod.id)
 
       assert %{enabled: false, mode: :continuous, max_parallel: 3, record_runs: false} = landed
       assert landed.pipeline_id == prod_pipeline.id

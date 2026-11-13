@@ -18,6 +18,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxy.Pipelines.ScheduleState
   alias AlterneraProxyWeb.Workbench.ScheduleItem
   alias AlterneraProxyWeb.WorkbenchLive
@@ -371,7 +372,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       # A schedule saved elsewhere shows up (`Schedules.changed/1`).
       other = schedule!(ctx, %{name: "nightly"})
-      AlterneraProxy.Pipelines.Schedules.changed(ctx.tenant.id)
+      Schedules.changed(ctx.tenant.id)
       assert has_element?(view, "#pipeline-flow-schedule-#{other.id}", "nightly")
     end
 

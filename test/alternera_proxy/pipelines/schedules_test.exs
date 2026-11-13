@@ -13,13 +13,13 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Pipelines.Schedule
-  alias AlterneraProxy.Pipelines.ScheduleState
   alias AlterneraProxy.Pipelines.Schedules.Coordinator
   alias AlterneraProxy.Pipelines.Schedules.Lease
   alias AlterneraProxy.Pipelines.Schedules.Run
   alias AlterneraProxy.Pipelines.Schedules.Runner
   alias AlterneraProxy.Pipelines.Schedules.State
   alias AlterneraProxy.Pipelines.Schedules.Timing
+  alias AlterneraProxy.Pipelines.ScheduleState
   alias AlterneraProxy.Repo
   alias AlterneraProxy.TrafficRepo
 
