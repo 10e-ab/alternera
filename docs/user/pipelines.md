@@ -2293,7 +2293,8 @@ a step that exists keeps its own, and nothing reads them while a
 request runs, so changing them changes no step and recompiles nothing.
 A step counts as new however it is added: the **Add step...** picker,
 the flow, the Parallel and Text layouts, or the assistant and MCP
-tools. An imported pipeline, a release, **Edit a copy** of a recipe and
+tools. In the Text layout the text shows a typed step's values as soon
+as the change lands. An imported pipeline, a release, **Edit a copy** of a recipe and
 a pipeline restored from history keep the values they carry.
 
 They come from this pipeline's Configuration steps that always run:
@@ -2308,7 +2309,8 @@ still hold the old value, the plugin's group says how many (**2 Request
 steps in this pipeline hold the old timeout**) and offers **Apply to
 steps...**. It lists those steps with their value now and after, and
 the pipeline's tests. A step on the old default or on none is ticked;
-a step whose value was chosen for it is listed unticked. **Apply**
+a step whose value was chosen for it is listed unticked, and its value
+**stays** unless you tick it. **Apply**
 changes the ticked steps in your draft; **Save** saves them with the
 Configuration step as the pipeline's next version.
 

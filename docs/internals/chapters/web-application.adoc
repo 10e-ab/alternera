@@ -275,7 +275,13 @@ current one lacks (`StepDefaults.stamp_new/2`) before it diffs, or its
 field pass would send a `set_node` back to the client's value. The
 Parallel editor's tree holds the step as it built it, so
 `SessionBridge.sync_session/1` shows the copy again after an insert of a
-plugin that has defaults. The MCP `create_pipeline` and `update_pipeline`
+plugin that has defaults. The Text layout's text is the browser's, so
+`TextMode.show_stamped/2` replaces it with the draft's after such an
+insert and remembers the stamped ids: the hook drops a replacement while
+a change of its own waits to go out, and that change, still without the
+defaults, would take them out again. Until a change arrives that holds
+them, `TextMode` stamps those ids into each change it reads
+(`StepDefaults.stamp_ids/2`) and replaces the text again. The MCP `create_pipeline` and `update_pipeline`
 actions, which `save_pipeline_text` also runs, write without a session
 and call `stamp_new/2` against the stored pipeline. Import, a release,
 Edit a copy and a restored version go through none of these and keep
@@ -287,7 +293,8 @@ compares the open draft's defaults with the saved pipeline's, read by the
 pipeline id from the session (`Sessions.lookup/1`) and the row. For a
 plugin whose defaults differ, `StepDefaults.holders/3` lists the draft's
 steps not on the new value, ticked when they hold the previous one or
-none, On error compared as it acts. The callout shows while one is
+none, On error compared as it acts; only a ticked row strikes its value
+through and shows the new one, an unticked one reads "stays". The callout shows while one is
 ticked. Apply sends `%{apply_step_defaults: %{step_id => values}}` to the
 hosting editor: the Parallel editor sets its tree's fields and syncs, the
 flow's step editor sends a `set_node` per field to the draft

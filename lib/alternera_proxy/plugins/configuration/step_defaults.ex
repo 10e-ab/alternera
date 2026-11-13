@@ -163,12 +163,40 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
       changes
     else
       known = stored |> sections() |> Enum.flat_map(&Node.ids/1) |> MapSet.new()
-
-      Enum.reduce(given, changes, fn key, acc ->
-        field = section_key(acc, key)
-        Map.put(acc, field, stamp_unknown(Map.fetch!(acc, field), known, defaults))
-      end)
+      stamp_where(changes, given, defaults, &(not MapSet.member?(known, &1)))
     end
+  end
+
+  @doc """
+  `pipeline` (a document, or a pipeline's sections) with the step defaults
+  of its own Configuration steps written into its steps whose ids are in
+  `ids`. For the Text layout (`PipelinesLive.Editor.TextMode`): a step the
+  session stamped while the text still showed it without the defaults
+  keeps them when the next text arrives.
+  """
+  @spec stamp_ids(map(), MapSet.t(String.t())) :: map()
+  def stamp_ids(pipeline, ids) when is_map(pipeline) do
+    given = Enum.filter(Flow.keys(), &section_key(pipeline, &1))
+    defaults = of_flow(pipeline)
+
+    if defaults == %{} or MapSet.size(ids) == 0,
+      do: pipeline,
+      else: stamp_where(pipeline, given, defaults, &MapSet.member?(ids, &1))
+  end
+
+  defp stamp_where(changes, given, defaults, stamp?) do
+    Enum.reduce(given, changes, fn key, acc ->
+      field = section_key(acc, key)
+
+      nodes =
+        Node.map_tree(Map.fetch!(acc, field), "", fn node, _path ->
+          if is_map(node) and stamp?.(Node.id(node) || ""),
+            do: stamp(node, defaults),
+            else: node
+        end)
+
+      Map.put(acc, field, nodes)
+    end)
   end
 
   # The key a section is under in `map`, when it holds a list there.
@@ -184,14 +212,6 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
     do: Enum.map(Flow.keys(), &Flow.get(pipeline, &1))
 
   defp sections(_none), do: []
-
-  defp stamp_unknown(nodes, known, defaults) do
-    Node.map_tree(nodes, "", fn node, _path ->
-      if is_map(node) and not MapSet.member?(known, Node.id(node) || ""),
-        do: stamp(node, defaults),
-        else: node
-    end)
-  end
 
   @doc """
   The steps of `plugin` in `pipeline` a change of its defaults from
