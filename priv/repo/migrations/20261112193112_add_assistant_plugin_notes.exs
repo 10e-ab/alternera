@@ -28,7 +28,8 @@ defmodule AlterneraProxy.Repo.Migrations.AddAssistantPluginNotes do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
     end
 
     create unique_index(:assistant_plugin_notes, [:tenant_id, :plugin_id],

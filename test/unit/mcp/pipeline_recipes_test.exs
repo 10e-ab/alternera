@@ -35,8 +35,8 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
 
   test "every shipped and plugin recipe is indexed, with a description and a category" do
     shipped = RecipeIndex.shipped()
-    assert length(shipped) == 10
-    assert length(Enum.filter(shipped, & &1.index?)) == 5
+    assert length(shipped) == 11
+    assert length(Enum.filter(shipped, & &1.index?)) == 6
     assert Enum.all?(shipped, &(&1.source == :shipped and is_nil(&1.plugin)))
 
     # One recipe per extracted plugin package, slugged under its id.
@@ -126,6 +126,9 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
 
     assert [%{slug: "a_private_helper_and_its_call_step"}] =
              RecipeIndex.hint("share steps between pipelines")
+
+    assert [%{slug: "set_plugin_settings_once_for_the_tenant"} | _] =
+             RecipeIndex.hint("set the rate limit once for the whole tenant")
 
     assert RecipeIndex.hint("can you help me") == []
     assert RecipeIndex.hint("hi") == []

@@ -327,3 +327,61 @@ implementation:
     assertions:
       - {type: request_header, header_name: X-Client, operator: equals, value: shop-web}
 ```
+
+##### Set plugin settings once for the tenant
+Give every step of a plugin the same value, a rate or a base URL, from
+one place instead of in each step.
+category: other
+labels: plugin=configuration rate_limit, side=before, host=*, key=plugins
+
+A Configuration step's plugins key sets other plugins' settings for the
+requests its pipeline matches; a step that leaves such a setting empty
+runs with it, and a step's own value wins. In a pipeline that matches
+every host, runs first (priority 1) and Continues, it reaches every
+request of the tenant, and an inner pipeline's Configuration step can
+set its own. A required setting nothing fills fails the step with
+not_configured. Save the defaults pipeline first, with its test.
+
+```yaml
+name: tenant defaults
+host_pattern: '*'
+priority: 1
+before:
+  - id: defaults
+    plugin: configuration
+    configuration:
+      plugins:
+        rate_limit: {requests: 100, per_seconds: 60}
+implementation:
+  - id: next
+    type: continue
+```
+
+```yaml
+- name: lets requests through
+  request: {method: GET, url: http://api.shop.example/orders/1}
+  expectations:
+    assertions:
+      - {type: status_code, operator: equals, value: 200}
+```
+
+```yaml
+name: orders rate limit
+host_pattern: api.shop.example
+before:
+  - id: per-address
+    plugin: rate_limit
+    configuration:
+      key: ${client_ip}
+implementation:
+  - id: upstream
+    type: upstream
+```
+
+```yaml
+- name: the rate comes from the tenant defaults
+  request: {method: GET, url: http://api.shop.example/orders/1}
+  expectations:
+    assertions:
+      - {type: status_code, operator: equals, value: 200}
+```
