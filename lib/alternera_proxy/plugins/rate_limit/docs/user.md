@@ -41,3 +41,39 @@ its own.
     burst: 20
     key: ${caller.key}
 ```
+
+## One rate for the tenant
+
+**Requests**, **Per seconds** and **Burst** can come from a
+[Configuration step's plugin settings](pipelines.md#plugin-settings)
+instead of each step. A step that leaves them empty reads **From
+Configuration** and runs with the rate the last Configuration step
+before it set; a step's own value wins. To give every Rate limit step of
+the tenant the same rate, set it in a pipeline that matches every host
+and runs first, so that the others run inside it:
+
+```yaml
+name: tenant defaults
+host_pattern: '*'
+priority: 1
+before:
+  - id: defaults
+    plugin: configuration
+    configuration:
+      plugins:
+        rate_limit:
+          requests: 100
+          per_seconds: 60
+implementation:
+  - id: next
+    type: continue
+```
+
+A pipeline inside it sets a rate of its own the same way, with a
+Configuration step before its Rate limit steps. A step whose **Requests**
+or **Per seconds** is still empty when it runs, because no Configuration
+step set it, fails with the error type `not_configured`. A
+Configuration step can set **Key** too, but only as fixed text or a
+`{{NAME}}` variable, never a `${…}` template, so every request it
+reaches shares one count; leave **Key** to the steps when each caller
+or address should count apart.

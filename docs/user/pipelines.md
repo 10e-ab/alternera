@@ -2260,6 +2260,8 @@ Configuration step must set it: without one the step fails with
 gets, put the Configuration step in a pipeline that matches everything
 and runs outermost (the lowest priority number, Implementation
 **Continue**); a pipeline inside it can set its own.
+[Rate limit](plugin-rate_limit.md#one-rate-for-the-tenant) shows such a
+pipeline giving every Rate limit step of the tenant one rate.
 
 Which settings a plugin offers is up to the plugin. Never one that
 decides what the step reads, writes or runs (a location, a To list, a
