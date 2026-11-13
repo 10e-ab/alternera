@@ -67,6 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Limits
+  alias AlterneraProxy.Pipelines.Store.Readable
   alias AlterneraProxy.Pipelines.StoreConfig
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -760,9 +761,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
           secret: secret?,
           kind: entry.kind,
           bytes: entry.bytes,
-          age_s: entry.age_s,
-          json: if(secret?, do: nil, else: pretty(entry))
+          age_s: entry.age_s
         }
+        |> Map.merge(if(secret?, do: %{json: nil}, else: preview(entry)))
 
       :miss ->
         %{key: key, found: false}
@@ -777,11 +778,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     end
   end
 
-  # A cached response holds a body handle, not JSON.
-  defp pretty(%{kind: :response}), do: nil
+  # The JSON shown, cut at `@preview_bytes` (on a character boundary): a
+  # cached response or a cache container's entry may hold a body of
+  # megabytes, which the page should not carry whole.
+  @preview_bytes 64 * 1024
 
-  defp pretty(%{value: value}) do
-    case Jason.encode(value, pretty: true) do
+  defp preview(entry) do
+    json = pretty(entry)
+
+    if byte_size(json) > @preview_bytes,
+      do: %{json: String.byte_slice(json, 0, @preview_bytes), json_bytes: byte_size(json)},
+      else: %{json: json, json_bytes: nil}
+  end
+
+  # Shown as the plain data a Store step reads (`Store.Readable.json/2`): a
+  # cache container's replayed edits as lists, a cached response with its
+  # status and headers, and its body as text, its size when it is kept in a
+  # file or is not UTF-8.
+  defp pretty(%{kind: kind, value: value}) do
+    case Jason.encode(Readable.json(kind, value), pretty: true) do
       {:ok, json} ->
         json
 

@@ -28,12 +28,14 @@ defmodule AlterneraProxy.Proxy.RecordingWatermarkOutageTest do
       label: "[WatermarkOutageTest]"
     }
 
-    RecordingOutage.database_up()
+    # The shed counts go first: `database_up/0` reports any it finds, and
+    # the report writes notifications, which this test has no database for.
     :ets.delete_all_objects(:recording_outage_shed)
+    RecordingOutage.database_up()
 
     on_exit(fn ->
-      RecordingOutage.database_up()
       :ets.delete_all_objects(:recording_outage_shed)
+      RecordingOutage.database_up()
     end)
 
     %{spec: spec, policies: policies}

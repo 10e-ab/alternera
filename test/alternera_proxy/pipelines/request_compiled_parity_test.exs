@@ -4,9 +4,11 @@ defmodule AlterneraProxy.Pipelines.RequestCompiledParityTest do
   same compiled and interpreted: the same call, the same response written
   to the target, the same request after the steps.
 
-  async: false — the stub is installed through the application env.
+  async: false — the stub is installed through the application env. A
+  DataCase: the evaluation reads the tenant's variables, which needs a
+  sandbox owner of the test's own.
   """
-  use ExUnit.Case, async: false
+  use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.Pipelines
 

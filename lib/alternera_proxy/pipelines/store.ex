@@ -89,8 +89,8 @@ defmodule AlterneraProxy.Pipelines.Store do
   alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.Store.Ops
   alias AlterneraProxy.Pipelines.Store.Persistent
+  alias AlterneraProxy.Pipelines.Store.Readable
   alias AlterneraProxy.Pipelines.Store.ReadCache
-  alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Pipelines.Store.Ring
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.Store.Table
@@ -143,15 +143,17 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   @doc """
   The value of `key`: `{:ok, value, %{age_s: seconds}}` or `:miss`.
-  Counts a hit or a miss on the store's stats. A cached response whose
-  body is kept in a file shows the body as nil and its size as
-  `"body_bytes"` (`ResponseFill.plain/1`): the file is not read.
+  Counts a hit or a miss on the store's stats. An entry a cache keeps
+  under `$cache/` is given as plain data (`Store.Readable.plain/2`): a
+  cache container's replayed edits with lists for tuples, a cached
+  response whose body is kept in a file with the body as nil and its size
+  as `"body_bytes"` (the file is not read).
   """
   @spec get(tenant(), store_ref(), String.t(), keyword()) ::
           {:ok, term(), %{age_s: non_neg_integer()}} | :miss | {:error, :store_invalid_value}
   def get(tenant, store_ref, key, _opts \\ []) do
     case lookup(tenant, store_ref, key) do
-      {:ok, entry} -> {:ok, ResponseFill.plain(entry.value), %{age_s: entry.age_s}}
+      {:ok, entry} -> {:ok, Readable.plain(entry.kind, entry.value), %{age_s: entry.age_s}}
       other -> other
     end
   end
@@ -760,7 +762,8 @@ defmodule AlterneraProxy.Pipelines.Store do
   The live entries of one store, in the order eviction considers them
   (oldest written first; an entry read while its store was full moves to
   the back when it is given a second chance), for a Store step's
-  `list` and Lua's `store.list`: `[%{key, value, age_s}]`. Options:
+  `list` and Lua's `store.list`: `[%{key, value, age_s}]`, the values as
+  `get/4` gives them. Options:
   `:prefix` (only keys that start with it; the readable key is compared,
   so a hashed long key matches on its first 4 KiB) and `:limit` (default
   100, at most #{@max_entries_listed}). Expired entries are left out.
@@ -779,7 +782,7 @@ defmodule AlterneraProxy.Pipelines.Store do
          true <- is_binary(tenant) and is_binary(prefix) do
       cond do
         CacheKey.reserved?(prefix) ->
-          entries_here(tenant, store_ref, prefix, limit)
+          tenant |> entries_here(store_ref, prefix, limit) |> readable_entries()
 
         match?({:persistent, _name, _settings}, persistent_store(tenant, store_ref)) ->
           {:named, name} = store_ref
@@ -790,6 +793,7 @@ defmodule AlterneraProxy.Pipelines.Store do
           tenant
           |> everywhere(store_ref, :entries_here, [tenant, store_ref, prefix, limit])
           |> merge_entries(limit)
+          |> readable_entries()
       end
     else
       _invalid -> {:error, :store_invalid_value}
@@ -809,8 +813,19 @@ defmodule AlterneraProxy.Pipelines.Store do
     {:ok, taken, %{truncated: truncated or rest != []}}
   end
 
+  # The values as `get/4` gives them, made here rather than on each node
+  # so that an answer from a node that sends the stored value (and no
+  # kind) is made plain too: with no kind the value is walked whole.
+  defp readable_entries({:ok, found, meta}) do
+    {:ok,
+     Enum.map(found, fn entry ->
+       {kind, entry} = Map.pop(entry, :kind, :unknown)
+       %{entry | value: Readable.plain(kind, entry.value)}
+     end), meta}
+  end
+
   @doc false
-  # One node's `entries/3`.
+  # One node's `entries/3`, with each entry's kind and its value as stored.
   def entries_here(tenant, store_ref, prefix, limit) do
     now_ms = System.monotonic_time(:millisecond)
     spec = [{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}]
@@ -844,6 +859,7 @@ defmodule AlterneraProxy.Pipelines.Store do
     do: %{
       key: entry.readable_key,
       value: entry.value,
+      kind: entry.kind,
       age_s: div(max(now_ms - entry.written_at, 0), 1000)
     }
 

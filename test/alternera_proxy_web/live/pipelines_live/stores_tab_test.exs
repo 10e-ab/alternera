@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
   import AlterneraProxy.TestHelpers
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias AlterneraProxy.CacheEntryFixtures
   alias AlterneraProxy.InstanceIdentity
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Store
@@ -146,6 +147,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
 
     look_up(view, "nope")
     assert has_element?(view, "#pipelines-store-lookup-miss")
+  end
+
+  test "lookup shows a cache container's $cache/ entry as JSON", ctx do
+    key = "$cache/sales-classification-nodes/SALESCLASSIFICATIONS"
+    CacheEntryFixtures.put_container_entry!(ctx.tenant.id, "erp-sapi", key)
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open(view, "erp-sapi")
+    look_up(view, key)
+
+    assert has_element?(view, "#pipelines-store-lookup-value", ~s("X-New"))
+    assert has_element?(view, "#pipelines-store-lookup-value", ~s("binary_bytes"))
+  end
+
+  test "lookup cuts a large value's JSON and says so", ctx do
+    put!(ctx.tenant, "big", "k", String.duplicate("a", 100_000))
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open(view, "big")
+    look_up(view, "k")
+
+    assert has_element?(view, "#pipelines-store-lookup-truncated", "Showing the first")
+    refute render(view) =~ String.duplicate("a", 70_000)
+
+    put!(ctx.tenant, "big", "small", "b")
+    look_up(view, "small")
+    refute has_element?(view, "#pipelines-store-lookup-truncated")
   end
 
   test "a secret store never shows the value", ctx do

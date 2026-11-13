@@ -103,6 +103,27 @@ defmodule AlterneraProxy.Pipelines.StoreSynchronizedNodesTest do
     assert %{entries: 0} = Store.stats(tenant, ref())
   end
 
+  test "a cache container's entry kept on another node lists as plain data",
+       %{tenant: tenant, nodes: [_here, a, _b] = nodes} do
+    seed(nodes, tenant, :fail)
+    key = "$cache/c/k"
+
+    :ok =
+      :erpc.call(a, AlterneraProxy.CacheEntryFixtures, :put_container_entry!, [
+        tenant,
+        @store,
+        key
+      ])
+
+    :ok = at(a, :put, [tenant, ref(), "k1", 1, put_opts()])
+
+    assert {:ok, listed, %{truncated: false}} = Store.entries(tenant, ref(), limit: 100)
+    assert %{value: value} = Enum.find(listed, &(&1.key == key))
+    assert ["set", %Jason.OrderedObject{}] = value["phases"]["request"]["last_value"]
+    assert Store.plain(value) == :ok
+    refute Enum.any?(listed, &Map.has_key?(&1, :kind))
+  end
+
   test "a stopped owner fails its keys, or keeps them locally with on_unavailable: :local",
        %{tenant: tenant, nodes: [here, a, b] = nodes} do
     seed(nodes, tenant, :fail)
