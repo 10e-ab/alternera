@@ -953,6 +953,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
     assert has_element?(view, "#pipeline-flow-test-#{new.id}")
   end
 
+  test "New test opens it on a pipeline with no tests yet", ctx do
+    Ash.destroy!(stored(ctx, ctx.saved), authorize?: false, tenant: ctx.tenant.id)
+
+    view = open_tests(ctx.conn, ctx.pipeline)
+    assert has_element?(view, "#pipeline-flow-tests-none")
+
+    click(view, "#pipeline-flow-tests-new")
+
+    assert has_element?(view, "#{@bar}-name", "New test")
+  end
+
   test "the pipeline and its draft are left alone", ctx do
     before = Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
     key = Sessions.key(ctx.tenant.id, :pipeline, ctx.pipeline.id)

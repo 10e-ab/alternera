@@ -296,7 +296,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   attr :current_user, :any, default: nil
 
   def test_summary(assigns) do
-    {test, result} = FlowTests.picked(assigns.flow)
+    case FlowTests.picked(assigns.flow) do
+      # A new test, on a pipeline with none picked: nothing stored to sum up.
+      nil -> ~H""
+      picked -> picked_summary(assigns, picked)
+    end
+  end
+
+  defp picked_summary(assigns, {test, result}) do
     tests = assigns.flow.tests
     history = Map.get(tests, :history, %{})
 
