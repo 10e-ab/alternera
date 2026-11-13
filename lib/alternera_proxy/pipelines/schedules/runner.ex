@@ -266,11 +266,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     %{schedule: schedule} = state
 
     case Lease.acquire(schedule.id, schedule.tenant_id) do
-      {:ok, :renewed} ->
+      # A runner already holding keeps its timer: a lease row released or
+      # reset under it answers `:free`, and re-arming would start an
+      # interval schedule's run early.
+      {:ok, free_or_renewed} when free_or_renewed in [:renewed, :free] ->
         {:noreply, if(state.holding?, do: state, else: arm(%{state | holding?: true}))}
-
-      {:ok, :free} ->
-        {:noreply, arm(%{state | holding?: true})}
 
       {:ok, :expired} ->
         # The last holder may still have runs in flight.
