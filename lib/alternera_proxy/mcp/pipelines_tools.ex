@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
+  alias AlterneraProxy.Plugins.Configuration.StepDefaults
   require Ash.Query
   require Logger
 
@@ -320,8 +321,12 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
             labels: input.arguments[:labels] || %{}
           }
 
-          # Remove nil values
-          attrs = Map.reject(attrs, fn {_k, v} -> is_nil(v) end)
+          # Remove nil values; the new steps take the pipeline's step
+          # defaults (`Plugins.Configuration.StepDefaults`).
+          attrs =
+            attrs
+            |> Map.reject(fn {_k, v} -> is_nil(v) end)
+            |> StepDefaults.stamp_new(nil)
 
           create_opts = [actor: actor, tenant: tenant_id]
 
@@ -563,6 +568,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
                   |> Map.drop([:pipeline_id, :expected_updated_at, :force])
                   |> Map.reject(fn {_k, v} -> is_nil(v) end)
                   |> then(&if expected, do: Map.put(&1, :expected_updated_at, expected), else: &1)
+                  # A step the stored pipeline does not hold is added: it
+                  # takes the pipeline's step defaults.
+                  |> StepDefaults.stamp_new(rule)
 
                 update_opts = [actor: actor, tenant: tenant_id]
 

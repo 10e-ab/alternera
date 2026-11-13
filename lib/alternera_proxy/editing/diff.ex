@@ -22,6 +22,11 @@ defmodule AlterneraProxy.Editing.Diff do
   a container removed around nodes the wanted document keeps has them
   moved out first, to where it stood. Neither is inserted twice nor lost.
 
+  A step the wanted document adds takes the pipeline's step defaults
+  (`Plugins.Configuration.StepDefaults.stamp_new/2`) before the diff, as
+  `Document` gives them to a node it inserts, so the diff does not undo
+  them with a `set_node` back to the client's value.
+
   The editor sends one user action at a time, so a diff is usually one
   operation; nothing here depends on that.
   """
@@ -30,6 +35,7 @@ defmodule AlterneraProxy.Editing.Diff do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Plugins.Configuration.StepDefaults
 
   @type result :: %{
           ops: [Document.op()],
@@ -47,6 +53,8 @@ defmodule AlterneraProxy.Editing.Diff do
   @doc "The operations from `current` to `wanted`, the refused ones apart."
   @spec diff(Document.t(), map()) :: result()
   def diff(current, wanted) do
+    wanted = StepDefaults.stamp_new(wanted, current)
+
     %{ops: [], refused: [], doc: current}
     |> meta(wanted)
     |> labels(wanted)

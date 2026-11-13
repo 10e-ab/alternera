@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest do
   @moduledoc """
   The Plugin settings group of the Configuration step's editor
-  (`ConfigurationEditor.PluginSettingsGroup`): Add plugin lists the
-  plugins with configurable fields (not Configuration), Add setting that
+  (`ConfigurationEditor.PluginSettingsGroup`): Add plugin lists the step
+  plugins (not Configuration, a pivot or a container), Add setting that
   plugin's configurable fields, each drawn from its schema, stored as
   `"plugins" => %{id => %{key => value}}`; a plugin and a field each
   remove. Without the Configuration licence feature the group stays
@@ -91,7 +91,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
     |> render_change(%{"plugin_values" => %{id => %{key => value}}})
   end
 
-  test "Add plugin lists plugins with configurable fields, never Configuration", %{
+  test "Add plugin lists step plugins, never Configuration, a pivot or a container", %{
     conn: conn,
     tenant: tenant
   } do
@@ -101,8 +101,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
     assert has_element?(view, "##{@prefix}-plugin-add option[value='fail']")
     assert has_element?(view, "##{@prefix}-plugin-add option[value='request']")
     refute has_element?(view, "##{@prefix}-plugin-add option[value='configuration']")
-    # Rewrite's only field is its list of operations: not configurable.
-    refute has_element?(view, "##{@prefix}-plugin-add option[value='rewrite']")
+    refute has_element?(view, "##{@prefix}-plugin-add option[value='continue']")
+    refute has_element?(view, "##{@prefix}-plugin-add option[value='throttle']")
+    # Rewrite has no configurable field, but may have step defaults.
+    assert has_element?(view, "##{@prefix}-plugin-add option[value='rewrite']")
+    add_plugin(view, "rewrite")
+    assert has_element?(view, "##{@prefix}-plugin-rewrite-defaults")
+    refute has_element?(view, "##{@prefix}-plugin-rewrite-add")
   end
 
   test "a plugin's fields are drawn from its schema and stored by id and key", %{

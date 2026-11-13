@@ -292,6 +292,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  # Apply to steps… in a Configuration step's review of a changed step
+  # default (`ConfigurationEditor.StepDefaultsReview`): per step id, its new
+  # On error and timeout, into the draft as any other edit.
+  def update(%{apply_step_defaults: changes}, socket) when is_map(changes) do
+    if socket.assigns.read_only do
+      Logger.warning("PipelinesLive.Editor ignored step defaults: the editor is read-only")
+      {:ok, socket}
+    else
+      sections =
+        EditorTree.map_lists(socket.assigns.sections, fn _list, nodes ->
+          Enum.map(nodes, fn
+            %{kind: :step, step_id: id} = node when is_map_key(changes, id) ->
+              Enum.reduce(changes[id], node, &put_step_default/2)
+
+            node ->
+              node
+          end)
+        end)
+
+      {:ok,
+       socket
+       |> put_sections(sections)
+       |> SessionBridge.sync_session()
+       |> PreviewRuntime.draft_changed()}
+    end
+  end
+
   # Make it a pipeline on a For each (`LoopPipeline`). The private pipeline
   # is saved now; the step's change goes into the draft as any other.
   def update(%{make_loop_pipeline: key}, socket) do
@@ -1520,4 +1547,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         sections
     end
   end
+
+  defp put_step_default({"on_error", policy}, node), do: Map.put(node, :on_error, policy)
+
+  defp put_step_default({"timeout_ms", ms}, node),
+    do: Map.put(node, :timeout_ms, if(is_integer(ms), do: Integer.to_string(ms), else: ""))
 end

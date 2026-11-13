@@ -71,6 +71,7 @@ defmodule AlterneraProxy.Editing.Document do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
+  alias AlterneraProxy.Plugins.Configuration.StepDefaults
 
   @type t :: %{String.t() => term()}
   @type op :: %{String.t() => term()}
@@ -633,10 +634,14 @@ defmodule AlterneraProxy.Editing.Document do
   # A node inserted by a client: string keys, an id when it has none (a
   # step's `default_id/2`, a container's `choice-<n>`/`try-<n>`), every
   # branch, catch and condition in it given an editing id, its plugins
-  # checked against the section it goes to.
+  # checked against the section it goes to. Its steps take the pipeline's
+  # step defaults (`Plugins.Configuration.StepDefaults`): every way a step
+  # is added (the palette, the canvas, the Parallel and Text layouts, the
+  # MCP draft tools) inserts it here.
   defp prepare_node(doc, node, section) do
     with :ok <- check_new_node(node, section),
          :ok <- check_new_ids(doc, node) do
+      [node] = StepDefaults.stamp_all([node], StepDefaults.of_flow(doc))
       [node] = assign_new_ids([node], ids(doc))
       {[node], doc} = mint_nodes([node], doc)
       {:ok, node, doc}

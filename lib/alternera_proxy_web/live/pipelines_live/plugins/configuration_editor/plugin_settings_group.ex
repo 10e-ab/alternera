@@ -6,14 +6,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
   of those plugins that leave the keys empty
   (`Plugins.Configuration.PluginSettings`).
 
-  An Add plugin picker lists the installed plugins this installation may
-  use that have configurable fields (`AlterneraProxy.Plugin.configurable_fields/1`),
-  Configuration itself left out. Each chosen plugin shows the fields it
+  An Add plugin picker lists the installed step plugins this installation
+  may use, Configuration, the pivots and the container plugins left out:
+  one with configurable fields (`AlterneraProxy.Plugin.configurable_fields/1`)
+  for those, any for its step defaults. Each chosen plugin shows the fields it
   holds, each drawn from its schema (an enum as a select, a boolean as
   On/Off, an integer as a number, a string as a line, a list of strings
   one per line, any other list or map as JSON), and an Add setting picker
   with the rest. A field marked `configurable: :only` is set nowhere else,
   and says so. A plugin and a field each have a remove button.
+
+  Under the fields, **New steps in this pipeline** holds the plugin's step
+  defaults (`step_defaults`: On error and a timeout,
+  `Plugins.Configuration.StepDefaults`), which a step of the plugin added
+  to this pipeline starts with; none changes a step that exists.
 
   A field added and not yet given a value is stored empty (`""`), which
   `PluginSettings` skips, so the row stays in the editor without setting
@@ -23,19 +29,68 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
   """
   use AlterneraProxyWeb, :html
 
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugins.Configuration.PluginSettings
 
-  @doc "The installed plugins a Configuration step may set, by name: `[{id, name, module}]`."
+  @defaults_key PluginSettings.step_defaults_key()
+
+  @doc """
+  The installed plugins a Configuration step may name, by name: `[{id,
+  name, module}]`. Every step plugin may have step defaults, so every one
+  is offered but Configuration itself, the pivots (Continue, Upstream) and
+  the container plugins, which take no On error or timeout.
+  """
   @spec offered() :: [{String.t(), String.t(), module()}]
   def offered do
+    left_out = ["configuration", "continue", "upstream" | Node.around_plugins()]
+
     for module <- PluginRegistry.available(),
         meta = module.__plugin__(),
-        meta.id != "configuration",
-        Plugin.configurable_fields(module) != [] do
+        meta.id not in left_out do
       {meta.id, meta.name, module}
     end
     |> Enum.sort_by(fn {_id, name, _module} -> String.downcase(name) end)
+  end
+
+  @doc "The reserved key of a plugin's entry that holds its step defaults."
+  @spec defaults_key() :: String.t()
+  def defaults_key, do: @defaults_key
+
+  @doc """
+  A step default as typed into its input, as the step stores it: On error
+  as picked, a timeout read as a whole number when it is one (kept as
+  typed otherwise, so the save names it); `""` leaves the key out.
+  """
+  @spec stored_default(String.t(), String.t()) :: term()
+  def stored_default(_key, ""), do: nil
+
+  def stored_default("timeout_ms", raw) do
+    case Integer.parse(String.trim(raw)) do
+      {number, ""} -> number
+      _other -> raw
+    end
+  end
+
+  def stored_default(_key, raw), do: raw
+
+  @doc "A plugin's entry with its step defaults replaced; no default left drops the key."
+  @spec put_default(map(), String.t(), term()) :: map()
+  def put_default(values, key, value) do
+    defaults =
+      case Map.get(values, @defaults_key) do
+        %{} = defaults -> defaults
+        _other -> %{}
+      end
+
+    defaults =
+      if value in [nil, ""], do: Map.delete(defaults, key), else: Map.put(defaults, key, value)
+
+    if defaults == %{},
+      do: Map.delete(values, @defaults_key),
+      else: Map.put(values, @defaults_key, defaults)
   end
 
   @doc "The step's `plugins` value as an object of objects; anything else reads as empty."
@@ -116,6 +171,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
   attr :prefix, :string, required: true
   attr :plugins, :map, required: true, doc: "the step's `plugins`"
   attr :read_only, :boolean, default: false
+
+  attr :review, :map,
+    default: %{},
+    doc: "per plugin id, a changed default's review (`StepDefaultsReview`)"
+
   attr :myself, :any, required: true
 
   def group(assigns) do
@@ -135,7 +195,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
       <div>
         <h4 class="text-xs font-semibold text-gray-700 dark:text-gray-200">Plugin settings</h4>
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Values for other plugins' steps in the requests this pipeline matches. A step that leaves such a setting empty runs with the value of the last Configuration step before it; a step's own value always wins. A value holds text and {"{{NAME}}"} or {"{{secret.NAME}}"} references.
+          Values for other plugins' steps in the requests this pipeline matches. A step that leaves such a setting empty runs with the value of the last Configuration step before it; a step's own value always wins. A value holds text and {"{{NAME}}"} or {"{{secret.NAME}}"} references. Under New steps in this pipeline, a plugin's On error and timeout are what a step of it added to this pipeline starts with.
         </p>
       </div>
 
@@ -149,6 +209,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
           id={id}
           name={@names[id]}
           values={plugin_values(@plugins, id)}
+          read_only={@read_only}
+          myself={@myself}
+        />
+        <.defaults_block
+          prefix={@prefix}
+          id={id}
+          name={@names[id]}
+          defaults={plugin_defaults(@plugins, id)}
+          read_only={@read_only}
+          myself={@myself}
+        />
+        <.review_callout
+          :for={item <- List.wrap(@review[id])}
+          prefix={@prefix}
+          id={id}
+          name={@names[id] || id}
+          item={item}
           read_only={@read_only}
           myself={@myself}
         />
@@ -185,9 +262,130 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
 
   defp plugin_values(plugins, id) do
     case Map.get(plugins, id) do
-      %{} = values -> Map.new(values, fn {key, value} -> {to_string(key), value} end)
+      %{} = values ->
+        values
+        |> Map.new(fn {key, value} -> {to_string(key), value} end)
+        |> Map.delete(@defaults_key)
+
+      _other ->
+        %{}
+    end
+  end
+
+  defp plugin_defaults(plugins, id) do
+    with %{} = values <- Map.get(plugins, id),
+         %{} = defaults <- Map.get(values, @defaults_key, Map.get(values, :step_defaults)) do
+      Map.new(defaults, fn {key, value} -> {to_string(key), value} end)
+    else
       _other -> %{}
     end
+  end
+
+  attr :prefix, :string, required: true
+  attr :id, :string, required: true
+  attr :name, :string, default: nil
+  attr :defaults, :map, required: true
+  attr :read_only, :boolean, required: true
+  attr :myself, :any, required: true
+
+  # The plugin's step defaults: what a step of it added to this pipeline
+  # starts with.
+  defp defaults_block(assigns) do
+    assigns =
+      assign(assigns,
+        dom: "#{assigns.prefix}-plugin-#{assigns.id}-defaults",
+        on_error: to_string(Map.get(assigns.defaults, "on_error") || ""),
+        timeout: to_string(Map.get(assigns.defaults, "timeout_ms") || ""),
+        max: Runner.max_timeout_ms()
+      )
+
+    ~H"""
+    <div id={@dom} class="border-t border-gray-200 dark:border-gray-700 pt-2 space-y-2">
+      <div>
+        <h5 class="text-xs font-semibold text-gray-700 dark:text-gray-200">
+          New steps in this pipeline
+        </h5>
+        <p id={"#{@dom}-help"} class="text-xs text-gray-500 dark:text-gray-300">
+          A {@name || @id} step added to this pipeline starts with these; a step that exists keeps its own.
+        </p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label
+            for={"#{@dom}-on-error"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            On error
+          </label>
+          <select
+            id={"#{@dom}-on-error"}
+            name={"plugin_defaults[#{@id}][on_error]"}
+            disabled={@read_only}
+            phx-change="plugin_default"
+            phx-target={@myself}
+            aria-describedby={"#{@dom}-help"}
+            class="alternera-input-sm w-full"
+          >
+            <option value="">The plugin's own</option>
+            <option value="fail" selected={@on_error == "fail"}>Fail</option>
+            <option value="continue" selected={@on_error == "continue"}>Continue</option>
+          </select>
+        </div>
+        <div>
+          <label
+            for={"#{@dom}-timeout"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Timeout (ms)
+          </label>
+          <input
+            type="number"
+            id={"#{@dom}-timeout"}
+            name={"plugin_defaults[#{@id}][timeout_ms]"}
+            value={@timeout}
+            min="1"
+            max={@max}
+            placeholder={"Default, up to #{@max}"}
+            disabled={@read_only}
+            phx-change="plugin_default"
+            phx-debounce="300"
+            phx-target={@myself}
+            aria-describedby={"#{@dom}-help"}
+            class="alternera-input-sm w-full"
+          />
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :prefix, :string, required: true
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :item, :map, required: true
+  attr :read_only, :boolean, required: true
+  attr :myself, :any, required: true
+
+  # A default changed against the saved pipeline while steps of the plugin
+  # hold the previous one: the count and Apply to steps…
+  defp review_callout(assigns) do
+    ~H"""
+    <.callout id={"#{@prefix}-plugin-#{@id}-review"} kind={:info} size={:sm}>
+      <p>{@item.summary}</p>
+      <div :if={not @read_only} class="mt-2">
+        <button
+          type="button"
+          id={"#{@prefix}-plugin-#{@id}-review-open"}
+          phx-click="step_defaults_review"
+          phx-value-plugin={@id}
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          Apply to steps…
+        </button>
+      </div>
+    </.callout>
+    """
   end
 
   attr :prefix, :string, required: true
@@ -209,7 +407,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
         shown: Enum.filter(fields, &Map.has_key?(assigns.values, &1.key)),
         addable: Enum.reject(fields, &Map.has_key?(assigns.values, &1.key)),
         unknown:
-          assigns.values |> Map.keys() |> Kernel.--(Enum.map(fields, & &1.key)) |> Enum.sort()
+          assigns.values
+          |> Map.keys()
+          |> Kernel.--([@defaults_key | Enum.map(fields, & &1.key)])
+          |> Enum.sort()
       )
 
     ~H"""

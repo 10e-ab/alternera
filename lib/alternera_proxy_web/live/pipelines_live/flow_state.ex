@@ -977,6 +977,56 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def save_step(state, node, settings, user),
     do: write_step(state, node.pipeline_id, node.path, settings, node.plugin, user)
 
+  @doc """
+  Apply to steps… in a Configuration step's review of a changed step
+  default (`ConfigurationEditor.StepDefaultsReview`): per step id of the
+  drawn pipeline, its new On error and timeout, put in the draft (the flow
+  redraws from it as from any edit). A step gone meanwhile is skipped and
+  logged.
+  """
+  @spec apply_step_defaults(t(), %{String.t() => map()}) :: :ok | {:error, String.t()}
+  def apply_step_defaults(%{draft: %{} = draft} = state, changes) do
+    ops =
+      for {id, values} <- changes, {field, value} <- values do
+        %{"type" => "set_node", "id" => id, "field" => field, "value" => value}
+      end
+
+    Enum.reduce_while(ops, :ok, fn op, :ok ->
+      case apply_to_draft(draft, op) do
+        {:ok, _rev} ->
+          {:cont, :ok}
+
+        {:error, :gone} ->
+          Logger.warning(
+            "Pipeline flow: step #{op["id"]} of #{state.pipeline.id} gone before its step default applied"
+          )
+
+          {:cont, :ok}
+
+        {:error, :gone, reason} ->
+          Logger.warning(
+            "Pipeline flow: the draft of #{state.pipeline.id} is gone: #{inspect(reason)}"
+          )
+
+          {:halt,
+           {:error, "The editor's draft closed. Open the flow again to apply the defaults."}}
+
+        {:error, reason} ->
+          Logger.warning(
+            "Pipeline flow: a step default not put in the draft of #{state.pipeline.id}: " <>
+              inspect(reason)
+          )
+
+          {:halt, {:error, "The draft refused the change (#{inspect(reason)})."}}
+      end
+    end)
+  end
+
+  def apply_step_defaults(state, _changes) do
+    Logger.warning("Pipeline flow: step defaults for #{state.pipeline.id} with no draft open")
+    {:error, "Edit the pipeline to apply the defaults."}
+  end
+
   # The step's new settings, and what follows a key of its output renamed
   # in its declaration (`StepRename.output_renames/3`): the step's own
   # text and To rows in the same `set_settings`, the readers of the old
