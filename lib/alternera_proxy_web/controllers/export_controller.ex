@@ -70,7 +70,7 @@ defmodule AlterneraProxyWeb.ExportController do
 
         yaml =
           pipeline
-          |> Exporter.export_pipeline(nil, nil, scope: scope)
+          |> Exporter.export_pipeline(nil, nil, scope: scope, schedules: :read)
           |> Exporter.with_requires([pipeline], tenant_id)
           |> Exporter.to_yaml()
 

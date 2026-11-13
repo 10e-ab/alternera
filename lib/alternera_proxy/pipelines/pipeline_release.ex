@@ -13,7 +13,9 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
   `pinned_tests` holds the tests of those pipelines as the release froze them
   (`Testing.PipelineTests.freeze/2`), which its file carries. They hold
   recorded values and are not public: they leave only through
-  `Exporter.export_release/2`, masked for its reader.
+  `Exporter.export_release/2`, masked for its reader. `pinned_schedules`
+  holds their schedules as it froze them, written when it is activated
+  (`Pipelines.Schedules.Transfer`): a new one arrives disabled.
 
   The rows are the log; what the proxy reads is
   `pipelines.released_revision`, which the activation's transaction writes.
@@ -128,6 +130,11 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
 
       argument :revisions, :map do
         description "The exact selection, pipeline id => revision, in place of pipeline_ids."
+      end
+
+      argument :schedules, :map do
+        description "The schedules it holds, pipeline id => documents, in place of the ones " <>
+                      "saved (an imported release's)."
       end
 
       change {AlterneraProxy.Pipelines.Changes.ApplyRelease, activate?: false}
@@ -269,6 +276,11 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
 
     attribute :pinned_tests, :map do
       description "The chosen pipelines' tests when it was made: pipeline id => their documents."
+    end
+
+    attribute :pinned_schedules, :map do
+      description "The chosen pipelines' schedules when it was made: pipeline id => their " <>
+                    "documents (`Pipelines.Schedules.Transfer`), written when it is activated."
     end
 
     attribute :activated_at, :utc_datetime_usec do

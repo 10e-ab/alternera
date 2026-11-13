@@ -182,6 +182,154 @@ a minute, so a slow tick cannot fire the same schedule twice. Leave the
 unique `fields` at Oban's default: dropping `:worker` made one maintenance
 worker's dedup check match another's job.
 
+[[pipeline-schedules]]
+=== Pipeline schedules
+
+A pipeline schedule (`Pipelines.Schedule`) runs a pipeline on a cron
+expression, at an interval, or continuously as a queue consumer. It does
+not use Oban: a continuous consumer starts its next run the moment the
+last one ends, and a long poll holds a run for up to its `timeout_ms`
+(at most 900 000 ms), which a queue of minute-cadence jobs cannot express.
+Nothing runs without the `pipeline_schedules` licence, nor where
+`config :alternera_proxy, :pipeline_schedules_enabled` is false (the test
+suite); `Schedules.running?/0` reads both.
+
+`Schedules.Supervisor` is the last of the pipelines' service children
+(`Pipelines.ProxyHook.service_children/0`), `rest_for_one` over a
+`Registry` (`Schedules.Registry`, runners by schedule id), a
+`DynamicSupervisor` (`Schedules.RunnerSupervisor`) and the
+`Schedules.Coordinator`. The coordinator reads every tenant's enabled
+schedules (the global `:enabled` read) every 15 000 ms, on a
+`{:schedules_changed, tenant_id}` message on the `"pipeline_schedules"`
+PubSub topic, which a schedule's create, update and destroy broadcast
+after their transaction, and 2 000 ms after a `nodeup` or `nodedown`.
+The same message goes to the tenant's own topic,
+`"pipeline_schedules:<tenant_id>"` (`Schedules.tenant_topic/1`), which the
+flow page and the Workbench hear for their tenant, to redraw a flow's
+Schedules sheet (`FlowSchedules.refresh/2`). For
+each it works out how many loops this node runs (`Coordinator.share/3`):
+
+* `one_node` (every cron and interval schedule, and a continuous one by
+  default): all of `max_parallel` when this node is the ring owner of
+  `{tenant_id, "schedules", id}` (`PipelineHook.ring_owner/1`), else none;
+* `spread` (continuous only): `max_parallel` divided evenly over
+  `Ring.members()`, the remainder one each to the members from the ring
+  owner on.
+
+It starts a `Schedules.Runner` where the share is above zero, hands a
+runner whose schedule's `updated_at` or share changed the new settings
+(`Runner.update/3`), and stops the rest (`Runner.stop/1`), letting their
+runs in flight end. A stopping runner leaves the registry's schedule id
+for `{:stopping, id}` (`Runner.stopping?/1`); the coordinator starts no new
+runner of that schedule while it is there, and the runner sends it
+`:reconcile` as it ends, so a spread schedule, which has no lease, never
+runs more loops than its share across a stop. A failed read keeps the
+runners it has.
+
+==== The lease
+
+The ring decides which node starts a runner; a lease in the database
+decides which runner may run, so two nodes that briefly disagree about the
+ring never run a `one_node` schedule twice. The lease is the
+`lease_node` and `lease_expires_at` of the schedule's
+`pipeline_schedule_states` row (`Schedules.Lease.acquire/3`). The holder
+is `Lease.holder/0`, the node name and `#` and a token made once per boot,
+so two unclustered instances, which are both `nonode@nohost`, never take
+each other's lease for their own; the UI and the MCP tools show the node
+part (`Lease.node_name/1`). It is taken in one
+transaction with `SELECT ... FOR UPDATE` and timed by the database's
+`now()`, not the node's clock. It lasts 15 000 ms and the holder renews it
+every 5 000 ms. `acquire` answers `:renewed` (held by this node), `:free`
+(no holder, or one released at shutdown: runs may start at once),
+`:expired` (another node held it and was lost) or `:held`. On `:expired`
+the runner waits the schedule's `timeout_ms` before its first run, so a run
+the lost node may still have in flight has ended. A runner that finds the
+lease `:held`, or cannot read it, stops starting runs until a later renewal
+takes it. A spread schedule takes no lease: the queue's
+own locks keep two loops off one message. A schedule switched to spread
+releases the lease it held and stops renewing it.
+
+==== A runner
+
+A runner is a `GenServer`, `restart: :temporary`, `shutdown: 30_000`. A
+run is a task under `AlterneraProxy.TaskSupervisor`
+(`Task.Supervisor.async_nolink`), so a crashing run is one failed run.
+
+* Cron (`Schedules.Timing`, five fields, or six with seconds first) and
+  interval schedules re-arm a `:tick` timer at each tick. An update re-arms
+  it only when the timing changed (mode, `cron`, `timezone`,
+  `interval_ms`), so a save of anything else does not start an interval
+  schedule's run early. A tick that falls
+  while a run is in flight follows `overlap`: `skip` counts it skipped,
+  `coalesce` starts one run when the current one ends however many fell
+  due, `allow` starts it while fewer than `max_parallel` are in flight.
+  Cron times are read in the schedule's `timezone`: a local time a clock
+  change skips moves to the first time after the gap, and one that occurs
+  twice runs at its first occurrence.
+* A continuous schedule keeps its share of loops going: each loop starts
+  its next run when the last ends, after `idle_delay_ms` when the run was
+  empty.
+* After a failed run the next waits `backoff_base_ms * 2^(n-1)` for the
+  `n`-th failure in a row, at most `backoff_max_ms`. A tick that falls
+  inside the wait arms one `:retry` for when it ends. At
+  `notify_after_failures` in a row the tenant gets a `:warning` system
+  notification (`pipeline_schedule_failing:<id>`), resolved by the next run
+  that is done or empty. A new runner counts on from the stored count
+  (`State.failures_in_row/1`), so a restart or a move to another node does
+  not delay it; a backoff in progress is not carried over.
+* At shutdown it waits up to 25 000 ms for its runs, writes its state and
+  releases the lease, so the next node starts at once.
+
+`Schedules.run_now/1` casts `:run_now` to this node's runner, or
+broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
+
+==== A run is a call
+
+`Schedules.Run` calls the pipeline the way a Call step does: the harness
+`CallHarness.scheduled_caller/3` holds a Call step with the schedule's
+`inputs` as its stored inputs and a Respond step that answers with the
+call's result. The pipeline is the one `CallTargets.fetch/2` serves (its
+released revision under release control, enabled, prepared), private or
+not; its pivot is skipped, so no upstream is dialed. The harness travels
+to `Proxy.ForwardCall` as `:candidates` and reaches the engine as
+`:candidate_pipelines` (`Engine.apply_pipelines/3`), which runs it in place
+of the pipelines the host matches, so the request to
+`http://schedules.alternera/<name>` is never matched or dialed. The
+exchange is made as the schedule's proxy user. Its Request steps are
+child exchanges in the run's trace.
+
+The answer is read up to 1 048 576 bytes. A status of 400 or more is a
+failed run whose error keeps the first 500 bytes of the body; an empty body
+is an empty run; anything else is done.
+
+With `record_runs` off the call carries `record_exchange: false` in its
+`auth_info`, which stops the exchange row, its live broadcast and its
+execution rows; `OutboundCall.context_fields/1` copies it to every call
+the run's steps make, so none of them is recorded either.
+
+==== State
+
+The counters (started, done, empty, failed, skipped, failures in a row)
+and the last 50 runs live in `pipeline_schedule_states`, apart from the
+schedule row, so a run never writes what an export, a release or a compare
+reads and a state write restarts nothing. A runner collects them and
+writes at most every 2 000 ms (`Schedules.State.flush/4`): one upsert that
+adds the counts and prepends the new runs, capped at 50.
+
+==== Export, import and releases
+
+`Schedules.Transfer` writes a pipeline's schedules as documents, the proxy
+user by id and display name, under the pipeline in an export
+(`schedules: :read`). An import writes them after the pipelines land,
+matched by name: a new one is created disabled, one that exists takes the
+settings and keeps its `enabled`, and one whose proxy user the tenant does
+not have (by id, or a single granted user of that name) fails and is
+listed. A release freezes its pipelines' schedules into
+`pinned_schedules` when it is made (`Changes.ApplyRelease`,
+`Changes.EditSelection`; an imported release takes the file's) and writes
+them after its activation commits, on the same rules; a release file's
+import writes none until then.
+
 === Conventions
 
 Workers run as `SystemActor`. Every failure is logged before it is

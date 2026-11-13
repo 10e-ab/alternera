@@ -129,10 +129,23 @@ defmodule AlterneraProxy.Pipelines.Engine do
   This avoids pipeline evaluation for hosts that don't match any pipeline's host_pattern.
   """
   def apply_pipelines(request, tenant_id, opts \\ []) do
-    case Pipelines.Releases.preview(request, tenant_id) do
-      {:live, request} -> apply_live(request, tenant_id, opts)
-      {:candidate, request} -> apply_candidates(request, tenant_id, opts)
+    if Keyword.has_key?(opts, :candidate_pipelines) do
+      apply_given(request, tenant_id, opts)
+    else
+      case Pipelines.Releases.preview(request, tenant_id) do
+        {:live, request} -> apply_live(request, tenant_id, opts)
+        {:candidate, request} -> apply_candidates(request, tenant_id, opts)
+      end
     end
+  end
+
+  # The caller named the pipelines (`:candidate_pipelines`, a schedule's
+  # run, `Pipelines.Schedules.Run`): they run interpreted, with no host
+  # check and no release preview, whatever the request's host.
+  defp apply_given(request, tenant_id, opts) do
+    start_time = System.monotonic_time(:microsecond)
+    opts = Keyword.put(opts, :evaluation_mode, :interpreted)
+    do_apply_pipelines_direct(request, tenant_id, start_time, opts)
   end
 
   # A preview request: the stored pipelines, read for it alone and run

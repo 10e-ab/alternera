@@ -105,6 +105,7 @@ Every feature falls into one of three categories:
 | `scheduled_probes` | Automation only | The cron worker; manual runs are free | Run probes manually; no cron scheduling |
 | `scheduled_scenarios` | Automation only | The cron worker; manual/webhook/API runs are free | Run scenarios manually/webhook/MCP; no cron |
 | `scheduled_pipeline_tests` | Automation only | The cron worker; manual runs, auto-test and stored history are free | Run pipeline tests by hand; schedules are kept but not acted on |
+| `pipeline_schedules` | Automation only | The schedule engine (`Pipelines.Schedules`): its coordinator starts no runner, and Run now (tab and MCP) is refused | Schedules can be saved, edited, exported and imported; none runs |
 | `test_staleness` | Free detection | Kill switch for all staleness detection | Free: manual "Check Staleness" button + candidates + `update_available` |
 | `advanced_staleness` | Automation + tuning | The hourly cron fan-out + tuning of the five `staleness_*` tenant settings | Manual staleness checks with the default tuning only; no background scanning |
 | `metrics` | Fully gated | The collector engine (GenServer not started) + dashboard | No metrics collection, no Metrics tab |
@@ -444,6 +445,23 @@ node), auto-test, the review, the stored history and setting a schedule are
 
 **Enforcement:**
 - `lib/alternera_proxy/workers/pipeline_test_scheduler.ex` — worker `perform/1` gate
+
+### `pipeline_schedules` — Automation only
+
+Gates the running of pipeline schedules (`Pipelines.Schedule`): a
+pipeline run on a cron expression, at an interval, or continuously as a
+queue consumer. Unlicensed, `Schedules.running?/0` is false, so every
+node's `Schedules.Coordinator` stops its runners and starts none, and
+`Schedules.run_now/1` refuses. Saving, editing, deleting, switching a
+schedule on, exporting, importing and releasing it are **not** gated: a
+lapse stops the runs, and they start again when the licence returns.
+
+**Free tier:** Schedules are kept and editable; none runs.
+
+**Enforcement:**
+- `lib/alternera_proxy/pipelines/schedules.ex` — `running?/0`, `run_now/1`
+- `lib/alternera_proxy/pipelines/schedules/coordinator.ex` — reconcile wants no runner while not running
+- `lib/alternera_proxy_web/live/pipelines_live/schedules_tab.ex` — Run now refused with a reason
 
 ### `scheduled_scenarios` — Automation only
 

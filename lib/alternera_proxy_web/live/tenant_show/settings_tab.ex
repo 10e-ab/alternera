@@ -61,11 +61,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   import AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store testing)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store schedules testing)a
 
   # Every section, as `?group=` names it.
   @sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning
-               storage_tuning monitor store tree_views testing)
+               storage_tuning monitor store schedules tree_views testing)
 
   # The settings pages and the sections each one edits, in the order they
   # stack and save. The page ids are the tenant page's `?tenants_tab=`.
@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     {"privacy", ~w(masking redaction)},
     {"rate_limits", ~w(rate_limits)},
     {"automock", ~w(testing)},
-    {"performance", ~w(pool_tuning store)},
+    {"performance", ~w(pool_tuning store schedules)},
     {"storage", ~w(file_storage storage_tuning)},
     {"display", ~w(monitor tree_views)}
   ]
@@ -92,6 +92,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     "storage_tuning" => "Body size limits",
     "monitor" => "Monitor and search",
     "store" => "Store and cache",
+    "schedules" => "Pipeline schedules",
     "tree_views" => "Tree views",
     "testing" => "Auto-mock and staleness"
   }
@@ -148,6 +149,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     :cache_wait_ms
   ]
 
+  # Pipeline schedules: the cap on the tenant's scheduled runs in flight
+  # (`Pipelines.Schedules.Validate`). Never nil: an empty field saves the
+  # attribute's default.
+  @schedule_fields [:max_scheduled_runs]
+
   # Licensed settings this tab can move back to their free-tier defaults after
   # licensing stopped covering them: event param => {feature, settings section}.
   # The FIELDS come from `Tenant.licensed_settings_gates/0`, never from here.
@@ -179,6 +185,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       |> Map.merge(storage_defaults)
       |> Map.merge(monitor_defaults)
       |> Map.merge(store_defaults)
+      |> Map.merge(schedule_defaults())
 
     socket =
       socket
@@ -972,6 +979,12 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
+  defp build_section_form_data("schedules", tenant, _defaults) do
+    Map.new(@schedule_fields, fn field ->
+      {to_string(field), format_pool_setting(Map.get(tenant, field))}
+    end)
+  end
+
   defp build_section_form_data("tree_views", tenant, _defaults) do
     Map.new(
       [:default_test_organize_by, :default_pipeline_organize_by, :default_search_organize_by],
@@ -1273,6 +1286,22 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp build_section_update_params("store", params) do
     Map.new(@store_fields, fn field ->
       {field, parse_integer_field(params[to_string(field)])}
+    end)
+  end
+
+  # An empty field saves the default; text that is not a number goes to the
+  # resource as typed, which refuses it.
+  defp build_section_update_params("schedules", params) do
+    defaults = schedule_defaults()
+
+    Map.new(@schedule_fields, fn field ->
+      value =
+        case params[to_string(field)] do
+          blank when blank in [nil, ""] -> Map.fetch!(defaults, field)
+          text -> parse_integer_field(text) || text
+        end
+
+      {field, value}
     end)
   end
 
@@ -1696,6 +1725,10 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
   defp pro_only_section?(section) when section in ~w(rate_limits), do: true
   defp pro_only_section?(_), do: false
+
+  # The schedule fields' defaults, the resource's own.
+  defp schedule_defaults,
+    do: Map.new(@schedule_fields, &{&1, ResourceInfo.attribute(Tenant, &1).default})
 
   defp section_feature_enabled?("rate_limits"),
     do: AlterneraProxy.Licensing.feature_enabled?(:rate_limiting)

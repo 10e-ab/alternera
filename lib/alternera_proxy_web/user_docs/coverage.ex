@@ -83,6 +83,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   @monitor_bar "proxy_monitor_live.html.heex"
   @search_bar "search_live.html.heex"
   @pipelines_bar "pipelines_live/index.html.heex"
+  @pipelines_executions_bar "pipelines_live/executions_tab.html.heex"
   @tests_bar "tests_live.html.heex"
   @settings_bar "settings_live.html.heex"
   @admin_bar "admin_live.html.heex"
@@ -297,6 +298,23 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),
+    # The Executions tab's Traffic | Scheduled sub-tab, both in its section.
+    tab.(
+      :pipelines_executions_traffic,
+      @pipelines_executions_bar,
+      "traffic",
+      "/pipelines?pipelines_tab=executions",
+      :pipelines_executions,
+      "pipelines_live/executions_tab.html.heex"
+    ),
+    tab.(
+      :pipelines_executions_scheduled,
+      @pipelines_executions_bar,
+      "scheduled",
+      "/pipelines?pipelines_tab=executions&pipelines_source=scheduled",
+      :pipelines_executions,
+      "pipelines_live/executions_tab.html.heex"
+    ),
     tab.(
       :stores,
       @pipelines_bar,
@@ -304,6 +322,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "/pipelines?pipelines_tab=stores",
       :stores,
       "pipelines_live/stores_tab.html.heex"
+    ),
+    tab.(
+      :pipeline_schedules,
+      @pipelines_bar,
+      "schedules",
+      "/pipelines?pipelines_tab=schedules",
+      :pipeline_schedules,
+      "pipelines_live/schedules_tab.ex"
     ),
     tab.(
       :pipeline_releases,
@@ -735,6 +761,13 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :store,
       "tenant.settings.store",
       :settings_store,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    group.(
+      :group_schedules,
+      :schedules,
+      "tenant.settings.schedules",
+      :settings_schedules,
       "tenant_show/settings_tab.html.heex"
     ),
     group.(

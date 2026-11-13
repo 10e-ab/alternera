@@ -849,6 +849,29 @@ defmodule AlterneraProxyWeb.ImportLive do
                   </li>
                 </ul>
               </div>
+              <%!-- Only a file whose pipelines carry schedules writes any. --%>
+              <div
+                :if={schedule_results = @results[:schedules]}
+                id="import-results-schedules"
+                class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-sky-500 rounded-lg p-4"
+              >
+                <h3 class="text-sm font-semibold text-sky-700 dark:text-sky-400 mb-2">
+                  Schedules
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created (switched off): {schedule_results.created}</p>
+                  <p>Updated: {schedule_results.updated}</p>
+                  <p>Unchanged: {schedule_results.unchanged}</p>
+                  <p>Failed: {schedule_results.failed}</p>
+                </div>
+                <ul
+                  :if={schedule_results.errors != []}
+                  id="import-results-schedules-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- schedule_results.errors}>{error}</li>
+                </ul>
+              </div>
             </div>
 
             <% written = @results[:variables] || %{created: [], updated: [], failed: []} %>

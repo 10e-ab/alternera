@@ -182,7 +182,12 @@ defmodule AlterneraProxy.Mcp.VersionTools do
           {:ok, rule} ->
             # Its tests hold recorded values: masked as a test's export is.
             scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
-            yaml = rule |> Exporter.export_pipeline(nil, scope: scope) |> Exporter.to_yaml()
+
+            yaml =
+              rule
+              |> Exporter.export_pipeline(nil, nil, scope: scope, schedules: :read)
+              |> Exporter.to_yaml()
+
             {:ok, %{yaml: yaml, name: rule.name}}
 
           {:error, error} ->

@@ -338,7 +338,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
     socket = track_shown_list(socket, params)
 
-    # Tab navigation: "pipelines" (default) | "executions" | "stores"
+    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "schedules" | "releases"
     new_tab = parse_pipelines_tab(params["pipelines_tab"])
     tab_changed = new_tab != socket.assigns.active_tab
 
@@ -581,7 +581,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       "host" => Map.get(params, "pipelines_host", ""),
       "exchange_id" => Map.get(params, "pipelines_exchange_id", ""),
       "status" => Map.get(params, "pipelines_status", "all"),
-      "path" => Map.get(params, "pipelines_path", "")
+      "path" => Map.get(params, "pipelines_path", ""),
+      "source" =>
+        if(Map.get(params, "pipelines_source") == "scheduled", do: "scheduled", else: "traffic")
     }
   end
 
@@ -597,7 +599,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp not_released?(%{revision: same, released_revision: same}), do: false
   defp not_released?(_pipeline), do: true
 
-  defp parse_pipelines_tab(tab) when tab in ["executions", "stores", "releases"], do: tab
+  defp parse_pipelines_tab(tab) when tab in ["executions", "stores", "schedules", "releases"],
+    do: tab
+
   defp parse_pipelines_tab(_tab), do: "pipelines"
 
   # The default tab leaves the param out of the URL.
@@ -2243,7 +2247,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # The list is not drawn on the Executions or Stores tab: the batch waits,
   # and handle_params applies it when the Pipelines tab is shown again.
   def handle_info(:apply_list_changes, %{assigns: %{active_tab: tab}} = socket)
-      when tab in ["executions", "stores", "releases"],
+      when tab in ["executions", "stores", "schedules", "releases"],
       do: {:noreply, ListChanges.defer(socket)}
 
   def handle_info(:apply_list_changes, socket) do

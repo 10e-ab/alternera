@@ -1680,6 +1680,48 @@
       </div>
     </.settings_section>
 
+    <.settings_section
+      :if={"schedules" in @sections}
+      id={card_id("schedules")}
+      title="Pipeline schedules"
+      error={@errors["schedules"]}
+      error_id="settings-error-schedules"
+      data-section="schedules"
+    >
+      <:help_links><.help_link topic={:settings_schedules} /></:help_links>
+      <:description>
+        The cap on the tenant's scheduled pipeline runs. An empty field saves the default.
+      </:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="max_scheduled_runs"
+          changed={@changed}
+          label="Scheduled runs in flight"
+          for="tenant-settings-max-scheduled-runs"
+          default={format_integer(@defaults.max_scheduled_runs)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-max-scheduled-runs"
+            name="form[max_scheduled_runs]"
+            value={@form_data["max_scheduled_runs"]}
+            placeholder={format_integer(@defaults.max_scheduled_runs)}
+            min="0"
+            max="1000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            The most parallel runs the tenant's enabled schedules may add up to; 0 lets no schedule be switched on.
+          </:help>
+          <:more>
+            <p>
+              The sum of Parallel runs (Loops, for a continuous schedule) over the tenant's enabled schedules may not pass it. It is checked when a schedule is saved or switched on, so lowering it leaves the schedules that are on running.
+            </p>
+          </:more>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
     <%!-- ───────────────────────── Storage ───────────────────────── --%>
     <.settings_section
       :if={"file_storage" in @sections}

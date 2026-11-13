@@ -3628,9 +3628,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # the engine as `:compiled_version_override`. Without this the pool
   # always uses the tenant's active compiled version.
   defp pipeline_opts(state) do
-    case get_in(state.auth_info || %{}, [:compiled_pipelines_version]) do
-      nil -> []
-      override -> [compiled_version_override: override]
+    opts =
+      case get_in(state.auth_info || %{}, [:compiled_pipelines_version]) do
+        nil -> []
+        override -> [compiled_version_override: override]
+      end
+
+    # A schedule's run (`Pipelines.Schedules.Run`) runs the pipelines it
+    # was given, never the ones its host matches.
+    case Map.get(state, :forward_call) do
+      %{candidates: [_ | _] = candidates} -> Keyword.put(opts, :candidate_pipelines, candidates)
+      _other -> opts
     end
   end
 

@@ -537,6 +537,24 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       end
     end
 
+    action :update_tenant_schedules, :map do
+      description """
+      Update the pipeline schedules limit: max_scheduled_runs (integer, 0 to
+      1000, default 20), the most scheduled runs the tenant may have in
+      flight at once, the sum of max_parallel over its enabled schedules.
+      It is checked when a schedule is saved or switched on, so lowering it
+      leaves schedules that are on running.
+      """
+
+      argument :max_scheduled_runs, :integer do
+        description "Most scheduled runs in flight at once over the tenant's enabled schedules (0-1000)"
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_schedules)
+      end
+    end
+
     action :update_tenant_testing, :map do
       description """
       Update testing and auto-mock settings: test-list organization, auto-mock
@@ -683,6 +701,7 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
              :update_tenant_storage,
              :update_tenant_monitor,
              :update_tenant_store,
+             :update_tenant_schedules,
              :update_tenant_connection_quota,
              :update_tenant_testing,
              :update_tenant_tree_views,

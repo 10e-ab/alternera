@@ -44,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.FlowCallInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowContextValues
@@ -135,6 +136,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           flow: FlowGraph.t(),
           wrappers: [wrapper()],
           callers: [%{id: String.t(), name: String.t()}],
+          schedules: [FlowSchedules.row()],
           called: %{String.t() => String.t()},
           script_called: %{String.t() => %{id: String.t(), name: String.t()}},
           can_write?: boolean(),
@@ -469,6 +471,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       flow: flow,
       wrappers: wrappers,
       callers: callers,
+      schedules: FlowSchedules.load(pipeline, new?, user),
       called: called,
       script_called: script_called(flow, wrappers, calls, pipeline.tenant_id, user),
       can_write?:

@@ -185,4 +185,67 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     assert caller =~ "Partner A"
     assert caller =~ "Gold partners"
   end
+
+  test "scheduled runs have a sub-tab of their own, kept out of Traffic", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline =
+      insert_pipeline(%{tenant_id: tenant.id, name: "Consumer", host_pattern: "q.test"})
+
+    traffic =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "https://q.test/orders"
+      })
+
+    scheduled =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "http://schedules.alternera/orders"
+      })
+
+    row = &"#pipeline-executions-stream [data-row-id='#{&1.id}']"
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    assert has_element?(view, row.(traffic))
+    refute has_element?(view, row.(scheduled))
+
+    view
+    |> element("#pipeline-executions-source button[phx-value-tab='scheduled']")
+    |> render_click()
+
+    assert assert_patch(view) =~ "pipelines_source=scheduled"
+    assert has_element?(view, row.(scheduled))
+    refute has_element?(view, row.(traffic))
+
+    {:ok, view, _html} =
+      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=scheduled")
+
+    assert has_element?(view, row.(scheduled))
+    refute has_element?(view, row.(traffic))
+  end
+
+  test "an exchange ID lists that exchange's executions on either sub-tab", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Consumer", host_pattern: "q.test"})
+    exchange_id = Ecto.UUID.generate()
+
+    scheduled =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: exchange_id,
+        original_url: "http://schedules.alternera/orders"
+      })
+
+    {:ok, view, _html} =
+      live(conn, "/pipelines?pipelines_tab=executions&pipelines_exchange_id=#{exchange_id}")
+
+    assert has_element?(view, "#pipeline-executions-stream [data-row-id='#{scheduled.id}']")
+  end
 end

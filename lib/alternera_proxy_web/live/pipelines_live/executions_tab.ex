@@ -10,6 +10,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
   use AlterneraProxyWeb, :live_component
   require Logger
   require Ash.Query
+
+  alias AlterneraProxy.Pipelines.Schedules
   import Ash.Expr
 
   alias AlterneraProxy.Pipelines.DeletedNames
@@ -280,7 +282,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "host" => Map.get(filters, "host", ""),
       "exchange_id" => Map.get(filters, "exchange_id", ""),
       "status" => Map.get(filters, "status", "all"),
-      "path" => Map.get(filters, "path", "")
+      "path" => Map.get(filters, "path", ""),
+      "source" => socket.assigns.pipelines_filters["source"] || "traffic"
     }
 
     active_count = count_active_filters(normalized_filters)
@@ -300,6 +303,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       |> assign(:pipelines_page, 1)
       |> load_pipeline_executions()
 
+    {:noreply, socket}
+  end
+
+  # The Traffic | Scheduled sub-tab: which executions the list holds,
+  # kept apart from the filters (Clear leaves it, it counts as none).
+  def handle_event("set_source", %{"tab" => source}, socket)
+      when source in ["traffic", "scheduled"] do
+    filters = Map.put(socket.assigns.pipelines_filters, "source", source)
+
+    notify_parent(
+      {:url_params_changed, filters |> filters_to_url_params() |> Map.put(@page_param, "")}
+    )
+
+    {:noreply,
+     socket
+     |> assign(:pipelines_filters, filters)
+     |> assign(:pipelines_page, 1)
+     |> load_pipeline_executions()}
+  end
+
+  def handle_event("set_source", params, socket) do
+    Logger.warning("Ignoring set_source with #{inspect(params)}")
     {:noreply, socket}
   end
 
@@ -407,7 +432,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
   # Private functions
 
   defp do_clear_pipelines_filters(socket) do
-    initial_filters = default_filters()
+    initial_filters =
+      Map.put(default_filters(), "source", socket.assigns.pipelines_filters["source"])
 
     notify_parent(
       {:url_params_changed,
@@ -435,7 +461,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "host" => "",
       "exchange_id" => "",
       "status" => "all",
-      "path" => ""
+      "path" => "",
+      "source" => "traffic"
     }
   end
 
@@ -443,6 +470,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
     filters
     |> Enum.count(fn
       {"status", "all"} -> false
+      {"source", _source} -> false
       {_key, value} -> value != nil and value != ""
     end)
   end
@@ -456,7 +484,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "pipelines_host" => filters["host"],
       "pipelines_exchange_id" => filters["exchange_id"],
       "pipelines_status" => if(filters["status"] == "all", do: "", else: filters["status"]),
-      "pipelines_path" => filters["path"]
+      "pipelines_path" => filters["path"],
+      "pipelines_source" => if(filters["source"] == "scheduled", do: "scheduled", else: "")
     }
   end
 
@@ -597,7 +626,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       exchange_id_match?(execution, filters["exchange_id"]) and
       method_match?(execution, filters["method"]) and
       status_match?(execution, filters["status"]) and
-      path_match?(execution, path_terms)
+      path_match?(execution, path_terms) and
+      source_match?(execution, filters["source"], filters["exchange_id"])
+  end
+
+  # Mirrors `apply_source_filter/3`.
+  defp source_match?(_execution, _source, exchange_id) when exchange_id not in [nil, ""],
+    do: true
+
+  defp source_match?(execution, source, _exchange_id), do: source_match?(execution, source)
+
+  defp source_match?(execution, "scheduled"), do: scheduled_run?(execution)
+  defp source_match?(execution, _traffic), do: not scheduled_run?(execution)
+
+  defp scheduled_run?(execution) do
+    String.starts_with?(Map.get(execution, :original_url) || "", Schedules.run_url_prefix())
   end
 
   # Mirrors `apply_exchange_id_filter/2`, which matches exactly. An execution
@@ -990,6 +1033,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
     |> apply_exchange_id_filter(filters["exchange_id"])
     |> apply_status_filter(filters["status"])
     |> apply_path_filter(filters["path"])
+    |> apply_source_filter(filters["source"], filters["exchange_id"])
+  end
+
+  # Scheduled runs are recorded under `Schedules.run_url_prefix/0`; the
+  # Traffic sub-tab leaves them out, the Scheduled one keeps only them.
+  # An exchange ID names its executions whichever sub-tab is open (a link
+  # from a scheduled run's exchange lands on the default, Traffic).
+  defp apply_source_filter(query, _source, exchange_id) when exchange_id not in [nil, ""],
+    do: query
+
+  defp apply_source_filter(query, source, _exchange_id), do: apply_source_filter(query, source)
+
+  defp apply_source_filter(query, "scheduled") do
+    pattern = Schedules.run_url_prefix() <> "%"
+    Ash.Query.filter(query, like(original_url, ^pattern))
+  end
+
+  defp apply_source_filter(query, _traffic) do
+    pattern = Schedules.run_url_prefix() <> "%"
+    Ash.Query.filter(query, is_nil(original_url) or not like(original_url, ^pattern))
   end
 
   defp apply_pipeline_name_filter(query, nil), do: query

@@ -1,0 +1,108 @@
+defmodule AlterneraProxy.Pipelines.ScheduleState do
+  @moduledoc """
+  What changes as a `Pipelines.Schedule` runs, one row per schedule, kept
+  apart from the schedule's settings so that a run never writes the row an
+  export, a release or a compare reads, and a write here never restarts
+  the schedule.
+
+  - The lease (`lease_node`, `lease_expires_at`): the node that may start
+    the schedule's runs, and until when (`Pipelines.Schedules.Lease`).
+    Every time in it is the database's.
+  - The counters: runs started, done, empty, failed and skipped.
+  - `failures_in_row`, which the backoff and the notification read.
+  - `last_runs`: the most recent runs, newest first, at most
+    `Pipelines.Schedules.History.size/0`: time, outcome, duration, error
+    text and the exchange id when the run was recorded. It is what the
+    schedule shows when recording is off or limited.
+
+  Never exported, never part of a release. Only the system actor writes
+  it; members of the tenant read it.
+  """
+
+  use Ash.Resource,
+    otp_app: :alternera_proxy,
+    domain: AlterneraProxy.Pipelines,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer]
+
+  postgres do
+    table "pipeline_schedule_states"
+    repo AlterneraProxy.Repo
+
+    references do
+      reference :schedule, on_delete: :delete
+      reference :tenant, on_delete: :delete
+    end
+  end
+
+  actions do
+    defaults [:read]
+
+    read :for_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass {AlterneraProxy.Policies.SuperAdminCheck, []} do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+    global? true
+  end
+
+  attributes do
+    attribute :schedule_id, :uuid do
+      primary_key? true
+      allow_nil? false
+      public? true
+    end
+
+    attribute :lease_node, :string, public?: true
+    attribute :lease_expires_at, :utc_datetime_usec, public?: true
+
+    attribute :started, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :done, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :empty, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :failed, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :skipped, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :failures_in_row, :integer, allow_nil?: false, default: 0, public?: true
+
+    attribute :last_runs, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+      description "The most recent runs, newest first."
+    end
+
+    update_timestamp :updated_at, public?: true
+  end
+
+  relationships do
+    belongs_to :schedule, AlterneraProxy.Pipelines.Schedule do
+      define_attribute? false
+      public? true
+    end
+
+    belongs_to :tenant, AlterneraProxy.Accounts.Tenant do
+      allow_nil? false
+      public? true
+    end
+  end
+end

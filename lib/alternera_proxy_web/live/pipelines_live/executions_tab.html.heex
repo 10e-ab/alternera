@@ -1,5 +1,17 @@
 <div id="pipeline-executions-tab" class="space-y-6">
-  <div class="flex justify-end -mb-4">
+  <div class="flex items-end gap-4 -mb-2">
+    <.alternera_tabs
+      id="pipeline-executions-source"
+      class="flex-1 min-w-0"
+      active={@pipelines_filters["source"] || "traffic"}
+      on_change="set_source"
+      target={@myself}
+      size="sm"
+      nav_label="Executions source"
+    >
+      <:tab id="traffic" label="Traffic" />
+      <:tab id="scheduled" label="Scheduled" />
+    </.alternera_tabs>
     <.help_link topic={:pipelines_executions} />
   </div>
   <.pipeline_executions_table

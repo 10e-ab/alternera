@@ -271,7 +271,10 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
       Store.ReadCache,
       # The cache containers' single flights (a partition per key).
       Flight.child_spec_partitioned(),
-      Store.Sweeper
+      Store.Sweeper,
+      # The schedule engine, after the ring whose owners it reads. It stops
+      # first, so its runners' runs end while the rest is still up.
+      AlterneraProxy.Pipelines.Schedules.Supervisor
     ]
   end
 

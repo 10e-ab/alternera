@@ -4379,6 +4379,13 @@ Interpreted, every match is recorded, in the background after the
 request has gone on; a compiled version records them only when compiled
 with **Record pipeline executions**.
 
+**Traffic** lists the executions of requests and calls; **Scheduled**
+lists those of [schedule](pipeline-schedules.md) runs, which are
+recorded under `http://schedules.alternera/<schedule name>`. The
+filters apply to the sub-tab shown, and **Clear** leaves the sub-tab
+as it is. An exchange ID filter is the exception: it lists that
+exchange's executions on either sub-tab.
+
 ### Checking that a pipeline fired
 
 Find the request on the monitor's [HTTP](app:/monitor?monitor_tab=http)

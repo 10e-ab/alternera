@@ -27,6 +27,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
@@ -160,10 +161,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp land_release(%{release: %{} = release} = parsed, tenant_id, actor, results) do
-    with {:ok, revisions} <- landed_revisions(parsed.pipelines, tenant_id),
+    with {:ok, revisions, schedules} <- landed_revisions(parsed.pipelines, tenant_id),
          {:ok, created} <-
            Releases.create(tenant_id, actor,
              revisions: revisions,
+             schedules: schedules,
              name: release["name"],
              note: release["note"],
              imported_from:
@@ -195,9 +197,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
         by_id = Map.new(rows, &{&1.id, &1})
         by_name = Map.new(rows, &{&1.name, &1})
 
-        {:ok,
-         for data <- pipelines, row = find_existing(data, by_id, by_name), into: %{} do
-           {to_string(row.id), row.revision}
+        landed = for data <- pipelines, row = find_existing(data, by_id, by_name), do: {data, row}
+
+        # The file's schedules, under the pipeline each landed as: written
+        # when the release is activated (`Changes.ApplyRelease`).
+        {:ok, Map.new(landed, fn {_data, row} -> {to_string(row.id), row.revision} end),
+         for {%{"schedules" => [_ | _] = docs}, row} <- landed, into: %{} do
+           {to_string(row.id), docs}
          end}
 
       {:error, error} ->
@@ -2752,7 +2758,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
-  defp import_pipelines(%{pipelines: pipelines}, tenant_id, mode, actor, results) do
+  defp import_pipelines(%{pipelines: pipelines} = parsed, tenant_id, mode, actor, results) do
     existing_pipelines =
       case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
         {:ok, existing} ->
@@ -2822,7 +2828,41 @@ defmodule AlterneraProxy.ExportImport.Importer do
     fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
     fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
     import_tests(written, targets, tenant_id, actor)
-    results
+
+    # A release's schedules wait for its activation, as its pipelines do
+    # (`land_release/4`).
+    if Map.has_key?(parsed, :release),
+      do: results,
+      else: import_schedules(written, tenant_id, actor, results)
+  end
+
+  # A written pipeline's `schedules`, matched by name: a new one arrives
+  # disabled, one that exists keeps whether it is on
+  # (`Pipelines.Schedules.Transfer`).
+  defp import_schedules(written, tenant_id, actor, results) do
+    for {pipeline, %{"schedules" => [_ | _] = docs}} <- written,
+        outcome <- Transfer.write(to_string(pipeline.id), docs, tenant_id, actor),
+        reduce: results do
+      acc -> count_schedule(acc, outcome)
+    end
+  end
+
+  @doc false
+  # The results' `:schedules` counts, started when the first one is written.
+  def count_schedule(results, outcome) do
+    counts =
+      Map.get(results, :schedules, %{created: 0, updated: 0, unchanged: 0, failed: 0, errors: []})
+
+    counts =
+      case outcome do
+        {:failed, name, message} ->
+          %{counts | failed: counts.failed + 1, errors: counts.errors ++ ["#{name}: #{message}"]}
+
+        {done, _name} ->
+          Map.update!(counts, done, &(&1 + 1))
+      end
+
+    Map.put(results, :schedules, counts)
   end
 
   # A written pipeline whose document carries `tests` (format 7, spec 067)
@@ -3048,6 +3088,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:update_connection_quota, settings["connection_quota"]},
       {:update_monitor, settings["monitor"]},
       {:update_store, settings["store"]},
+      {:update_schedules, settings["schedules"]},
       {:update_testing, settings["testing"]},
       {:update_tree_views, settings["tree_views"]},
       {:update_reverse_proxy, settings["reverse_proxy"]}
