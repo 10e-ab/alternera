@@ -3,6 +3,8 @@ defmodule AlterneraProxyWeb.ExportController do
 
   require Logger
 
+  require Ash.Query
+
   alias AlterneraProxy.ExportImport.{Archive, Exporter}
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
@@ -128,10 +130,9 @@ defmodule AlterneraProxyWeb.ExportController do
          {:ok, recipes} <- Recipes.list(tenant_id) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
-      case Archive.create_archive(tests, pipelines, tenant, scope: scope, recipes: recipes) do
-        {:ok, zip} -> send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
-        {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
-      end
+      tests
+      |> Archive.create_archive(pipelines, tenant, scope: scope, recipes: recipes)
+      |> send_archive(conn, tenant)
     else
       {:error, error} ->
         Logger.error("Failed to export all for tenant #{tenant_id}: #{inspect(error)}")
@@ -139,7 +140,66 @@ defmodule AlterneraProxyWeb.ExportController do
     end
   end
 
+  @doc """
+  Export what the Export page (`ExportLive`) ticked as ZIP: the pipelines,
+  tests and recipes by id (`pipelines[]`, `tests[]`, `recipes[]`), the
+  settings sections by name (`settings[]`; none writes no
+  `settings.yaml`), and `variable_values=false` to leave the plain
+  variables' values out of `requires`. Each is read as the actor may read
+  it: an id the actor cannot read, or that is not this tenant's, is not
+  exported. The tests are masked as Export all masks them. The page
+  already added the pipelines the ticked ones call; nothing is added here.
+  """
+  def export_selection(conn, %{"tenant_id" => tenant_id} = params) do
+    actor = get_actor(conn)
+    ids = fn key -> params |> Map.get(key, []) |> List.wrap() |> Enum.filter(&is_binary/1) end
+
+    with {:ok, tenant} <- Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, actor: actor),
+         {:ok, pipelines} <- read_ids(Pipeline, ids.("pipelines"), actor, tenant_id),
+         {:ok, tests} <- read_ids(TestResource, ids.("tests"), actor, tenant_id),
+         {:ok, recipes} <- selected_recipes(tenant_id, ids.("recipes")) do
+      sections = ids.("settings")
+      scope = MaskingAccess.scope(actor, tenant_id)
+
+      opts = [
+        scope: scope,
+        recipes: recipes,
+        include_settings: sections != [],
+        settings_sections: sections,
+        variable_values: params["variable_values"] != "false"
+      ]
+
+      tests |> Archive.create_archive(pipelines, tenant, opts) |> send_archive(conn, tenant)
+    else
+      {:error, error} ->
+        Logger.error("Failed to export a selection for tenant #{tenant_id}: #{inspect(error)}")
+        conn |> put_status(500) |> json(%{error: "Failed to load data for export"})
+    end
+  end
+
+  defp read_ids(_resource, [], _actor, _tenant_id), do: {:ok, []}
+
+  defp read_ids(resource, ids, actor, tenant_id) do
+    valid = Enum.filter(ids, &match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
+
+    resource
+    |> Ash.Query.filter(id in ^valid)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+  end
+
+  defp selected_recipes(_tenant_id, []), do: {:ok, []}
+
+  defp selected_recipes(tenant_id, ids) do
+    with {:ok, recipes} <- Recipes.list(tenant_id) do
+      {:ok, Enum.filter(recipes, &(to_string(&1.id) in ids))}
+    end
+  end
+
   # Browser-authenticated actions (use current_user from session)
+
+  def export_selection_browser(conn, params) do
+    export_selection(conn, Map.put(params, "tenant_id", get_tenant_id(conn)))
+  end
 
   def export_all_browser(conn, _params) do
     export_all(conn, %{"tenant_id" => get_tenant_id(conn)})
@@ -179,6 +239,14 @@ defmodule AlterneraProxyWeb.ExportController do
     |> put_resp_content_type("application/x-yaml")
     |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
     |> send_resp(200, yaml)
+  end
+
+  defp send_archive({:ok, zip}, conn, tenant),
+    do: send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
+
+  defp send_archive({:error, reason}, conn, tenant) do
+    Logger.error("Failed to build the export archive of tenant #{tenant.id}: #{inspect(reason)}")
+    conn |> put_status(500) |> json(%{error: "Failed to build the export archive"})
   end
 
   defp send_zip(conn, zip, filename) do

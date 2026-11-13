@@ -206,6 +206,13 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :import_export,
       "import_live.ex"
     ),
+    page.(
+      :export,
+      AlterneraProxyWeb.ExportLive,
+      "/export",
+      :import_export,
+      "export_live.ex"
+    ),
     page.(:tests, AlterneraProxyWeb.TestsLive, "/tests", :tests, "tests_live.html.heex"),
     page.(
       :test_editor,

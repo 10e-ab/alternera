@@ -3,13 +3,14 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
   Choosing what of a file's tests and settings to import, on the import
   page's preview, beside the pipelines' comparison (`ImportLive.PipelinePick`).
 
-  A ticked test is left out of the import: the preview still lists it,
-  marked, so that it can be ticked back in (`Importer.validate/3` with
-  `:leave_out_tests`). The settings block is listed by section, each field
-  whose value differs from what the tenant has with its old and new value
-  (`VersionDiff`); a ticked section is left out whole, a ticked field
-  stays as it is here (`:leave_out_settings`). Tick means "leave out",
-  as it does for pipelines.
+  A ticked test is imported; an unticked one is left out: the preview
+  still lists it, marked, so that it can be ticked back in
+  (`Importer.validate/3` with `:leave_out_tests`). The settings block is
+  listed by section, each field whose value differs from what the tenant
+  has with its old and new value (`VersionDiff`); an unticked section is
+  left out whole, an unticked field stays as it is here
+  (`:leave_out_settings`). Tick means "import this", as it does for
+  pipelines and on the Export page; the state holds what is left out.
 
   Pure: the state (two `MapSet`s) and the events are the page's.
   """
@@ -41,7 +42,7 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
 
   attr :changes, :list, required: true, doc: "the preview's test changes"
 
-  @doc "The file's new and changed tests, each with a tick that leaves it out."
+  @doc "The file's new and changed tests, each with a tick that imports it."
   def tests(assigns) do
     assigns = assign(assigns, :left_out, Enum.count(assigns.changes, & &1.left_out))
 
@@ -50,7 +51,7 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Tests</h3>
         <span class="text-xs text-gray-500 dark:text-gray-400">
-          Tick the tests to leave out of the import.
+          Tick the tests to import; untick one to leave it out.
         </span>
         <span class="flex-1"></span>
         <span id="import-tests-left-out" class="text-xs text-gray-500 dark:text-gray-400">
@@ -68,10 +69,10 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
         <input
           type="checkbox"
           id={"import-test-#{dom_id(change.key)}-pick"}
-          checked={change.left_out}
+          checked={not change.left_out}
           phx-click="leave_out_test"
           phx-value-key={change.key}
-          aria-label={"Leave #{change.name} out of the import"}
+          aria-label={"Import #{change.name}"}
           class="alternera-check mt-1"
         />
         <div class="min-w-0 flex-1">
@@ -135,7 +136,8 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
 
   @doc """
   The settings block by section, the fields that differ from what is here
-  with a tick each, and a tick per section that leaves it out whole.
+  with a tick each, and a tick per section that imports it (unticked, it
+  is left out whole).
   """
   def settings(assigns) do
     assigns =
@@ -148,7 +150,7 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Settings</h3>
         <span :if={@changed != []} class="text-xs text-gray-500 dark:text-gray-400">
-          Tick a section to leave it out, or a setting to keep it as it is here.
+          Untick a section to leave it out, or a setting to keep it as it is here.
         </span>
       </div>
       <p
@@ -168,7 +170,7 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
           <input
             type="checkbox"
             id={"import-settings-#{section.section}-pick"}
-            checked={section_out}
+            checked={not section_out}
             phx-click="leave_out_setting"
             phx-value-pick={section.section}
             class="alternera-check"
@@ -191,10 +193,10 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
             <input
               type="checkbox"
               id={"import-settings-#{section.section}-#{field.field}-pick"}
-              checked={MapSet.member?(@left_out, pick)}
+              checked={not MapSet.member?(@left_out, pick)}
               phx-click="leave_out_setting"
               phx-value-pick={pick}
-              aria-label={"Keep #{field.field} as it is here"}
+              aria-label={"Import #{field.field}"}
               class="alternera-check mt-2"
             />
             <div class={[
@@ -219,11 +221,13 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
     """
   end
 
-  defp section_title("assistant"), do: "Assistant context (the tenant's own texts)"
-  defp section_title("assistant_switches"), do: "Assistant context (items turned off)"
-  defp section_title("assistant_guides"), do: "Assistant migration guides (the tenant's own)"
-  defp section_title("assistant_plugin_notes"), do: "Assistant notes per plugin"
+  @doc "A settings section's title, as the import and the Export page show it."
+  @spec section_title(String.t()) :: String.t()
+  def section_title("assistant"), do: "Assistant context (the tenant's own texts)"
+  def section_title("assistant_switches"), do: "Assistant context (items turned off)"
+  def section_title("assistant_guides"), do: "Assistant migration guides (the tenant's own)"
+  def section_title("assistant_plugin_notes"), do: "Assistant notes per plugin"
 
-  defp section_title(section),
+  def section_title(section),
     do: section |> String.replace("_", " ") |> String.capitalize()
 end

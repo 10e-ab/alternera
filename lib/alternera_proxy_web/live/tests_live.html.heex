@@ -29,12 +29,13 @@
       <%!-- The tenant is named explicitly: without it the controller falls
             back to the user's stored default, so a tab switched to another
             tenant would silently download the wrong tenant's tests. --%>
-      <a
-        href={~p"/export/tests?tenant_id=#{@tenant_id}"}
+      <.link
+        id="tests-export-link"
+        navigate={~p"/export?select=tests&tenant_id=#{@tenant_id}"}
         class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
         <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
-      </a>
+      </.link>
       <.link
         navigate={~p"/import"}
         class="alternera-btn alternera-btn-secondary alternera-btn-sm"

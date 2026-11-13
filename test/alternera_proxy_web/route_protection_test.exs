@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
                     {:get, "/pipelines/:id/edit"},
                     {:get, "/pipelines/:id/flow"},
                     {:get, "/import"},
+                    {:get, "/export"},
                     {:get, "/tests"},
                     {:get, "/tests/new"},
                     {:get, "/tests/:id/edit"},
@@ -78,6 +79,7 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
                     {:get, "/export/pipelines"},
                     {:get, "/export/pipelines/:id"},
                     {:get, "/export/settings"},
+                    {:post, "/export/selection"},
                     # Operator dashboards (:browser_operator, behind the runtime
                     # kill switches — see the 404 test below)
                     {:get, "/dev/dashboard"},

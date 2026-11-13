@@ -190,14 +190,23 @@ defmodule AlterneraProxyWeb.ImportLive do
       current_uri="/import"
     >
       <div class="w-full">
-        <div class="mb-6">
-          <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
-            Import <.help_link topic={:import_export} />
-          </h1>
-          <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-            Importing to
-            <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
-          </p>
+        <div class="mb-6 flex flex-wrap items-start gap-3">
+          <div class="flex-1">
+            <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
+              Import <.help_link topic={:import_export} />
+            </h1>
+            <p :if={@import_tenant_name} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+              Importing to
+              <span class="font-medium text-gray-900 dark:text-white">{@import_tenant_name}</span>
+            </p>
+          </div>
+          <.link
+            id="import-export-link"
+            navigate={~p"/export"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
+          </.link>
         </div>
 
         <%!-- Step indicator --%>
@@ -230,13 +239,21 @@ defmodule AlterneraProxyWeb.ImportLive do
             </h2>
             <form id="import-upload-form" phx-submit="validate_import" phx-change="validate_upload">
               <div
-                class="border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-lg p-8 text-center hover:border-indigo-400 dark:hover:border-indigo-500 transition-colors"
+                id="import-drop-zone"
+                class="alternera-drop-zone"
                 phx-drop-target={@uploads.import_file.ref}
+                phx-hook="FileDragHint"
               >
                 <.live_file_input upload={@uploads.import_file} class="hidden" />
                 <div class="space-y-2">
-                  <span class="hero-arrow-up-tray w-10 h-10 mx-auto text-gray-400" />
-                  <p class="text-sm text-gray-600 dark:text-gray-300">
+                  <span class="hero-arrow-up-tray alternera-drop-zone-icon w-10 h-10 mx-auto" />
+                  <p
+                    id="import-drop-zone-drag"
+                    class="alternera-drop-zone-drag text-sm font-medium text-indigo-600 dark:text-indigo-300"
+                  >
+                    Drop the file here to upload it
+                  </p>
+                  <p class="alternera-drop-zone-idle text-sm text-gray-600 dark:text-gray-300">
                     Drop a .yaml or .zip file here, or
                     <label
                       for={@uploads.import_file.ref}
@@ -1104,7 +1121,8 @@ defmodule AlterneraProxyWeb.ImportLive do
   end
 
   def handle_event(event, params, %{assigns: %{pipeline_pick: %{} = pick}} = socket)
-      when event in ~w(toggle lane_all text pick pick_all take_out) do
+      when event in ~w(toggle lane_all text pick pick_all take_out pick_view pick_group
+                       pick_group_toggle pick_groups_open) do
     case PipelinePick.handle(event, params, pick) do
       {:ok, new_pick} ->
         socket = assign(socket, :pipeline_pick, new_pick)

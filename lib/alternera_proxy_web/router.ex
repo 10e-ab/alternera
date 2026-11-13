@@ -191,6 +191,8 @@ defmodule AlterneraProxyWeb.Router do
     get "/pipelines", ExportController, :export_pipelines_browser
     get "/pipelines/:id", ExportController, :export_pipeline_browser
     get "/settings", ExportController, :export_settings_browser
+    # The Export page's choice: a form post, its ids too many for a URL.
+    post "/selection", ExportController, :export_selection_browser
   end
 
   # LiveView routes with Ash authentication session
@@ -232,8 +234,9 @@ defmodule AlterneraProxyWeb.Router do
       live "/pipelines/:id/edit", PipelinesLive.Index, :edit
       live "/pipelines/:id/flow", PipelinesLive.Flow, :show
 
-      # Import
+      # Import and the Export page
       live "/import", ImportLive, :index
+      live "/export", ExportLive, :index
 
       # Tests
       live "/tests", TestsLive, :index

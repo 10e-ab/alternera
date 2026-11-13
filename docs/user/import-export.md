@@ -58,12 +58,17 @@ it is matched by its slug.
 ## Choosing what to import
 
 The preview lets you leave parts of the file out before anything is
-written. A tick always means "leave this out" or "keep mine".
+written. Everything starts ticked, and a tick always means "import
+this": untick what you want to leave out or keep as it is.
 
 - **Pipelines** are compared with what is saved on the target, under
   the mode you picked: the counts, what each host runs, and a card per
-  pipeline the import creates or changes. Tick a card to leave that
-  pipeline out. Open a changed pipeline's card and tick single changes
+  pipeline the import creates or changes. Untick a card to leave that
+  pipeline out. The cards stand in a tree, grouped as the
+  [**Pipelines**](app:/pipelines) tree is by default (the **Tree views**
+  setting, else the host); untick a group to leave every pipeline under
+  it out, and tick it to import them all again. **List** shows the cards
+  flat. Open a changed pipeline's card and untick single changes
   (a step, a setting, its host or match) to keep them as they are
   saved on the target; a step that opens a block and its **Close** tick
   together. A disabled pipeline the import writes has a card too,
@@ -72,13 +77,13 @@ written. A tick always means "leave this out" or "keep mine".
   the ones the target has are skipped whole. The preview notes a pipeline
   that calls one you left out.
 - **Tests** the import creates or changes are listed with a tick each.
-  A ticked test stays listed, marked **left out**, so you can tick it
+  An unticked test stays listed, marked **left out**, so you can tick it
   back in.
 - **Recipes** the import creates or replaces are listed, a replaced
   one with what it changes. There is no tick per recipe: untick
   **Recipes** under **Include:** to leave them all out.
 - **Settings** are listed by group, with each setting whose value
-  differs from the target's, old and new. Tick a group to leave it out
+  differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
   change nothing is not written: **Results** count it as **Unchanged**.
 
@@ -116,7 +121,7 @@ in one environment is what goes live in the next.
 4. Choose what to import, as for [any file](#choosing-what-to-import),
    except that the pipelines are compared with what is live on the
    target, as a release comparison does. A card left out stays out of
-   the release too, and a ticked change stays as it is live. The preview
+   the release too, and an unticked change stays as it is live. The preview
    also notes a pipeline whose saved version on the target is neither
    what is live nor what the file holds, which the import writes over,
    and a pipeline that calls one you left out. The four tiles of a
@@ -149,12 +154,47 @@ live.
 
 Every export is a browser download authenticated by your session, and
 any member of the tenant may take one (a member who may not see recorded
-values gets [a masked export](#a-masked-export)):
+values gets [a masked export](#a-masked-export)).
+
+### Choosing what to export
+
+The [**Export**](app:/export) page lists what the tenant has and
+exports what you tick, as one `export-<tenant>.zip` that
+[**Import**](app:/import) reads. The **Export** buttons of the
+[Pipelines page](app:/pipelines) and [Test Management](app:/tests) open
+it with every pipeline or every test ticked; the tenant page's
+**Actions** menu opens it with nothing ticked (**Choose what to export**).
+
+- **Pipelines** and **Tests** stand in trees grouped as the Pipelines
+  and Tests trees are by default (the **Tree views** settings, else the
+  host). Tick a group to export everything under it;
+  **List** shows them flat.
+- A pipeline a ticked one calls (a **Call** or **For each** step) is
+  exported with it, marked **called by** its callers, since the import
+  points a call at the pipeline the file brings. Untick it to leave it
+  out: the page warns that on import the call finds a pipeline of that
+  name on the target, or nothing.
+- **Tenant variables** lists the variables the exported pipelines use.
+  The file names each one with its kind, so the import can offer to
+  create what the target lacks; a plain variable's value comes along as
+  a suggestion unless you untick **Include the values of plain
+  variables**. A secret's value never leaves.
+- **Recipes** and **Tenant settings** are ticked one by one, the
+  settings by section. A section left out is one the import leaves as
+  it is on the target; with none ticked the ZIP holds no
+  `settings.yaml`.
+
+Proxy users travel by name only (a Request step's proxy user, an access
+block's users): the import matches them by name on the target. Auth
+profiles are not exported.
+
+### Every export
 
 | Where                                   | Button / URL                    | Produces                                     |
 |-----------------------------------------|---------------------------------|----------------------------------------------|
-| [Test Management](app:/tests) header    | **Export** (`/export/tests`)    | `tests-export.zip`: every test, no settings  |
-| [Pipelines page](app:/pipelines) header | **Export** (`/export/pipelines`) | `pipelines-export.zip`: every pipeline, no settings |
+| [Export page](app:/export)              | **Download ZIP** (a form post to `/export/selection`) | `export-<tenant>.zip`: what you ticked |
+| `/export/tests`                         | no button                       | `tests-export.zip`: every test, no settings  |
+| `/export/pipelines`                     | no button                       | `pipelines-export.zip`: every pipeline, no settings |
 | [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines, recipes and settings |
 | Tenant page, **Actions** menu           | **Export settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
@@ -177,7 +217,7 @@ The ZIP is laid out for reading and for version control:
 
 ```
 meta.yaml              format version, export time, source tenant, counts, requires
-settings.yaml          Export all only
+settings.yaml          Export all, or the settings sections you ticked
 pipelines/<name>.yaml
 recipes/<slug>.yaml    Export all only
 tests/<type>s/<name>.yaml

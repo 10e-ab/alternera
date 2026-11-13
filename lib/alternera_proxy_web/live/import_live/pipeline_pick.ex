@@ -10,11 +10,18 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
   mode (Create only shows only the pipelines it creates: it skips the
   others whole).
 
-  A ticked card is a pipeline left out of the import (and so out of a
-  release); a ticked change of a changed pipeline is kept as it is here,
-  live or saved. That is how the Workbench's comparison takes things out
-  of a ready release. `apply_opts/1` hands both to
-  `Importer.apply_import/4`.
+  A ticked card is a pipeline the import writes, an unticked one is left
+  out (and so out of a release); an unticked change of a changed pipeline
+  is kept as it is here, live or saved. Every card and change starts
+  ticked. The state holds what is left out (`left_out`, `taken_out`), the
+  way the Workbench's comparison takes things out of a ready release,
+  where a tick means "take out"; only the ticks read the other way.
+  `apply_opts/1` hands both to `Importer.apply_import/4`.
+
+  The cards stand in a tree by default, grouped as the Pipelines page's
+  tree is by default (the tenant's Tree views setting, else the host), so a
+  whole group can be ticked or unticked at once; a List view shows them flat. A group
+  that is the only one at its level starts open, the others closed.
 
   Pure: the state is the page's, the events it handles the page's.
   """
@@ -22,8 +29,11 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
   use AlterneraProxyWeb, :html
 
   alias AlterneraProxy.ExportImport.Importer
+  alias AlterneraProxy.Settings
+  alias AlterneraProxyWeb.Components.PickTree
   alias AlterneraProxyWeb.ImportLive.RecordPick
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
+  alias AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompare
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompareView
 
@@ -59,7 +69,10 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
            lanes_open: MapSet.new(),
            texts: %{},
            left_out: MapSet.new(),
-           taken_out: %{}
+           taken_out: %{},
+           view: :tree,
+           group_by: Settings.get_default_pipeline_organize_by(tenant_id),
+           groups_flipped: MapSet.new()
          }}
 
       {:error, errors} ->
@@ -119,7 +132,9 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
       fresh
       | open: MapSet.intersection(old.open, ids),
         left_out: MapSet.intersection(old.left_out, fresh.keys),
-        taken_out: Map.take(old.taken_out, MapSet.to_list(ids))
+        taken_out: Map.take(old.taken_out, MapSet.to_list(ids)),
+        view: old.view,
+        groups_flipped: old.groups_flipped
     }
   end
 
@@ -182,16 +197,15 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
       else: {:ok, state}
   end
 
-  def handle("pick_all", _params, state) do
-    shown = shown_keys(state)
-
-    left_out =
-      if all_left_out?(state),
-        do: MapSet.difference(state.left_out, shown),
-        else: MapSet.union(state.left_out, shown)
-
-    {:ok, %{state | left_out: left_out}}
-  end
+  # Tick all: every pipeline imported, or, when every one already is, all
+  # left out.
+  def handle("pick_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | left_out: PickTree.flip_group_out(state.left_out, MapSet.to_list(shown_keys(state)))
+       }}
 
   # An opener and its Close go together (`ReleaseCompare` pairs them): a
   # pipeline holding one without the other is refused on save.
@@ -207,6 +221,28 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
     {:ok, %{state | taken_out: Map.put(state.taken_out, id, set)}}
   end
 
+  def handle("pick_view", %{"view" => view}, state) when view in ~w(tree list),
+    do: {:ok, %{state | view: String.to_existing_atom(view)}}
+
+  def handle("pick_group_toggle", %{"path" => path}, state),
+    do: {:ok, %{state | groups_flipped: RecordPick.flip(state.groups_flipped, path)}}
+
+  def handle("pick_groups_open", %{"open" => open}, state),
+    do: {:ok, %{state | groups_flipped: PickTree.flip_all(tree(state), open == "true")}}
+
+  # A group's tick: all of its pipelines imported, or all left out when
+  # they all are imported.
+  def handle("pick_group", %{"path" => path}, state) do
+    case PickTree.find(tree(state), path) do
+      nil ->
+        {:ok, state}
+
+      group ->
+        {:ok,
+         %{state | left_out: PickTree.flip_group_out(state.left_out, group_keys(group, state))}}
+    end
+  end
+
   def handle(_event, _params, _state), do: :error
 
   defp entry(state, id), do: Enum.find(state.result.pipelines, &(&1.id == id))
@@ -214,10 +250,52 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
   defp shown_keys(state),
     do: MapSet.new(for entry <- state.result.pipelines, entry.id in state.keys, do: entry.id)
 
-  defp all_left_out?(state) do
+  defp all_imported?(state) do
     shown = shown_keys(state)
-    MapSet.size(shown) > 0 and MapSet.subset?(shown, state.left_out)
+    MapSet.size(shown) > 0 and MapSet.disjoint?(shown, state.left_out)
   end
+
+  # ---- Tree ----------------------------------------------------------------
+
+  @doc """
+  The comparison's pipelines as a `PickTree`, grouped by the tenant's
+  default keys that some pipeline carries, else the host. `host` and
+  `name` are read as the Pipelines tree reads them: the `host` label,
+  else the host pattern; the name.
+  """
+  @spec tree(t()) :: [PickTree.tree_node()]
+  def tree(state) do
+    entries = state.result.pipelines
+    PickTree.build(entries, tree_keys(state), &label_value/2)
+  end
+
+  defp tree_keys(state),
+    do: PickTree.keys(Map.get(state, :group_by), state.result.pipelines, &label_value/2, "host")
+
+  @doc "An entry's value for a grouping key, read off the side the import writes."
+  @spec label_value(map(), String.t()) :: String.t() | nil
+  def label_value(entry, "name"), do: entry.name
+  def label_value(entry, key), do: record_label(entry.to || entry.from || %{}, key)
+
+  @doc "A pipeline record's value for a grouping key, as the Pipelines tree reads it."
+  @spec record_label(map(), String.t()) :: String.t() | nil
+  def record_label(record, "host") do
+    Enum.find(
+      [(Map.get(record, :labels) || %{})["host"], Map.get(record, :host_pattern)],
+      &(&1 not in [nil, ""])
+    )
+  end
+
+  def record_label(record, "name"), do: Map.get(record, :name)
+
+  def record_label(record, key) do
+    case (Map.get(record, :labels) || %{})[key] do
+      nil -> nil
+      value -> to_string(value)
+    end
+  end
+
+  defp group_keys(group, state), do: for(e <- group.items, e.id in state.keys, do: e.id)
 
   # ---- Notes ---------------------------------------------------------------
 
@@ -270,7 +348,8 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
         prefix:
           if(assigns.state.kind == :release, do: "import-release", else: "import-pipelines"),
         here: if(assigns.state.kind == :release, do: "live", else: "saved"),
-        all?: all_left_out?(assigns.state),
+        all?: all_imported?(assigns.state),
+        view: Map.get(assigns.state, :view, :tree),
         notes: notes(assigns.state),
         left_out: MapSet.size(assigns.state.left_out),
         changes:
@@ -278,6 +357,18 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
           |> Enum.reject(fn {key, _set} -> MapSet.member?(assigns.state.left_out, key) end)
           |> Enum.map(fn {_key, set} -> MapSet.size(set) end)
           |> Enum.sum()
+      )
+
+    nodes =
+      if assigns.view == :tree,
+        do: tree(assigns.state),
+        else: Enum.map(assigns.state.result.pipelines, &{:item, &1})
+
+    assigns =
+      assign(assigns,
+        nodes: nodes,
+        grouped?: match?([{:group, _} | _], nodes),
+        tree_keys: tree_keys(assigns.state)
       )
 
     ~H"""
@@ -349,7 +440,7 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
               checked={@all?}
               phx-click="pick_all"
               class="alternera-check"
-            /> Tick the pipelines to leave out of the import.
+            /> Tick the pipelines to import; untick one to leave it out.
           </label>
           <span class="flex-1"></span>
           <span id={"#{@prefix}-left-out"} class="text-xs text-gray-500 dark:text-gray-400">
@@ -363,22 +454,17 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
         >
           {none_text(@state)}
         </p>
+        <PickTree.view_bar
+          :if={@state.result.pipelines != []}
+          id={"#{@prefix}-view"}
+          view={@view}
+          grouped={@grouped?}
+          keys={@tree_keys}
+          view_event="pick_view"
+          open_event="pick_groups_open"
+        />
         <div class="divide-y divide-gray-200 dark:divide-gray-700">
-          <ReleaseCompareView.pipeline
-            :for={entry <- @state.result.pipelines}
-            id={"#{@prefix}-pipeline-#{ReleaseCompareView.dom_safe(entry.id)}"}
-            entry={entry}
-            open={MapSet.member?(@state.open, entry.id)}
-            text={Map.get(@state.texts, entry.id)}
-            pickable={entry.id in @state.keys}
-            picked={MapSet.member?(@state.left_out, entry.id)}
-            pick_label={"Leave #{entry.name} out of the import"}
-            split={not MapSet.member?(@state.left_out, entry.id)}
-            split_hint={"Tick the changes to leave out: they stay as they are #{@here} here."}
-            change_label={"Keep this as it is #{@here} here"}
-            taken_out={Map.get(@state.taken_out, entry.id)}
-            canvas={false}
-          />
+          <.tree_nodes nodes={@nodes} state={@state} prefix={@prefix} here={@here} />
         </div>
       </.alternera_section>
 
@@ -390,6 +476,61 @@ defmodule AlterneraProxyWeb.ImportLive.PipelinePick do
     </div>
     """
   end
+
+  attr :nodes, :list, required: true
+  attr :state, :map, required: true
+  attr :prefix, :string, required: true
+  attr :here, :string, required: true
+
+  defp tree_nodes(assigns) do
+    ~H"""
+    <%= for node <- @nodes do %>
+      <%= case node do %>
+        <% {:item, entry} -> %>
+          <ReleaseCompareView.pipeline
+            id={"#{@prefix}-pipeline-#{ReleaseCompareView.dom_safe(entry.id)}"}
+            entry={entry}
+            open={MapSet.member?(@state.open, entry.id)}
+            text={Map.get(@state.texts, entry.id)}
+            pickable={entry.id in @state.keys}
+            picked={not MapSet.member?(@state.left_out, entry.id)}
+            pick_label={"Import #{entry.name}"}
+            split={not MapSet.member?(@state.left_out, entry.id)}
+            split_hint={"Untick a change to leave it out: it stays as it is #{@here} here."}
+            change_label="Import this change"
+            taken_out={Map.get(@state.taken_out, entry.id)}
+            ticks_take
+            canvas={false}
+          />
+        <% {:group, group} -> %>
+          <% keys = group_keys(group, @state) %>
+          <PickTree.group_row
+            id={"#{@prefix}-group-#{group.dom_id}"}
+            group={group}
+            open={PickTree.open?(group, @state.groups_flipped)}
+            tickable={length(keys)}
+            ticked={Enum.count(keys, &(not MapSet.member?(@state.left_out, &1)))}
+            tick_label={"Import every pipeline with #{group.key} #{group.value}"}
+            tick_event="pick_group"
+            toggle_event="pick_group_toggle"
+            ticked_word="imported"
+          >
+            <:badges>
+              <FlowHistoryPanel.diff_badge
+                :for={{status, count} <- statuses(group)}
+                mark={status}
+                count={count}
+              />
+            </:badges>
+            <.tree_nodes nodes={group.children} state={@state} prefix={@prefix} here={@here} />
+          </PickTree.group_row>
+      <% end %>
+    <% end %>
+    """
+  end
+
+  defp statuses(group),
+    do: group.items |> Enum.map(& &1.status) |> Enum.frequencies() |> Enum.sort()
 
   defp intro(%{kind: :release}),
     do:

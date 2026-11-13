@@ -40,6 +40,14 @@ defmodule AlterneraProxy.ExportImport.Archive do
   (`Exporter.export_recipe/1`); only Export All passes them. A recipe the
   exporter leaves out (it holds a masked value) is not counted.
 
+  `settings_sections:` (default all) names the sections of `settings.yaml`
+  to write (the keys `Exporter.export_settings/1` writes): the Export page's choice. A section
+  left out is one the import leaves as it is.
+
+  `variable_values: false` leaves the plain variables' values out of
+  `meta.yaml`'s `requires`, which then names each variable with its kind
+  and uses only, as it always names a secret.
+
   `scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`) is for
   an actor who may not see this tenant's recorded data unmasked
   (`AlterneraProxy.MaskingAccess`): every test is exported through
@@ -82,13 +90,19 @@ defmodule AlterneraProxy.ExportImport.Archive do
       }
       |> mark_masked(scope)
       |> Exporter.with_requires(pipelines, tenant.id)
+      |> drop_variable_values(Keyword.get(opts, :variable_values, true))
 
     files = [{"meta.yaml", Exporter.to_yaml(meta)}]
 
     # Settings
     files =
       if include_settings do
-        settings_yaml = tenant |> Exporter.export_settings() |> Exporter.to_yaml()
+        settings_yaml =
+          tenant
+          |> Exporter.export_settings()
+          |> only_sections(Keyword.get(opts, :settings_sections))
+          |> Exporter.to_yaml()
+
         [{"settings.yaml", settings_yaml} | files]
       else
         files
@@ -140,6 +154,27 @@ defmodule AlterneraProxy.ExportImport.Archive do
     end
   end
 
+  defp only_sections(settings, nil), do: settings
+
+  defp only_sections(settings, sections),
+    do: Map.take(settings, ["format_version", "resource_type" | sections])
+
+  defp drop_variable_values(meta, true), do: meta
+
+  defp drop_variable_values(
+         %{"requires" => %{"variables" => variables} = requires} = meta,
+         false
+       ),
+       do: %{
+         meta
+         | "requires" => %{
+             requires
+             | "variables" => Enum.map(variables, &Map.delete(&1, "value"))
+           }
+       }
+
+  defp drop_variable_values(meta, false), do: meta
+
   @doc """
   Extracts a ZIP archive and returns parsed contents.
 
@@ -171,6 +206,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   # the archive claims, so each entry is then inflated here with its claimed
   # size as a ceiling: `:zip.unzip/2` inflates whatever the data expands to
   # and would only let the limits be checked afterwards.
+
   def extract_archive(zip_binary) when is_binary(zip_binary) do
     with {:ok, entries} <- list_entries(zip_binary),
          :ok <- check_declared(entries),

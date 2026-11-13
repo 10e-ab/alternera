@@ -124,7 +124,7 @@ defmodule AlterneraProxyWeb.ImportPickTest do
     end
   end
 
-  test "a ticked test is marked and left out", %{conn: conn} = ctx do
+  test "an unticked test is marked and left out", %{conn: conn} = ctx do
     existing =
       TestResource
       |> Ash.Changeset.for_create(
@@ -150,10 +150,10 @@ defmodule AlterneraProxyWeb.ImportPickTest do
 
     row = "#import-test-#{existing.id}"
     assert has_element?(view, "#import-tests-pick")
-    refute has_element?(view, "#{row}-pick[checked]")
+    assert has_element?(view, "#{row}-pick[checked]")
 
     view |> element("#{row}-pick") |> render_click()
-    assert has_element?(view, "#{row}-pick[checked]")
+    refute has_element?(view, "#{row}-pick[checked]")
     assert has_element?(view, "#import-tests-left-out", "1 test(s) left out")
     assert has_element?(view, "#import-preview-nothing-to-do", "left out")
 
@@ -163,7 +163,7 @@ defmodule AlterneraProxyWeb.ImportPickTest do
              200
   end
 
-  test "a ticked setting stays as it is here", %{conn: conn} = ctx do
+  test "an unticked setting stays as it is here", %{conn: conn} = ctx do
     yaml =
       Exporter.to_yaml(%{
         "format_version" => 1,
@@ -177,11 +177,12 @@ defmodule AlterneraProxyWeb.ImportPickTest do
     # The tile counts the settings that change, not the block.
     assert has_element?(view, "#import-preview-settings", "2")
     assert has_element?(view, "#import-settings-recording-recording_mode")
-    view |> element("#import-settings-recording-recording_mode-pick") |> render_click()
     assert has_element?(view, "#import-settings-recording-recording_mode-pick[checked]")
+    view |> element("#import-settings-recording-recording_mode-pick") |> render_click()
+    refute has_element?(view, "#import-settings-recording-recording_mode-pick[checked]")
     assert has_element?(view, "#import-preview-settings", "1")
 
-    # A section ticked hides its fields, and comes back unticked.
+    # A section unticked hides its fields, and comes back ticked.
     view |> element("#import-settings-masking-pick") |> render_click()
     refute has_element?(view, "#import-settings-masking-mask_headers")
     assert has_element?(view, "#import-preview-settings", "0")
@@ -195,7 +196,7 @@ defmodule AlterneraProxyWeb.ImportPickTest do
     assert tenant.mask_headers == ["x-import-secret"]
   end
 
-  test "the assistant's switches are listed item by item, and a ticked item stays as it is",
+  test "the assistant's switches are listed item by item, and an unticked item stays as it is",
        %{conn: conn} = ctx do
     {:ok, _} = ContextOverrides.disable(ctx.tenant.id, "conventions", ctx.admin)
 
@@ -219,7 +220,7 @@ defmodule AlterneraProxyWeb.ImportPickTest do
     assert has_element?(view, field.("guide:large-bodies"))
 
     view |> element(pick.("tool:list_pipelines")) |> render_click()
-    assert has_element?(view, pick.("tool:list_pipelines") <> "[checked]")
+    refute has_element?(view, pick.("tool:list_pipelines") <> "[checked]")
     assert has_element?(view, "#import-preview-settings", "2")
 
     apply_import(view)

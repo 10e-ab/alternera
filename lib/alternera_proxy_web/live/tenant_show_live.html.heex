@@ -92,6 +92,15 @@
           >
             <.icon name="hero-cog-8-tooth" class="w-4 h-4 mr-2" /> <span>System settings</span>
           </.link>
+          <.link
+            id="tenant-export-choose"
+            navigate={~p"/export?tenant_id=#{@tenant.id}"}
+            title="Tick the pipelines, tests, recipes and settings to export"
+            class="alternera-menu-item"
+          >
+            <.icon name="hero-check-circle" class="w-4 h-4 mr-2" />
+            <span>Choose what to export</span>
+          </.link>
           <a
             id="tenant-export-all"
             href={"/export/all?tenant_id=#{@tenant.id}"}

@@ -893,7 +893,15 @@ session must stick to one node.
   them.
 * `ExportController` and `ImportController` move tests, pipelines, recipes
   and tenant settings as YAML, or as a ZIP archive for bulk operations, through
-  `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions
+  `ExportImport.Exporter` and `Importer`. The Export page
+  (`ExportLive`, its ticks in `ExportLive.Selection`) posts the ids it
+  ticked to `ExportController.export_selection/2`, which reads each as
+  the user may read it and builds one archive; the page has already added
+  every pipeline a ticked one calls (`CallTargets.called_ids/1`, at any
+  depth) unless the user unticked it. `create_archive/4` takes
+  `settings_sections:` (the `settings.yaml` keys to write; none ticked
+  writes no file) and `variable_values: false` (the plain variables'
+  values left out of `meta.yaml`'s `requires`); `ExportImport.Format` versions
   the file format and migrates older exports forward. A pipeline document
   is written through `OrderedMap`, which ranks its keys in
   the editor's order instead of the sorted order Ymlr gives a small map,
@@ -914,9 +922,10 @@ session must stick to one node.
   name, keeps its `access_groups`, `access_proxy_users` and
   `access_scopes`, and a new one gets empty ones. Version 7 adds a pipeline's tests under `tests`
   (`Testing.PipelineTests.export_tests/2`, read back by `PipelineTests.import_tests`). Version 8
-  adds the tenant's recipes (`Pipelines.Recipe`), which only Export All
+  adds the tenant's recipes (`Pipelines.Recipe`), which Export All
   passes to `Archive.create_archive/4` (`recipes:`, every one from
-  `Recipes.list/1`, stale ones included): one `recipes/<slug>.yaml` each
+  `Recipes.list/1`, stale ones included), and the Export page's download
+  the ticked ones of: one `recipes/<slug>.yaml` each
   (`Exporter.export_recipe/1`: the fields without the id, the source
   pipeline or `checked_at`), counted in `meta.yaml`'s `resource_counts`.
   A recipe holding a mask token, which the resource refuses on save, is

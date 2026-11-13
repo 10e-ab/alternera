@@ -160,6 +160,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
   attr :split_hint, :string, default: nil
   attr :change_label, :string, default: nil, doc: "a change tick's label for a screen reader"
   attr :taken_out, :any, default: nil, doc: "the changes ticked (a MapSet of picks)"
+
+  attr :ticks_take, :boolean,
+    default: false,
+    doc: "a change's tick shows it taken (the import's), not taken out (a release's)"
+
   attr :edit, :map, default: nil, doc: "a ready release's revision picker and Remove button"
   attr :canvas, :boolean, default: true
   attr :target, :any, default: nil
@@ -267,6 +272,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
                 id={@id}
                 pick="host"
                 taken_out={@taken_out}
+                ticks_take={@ticks_take}
                 entry={@entry}
                 label={@change_label}
                 target={@target}
@@ -282,6 +288,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
                 id={@id}
                 pick="private"
                 taken_out={@taken_out}
+                ticks_take={@ticks_take}
                 entry={@entry}
                 label={@change_label}
                 target={@target}
@@ -299,6 +306,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
                 id={@id}
                 pick="conditions"
                 taken_out={@taken_out}
+                ticks_take={@ticks_take}
                 entry={@entry}
                 label={@change_label}
                 target={@target}
@@ -312,6 +320,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
                 id={@id}
                 pick={"setting:#{setting.field}"}
                 taken_out={@taken_out}
+                ticks_take={@ticks_take}
                 entry={@entry}
                 label={@change_label}
                 target={@target}
@@ -341,6 +350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
                 id={@id}
                 pick={"step:#{step.step_id}"}
                 taken_out={@taken_out}
+                ticks_take={@ticks_take}
                 entry={@entry}
                 label={@change_label}
                 target={@target}
@@ -362,6 +372,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
                 id={@id}
                 pick={"removed:#{step.id}"}
                 taken_out={@taken_out}
+                ticks_take={@ticks_take}
                 entry={@entry}
                 label={@change_label}
                 target={@target}
@@ -429,6 +440,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
   attr :id, :string, required: true
   attr :pick, :string, required: true
   attr :taken_out, :any, required: true
+  attr :ticks_take, :boolean, default: false
   attr :entry, :map, required: true
   attr :label, :string, default: nil
   attr :target, :any, default: nil
@@ -439,7 +451,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
     <input
       type="checkbox"
       id={"#{@id}-change-#{dom_safe(@pick)}"}
-      checked={MapSet.member?(@taken_out, @pick)}
+      checked={MapSet.member?(@taken_out, @pick) != @ticks_take}
       phx-click="take_out"
       phx-value-id={@entry.id}
       phx-value-pick={@pick}

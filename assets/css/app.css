@@ -537,6 +537,49 @@
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
+  /* An upload drop zone (the Import page's). `data-file-drag` (hook
+   * FileDragHint) while a file is dragged anywhere over the page: the zone
+   * shows where it goes. `phx-drop-target-active`, which LiveView sets while
+   * the file is over the zone: solid, filled, the icon lifted. Inside it,
+   * `.alternera-drop-zone-idle` shows when no file is dragged and
+   * `.alternera-drop-zone-drag` while one is. */
+  .alternera-drop-zone {
+    @apply rounded-lg border-2 border-dashed border-gray-300 p-8 text-center transition-colors hover:border-indigo-400 dark:border-gray-600 dark:hover:border-indigo-500;
+  }
+
+  .alternera-drop-zone[data-file-drag] {
+    @apply border-indigo-400 bg-indigo-50/60 dark:border-indigo-400 dark:bg-indigo-500/5;
+  }
+
+  .alternera-drop-zone.phx-drop-target-active {
+    @apply border-solid border-indigo-500 bg-indigo-50 ring-4 ring-indigo-500/20 dark:border-indigo-400 dark:bg-indigo-500/10;
+  }
+
+  .alternera-drop-zone-icon {
+    @apply text-gray-400 transition-transform duration-150;
+  }
+
+  .alternera-drop-zone[data-file-drag] .alternera-drop-zone-icon,
+  .alternera-drop-zone.phx-drop-target-active .alternera-drop-zone-icon {
+    @apply text-indigo-500 dark:text-indigo-400;
+  }
+
+  .alternera-drop-zone.phx-drop-target-active .alternera-drop-zone-icon {
+    @apply -translate-y-1 scale-110;
+  }
+
+  .alternera-drop-zone-drag {
+    @apply hidden;
+  }
+
+  .alternera-drop-zone:is([data-file-drag], .phx-drop-target-active) .alternera-drop-zone-idle {
+    @apply hidden;
+  }
+
+  .alternera-drop-zone:is([data-file-drag], .phx-drop-target-active) .alternera-drop-zone-drag {
+    @apply block;
+  }
+
   /* One item of a list of fields inside a card: a declared parameter, a
    * Call step's input. The border keeps it apart in the dark theme too,
    * where a gray-800 fill would be the card's own. */

@@ -30,6 +30,7 @@ import FitPeriodLabel from "./hooks/fit_period_label";
 import ReplayLayout from "./hooks/replay_layout";
 import ReplaySend from "./hooks/replay_send";
 import ResetPicker from "./hooks/reset_picker";
+import FileDragHint from "./hooks/file_drag_hint";
 import ResizableTable from "./hooks/resizable_table";
 import LayoutTable from "./hooks/layout_table";
 import ObservatoryChart from "./hooks/observatory_chart";
@@ -2238,6 +2239,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     ReplayLayout: ReplayLayout,
     ReplaySend: ReplaySend,
     ResetPicker: ResetPicker,
+    FileDragHint: FileDragHint,
     TogglePasswordVisibility: TogglePasswordVisibility,
     PageVisibility: PageVisibility,
     ResizableTable: ResizableTable,
