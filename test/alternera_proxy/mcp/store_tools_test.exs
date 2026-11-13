@@ -8,7 +8,9 @@ defmodule AlterneraProxy.Mcp.StoreToolsTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.CacheEntryFixtures
   alias AlterneraProxy.Mcp.StoreTools
+  alias AlterneraProxy.Pipelines.PluginStore
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
 
@@ -83,6 +85,42 @@ defmodule AlterneraProxy.Mcp.StoreToolsTest do
     refute Map.has_key?(entry, :value)
   end
 
+  test "a cache container's $cache/ entry reads as JSON, on every path that reads it", %{
+    viewer: viewer,
+    tenant: t
+  } do
+    key = "$cache/sales-classification-nodes/SALESCLASSIFICATIONS"
+    ref = {:named, "erp-sapi"}
+
+    CacheEntryFixtures.put_container_entry!(t.id, "erp-sapi", key)
+
+    assert {:ok, entry} = run(:get_store_entry, %{store: "erp-sapi", key: key}, viewer, t)
+    assert entry.found and entry.kind == :cache
+    json = entry |> Jason.encode!() |> Jason.decode!()
+
+    delta = json["value"]["phases"]["request"]
+    assert json["value"]["result"] == "cont"
+    assert delta["last_value"] == ["set", %{"b" => 1, "a" => [2, 3]}]
+    assert delta["heads"]["msg"]["headers"] == [["delete", "X-Old", nil], ["set", "X-New", "n"]]
+    # A gzipped body is not UTF-8: its size is shown instead.
+    assert delta["body"]["body"] == %{
+             "binary_bytes" => byte_size(CacheEntryFixtures.gzipped_body())
+           }
+
+    # A Store step's get and list, and Lua's store.get and store.list, see
+    # plain data with the ordered object kept in order.
+    assert {:ok, value, _meta} = Store.get(t.id, ref, key)
+
+    assert ["set", %Jason.OrderedObject{values: [{"b", 1}, {"a", [2, 3]}]}] =
+             value["phases"]["request"]["last_value"]
+
+    assert Store.plain(value) == :ok
+    assert {:ok, %{value: ^value}} = PluginStore.get(t.id, "erp-sapi", key)
+
+    assert {:ok, [%{key: ^key, value: ^value}], _meta} =
+             Store.entries(t.id, ref, prefix: "$cache/")
+  end
+
   test "list_store_keys pages through a store", %{viewer: viewer, tenant: t} do
     for n <- 1..5,
         do: :ok = Store.put(t.id, {:named, "many"}, "k#{n}", n, limits: Store.Limits.new(%{}))
@@ -134,5 +172,38 @@ defmodule AlterneraProxy.Mcp.StoreToolsTest do
              run(:get_store_entry, %{store: "counters", key: "hits"}, other_admin, other)
 
     assert {:ok, 3, _} = Store.get(t.id, {:named, "counters"}, "hits")
+  end
+
+  test "an entry whose kind is not known is made plain as a cache entry is", %{tenant: t} do
+    key = "$cache/c/k"
+    CacheEntryFixtures.put_container_entry!(t.id, "erp-sapi", key)
+
+    # As a node that sends no kind answers a listing: the stored value alone.
+    assert {:ok, %{kind: :cache, value: stored}} = Store.lookup(t.id, {:named, "erp-sapi"}, key)
+    plain = Store.Readable.plain(:unknown, stored)
+
+    assert plain == Store.Readable.plain(:cache, stored)
+    assert Store.plain(plain) == :ok
+
+    # A listing that is not of `$cache/` alone goes through every node's
+    # answer and the merge, and gives the same.
+    assert {:ok, [%{key: ^key, value: ^plain}], _meta} = Store.entries(t.id, {:named, "erp-sapi"})
+  end
+
+  test "a term with no plain form shows as its inspect" do
+    ref = make_ref()
+    assert Store.Readable.plain(:cache, %{handle: ref}) == %{"handle" => inspect(ref)}
+    assert Store.plain(Store.Readable.plain(:cache, %{pid: self()})) == :ok
+  end
+
+  test "an atom key never takes the place of a string key with its text" do
+    assert Store.Readable.plain(:cache, %{:x => 1, "x" => 2, y: {:set, :unset}}) ==
+             %{"x" => 2, ":x" => 1, "y" => ["set", "unset"]}
+
+    assert Store.Readable.json(:cache, %{
+             at: ~U[2026-11-13 10:00:00Z],
+             uri: URI.parse("http://h/p")
+           }) ==
+             %{"at" => "2026-11-13T10:00:00Z", "uri" => "http://h/p"}
   end
 end

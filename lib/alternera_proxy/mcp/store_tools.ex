@@ -11,7 +11,8 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   the database). Store configs are in the database and shared.
 
   A value from a store marked secret is never returned: only its kind and
-  size.
+  size. Every other value is returned as JSON-ready data
+  (`Store.Readable.json/2`), a cache container's `$cache/` entry included.
   """
 
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
@@ -24,7 +25,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Limits
-  alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Pipelines.Store.Readable
   alias AlterneraProxy.Pipelines.StoreConfig
 
   @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
@@ -211,7 +212,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
           {:ok,
            if(secret?,
              do: Map.put(base, :secret, true),
-             else: Map.put(base, :value, ResponseFill.plain(entry.value))
+             else: Map.put(base, :value, Readable.json(entry.kind, entry.value))
            )}
 
         :miss ->

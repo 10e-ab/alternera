@@ -209,4 +209,23 @@ defmodule AlterneraProxy.Plugins.Script.StoreLuaTest do
 
     assert out(result) == "1,u:1,1,true,2"
   end
+
+  test "store.get and store.list read a cache container's $cache/ entry as plain data", %{
+    tenant: t
+  } do
+    AlterneraProxy.CacheEntryFixtures.put_container_entry!(t, "s", "$cache/c/k")
+
+    result =
+      run(t, [
+        script("""
+        local v = store.get("s", "$cache/c/k")
+        local listed = store.list("s", {prefix = "$cache/"})
+        local last = v.phases.request.last_value
+        return last[1] .. "," .. last[2].b .. "," .. v.result .. "," .. listed[1].value.result
+        """)
+      ])
+
+    assert result.status == :cont
+    assert out(result) == "set,1,cont,cont"
+  end
 end

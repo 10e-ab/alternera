@@ -4348,6 +4348,24 @@ keys that do not start with the prefix (the readable key is compared),
 and stops at the limit, at most 1000; the caller learns whether more
 matched. A list counts as one hit.
 
+*Reading a cache's entries.* `Store.get/4`, `Store.entries/3` and the
+plugin host's `store_get` give a `$cache/` entry as plain data
+(`Store.Readable.plain/2`): a `:cache` entry, the phase deltas of
+`Store.Delta`, has its tuples as lists (`{:set, "X-New", "n"}` is
+`["set", "X-New", "n"]`), its atoms as strings and a `{:inline, bytes}`
+body as the bytes, with a `Jason.OrderedObject` kept in order; a
+`:response` entry goes through `ResponseFill.plain/1`. `Store.entries/3`
+converts after the nodes' answers are merged: each node's
+`entries_here/4` sends the stored value with its kind, and an entry that
+comes without one (a node on older code) is walked whole. An atom key
+whose text is already a string key of the same map is kept apart as
+`":x"`. The MCP
+`get_store_entry` tool and the Stores tab show the value through
+`Store.Readable.json/2`, which also replaces a binary that is not UTF-8
+with `%{"binary_bytes" => size}`, so `Jason` never meets a term it cannot
+encode. `Store.lookup/3`, which the cache containers replay from, keeps
+the stored terms.
+
 *Expiry and files.* `Store.Sweeper` asks each tenant's writer every 10 s
 to remove the rows whose time has passed. On the same pass, and 2 s
 after a `"pipelines:changes"` message for a tenant, it drops the cache
@@ -4835,8 +4853,8 @@ headers without the hop-by-hop ones (`Connection` and what it names,
 frames a hit itself). The body is a binary or `{:file, path, size}`;
 `Store.Writer` releases the file when the entry is replaced, evicted or
 deleted, and `Store.Sweeper` removes every `tenants/*/cache` at boot.
-`Store.get/4` and the MCP store tool show a file body as `nil` with
-`"body_bytes"` (`ResponseFill.plain/1`): it is not read. HTTP/1.1
+`Store.get/4`, `Store.entries/3` and the MCP store tool show a file body
+as `nil` with `"body_bytes"` (`ResponseFill.plain/1`): it is not read. HTTP/1.1
 trailer names arrive lower-cased from `H1ChunkedDecoder` and are kept
 so.
 

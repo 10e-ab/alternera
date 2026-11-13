@@ -301,7 +301,7 @@ its settings under `configuration` and its steps under `steps`:
 |---|---|
 | **Key** (`key`) | A template naming what makes two requests the same. Default `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example `GET https api.example.com 443 /rates?`: the whole origin is in it, so a pipeline that matches several hosts, ports or schemes never gives one what its steps did for another. |
 | **TTL (seconds)** (`ttl`) | How long an entry is kept; 0 keeps it until it is evicted. Default: the store's lifetime. |
-| **Store** (`store`) | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply, under `$cache/<container id>/<key>`. A container with the same id in another pipeline shares them; a container with another id, a Store step and a script never read or overwrite them. |
+| **Store** (`store`) | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply, under `$cache/<container id>/<key>`. A container with the same id in another pipeline shares them; a container with another id never reads or overwrites them. A Store step and a script can read and list them (`get`, `list`, `store.get`, `store.list`) and delete them, but never write them. |
 | **Skip the lookup when** (`skip_lookup_when`) | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
 | **Keep only when** (`store_when`) | Conditions checked after the steps. When they do not hold, nothing is kept. |
 | **Wait (ms)** (`wait_ms`) | How long a request that misses waits for another request already filling the same entry, 0 to 60000; default from the tenant settings, 5000. |
@@ -331,6 +331,13 @@ hold none of those characters, like the default's
 `GET https api.example.com 443 /rates?`, reads as it is in the record,
 and on the Stores tab after `$cache/<container id>/` when the container
 uses a named store.
+
+Looking up such a key on the Stores tab, or with the `get_store_entry`
+tool, shows what the container replays on a hit: per phase, the header
+edits as `["set", "Name", "value"]` or `["delete", "Name", null]`, the
+variables and step outputs it set, and `last_value` as `["set", value]`
+or `"unset"`. A body that is not text shows as its size
+(`{"binary_bytes": 512}`).
 
 ### Outputs
 

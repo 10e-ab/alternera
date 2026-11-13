@@ -139,8 +139,14 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     default = List.first(rest)
 
     case Store.get(access.tenant_id, store, key!(key, st)) do
-      {:ok, %{value: value, bytes: bytes}} ->
-        if bytes > (Limits.cap(st) || bytes),
+      {:ok, %{value: value, bytes: stored}} ->
+        # The value handed over, which the host may give in another form
+        # than it keeps (a cache container's entry as plain data), is what
+        # the script holds: measured as `lua_list` measures its entries,
+        # and only when there is a cap to measure it against.
+        cap = Limits.cap(st)
+
+        if cap && max(stored, :erlang.external_size(value)) > cap,
           do:
             raise_error(
               :store_value_too_large,

@@ -8,15 +8,16 @@ defmodule AlterneraProxy.Pipelines.PluginStore do
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Limits
-  alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Pipelines.Store.Readable
 
   @doc "See `AlterneraProxy.Plugin.Provisional.Store.get/3`."
-  # The entry as a step sees it: a cached response's body kept in a file
-  # is not handed out, it shows as nil with its size (`ResponseFill.plain/1`).
+  # The entry as a step sees it (`Store.Readable.plain/2`): a cached
+  # response's body kept in a file is not handed out, it shows as nil with
+  # its size, and a cache container's replayed edits are plain data.
   def get(tenant, name, key) do
     with {:ok, ref} <- ref(name),
          {:ok, entry} <- Store.lookup(tenant, ref, key) do
-      {:ok, %{entry | value: ResponseFill.plain(entry.value)}}
+      {:ok, %{entry | value: Readable.plain(entry.kind, entry.value)}}
     end
   end
 

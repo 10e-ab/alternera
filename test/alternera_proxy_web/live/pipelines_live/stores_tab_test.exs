@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
   import AlterneraProxy.TestHelpers
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias AlterneraProxy.CacheEntryFixtures
   alias AlterneraProxy.InstanceIdentity
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Store
@@ -146,6 +147,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
 
     look_up(view, "nope")
     assert has_element?(view, "#pipelines-store-lookup-miss")
+  end
+
+  test "lookup shows a cache container's $cache/ entry as JSON", ctx do
+    key = "$cache/sales-classification-nodes/SALESCLASSIFICATIONS"
+    CacheEntryFixtures.put_container_entry!(ctx.tenant.id, "erp-sapi", key)
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open(view, "erp-sapi")
+    look_up(view, key)
+
+    assert has_element?(view, "#pipelines-store-lookup-value", ~s("X-New"))
+    assert has_element?(view, "#pipelines-store-lookup-value", ~s("binary_bytes"))
   end
 
   test "a secret store never shows the value", ctx do
