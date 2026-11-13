@@ -197,6 +197,16 @@ defmodule AlterneraProxy.Mcp.StoreToolsTest do
     assert Store.Readable.json(:cache, [1, 2 | :tail]) == [1, 2, "tail"]
   end
 
+  test "no two non-string keys merge, and a struct whose to_string raises shows its fields" do
+    plain = Store.Readable.plain(:cache, %{1 => :a, :"1" => :b, "1" => :c})
+    assert map_size(plain) == 3
+    assert plain["1"] == "c"
+    assert Enum.sort(Map.values(plain)) == ["a", "b", "c"]
+
+    assert Store.Readable.plain(:cache, %AlterneraProxy.CacheEntryFixtures.Unprintable{n: 1}) ==
+             %{"n" => 1}
+  end
+
   test "an atom key never takes the place of a string key with its text" do
     assert Store.Readable.plain(:cache, %{:x => 1, "x" => 2, y: {:set, :unset}}) ==
              %{"x" => 2, ":x" => 1, "y" => ["set", "unset"]}

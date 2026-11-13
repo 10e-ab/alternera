@@ -4357,9 +4357,11 @@ body as the bytes, with a `Jason.OrderedObject` kept in order; a
 `:response` entry goes through `ResponseFill.plain/1`. `Store.entries/3`
 converts after the nodes' answers are merged: each node's
 `entries_here/4` sends the stored value with its kind, and an entry that
-comes without one (a node on older code) is walked whole. An atom key
-whose text is already a string key of the same map is kept apart as
-`":x"`. The MCP
+comes without one (a node on older code) is walked whole. No two keys
+of a map merge: a string key keeps its text, and another key whose text
+is taken by an earlier one takes its `inspect/1` (`":x"`), then that
+with `~2`, `~3`. A struct whose `to_string/1` raises is logged and shown
+by its fields. The MCP
 `get_store_entry` tool and the Stores tab show the value through
 `Store.Readable.json/2`, which also replaces a binary that is not UTF-8
 with `%{"binary_bytes" => size}`, so `Jason` never meets a term it cannot

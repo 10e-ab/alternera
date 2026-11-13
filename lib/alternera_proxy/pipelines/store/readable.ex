@@ -14,9 +14,10 @@ defmodule AlterneraProxy.Pipelines.Store.Readable do
       becomes a list (`["set", "Name", value]`), an atom a string, a body
       its bytes, a date or time its ISO 8601 text, a struct with a text
       form (`URI`, `Decimal`) that text and any other struct its fields; a
-      `Jason.OrderedObject` keeps its order. An atom key whose text is
-      already a key of the same map stays apart as its `inspect/1`
-      (`":x"` beside `"x"`), so no value is lost.
+      `Jason.OrderedObject` keeps its order. No two keys of a map merge:
+      a string key keeps its text, and another key whose text is taken
+      (`:x` beside `"x"`, `:"1"` beside `1`) takes its `inspect/1`
+      (`":x"`), then that with `~2`, `~3`.
     * a response cache's entry (kind `:response`) holds a body kept in a
       file as `{:file, path, size}`: it shows as nil, with its size as
       `"body_bytes"` (`ResponseFill.plain/1`), and the file is not read.
@@ -31,6 +32,8 @@ defmodule AlterneraProxy.Pipelines.Store.Readable do
   walk, for the screens and tools that show a value as JSON: a binary that
   is not UTF-8 (a gzipped body) becomes `%{"binary_bytes" => size}`.
   """
+
+  require Logger
 
   alias AlterneraProxy.Pipelines.Store.ResponseFill
 
@@ -52,21 +55,23 @@ defmodule AlterneraProxy.Pipelines.Store.Readable do
   defp readable(_kind, value, :json), do: value |> ResponseFill.plain() |> walk(:json)
 
   defp walk(%Jason.OrderedObject{values: values} = object, mode) do
-    strings = string_keys(values)
-    %{object | values: Enum.map(values, fn {k, v} -> {key(k, strings, mode), walk(v, mode)} end)}
+    %{object | values: walk_pairs(values, mode)}
   end
 
   defp walk(%module{} = value, _mode) when module in @temporal, do: module.to_iso8601(value)
 
   defp walk(%_{} = struct, mode) do
-    if String.Chars.impl_for(struct),
-      do: to_string(struct),
-      else: struct |> Map.from_struct() |> Map.drop([:__meta__, :__metadata__]) |> walk(mode)
+    case String.Chars.impl_for(struct) && text(struct) do
+      text when is_binary(text) ->
+        text
+
+      _none ->
+        struct |> Map.from_struct() |> Map.drop([:__meta__, :__metadata__]) |> walk(mode)
+    end
   end
 
   defp walk(map, mode) when is_map(map) do
-    strings = string_keys(map)
-    Map.new(map, fn {k, v} -> {key(k, strings, mode), walk(v, mode)} end)
+    map |> walk_pairs(mode) |> Map.new()
   end
 
   defp walk(list, mode) when is_list(list), do: walk_list(list, mode)
@@ -97,21 +102,63 @@ defmodule AlterneraProxy.Pipelines.Store.Readable do
 
   defp walk_list([head | tail], mode), do: [walk(head, mode), walk(tail, mode)]
 
-  # The string keys of a map or an ordered object's pairs, which an atom
-  # or number key must not take over.
-  defp string_keys(pairs) do
-    for {k, _v} <- pairs, is_binary(k), into: MapSet.new(), do: k
+  # A struct's text form; one whose `to_string/1` raises shows its fields.
+  defp text(struct) do
+    to_string(struct)
+  rescue
+    error ->
+      Logger.warning(
+        "Store.Readable: to_string of a #{inspect(struct.__struct__)} raised " <>
+          "#{Exception.message(error)}; showing its fields"
+      )
+
+      nil
   end
 
-  defp key(key, _strings, :json) when is_binary(key),
-    do: if(String.valid?(key), do: key, else: inspect(key))
-
-  defp key(key, _strings, :plain) when is_binary(key), do: key
-
-  defp key(key, strings, _mode) when is_atom(key) or is_number(key) do
-    text = to_string(key)
-    if MapSet.member?(strings, text), do: inspect(key), else: text
+  # The pairs of a map or an ordered object, in their order, each key made
+  # text that no other key of the same pairs has: a string key keeps its
+  # text, then each other key takes the first of its text (`:x` and `1`
+  # give `"x"` and `"1"`), its `inspect/1` and that with `~2`, `~3`… that
+  # is still free, so no two keys merge and no value is lost.
+  defp walk_pairs(pairs, mode) do
+    names = key_names(pairs, mode)
+    Enum.map(pairs, fn {k, v} -> {Map.fetch!(names, k), walk(v, mode)} end)
   end
 
-  defp key(key, _strings, _mode), do: inspect(key)
+  defp key_names(pairs, mode) do
+    {kept, others} = Enum.split_with(pairs, fn {k, _v} -> kept_key?(k, mode) end)
+    names = Map.new(kept, fn {k, _v} -> {k, k} end)
+    taken = MapSet.new(Map.values(names))
+
+    {names, _taken} =
+      Enum.reduce(others, {names, taken}, fn {k, _v}, {names, taken} ->
+        if Map.has_key?(names, k) do
+          {names, taken}
+        else
+          name = free_name(candidates(k), taken)
+          {Map.put(names, k, name), MapSet.put(taken, name)}
+        end
+      end)
+
+    names
+  end
+
+  defp kept_key?(key, :json) when is_binary(key), do: String.valid?(key)
+  defp kept_key?(key, :plain), do: is_binary(key)
+  defp kept_key?(_key, _mode), do: false
+
+  defp candidates(key) when is_atom(key) or is_number(key), do: [to_string(key), inspect(key)]
+  defp candidates(key), do: [inspect(key)]
+
+  defp free_name(candidates, taken) do
+    case Enum.find(candidates, &(not MapSet.member?(taken, &1))) do
+      nil -> numbered(List.last(candidates), taken, 2)
+      name -> name
+    end
+  end
+
+  defp numbered(base, taken, n) do
+    name = "#{base}~#{n}"
+    if MapSet.member?(taken, name), do: numbered(base, taken, n + 1), else: name
+  end
 end
