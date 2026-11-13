@@ -857,6 +857,7 @@ defmodule AlterneraProxy.Plugins.Script do
       },
       %{
         key: "language",
+        configurable: false,
         type: :enum,
         required: false,
         values: Settings.languages(),
@@ -864,6 +865,7 @@ defmodule AlterneraProxy.Plugins.Script do
       },
       %{
         key: "source",
+        configurable: false,
         type: :string,
         required: false,
         description:
@@ -871,6 +873,7 @@ defmodule AlterneraProxy.Plugins.Script do
       },
       %{
         key: "outputs",
+        configurable: false,
         type: :list,
         required: false,
         description:

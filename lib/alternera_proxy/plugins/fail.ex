@@ -146,6 +146,7 @@ defmodule AlterneraProxy.Plugins.Fail do
     [
       %{
         key: "type",
+        configurable: false,
         type: :string,
         required: false,
         description:

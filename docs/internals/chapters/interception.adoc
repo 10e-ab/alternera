@@ -1243,8 +1243,10 @@ does not name `sdk:`.
   exchange and writes one target. <<map-and-script>> describes them.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
-* *Configuration* (`configuration`, feature `configuration_plugin`) holds
-  up to fifteen keys parsed by `Plugins.Configuration.Overrides`. Five
+* *Configuration* (`configuration`, in every edition) holds up to
+  fifteen proxy keys parsed by `Plugins.Configuration.Overrides`, each
+  schema field gated alone by `feature: :configuration_plugin`, and the
+  `plugins` key, which no feature gates. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
   `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
@@ -1288,7 +1290,13 @@ does not name `sdk:`.
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
-  passes to the runner as the phase's `directives`.
+  passes to the runner as the phase's `directives`. Without the
+  `configuration_plugin` feature it passes on only the `plugin_settings`
+  directive and names the proxy keys it left in the summary
+  (`unlicensed`); `Pipelines.FlowCheck` refuses a write that adds or
+  changes a proxy key then (`StepKinds.unlicensed_values/2`, a stored
+  step's same values excepted), and the importer drops a step that sets
+  one.
 * *Authorize* (`authorize`, feature `auth_profiles`) stands on the
   request side only (`sides/0` is `[:request]`) and takes no settings:
   `init/1` accepts `%{}` and refuses anything else. It is written as
@@ -1684,7 +1692,44 @@ step per request.
   step's redaction entries apply: an inner pipeline cannot cancel an
   outer one's redaction. `authorization_renewal` follows the same rule,
   which it needs: the last Authorize step's token is the one the request
-  carries (<<streaming-path>>).
+  carries (<<streaming-path>>). `plugin_settings` merges per plugin id
+  and per key, the last value for a plugin's key winning
+  (<<plugin-settings-fill>>).
+* [[plugin-settings-fill]]A Configuration step's `plugins` key
+  (`Plugins.Configuration.PluginSettings`) sets other plugins'
+  configurable fields
+  (xref:plugins.adoc#plugin-sdk-settings-by-match[settings by match]) and
+  goes out as the `plugin_settings` directive. `PluginSettings.parse/1`
+  checks each value against its field: the type, an enum's values, an
+  integer's range, and no `${…}` in a `:template` field or in any text
+  inside a list or a map value. It refuses an
+  unknown plugin, a field that is not configurable, and Configuration's
+  own id. The values become template entries of Configuration's
+  signature, at `["plugins", id, key]`, with the kind the plugin's own
+  `templates/1` gives that field, so the save checks their references.
+  `Runner.Prepare` keeps a `fill` on a step whose plugin has configurable
+  fields the step leaves empty (`Runner.Fill.prepare/2`): those keys,
+  the required ones among them, and the stored settings. Such a step
+  loads the tenant's variables (`tenant_vars?`) and counts its secret
+  parts as `:unknown`, since a filled value may reference either.
+  `run_plugin/3` and the stream start take the step's opts and adapter
+  data from `Fill.opts/3`, over the context's directives:
+** no value for a key the step leaves empty, and nothing required
+   missing: the prepared ones;
+** a value: `Plugin.CallAdapter.init_filled/2` over the stored settings
+   with the values merged in, and `CallAdapter.extras/2` of the same.
+   Both are kept in the `Pipelines.PluginCache` named
+   `pipelines_filled_settings` (2,000 entries), keyed by the module, the
+   stored settings and the values. The values hold references,
+   never a secret's value;
+** a required key still empty: the step fails `not_configured`, before
+   `init/1`.
++
+A fill whose signature reads or writes differently from the prepared
+one fails the step `invalid_config`. So does settings that `init/1`
+refuses. The filled adapter differs from the prepared one only in the
+template entries of the filled fields, which the step resolves. A step
+before the Configuration step in walk order is not filled.
 * `run_response/3` runs the response head phase of the applied
   pipelines, inner to outer (<<pipeline-nesting>>), and returns a
   `Result` whose `outcomes` are one list per pipeline in cascade order

@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
   @doc "The contract tests for `plugin`; `settings:` adds settings to try, `stream_bodies:` bodies."
   # The branches and the length credo counts are the bodies of the tests
-  # the macro writes, one `describe` of ten; splitting the quote would
+  # the macro writes, one `describe` of thirteen; splitting the quote would
   # scatter them.
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   defmacro plugin_contract(plugin, opts \\ []) do
@@ -80,6 +80,50 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
           assert accepted != [], "#{inspect(@contract_plugin)} accepts none of the settings"
         end
 
+        test "accepts a required configurable field left empty, for a Configuration step to fill" do
+          required =
+            for %{required: true, key: key} <-
+                  AlterneraProxy.Plugin.configurable_fields(@contract_plugin),
+                do: key
+
+          for settings <- @contract_settings,
+              {:ok, _opts} <- [PluginCallAdapter.init(@contract_plugin, settings)],
+              key <- required do
+            assert {:ok, _opts} =
+                     PluginCallAdapter.init(@contract_plugin, Map.delete(settings, key)),
+                   "#{inspect(@contract_plugin)} refuses #{key} empty, which a Configuration step may fill"
+          end
+        end
+
+        test "prepares the same step whatever a Configuration step fills in" do
+          # A filled field must not change what was decided when the
+          # pipeline was prepared: what the step reads and writes, the
+          # pipelines it calls, the errors it raises. A field that does is
+          # `configurable: false`.
+          for settings <- @contract_settings,
+              {:ok, opts} <- [PluginCallAdapter.init(@contract_plugin, settings)],
+              field <- AlterneraProxy.Plugin.configurable_fields(@contract_plugin),
+              value <- PluginTest.sample_values(field),
+              filled = Map.put(settings, field.key, value),
+              {:ok, filled_opts} <- [PluginCallAdapter.init_filled(@contract_plugin, filled)] do
+            assert PluginTest.prepared_facts(@contract_plugin, filled, filled_opts) ==
+                     PluginTest.prepared_facts(@contract_plugin, settings, opts),
+                   "#{inspect(@contract_plugin)}: #{field.key} = #{inspect(value)} changes " <>
+                     "what the step reads, writes, calls or raises; mark it configurable: false"
+          end
+        end
+
+        test "refuses a configuration-only field on the step" do
+          for settings <- @contract_settings,
+              {:ok, _opts} <- [PluginCallAdapter.init(@contract_plugin, settings)],
+              key <- AlterneraProxy.Plugin.configuration_only_keys(@contract_plugin) do
+            assert {:error, messages} =
+                     PluginCallAdapter.init(@contract_plugin, Map.put(settings, key, "x"))
+
+            assert Enum.any?(messages, &String.contains?(&1, key))
+          end
+        end
+
         test "refuses garbage settings with messages, never a raise" do
           for garbage <- [%{"no-such-setting" => 1}, %{"request" => "x", "timeout_ms" => "x"}] do
             assert {:error, [message | _]} = PluginTest.call(@contract_plugin, :init, [garbage])
@@ -106,7 +150,10 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
           response = %{status: 200, headers: %{}, body: ""}
 
+          # Settings with a required field left for a Configuration step
+          # never run: the runner fails the step `not_configured` first.
           for settings <- @contract_settings,
+              PluginTest.configured?(@contract_plugin, settings),
               {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
             adapter = PluginCallAdapter.extras(@contract_plugin, settings)
 

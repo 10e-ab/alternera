@@ -28,6 +28,19 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
     def describe(_settings), do: "boom"
   end
 
+  defmodule Gated do
+    use AlterneraProxy.Plugin,
+      id: "gated",
+      name: "Gated",
+      description: "Licensed by the Configuration feature; raises if called.",
+      feature: :configuration_plugin
+
+    def init(_settings), do: {:ok, %{}}
+    def call(_inputs, _opts, _context), do: raise("an unlicensed plugin was called")
+    def editor, do: __MODULE__
+    def describe(_settings), do: "gated"
+  end
+
   defmodule Halter do
     use AlterneraProxy.Plugin,
       id: "halter",
@@ -438,14 +451,33 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
     test "an unlicensed plugin is not called and gives no directives" do
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-      pipeline =
-        prepared(%{on_receive: [config_step(%{"timeout_ms" => 2000}), header_step("X-A", "1")]})
+      %{flow: %{request: after_steps}} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
+      pipeline = pipeline(%{on_receive: [raw(Gated) | after_steps]})
 
       result = Runner.run_request(pipeline, @request)
 
       assert result.directives == %{}
       assert result.message.headers["X-A"] == "1"
       assert outcomes(result) == [:unlicensed, :applied]
+    end
+
+    # The plugin is in every edition; its proxy keys are licensed apart.
+    test "a Configuration step without its licence feature passes on only plugin settings" do
+      Licensing.put_test_override(:features, %{configuration_plugin: false})
+
+      pipeline =
+        prepared(%{
+          on_receive: [
+            config_step(%{"timeout_ms" => 2000, "plugins" => %{"fail" => %{"status" => 418}}}),
+            header_step("X-A", "1")
+          ]
+        })
+
+      result = Runner.run_request(pipeline, @request)
+
+      assert result.directives == %{plugin_settings: %{"fail" => %{"status" => 418}}}
+      assert result.message.headers["X-A"] == "1"
+      assert outcomes(result) == [:applied, :applied]
     end
 
     # The time a step ran goes on its outcome, applied or failed, as it

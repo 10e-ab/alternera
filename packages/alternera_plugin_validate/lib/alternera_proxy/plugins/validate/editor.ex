@@ -8,7 +8,10 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
       kept as typed, shown with the parse problem under the field, and
       refused by name on save.
     * **On mismatch**, Fail or Continue (`on_invalid`): stored only as
-      `"continue"`, the key left out for the default, Fail. With Continue
+      `"continue"`, the key left out for the default, Fail. While a
+      Configuration step may set it (`Editor.ByMatch`), a first choice
+      "From Configuration (fail the step)" leaves it out and Fail is
+      stored, so the step's own choice wins. With Continue
       a mismatch does not fail the step; it writes `valid` and `errors`
       where the To rows say, for later steps to read.
     * **To** (`targets`), the `TargetList` of `Plugins.Validate.outputs/0`
@@ -29,6 +32,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
   import AlterneraProxy.Plugin.Editor
 
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Validate
@@ -75,6 +79,9 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
         put_settings(socket, Map.put(settings(socket.assigns.settings), "on_invalid", "continue"))
 
       {"on-invalid", "fail"} ->
+        put_settings(socket, put_fail(settings(socket.assigns.settings)))
+
+      {"on-invalid", ""} ->
         put_settings(socket, Map.delete(settings(socket.assigns.settings), "on_invalid"))
 
       {field, value} ->
@@ -152,11 +159,29 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
     settings
     |> Map.take(["direction", "schema", "on_invalid", "targets"])
-    |> then(&if(&1["on_invalid"] == "fail", do: Map.delete(&1, "on_invalid"), else: &1))
+    |> then(&if(&1["on_invalid"] == "fail", do: put_fail(&1), else: &1))
     |> put_rows(TargetList.rows(settings, Validate.outputs()))
   end
 
   defp settings(_settings), do: %{}
+
+  # Fail is the default: stored as nothing, unless a Configuration step may
+  # set `on_invalid`, where nothing means "From Configuration".
+  defp put_fail(settings) do
+    if ByMatch.configurable?(Validate, "on_invalid"),
+      do: Map.put(settings, "on_invalid", "fail"),
+      else: Map.delete(settings, "on_invalid")
+  end
+
+  defp on_invalid_default,
+    do: if(ByMatch.configurable?(Validate, "on_invalid"), do: "", else: "fail")
+
+  defp on_invalid_options do
+    case ByMatch.choice_label(Validate, "on_invalid", "fail the step") do
+      nil -> @on_invalid
+      label -> [{label, ""} | @on_invalid]
+    end
+  end
 
   defp rows(settings), do: TargetList.rows(settings, Validate.outputs())
 
@@ -179,8 +204,8 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
     assigns =
       assign(assigns,
         text: schema_text(settings),
-        on_invalid: Map.get(settings, "on_invalid", "fail"),
-        on_invalid_options: @on_invalid,
+        on_invalid: Map.get(settings, "on_invalid", on_invalid_default()),
+        on_invalid_options: on_invalid_options(),
         rows: rows(settings),
         side: side(settings),
         outputs: Validate.outputs(),

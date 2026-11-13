@@ -58,6 +58,17 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   @impl true
   defdelegate tenant_var_value(kind, name, scope, opts), to: TenantVars, as: :value
 
+  # The one place a plugin gets a secret's value: a field declared
+  # `reveal: true` (`Plugin.Secret.reveal/3`), which wraps it.
+  @impl true
+  def reveal_secret(name, context) do
+    case TenantVars.secret_value(name, WireSecrets.scope(Map.get(context, :tenant_id))) do
+      {:ok, value} -> {:ok, value}
+      :unknown -> {:error, "variable {{secret.#{name}}} is not defined"}
+      {:error, message} -> {:error, message}
+    end
+  end
+
   @impl true
   def read_timeout_ms(nil), do: Defaults.pool_defaults()[:read_timeout_ms]
   def read_timeout_ms(tenant_id), do: Settings.get_pool_setting(tenant_id, :read_timeout_ms)

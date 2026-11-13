@@ -280,20 +280,23 @@ The Set step is written so (`Plugins.Set`).
 
 A step asks something of the rest of the exchange with `directives` in
 its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
-keys are atoms, those `CallAdapter.directive_keys/0` lists, sixteen:
+keys are atoms, those `CallAdapter.directive_keys/0` lists, seventeen:
 Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
 `protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
 `record_exchange`, `record_execution`, `response_decompression`,
 `send_server_timing`, `pipeline_calls_send_traceparent`, the four
 redaction lists `redact_headers`, `redact_query_params`,
 `redact_request_body`, `redact_response_body`, and `error_detail`) and
-`authorization_renewal`, which `Provisional.Credentials` hands Authorize.
+`authorization_renewal`, which `Provisional.Credentials` hands Authorize,
+and `plugin_settings`, the values Configuration's `plugins` key sets for
+other plugins (<<plugin-sdk-settings-by-match>>).
 `CallAdapter` checks the keys only, and that the step runs in the request
 head (`context.phase` is `:request`): directives anywhere else fail
 `invalid_result`. It passes them on as the phase's `directives`, which
 the runner merges across the steps
 (xref:index.adoc#interception[Interception]): the last step to set a key
-wins, and the redaction lists are unioned. Configuration, Authorize and
+wins, the redaction lists are unioned, and `plugin_settings` merges per
+plugin and per key. Configuration, Authorize and
 Assert caller set them.
 
 [[plugin-sdk-call-outputs]]
@@ -673,6 +676,62 @@ and Circuit breaker steps hold, and the proxy's
 `holding_cache_test.exs` run holding plugins through the runner, the
 latter with `test/support/memo_cache_test_plugin.ex`, a cache written on
 the SDK alone.
+
+[[plugin-sdk-settings-by-match]]
+==== Settings by match
+
+A Configuration step may set a plugin's settings for the requests it
+matches. Which settings it may set is declared in `settings_schema/0`,
+with no callback of its own. `AlterneraProxy.Plugin.configurable_fields/1`
+answers with the top-level fields that qualify. A field is configurable
+unless it decides what the step does:
+
+* it has the role `:location`, `:target` or `:targets`; every location map
+  that `Location.schema_field/3` builds is `configurable: false`;
+* it is a directional plugin's `"direction"`;
+* the plugin marks it `configurable: false`: code, operations, rows, a
+  store's name, a header the step writes, an identity only the step
+  chooses.
+
+`configurable: :only` marks a field that only a Configuration step sets.
+`Plugin.configuration_only_keys/1` lists them, and `CallAdapter.init/2`
+refuses one that holds a value (`Plugin.empty_setting?/1`) on a step's
+stored settings. `CallAdapter.init_filled/2` is the same check without
+that refusal, for settings the runner has filled. Lists and maps are set
+and replaced whole.
+
+A `required` field that is configurable may be empty in the step.
+`init/1` accepts settings without it, so a step can be saved and
+prepared before anything fills it, and the field's absence reaches the
+opts as `nil`. A step that still lacks the field after the fill never
+runs.
+
+A field declared `reveal: true` may reference a secret that the step needs
+in-process, such as a signing key. `CallAdapter.extras/2` keeps those keys
+as `reveal_keys`, and `run/6` puts them in the context.
+`AlterneraProxy.Plugin.Secret.reveal/3` takes the context, the key and the
+setting's text: exactly one `{{secret.NAME}}` reference, stamped or not.
+It asks the host (`reveal_secret/2`) for the value and wraps it in a
+`%Plugin.Secret{}`. That struct's `Inspect` prints only the name and its
+`Jason.Encoder` raises, so no log line, crash report or output can carry
+the value. `Plugin.Secret.value/1` unwraps it where it is used. Revealing a
+key that is not declared raises `ArgumentError`. The test host reads the
+context's `:test_secrets`.
+
+The contract kit holds a plugin to all this with three tests:
+
+* settings the plugin accepts still pass `init/2` with each required
+  configurable field removed;
+* each configuration-only key is refused on the step;
+* filling each configurable field with `Test.sample_values/1` (every enum
+  value, both booleans, a range's ends, a plain text) leaves
+  `Test.prepared_facts/3` unchanged: the signature's direction, reads,
+  writes and `reads_any`, `calls/1` and `raises/1`.
+
+The last test is what keeps the compiled pipeline true: the runner fills
+a step at run time, but the pipeline was prepared on its stored settings.
+The phase tests skip settings that lack a required configurable field
+(`Test.configured?/2`), because the runner never runs such a step.
 
 [[plugin-sdk-modules]]
 === What a step builds on

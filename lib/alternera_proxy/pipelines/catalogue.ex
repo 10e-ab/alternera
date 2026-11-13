@@ -266,6 +266,12 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
     |> maybe_update(:secrecy, &Atom.to_string/1)
     |> maybe_update(:range, fn {min, max} -> %{min: min, max: max} end)
     |> maybe_update(:item, &item/1)
+    # A licence feature that gates this field alone; `configurable: :only`.
+    |> maybe_update(:feature, &Atom.to_string/1)
+    |> maybe_update(:configurable, fn
+      :only -> "only"
+      other -> other
+    end)
   end
 
   defp item(:string), do: "string"

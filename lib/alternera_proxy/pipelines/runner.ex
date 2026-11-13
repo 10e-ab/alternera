@@ -153,6 +153,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.Runner.Fill
   alias AlterneraProxy.Pipelines.Runner.Prepare
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Pipelines.SavedStepOutputs
@@ -1046,7 +1047,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @doc """
   Merges directives in order: the last to set a key wins, except the
   redaction lists, which are unioned, earlier entries first, without
-  duplicates.
+  duplicates, and `plugin_settings`, merged per plugin and per key, the
+  last to set a plugin's key winning (`Runner.Fill`).
   """
   @spec merge_directives([map()]) :: map()
   def merge_directives(list) when is_list(list),
@@ -1057,6 +1059,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
     Map.merge(earlier, later, fn
       key, earlier_list, later_list when key in @union_directive_keys ->
         Enum.uniq(earlier_list ++ later_list)
+
+      :plugin_settings, earlier_plugins, later_plugins ->
+        Map.merge(earlier_plugins, later_plugins, fn _id, earlier_values, later_values ->
+          Map.merge(earlier_values, later_values)
+        end)
 
       _key, _earlier_value, later_value ->
         later_value
@@ -4959,8 +4966,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # The step's plugin through its adapter (`Plugin.CallAdapter`): its own
   # opts, and beside them the adapter's data Prepare kept (`step.adapter`).
+  # A step a Configuration step may fill runs on its filled opts
+  # (`Runner.Fill`), or fails `not_configured` without them.
   defp run_plugin(step, phase, [arg, opts, context]) do
-    CallAdapter.run(step.module, phase, arg, opts, Map.get(step, :adapter), context)
+    case Fill.opts(step, opts, Map.get(context, :directives, %{})) do
+      {:ok, opts, adapter} -> CallAdapter.run(step.module, phase, arg, opts, adapter, context)
+      {:error, _type, _message} = failure -> failure
+    end
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
   end
@@ -5136,8 +5148,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # (`Plugin.UnresolvedVariableError`, raised wherever the plugin resolves
   # it) is the step's failure of type `unresolved_variable`, not a crash, as
   # in `run_plugin/3`.
-  defp stream_start(module, opts, context) do
-    CallAdapter.stream_init(module, opts, context)
+  defp stream_start(step, context) do
+    case Fill.opts(step, step.opts, Map.get(context, :directives, %{})) do
+      {:ok, opts, adapter} ->
+        CallAdapter.stream_init(step.module, opts, Map.put(context, :adapter, adapter))
+
+      {:error, _type, _message} = failure ->
+        failure
+    end
   rescue
     error in UnresolvedVariableError -> {:error, UnresolvedVariableError.type(), error.message}
   end
@@ -5968,7 +5986,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {us, {reductions, started}} =
           :timer.tc(fn ->
             Reductions.measure(fn ->
-              stream_start(step.module, step.opts, context)
+              stream_start(step, context)
             end)
           end)
 

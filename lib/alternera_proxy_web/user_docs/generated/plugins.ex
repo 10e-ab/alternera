@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
           type_label(field),
           if(field.required, do: "yes", else: "no"),
           values_cell(field),
-          location_cell(field.description)
+          location_cell(field.description) <> feature_note(field)
         ]
       end
     )
@@ -191,6 +191,12 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
   end
 
   defp only(_variant), do: ""
+
+  # A field gated on a licence feature of its own (Configuration's proxy keys).
+  defp feature_note(%{feature: feature}) when is_atom(feature) and not is_nil(feature),
+    do: " Needs the #{Markdown.code(feature)} licence feature."
+
+  defp feature_note(_field), do: ""
 
   # A location field's shape is printed once, under Locations.
   defp location_cell(description),

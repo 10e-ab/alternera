@@ -83,9 +83,10 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
   end
 
   describe "init/1" do
-    test "requires an audience and checks the rest" do
-      assert {:error, [message]} = AssertCaller.init(%{})
-      assert message =~ "audience is required"
+    test "leaves the audience to a Configuration step when empty and checks the rest" do
+      # Required, but configurable: the runner fails the step
+      # `not_configured` when it is still empty after the fill.
+      assert {:ok, %{audience: nil}} = AssertCaller.init(%{})
 
       assert {:ok, %{audience: "a", lifetime: 60, header: "alternera-caller", anonymous: :fail}} =
                AssertCaller.init(%{"audience" => " a "})

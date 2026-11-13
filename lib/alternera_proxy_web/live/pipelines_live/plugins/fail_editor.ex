@@ -24,7 +24,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Pipelines.Runner.Error, as: RunnerError
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
+  alias AlterneraProxy.Plugins.Fail
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -162,7 +164,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
               value={text(@values["status"])}
               min="100"
               max="599"
-              placeholder="(none)"
+              placeholder={ByMatch.placeholder(Fail, "status", fallback: "(none)")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -178,7 +180,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
             value={text(@values["message"])}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder={message_placeholder()}
+            placeholder={
+              ByMatch.placeholder(Fail, "message",
+                default: "failed on purpose",
+                fallback: message_placeholder()
+              )
+            }
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
@@ -193,7 +200,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
             value={text(@values["error_target"])}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder="(none) what the error is about: q, ${var.field}"
+            placeholder={
+              ByMatch.placeholder(Fail, "error_target",
+                fallback: "(none) what the error is about: q, ${var.field}"
+              )
+            }
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

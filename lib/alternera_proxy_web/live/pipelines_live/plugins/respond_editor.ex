@@ -37,8 +37,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
+  alias AlterneraProxy.Plugins.Respond
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -286,7 +288,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               value={text(@values["status"])}
               mode="template"
               suggestions={@template_suggestions}
-              placeholder="200"
+              placeholder={ByMatch.placeholder(Respond, "status", default: "200")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -301,7 +303,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               value={text(@values["content_type"])}
               mode="template"
               suggestions={@content_types}
-              placeholder="application/json"
+              placeholder={
+                ByMatch.placeholder(Respond, "content_type",
+                  example: "application/json",
+                  fallback: "application/json"
+                )
+              }
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -323,7 +330,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               <.icon name="hero-plus" class="w-3 h-3" /> Add header
             </button>
           </div>
-          <p :if={@headers == []} class="text-xs text-gray-500 dark:text-gray-300">No headers.</p>
+          <p
+            :if={@headers == [] and not ByMatch.configurable?(Respond, "headers")}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            No headers.
+          </p>
+          <ByMatch.empty_hint
+            id={"#{@prefix}-headers-by-match"}
+            plugin={Respond}
+            key="headers"
+            value={@headers}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          />
           <div
             :for={{header, row} <- Enum.with_index(@headers)}
             id={"#{@prefix}-header-#{row}"}
@@ -443,7 +462,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
             data-labelled-by={"#{@prefix}-body-label"}
             data-read-only={to_string(@read_only)}
             data-format-error={"#{@prefix}-body-format-error"}
-            placeholder={body_placeholder()}
+            placeholder={ByMatch.placeholder(Respond, "body", fallback: body_placeholder())}
             class={[@input_class, "font-mono text-xs"]}
           >{Phoenix.HTML.Form.normalize_value("textarea", text(@values["body"]))}</textarea>
           <p

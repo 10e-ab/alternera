@@ -279,28 +279,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       :ok
     end
 
-    test "starts off, stored as no key", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    # A Configuration step may set it, so it is a select whose first
+    # choice leaves the key out (`Plugin.Editor.ByMatch`).
+    test "starts From Configuration, stored as no key", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
       view = trace_step(conn, pipeline)
 
-      assert has_element?(view, "##{@card}-authorize[type='checkbox']")
-      refute has_element?(view, "##{@card}-authorize[checked]")
+      assert has_element?(
+               view,
+               "##{@card}-authorize option[value=''][selected]",
+               "From Configuration (off)"
+             )
+
       refute Map.has_key?(saved_settings(view, pipeline, tenant), "authorize")
     end
 
-    test "ticked stores authorize: true", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    test "On stores authorize: true", %{conn: conn, tenant: tenant, pipeline: pipeline} do
       view = trace_step(conn, pipeline)
 
       type_into(view, "#{@card}-authorize", "true")
-      assert has_element?(view, "##{@card}-authorize[checked]")
+      assert has_element?(view, "##{@card}-authorize option[value='true'][selected]")
       assert saved_settings(view, pipeline, tenant)["authorize"] == true
     end
 
-    test "unticked again removes the key", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    test "Off stores authorize: false, so it beats Configuration", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      view = trace_step(conn, pipeline)
+
+      type_into(view, "#{@card}-authorize", "false")
+      assert has_element?(view, "##{@card}-authorize option[value='false'][selected]")
+      assert saved_settings(view, pipeline, tenant)["authorize"] == false
+    end
+
+    test "From Configuration again removes the key", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
       view = trace_step(conn, pipeline)
 
       type_into(view, "#{@card}-authorize", "true")
-      type_into(view, "#{@card}-authorize", "false")
-      refute has_element?(view, "##{@card}-authorize[checked]")
+      type_into(view, "#{@card}-authorize", "")
       refute Map.has_key?(saved_settings(view, pipeline, tenant), "authorize")
     end
   end
@@ -327,21 +352,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       settings
     end
 
-    test "starts as the tenant's setting, stored as no key", %{
+    test "starts From Configuration, stored as no key", %{
       conn: conn,
       tenant: tenant,
       pipeline: pipeline
     } do
       view = trace_step(conn, pipeline)
 
-      assert has_element?(view, "##{@card}-trace-context option[value='tenant'][selected]")
+      assert has_element?(
+               view,
+               "##{@card}-trace-context option[value=''][selected]",
+               "From Configuration (as the tenant's setting)"
+             )
+
+      assert has_element?(view, "##{@card}-trace-context option[value='tenant']")
       assert has_element?(view, "##{@card}-trace-context option[value='send']", "Always")
       assert has_element?(view, "##{@card}-trace-context option[value='off']", "Never")
       refute Map.has_key?(saved_settings(view, pipeline, tenant), "trace_context")
     end
 
     # Saving navigates away, so each choice is saved from a view of its own.
-    for {label, value} <- [{"Always", "send"}, {"Never", "off"}] do
+    for {label, value} <- [{"Always", "send"}, {"Never", "off"}, {"tenant's setting", "tenant"}] do
       test "#{label} stores #{value}", %{conn: conn, tenant: tenant, pipeline: pipeline} do
         view = trace_step(conn, pipeline)
 
@@ -356,7 +387,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       end
     end
 
-    test "back to the tenant's setting removes the key", %{
+    test "back to From Configuration removes the key", %{
       conn: conn,
       tenant: tenant,
       pipeline: pipeline
@@ -364,8 +395,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       view = trace_step(conn, pipeline)
 
       type_into(view, "#{@card}-trace-context", "send")
-      type_into(view, "#{@card}-trace-context", "tenant")
-      assert has_element?(view, "##{@card}-trace-context option[value='tenant'][selected]")
+      type_into(view, "#{@card}-trace-context", "")
+      assert has_element?(view, "##{@card}-trace-context option[value=''][selected]")
       refute Map.has_key?(saved_settings(view, pipeline, tenant), "trace_context")
     end
 
@@ -598,5 +629,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
 
     refute has_element?(view, "#pipeline-preview [data-would-call]", bot.id)
     refute_received {:called, _call}
+  end
+
+  describe "From Configuration" do
+    setup %{tenant: tenant} do
+      granted(tenant, "Configured bot")
+      :ok
+    end
+
+    test "an empty URL says a Configuration step must set it", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "request")
+
+      type_into(view, "#{@card}-url", "")
+
+      assert has_element?(
+               view,
+               "##{@card}-url[placeholder='From Configuration, e.g. https://api.example.com/v2']"
+             )
+
+      assert has_element?(view, "##{@card}-url-by-match", "a Configuration step must set it")
+
+      type_into(view, "#{@card}-url", "https://api.example.test/items")
+      refute has_element?(view, "##{@card}-url-by-match")
+    end
+
+    test "the method's first choice leaves it out", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      view = trace_step(conn, pipeline)
+
+      assert has_element?(view, "##{@card}-method option[value='']", "From Configuration (GET)")
+      type_into(view, "#{@card}-method", "")
+      assert has_element?(view, "##{@card}-method option[value=''][selected]")
+      assert has_element?(view, "##{@card}-headers-by-match", "may set them")
+
+      refute Map.has_key?(saved_settings(view, pipeline, tenant), "method")
+    end
   end
 end

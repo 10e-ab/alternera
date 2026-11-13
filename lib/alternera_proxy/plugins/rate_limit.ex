@@ -55,8 +55,10 @@ defmodule AlterneraProxy.Plugins.RateLimit do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
     with :ok <- known_keys(settings),
-         {:ok, requests} <- integer(settings, "requests", 1, @max_requests, true),
-         {:ok, per_seconds} <- integer(settings, "per_seconds", 1, @max_per_seconds, true),
+         # Required, but a Configuration step may fill them: the runner
+         # fails the step `not_configured` when they are still empty.
+         {:ok, requests} <- integer(settings, "requests", 1, @max_requests, false),
+         {:ok, per_seconds} <- integer(settings, "per_seconds", 1, @max_per_seconds, false),
          {:ok, burst} <- integer(settings, "burst", 1, @max_requests, false),
          {:ok, key} <- key(Map.get(settings, "key")) do
       {:ok,

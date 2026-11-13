@@ -7,7 +7,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
   **Header** (`Alternera-Caller` when blank; it suggests the common
   request headers the step may write, `AssertCaller.reserved_header?/1`
   leaving out the rest) and **Anonymous caller**, a
-  segmented Fail / Skip.
+  segmented From Configuration / Fail / Skip. While a Configuration step
+  may set a field (`Plugin.Editor.ByMatch`), its empty input says "From
+  Configuration", an empty Audience says the Configuration step must set
+  it, and the first segment leaves Anonymous caller out; Fail is then
+  stored so the step's own choice wins.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
@@ -15,7 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
   Every text field reports as it is typed (`change`, `_target` naming it)
   and is kept as typed: a lifetime that is not a number, or a header that
   is not a header name, is refused by the plugin's `init/1` on save. Blank
-  fields, and Anonymous caller on Fail (the default), are left out of the
+  fields, and Anonymous caller on From Configuration, are left out of the
   settings, which go to the pipeline editor with
   `PipelinesLive.Editor.notify_step_settings_changed/2`.
   """
@@ -24,6 +28,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
   alias AlterneraProxy.Plugins.AssertCaller
   alias AlterneraProxyWeb.PipelinesLive.Editor
@@ -38,7 +43,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
   @keys ~w(audience lifetime_seconds header anonymous)
 
   @anonymous_options [{"fail", "Fail"}, {"skip", "Skip"}]
-  @anonymous_values Enum.map(@anonymous_options, &elem(&1, 0))
+  # "" is the choice that leaves the key out, for a Configuration step to
+  # set (`ByMatch`); offered only while the field is configurable.
+  @anonymous_values ["" | Enum.map(@anonymous_options, &elem(&1, 0))]
 
   @input_class "alternera-input-sm w-full"
 
@@ -83,8 +90,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
       when value in @anonymous_values do
     settings = settings(socket.assigns.settings)
 
+    # Without a Configuration choice, Fail is the default and stored as
+    # nothing; with one, Fail is stored so the step's own choice wins.
     settings =
-      if value == "fail",
+      if value == "" or (value == "fail" and not anonymous_by_match?()),
         do: Map.delete(settings, "anonymous"),
         else: Map.put(settings, "anonymous", value)
 
@@ -145,8 +154,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
   defp text(value) when is_binary(value), do: value
   defp text(value), do: to_string(value)
 
-  defp anonymous(%{"anonymous" => "skip"}), do: "skip"
-  defp anonymous(_values), do: "fail"
+  defp anonymous(%{"anonymous" => value}) when value in ["fail", "skip"], do: value
+  defp anonymous(_values), do: if(anonymous_by_match?(), do: "", else: "fail")
+
+  defp anonymous_by_match?, do: ByMatch.configurable?(AssertCaller, "anonymous")
+
+  defp anonymous_options do
+    case ByMatch.choice_label(AssertCaller, "anonymous", "fail") do
+      nil -> @anonymous_options
+      label -> [{"", label} | @anonymous_options]
+    end
+  end
 
   @impl true
   def render(assigns) do
@@ -155,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
         values: settings(assigns.settings),
         input_class: @input_class,
         header_names: header_names(),
-        anonymous_options: @anonymous_options
+        anonymous_options: anonymous_options()
       )
 
     ~H"""
@@ -174,8 +192,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
             id={"#{@prefix}-audience"}
             name={"#{@prefix}-audience"}
             value={text(@values["audience"])}
-            placeholder="orders-service"
-            required
+            placeholder={ByMatch.placeholder(AssertCaller, "audience", example: "orders-service")}
+            required={not ByMatch.configurable?(AssertCaller, "audience")}
             maxlength="500"
             autocomplete="off"
             spellcheck="false"
@@ -187,6 +205,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
           <p class={help_class()}>
             What the upstream calls itself: the token's aud, which it checks.
           </p>
+          <ByMatch.note
+            id={"#{@prefix}-audience-by-match"}
+            plugin={AssertCaller}
+            key="audience"
+            value={@values["audience"]}
+          />
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -198,7 +222,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
               value={text(@values["lifetime_seconds"])}
               min="5"
               max="3600"
-              placeholder="60"
+              placeholder={ByMatch.placeholder(AssertCaller, "lifetime_seconds", default: "60")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -233,7 +257,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
             <button
               :for={{value, label} <- @anonymous_options}
               type="button"
-              id={"#{@prefix}-anonymous-#{value}"}
+              id={"#{@prefix}-anonymous-#{if value == "", do: "configuration", else: value}"}
               role="radio"
               aria-checked={to_string(anonymous(@values) == value)}
               disabled={@read_only}
@@ -256,6 +280,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   defp anonymous_help("skip"),
     do: "A request with no signed-in caller goes on without the header."
+
+  defp anonymous_help(""),
+    do:
+      "As a Configuration step for these requests sets it, else Fail: a request with no signed-in caller fails the step with unauthenticated (401)."
 
   defp anonymous_help(_fail),
     do: "A request with no signed-in caller fails the step with unauthenticated (401)."

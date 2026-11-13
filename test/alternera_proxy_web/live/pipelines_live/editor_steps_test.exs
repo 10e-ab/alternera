@@ -664,17 +664,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       :ok
     end
 
-    test "Configuration is absent from the picker", %{conn: conn, tenant: tenant} do
+    # The step is in every edition; only its proxy keys are licensed.
+    test "Configuration is in the picker", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
-      refute has_element?(view, "#pipeline-add-step-before option[value='configuration']")
+      assert has_element?(view, "#pipeline-add-step-before option[value='configuration']")
     end
 
-    test "a stored Configuration step is shown read-only and kept by a save", %{
+    test "a stored Configuration step's proxy keys are read-only and kept by a save", %{
       conn: conn,
       tenant: tenant
     } do
@@ -686,8 +687,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert has_element?(view, "#pipeline-step-before-0[data-plugin='configuration']")
       assert has_element?(view, "#pipeline-step-before-0-unlicensed")
-      refute has_element?(view, "#pipeline-step-before-0 [data-step-editor='configuration']")
-      refute has_element?(view, "#pipeline-step-before-0-timeout-ms")
+      assert has_element?(view, "#pipeline-step-before-0 [data-step-editor='configuration']")
+      assert has_element?(view, "fieldset#pipeline-step-before-0-proxy-settings[disabled]")
+      assert has_element?(view, "#pipeline-step-before-0-timeout-ms[value='2000']")
       assert has_element?(view, "#pipeline-step-before-0-remove")
 
       save(view, pipeline)

@@ -408,6 +408,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
       Settings.direction_field(),
       %{
         key: "rewrites",
+        configurable: false,
         type: :list,
         required: false,
         description:

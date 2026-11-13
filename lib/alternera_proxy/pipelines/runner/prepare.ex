@@ -48,6 +48,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Fill
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
@@ -1245,6 +1246,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
               else: needs
 
           refs = var_refs(module, settings)
+          # What a Configuration step may fill in at run time (`Runner.Fill`):
+          # a filled value may reference the tenant's variables, so such a
+          # step loads them and counts its secret parts as unknown.
+          fill = Fill.prepare(module, settings)
 
           %{
             plugin: id,
@@ -1285,12 +1290,14 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # which its plugin says for every step (`tenant_vars: true`) or
             # its signature for this one (a script that names `tenant`).
             tenant_vars?:
-              not TenantVars.none?(refs) or optional_flag.(:tenant_vars?) or
+              fill != nil or not TenantVars.none?(refs) or optional_flag.(:tenant_vars?) or
                 signature_tenant_vars?(adapter),
             # The parts of the exchange the step can leave a stamped secret
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
-            secret_parts: SecretParts.of(id, settings, ctx.direction, refs),
+            secret_parts:
+              SecretParts.of(id, settings, ctx.direction, if(fill, do: :unknown, else: refs)),
+            fill: fill,
             # The construct the step is (`Pipelines.Constructs`), which the
             # runner runs itself (`Runner`'s `call_step/3`), or nil.
             construct: construct

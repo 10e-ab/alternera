@@ -194,6 +194,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
            }
   end
 
+  # A Configuration step may set create_if_missing, so it is a select whose
+  # first choice leaves it out; Off is stored and wins (`Editor.ByMatch`).
+  test "create if missing: From Configuration, Off stored", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    set(view, "store", "counters")
+    set(view, "key", "hits")
+    set(view, "operation", "update")
+    set(view, "mode", "increment")
+
+    assert has_element?(
+             view,
+             "##{@card}-create-if-missing option[selected][value='']",
+             "From Configuration (off)"
+           )
+
+    assert has_element?(view, "##{@card}-by[placeholder='From Configuration, else 1']")
+
+    set(view, "create-if-missing", "false")
+    save(view, ctx.pipeline)
+
+    assert [%{"settings" => settings}] = request_steps(ctx)
+    assert settings["create_if_missing"] == false
+  end
+
   test "an update replace from a location, and a delete", ctx do
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
     add_step(view)

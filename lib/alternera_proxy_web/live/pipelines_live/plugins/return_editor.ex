@@ -22,8 +22,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
+  alias AlterneraProxy.Plugins.Return
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -183,7 +185,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
             value={@value}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder={value_placeholder()}
+            placeholder={ByMatch.placeholder(Return, "value", fallback: value_placeholder())}
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

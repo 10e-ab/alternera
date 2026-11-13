@@ -348,21 +348,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       assert settings["timeout_ms"] == 2000
     end
 
-    test "unlicensed: the step's form is hidden and a save keeps the step", %{
-      conn: conn,
-      tenant: tenant,
-      pipeline: pipeline,
-      step: step
-    } do
+    test "unlicensed: the proxy keys are read-only under a licence note and a save keeps the step",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, step: step} do
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
       try do
-        {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
-        refute html =~ "configuration_plugin"
-        refute has_element?(view, "#pipeline-step-before-0-retry-policy")
-        refute has_element?(view, "#pipeline-step-before-0-timeout-ms")
         assert has_element?(view, "#pipeline-step-before-0-unlicensed")
+        assert has_element?(view, "fieldset#pipeline-step-before-0-proxy-settings[disabled]")
+
+        assert has_element?(
+                 view,
+                 "#pipeline-step-before-0-retry-policy option[value='safe'][selected]"
+               )
+
+        assert has_element?(view, "#pipeline-step-before-0-plugin-add")
 
         view
         |> form("form[phx-submit='save']", %{

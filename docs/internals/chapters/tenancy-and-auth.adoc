@@ -1166,11 +1166,13 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   active.
 
 | `configuration_plugin`
-| The Configuration plugin. `Pipelines.Changes.ValidateSections` refuses a
-  new or changed Configuration step while the feature is off, and the
-  pipelines runner skips a stored one as `:unlicensed` on every request,
-  so a lapse stops the overrides at once while the steps stay stored and
-  removable (<<interception>>).
+| The Configuration step's proxy keys, each a schema field with
+  `feature: :configuration_plugin`; the step and its `plugins` key are in
+  every edition. `Pipelines.Changes.ValidateSections` (through
+  `Pipelines.FlowCheck`) refuses a new or changed proxy key while the
+  feature is off, and `Plugins.Configuration.call/3` passes on only the
+  other plugins' settings, so a lapse stops the overrides at once while
+  the stored values stay and can be removed (<<interception>>).
 
 | `compiled_proxy_users`
 | Pinning a proxy user to pipeline, mock and spy versions. Clearing a pin is

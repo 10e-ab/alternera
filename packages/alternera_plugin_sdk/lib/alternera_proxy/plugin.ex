@@ -443,6 +443,34 @@ defmodule AlterneraProxy.Plugin do
   it is besides (a body, which may carry JavaScript's own `${…}`) is left
   out.
 
+  ## Settings by match
+
+  A Configuration step may set a plugin's settings for the requests it
+  matches (its `plugins` key): the runner fills a step's empty
+  configurable fields from the Configuration steps that ran before it, the
+  innermost winning, and runs `init/1` on the result. A top-level field
+  of `settings_schema/0` is configurable unless it decides what the step
+  does: a field with the role `:location`, `:target` or `:targets`, a
+  directional plugin's `"direction"`, and a field the plugin marks
+  `configurable: false` (code, operations, rows: what `init/1` turns into
+  structure) are not. `configurable: :only` is a field set only there,
+  hidden in the step editor and refused in a step's stored settings
+  (`Plugin.CallAdapter.init/2`), for a value a step should never hold,
+  such as an API key. A Configuration value for a `:template` field holds
+  literals and `{{NAME}}` / `{{secret.NAME}}` references, never a `${…}`.
+  A list or map is set and replaced whole. `configurable_fields/1` and
+  `configurable?/2` answer which.
+
+  A `required` field that is configurable may be empty in the step:
+  `init/1` must accept settings without it (the contract kit checks), and
+  the runner fails the step `not_configured` when it is still empty after
+  the fill, before `init/1` runs, so no plugin writes that message.
+
+  A field declared `reveal: true` may reference a secret the step needs
+  in-process (a signing key): `Plugin.Secret.reveal/3` resolves it through
+  the host into a `%Plugin.Secret{}` that no log line, crash report or
+  output can carry.
+
   ## The errors a step raises
 
   The optional `raises/1` lists, for the stored settings, the error
@@ -511,7 +539,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:timeout_ms) => pos_integer(),
           optional(:protocol_preference) => :http1 | :http2,
           optional(:spool_threshold_bytes) => pos_integer(),
-          optional(:large_body_recording) => :spill_to_file | :truncate
+          optional(:large_body_recording) => :spill_to_file | :truncate,
+          optional(:plugin_settings) => %{String.t() => %{String.t() => term()}}
         }
 
   @typedoc "Locations a step writes (see \"The exchange\")."
@@ -611,6 +640,18 @@ defmodule AlterneraProxy.Plugin do
     * `item` — what a `:list` holds: `:string`, objects told apart by
       one key (`t:schema_variants/0`), or objects all of one shape
       (`%{fields: [schema_field]}`).
+    * `role` — what the value means to the exchange (`Plugin.Signature`).
+    * `configurable` — whether a Configuration step may set the field for
+      the requests it matches (see "Settings by match"): absent for the
+      default, `false` for never, `:only` for only there.
+    * `reveal` — whether the step may read the secret the field references
+      in-process (`Plugin.Secret.reveal/3`).
+    * `feature` — a licence feature of the proxy's that gates this field
+      alone, for a plugin usable in every edition with some settings that
+      are not (Configuration's proxy keys). Without the feature a step
+      being written may not set the field (a stored step's value may
+      stay), the editor shows it read-only, and the plugin's `call/3`
+      leaves its value unapplied. `feature:` on the plugin gates all of it.
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -620,7 +661,11 @@ defmodule AlterneraProxy.Plugin do
           optional(:values) => [String.t()],
           optional(:aliases) => %{String.t() => String.t()},
           optional(:range) => {integer(), integer()},
-          optional(:item) => :string | schema_variants() | %{fields: [schema_field()]}
+          optional(:item) => :string | schema_variants() | %{fields: [schema_field()]},
+          optional(:role) => :location | :target | :targets | :template,
+          optional(:configurable) => false | :only,
+          optional(:reveal) => boolean(),
+          optional(:feature) => atom()
         }
 
   @typedoc """
@@ -905,6 +950,41 @@ defmodule AlterneraProxy.Plugin do
       do: CallAdapter.streams(module, opts),
       else: {:holds, "not streamable"}
   end
+
+  @signature_roles [:location, :target, :targets]
+
+  @doc """
+  The top-level fields of `module`'s `settings_schema/0` a Configuration
+  step may set (see "Settings by match"), in schema order.
+  """
+  @spec configurable_fields(module()) :: [schema_field()]
+  def configurable_fields(module) do
+    directional? = Map.get(module.__plugin__(), :directional, false)
+
+    Enum.filter(module.settings_schema(), fn field ->
+      Map.get(field, :configurable) != false and
+        Map.get(field, :role) not in @signature_roles and
+        not (directional? and field.key == "direction")
+    end)
+  end
+
+  @doc "Whether a Configuration step may set `key` of `module`'s settings."
+  @spec configurable?(module(), String.t()) :: boolean()
+  def configurable?(module, key),
+    do: Enum.any?(configurable_fields(module), &(&1.key == key))
+
+  @doc "The keys of `module`'s settings set only by a Configuration step (`configurable: :only`)."
+  @spec configuration_only_keys(module()) :: [String.t()]
+  def configuration_only_keys(module),
+    do: for(%{configurable: :only, key: key} <- module.settings_schema(), do: key)
+
+  @doc """
+  Whether a setting's value counts as not set: absent (`nil`), `""`, `[]`
+  or `%{}`. The runner fills such a configurable field, and a required one
+  still empty after the fill fails the step `not_configured`.
+  """
+  @spec empty_setting?(term()) :: boolean()
+  def empty_setting?(value), do: value in [nil, "", [], %{}]
 
   @max_content_type_bytes 256
 

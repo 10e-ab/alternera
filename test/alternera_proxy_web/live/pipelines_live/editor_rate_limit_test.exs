@@ -96,8 +96,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
       assert has_element?(view, "label[for='#{@card}-#{suffix}']", label)
     end
 
-    assert has_element?(view, "##{@card}-burst[placeholder='(Requests)']")
-    assert has_element?(view, "##{@card}-key[placeholder='${caller.key}']")
+    assert has_element?(view, "##{@card}-requests[placeholder='From Configuration, e.g. 10']")
+    assert has_element?(view, "##{@card}-burst[placeholder='From Configuration, else Requests']")
+
+    assert has_element?(
+             view,
+             "##{@card}-key[placeholder='From Configuration, else ${caller.key}']"
+           )
   end
 
   test "every field is saved as the plugin reads it", %{

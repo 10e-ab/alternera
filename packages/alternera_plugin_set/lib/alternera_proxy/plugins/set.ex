@@ -364,6 +364,7 @@ defmodule AlterneraProxy.Plugins.Set do
     [
       %{
         key: "values",
+        configurable: false,
         type: :list,
         required: true,
         description:

@@ -18,8 +18,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
       **Only if absent** (`if_absent`).
     * update: **Mode** (`mode`): replace and merge take a value or from
       as put does, increment takes **By** (`by`, a number); increment and
-      merge take **Create if missing** (`create_if_missing`) with an
-      **Initial** value (`initial`, JSON when it parses, else text), and
+      merge take **Create if missing** (`create_if_missing`; a select of
+      From Configuration / On / Off while a Configuration step may set it,
+      `ByMatch`) with an **Initial** value (`initial`, JSON when it parses, else text), and
       every mode a TTL.
     * delete: nothing more.
     * invalidate: no store and no key; **Cache** (`cache`, the id of a
@@ -47,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Pipelines.StoreRefs
+  alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
@@ -391,6 +393,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   defp change(socket, settings, "create-if-missing", "true"),
     do: put_settings(socket, Map.put(settings, "create_if_missing", true))
 
+  # The select's Off, while a Configuration step may set it: stored, so the
+  # step's own choice wins. The checkbox's unchecked "false" drops the key.
+  defp change(socket, settings, "create-if-missing", "false") do
+    if ByMatch.configurable?(StorePlugin, "create_if_missing"),
+      do:
+        put_settings(
+          socket,
+          settings |> Map.put("create_if_missing", false) |> Map.delete("initial")
+        ),
+      else: put_settings(socket, Map.drop(settings, ["create_if_missing", "initial"]))
+  end
+
+  # The select's From Configuration: left out; Initial stays for it.
+  defp change(socket, settings, "create-if-missing", ""),
+    do: put_settings(socket, Map.delete(settings, "create_if_missing"))
+
   defp change(socket, settings, "create-if-missing", _unchecked),
     do: put_settings(socket, Map.drop(settings, ["create_if_missing", "initial"]))
 
@@ -576,6 +594,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
   # -- render -----------------------------------------------------------------
 
+  # The select's value while a Configuration step may set it: "" leaves it
+  # to that step.
+  defp create_if_missing_value(true), do: "true"
+  defp create_if_missing_value(false), do: "false"
+  defp create_if_missing_value(_absent), do: ""
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -604,6 +628,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
         initial: field_text(settings["initial"]),
         if_absent: settings["if_absent"] == true,
         create_if_missing: settings["create_if_missing"] == true,
+        create_by_match: ByMatch.configurable?(StorePlugin, "create_if_missing"),
+        create_if_missing_value: create_if_missing_value(settings["create_if_missing"]),
         cache: field_text(settings["cache"]),
         cache_select?: is_list(assigns.cache_ids) and assigns.cache_ids != [],
         cache_options: cache_options(assigns.cache_ids || [], settings["cache"]),
@@ -672,7 +698,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             name={"#{@prefix}-key"}
             label="Key"
             value={@key}
-            placeholder="${path}"
+            placeholder={ByMatch.placeholder(StorePlugin, "key", example: "${path}")}
             autocomplete="off"
             spellcheck="false"
             phx-change="change"
@@ -692,7 +718,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
               name={"#{@prefix}-prefix"}
               label="Key prefix"
               value={@list_prefix}
-              placeholder="every key"
+              placeholder={ByMatch.placeholder(StorePlugin, "prefix", default: "every key")}
               autocomplete="off"
               spellcheck="false"
               phx-change="change"
@@ -709,7 +735,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             label="Limit"
             value={@limit}
             min="1"
-            placeholder="100"
+            placeholder={ByMatch.placeholder(StorePlugin, "limit", default: "100")}
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
@@ -857,9 +883,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
               value={@value}
               rows="3"
               placeholder={
-                if(@value_as_now == "json",
-                  do: ~s({"seen": true}),
-                  else: "a template: ${input.name}, ${steps.id.body}, ${var.name}"
+                ByMatch.placeholder(StorePlugin, "value",
+                  fallback:
+                    if(@value_as_now == "json",
+                      do: ~s({"seen": true}),
+                      else: "a template: ${input.name}, ${steps.id.body}, ${var.name}"
+                    )
                 )
               }
               spellcheck="false"
@@ -900,7 +929,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             name={"#{@prefix}-by"}
             label="By"
             value={@by}
-            placeholder="1"
+            placeholder={ByMatch.placeholder(StorePlugin, "by", default: "1")}
             inputmode="decimal"
             autocomplete="off"
             phx-change="change"
@@ -912,7 +941,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
         </div>
 
         <div :if={@operation == "update" and @mode in ~w(increment merge)} class="space-y-2">
+          <%!-- A Configuration step may set it (`ByMatch`): a select whose
+               first choice leaves it out, in place of the checkbox. --%>
           <.store_field
+            :if={@create_by_match}
+            type="select"
+            id={"#{@prefix}-create-if-missing"}
+            name={"#{@prefix}-create-if-missing"}
+            label="Create if missing"
+            options={[
+              {ByMatch.choice_label(StorePlugin, "create_if_missing", "off"), ""},
+              {"On", "true"},
+              {"Off", "false"}
+            ]}
+            value={@create_if_missing_value}
+            phx-change="change"
+            phx-target={@myself}
+            disabled={@read_only}
+            class={@select_class}
+          />
+          <.store_field
+            :if={not @create_by_match}
             type="checkbox"
             id={"#{@prefix}-create-if-missing"}
             name={"#{@prefix}-create-if-missing"}
@@ -924,13 +973,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             class={@checkbox_class}
           />
           <.store_field
-            :if={@create_if_missing}
+            :if={@create_if_missing or (@create_by_match and @create_if_missing_value == "")}
             type="text"
             id={"#{@prefix}-initial"}
             name={"#{@prefix}-initial"}
             label="Initial"
             value={@initial}
-            placeholder={if(@mode == "merge", do: "{}", else: "0")}
+            placeholder={
+              ByMatch.placeholder(StorePlugin, "initial",
+                default: if(@mode == "merge", do: "{}", else: "0")
+              )
+            }
             autocomplete="off"
             spellcheck="false"
             phx-change="change"
@@ -950,7 +1003,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
               label="TTL (seconds)"
               value={@ttl}
               min="0"
-              placeholder={if(@operation == "put", do: "store default", else: "keep current")}
+              placeholder={
+                ByMatch.placeholder(StorePlugin, "ttl",
+                  default: if(@operation == "put", do: "store default", else: "keep current")
+                )
+              }
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}

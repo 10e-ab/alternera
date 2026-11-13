@@ -69,6 +69,36 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   def licensed?(module),
     do: Constructs.module?(module) or PluginRegistry.licensed?(module)
 
+  @doc """
+  The fields of the kind's `settings_schema/0` gated on a licence feature
+  of their own (`feature:` on the field) that this installation lacks, as
+  `{key, feature}`: Configuration's proxy keys without
+  `:configuration_plugin`. A construct has none.
+  """
+  @spec unlicensed_fields(module()) :: [{String.t(), atom()}]
+  def unlicensed_fields(module) do
+    if Constructs.module?(module) do
+      []
+    else
+      for %{key: key, feature: feature} <- module.settings_schema(),
+          not AlterneraProxy.Licensing.feature_enabled?(feature),
+          do: {key, feature}
+    end
+  end
+
+  @doc """
+  The values `settings` give the kind's unlicensed fields
+  (`unlicensed_fields/1`), empty ones (`Plugin.empty_setting?/1`) left out.
+  """
+  @spec unlicensed_values(module(), map()) :: %{String.t() => term()}
+  def unlicensed_values(module, settings) when is_map(settings) do
+    for {key, _feature} <- unlicensed_fields(module),
+        value = Map.get(settings, key),
+        not Plugin.empty_setting?(value),
+        into: %{},
+        do: {key, value}
+  end
+
   @doc "Whether a step of the kind may stand on `side` (its `sides/0`)."
   @spec allowed_in?(module(), atom() | String.t()) :: boolean()
   def allowed_in?(module, side), do: PluginRegistry.allowed_in?(module, side)

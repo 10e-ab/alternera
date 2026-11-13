@@ -3881,13 +3881,20 @@ defmodule AlterneraProxy.ExportImport.Importer do
     |> Node.steps_in()
   end
 
-  # A step is kept when licensing covers its plugin and, when it references
-  # tenant variables (`Pipelines.TenantVars`), the `variables` feature.
+  # A step is kept when licensing covers its plugin and every field it sets
+  # that has a licence feature of its own (Configuration's proxy keys) and,
+  # when it references tenant variables (`Pipelines.TenantVars`), the
+  # `variables` feature.
   defp licensed_step?(step) do
     case StepKinds.fetch(to_string(Node.step_kind(step))) do
-      {:ok, plugin} -> StepKinds.licensed?(plugin) and variables_licensed?(step)
+      {:ok, plugin} ->
+        StepKinds.licensed?(plugin) and
+          StepKinds.unlicensed_values(plugin, Node.settings(step)) == %{} and
+          variables_licensed?(step)
+
       # An unknown plugin is kept (`pipeline_import_opts/1`).
-      :error -> true
+      :error ->
+        true
     end
   end
 

@@ -115,7 +115,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :redact_request_body,
     :redact_response_body,
     :error_detail,
-    :authorization_renewal
+    :authorization_renewal,
+    :plugin_settings
   ]
 
   @doc "What a step that refuses does with a refusal: fail, or skip to After."
@@ -160,7 +161,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           | %{
               required(:signature) => Signature.t(),
               optional(:on_refusal) => String.t(),
-              optional(:targets) => [Targets.row()]
+              optional(:targets) => [Targets.row()],
+              optional(:reveal_keys) => [String.t()]
             }
 
   @doc "Whether the plugin's steps hold something for the rest of the exchange (`leave/3`)."
@@ -181,8 +183,24 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
       %{signature: module.__signature__(rest), on_refusal: on_refusal}
       |> with_targets(module, rest)
+      |> with_reveal(module)
     else
-      with_targets(%{signature: module.__signature__(settings)}, module, settings)
+      %{signature: module.__signature__(settings)}
+      |> with_targets(module, settings)
+      |> with_reveal(module)
+    end
+  end
+
+  # The keys `Plugin.Secret.reveal/3` may reveal, for the context.
+  defp with_reveal_keys(context, %{reveal_keys: keys}) when is_map(context),
+    do: Map.put(context, :reveal_keys, keys)
+
+  defp with_reveal_keys(context, _extras), do: context
+
+  defp with_reveal(extras, module) do
+    case for(%{reveal: true, key: key} <- module.settings_schema(), do: key) do
+      [] -> extras
+      keys -> Map.put(extras, :reveal_keys, keys)
     end
   end
 
@@ -208,11 +226,24 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc """
   The plugin's `init/1` over the settings without the model's own keys,
-  those checked here: what a host that validates settings calls in place
-  of `init/1`.
+  those checked here: what a host that validates stored settings calls in
+  place of `init/1`. A key the schema declares `configurable: :only` is
+  refused: only a Configuration step sets it (`Plugin.configurable_fields/1`).
   """
   @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
   def init(module, settings) do
+    case configuration_only_errors(module, settings) do
+      [] -> init_filled(module, settings)
+      errors -> {:error, errors}
+    end
+  end
+
+  @doc """
+  `init/2` over settings the runner filled from Configuration steps, which
+  may hold the keys only a Configuration step sets.
+  """
+  @spec init_filled(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
+  def init_filled(module, settings) do
     if refuses?(module) do
       {on_refusal, rest} = pop_on_refusal(settings)
 
@@ -225,6 +256,14 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       module.init(settings)
     end
   end
+
+  defp configuration_only_errors(module, settings) when is_map(settings) do
+    for key <- Plugin.configuration_only_keys(module),
+        not Plugin.empty_setting?(Map.get(settings, key)),
+        do: "#{key} is set only in a Configuration step, not on the step"
+  end
+
+  defp configuration_only_errors(_module, _settings), do: []
 
   @doc "A refusing plugin's `load/1`: `init/2`, in `load/1`'s form."
   @spec load(module(), term()) :: {:ok, term(), [map()]} | {:error, [String.t()]}
@@ -276,6 +315,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @spec run(module(), atom(), term(), term(), extras(), map()) :: term()
   def run(module, phase, arg, opts, extras, context) do
     extras = extras || extras(module, %{})
+    context = with_reveal_keys(context, extras)
 
     if phase in [:request, :response],
       do: head(module, arg, opts, extras, context),

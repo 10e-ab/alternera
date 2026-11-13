@@ -652,6 +652,7 @@ defmodule AlterneraProxy.Plugins.Store do
     [
       %{
         key: "operation",
+        configurable: false,
         type: :enum,
         required: true,
         values: @operations,
@@ -660,6 +661,7 @@ defmodule AlterneraProxy.Plugins.Store do
       },
       %{
         key: "store",
+        configurable: false,
         type: :string,
         required: false,
         description:
@@ -667,6 +669,7 @@ defmodule AlterneraProxy.Plugins.Store do
       },
       %{
         key: "cache",
+        configurable: false,
         type: :string,
         required: false,
         description:
@@ -674,6 +677,7 @@ defmodule AlterneraProxy.Plugins.Store do
       },
       %{
         key: "inputs",
+        configurable: false,
         type: :map,
         required: false,
         description:
@@ -707,6 +711,8 @@ defmodule AlterneraProxy.Plugins.Store do
       |> Map.put(:role, :location),
       %{
         key: "default",
+        # It changes what the step reads, which the signature holds.
+        configurable: false,
         type: :string,
         role: :template,
         secrecy: :plain,
@@ -725,6 +731,8 @@ defmodule AlterneraProxy.Plugins.Store do
       },
       %{
         key: "if_absent",
+        # A fill would change what the step reads or writes.
+        configurable: false,
         type: :boolean,
         required: false,
         description:
@@ -732,6 +740,7 @@ defmodule AlterneraProxy.Plugins.Store do
       },
       %{
         key: "mode",
+        configurable: false,
         type: :enum,
         required: false,
         values: @modes,

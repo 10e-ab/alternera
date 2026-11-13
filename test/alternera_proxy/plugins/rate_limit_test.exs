@@ -63,7 +63,9 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
                  "key" => "${var.tenant}"
                })
 
-      assert {:error, ["requests is required"]} = RateLimit.init(%{"per_seconds" => 1})
+      # Required, but configurable: the runner fails the step
+      # `not_configured` when it is still empty after the fill.
+      assert {:ok, %{rate: %{requests: nil}}} = RateLimit.init(%{"per_seconds" => 1})
       assert {:error, [_]} = RateLimit.init(%{"requests" => 0, "per_seconds" => 1})
       assert {:error, [_]} = RateLimit.init(%{"requests" => 1, "per_seconds" => 3601})
 
