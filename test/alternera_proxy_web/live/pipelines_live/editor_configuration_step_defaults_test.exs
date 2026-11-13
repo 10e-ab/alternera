@@ -155,6 +155,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationStepDefaultsTest do
     assert has_element?(view, "#{modal}-tick-on-old[checked]")
     assert has_element?(view, "#{modal}-tick-on-none[checked]")
     refute has_element?(view, "#{modal}-tick-own[checked]")
+    # Only a ticked step's value is struck through and given its new one.
+    assert has_element?(view, "#{modal}-step-on-old .line-through")
+    refute has_element?(view, "#{modal}-becomes-on-old", "stays")
+    refute has_element?(view, "#{modal}-step-own .line-through")
+    assert has_element?(view, "#{modal}-becomes-own", "stays")
     assert has_element?(view, "#{modal}-tests", "no tests")
 
     view |> element("#{modal}-apply") |> render_click()
@@ -167,5 +172,91 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationStepDefaultsTest do
     assert {"on-old", 2000} in timeouts
     assert {"on-none", 2000} in timeouts
     assert {"own", 50} in timeouts
+  end
+
+  describe "in the Text layout" do
+    defp text_layout(conn, pipeline) do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      view |> element("#pipeline-flow-layout-text") |> render_click()
+      view
+    end
+
+    defp current_text(view) do
+      view
+      |> element("#pipeline-text-source")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+    end
+
+    defp change_text(view, text) do
+      view |> element("#pipeline-text") |> render_hook("pipeline_text_change", %{"text" => text})
+    end
+
+    defp typed_step(text, source) do
+      String.replace(
+        text,
+        "implementation:",
+        "  - id: typed\n    plugin: fail\n    configuration:\n      message: #{source}\nimplementation:"
+      )
+    end
+
+    setup %{tenant: tenant} do
+      pipeline =
+        create_pipeline(tenant, [
+          config(%{
+            "fail" => %{"step_defaults" => %{"on_error" => "continue", "timeout_ms" => 4000}}
+          })
+        ])
+
+      {:ok, pipeline: pipeline}
+    end
+
+    test "a typed step's defaults come back into the text, and a change made before keeps them",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      view = text_layout(conn, pipeline)
+      typed = view |> current_text() |> typed_step("one")
+      refute typed =~ "message: one\n    timeout_ms"
+
+      change_text(view, typed)
+      assert_push_event(view, "pipeline_text:set", %{text: shown})
+      assert shown =~ "message: one\n    timeout_ms: 4000\n    on_error: continue"
+
+      # The browser drops a replacement while a change of its own waits: that
+      # change, still without the defaults, keeps them, and the text is
+      # replaced again.
+      change_text(view, String.replace(typed, "message: one", "message: two"))
+      assert_push_event(view, "pipeline_text:set", %{text: again})
+      assert again =~ "message: two\n    timeout_ms: 4000\n    on_error: continue"
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+      assert [_config, added] = stored_request(pipeline, tenant)
+      assert added["id"] == "typed"
+      assert added["timeout_ms"] == 4000
+      assert added["on_error"] == "continue"
+    end
+
+    test "once the text shows the defaults, taking them out of it takes them out", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      view = text_layout(conn, pipeline)
+      change_text(view, view |> current_text() |> typed_step("one"))
+      assert_push_event(view, "pipeline_text:set", %{text: shown})
+
+      # The text as the browser now holds it, then without the timeout.
+      change_text(view, shown)
+
+      change_text(
+        view,
+        String.replace(shown, "message: one\n    timeout_ms: 4000\n", "message: one\n")
+      )
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+      assert [_config, added] = stored_request(pipeline, tenant)
+      refute Map.has_key?(added, "timeout_ms")
+      assert added["on_error"] == "continue"
+    end
   end
 end

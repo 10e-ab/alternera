@@ -51,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxy.Plugins.Configuration.StepDefaults
   alias AlterneraProxyWeb.EditingTextMarks
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
@@ -186,10 +187,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
     case PipelineText.parse(text, names) do
       {:ok, fields} ->
-        doc = document_for(socket.assigns, fields)
+        read = document_for(socket.assigns, fields)
+        stamped = Map.get(socket.assigns, :text_stamped, MapSet.new())
+        doc = StepDefaults.stamp_ids(read, stamped)
+        behind? = doc != read
 
         socket =
           socket
+          |> assign(:text_stamped, if(behind?, do: stamped, else: MapSet.new()))
+          |> assign(:text_behind, behind?)
           |> assign(:text_typed, text)
           |> assign(:text_unreadable, false)
           |> SessionBridge.show_document(doc)
@@ -374,6 +380,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   end
 
   def push_marks(socket), do: socket
+
+  @doc """
+  After the editor's change went to the session (`SessionBridge`), which
+  wrote the pipeline's step defaults into the steps `ids` it inserted
+  (`Plugins.Configuration.StepDefaults`): the text is replaced with the
+  draft's, so it shows their On error and timeout. Without that, the next
+  change of the text, still without them, would take them out again.
+  Until the text holds them (the replacement is dropped while a change
+  of the browser's waits to go out), a change that arrives without them
+  gets them back (`handle/3`) and the text is replaced again. Nothing
+  outside text mode.
+  """
+  @spec show_stamped(Phoenix.LiveView.Socket.t(), [String.t()]) :: Phoenix.LiveView.Socket.t()
+  def show_stamped(%{assigns: %{text_mode: true} = assigns} = socket, ids) do
+    if ids == [] and not Map.get(assigns, :text_behind, false) do
+      socket
+    else
+      socket
+      |> assign(
+        :text_stamped,
+        MapSet.union(Map.get(assigns, :text_stamped, MapSet.new()), MapSet.new(ids))
+      )
+      |> assign(:text_behind, false)
+      |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text(assigns)})
+      |> assign(:text_typed, nil)
+      |> push_marks()
+    end
+  end
+
+  def show_stamped(socket, _ids), do: socket
 
   @doc """
   After a message of the editing session, given the session's document

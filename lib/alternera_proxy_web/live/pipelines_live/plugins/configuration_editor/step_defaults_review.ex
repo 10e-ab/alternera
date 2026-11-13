@@ -225,14 +225,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.StepDefaul
                 </td>
                 <td class="font-mono">{holder.id}</td>
                 <td>
-                  <span class="line-through decoration-gray-400">
+                  <%!-- Struck through only when Apply changes it: an unticked step keeps its value. --%>
+                  <span class={
+                    MapSet.member?(@ticked, holder.id) && "line-through decoration-gray-400"
+                  }>
                     {step_text(holder.node, holder.keys)}
                   </span>
                   <span :if={not holder.ticked} class="text-xs text-gray-500 dark:text-gray-300">
                     (its own)
                   </span>
                 </td>
-                <td>{new_text(@item, holder.keys)}</td>
+                <td id={"#{@id}-becomes-#{holder.id}"}>
+                  <%= if MapSet.member?(@ticked, holder.id) do %>
+                    {new_text(@item, holder.keys)}
+                  <% else %>
+                    <span class="text-gray-500 dark:text-gray-300">stays</span>
+                  <% end %>
+                </td>
               </tr>
             </tbody>
           </table>

@@ -152,6 +152,23 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaultsTest do
 
       assert StepDefaults.stamp_new(%{name: "x"}, stored) == %{name: "x"}
     end
+
+    test "stamp_ids/2 stamps the steps it names, from the pipeline's own defaults" do
+      pipeline = %{
+        "before" => [
+          config(defaults("fail", %{"timeout_ms" => 700})),
+          %{"id" => "named", "plugin" => "fail", "settings" => %{}},
+          %{"id" => "other", "plugin" => "fail", "settings" => %{}}
+        ]
+      }
+
+      assert %{"before" => [_config, named, other]} =
+               StepDefaults.stamp_ids(pipeline, MapSet.new(["named"]))
+
+      assert named["timeout_ms"] == 700
+      refute Map.has_key?(other, "timeout_ms")
+      assert StepDefaults.stamp_ids(pipeline, MapSet.new()) == pipeline
+    end
   end
 
   describe "the editing document" do
