@@ -4754,8 +4754,12 @@ callee's steps record their own inputs and writes.
 
 *Save warning.* `Changes.ValidateSections` warns about a store that the
 pipeline reads and that no pipeline of the tenant writes and no
-StoreConfig names (`Pipelines.StoreRefs`). It sees Store steps and
-literal names in Lua's `store.get`, `store.put` and `store.update`.
+StoreConfig names (`Pipelines.StoreRefs`). It sees Store steps,
+literal names in Lua's `store.get`, `store.put` and `store.update`, and
+a response cache (container or step) that names a `store`, which counts
+as writing it, so a step reading the cache's entries back is not warned
+about. The rename refactoring reads the same sites, so a cache's store
+is renamed with the rest.
 
 [[cache-container]]
 ==== The cache container

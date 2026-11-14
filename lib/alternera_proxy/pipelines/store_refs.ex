@@ -6,6 +6,8 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
   shows only as a key that is never found.
 
   A Store step's `get` and `list` read its `store`; `put` and `update` write it.
+  A response cache, container or step, that names a `store` writes it: its
+  entries are kept there, and a step may read them back.
   A Script step's Lua is scanned for `store.get("<name>"` (a read) and
   `store.put("<name>"` / `store.update("<name>"` (a write), with a literal
   name in either quote; a name built at run time is not seen, which can
@@ -58,7 +60,7 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
 
   defp list_sites(nodes, section, base) do
     for %{node: node} = entry <- Walk.list_nodes(nodes, section, base),
-        Node.type(node) == :step,
+        Node.type(node) in [:step, :cache],
         {name, form, role} <- step_sites(node),
         do: %Ref{
           kind: :store,
@@ -74,6 +76,20 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
   # A stored step has string keys, an editor's tree node atom keys for its
   # own fields (`Walk.field/2` reads either).
   defp step_sites(step) do
+    if Node.type(step) == :cache or StepAnalysis.response_cache_settings(step) != nil,
+      do: cache_sites(Walk.fetch_settings(step)),
+      else: plain_step_sites(step)
+  end
+
+  # A response cache, container or step, that names a store keeps its
+  # entries there: it writes the store (and reads its own entries back,
+  # which needs no other writer).
+  defp cache_sites(%{"store" => name}) when is_binary(name) and name != "",
+    do: [{name, :location, :write}]
+
+  defp cache_sites(_settings), do: []
+
+  defp plain_step_sites(step) do
     case {Walk.field(step, "plugin"), Walk.fetch_settings(step)} do
       {"store", %{"store" => name} = settings} when is_binary(name) ->
         case settings["operation"] do
