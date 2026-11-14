@@ -29,6 +29,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     {:ok, conn: log_in_user(conn, admin), tenant: tenant, admin: admin}
   end
 
+  # A new enabled pipeline is created with a response source.
+  defp add_upstream(view, flow \\ "#pipeline-flow") do
+    view
+    |> element(flow)
+    |> render_hook("flow_add_at", %{"list" => "implementation", "index" => "0"})
+
+    view |> element("#{flow}-add-upstream") |> render_click()
+  end
+
   defp set_meta(view, field, value) do
     view
     |> element("#pipeline-flow-pipeline-form")
@@ -44,8 +53,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     refute has_element?(view, "#pipeline-flow-edit-done")
     assert has_element?(view, "#pipeline-flow-mode-tests[disabled]")
     refute has_element?(view, "#pipeline-flow-open-editor")
-    # The forward proxy's default: Upstream.
-    assert has_element?(view, ~s|[data-flow-node="implementation/0"]|, "Upstream")
+    # A blank canvas: Implementation's + offers the response's source.
+    refute has_element?(view, ~s|[data-flow-node="implementation/0"]|)
+    render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+    assert has_element?(view, "#pipeline-flow-add-continue")
+    assert has_element?(view, "#pipeline-flow-add-upstream")
   end
 
   test "the bar names what to fix, and a refused Create marks the name", %{conn: conn} do
@@ -54,6 +66,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
 
     render_hook(view, "select_node", %{"path" => "pipeline"})
     render_click(view, "flow_set_host", %{"host_pattern" => "new.example.com"})
+    add_upstream(view)
+    render_hook(view, "select_node", %{"path" => "pipeline"})
 
     assert has_element?(view, "#pipeline-flow-edit-problems", "Name is required")
     refute has_element?(view, "#pipeline-flow-pipeline-form", "Name is required")
@@ -85,6 +99,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
 
     render_hook(view, "flow_add_at", %{"list" => "before", "index" => "0"})
     view |> element("#pipeline-flow-add-rewrite") |> render_click()
+    render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+    view |> element("#pipeline-flow-add-upstream") |> render_click()
 
     # A pipeline needs its host: the save check says so until it is set.
     view |> element("#pipeline-flow-edit-save") |> render_click()
@@ -104,6 +120,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     assert created.name == "Made in the flow"
     assert created.host_pattern == "made.example.com"
     assert [%{"plugin" => "rewrite"}] = created.before
+    assert [%{"type" => "upstream", "id" => "upstream"}] = created.implementation
+  end
+
+  test "Create waits for a response source, or for the pipeline to be disabled",
+       %{conn: conn, tenant: tenant} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+    set_meta(view, "name", "No source yet")
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    view
+    |> element("#pipeline-flow-match-host")
+    |> render_change(%{"host_pattern" => "no-source.example.com"})
+
+    assert has_element?(view, "#pipeline-flow-edit-problems", "Implementation is empty")
+
+    view |> element("#pipeline-flow-edit-save") |> render_click()
+    assert has_element?(view, "#pipeline-flow-edit-notice", "Implementation is empty")
+    assert Ash.read!(Pipeline, tenant: tenant.id, authorize?: false) == []
+
+    # Saved disabled, it may be built out before it runs.
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+    set_meta(view, "enabled", "false")
+    refute has_element?(view, "#pipeline-flow-edit-problems", "Implementation is empty")
+
+    assert {:error, {:live_redirect, %{to: "/pipelines/" <> rest}}} =
+             view |> element("#pipeline-flow-edit-save") |> render_click()
+
+    [id, "flow"] = String.split(rest, "/")
+    created = Ash.get!(Pipeline, id, tenant: tenant.id, authorize?: false)
+    assert {created.enabled, created.implementation} == {false, []}
   end
 
   test "Create says a pipeline under release control is not live yet",
@@ -119,6 +166,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     |> element("#pipeline-flow-match-host")
     |> render_change(%{"host_pattern" => "not-live.example.com"})
 
+    add_upstream(view)
     view |> element("#pipeline-flow-edit-save") |> render_click()
 
     assert {_path, %{"info" => "Pipeline created. It is not live until it is released."}} =
@@ -275,6 +323,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
 
       params = %{"pipeline" => %{"name" => "Made in Parallel", "host_pattern" => "p.example.com"}}
       view |> form("#pipeline-editor-form", params) |> render_change()
+
+      view
+      |> element("#pipeline-add-step-implementation")
+      |> render_change(%{
+        "_target" => ["add_step", "implementation"],
+        "add_step" => %{"implementation" => "upstream"}
+      })
+
       view |> form("#pipeline-editor-form", params) |> render_submit()
 
       {path, _flash} = assert_redirect(view)
@@ -295,7 +351,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_layout=text")
       assert has_element?(view, "#pipeline-flow-parallel-save", "Create")
 
-      edit_text(view, %{"name" => "Made in Text", "host_pattern" => "t.example.com"})
+      edit_text(view, %{
+        "name" => "Made in Text",
+        "host_pattern" => "t.example.com",
+        "implementation" => "[{type: upstream}]"
+      })
 
       view |> form("#pipeline-editor-form") |> render_submit()
 
@@ -556,6 +616,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
 
       params = %{"pipeline" => %{"name" => "Tab made", "host_pattern" => "tab.example.com"}}
       view |> form(form, params) |> render_change()
+
+      view
+      |> element("#{flow}-parallel [id$='pipeline-add-step-implementation']")
+      |> render_change(%{
+        "_target" => ["add_step", "implementation"],
+        "add_step" => %{"implementation" => "upstream"}
+      })
+
       assert has_element?(view, "#{flow}-parallel-save", "Create")
 
       view |> form(form, params) |> render_submit()
@@ -591,6 +659,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
       |> element("#{flow}-match-host")
       |> render_change(%{"host_pattern" => "tab.example.com"})
 
+      add_upstream(view, flow)
       view |> element("#{flow}-edit-save") |> render_click()
       render(view)
       render(view)

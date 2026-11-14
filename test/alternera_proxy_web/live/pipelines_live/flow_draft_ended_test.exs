@@ -43,6 +43,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
         Session.apply(pid, client, %{"type" => "set_meta", "field" => field, "value" => value})
     end
 
+    # A new pipeline is created with a response source (`Kinds.Pipeline`).
+    {:ok, _rev} =
+      Session.apply(pid, client, %{
+        "type" => "insert_node",
+        "list" => "implementation",
+        "index" => 0,
+        "node" => %{"type" => "upstream", "id" => "upstream"}
+      })
+
     assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(pid, client)
     wait_down(pid)
     to_string(id)
@@ -156,6 +165,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
 
       params = %{"pipeline" => %{"name" => "Mine", "host_pattern" => "mine.example.com"}}
       view |> form("#pipeline-editor-form", params) |> render_change()
+
+      view
+      |> element("#pipeline-add-step-implementation")
+      |> render_change(%{
+        "_target" => ["add_step", "implementation"],
+        "add_step" => %{"implementation" => "upstream"}
+      })
+
       view |> form("#pipeline-editor-form", params) |> render_submit()
 
       {_path, flash} = assert_redirect(view)
@@ -331,7 +348,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
       end
     end
 
-    test "a tab hidden past the idle timeout joins again, with the defaults",
+    test "a tab hidden past the idle timeout joins again, on a blank draft",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, key, document_id, flow} = new_tab(conn)
       hide(view, tenant, admin, key)
@@ -344,7 +361,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
       assert has_element?(view, flow)
       pid = Sessions.lookup(session)
       assert is_pid(pid)
-      assert Session.snapshot(pid).document["implementation"] != []
+      # A new session: a blank pipeline's, with no step in any section.
+      # (Its defaults match `Editing.Document.new/1`'s, so they cannot tell
+      # a seeded draft from an unseeded one.)
+      document = Session.snapshot(pid).document
+      assert Enum.all?(~w(before implementation after on_error), &(document[&1] == []))
     end
 
     test "the own Create on the canvas makes one pipeline and no other's notice",
@@ -355,6 +376,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
       set_name(view, flow, "Mine")
       view |> element(flow) |> render_hook("select_node", %{"path" => "match"})
       view |> element("#{flow}-match-host") |> render_change(%{"host_pattern" => "m.example.com"})
+
+      view
+      |> element(flow)
+      |> render_hook("flow_add_at", %{"list" => "implementation", "index" => "0"})
+
+      view |> element("#{flow}-add-upstream") |> render_click()
       view |> element("#{flow}-edit-save") |> render_click()
       render(view)
       render(view)

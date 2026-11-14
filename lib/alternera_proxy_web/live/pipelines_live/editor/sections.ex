@@ -56,11 +56,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   pivot plugins are offered in no other picker, and the pivot never
   leaves Implementation (`EditorTree.move/4`).
 
-  A new pipeline starts with `Flow.default_sections/1` for where its
-  requests come in: the page gives `[Upstream]` (no host yet: the forward
-  proxy's) or the exchange's door's, and while its sections are a
-  default left as it was (`Flow.default?/1`) it follows the host pattern
-  typed (`Events`' `follow_host_default/3`).
+  A blank new pipeline starts with an empty Implementation
+  (`PipelineEditorHost.blank_pipeline/1`), whose picker offers Continue,
+  Upstream and own steps; one made from an exchange starts with that
+  door's default (`Flow.default_implementation/1`). Typing the host
+  pattern changes no section.
 
   ## The tree
 

@@ -1112,7 +1112,7 @@ defmodule AlterneraProxy.Editing.Session do
   # `context`, the action's changeset context (the tests editor names the
   # source a masked value is restored from, `RestoreMaskedWrites`).
   defp save(state, client, opts) do
-    case kind_of(state).refuse_save(state.document) do
+    case kind_of(state).refuse_save(state.document, state.stored) do
       :ok ->
         if new_document?(state),
           do: create(state, client, opts),

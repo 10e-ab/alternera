@@ -228,24 +228,6 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
     end
   end
 
-  describe "defaults" do
-    test "default_sections/1 by site" do
-      assert %{"implementation" => [%{"type" => "upstream"}], "before" => [], "after" => []} =
-               Flow.default_sections(:forward)
-
-      assert %{"implementation" => [%{"type" => "continue"}]} = Flow.default_sections(:reverse)
-      assert %{"implementation" => []} = Flow.default_sections(:answer_only)
-    end
-
-    test "default?/1 tells an untouched default from edited sections" do
-      assert Flow.default?(Flow.default_sections(:forward))
-      assert Flow.default?(%{})
-      refute Flow.default?(sections([step("a")], [upstream()], []))
-      refute Flow.default?(sections([], [continue()], []))
-      refute Flow.default?(sections([], [step("x", "script")], []))
-    end
-  end
-
   describe "side_of/2" do
     test "names the side a top-level node stands on" do
       pipeline = sections([step("a")], [continue()], [step("c")])

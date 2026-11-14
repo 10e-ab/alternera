@@ -1092,7 +1092,157 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
       assert ids(draft_document(key)["before"]) == ["rw", "tf"]
       assert has_element?(view, "#pipeline-flow-edit-notice", "stays where it is")
-      refute has_element?(view, "#pipeline-flow-details-arrange")
+
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+      refute has_element?(view, "#pipeline-flow-details-move-earlier")
+      refute has_element?(view, "#pipeline-flow-details-move-later")
+    end
+
+    test "Remove takes the response's source out; Implementation's + adds Continue instead",
+         %{conn: conn, pipeline: pipeline, key: key, tenant: tenant} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      view |> element("#pipeline-flow-details-remove") |> render_click()
+
+      assert draft_document(key)["implementation"] == []
+      assert has_element?(view, ~s|[data-flow-slot][data-list="implementation"]|)
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+      assert has_element?(view, "#pipeline-flow-add-pivots")
+      assert has_element?(view, "#pipeline-flow-add-plugins")
+
+      view |> element("#pipeline-flow-add-continue") |> render_click()
+
+      assert [%{"type" => "continue", "id" => "continue"}] =
+               draft_document(key)["implementation"]
+
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+      assert [%{"type" => "continue"}] = stored(tenant, pipeline).implementation
+    end
+
+    test "with the response's source removed, own steps make the response",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "flow_remove", %{"path" => "implementation/0"})
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+      view |> element("#pipeline-flow-add-store") |> render_click()
+
+      assert [%{"plugin" => "store"}] = draft_document(key)["implementation"]
+
+      # Beside own steps no pivot is offered.
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "1"})
+      refute has_element?(view, "#pipeline-flow-add-pivots")
+      refute has_element?(view, "#pipeline-flow-add-continue")
+    end
+
+    defp set_implementation(pipeline, tenant, implementation, attrs \\ %{}) do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        Map.put(attrs, :implementation, implementation),
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+    end
+
+    defp cached_upstream do
+      %{
+        "id" => "cache-1",
+        "type" => "around",
+        "plugin" => "response_cache",
+        "settings" => %{},
+        "steps" => [%{"id" => "upstream", "type" => "upstream"}]
+      }
+    end
+
+    test "Remove on an Upstream in a response cache takes the cache along",
+         %{conn: conn, pipeline: pipeline, key: key, tenant: tenant} do
+      set_implementation(pipeline, tenant, [cached_upstream()])
+
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "implementation/0/cache/0"})
+
+      assert view
+             |> element("#pipeline-flow-details-remove")
+             |> render()
+             |> String.contains?("response cache around it")
+
+      view |> element("#pipeline-flow-details-remove") |> render_click()
+
+      assert draft_document(key)["implementation"] == []
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+      assert has_element?(view, "#pipeline-flow-add-continue")
+      assert has_element?(view, "#pipeline-flow-add-upstream")
+    end
+
+    test "an empty response cache offers Upstream, not Continue",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "flow_remove", %{"path" => "implementation/0"})
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+      view |> element("#pipeline-flow-add-container-cache") |> render_click()
+
+      assert [%{"plugin" => "response_cache", "steps" => []}] =
+               draft_document(key)["implementation"]
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation/0/cache", "index" => "0"})
+      assert has_element?(view, "#pipeline-flow-add-upstream")
+      refute has_element?(view, "#pipeline-flow-add-continue")
+
+      render_hook(view, "flow_add", %{"picked" => "continue"})
+      assert [%{"steps" => []}] = draft_document(key)["implementation"]
+
+      render_hook(view, "flow_add", %{"picked" => "upstream"})
+
+      assert [%{"steps" => [%{"type" => "upstream", "id" => "upstream"}]}] =
+               draft_document(key)["implementation"]
+    end
+
+    test "a pivot removed from its Try is added back inside the Try, by its kind's id",
+         %{conn: conn, pipeline: pipeline, key: key, tenant: tenant} do
+      set_implementation(pipeline, tenant, [
+        %{
+          "id" => "guard",
+          "type" => "try",
+          "steps" => [%{"id" => "upstream", "type" => "upstream"}],
+          "catches" => [%{"errors" => [], "when" => [], "steps" => [], "then" => "propagate"}]
+        }
+      ])
+
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "flow_remove", %{"path" => "implementation/0/try/0"})
+      assert [%{"id" => "guard", "steps" => []}] = draft_document(key)["implementation"]
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation/0/try", "index" => "0"})
+      assert has_element?(view, "#pipeline-flow-add-continue")
+      view |> element("#pipeline-flow-add-continue") |> render_click()
+
+      assert [%{"id" => "guard", "steps" => [%{"type" => "continue", "id" => "continue"}]}] =
+               draft_document(key)["implementation"]
+    end
+
+    test "Upstream is not offered while the host reaches only an answer-only site",
+         %{conn: conn, pipeline: pipeline, key: key, tenant: tenant} do
+      AlterneraProxy.ReverseProxyTestHelpers.set_tenant_reverse_proxy!(tenant, true)
+
+      AlterneraProxy.ReverseProxyTestHelpers.create_reverse_site!(tenant,
+        hostname: pipeline.host_pattern,
+        answer_only: true
+      )
+
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "flow_remove", %{"path" => "implementation/0"})
+
+      render_hook(view, "flow_add_at", %{"list" => "implementation", "index" => "0"})
+      assert has_element?(view, "#pipeline-flow-add-continue")
+      refute has_element?(view, "#pipeline-flow-add-upstream")
+
+      render_hook(view, "flow_add", %{"picked" => "upstream"})
+      assert draft_document(key)["implementation"] == []
     end
 
     test "nothing is added beside the response's source", %{

@@ -441,6 +441,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       assert has_element?(view, "#pipeline-editor-save", "Save")
 
       view
+      |> element("#pipeline-add-step-implementation")
+      |> render_change(%{
+        "_target" => ["add_step", "implementation"],
+        "add_step" => %{"implementation" => "upstream"}
+      })
+
+      view
       |> element("#pipeline-editor-form")
       |> render_submit(valid_pipeline_params("Brand New"))
 

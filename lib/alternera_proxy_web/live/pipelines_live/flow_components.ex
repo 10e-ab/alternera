@@ -3611,6 +3611,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         rows: rows,
         blocks: blocks,
         position: FlowEditing.position(assigns.flow, assigns.node.path),
+        removable?: FlowEditing.removable?(assigns.flow, assigns.node.path),
+        in_response_cache?:
+          assigns.node.pivot? and
+            FlowEditing.response_cache_of(assigns.flow, assigns.node.path) != nil,
         save_errors: FlowEditing.save_errors(assigns.flow, assigns.node)
       )
 
@@ -3680,9 +3684,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </span>
         </div>
         <%!-- Edit mode (`FlowEditing`): the keyboard's way to move a step,
-             beside dragging it on the canvas, and Remove. --%>
-        <div :if={@position} id={"#{@id}-details-arrange"} class="mt-2 flex flex-wrap gap-1.5">
+             beside dragging it on the canvas, and Remove. The step the
+             response comes from does not move, but Remove takes it out,
+             so Implementation's picker can add another or own steps. --%>
+        <div
+          :if={@position || @removable?}
+          id={"#{@id}-details-arrange"}
+          class="mt-2 flex flex-wrap gap-1.5"
+        >
           <button
+            :if={@position}
             type="button"
             id={"#{@id}-details-move-earlier"}
             phx-click="flow_move_by"
@@ -3695,6 +3706,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             <.icon name="hero-arrow-left" class="w-3.5 h-3.5 mr-1" /> Move earlier
           </button>
           <button
+            :if={@position}
             type="button"
             id={"#{@id}-details-move-later"}
             phx-click="flow_move_by"
@@ -3708,15 +3720,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </button>
           <span class="flex-1"></span>
           <button
+            :if={@removable?}
             type="button"
             id={"#{@id}-details-remove"}
             phx-click="flow_remove"
             phx-value-path={@node.path}
             phx-target={@target}
             data-confirm={
-              if @node.kind == :step,
-                do: "Remove this step from the draft?",
-                else: "Remove this #{@node.name} and every step in it from the draft?"
+              cond do
+                @node.kind == :step and @node.pivot? and @in_response_cache? ->
+                  "Remove #{@node.name} and the response cache around it from the draft? Implementation's + then adds Continue, Upstream or the pipeline's own steps."
+
+                @node.kind == :step and @node.pivot? ->
+                  "Remove #{@node.name} from the draft? Implementation's + then adds Continue, Upstream or the pipeline's own steps."
+
+                @node.kind == :step ->
+                  "Remove this step from the draft?"
+
+                true ->
+                  "Remove this #{@node.name} and every step in it from the draft?"
+              end
             }
             class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >

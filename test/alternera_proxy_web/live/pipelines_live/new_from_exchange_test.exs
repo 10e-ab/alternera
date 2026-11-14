@@ -174,8 +174,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
           assert has_element?(view, "#pipeline-editor-save", "Save")
           refute has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
           refute has_element?(view, "#pipeline-condition-item_0")
-          assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
-          refute has_element?(view, "#pipeline-step-implementation-1")
+          # The blank pipeline: an empty Implementation.
+          refute has_element?(view, "#pipeline-step-implementation-0")
         end)
 
       assert log =~ "[PipelinesLive] Failed to load exchange"

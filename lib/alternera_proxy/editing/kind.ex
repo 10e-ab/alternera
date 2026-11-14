@@ -31,8 +31,12 @@ defmodule AlterneraProxy.Editing.Kind do
   """
   @callback update_attrs(document(), base :: document()) :: map()
 
-  @doc "Checks a save would make before the action runs; `:ok` or the action-shaped error."
-  @callback refuse_save(document()) :: :ok | {:error, term()}
+  @doc """
+  Checks a save would make before the action runs, on the draft and the
+  stored record it saves over (nil for a new one); `:ok` or the
+  action-shaped error.
+  """
+  @callback refuse_save(document(), stored :: struct() | nil) :: :ok | {:error, term()}
 
   @doc "Whether `error` is the action's stale-write refusal."
   @callback stale?(term()) :: boolean()

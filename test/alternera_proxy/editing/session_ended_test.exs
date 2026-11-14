@@ -27,6 +27,15 @@ defmodule AlterneraProxy.Editing.SessionEndedTest do
       {:ok, _rev} =
         Session.apply(session, client, %{"type" => "set_meta", "field" => field, "value" => value})
     end
+
+    # An enabled pipeline is created with a response source (`Kinds.Pipeline`).
+    {:ok, _rev} =
+      Session.apply(session, client, %{
+        "type" => "insert_node",
+        "list" => "implementation",
+        "index" => 0,
+        "node" => %{"type" => "upstream", "id" => "upstream"}
+      })
   end
 
   defp stopped(session) do

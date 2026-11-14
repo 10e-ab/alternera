@@ -549,11 +549,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSessionTest do
 
       {:ok, agent_id, snap} = Session.join(session, agent, lease: true)
 
-      {:ok, %{results: [:applied]}} =
+      {:ok, %{results: [:applied, :applied]}} =
         Session.apply_many(
           session,
           agent_id,
-          [%{"type" => "set_meta", "field" => "host_pattern", "value" => "agent.example.com"}],
+          [
+            %{"type" => "set_meta", "field" => "host_pattern", "value" => "agent.example.com"},
+            %{
+              "type" => "insert_node",
+              "list" => "implementation",
+              "index" => 0,
+              "node" => %{"type" => "upstream", "id" => "upstream"}
+            }
+          ],
           snap.rev
         )
 

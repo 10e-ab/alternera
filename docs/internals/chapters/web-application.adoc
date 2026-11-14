@@ -864,7 +864,16 @@ lane, and an index) and turn it into an `insert_node`, `move_node` or
 is its own list path, a lane the innermost container's id and its
 branch's or catch's `_eid`, which only the session's document carries.
 A list holding the response's source (`pivot_list?`) takes no add or
-drop, and that step does not move. Dragging is the `FlowCanvas` hook's:
+drop, and that step does not move, but `FlowEditing.remove/3` takes it
+out (`removable?/2` shows Remove in its details), an Upstream in a
+response cache with the cache (`response_cache_of/2`). The picker then
+offers the pivots `FlowEditing.offered_pivots/2` gives: the editor's own
+rules, `EditorTree.pivot_place/1` and `pivot_fits?/3` on the drawn
+Implementation, with the place's key turned into the list the flow
+draws. They are worked out when the place is picked (`FlowState`'s
+`add@` selection keeps them), not on each render, since the site
+(`SiteUpstream.site/3`) is a database read; `add/3` checks again and
+gives a pivot its kind as id unless a step has it. Dragging is the `FlowCanvas` hook's:
 in edit mode a `data-flow-draggable` node is picked up instead of
 panning, and letting go over a `data-flow-slot` pushes `flow_move`.
 Each node `FlowGraph` builds carries what it does with context itself
@@ -1675,7 +1684,7 @@ pipeline's hears `"pipelines:<tenant_id>"`; a destroy also drops the draft
 save check of a test runs only checks without side effects (building a
 `Test` changeset writes a large body to a file): the host pattern, and
 each response header row's name, which also refuses the save
-(`Kinds.Test.refuse_save/1`). An `editing_session_open` refusal of
+(`Kinds.Test.refuse_save/2`). An `editing_session_open` refusal of
 `update_test` and `update_pipeline` comes from `Mcp.DraftGuard`, and the
 MCP editing tools take `kind: "test"`, cutting a body over 64 KiB from
 their results.

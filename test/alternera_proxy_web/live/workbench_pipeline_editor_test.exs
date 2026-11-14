@@ -469,6 +469,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       settle(view, ctx.tenant, new_key)
 
       view
+      |> element("[id$='pipeline-add-step-implementation']")
+      |> render_change(%{
+        "_target" => ["add_step", "implementation"],
+        "add_step" => %{"implementation" => "upstream"}
+      })
+
+      view
       |> form("#p0-pipeline-editor-form", %{
         "pipeline" => %{"host_pattern" => "brand.example.com"}
       })

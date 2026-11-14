@@ -768,7 +768,7 @@ priority pipelines also apply: a Continue lets the next matched
 pipeline run inside this one, an Upstream or own steps end the matched
 set (<<pipeline-nesting>>). A pipeline created without an
 `implementation` (`Changes.DefaultFlow` on `create`, the MCP
-`create_pipeline`, the editor's new pipeline) gets
+`create_pipeline`) gets
 `Flow.default_implementation/1` for where its host comes in,
 `Pipelines.SiteUpstream.site/3`: `:forward` (no reverse-site hostname
 matches; also no tenant, no host yet, or a database error) gives
@@ -778,17 +778,18 @@ matches; also no tenant, no host yet, or a database error) gives
 `changeset.defaults`, which is how the change tells an omitted
 `implementation` from an explicit `[]`. A pipeline seeded from an
 exchange (`PipelineFromExchange.seed/2`) takes the exchange's
-`direction` instead of its host for the forward/reverse half, and the
-editor starts a new pipeline with `Flow.default_sections/1` and
-re-derives its Implementation from each host pattern typed while the
-sections are still a default left as it was (`Flow.default?/1`: Before,
-After and On error empty, the Implementation empty or one pivot with
-its default id) and are the default of the host typed before
-(`PipelinesLive.Editor.follow_host_default/3`). A pivot the user put in
-by hand is another host's default but not that one, so a Continue
-chosen in place of the forward proxy's Upstream stays when a host is
-typed after it. A seeded pipeline whose direction gave it another
-default than its host would keeps its sections the same way. `Flow.split/1` gives the runner's view, `%{request:,
+`direction` instead of its host for the forward/reverse half. The
+editor's blank pipeline (`PipelineEditorHost.blank_pipeline/1`, the
+flow's too) starts with an empty Implementation and saves it as given,
+so the user picks Continue, Upstream or own steps; typing the host
+pattern only reads the site again for the pickers
+(`Editor.Events`' `follow_host_site/3`). An editing session does not
+create an enabled pipeline whose Implementation has no pivot and no step
+that makes a response (`Editing.Kinds.Pipeline.refuse_save/2`, and its
+`validate/3` lists it among what to fix): it would fail every request it
+matches with `no_response`. A saved pipeline keeps `FlowCheck`'s warning
+for the same case, and the resource's `create` action itself does not
+refuse it. `Flow.split/1` gives the runner's view, `%{request:,
 pivot: %{kind:, id:, in_try:}, own:, response:}`: Before, the pivot (or
 nil), the Implementation's own steps when it holds no pivot, and After.
 The sections and On error are trees of nodes

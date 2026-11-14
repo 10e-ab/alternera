@@ -16,8 +16,11 @@ defmodule AlterneraProxy.Editing.Kinds.Pipeline do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxy.Testing.PipelineTests
+  alias Ash.Error.Changes.InvalidAttribute
+  alias Ash.Error.Invalid
 
   @impl true
   def resource, do: Pipeline
@@ -33,18 +36,51 @@ defmodule AlterneraProxy.Editing.Kinds.Pipeline do
 
   @impl true
   def validate(document, stored, tenant_id) do
-    document
-    |> Document.to_stored()
+    stored_doc = Document.to_stored(document)
+
+    stored_doc
     |> Validation.validate(tenant_id: tenant_id, pipeline: stored)
     |> Map.fetch!(:errors)
     |> Enum.group_by(&(&1.node || &1.field || "pipeline"), & &1.message)
+    |> put_no_source(stored_doc, stored)
   end
+
+  # A new pipeline starts with an empty Implementation
+  # (`PipelineEditorHost.blank_pipeline/1`). Created enabled with nothing
+  # there that makes the response, it would fail every request it matches
+  # (`no_response`), so it is not created until a source is picked or it
+  # is saved disabled. A saved pipeline keeps `FlowCheck`'s warning only.
+  @no_source "Implementation is empty: pick Continue, Upstream or steps that make the response, or save it disabled"
+
+  defp put_no_source(errors, stored_doc, stored) do
+    if no_source?(stored_doc, stored),
+      do: Map.update(errors, "implementation", [@no_source], &(&1 ++ [@no_source])),
+      else: errors
+  end
+
+  defp no_source?(stored_doc, nil) do
+    implementation = Map.get(stored_doc, :implementation) || []
+
+    Map.get(stored_doc, :enabled) != false and Flow.pivot_kind(implementation) == nil and
+      not Runner.produces_response?(implementation)
+  end
+
+  defp no_source?(_stored_doc, _stored), do: false
 
   @impl true
   def update_attrs(document, _base), do: Document.to_stored(document)
 
   @impl true
-  def refuse_save(_document), do: :ok
+  def refuse_save(document, stored) do
+    if no_source?(Document.to_stored(document), stored) do
+      {:error,
+       Invalid.exception(
+         errors: [InvalidAttribute.exception(field: :implementation, message: @no_source)]
+       )}
+    else
+      :ok
+    end
+  end
 
   @impl true
   def stale?(%AlterneraProxy.Pipelines.Errors.StalePipeline{}), do: true

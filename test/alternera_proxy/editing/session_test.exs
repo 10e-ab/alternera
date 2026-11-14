@@ -664,6 +664,14 @@ defmodule AlterneraProxy.Editing.SessionTest do
       "value" => "new.example.com"
     })
 
+    # An enabled pipeline is created with a response source (`Kinds.Pipeline`).
+    Session.apply(session, client, %{
+      "type" => "insert_node",
+      "list" => "implementation",
+      "index" => 0,
+      "node" => %{"type" => "upstream", "id" => "upstream"}
+    })
+
     assert {:ok, %{created: true, pipeline_id: id}} = Session.commit(session, client)
     assert_receive {:DOWN, ^ref, :process, _, :normal}
 

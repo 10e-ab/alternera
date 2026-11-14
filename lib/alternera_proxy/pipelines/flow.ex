@@ -134,8 +134,9 @@ defmodule AlterneraProxy.Pipelines.Flow do
   end
 
   @doc """
-  The Implementation a new pipeline starts with, by where its requests
-  come in (`Pipelines.SiteUpstream.site/3`):
+  The Implementation a pipeline created without one starts with (the
+  API's and the MCP tools' create, a pipeline made from an exchange; the
+  editor's blank pipeline starts empty), by where its requests come in (`Pipelines.SiteUpstream.site/3`):
 
     * `:forward` (the forward proxy): `[Upstream]`. The first matching
       pipeline answers for the request, as with Continue Processing off,
@@ -149,39 +150,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
   def default_implementation(:reverse), do: [pivot_node("continue")]
   def default_implementation(:answer_only), do: []
 
-  @doc "The sections a new pipeline starts with (`default_implementation/1`, the others empty)."
-  @spec default_sections(SiteUpstream.site()) :: %{String.t() => [map()]}
-  def default_sections(site),
-    do: %{
-      "before" => [],
-      "implementation" => default_implementation(site),
-      "after" => [],
-      "on_error" => []
-    }
-
   defp pivot_node(kind), do: Node.new_step(kind, %{}, %{"id" => kind})
-
-  @doc """
-  Whether a pipeline's sections are a default (`default_sections/1`) left
-  as they were: nothing but a pivot with its default id in
-  Implementation, or nothing at all. The editor follows the host pattern
-  with such a pipeline and leaves an edited one alone.
-  """
-  @spec default?(map()) :: boolean()
-  def default?(map) when is_map(map) do
-    get(map, :before) == [] and get(map, :after) == [] and get(map, :on_error) == [] and
-      default_implementation?(get(map, :implementation))
-  end
-
-  defp default_implementation?([]), do: true
-
-  defp default_implementation?([%{"type" => kind, "id" => kind} = node])
-       when kind in ["continue", "upstream"],
-       do:
-         Map.get(node, "settings", %{}) == %{} and
-           Map.drop(node, ["id", "type"]) == %{}
-
-  defp default_implementation?(_implementation), do: false
 
   @doc """
   The runner's view of a pipeline's sections: Before (`request`), the

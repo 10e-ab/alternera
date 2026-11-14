@@ -86,7 +86,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.Declarations
-  alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.PreviewUpstream
@@ -650,7 +649,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       socket
       |> assign(:form, to_form(changeset))
       |> assign(:form_params, typed)
-      |> follow_host_default(previous, changeset)
+      |> follow_host_site(previous, changeset)
       |> follow_private_path(previous, changeset)
 
     socket =
@@ -697,7 +696,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     {:noreply,
      socket
      |> assign(form: to_form(changeset), form_params: form_params)
-     |> follow_host_default(previous, changeset)
+     |> follow_host_site(previous, changeset)
      |> PreviewRuntime.refresh_preview()}
   end
 
@@ -2046,38 +2045,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  # A new pipeline's sections follow its host pattern while they are still
-  # the default for the host before (`Flow.default_sections/1`):
-  # `[Upstream]` on the forward proxy, `[Continue]` on a reverse site with
-  # an upstream, an empty Implementation on an answer-only one
-  # (`SiteUpstream.site/3`). Sections the user edited, or a saved
-  # pipeline's, stay as they are. A pivot the user chose counts as edited
-  # even though it is another host's default: a Continue put in place of the
-  # forward proxy's Upstream is kept when the host is typed after it, not
-  # swapped back. The site is kept either way, for the mode control's
-  # Upstream.
-  defp follow_host_default(socket, previous, changeset) do
+  # The site the host pattern reaches (`SiteUpstream.site/3`), read again
+  # when the host changes, for Implementation's picker and the mode
+  # control's Upstream. The sections stay as they are: a new pipeline
+  # starts with an empty Implementation and the user picks its source.
+  defp follow_host_site(socket, previous, changeset) do
     host = Ecto.Changeset.get_field(changeset, :host_pattern)
 
-    if host == Ecto.Changeset.get_field(previous, :host_pattern) do
-      socket
-    else
-      previous_site = socket.assigns.site
-      site = SiteUpstream.site(socket.assigns.tenant_id, host)
-      socket = assign(socket, :site, site)
-      stored = Draft.stored_sections(socket.assigns.sections)
-
-      if is_nil(socket.assigns.pipeline.id) and Flow.default?(stored) and
-           stored == Flow.default_sections(previous_site) do
-        defaults = Flow.default_sections(site)
-
-        if defaults == stored,
-          do: socket,
-          else: Editor.put_sections(socket, EditorTree.from_pipeline(defaults))
-      else
-        socket
-      end
-    end
+    if host == Ecto.Changeset.get_field(previous, :host_pattern),
+      do: socket,
+      else: assign(socket, :site, SiteUpstream.site(socket.assigns.tenant_id, host))
   end
 
   defp link_exchange(socket, exchange_id) do

@@ -3010,10 +3010,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   # The step picker for a place in edit mode (`FlowEditing.pick_place/3`):
   # `"add@<index>@<list>"`, so a redraw keeps it open as any selection.
+  # The pivots it offers are worked out here, once per pick or redraw, not
+  # on each render: they read the tenant's sites (`FlowAddPanel`).
   defp pick(state, "add@" <> place = path, _user) do
     with [index, list] <- String.split(place, "@", parts: 2),
          {index, ""} <- Integer.parse(index) do
-      %{state | selected: %{kind: :add, path: path, list: list, index: index}}
+      %{
+        state
+        | selected: %{
+            kind: :add,
+            path: path,
+            list: list,
+            index: index,
+            pivots: FlowEditing.offered_pivots(state, list)
+          }
+      }
     else
       _odd -> %{state | selected: nil}
     end

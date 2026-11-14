@@ -118,6 +118,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSaveWarningsTest do
     declare_region(view)
 
     view
+    |> element("#pipeline-add-step-implementation")
+    |> render_change(%{
+      "_target" => ["add_step", "implementation"],
+      "add_step" => %{"implementation" => "upstream"}
+    })
+
+    view
     |> element("#pipeline-editor-form")
     |> render_submit(%{
       "pipeline" => %{

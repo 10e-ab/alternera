@@ -35,8 +35,9 @@ what the client receives.
 1. Open [**New Pipeline**](app:/pipelines/new/flow) and pick **Parallel**
    in the layout switch, for the cards. Give it a **Name** and the
    **Host** `api.example.com`.
-2. A new pipeline's **Implementation** starts as **Upstream**, since
-   `api.example.com` goes through the forward proxy. In **Before**, pick
+2. A new pipeline's **Implementation** starts empty: pick **Upstream**
+   there, since `api.example.com` goes through the forward proxy. In
+   **Before**, pick
    **Rewrite** from **Add step...**. In the step, pick **Header
    Manipulation** from **Add rewrite...** and under **Add headers** press
    **Add**, then type `X-Env` as the name and `staging` as the value.
@@ -3803,8 +3804,10 @@ timeout, a choice's branches with their whole When.
 
 [**New Pipeline**](app:/pipelines/new/flow) on the
 [**Pipelines**](app:/pipelines) list starts a new pipeline in the flow
-(a Workbench tab, or `/pipelines/new/flow`): a blank one with the
-forward proxy's Upstream, in its own draft, in the layout you last
+(a Workbench tab, or `/pipelines/new/flow`): a blank one, its
+Implementation empty until you pick **Continue**, **Upstream** or own
+steps there (an enabled pipeline is not created before something there
+makes the response; a disabled one may be), in its own draft, in the layout you last
 picked or your default. All four layouts share the draft. Give it a
 name and a host (the Pipeline card's settings and **Match** on the
 canvas; a row under the toolbar names what is missing) and add steps.
@@ -3877,7 +3880,13 @@ In edit mode:
   or a Choice, Try or Cache; the new step opens in the details. Drag a
   step, or a container by its heading, onto a **+** to move it (Escape,
   or dropping elsewhere, cancels); the details also offer **Move
-  earlier**, **Move later** and **Remove**. A choice runs its first
+  earlier**, **Move later** and **Remove**. The step the response comes
+  from (**Continue** or **Upstream**) does not move, but its details
+  offer **Remove**; an Upstream inside a response cache goes with the
+  cache. The **+** in the emptied Implementation (or in the Try around
+  it) then offers **Continue** and **Upstream** under **Response
+  source**, as the editor does, or the pipeline's own steps; an empty
+  Cache offers Upstream alone. A choice runs its first
   branch that holds, so branch order matters: drag a branch label onto
   another branch of the same choice, or use its arrows. **Otherwise**
   always comes last.

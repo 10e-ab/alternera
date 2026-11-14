@@ -52,6 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SharedNames
+  alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.StepKinds
@@ -319,7 +320,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         state,
         fn _state, doc ->
           with {:ok, side} <- place(state, list),
-               {:ok, node} <- new_node(picked, side, list),
+               {:ok, node} <- new_node_at(state, doc, picked, side, list),
                {:ok, path} <- list_path(doc, list) do
             {:ok, [%{"type" => "insert_node", "list" => path, "index" => index, "node" => node}]}
           end
@@ -996,6 +997,99 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   def position(_state, _path), do: nil
 
   @doc """
+  Whether the details offer Remove for the node at `path`: in edit mode, a
+  node of this pipeline, the step the response comes from included (it
+  cannot move, but it can go: `remove/3`).
+  """
+  @spec removable?(FlowState.t(), String.t()) :: boolean()
+  def removable?(%{editing?: true} = state, path) do
+    match?({nil, _local}, FlowState.split_scope(path)) and
+      match?({:ok, _id}, removable_id(state, path))
+  end
+
+  def removable?(_state, _path), do: false
+
+  # The id `remove/3` removes: any node `node_id/2` gives, and the step
+  # the response comes from. An Upstream in a response cache takes the
+  # cache along: the cache's response rules exist for that Upstream alone,
+  # and an emptied one would take own steps in their place.
+  defp removable_id(state, path) do
+    case FlowGraph.find(state.flow, path) do
+      %{pivot?: true, kind: :step, step_id: id} when is_binary(id) ->
+        case response_cache_of(state, path) do
+          %{step_id: cache_id} when is_binary(cache_id) -> {:ok, cache_id}
+          _alone -> {:ok, id}
+        end
+
+      _other ->
+        node_id(state, path)
+    end
+  end
+
+  @doc """
+  The response cache the step at `path` stands in, when that step is the
+  pivot Upstream inside it (`remove/3` takes the cache along), else nil.
+  """
+  @spec response_cache_of(FlowState.t(), String.t()) :: map() | nil
+  def response_cache_of(state, path) do
+    with {list, _index} <- parent(path),
+         true <- String.ends_with?(list, "/cache"),
+         %{kind: :cache, pivot?: true} = cache <-
+           FlowGraph.find(state.flow, String.replace_suffix(list, "/cache", "")) do
+      cache
+    else
+      _no -> nil
+    end
+  end
+
+  @pivot_ids ~w(continue upstream)
+
+  @doc """
+  The pivots (`"continue"`, `"upstream"`) the picker offers at the list
+  `list` (`FlowGraph`'s): those `EditorTree.pivot_fits?/3` allows at the
+  place the editor would offer them (`EditorTree.pivot_place/1`), drawn
+  as the flow names it. Reads the site the host pattern reaches
+  (`SiteUpstream.site/3`) only when `list` is that place.
+  """
+  @spec offered_pivots(FlowState.t(), String.t()) :: [String.t()]
+  def offered_pivots(state, list) do
+    sections =
+      EditorTree.from_pipeline(%{"implementation" => Flow.get(drawn(state), :implementation)})
+
+    with key when is_binary(key) <- EditorTree.pivot_place(sections),
+         ^list <- flow_list(sections, key) do
+      site = SiteUpstream.site(state.tenant_id, drawn_host(state))
+      Enum.filter(@pivot_ids, &EditorTree.pivot_fits?(&1, site, key))
+    else
+      _elsewhere -> []
+    end
+  end
+
+  # What the flow draws: the draft's document (string keys), else the
+  # saved pipeline (a struct), as `FlowContainerPanel` reads it.
+  defp drawn(state), do: Map.get(state, :drawn_from) || state.pipeline
+
+  defp drawn_host(state) do
+    drawn = drawn(state)
+    Map.get(drawn, "host_pattern", Map.get(drawn, :host_pattern))
+  end
+
+  # The flow's list for the editor's pivot place `key`
+  # (`EditorTree.pivot_place/1`): Implementation itself, the Try that is
+  # its only node, or the cache that is that node or the Try's only step.
+  defp flow_list(_sections, "implementation"), do: "implementation"
+
+  defp flow_list(sections, key) do
+    [%{key: first} | _] = Map.fetch!(sections, "implementation")
+
+    cond do
+      String.ends_with?(key, "/try") -> "implementation/0/try"
+      key == first <> "/cache" -> "implementation/0/cache"
+      true -> "implementation/0/try/0/cache"
+    end
+  end
+
+  @doc """
   Moves branch `from` of the choice at `path` to place `to` among its
   branches (both counted as drawn, Otherwise not among them): the choice
   runs the first whose conditions hold. The choice's details stay open
@@ -1033,13 +1127,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  @doc "Removes the node at `path` (a container with all it holds); its details close."
+  @doc """
+  Removes the node at `path` (a container with all it holds); its details
+  close. The step the response comes from goes too: Implementation is then
+  empty, or the Try or cache around it, and its picker offers Continue,
+  Upstream and the pipeline's own steps (`offered_pivots/2`). An Upstream
+  inside a response cache goes with the cache (`response_cache_of/2`).
+  """
   @spec remove(FlowState.t(), String.t(), term()) :: FlowState.t()
   def remove(state, path, user) do
     case try_ops(
            state,
            fn state, _doc ->
-             with {:ok, id} <- node_id(state, path),
+             with {:ok, id} <- removable_id(state, path),
                   do: {:ok, [%{"type" => "remove_node", "id" => id}]}
            end,
            user
@@ -1336,6 +1436,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     {rest |> Enum.reverse() |> Enum.join("/"), String.to_integer(index)}
   end
 
+  # A pivot is added only where `offered_pivots/2` offers it, with its
+  # kind as its id (`continue`, `upstream`) as a pipeline created with
+  # one gets (`Flow.default_implementation/1`), unless a step has it.
+  defp new_node_at(state, doc, picked, _side, list) when picked in @pivot_ids do
+    if picked in offered_pivots(state, list) do
+      attrs = if Document.find(doc, picked), do: %{}, else: %{"id" => picked}
+      {:ok, Node.new_step(picked, %{}, attrs)}
+    else
+      Logger.warning("Pipeline flow: #{inspect(picked)} is not offered at #{list}")
+      {:error, "That cannot be added here."}
+    end
+  end
+
+  defp new_node_at(_state, _doc, picked, side, list), do: new_node(picked, side, list)
+
   defp new_node("container:" <> type, _side, _list)
        when type in ~w(choice try cache throttle circuit_breaker),
        do: {:ok, NewStep.container(type)}
@@ -1371,8 +1486,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
   @doc """
   The plugins the picker offers on `side` at the list `list`: installed,
-  licensed, allowed there, never Continue or Upstream (the response's
-  source is set in the editor), never Close (it comes with its opener),
+  licensed, allowed there, never Continue or Upstream (`offered_pivots/2`
+  offers those where they may stand), never Close (it comes with its opener),
   an opener of the rest of the exchange only where it may stand
   (`ExchangePairs.opener_place?/1`), by name.
   """

@@ -8,9 +8,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
     * Implementation's state, `#pipeline-section-implementation`'s
       `data-state`: `continue`, `upstream`, `none` (own steps that can make
       the response) or `empty` (nothing there makes it);
-    * a new pipeline starts as `[Upstream]` (no host yet: the forward
-      proxy) and, while untouched, follows the host pattern typed; an
-      edited one does not;
+    * a new pipeline starts with an empty Implementation, whose picker
+      offers Continue and Upstream, and typing the host changes nothing;
     * switching Continue to Upstream (delete the card, add Upstream from
       Implementation's picker) keeps Before and After;
     * own steps keep Implementation's picker and are offered response
@@ -142,46 +141,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
     end
   end
 
-  test "a new pipeline starts as [Upstream] and follows the host typed", %{
+  test "a new pipeline starts empty and stays so as the host is typed", %{
     conn: conn,
     tenant: tenant
   } do
     reverse_site!(tenant)
 
     {:ok, view, html} = live(conn, "/pipelines/new")
-    # No host yet: the forward proxy's default.
-    assert mode_state(html) == "upstream"
-    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
+    assert mode_state(html) == "empty"
+    refute has_element?(view, "#pipeline-step-implementation-0")
+    assert has_element?(view, "#pipeline-add-step-implementation option[value='continue']")
+    assert has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
 
-    assert mode_state(type_host(view, "layered.example.test")) == "continue"
-    assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='continue']")
-    assert mode_state(type_host(view, "api.example.com")) == "upstream"
-  end
-
-  test "an edited new pipeline does not follow the host", %{conn: conn, tenant: tenant} do
-    reverse_site!(tenant)
-
-    {:ok, view, _html} = live(conn, "/pipelines/new")
-
-    view
-    |> element("#pipeline-add-step-before")
-    |> render_change(%{
-      "_target" => ["add_step", "before"],
-      "add_step" => %{"before" => "rewrite"}
-    })
-
-    assert has_element?(view, "#pipeline-step-before-0")
-    assert mode_state(type_host(view, "layered.example.test")) == "upstream"
+    assert mode_state(type_host(view, "layered.example.test")) == "empty"
+    refute has_element?(view, "#pipeline-step-implementation-0")
   end
 
   test "a Continue chosen on a new pipeline is kept when the host is typed after it", %{
     conn: conn
   } do
     {:ok, view, _html} = live(conn, "/pipelines/new")
-
-    # The forward proxy's [Upstream] swapped for a Continue by hand: a
-    # default elsewhere, but not this host's, so a choice.
-    view |> element("#pipeline-step-implementation-0-remove") |> render_click()
 
     view
     |> element("#pipeline-add-step-implementation")

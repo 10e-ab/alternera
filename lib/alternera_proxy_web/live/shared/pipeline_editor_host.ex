@@ -33,7 +33,6 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
   alias AlterneraProxy.Pipelines.Releases
@@ -159,10 +158,10 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
       priority: 100,
       enabled: true,
       conditions: %{},
-      # No host yet: the forward proxy's default. The editor follows the
-      # host pattern typed while the sections are untouched.
+      # A blank canvas: Implementation's picker offers Continue, Upstream
+      # or the pipeline's own steps.
       before: [],
-      implementation: Flow.default_implementation(:forward),
+      implementation: [],
       after: [],
       on_error: [],
       deadline_ms: 10_000,

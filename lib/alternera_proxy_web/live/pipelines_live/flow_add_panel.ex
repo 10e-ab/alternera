@@ -3,6 +3,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
   The step picker in the flow's details (`FlowComponents`), opened by a
   **+** on the canvas in edit mode (`FlowEditing.pick_place/3`): the
   plugins that may stand at that place (`FlowEditing.offered_plugins/2`),
+  first Continue and Upstream where the response's source may stand
+  (`FlowEditing.offered_pivots/2`, worked out when the place is picked),
   narrowed by a filter on their names and descriptions, the steps that
   open the rest of the exchange where they may stand (`ExchangePairs`),
   then the containers. A pick adds it there (`flow_add`) and opens its details.
@@ -33,10 +35,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
     %{list: list} = selected = assigns.flow.selected
     filter = selected |> Map.get(:filter, "") |> String.downcase() |> String.trim()
 
-    {side, plugins} =
+    {side, plugins, pivots} =
       case FlowEditing.place(assigns.flow, list) do
-        {:ok, side} -> {side, FlowEditing.offered_plugins(side, list)}
-        {:error, _gone} -> {nil, []}
+        {:ok, side} ->
+          {side, FlowEditing.offered_plugins(side, list), Map.get(selected, :pivots, [])}
+
+        {:error, _gone} ->
+          {nil, [], []}
       end
 
     in_before? = before?(list)
@@ -60,6 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
       assign(assigns,
         side: side,
         plugins: plugins,
+        pivots: Enum.filter(Enum.map(pivots, &pivot_entry/1), &matches?(&1, filter)),
         openers: openers,
         containers: Enum.filter(containers(in_before?), &matches?(&1, filter)),
         filter: Map.get(selected, :filter, ""),
@@ -99,6 +105,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
               class="alternera-input-sm w-full"
             />
           </form>
+          <section :if={@pivots != []} id={"#{@id}-add-pivots"}>
+            <h3 class="alternera-flow-details-heading">Response source</h3>
+            <p class="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Stands alone in Implementation; or add the pipeline's own steps to make the response.
+            </p>
+            <ul class="space-y-1">
+              <li :for={{plugin_id, name, description} <- @pivots}>
+                <.pick
+                  id={@id}
+                  picked={plugin_id}
+                  name={name}
+                  description={description}
+                  target={@target}
+                />
+              </li>
+            </ul>
+          </section>
           <section id={"#{@id}-add-plugins"}>
             <h3 class="alternera-flow-details-heading">Steps</h3>
             <p :if={@plugins == []} class="text-xs text-gray-500 dark:text-gray-400">
@@ -183,6 +206,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
       </span>
     </button>
     """
+  end
+
+  defp pivot_entry(id) do
+    {:ok, plugin} = StepKinds.fetch(id)
+    meta = StepKinds.meta(plugin)
+    {id, meta.name, meta.description}
   end
 
   # The containers after the plugins: Choice, Try, Cache, then the guards,

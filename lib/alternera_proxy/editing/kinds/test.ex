@@ -51,7 +51,7 @@ defmodule AlterneraProxy.Editing.Kinds.Test do
   def update_attrs(document, base), do: TestDocument.changed_fields(document, base)
 
   @impl true
-  def refuse_save(document) do
+  def refuse_save(document, _stored) do
     case header_errors(document) do
       errors when errors == %{} ->
         :ok

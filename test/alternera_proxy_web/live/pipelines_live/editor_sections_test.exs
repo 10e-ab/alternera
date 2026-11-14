@@ -677,6 +677,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       name = "Log failures #{System.unique_integer([:positive])}"
 
       view
+      |> element("#pipeline-add-step-implementation")
+      |> render_change(%{
+        "_target" => ["add_step", "implementation"],
+        "add_step" => %{"implementation" => "upstream"}
+      })
+
+      view
       |> form("#pipeline-editor-form", %{
         "pipeline" => %{
           "name" => name,
