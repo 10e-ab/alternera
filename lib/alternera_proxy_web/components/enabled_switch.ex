@@ -110,7 +110,34 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
   attr :id, :string, required: true
   attr :checked, :boolean, required: true
   attr :class, :any, default: nil
+
+  attr :palette_label, :string,
+    default: nil,
+    doc:
+      "what the command palette offers it as: the action a click takes (\"Disable pipeline: X\"), where `aria-label` names the setting"
+
   attr :rest, :global, include: ~w(disabled)
+
+  # Without a `class` the class list is a template static: a switch in a
+  # LiveView stream row (the pipelines and tests tables) is then not
+  # re-sent its classes for every row, as the `<.icon>` carve-out in
+  # CLAUDE.md explains. A disabled switch is dimmed and keeps the arrow.
+  def switch_button(%{class: nil} = assigns) do
+    ~H"""
+    <button
+      type="button"
+      role="switch"
+      id={@id}
+      aria-checked={to_string(@checked)}
+      data-palette-label={@palette_label}
+      class="relative inline-flex items-center rounded-full focus:outline-none disabled:opacity-60 disabled:cursor-default"
+      {@rest}
+    >
+      <span class="alternera-switch" />
+      <span class="alternera-switch-knob" />
+    </button>
+    """
+  end
 
   def switch_button(assigns) do
     ~H"""
@@ -119,7 +146,11 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
       role="switch"
       id={@id}
       aria-checked={to_string(@checked)}
-      class={["relative inline-flex items-center rounded-full focus:outline-none", @class]}
+      data-palette-label={@palette_label}
+      class={[
+        "relative inline-flex items-center rounded-full focus:outline-none disabled:opacity-60 disabled:cursor-default",
+        @class
+      ]}
       {@rest}
     >
       <span class="alternera-switch" />

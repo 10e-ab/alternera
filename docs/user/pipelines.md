@@ -2721,15 +2721,18 @@ too, on down to the first level with a choice in it, and opens the
 pipeline at the bottom when it is the only one. With more
 than one key, drag a pill to change the nesting order. **Collapse
 all** folds the tree, and Alt-clicking a chevron folds or opens a whole
-branch. Each group has, after its test buttons, **Enable all**,
-**Disable all** and **Delete all** buttons; the delete asks for confirmation, and a toast reports the
-outcome. A leaf shows the priority as `P100`, a green or grey status
-dot, the name, the host pattern, a **private** or **Continue** badge
-when it applies, and inline buttons in the order of the table's
-expanded row: a pencil to edit, a paper plane to [send a
+branch. Pointing at a group shows its buttons on the right: its test
+buttons, an on/off switch and **Delete all**. The switch is on when
+every pipeline under the group is enabled, and its knob sits halfway
+along the off track when only some are (pointing at it says how many,
+"2 of 3 on"); a click enables them all, or disables them all when they
+already are. **Delete all** asks for confirmation, and a toast reports
+the outcome of both. A leaf shows the priority as `P100`, the name, the host pattern, a **private** or
+**Continue** badge when it applies, and inline buttons in the order of
+the table's expanded row: a pencil to edit, a paper plane to [send a
 request](replay.md#replaying-from-a-pipeline) (not on a private
-pipeline), a beaker to open the [match tester](#the-match-tester), pause
-or play to toggle it and a bin to delete. The tree always shows every matching pipeline.
+pipeline), a beaker to open the [match tester](#the-match-tester), the
+pipeline's on/off switch and a bin to delete. The tree always shows every matching pipeline.
 
 Clicking a label in a pipeline's expanded details, in either view, adds a
 `key: value` chip under **Labels:** that narrows the list to pipelines
@@ -2737,8 +2740,8 @@ carrying it; each further label narrows it more. × on a chip removes that
 one and **Clear all** removes them all.
 
 **Table** shows twenty pipelines per page with **Name / Description**,
-**Pattern**, **Priority**, **Status** (**Enabled** or **Disabled**,
-click to toggle) and **Pivot**. Under the name, one badge per step names
+**Pattern**, **Priority**, **On** (the pipeline's on/off switch) and
+**Pivot**. Under the name, one badge per step names
 the step id and the plugin in step order, such as **rewrite-1 ·
 Rewrite**; hovering it shows the plugin's one-line summary of the
 step's settings ("1 request transformation", "retry_policy safe,
@@ -2759,7 +2762,7 @@ are the [flow](#the-flow-view)'s to show. At the top, **Matches** gives
 the host pattern and each condition in one line. In the table it sits
 beside the row's buttons: **Edit** (its flow; **View pipeline** for a
 member who may not edit), **Send a request…** (not on a private
-pipeline), **Match tester**, **Disable**/**Enable**, **Save as recipe…**
+pipeline), **Match tester**, **Save as recipe…**
 on a pipeline with [pipeline tests](pipeline-tests.md) (it opens the
 recipe editor filled in from it; see [Recipes](assistant.md#recipes))
 and **Delete**. Where the row is too narrow for them, they are in an
@@ -2795,17 +2798,17 @@ you point at it. Then:
 
 ### Enabling, disabling and deleting pipelines
 
-One pipeline: the pause or play button on a tree leaf, a click on the
-**Status** badge in the table, or **Enable**/**Disable** and **Delete**
-in the expanded row. Many pipelines: **Enable all**,
-**Disable all** and **Delete all** on a tree group, the last after a
-confirmation. Creating, changing and deleting pipelines needs the
+One pipeline: its switch, on a tree leaf or in the table's **On**
+column, and **Delete** in the expanded row. A disabled pipeline's row
+is dimmed in both views. Many pipelines: the switch
+and **Delete all** that pointing at a tree group shows, the last after
+a confirmation. Creating, changing and deleting pipelines needs the
 `tenant_admin` role, in the application, over the JSON:API and through
 the MCP tools. Other members read: they see the list and the
 executions, **Match tester** and **Export** work, the expanded row's
-**Edit** reads **View pipeline** and opens the pipeline read only, and **New
-Pipeline**, **Import** and the enable, disable and delete controls are
-not shown. Deleting a pipeline deletes its rows on the
+**Edit** reads **View pipeline** and opens the pipeline read only, the
+switches show whether each pipeline is on but cannot be clicked, and
+**New Pipeline**, **Import** and the delete controls are not shown. Deleting a pipeline deletes its rows on the
 [Executions](app:/pipelines?pipelines_tab=executions) tab with it. A
 pipeline another pipeline [calls](plugin-call.md) is not
 deleted: the refusal names the callers; disable it instead, or remove
@@ -2950,7 +2953,7 @@ pipeline from saving until you correct it.
 ### Restoring an earlier version of a pipeline
 
 Every save records a version of the pipeline, and so does the
-Enabled/Disabled toggle in the [list](app:/pipelines?pipelines_tab=pipelines).
+on/off switch in the [list](app:/pipelines?pipelines_tab=pipelines).
 Every version holds the whole pipeline as that save left it, with its
 revision ([a pipeline as it ran](#a-pipeline-as-it-ran)). With the
 `version_history` feature licensed, the standalone editor shows a

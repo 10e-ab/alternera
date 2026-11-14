@@ -575,6 +575,11 @@ export function commandPaletteData() {
     },
 
     _getButtonLabel(el) {
+      // A control whose accessible name is a setting rather than an action
+      // (an on/off switch: "Pipeline on: X") says what a click does here.
+      const paletteLabel = el.getAttribute("data-palette-label");
+      if (paletteLabel) return paletteLabel;
+
       const ariaLabel = el.getAttribute("aria-label");
       if (ariaLabel) return ariaLabel;
 

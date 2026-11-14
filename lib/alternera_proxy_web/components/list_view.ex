@@ -14,6 +14,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import AlterneraProxyWeb.Components.ListChangeChip, only: [change_dot: 1]
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   @doc """
   The Tree/Table toggle group. `mode` is the current view; `tree_mode` is
@@ -128,7 +129,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
 
   @doc """
   The shell of a tree leaf (a `tree_leaf/1` renderer for
-  `AlterneraExpandableTree`): the clickable row with its chevron, enabled dot,
+  `AlterneraExpandableTree`): the clickable row with its chevron,
   name line, description and action buttons, and the expanded details panel
   under it.
 
@@ -153,8 +154,12 @@ defmodule AlterneraProxyWeb.Components.ListView do
     required: true,
     doc: "the expand button's name: the row's, with no verb, as aria-expanded says open or shut"
 
-  attr :enabled, :boolean, required: true
   attr :description, :string, default: nil
+
+  attr :muted, :boolean,
+    default: false,
+    doc: "the record is switched off: the name side is dimmed as a hint (`data-muted`)"
+
   attr :change_mark, :any, default: nil
   attr :target, :any, default: nil
   attr :actions_class, :any, default: nil, doc: "extra classes on the action cluster"
@@ -178,6 +183,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
       data-row-id={@path}
       data-expanded={@expanded && "true"}
       data-expand-label={@expand_label}
+      data-muted={@muted && "true"}
       {@rest}
     >
       <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
@@ -193,11 +199,6 @@ defmodule AlterneraProxyWeb.Components.ListView do
         >
           <.disclosure_chevron open={@expanded} size={:sm} class="text-gray-400" />
         </button>
-        <span class={[
-          "w-2 h-2 rounded-full flex-shrink-0",
-          @enabled && "bg-green-500",
-          !@enabled && "bg-gray-300 dark:bg-gray-600"
-        ]} />
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
             {render_slot(@tag)}
@@ -274,6 +275,53 @@ defmodule AlterneraProxyWeb.Components.ListView do
         class={["h-4 w-4", @running && "animate-spin"]}
       />
     </button>
+    """
+  end
+
+  @doc """
+  A tree group's on/off switch, among its bulk actions: on when every leaf
+  under the group is enabled, its knob halfway along the off track
+  (`data-mixed`) when only some are. A click sends `enable_event`, or
+  `disable_event` once all are on, with the group's `phx-value-path`.
+  Disabled while a bulk action runs on the group (`busy?`), and disabled
+  with no event at all when `can_write` is false. Its spoken name carries
+  the count, as aria-checked alone says "off" for a half-on group.
+  """
+  attr :id, :string, required: true
+  attr :node, :map, required: true, doc: "the tree node: `group`, counts, `busy?`, `running`"
+  attr :noun, :string, required: true, doc: "what the leaves are, plural: \"pipelines\""
+  attr :enable_event, :string, required: true
+  attr :disable_event, :string, required: true
+  attr :target, :any, default: nil
+  attr :can_write, :boolean, default: true
+
+  def group_enabled_switch(assigns) do
+    %{enabled_count: on, total_count: total} = assigns.node
+    all_on? = total > 0 and on == total
+
+    assigns =
+      assign(assigns,
+        all_on?: all_on?,
+        mixed?: on > 0 and not all_on?,
+        count: "#{on} of #{total} on",
+        group: "group #{assigns.node.group.key}: #{assigns.node.group.value}",
+        event: if(all_on?, do: assigns.disable_event, else: assigns.enable_event)
+      )
+
+    ~H"""
+    <.switch_button
+      id={@id}
+      checked={@all_on?}
+      data-mixed={@mixed? && "true"}
+      disabled={not @can_write or @node.busy?}
+      phx-click={@can_write && @event}
+      phx-target={@target}
+      phx-value-path={@node.group.path}
+      aria-label={"All #{@noun} on in #{@group} (#{@count})"}
+      palette_label={"#{if @all_on?, do: "Disable", else: "Enable"} all #{@noun} in #{@group}"}
+      title={@count}
+      class={("enable" in @node.running or "disable" in @node.running) && "animate-pulse"}
+    />
     """
   end
 end

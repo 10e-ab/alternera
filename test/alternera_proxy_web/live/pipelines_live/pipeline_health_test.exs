@@ -95,10 +95,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealthTest do
 
     assert has_element?(view, "#pipeline-details-flow-#{ctx.pipeline.id}", "Edit")
     assert has_element?(view, "#pipeline-details-match-tester-#{ctx.pipeline.id}")
-    assert has_element?(view, "#pipeline-details-toggle-#{ctx.pipeline.id}", "Disable")
+    # On/off is the row's switch, not one of the panel's actions.
+    refute has_element?(view, "#pipeline-details-toggle-#{ctx.pipeline.id}")
     assert has_element?(view, "#pipeline-details-delete-#{ctx.pipeline.id}")
     # The same actions in a menu, shown instead where the panel is narrow.
-    for key <- ~w(flow match-tester toggle delete) do
+    for key <- ~w(flow match-tester delete) do
       assert has_element?(
                view,
                "#pipeline_actions_dropdown_#{ctx.pipeline.id} #pipeline-menu-#{key}-#{ctx.pipeline.id}"

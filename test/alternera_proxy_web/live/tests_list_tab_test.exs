@@ -471,25 +471,20 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
   describe "toggle_enabled" do
     test "toggling enabled updates only the target test", %{conn: conn, tenant: tenant} do
       test_a = create_test_record(tenant, %{name: "Test A", enabled: true})
-      _test_b = create_test_record(tenant, %{name: "Test B", enabled: true})
+      test_b = create_test_record(tenant, %{name: "Test B", enabled: true})
 
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
-      html = render(view)
-      # Both tests should be present
-      assert html =~ "Test A"
-      assert html =~ "Test B"
+      assert has_element?(view, "#test-status-toggle-#{test_a.id}[aria-checked='true']")
+      assert has_element?(view, "#test-status-toggle-#{test_b.id}[aria-checked='true']")
 
-      # Disable test_a via toggle_enabled (status pill in the Status column)
+      # Switch test_a off with its switch in the On column
       view
       |> element("#test-status-toggle-#{test_a.id}")
       |> render_click()
 
-      html = render(view)
-      # Test A should now show as disabled (aria-label changes)
-      assert html =~ "Enable test: Test A"
-      # Test B should still be enabled
-      assert html =~ "Disable test: Test B"
+      assert has_element?(view, "#test-status-toggle-#{test_a.id}[aria-checked='false']")
+      assert has_element?(view, "#test-status-toggle-#{test_b.id}[aria-checked='true']")
     end
 
     test "re-enabling a disabled test updates correctly", %{conn: conn, tenant: tenant} do
@@ -497,16 +492,13 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
 
       {:ok, view, _html} = live(conn, "/tests?tests_view=table")
 
-      html = render(view)
-      assert html =~ "Enable test: Toggle Test"
+      assert has_element?(view, "#test-status-toggle-#{test_record.id}[aria-checked='false']")
 
-      # Enable the test (status pill in the Status column)
       view
       |> element("#test-status-toggle-#{test_record.id}")
       |> render_click()
 
-      html = render(view)
-      assert html =~ "Disable test: Toggle Test"
+      assert has_element?(view, "#test-status-toggle-#{test_record.id}[aria-checked='true']")
     end
   end
 

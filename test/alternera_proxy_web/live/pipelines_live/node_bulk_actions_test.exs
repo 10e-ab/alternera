@@ -78,8 +78,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.NodeBulkActionsTest do
     assert {:ok, %{enabled: true}} = reload_pipeline(ctx.enabled_pipeline.id, ctx.tenant.id)
     assert {:ok, %{enabled: true}} = reload_pipeline(ctx.disabled_pipeline.id, ctx.tenant.id)
 
-    # Guard branch: the button is now disabled in the DOM, so exercise the
-    # server-side no-op guard by pushing the event directly
+    # Guard branch: the switch now sends node_disable_pipelines, so exercise
+    # the server-side no-op guard by pushing the event directly
     render_click(view, "node_enable_pipelines", %{"path" => "0"})
     assert_push_event(view, "notification", %{type: "info", message: info}, @notify_timeout)
     assert info == "All pipelines already enabled"
@@ -88,6 +88,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.NodeBulkActionsTest do
   test "node disable-all disables every pipeline in the group", %{conn: conn} = ctx do
     {:ok, view, _html} = live(conn, "/pipelines")
 
+    # The group switch is half-on (one of two enabled): its first click
+    # turns the group on, the second off.
+    click_node_action(view, "node_enable_pipelines")
+    assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
     click_node_action(view, "node_disable_pipelines")
 
     assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)

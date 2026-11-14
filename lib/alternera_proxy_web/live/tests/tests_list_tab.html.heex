@@ -324,6 +324,7 @@
         rows={@streams.tests}
         row_id={fn test -> test.id end}
         row_label={fn test -> test.name end}
+        row_muted={fn test -> not test.enabled end}
         empty_message={if @list_loading, do: "Loading tests...", else: "No tests found"}
         sort_field={@sort_field}
         sort_direction={@sort_direction}
@@ -492,34 +493,27 @@
           {test.match_count || 0}
         </:col>
 
-        <%!-- Status Column --%>
+        <%!-- On, at every width: the row's details hold no other on/off.
+           No class: a static class list in this stream row (see
+           `switch_button/1`). data-no-expand keeps the click from opening
+           the row. --%>
         <:col
           :let={test}
-          label="Status"
-          class="hidden md:block w-28"
+          label="On"
+          class="w-16"
           field={:enabled}
           sortable={true}
         >
-          <button
+          <.switch_button
             id={"test-status-toggle-#{test.id}"}
+            checked={test.enabled}
+            aria-label={"Test on: #{test.name || "Unnamed Test"}"}
+            palette_label={"#{if test.enabled, do: "Disable", else: "Enable"} test: #{test.name || "Unnamed Test"}"}
             data-no-expand
             phx-click="toggle_enabled"
             phx-target={@myself}
             phx-value-test-id={test.id}
-            aria-label={
-              if test.enabled, do: "Disable test: #{test.name}", else: "Enable test: #{test.name}"
-            }
-            class={[
-              "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
-              test.enabled &&
-                "alternera-pill-green",
-              !test.enabled &&
-                "alternera-pill-gray"
-            ]}
-            title={if test.enabled, do: "Disable", else: "Enable"}
-          >
-            {if test.enabled, do: "Enabled", else: "Disabled"}
-          </button>
+          />
         </:col>
 
         <:row_action :let={test}>

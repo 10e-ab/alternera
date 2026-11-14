@@ -66,10 +66,27 @@ defmodule AlterneraProxyWeb.TestsNodeBulkActionsTest do
     Ash.get(TestRecord, id, tenant: tenant_id, authorize?: false)
   end
 
+  # Enable all and disable all are the group's on/off switch, which sends
+  # whichever the group's state calls for: enable while any test is off,
+  # disable once all are on.
+  defp click_node_action(view, event) when event in ["node_enable_tests", "node_disable_tests"] do
+    view
+    |> element("#tests-tree-node-enabled-0[phx-click='#{event}']")
+    |> render_click()
+  end
+
   defp click_node_action(view, event) do
     view
     |> element("button[phx-click='#{event}'][phx-value-path='0']")
     |> render_click()
+  end
+
+  # Turns the fixture's disabled test on, so the group's switch is on and a
+  # click on it disables the whole group.
+  defp enable_all!(ctx) do
+    ctx.disabled_test
+    |> Ash.Changeset.for_update(:update, %{enabled: true}, authorize?: false)
+    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
   end
 
   test "node enable-all enables every test in the group", %{conn: conn} = ctx do
@@ -83,13 +100,16 @@ defmodule AlterneraProxyWeb.TestsNodeBulkActionsTest do
     assert {:ok, %{enabled: true}} = reload_test(ctx.enabled_test.id, ctx.tenant.id)
     assert {:ok, %{enabled: true}} = reload_test(ctx.disabled_test.id, ctx.tenant.id)
 
-    # Guard: with every test enabled, the reloaded tree disables the button
-    assert view
-           |> element("button[phx-click='node_enable_tests'][phx-value-path='0']")
-           |> render() =~ "disabled"
+    # With every test enabled, the reloaded tree shows the switch on, and a
+    # click on it now disables the group.
+    assert has_element?(
+             view,
+             "#tests-tree-node-enabled-0[aria-checked='true'][phx-click='node_disable_tests']"
+           )
   end
 
   test "node disable-all disables every test in the group", %{conn: conn} = ctx do
+    enable_all!(ctx)
     {:ok, view, _html} = live(conn, "/tests")
 
     click_node_action(view, "node_disable_tests")
@@ -100,10 +120,13 @@ defmodule AlterneraProxyWeb.TestsNodeBulkActionsTest do
     assert {:ok, %{enabled: false}} = reload_test(ctx.enabled_test.id, ctx.tenant.id)
     assert {:ok, %{enabled: false}} = reload_test(ctx.disabled_test.id, ctx.tenant.id)
 
-    # Guard: with every test disabled, the reloaded tree disables the button
-    assert view
-           |> element("button[phx-click='node_disable_tests'][phx-value-path='0']")
-           |> render() =~ "disabled"
+    # With every test disabled, the switch is off and enables the group.
+    assert has_element?(
+             view,
+             "#tests-tree-node-enabled-0[aria-checked='false'][phx-click='node_enable_tests']"
+           )
+
+    refute has_element?(view, "#tests-tree-node-enabled-0[data-mixed]")
   end
 
   test "node delete-all deletes every test in the group", %{conn: conn} = ctx do
@@ -152,6 +175,7 @@ defmodule AlterneraProxyWeb.TestsNodeBulkActionsTest do
       # Warm the cache the way a proxied request would, with the mock enabled.
       assert proxy_would_match?(ctx.tenant)
 
+      enable_all!(ctx)
       {:ok, view, _html} = live(conn, "/tests")
       click_node_action(view, "node_disable_tests")
       assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
@@ -216,6 +240,7 @@ defmodule AlterneraProxyWeb.TestsNodeBulkActionsTest do
       TestsRuntime.set_test_enabled(tenant.id, ctx.enabled_test.id, true)
 
       conn = log_in_user(Phoenix.ConnTest.build_conn(), viewer)
+      enable_all!(ctx)
       {:ok, view, _html} = live(conn, "/tests")
       click_node_action(view, "node_disable_tests")
 
@@ -299,6 +324,7 @@ defmodule AlterneraProxyWeb.TestsNodeBulkActionsTest do
       TestsRuntime.set_test_enabled(ctx.tenant.id, ctx.disabled_test.id, false)
       assert compiled_match?(ctx.tenant), "fixture: the compiled module must match first"
 
+      enable_all!(ctx)
       {:ok, view, _html} = live(conn, "/tests")
       click_node_action(view, "node_disable_tests")
       assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)

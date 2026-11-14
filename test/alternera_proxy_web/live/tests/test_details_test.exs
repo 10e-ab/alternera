@@ -106,11 +106,12 @@ defmodule AlterneraProxyWeb.Tests.TestDetailsTest do
     assert has_element?(view, "#test-details-does-#{id}", "after 300 ms")
 
     assert has_element?(view, "#test-details-edit-#{id}", "Edit")
-    assert has_element?(view, "#test-details-toggle-#{id}", "Disable")
+    # On/off is the row's switch, not one of the panel's actions.
+    refute has_element?(view, "#test-details-toggle-#{id}")
     assert has_element?(view, "#test-details-delete-#{id}", "Delete")
 
     # The same actions in a menu, shown instead where the panel is narrow.
-    for key <- ~w(edit toggle delete) do
+    for key <- ~w(edit delete) do
       assert has_element?(view, "#actions_dropdown_#{id} #test-menu-#{key}-#{id}")
     end
 
