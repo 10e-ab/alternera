@@ -261,6 +261,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           raises: raises_summary(assigns.state),
           raises_source_attrs: raises_source_attrs(assigns.target),
           test_result: FlowTests.shown_run(assigns.state),
+          # The steps' Play buttons (`FlowRuns.play_button/1`); nil when
+          # the steps cannot be run.
+          runs: FlowRuns.canvas(assigns.state),
           adding:
             case assigns.state.selected do
               %{kind: :add, list: list, index: index} -> {list, index}
@@ -2665,60 +2668,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # A step with lanes, a For each that holds its own steps, is drawn as a
   # container is, below.
+  #
+  # A step that can be run from here (`FlowRuns.play/2`: one that reaches
+  # outside, or the Upstream) has a Play button over its top right corner,
+  # beside the node's button rather than in it: a button holds no other.
+  # Every step has the box, so the node's element stays the same when its
+  # button comes or goes; the box is laid out as the node alone would be,
+  # and is what dims while the node is moved (`FlowCanvas`).
   defp flow_node(%{node: %{kind: :step, lanes: []}} = assigns) do
+    assigns = assign(assigns, :play, FlowRuns.play(Map.get(assigns.ctx, :runs), assigns.node))
+
     ~H"""
-    <button
-      type="button"
-      id={"#{@ctx.id}-node-#{@node.path}"}
-      data-flow-node={@node.path}
-      data-place={"step:#{@node.id}"}
-      data-flow-draggable={draggable?(@node, @ctx) && "true"}
-      class={[
-        "alternera-flow-node",
-        @node.pivot? && "alternera-flow-node-pivot",
-        @node.note && "alternera-flow-node-inactive",
-        idle?(@node, @ctx) && "alternera-flow-node-idle",
-        editing_accent(@node, @ctx),
-        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
-        tested?(@node, @ctx) && "alternera-flow-node-tested"
-      ]}
-      data-diff={diff_mark(@node, @ctx)}
-      title={@node.description || @node.summary}
-    >
-      <.editing_badges node={@node} ctx={@ctx} />
-      <.save_errors_pill node={@node} ctx={@ctx} />
-      <FlowHistoryPanel.diff_badge
-        :if={diff_mark(@node, @ctx)}
-        mark={diff_mark(@node, @ctx)}
-        class="self-start"
+    <div id={"#{@ctx.id}-node-#{@node.path}-box"} class="alternera-flow-node-box">
+      <.step_node node={@node} ctx={@ctx} play?={@play != nil} />
+      <FlowRuns.play_button
+        :if={@play}
+        id={"#{@ctx.id}-node-#{@node.path}-play"}
+        play={@play}
+        target={@ctx.target}
+        class="absolute right-1 top-1"
       />
-      <.outcome_pill
-        outcome={outcome(@node, @ctx)}
-        call_us={call_us(@node, @ctx)}
-        call_title={call_title(@node)}
-      />
-      <span class="alternera-flow-node-name">{@node.name}</span>
-      <span class="alternera-flow-node-id">{@node.id}</span>
-      <span :if={@node.summary} class="alternera-flow-node-summary">{summary(
-        @node,
-        @ctx.called,
-        @ctx.script_called
-      )}</span>
-      <.alternera_badge
-        :if={@node.pair}
-        id={"#{@ctx.id}-pair-#{@node.path}"}
-        color="indigo"
-        title={pair_title(@node.pair)}
-        class="mt-1 self-start font-mono"
-      >
-        {@node.pair.id}
-      </.alternera_badge>
-      <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
-      <.context_chips node={@node} ctx={@ctx} />
-      <.output_chips node={@node} ctx={@ctx} />
-      <.node_inputs node={@node} ctx={@ctx} />
-      <.test_facts path={@node.path} ctx={@ctx} />
-    </button>
+    </div>
     <%= if @node.continue? and @inner != [] do %>
       <div class="alternera-flow-arrow" aria-hidden="true"></div>
       <.flow_frame frame={hd(@inner)} inner={tl(@inner)} ctx={@ctx} />
@@ -2834,6 +2804,69 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </div>
       </div>
     </div>
+    """
+  end
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+  attr :play?, :boolean, default: false, doc: "leaves room for the Play button"
+
+  # A step's node: a button that picks it.
+  defp step_node(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={"#{@ctx.id}-node-#{@node.path}"}
+      data-flow-node={@node.path}
+      data-place={"step:#{@node.id}"}
+      data-flow-draggable={draggable?(@node, @ctx) && "true"}
+      class={[
+        "alternera-flow-node",
+        @node.pivot? && "alternera-flow-node-pivot",
+        @node.note && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable",
+        tested?(@node, @ctx) && "alternera-flow-node-tested",
+        @play? && "pr-7"
+      ]}
+      data-diff={diff_mark(@node, @ctx)}
+      title={@node.description || @node.summary}
+    >
+      <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
+      <FlowHistoryPanel.diff_badge
+        :if={diff_mark(@node, @ctx)}
+        mark={diff_mark(@node, @ctx)}
+        class="self-start"
+      />
+      <.outcome_pill
+        outcome={outcome(@node, @ctx)}
+        call_us={call_us(@node, @ctx)}
+        call_title={call_title(@node)}
+      />
+      <span class="alternera-flow-node-name">{@node.name}</span>
+      <span class="alternera-flow-node-id">{@node.id}</span>
+      <span :if={@node.summary} class="alternera-flow-node-summary">{summary(
+        @node,
+        @ctx.called,
+        @ctx.script_called
+      )}</span>
+      <.alternera_badge
+        :if={@node.pair}
+        id={"#{@ctx.id}-pair-#{@node.path}"}
+        color="indigo"
+        title={pair_title(@node.pair)}
+        class="mt-1 self-start font-mono"
+      >
+        {@node.pair.id}
+      </.alternera_badge>
+      <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
+      <.context_chips node={@node} ctx={@ctx} />
+      <.output_chips node={@node} ctx={@ctx} />
+      <.node_inputs node={@node} ctx={@ctx} />
+      <.test_facts path={@node.path} ctx={@ctx} />
+    </button>
     """
   end
 

@@ -226,6 +226,132 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
     """
   end
 
+  @doc """
+  What the canvas needs to draw each node's Play button (`play/2`,
+  `play_button/1`): nil unless the steps can be run (`can_run?/1`) and the
+  Configuration tab is on, the one whose step details offer Run (Tests
+  shows no step details; Executions and History are about what ran).
+  """
+  @spec canvas(FlowState.t()) :: map() | nil
+  def canvas(%{details_tab: :configuration} = flow) do
+    with %{} = runs <- runs_of(flow),
+         true <- can_run?(flow) and not FlowState.recorded_view?(flow) do
+      %{running: runs.running, outputs: runs.outputs, upstream: upstream(flow)}
+    else
+      _none -> nil
+    end
+  end
+
+  def canvas(_flow), do: nil
+
+  @doc """
+  A step's Play button on the canvas, or nil: Run (Run again once it has
+  an output) for a step of this pipeline that reaches outside the proxy,
+  Call upstream now (Call again) for the Upstream step when it can be
+  called; nil for any other step, and when the steps cannot be run
+  (`canvas/1` gave nil). What `play_button/1` draws.
+  """
+  @spec play(map() | nil, map()) :: map() | nil
+  def play(%{} = runs, %{kind: :step, step_id: step_id, plugin: plugin, path: path})
+      when is_binary(step_id) and is_binary(path) do
+    # A wrapper's or a callee's steps carry a scope (`FlowState.split_scope/1`):
+    # only this pipeline's steps run.
+    cond do
+      elem(FlowState.split_scope(path), 0) != nil -> nil
+      plugin == "upstream" -> upstream_play(runs)
+      side_effect?(plugin) -> step_play(runs, step_id)
+      true -> nil
+    end
+  end
+
+  def play(_runs, _node), do: nil
+
+  @doc """
+  The Play button `play/2` describes: the same `run_step` event as the
+  step details' controls (`controls/1`). Outside the node's own button,
+  which may hold no other: the caller places it over the node's corner.
+  The hook leaves a click on it alone (`data-flow-play`): it runs, and
+  does not pick the step.
+  """
+  attr :id, :string, required: true
+  attr :play, :map, required: true, doc: "`play/2`"
+  attr :target, :any, default: nil
+  attr :class, :any, default: nil
+
+  def play_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={@id}
+      data-flow-play
+      phx-click="run_step"
+      phx-value-step-id={@play.step_id}
+      phx-target={@target}
+      disabled={@play.busy?}
+      data-running={@play.running? && "true"}
+      data-confirm={@play.confirm}
+      aria-label={@play.label}
+      title={@play.title}
+      class={["alternera-icon-btn alternera-flow-play", @class]}
+    >
+      <.icon
+        name={if(@play.running?, do: "hero-arrow-path", else: "hero-play")}
+        class={["h-3.5 w-3.5", @play.running? && "animate-spin"]}
+      />
+    </button>
+    """
+  end
+
+  defp step_play(runs, step_id) do
+    running? = runs.running == step_id
+    label = NodeCard.run_label(Map.has_key?(runs.outputs, step_id))
+
+    %{
+      step_id: step_id,
+      running?: running?,
+      busy?: not is_nil(runs.running),
+      confirm: nil,
+      label: label,
+      title:
+        if(running?,
+          do: NodeCard.run_title(true),
+          else: label <> ". " <> NodeCard.run_title(false)
+        )
+    }
+  end
+
+  # Only while the upstream can be called: when a step answers there is
+  # nothing to call, and the details say why.
+  defp upstream_play(%{upstream: %{playable?: true} = upstream} = runs) do
+    key = PreviewUpstream.key()
+    running? = runs.running == key
+    label = upstream_label(Map.has_key?(runs.outputs, key))
+
+    %{
+      step_id: key,
+      running?: running?,
+      busy?: not is_nil(runs.running),
+      confirm: upstream_confirm(upstream),
+      label: label,
+      title: if(running?, do: "Calling the upstream", else: label <> ". " <> upstream_title())
+    }
+  end
+
+  defp upstream_play(_runs), do: nil
+
+  defp upstream_title,
+    do:
+      "Send the request as the steps above leave it to the upstream, and run the steps below on its response"
+
+  defp upstream_label(true = _called?), do: "Call again"
+  defp upstream_label(false), do: "Call upstream now"
+
+  # A call that is not safe to send again is confirmed first.
+  defp upstream_confirm(%{safe_method?: false, forwarded: forwarded}),
+    do: "This sends #{PreviewPanel.upstream_call(forwarded)} to the upstream again. Continue?"
+
+  defp upstream_confirm(_upstream), do: nil
+
   # A preview's runs; none without a preview (`:none`, or not read yet).
   defp runs_of(%{preview: %{runs: %{} = runs}}), do: runs
   defp runs_of(_flow), do: nil
@@ -266,25 +392,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
           phx-value-step-id={@key}
           phx-target={@target}
           disabled={not @callable? or not is_nil(@runs.running)}
-          data-confirm={
-            @upstream && not @upstream.safe_method? &&
-              "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
-          }
-          title={
-            if @callable?,
-              do:
-                "Send the request as the steps above leave it to the upstream, and run the steps below on its response",
-              else: upstream_uncallable(@upstream)
-          }
+          data-confirm={@upstream && upstream_confirm(@upstream)}
+          title={if @callable?, do: upstream_title(), else: upstream_uncallable(@upstream)}
           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <%= cond do %>
             <% @running? -> %>
               <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
-            <% @called? -> %>
-              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call again
             <% true -> %>
-              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Call upstream now
+              <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> {upstream_label(@called?)}
           <% end %>
         </button>
         <button

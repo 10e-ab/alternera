@@ -1087,7 +1087,13 @@ names the container's path (`FlowEditing.part_owner/2`). The preview's calls
 (`FlowRuns`, the preview's `runs`) are the editor's: `ApiActions.run_step/2`
 (an outside step's Run, and the Upstream's key for Call upstream now),
 `use_recorded_call/2` and `forget_step_output/2`, drawn with
-`Editor.NodeCard.step_run/1`. A run sends a request, so the host starts
+`Editor.NodeCard.step_run/1` in a step's details. On the Configuration
+tab the canvas also draws a Play button over the corner of each step
+that can run (`FlowRuns.canvas/1` and `FlowRuns.play/2`): the same
+`run_step`, beside the node's button in a box every step has
+(`.alternera-flow-node-box`), since a button holds no other. The hook
+neither picks the node nor pans on a click there (`data-flow-play`), and a
+moved step dims its whole box. A run sends a request, so the host starts
 it off its process (`FlowRuns.take/2`, `start_async(:flow_run_step, …)`,
 `FlowRuns.ran/3`); the outputs are read again and the dry run, which
 takes them through `FlowState.preview_pipeline/1`, runs again. The

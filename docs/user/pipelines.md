@@ -3997,7 +3997,10 @@ call strip in its details: whether a kept output is used, **Run** (**Run
 again**), **Use the recorded call** and **Forget**; the Upstream step
 **Call upstream now** (**Call again**) and **Use the recording again**.
 They need a saved pipeline you may change and an exchange still stored
-(not a copy), but not edit mode.
+(not a copy), but not edit mode. Such a step also has a play button in
+its node's top right corner on the canvas: the same **Run** (**Run
+again**), or for the Upstream step **Call upstream now** (**Call
+again**), without opening the step.
 
 A Script step added in the flow starts from its input: once the dry run
 reaches it, its default script is replaced by what **Generate from**

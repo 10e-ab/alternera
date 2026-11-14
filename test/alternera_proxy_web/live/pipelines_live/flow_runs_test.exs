@@ -2,8 +2,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRunsTest do
   @moduledoc """
   The flow's preview calls (`FlowRuns`): a step that reaches outside the
   proxy is Run from its details (the editor's Run row) and its output kept
-  on the pipeline, then Forgotten; a read-only member gets no buttons; a
-  linked exchange's copy runs nothing.
+  on the pipeline, then Forgotten, or from the Play button on its node in
+  the canvas; a read-only member gets no buttons; a linked exchange's copy
+  runs nothing.
 
   async: false: the forward side's stub is installed through the
   application env, as `EditorRunTest` does.
@@ -175,4 +176,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRunsTest do
     render_hook(view, "select_node", %{"path" => "implementation/0"})
     assert has_element?(view, "#pipeline-flow-upstream-call-now", "Call upstream now")
   end
+
+  describe "the canvas's Play button" do
+    test "runs the step: Run, then Run again once it has an output", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin")),
+          ~p"/pipelines/#{pipeline}/flow"
+        )
+
+      play = "[id='pipeline-flow-node-before/0-play']"
+      assert has_element?(view, ~s(#{play}[aria-label="Run"][data-flow-play]))
+
+      view |> element(play) |> render_click()
+      render_async(view)
+
+      assert_received {:called, call}
+      assert call.url == "https://api.example.test/lookup"
+      assert %{"lookup" => _entry} = stored_outputs(pipeline)
+      assert has_element?(view, ~s(#{play}[aria-label="Run again"]))
+    end
+
+    test "the Upstream step's calls the upstream; no other step has one", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin")),
+          ~p"/pipelines/#{pipeline}/flow"
+        )
+
+      assert has_element?(
+               view,
+               ~s([id='pipeline-flow-node-implementation/0-play'][aria-label="Call upstream now"])
+             )
+
+      assert view |> element("#pipeline-flow") |> render() |> count_plays() == 2
+    end
+
+    test "only on the Configuration tab, whose step details offer Run", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      user = MaskingFixtures.member(tenant, "tenant_admin")
+
+      for tab <- ~w(tests executions history) do
+        {:ok, view, _html} =
+          live(log_in_user(conn, user), ~p"/pipelines/#{pipeline}/flow?pipeline_tab=#{tab}")
+
+        assert has_element?(view, "[id='pipeline-flow-node-before/0']"), tab
+        refute has_element?(view, "[data-flow-play]"), tab
+      end
+    end
+
+    test "a member who may not change the pipeline gets none", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, MaskingFixtures.member(tenant, "log_viewer")),
+          ~p"/pipelines/#{pipeline}/flow"
+        )
+
+      assert has_element?(view, "[id='pipeline-flow-node-before/0']")
+      refute has_element?(view, "[data-flow-play]")
+    end
+  end
+
+  defp count_plays(html),
+    do: html |> LazyHTML.from_fragment() |> LazyHTML.query("[data-flow-play]") |> Enum.count()
 end

@@ -603,6 +603,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
 
   defp upstream_uncallable(_upstream), do: "No exchange to call the upstream against"
 
+  @doc "Run's label for a step that reaches outside: Run, or Run again once it has an output."
+  @spec run_label(boolean()) :: String.t()
+  def run_label(true = _output?), do: "Run again"
+  def run_label(false), do: "Run"
+
+  @doc "Run's title for a step that reaches outside, while its call is sent or not."
+  @spec run_title(boolean()) :: String.t()
+  def run_title(true = _running?), do: "Sending the step's call"
+
+  def run_title(false),
+    do: "Send this step's call for real, record it, and keep its output for later previews"
+
   # A step that reaches outside: what its dry run uses
   # (`PipelineExecutionComponents.output_state_badge/1`), Run (Run again
   # once it has an output) and Use the recorded call (editors only), the
@@ -651,25 +663,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
           disabled={not @run.can_run or not is_nil(@run.running)}
           data-running={@running? && "true"}
           title={
-            cond do
-              not @run.can_run ->
-                "Save the pipeline first: a step's run output is kept on the saved pipeline"
-
-              @running? ->
-                "Sending the step's call"
-
-              true ->
-                "Send this step's call for real, record it, and keep its output for later previews"
-            end
+            if @run.can_run,
+              do: run_title(@running?),
+              else: "Save the pipeline first: a step's run output is kept on the saved pipeline"
           }
           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <%= if @running? do %>
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running…
           <% else %>
-            <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> {if @saved,
-              do: "Run again",
-              else: "Run"}
+            <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> {run_label(@saved != nil)}
           <% end %>
         </button>
         <button

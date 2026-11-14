@@ -815,11 +815,12 @@ export default {
     }
 
     // A link in a node (a Call step's callee) opens what it names, and
-    // does not pick the node, nor does a Call step's open/close toggle;
-    // a click in a step's live result is its own.
+    // does not pick the node, nor does a Call step's open/close toggle or
+    // a step's Play button; a click in a step's live result is its own.
     if (
       e.target.closest("a[href]") ||
       e.target.closest("[data-flow-call-toggle]") ||
+      e.target.closest("[data-flow-play]") ||
       e.target.closest("[data-flow-result]")
     )
       return;
@@ -843,6 +844,8 @@ export default {
 
   pointerDown(e) {
     if (e.button !== 0) return;
+    // A step's Play button is clicked, never a handle to pan or move.
+    if (e.target.closest("[data-flow-play]")) return;
     // The step's live result (`data-flow-result`) is resized and scrolled
     // as it is: no pan, no move starts there; its size when let go is kept.
     if (e.target.closest("[data-flow-result]")) {
@@ -925,9 +928,15 @@ export default {
       const name = move.node.querySelector(move.kind === "branch" ? ".alternera-flow-lane-label" : ".alternera-flow-node-name");
       move.ghost.textContent = name ? name.textContent : move.path;
       document.body.appendChild(move.ghost);
-      // The node's own box (a container's head stands for the container);
-      // a branch is its lane.
-      move.box = move.kind === "branch" ? move.node : move.node.closest(".alternera-flow-container") || move.node;
+      // The node's own box (a step's, with its Play button; a container's
+      // head stands for the container); a branch is its lane.
+      move.box =
+        move.kind === "branch"
+          ? move.node
+          : move.node.closest(".alternera-flow-node-box") ||
+            (move.node.classList.contains("alternera-flow-container-head") &&
+              move.node.closest(".alternera-flow-container")) ||
+            move.node;
       move.box.setAttribute("data-flow-moving", "");
       this.el.setAttribute("data-moving", "");
       window.addEventListener("keydown", this.onMoveKey, true);
