@@ -530,7 +530,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
       </.alternera_section>
 
       <% panel = variables_panel(assigns) %>
-      <div :if={panel} id="release-variables-panel">
+      <%!-- Below the releases list, out of view of the row's Activate…:
+           it brings itself into view when it opens, and again for another
+           release (the id carries it), not on a save. --%>
+      <div
+        :if={panel}
+        id={"release-variables-panel-#{panel.release.id}"}
+        class="scroll-mt-20"
+        phx-mounted={JS.dispatch("alternera:scroll-into-view")}
+      >
         <.alternera_section
           title={"Release #{panel.release.number} needs tenant variables"}
           description="Its pipelines reference these. Activate is refused while any is missing or of the other kind; a differing value is yours to update or keep."

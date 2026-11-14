@@ -221,6 +221,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     refute has_element?(view, "#release-activate-#{ready.id}")
 
     view |> element("#release-variables-#{ready.id}") |> render_click()
+    # Drawn below the list, so it brings itself into view as it opens.
+    assert view
+           |> element("#release-variables-panel-#{ready.id}")
+           |> render() =~ "alternera:scroll-into-view"
+
     assert has_element?(view, "#release-variables-form-status-REGION", "Missing")
     assert has_element?(view, "#release-variables-activate[disabled]")
 
