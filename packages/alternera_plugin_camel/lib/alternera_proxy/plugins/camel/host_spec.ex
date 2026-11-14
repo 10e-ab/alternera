@@ -19,7 +19,10 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   a jar, or a directory of jars as `dir/*`, for components the build does
   not bundle; a JVM only), `:java` (default the `java` on the
   path, resolved in `:root`, whose `.tool-versions` asks for JDK 21),
-  `:jvm_args`, `:env` and `:log_path`. `native: true` runs the GraalVM
+  `:jvm_args`, `:env` and `:log_path`, and `:written_routes`, the rules
+  for routes the proxy writes (a map of `components`, `languages`, `beans`
+  and `calls`, lists of names, and `max_definitions` and `max_bytes`,
+  integers), passed as `--written-routes <json>`. `native: true` runs the GraalVM
   native image `target/plugin-host` instead of a JVM (`:java`,
   `:jvm_args` and `:classpath` then do not apply: the image holds what
   its build had, see the README's build profiles).
@@ -38,7 +41,8 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
       Enum.flat_map(Keyword.get(opts, :routes, []), &["--routes", &1]) ++
         if(opts[:properties], do: ["--properties", opts[:properties]], else: []) ++
         if(opts[:debug_ops], do: ["--debug-ops"], else: []) ++
-        if(opts[:watch], do: ["--watch"], else: [])
+        if(opts[:watch], do: ["--watch"], else: []) ++
+        written_routes(opts[:written_routes])
 
     {executable, args} =
       if opts[:native] do
@@ -56,6 +60,11 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
       log_path: Keyword.get(opts, :log_path, Path.join(root, "logs/host.log"))
     }
   end
+
+  defp written_routes(nil), do: []
+
+  defp written_routes(rules) when is_map(rules),
+    do: ["--written-routes", JSON.encode!(Map.new(rules, fn {k, v} -> {to_string(k), v} end))]
 
   @doc "Whether the host has been built."
   def built?(root \\ @default_root),

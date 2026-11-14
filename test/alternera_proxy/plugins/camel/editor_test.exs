@@ -464,6 +464,159 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     assert has_element?(view, "##{@card}-content-type.alternera-input-error")
   end
 
+  describe "routes written here" do
+    defp writing(name), do: Map.put(host(name), :written_routes, %{components: ["log"]})
+
+    defp route_source(view, source),
+      do: view |> element("##{@card}-route-source-#{source}") |> render_click()
+
+    test "the control shows only for a host that takes written routes", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      configure_hosts([host("erp"), writing("scratch")])
+      pipeline = create_pipeline(tenant, [])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "camel")
+      refute has_element?(view, "##{@card}-route-source")
+
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "erp"})
+      refute has_element?(view, "##{@card}-route-source")
+
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "scratch"})
+      assert has_element?(view, "##{@card}-route-source[role=radiogroup]")
+      assert has_element?(view, "##{@card}-route-source-host[aria-checked=true]")
+      assert has_element?(view, "##{@card}-route-source-written[aria-checked=false]")
+      refute has_element?(view, "##{@card}-definition")
+    end
+
+    test "Written here starts a document, typing updates it, On the host drops it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      configure_hosts([writing("scratch")])
+      pipeline = create_pipeline(tenant, [])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "camel")
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "scratch"})
+
+      route_source(view, "written")
+
+      assert has_element?(view, "##{@card}-route-source-written[aria-checked=true]")
+      assert view |> element("textarea##{@card}-definition") |> render() =~ "uri: direct:main"
+      assert has_element?(view, "input##{@card}-operation[type=text][value=main]")
+      assert has_element?(view, "##{@card}-operation-entry-note")
+      refute has_element?(view, "##{@card}-operation-offline")
+      refute has_element?(view, "##{@card}-definition-unavailable")
+
+      save(view, pipeline)
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      assert settings["route"] == "main"
+      assert settings["definition"] =~ "uri: direct:main"
+      assert settings["definition"] =~ "simple: \"Hello ${body[name]}\""
+
+      written = """
+      - route:
+          from:
+            uri: direct:greet
+            steps:
+              - log: "hi"
+      """
+
+      type_into(view, "#{@card}-definition", written)
+      type_into(view, "#{@card}-operation", "greet")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      assert settings["definition"] == written
+      assert settings["route"] == "greet"
+
+      route_source(view, "host")
+      refute has_element?(view, "##{@card}-definition")
+      assert has_element?(view, "##{@card}-operation-offline")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      refute Map.has_key?(settings, "definition")
+      assert settings["route"] == "greet"
+    end
+
+    test "a named route is kept when switching to Written here", %{conn: conn, tenant: tenant} do
+      configure_hosts([writing("scratch")])
+
+      pipeline =
+        create_pipeline(tenant, [external_step(%{"host" => "scratch", "route" => "orders"})])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      route_source(view, "written")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      assert settings["route"] == "orders"
+      assert is_binary(settings["definition"])
+    end
+
+    test "a document on a host that takes none is kept, with a warning", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      configure_hosts([host("erp"), writing("scratch")])
+      definition = "- route:\n    from:\n      uri: direct:main\n"
+
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{"host" => "erp", "route" => "main", "definition" => definition})
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      assert has_element?(view, "##{@card}-definition-unavailable")
+      assert view |> element("textarea##{@card}-definition") |> render() =~ "direct:main"
+      assert has_element?(view, "##{@card}-route-source-written[aria-checked=true]")
+
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "scratch"})
+      refute has_element?(view, "##{@card}-definition-unavailable")
+      assert has_element?(view, "textarea##{@card}-definition")
+    end
+
+    test "an empty document is shown under the textarea at save", %{conn: conn, tenant: tenant} do
+      configure_hosts([writing("scratch")])
+      pipeline = create_pipeline(tenant, [external_step(%{"host" => "scratch", "route" => "a"})])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      route_source(view, "written")
+      type_into(view, "#{@card}-definition", "  ")
+      save(view, pipeline)
+
+      assert view |> element("##{@card}-definition-error") |> render() =~ "Definition is empty"
+      assert has_element?(view, "##{@card}-definition.alternera-input-error")
+    end
+
+    test "a Command step shows no control", %{conn: conn, tenant: tenant} do
+      previous = Application.fetch_env(:alternera_plugin_command, :hosts)
+
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:alternera_plugin_command, :hosts, value)
+          :error -> Application.delete_env(:alternera_plugin_command, :hosts)
+        end
+      end)
+
+      Application.put_env(:alternera_plugin_command, :hosts, [writing("tools")])
+      pipeline = create_pipeline(tenant, [])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "command")
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "tools"})
+
+      assert has_element?(view, "##{@card}-operation")
+      refute has_element?(view, "##{@card}-route-source")
+      refute has_element?(view, "##{@card}-definition")
+    end
+  end
+
   describe "with a running host" do
     @root Path.expand("../../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
 
@@ -498,7 +651,8 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         routes: ["file:" <> routes <> "/*.yaml"],
         log_path: Path.join(ctx.tmp_dir, "host.log"),
         tenants: :all,
-        reload: true
+        reload: true,
+        written_routes: %{components: ["log"]}
       }
 
       configure_hosts([entry])
@@ -619,6 +773,42 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       |> render_change(%{"_target" => ["#{@card}-operation"], "#{@card}-operation" => "greet"})
 
       refute has_element?(view, "##{@card}-try-result")
+    end
+
+    test "Try runs a route written here, a row with no stored as a Field", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # A row from Add input stores no "as": the step reads it as a field.
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - setBody:
+                  simple: "Hello ${body[name]}"
+      """
+
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{
+            "host" => "erp",
+            "route" => "main",
+            "definition" => document,
+            "inputs" => [%{"name" => "name", "value" => "Ada"}]
+          })
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      view |> element("##{@card}-try-toggle") |> render_click()
+      assert has_element?(view, "label[for='#{@card}-try-0']", "Field")
+
+      view |> element("##{@card}-try-run") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-try-result[data-outcome='ok']")
+      assert has_element?(view, "##{@card}-try-result-body", "Hello Ada")
     end
 
     test "Try shows where a route failed", %{conn: conn, tenant: tenant} do

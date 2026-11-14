@@ -5,7 +5,9 @@ defmodule AlterneraProxy.PluginHosts.Frame do
   hello is JSON; a call and its reply are in the host's codec, JSON or, for
   a `:msgpack` host, MessagePack (`pack/2`, `unpack/2`). A `reload` (proxy
   to host) and the `catalogue` that answers it, or that a host sends of id
-  0 after reloading on its own, are JSON.
+  0 after reloading on its own, are JSON. A `define` (proxy to host) carries
+  a written document (`PluginHosts.Definition`) in the host's codec, and the
+  host answers it with a `reply` of the same id.
 
   The id sits outside the payload so `PluginHosts.Host` can route a
   reply to its caller without decoding it; the caller decodes. The port runs
@@ -16,11 +18,21 @@ defmodule AlterneraProxy.PluginHosts.Frame do
 
   @header 9
 
-  @types %{hello: 1, call: 2, reply: 3, cancel: 4, ping: 5, pong: 6, reload: 7, catalogue: 8}
+  @types %{
+    hello: 1,
+    call: 2,
+    reply: 3,
+    cancel: 4,
+    ping: 5,
+    pong: 6,
+    reload: 7,
+    catalogue: 8,
+    define: 9
+  }
   @names Map.new(@types, fn {name, code} -> {code, name} end)
 
   @type type ::
-          :hello | :call | :reply | :cancel | :ping | :pong | :reload | :catalogue
+          :hello | :call | :reply | :cancel | :ping | :pong | :reload | :catalogue | :define
 
   @doc "The frame as iodata."
   @spec encode(type(), non_neg_integer(), iodata()) :: iodata()

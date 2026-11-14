@@ -17,7 +17,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   alias AlterneraProxy.Pipelines.Runner.{Error, Result}
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.{Endpoint, HttpCall, Pool}
+  alias AlterneraProxy.PluginHosts.{Definition, Endpoint, HttpCall, Pool}
   alias AlterneraProxy.Plugins.Camel
   alias AlterneraProxy.Plugins.Camel.HostSpec
   alias AlterneraProxy.SsrfProtection
@@ -46,7 +46,8 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
       debug_ops: true,
       protocol: :http2,
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: [tenant.id]
+      tenants: [tenant.id],
+      written_routes: %{calls: ["greet"]}
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
@@ -171,6 +172,41 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
     assert row.parent == request.id
     assert row.protocol == "HTTP/2"
     refute Map.has_key?(row.headers, Endpoint.token_header())
+  end
+
+  test "a written route's first call on a member is defined over the frame channel and sent again",
+       ctx do
+    definition = """
+    - route:
+        from:
+          uri: direct:main
+          steps:
+            - to: direct:greet
+            - setBody:
+                simple: "${body}!"
+    """
+
+    {result, request} = run(ctx.tenant, %{"route" => "main", "definition" => definition})
+
+    assert result.status == :cont
+    assert result.exchange.vars["answer"] == "Hello Ada!"
+
+    # The member did not hold the document: a 404 unknown_definition, then
+    # the same call again. Both are exchanges of the step's own.
+    assert %{calls: [%{status: 404}, %{status: 200, exchange_id: answered}]} = summary(result)
+    assert [first, second] = rows(ctx.tenant, "main")
+    assert {first.status, second.status} == {404, 200}
+    assert second.id == answered
+    assert second.parent == request.id
+
+    hash = Definition.new(ctx.tenant.id, definition).hash
+    assert second.headers["alternera-definition"] == hash
+
+    # Every later call finds the document on its member, whichever it is.
+    for _ <- 1..8 do
+      {again, _request} = run(ctx.tenant, %{"route" => "main", "definition" => definition})
+      assert again.exchange.vars["answer"] == "Hello Ada!"
+    end
   end
 
   test "a JSON answer comes back decoded", ctx do

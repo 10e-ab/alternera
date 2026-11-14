@@ -32,6 +32,22 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   the host's pool, so it is read in `update/2` and after a change, only
   when the host differs from the one last read.
 
+  **Written here** (a step with `definitions?`, Camel): when the chosen host
+  takes written routes (`PluginHosts.written_routes?/2`), or the step holds
+  a document, a segmented control under the host (`<prefix>-route-source`,
+  buttons `<prefix>-route-source-host` and `<prefix>-route-source-written`)
+  says where the operation is. Written here puts a starter document in
+  `definition` (and `main` as the operation when none is named) and shows
+  it in a textarea (`<prefix>-definition`, its save error
+  `<prefix>-definition-error`); the operation is then a text field, the
+  entry (`<prefix>-operation`, noted by `<prefix>-operation-entry-note`),
+  and nothing of the host's catalogue shows: no select, description,
+  unknown or offline note, or listed inputs. On the host drops `definition`
+  and keeps the operation. A document on a host that takes none is kept,
+  with a warning (`<prefix>-definition-unavailable`). Try calls the
+  written entry, and an error the host places in the document shows its
+  line and column (`<prefix>-try-result-where`).
+
   **Reload** (`<prefix>-reload`), beside the operation's label when the
   host is running and its entry allows it (`PluginHosts.reloadable?/2`)
   but does not reload on its own; one that does (`PluginHosts.auto_reload?/2`)
@@ -140,6 +156,16 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-sm"
+
+  # What Written here starts from: one route, its entry `direct:main`.
+  @starter_definition """
+  - route:
+      from:
+        uri: direct:main
+        steps:
+          - setBody:
+              simple: "Hello ${body[name]}"
+  """
 
   @doc "The LiveComponent's `update/2`."
   def update(%__MODULE__{} = editor, assigns, socket) do
@@ -352,6 +378,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     operation = "#{prefix}-operation"
     send_body = "#{prefix}-send-body"
     content_type = "#{prefix}-content-type"
+    definition = "#{prefix}-definition"
 
     case {Map.get(params, "_target"), Map.get(params, host), Map.get(params, operation)} do
       # The select; a change event without `_target` is the select's too.
@@ -360,6 +387,12 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
       {[^operation], _name, op} when is_binary(op) ->
         put_settings(socket, put_text(settings, op_key, op))
+
+      # The written document, stored as typed (an empty one stays written
+      # here, and save says it is empty).
+      {[^definition], _name, _op}
+      when is_binary(:erlang.map_get(definition, params)) and is_map_key(settings, "definition") ->
+        put_settings(socket, Map.put(settings, "definition", Map.fetch!(params, definition)))
 
       {[^send_body], _name, _op} ->
         put_settings(socket, put_send_body(settings, Map.get(params, send_body) == "true"))
@@ -372,6 +405,43 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
       _other ->
         Logger.warning("#{name(socket)} editor ignored a change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  # Where the operation is: "written" puts a starter document in
+  # `definition` (and `main` as the entry when none is named) when the
+  # chosen host takes written routes; "host" drops the document and keeps
+  # the entry's name.
+  defp event("route_source", %{"source" => source}, socket) when source in ["host", "written"] do
+    %{editor: %{step: step}, settings: raw} = socket.assigns
+    settings = settings(raw)
+    host = host(settings)
+
+    cond do
+      not step.definitions? ->
+        Logger.warning("#{name(socket)} editor ignored route_source: the step takes no document")
+        {:noreply, socket}
+
+      source == "host" ->
+        put_settings(socket, Map.delete(settings, "definition"))
+
+      Map.has_key?(settings, "definition") ->
+        {:noreply, socket}
+
+      is_binary(host) and PluginHosts.written_routes?(step.plugin, host) ->
+        settings =
+          settings
+          |> Map.put("definition", @starter_definition)
+          |> then(&if(text(&1, step.op_key), do: &1, else: Map.put(&1, step.op_key, "main")))
+
+        put_settings(socket, settings)
+
+      true ->
+        Logger.warning(
+          "#{name(socket)} editor ignored route_source written: host #{inspect(host)} takes no written routes"
+        )
+
         {:noreply, socket}
     end
   end
@@ -923,13 +993,22 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         _other -> nil
       end
 
-    chosen_op = ops && Enum.find(ops, &(&1["name"] == operation))
+    # Written here: the operation is an entry of the step's own document,
+    # so nothing of the host's catalogue speaks for it.
+    written? = step.definitions? and Map.has_key?(settings, "definition")
+    takes_written? = is_binary(host) and PluginHosts.written_routes?(kind, host)
+    chosen_op = if not written? and ops, do: Enum.find(ops, &(&1["name"] == operation))
     known_host? = host in assigns.hosts
 
     assigns =
       assign(assigns,
         host: host,
         known_host?: known_host?,
+        written?: written?,
+        takes_written?: takes_written?,
+        route_source?: step.definitions? and (takes_written? or written?),
+        definition: written? && definition_text(Map.get(settings, "definition")),
+        definition_error: written? && field_error(assigns.errors, step.name, "definition"),
         editor: editor,
         hosts_app: inspect(kind.hosts_app()),
         protocol: known_host? && PluginHosts.describe(kind, host),
@@ -953,7 +1032,14 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         select_class: @select_class
       )
       |> assign(input_assigns(assigns, step, chosen_op, settings))
-      |> assign(tool_assigns(assigns, kind, {host, known_host?, ops, chosen_op}, settings))
+      |> assign(
+        tool_assigns(
+          assigns,
+          kind,
+          {host, known_host?, ops, chosen_op},
+          {written? and takes_written? and is_binary(operation), settings}
+        )
+      )
 
     ~H"""
     <div id={@id} data-step-editor={@editor.step.id} class="group/code">
@@ -1017,13 +1103,80 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
             None of this installation's plugin hosts is open to this tenant.
           </p>
         </div>
+        <div :if={@route_source?}>
+          <div
+            id={"#{@prefix}-route-source"}
+            role="radiogroup"
+            aria-label={"Where the #{@editor.step.op_noun} is"}
+            class="alternera-segmented"
+          >
+            <button
+              :for={{source, label} <- [{"host", "On the host"}, {"written", "Written here"}]}
+              type="button"
+              id={"#{@prefix}-route-source-#{source}"}
+              role="radio"
+              aria-checked={to_string(@written? == (source == "written"))}
+              phx-click="route_source"
+              phx-value-source={source}
+              phx-target={@myself}
+              disabled={@read_only or (source == "written" and not @written? and not @takes_written?)}
+              class="alternera-segment px-2 text-xs"
+            >
+              {label}
+            </button>
+          </div>
+        </div>
+        <div :if={@written?}>
+          <label
+            for={"#{@prefix}-definition"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            {capitalize(@editor.step.op_noun)}s written here
+          </label>
+          <textarea
+            id={"#{@prefix}-definition"}
+            name={"#{@prefix}-definition"}
+            rows="14"
+            spellcheck="false"
+            autocomplete="off"
+            disabled={@read_only}
+            phx-change="change"
+            phx-debounce="300"
+            phx-target={@myself}
+            aria-invalid={@definition_error && "true"}
+            aria-describedby={@definition_error && "#{@prefix}-definition-error"}
+            class={[
+              "alternera-input-sm mt-1 w-full font-mono",
+              @definition_error && "alternera-input-error"
+            ]}
+          >{@definition}</textarea>
+          <p
+            :if={@definition_error}
+            id={"#{@prefix}-definition-error"}
+            class="mt-0.5 text-xs text-red-700 dark:text-red-300"
+          >
+            {@definition_error}
+          </p>
+          <p id={"#{@prefix}-definition-note"} class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
+            A YAML document of <code class="font-mono">route:</code>
+            entries. The host's rules say which components, languages, beans and host {@editor.step.op_noun}s it may use.
+          </p>
+          <.callout
+            :if={@host && not @takes_written?}
+            kind={:warning}
+            size={:sm}
+            id={"#{@prefix}-definition-unavailable"}
+          >
+            This host takes no written {@editor.step.op_noun}s, so the step fails until a host that takes them is chosen. The text is kept.
+          </.callout>
+        </div>
         <div :if={@host}>
           <div class="flex items-center justify-between gap-2">
             <label
               for={"#{@prefix}-operation"}
               class="block text-xs font-medium text-gray-700 dark:text-gray-300"
             >
-              {@editor.op_label}
+              {if(@written?, do: "Entry #{@editor.step.op_noun}", else: @editor.op_label)}
             </label>
             <span
               :if={@auto_reload?}
@@ -1065,7 +1218,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
             {reload_status(@reload, @editor.step.op_noun)}
           </p>
           <select
-            :if={@ops}
+            :if={@ops && not @written?}
             id={"#{@prefix}-operation"}
             name={"#{@prefix}-operation"}
             phx-change="change"
@@ -1080,12 +1233,12 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
             <option :if={not @known_op?} value={@operation} selected>{@operation}</option>
           </select>
           <input
-            :if={is_nil(@ops)}
+            :if={is_nil(@ops) or @written?}
             type="text"
             id={"#{@prefix}-operation"}
             name={"#{@prefix}-operation"}
             value={@operation || ""}
-            placeholder={@editor.op_placeholder}
+            placeholder={if(@written?, do: "main", else: @editor.op_placeholder)}
             autocomplete="off"
             spellcheck="false"
             phx-change="change"
@@ -1101,7 +1254,14 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
             {@op_description}
           </p>
           <p
-            :if={@ops && not @known_op?}
+            :if={@written?}
+            id={"#{@prefix}-operation-entry-note"}
+            class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
+          >
+            The {@editor.step.op_noun} of the document above whose from is <code class="font-mono">direct:{@operation || "name"}</code>.
+          </p>
+          <p
+            :if={@ops != nil and not @known_op? and not @written?}
             id={"#{@prefix}-operation-unknown"}
             role="note"
             class="mt-0.5 text-xs text-amber-700 dark:text-amber-300"
@@ -1109,13 +1269,13 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
             The host does not list this {@editor.step.op_noun}: the step fails when it runs unless the host serves it by then.
           </p>
           <p
-            :if={is_nil(@ops)}
+            :if={is_nil(@ops) and not @written?}
             id={"#{@prefix}-operation-offline"}
             class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
           >
             The host is not running, so the list of its {@editor.step.op_noun}s is not available: type the {@editor.step.op_noun}'s name.
           </p>
-          <div :if={@listed} id={"#{@prefix}-listed"} class="mt-1.5 space-y-1">
+          <div :if={@listed && not @written?} id={"#{@prefix}-listed"} class="mt-1.5 space-y-1">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs text-gray-600 dark:text-gray-300">
                 {listed_heading(@inferred?, @listed, @editor.step.op_noun)}
@@ -1545,8 +1705,8 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     """
   end
 
-  attr :prefix, :string, required: true
-  attr :result, :any, required: true
+  attr(:prefix, :string, required: true)
+  attr(:result, :any, required: true)
 
   defp try_outcome(%{result: {:ok, answer}} = assigns) do
     assigns = assign(assigns, answer: answer, body: shown_body(answer.body))
@@ -1575,7 +1735,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   end
 
   defp try_outcome(%{result: {:error, error}} = assigns) do
-    assigns = assign(assigns, error: error)
+    assigns = assign(assigns, error: error, where: error_where(error))
 
     ~H"""
     <div id={"#{@prefix}-try-result"} data-outcome="error" role="alert" class="space-y-1 text-xs">
@@ -1583,7 +1743,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         <.badge color="orange">Failed</.badge>
         <code class="font-mono">{@error["type"]}</code>{if(@error["status"],
           do: " (#{@error["status"]})"
-        )}: {@error["message"]}
+        )}: {@error["message"]}<span :if={@where} id={"#{@prefix}-try-result-where"}> ({@where})</span>
       </p>
       <p :if={@error["at"]} id={"#{@prefix}-try-result-at"} class="text-gray-600 dark:text-gray-300">
         At {@error["at"]}<span :if={@error["exception"]}>,
@@ -1601,9 +1761,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     """
   end
 
-  attr :prefix, :string, required: true
-  attr :trace, :list, required: true
-  attr :omitted, :integer, required: true
+  attr(:prefix, :string, required: true)
+  attr(:trace, :list, required: true)
+  attr(:omitted, :integer, required: true)
 
   defp try_trace(assigns) do
     ~H"""
@@ -1635,8 +1795,10 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   # The rows a Try sends: every input row with a name, its sample (what the
   # user typed, else the row's value when it holds no template).
   defp try_rows(settings, samples) do
+    settings = settings(settings)
+    source? = Map.has_key?(settings, "source")
+
     settings
-    |> settings()
     |> inputs()
     |> Enum.with_index()
     |> Enum.flat_map(fn {row, at} ->
@@ -1649,17 +1811,24 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       if name == "",
         do: [],
         else: [
-          %{at: at, name: name, as: Map.get(row, "as"), value: Map.get(samples, name, default)}
+          %{
+            at: at,
+            name: name,
+            as: row_as(Map.get(row, "as"), source?),
+            value: Map.get(samples, name, default)
+          }
         ]
     end)
   end
 
   # Reload's and Try's: whether each shows, and Try's rows.
-  defp tool_assigns(assigns, kind, {host, known_host?, ops, chosen_op}, settings) do
+  # A written entry may be tried whenever the host takes written routes:
+  # the catalogue does not list it.
+  defp tool_assigns(assigns, kind, {host, known_host?, ops, chosen_op}, {written_try?, settings}) do
     [
       reloadable?: known_host? and ops != nil and PluginHosts.reloadable?(kind, host),
       auto_reload?: known_host? and ops != nil and PluginHosts.auto_reload?(kind, host),
-      try?: known_host? and chosen_op != nil and not assigns.read_only,
+      try?: known_host? and (chosen_op != nil or written_try?) and not assigns.read_only,
       try_rows: try_rows(settings, assigns.try_samples)
     ]
   end
@@ -1685,6 +1854,22 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   defp recording_note(false),
     do:
       "Calls go over the host's port and leave no exchange. On live traffic the step keeps its host and operation, not the input or the answer; playing it in the preview saves both."
+
+  # A stored document as the textarea shows it: a browser drops the
+  # newline right after `<textarea>`, so one goes first to keep the text's
+  # own leading newline.
+  defp definition_text(text) when is_binary(text), do: "\n" <> text
+  defp definition_text(_other), do: "\n"
+
+  # Where the host says a written document is wrong, when it says.
+  defp error_where(%{"line" => line} = error) when is_integer(line) do
+    case error["column"] do
+      column when is_integer(column) -> "line #{line}, column #{column}"
+      _other -> "line #{line}"
+    end
+  end
+
+  defp error_where(_error), do: nil
 
   defp blank_to_nil(text) when is_binary(text) do
     if String.trim(text) == "", do: nil, else: text

@@ -45,6 +45,15 @@ defmodule AlterneraProxy.PluginHosts.Host do
   `:host_down` and `:timeout` mean it was sent and its outcome is unknown:
   a call with effects may have had them.
 
+  ## Definitions
+
+  `define/3` sends a written document (`PluginHosts.Definition`) in a
+  `define` frame, on the frame channel whatever the call protocol; the host
+  answers with a `reply` of the same id, as for a call, so a define has the
+  call's deadline, limits and errors. A call that names a definition this
+  member does not hold fails `{:op_failed, "unknown_definition", …}`, and
+  `PluginHosts.Pool` and `PluginHosts.HttpCall` define it and call again.
+
   ## Reload
 
   `reload/2` asks the host to read its operations again in place (a Camel
@@ -194,6 +203,34 @@ defmodule AlterneraProxy.PluginHosts.Host do
       {:error, :host_down}
   end
 
+  @doc """
+  Sends a written document to the host (`PluginHosts.Definition.frame/1`):
+  `{:ok, %{"routes" => names, "inputs" => …}}`, or `{:error, t:error/0}`, a
+  refusal as `{:op_failed, "invalid_definition", message, details}` (with
+  `"line"` and `"column"` when the host knows where). Options:
+  `:deadline_ms` (default 5000) and `:codec`.
+  """
+  @spec define(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
+  def define(host, definition, opts \\ []) do
+    deadline = Keyword.get(opts, :deadline_ms, 5_000)
+    codec = Keyword.get(opts, :codec, :json)
+
+    with {:ok, payload} <- encode(definition, codec) do
+      case GenServer.call(host, {:define, payload, deadline}, deadline + 1_000) do
+        {:ok, raw} -> decode_reply(raw, codec)
+        {:error, _reason} = error -> error
+      end
+    end
+  catch
+    :exit, {:noproc, _} = reason ->
+      Logger.warning("Plugin host define found no host: #{inspect(reason)}")
+      {:error, :host_gone}
+
+    :exit, reason ->
+      Logger.warning("Plugin host define lost its host: #{inspect(reason)}")
+      {:error, :host_down}
+  end
+
   @doc "Whether `reason` says the call never reached the host, so another may take it."
   @spec not_sent?(term()) :: boolean()
   def not_sent?(reason), do: reason in @not_sent
@@ -309,36 +346,12 @@ defmodule AlterneraProxy.PluginHosts.Host do
   def handle_continue(:spawn, state), do: {:noreply, spawn_host(state)}
 
   @impl true
-  def handle_call({:call, payload, deadline}, {pid, _tag} = from, %{status: :ready} = state) do
-    cond do
-      map_size(state.pending) >= state.max_in_flight ->
-        {:reply, {:error, :host_busy}, state}
+  def handle_call({:call, payload, deadline}, from, state),
+    do: send_request(:call, payload, deadline, from, state)
 
-      byte_size(payload) + Frame.header_size() > state.max_frame_bytes ->
-        {:reply, {:error, :too_large}, state}
-
-      true ->
-        id = state.next_id
-        mref = Process.monitor(pid)
-        timer = Process.send_after(self(), {:call_timeout, state.gen, id}, deadline)
-        pending = Map.put(state.pending, id, %{from: from, mref: mref, timer: timer})
-
-        state = %{
-          state
-          | pending: pending,
-            callers: Map.put(state.callers, mref, id),
-            next_id: id + 1
-        }
-
-        case send_frame(state, :call, id, payload) do
-          :ok -> {:noreply, settled(state)}
-          {:error, reason} -> {:noreply, host_died(state, {:write_failed, reason})}
-        end
-    end
-  end
-
-  def handle_call({:call, _payload, _deadline}, _from, state),
-    do: {:reply, {:error, unready_error(state.status)}, state}
+  # Answered as a call is: a reply of its id.
+  def handle_call({:define, payload, deadline}, from, state),
+    do: send_request(:define, payload, deadline, from, state)
 
   def handle_call(:begin_http, {pid, _tag}, %{status: :ready} = state) do
     mref = Process.monitor(pid)
@@ -386,6 +399,38 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
     {:reply, reply, state}
   end
+
+  # A call or a define: a frame whose reply comes back by its id.
+  defp send_request(type, payload, deadline, {pid, _tag} = from, %{status: :ready} = state) do
+    cond do
+      map_size(state.pending) >= state.max_in_flight ->
+        {:reply, {:error, :host_busy}, state}
+
+      byte_size(payload) + Frame.header_size() > state.max_frame_bytes ->
+        {:reply, {:error, :too_large}, state}
+
+      true ->
+        id = state.next_id
+        mref = Process.monitor(pid)
+        timer = Process.send_after(self(), {:call_timeout, state.gen, id}, deadline)
+        pending = Map.put(state.pending, id, %{from: from, mref: mref, timer: timer})
+
+        state = %{
+          state
+          | pending: pending,
+            callers: Map.put(state.callers, mref, id),
+            next_id: id + 1
+        }
+
+        case send_frame(state, type, id, payload) do
+          :ok -> {:noreply, settled(state)}
+          {:error, reason} -> {:noreply, host_died(state, {:write_failed, reason})}
+        end
+    end
+  end
+
+  defp send_request(_type, _payload, _deadline, _from, state),
+    do: {:reply, {:error, unready_error(state.status)}, state}
 
   @impl true
   def handle_cast({:end_http, mref}, state), do: {:noreply, end_http_call(state, mref)}

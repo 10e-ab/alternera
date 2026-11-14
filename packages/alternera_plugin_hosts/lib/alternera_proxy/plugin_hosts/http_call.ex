@@ -63,6 +63,12 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   step that offers them (`PluginHosts.Step.outputs/1`). It sends the
   route's trace in `Alternera-Trace` (`trace/3`); a failure carries its
   trace in the error object.
+
+  A call of a written document (`PluginHosts.Definition`) names its hash in
+  `Alternera-Definition`. A member that does not hold it answers 404
+  `unknown_definition`; the document then goes to that member over its
+  frame channel (`Host.define/3`) and the call is sent again, once, so the
+  step's summary lists two calls.
   """
 
   require Logger
@@ -70,9 +76,10 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.{Endpoint, Pool}
+  alias AlterneraProxy.PluginHosts.{Definition, Endpoint, Host, Pool}
 
   @inputs_header "alternera-inputs"
+  @definition_header "alternera-definition"
   @trace_header "alternera-trace"
   @extra_headers %{"headers" => "alternera-headers", "properties" => "alternera-properties"}
 
@@ -84,6 +91,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   `deadline_ms`. Returns the result, the call records for the step's
   summary (`calls`, as a Request step's), and the call as sent and
   answered (`%{request, response}`; nil when nothing was sent), from which the step builds its `record`.
+  Option: `:definition`, the `PluginHosts.Definition` `op` is in.
   """
   @spec call(
           module(),
@@ -92,16 +100,37 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
           term(),
           {binary() | Body.t(), String.t()} | nil,
           map(),
-          pos_integer()
+          pos_integer(),
+          keyword()
         ) ::
           {{:ok, term(), String.t() | nil}
            | {:error, String.t(), String.t()}
            | {:error, {:op_failed, String.t(), String.t(), map()}}, [map()], map() | nil}
-  def call(kind, name, op, input, body, context, deadline_ms) do
+  def call(kind, name, op, input, body, context, deadline_ms, opts \\ []) do
+    definition = Keyword.get(opts, :definition)
+
     case Pool.checkout(name, registry: PluginHosts.pool_registry(kind)) do
       {:ok, member} ->
         try do
-          send_call({kind, name}, op, {input, body}, context, deadline_ms, member)
+          started = now()
+          payload = {input, body, definition}
+
+          case send_call({kind, name}, op, payload, context, deadline_ms, member) do
+            {{:error, reason}, _calls, _exchanged} = first ->
+              if definition && Definition.unknown?(reason),
+                do:
+                  define_and_retry(
+                    first,
+                    {kind, name, op, payload},
+                    context,
+                    {started, deadline_ms},
+                    member
+                  ),
+                else: first
+
+            answered ->
+              answered
+          end
         after
           Pool.checkin(member)
         end
@@ -110,6 +139,49 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
         {{:error, "unavailable", "plugin host #{name} has no ready member serving HTTP"}, [], nil}
     end
   end
+
+  # The member did not hold the document: it gets it over its frame
+  # channel, and the call goes again, the first call's record kept.
+  defp define_and_retry(
+         {_result, calls, _exchanged} = first,
+         {kind, name, op, {_input, _body, definition} = payload},
+         context,
+         {started, deadline_ms},
+         member
+       ) do
+    left = deadline_ms - (now() - started)
+
+    with true <- left > 0,
+         {:ok, _defined} <-
+           Host.define(member.pid, Definition.frame(definition), deadline_ms: left),
+         left when left > 0 <- deadline_ms - (now() - started) do
+      {result, more, exchanged} = send_call({kind, name}, op, payload, context, left, member)
+      {result, calls ++ more, exchanged}
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "Plugin host #{name}: defining the document of #{op} failed: #{inspect(reason)}"
+        )
+
+        {_result, _calls, exchanged} = first
+        {{:error, define_error(reason, name)}, calls, exchanged}
+
+      _out_of_time ->
+        {_result, _calls, exchanged} = first
+
+        {{:error, "timeout", "plugin host #{name} did not answer #{op} in time"}, calls,
+         exchanged}
+    end
+  end
+
+  defp define_error({:op_failed, _type, _message, _details} = failed, _name), do: failed
+
+  defp define_error(reason, name),
+    do:
+      {:op_failed, "unavailable",
+       "plugin host #{name} could not take the document: #{inspect(reason)}", %{}}
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp send_call({kind, name}, op, payload, context, deadline_ms, member) do
     case content(payload) do
@@ -162,6 +234,14 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
 
   # Without a source the inputs are the body; with one they are a header.
   # The extras are headers either way.
+  # The definition, when the call is of a written document, is one more.
+  defp content({input, body, %Definition{hash: hash}}) do
+    with {:ok, content, headers} <- content({input, body}),
+         do: {:ok, content, headers ++ [{@definition_header, hash}]}
+  end
+
+  defp content({input, body, nil}), do: content({input, body})
+
   defp content({{input, extras}, nil}) do
     with {:ok, json} <- encode(input, []),
          {:ok, extra} <- extra_headers(extras),

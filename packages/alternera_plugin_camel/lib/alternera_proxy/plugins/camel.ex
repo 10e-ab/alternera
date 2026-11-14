@@ -23,7 +23,8 @@ defmodule AlterneraProxy.Plugins.Camel do
 
   their command (`Plugins.Camel.HostSpec`, from `root`, `routes`,
   `properties`, `native`, `java`, `jvm_args`, `env`, `debug_ops`,
-  `classpath` and `log_path`, and `reload: :watch` for `--watch`), and the suffix of their HTTP channel, `.camel.internal`
+  `classpath` and `log_path`, `reload: :watch` for `--watch`, and
+  `written_routes` for `--written-routes`), and the suffix of their HTTP channel, `.camel.internal`
   (`Plugin.Provisional.Upstream`, `PluginHosts.Endpoint`).
 
   Not shipped: installed only with `:experimental_plugins`
@@ -63,7 +64,10 @@ defmodule AlterneraProxy.Plugins.Camel do
     # exchange. An input name holds no dot, so `org.apache.camel.…` is no name.
     reserved_inputs: ["camel", "alternera"],
     input_destinations?: true,
-    answer_headers?: true
+    answer_headers?: true,
+    # A step may hold its routes ("written here") for a host whose entry
+    # has written_routes (`PluginHosts.Definition`).
+    definitions?: true
   }
 
   @doc "The step's `PluginHosts.Step`."
@@ -127,6 +131,10 @@ defmodule AlterneraProxy.Plugins.Camel do
   @impl PluginHosts.Kind
   def reloads_in_place?, do: true
 
+  # A step's routes "written here" reach the host in `define` frames.
+  @impl PluginHosts.Kind
+  def definitions?, do: true
+
   @impl PluginHosts.Kind
   def host_spec(entry) do
     entry
@@ -141,9 +149,30 @@ defmodule AlterneraProxy.Plugins.Camel do
       :debug_ops,
       :classpath
     ])
+    |> put_written_routes(entry)
     |> Map.put(:watch, Map.get(entry, :reload) == :watch)
     |> Map.put_new_lazy(:log_path, fn -> PluginHosts.default_log_path(__MODULE__, entry) end)
     |> Map.to_list()
     |> HostSpec.spec()
   end
+
+  # A native image takes no written routes until the EIPs they may use have
+  # been run in one (docs: the Camel plugin's internals). The entry starts
+  # without them, and steps that hold routes fail `unavailable`.
+  defp put_written_routes(spec, %{written_routes: rules, native: true} = entry)
+       when is_map(rules) do
+    require Logger
+
+    Logger.error(
+      "Camel plugin host #{entry.name}: written_routes is not taken by a native host yet; " <>
+        "starting it without"
+    )
+
+    spec
+  end
+
+  defp put_written_routes(spec, %{written_routes: rules}) when is_map(rules),
+    do: Map.put(spec, :written_routes, rules)
+
+  defp put_written_routes(spec, _entry), do: spec
 end

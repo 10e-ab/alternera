@@ -1,0 +1,479 @@
+package alterneraproxy.pluginhost;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.apache.camel.CamelContext;
+import org.apache.camel.Component;
+import org.apache.camel.model.CatchDefinition;
+import org.apache.camel.model.ChoiceDefinition;
+import org.apache.camel.model.ConvertBodyDefinition;
+import org.apache.camel.model.ExpressionNode;
+import org.apache.camel.model.FilterDefinition;
+import org.apache.camel.model.FinallyDefinition;
+import org.apache.camel.model.LogDefinition;
+import org.apache.camel.model.ProcessorDefinition;
+import org.apache.camel.model.RemoveHeaderDefinition;
+import org.apache.camel.model.RemoveHeadersDefinition;
+import org.apache.camel.model.RemovePropertiesDefinition;
+import org.apache.camel.model.RemovePropertyDefinition;
+import org.apache.camel.model.RouteDefinition;
+import org.apache.camel.model.SetBodyDefinition;
+import org.apache.camel.model.SetHeaderDefinition;
+import org.apache.camel.model.SetPropertyDefinition;
+import org.apache.camel.model.SetVariableDefinition;
+import org.apache.camel.model.SplitDefinition;
+import org.apache.camel.model.StopDefinition;
+import org.apache.camel.model.ToDefinition;
+import org.apache.camel.model.ToDynamicDefinition;
+import org.apache.camel.model.TransformDefinition;
+import org.apache.camel.model.TryDefinition;
+import org.apache.camel.model.WhenDefinition;
+import org.apache.camel.model.language.ExpressionDefinition;
+import org.apache.camel.model.language.TypedExpressionDefinition;
+import org.apache.camel.spi.PropertyConfigurerGetter;
+import org.snakeyaml.engine.v2.api.Load;
+import org.snakeyaml.engine.v2.api.LoadSettings;
+import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException;
+import org.snakeyaml.engine.v2.exceptions.YamlEngineException;
+
+/**
+ * The guard rails of a written route ({@link WrittenRoutes}): what a
+ * document the proxy sends may hold, checked before Camel builds any of it
+ * and again on the model it builds. A route written in the UI runs with the
+ * host's credentials, so everything not listed here is refused:
+ *
+ * <ul>
+ *   <li><b>Structure</b>, on the YAML before Camel reads it (Camel binds a
+ *       {@code beans:} entry while it loads): a list of {@code route:}
+ *       entries, each with {@code id}, {@code description} and {@code from}
+ *       only, its {@code from} a {@code uri} and {@code steps}.
+ *   <li><b>Placeholders</b>, over the whole text: {@code {{NAME}}} and
+ *       {@code {{secret.NAME}}} whose key is in the definition's values, and
+ *       nothing else, since Camel would read any other key from the host
+ *       (its properties file, {@code env:}, {@code sys:}).
+ *   <li><b>Steps</b>: the EIPs in {@link #STEPS} only; a split without an
+ *       aggregation strategy, executor or onPrepare; a log without a logger
+ *       bean; {@code convertBodyTo} to {@link #CONVERT_TYPES} only.
+ *   <li><b>Endpoints</b>: a {@code from} at {@code direct:<name>}; every
+ *       {@code to}/{@code toD} scheme literal and listed; a {@code direct:}
+ *       target in the document or among the listed disk routes (and
+ *       literal, so never in a {@code toD}); a {@code #bean} option among
+ *       the listed disk beans, and no {@code #class:}, {@code #type:} or
+ *       other {@code #…:} reference.
+ *   <li><b>Languages</b>: listed, and no result type outside {@code
+ *       java.lang}.
+ *   <li><b>Simple</b>: every {@code ${…}} in an expression, a log message
+ *       or a URI one of {@link #SIMPLE}: the body and its indexes, a header,
+ *       property or variable by name, and a few functions that read nothing
+ *       else. No {@code ${properties:…}}, {@code ${env…}}, {@code ${bean:…}},
+ *       {@code ${type:…}} and no method or getter chains, which reach the
+ *       host's own configuration or run code.
+ * </ul>
+ */
+final class WrittenGuard {
+    /** A document refused, with where in its text when that is known (1-based). */
+    static final class Refused extends Exception {
+        final Integer line;
+        final Integer column;
+
+        Refused(String message) {
+            this(message, null, null);
+        }
+
+        Refused(String message, Integer line, Integer column) {
+            super(message);
+            this.line = line;
+            this.column = column;
+        }
+
+        Map<String, Object> toMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("type", "invalid_definition");
+            map.put("message", getMessage());
+            if (line != null) map.put("line", line);
+            if (column != null) map.put("column", column);
+            return map;
+        }
+    }
+
+    /** The installation's rules for one host: its {@code written_routes} entry. */
+    record Rules(Set<String> components, Set<String> languages, Set<String> beans, Set<String> calls,
+            int maxDefinitions, int maxBytes) {
+        static final Set<String> DEFAULT_LANGUAGES =
+                Set.of("simple", "constant", "header", "exchangeProperty", "variable", "jsonpath");
+
+        @SuppressWarnings("unchecked")
+        static Rules parse(String json) throws Exception {
+            Map<String, Object> map = PluginHost.JSON.readValue(json, Map.class);
+            for (String key : map.keySet()) {
+                if (!Set.of("components", "languages", "beans", "calls", "max_definitions", "max_bytes")
+                        .contains(key)) {
+                    throw new IllegalArgumentException("written routes: unknown key " + key);
+                }
+            }
+            return new Rules(
+                    names(map, "components", Set.of()),
+                    names(map, "languages", DEFAULT_LANGUAGES),
+                    names(map, "beans", Set.of()),
+                    names(map, "calls", Set.of()),
+                    number(map, "max_definitions", 200),
+                    number(map, "max_bytes", 64 * 1024));
+        }
+
+        private static Set<String> names(Map<String, Object> map, String key, Set<String> fallback) {
+            Object value = map.get(key);
+            if (value == null) return fallback;
+            if (!(value instanceof List<?> list) || !list.stream().allMatch(String.class::isInstance)) {
+                throw new IllegalArgumentException("written routes: " + key + " is a list of names");
+            }
+            return Set.copyOf(list.stream().map(String.class::cast).toList());
+        }
+
+        private static int number(Map<String, Object> map, String key, int fallback) {
+            Object value = map.get(key);
+            if (value == null) return fallback;
+            if (!(value instanceof Integer n) || n < 1) {
+                throw new IllegalArgumentException("written routes: " + key + " is a positive integer");
+            }
+            return n;
+        }
+    }
+
+    /** The steps a written route may hold. */
+    static final Set<Class<?>> STEPS = Set.of(
+            ToDefinition.class, ToDynamicDefinition.class,
+            SetBodyDefinition.class, SetHeaderDefinition.class, SetPropertyDefinition.class,
+            SetVariableDefinition.class, TransformDefinition.class, ConvertBodyDefinition.class,
+            RemoveHeaderDefinition.class, RemoveHeadersDefinition.class,
+            RemovePropertyDefinition.class, RemovePropertiesDefinition.class,
+            ChoiceDefinition.class,
+            FilterDefinition.class, SplitDefinition.class, LogDefinition.class, StopDefinition.class,
+            TryDefinition.class, CatchDefinition.class, FinallyDefinition.class);
+
+    /** What {@code convertBodyTo} may convert to: a name by class loads that class. */
+    static final Set<String> CONVERT_TYPES = Set.of(
+            "String", "java.lang.String", "byte[]", "Integer", "java.lang.Integer", "Long",
+            "java.lang.Long", "Double", "java.lang.Double", "Boolean", "java.lang.Boolean",
+            "java.util.Map", "java.util.List", "java.math.BigDecimal");
+
+    private static final Set<String> ROUTE_KEYS = Set.of("id", "description", "from");
+    private static final Set<String> FROM_KEYS = Set.of("uri", "steps");
+
+    // A route's name and an id the proxy may write: the direct name a step
+    // names as its entry.
+    static final Pattern NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}");
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{(.*?)}}");
+    private static final Pattern PLACEHOLDER_KEY = Pattern.compile("(?:secret\\.)?[A-Z0-9_]+");
+    private static final Pattern SCHEME = Pattern.compile("([a-z][a-z0-9+.-]*):.*", Pattern.DOTALL);
+    private static final Pattern BEAN_OPTION = Pattern.compile("=\\s*#([^&]*)");
+
+    private static final String INDEX = "(?:\\[[^\\[\\]${}()]*\\])";
+    private static final String KEY = "(?:\\.[A-Za-z_][A-Za-z0-9_-]*|" + INDEX + ")";
+
+    /**
+     * The simple-language tokens a written route may use, what is inside
+     * {@code ${…}}: the body and its indexes, a header, property or variable
+     * by name (and its indexes), the exchange's and route's ids and time, an
+     * exception's message, a date and random number.
+     */
+    static final Pattern SIMPLE = Pattern.compile(String.join("|",
+            "(?:in\\.)?body" + INDEX + "*",
+            "bodyOneLine",
+            "(?:in\\.)?headers?" + KEY + INDEX + "*",
+            "(?:exchangeProperty|variables?)" + KEY + INDEX + "*",
+            "exchangeId|id|messageTimestamp|routeId|stepId|uuid|null",
+            "exception|exception\\.message|exception\\.stacktrace",
+            "date(?:-with-timezone)?:[A-Za-z0-9_.:+ /'-]+",
+            "random\\(\\s*\\d+\\s*(?:,\\s*\\d+\\s*)?\\)"));
+
+    private WrittenGuard() {}
+
+    /** The checks on the text, before Camel reads it: size, placeholders, structure. */
+    static void text(String text, Map<String, String> values, Rules rules) throws Refused {
+        int bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes > rules.maxBytes()) {
+            throw new Refused("the routes are " + bytes + " bytes, over this host's " + rules.maxBytes());
+        }
+        placeholders(text, values);
+        structure(text);
+    }
+
+    private static void placeholders(String text, Map<String, String> values) throws Refused {
+        if (text.contains("$simple{")) {
+            Position at = position(text, text.indexOf("$simple{"));
+            throw new Refused("$simple{…} is not allowed in a written route", at.line, at.column);
+        }
+        Matcher m = PLACEHOLDER.matcher(text);
+        while (m.find()) {
+            String key = m.group(1);
+            if (!PLACEHOLDER_KEY.matcher(key).matches() || !values.containsKey(key)) {
+                Position at = position(text, m.start());
+                throw new Refused("{{" + key + "}} is not a variable or secret of the step's tenant; "
+                        + "a written route reads {{NAME}} and {{secret.NAME}} only", at.line, at.column);
+            }
+        }
+    }
+
+    private record Position(int line, int column) {}
+
+    private static Position position(String text, int offset) {
+        int line = 1;
+        int column = 1;
+        for (int i = 0; i < offset; i++) {
+            if (text.charAt(i) == '\n') {
+                line++;
+                column = 1;
+            } else {
+                column++;
+            }
+        }
+        return new Position(line, column);
+    }
+
+    // snakeyaml-engine builds plain maps and lists, never a class of the
+    // document's choosing; aliases are capped by its defaults.
+    private static void structure(String text) throws Refused {
+        Object document;
+        try {
+            document = new Load(LoadSettings.builder().setLabel("routes").build()).loadFromString(text);
+        } catch (MarkedYamlEngineException e) {
+            var mark = e.getProblemMark().orElse(null);
+            throw new Refused("the routes are not YAML: " + e.getProblem(),
+                    mark == null ? null : mark.getLine() + 1, mark == null ? null : mark.getColumn() + 1);
+        } catch (YamlEngineException e) {
+            throw new Refused("the routes are not YAML: " + e.getMessage());
+        }
+        if (!(document instanceof List<?> entries) || entries.isEmpty()) {
+            throw new Refused("the routes are a YAML list of route: entries");
+        }
+        int index = 0;
+        for (Object entry : entries) {
+            index++;
+            if (!(entry instanceof Map<?, ?> map) || map.size() != 1 || !map.containsKey("route")) {
+                String what = entry instanceof Map<?, ?> map && !map.isEmpty()
+                        ? String.valueOf(map.keySet().iterator().next()) : "an entry that is not route:";
+                throw new Refused("entry " + index + ": a written route document holds route: entries only, not "
+                        + what);
+            }
+            if (!(map.get("route") instanceof Map<?, ?> route)) {
+                throw new Refused("entry " + index + ": route: is a map");
+            }
+            keys("route " + index, route, ROUTE_KEYS);
+            if (!(route.get("from") instanceof Map<?, ?> from)) {
+                throw new Refused("route " + index + ": from: is a map with uri and steps");
+            }
+            keys("route " + index + " from", from, FROM_KEYS);
+        }
+    }
+
+    private static void keys(String where, Map<?, ?> map, Set<String> allowed) throws Refused {
+        for (Object key : map.keySet()) {
+            if (!allowed.contains(String.valueOf(key))) {
+                throw new Refused(where + ": " + key + " is not allowed in a written route (only "
+                        + String.join(", ", allowed.stream().sorted().toList()) + ")");
+            }
+        }
+    }
+
+    /**
+     * The checks on the model Camel built: every route's input, steps,
+     * endpoints and expressions. Returns the routes' direct names in order.
+     */
+    static List<String> model(List<RouteDefinition> routes, Rules rules) throws Refused {
+        List<String> names = new ArrayList<>();
+        for (RouteDefinition route : routes) {
+            String uri = route.getInput() == null ? null : route.getInput().getEndpointUri();
+            String name = RouteInputs.direct(uri);
+            if (name == null || name.startsWith("/")) {
+                throw new Refused("a written route starts at direct:<name>, not " + uri);
+            }
+            if (!NAME.matcher(name).matches()) {
+                throw new Refused("direct:" + name + " is not a route name (letters, digits, _ . -)");
+            }
+            if (names.contains(name)) throw new Refused("two routes start at direct:" + name);
+            names.add(name);
+        }
+        for (RouteDefinition route : routes) {
+            String name = RouteInputs.direct(route.getInput().getEndpointUri());
+            walk(name, route.getOutputs(), names, rules);
+        }
+        return names;
+    }
+
+    private static void walk(String route, List<ProcessorDefinition<?>> nodes, List<String> names, Rules rules)
+            throws Refused {
+        if (nodes == null) return;
+        for (ProcessorDefinition<?> node : nodes) step(route, node, names, rules);
+    }
+
+    private static void step(String route, ProcessorDefinition<?> node, List<String> names, Rules rules)
+            throws Refused {
+        String where = "route " + route + ", " + node.getShortName();
+        if (!STEPS.contains(node.getClass())) {
+            throw new Refused(where + ": the step " + node.getShortName()
+                    + " is not allowed in a written route");
+        }
+        if (node instanceof ExpressionNode expression) expression(where, expression.getExpression(), rules);
+        if (node instanceof ToDefinition to) endpoint(where, to.getUri(), false, names, rules);
+        if (node instanceof ToDynamicDefinition to) endpoint(where, to.getUri(), true, names, rules);
+        if (node instanceof LogDefinition log) {
+            if (log.getLogger() != null) throw new Refused(where + ": a log step names no logger bean");
+            simple(where, log.getMessage());
+        }
+        if (node instanceof SplitDefinition split
+                && (split.getAggregationStrategy() != null || split.getExecutorService() != null
+                        || split.getOnPrepare() != null)) {
+            throw new Refused(where + ": a split names no aggregation strategy, executor or onPrepare");
+        }
+        if (node instanceof ConvertBodyDefinition convert && !CONVERT_TYPES.contains(convert.getType())) {
+            throw new Refused(where + ": convertBodyTo converts to " + String.join(", ",
+                    CONVERT_TYPES.stream().sorted().toList()) + " only, not " + convert.getType());
+        }
+        if (node instanceof CatchDefinition doCatch && doCatch.getOnWhen() != null) {
+            expression(where, doCatch.getOnWhen().getExpression(), rules);
+        }
+
+        if (node instanceof ChoiceDefinition choice) {
+            for (WhenDefinition when : choice.getWhenClauses()) {
+                expression(where + " when", when.getExpression(), rules);
+                walk(route, when.getOutputs(), names, rules);
+            }
+            if (choice.getOtherwise() != null) walk(route, choice.getOtherwise().getOutputs(), names, rules);
+        } else {
+            walk(route, node.getOutputs(), names, rules);
+        }
+    }
+
+    private static void expression(String where, ExpressionDefinition expression, Rules rules) throws Refused {
+        if (expression == null) return;
+        String language = expression.getLanguage();
+        if (language == null || !rules.languages().contains(language)) {
+            throw new Refused(where + ": the language " + language + " is not allowed on this host (allowed: "
+                    + String.join(", ", rules.languages().stream().sorted().toList()) + ")");
+        }
+        String type = expression instanceof TypedExpressionDefinition typed ? typed.getResultTypeName() : null;
+        if (type != null && !type.matches("(?:java\\.lang\\.)?[A-Z][A-Za-z]*")) {
+            throw new Refused(where + ": a result type is a java.lang type, not " + type);
+        }
+        if (language.equals("simple")) simple(where, expression.getExpression());
+    }
+
+    private static void endpoint(String where, String uri, boolean dynamic, List<String> names, Rules rules)
+            throws Refused {
+        if (uri == null) throw new Refused(where + ": no uri");
+        Matcher scheme = SCHEME.matcher(uri);
+        if (!scheme.matches()) {
+            throw new Refused(where + ": the uri " + uri + " starts with a literal component name");
+        }
+        String component = scheme.group(1);
+        if (!component.equals("direct") && !rules.components().contains(component)) {
+            throw new Refused(where + ": the component " + component + " is not allowed on this host (allowed: "
+                    + String.join(", ", rules.components().stream().sorted().toList()) + ")");
+        }
+        if (component.equals("direct")) {
+            if (dynamic) throw new Refused(where + ": a direct: call is a to, not a toD");
+            String target = RouteInputs.direct(uri);
+            if (target == null || target.startsWith("/")
+                    || (!names.contains(target) && !rules.calls().contains(target))) {
+                throw new Refused(where + ": direct:" + target + " is neither a route of this document "
+                        + "nor a host route a written route may call");
+            }
+        }
+        Matcher bean = BEAN_OPTION.matcher(uri);
+        while (bean.find()) {
+            String ref = bean.group(1).trim();
+            String name = ref.startsWith("bean:") ? ref.substring("bean:".length()) : ref;
+            if (name.contains(":") || name.contains("(") || !rules.beans().contains(name)) {
+                throw new Refused(where + ": #" + ref + " is not a bean a written route may use (allowed: "
+                        + String.join(", ", rules.beans().stream().sorted().toList()) + ")");
+            }
+        }
+        simple(where, uri);
+    }
+
+    /**
+     * The beans a component would bring to a written endpoint on its own.
+     * Camel autowires a component's option (camel-sql's {@code dataSource},
+     * say) from the registry's one bean of its type, and a host's
+     * configuration may set one, so an endpoint that names none uses that
+     * bean: a disk data source the rules do not list. For every autowired
+     * option of a component the document's endpoints use and do not set,
+     * the component's value must be none or a listed bean.
+     */
+    static void componentDefaults(CamelContext context, List<RouteDefinition> routes, Rules rules)
+            throws Refused {
+        Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (String bean : rules.beans()) {
+            Object found = context.getRegistry().lookupByName(bean);
+            if (found != null) listed.add(found);
+        }
+        List<String[]> endpoints = new ArrayList<>();
+        for (RouteDefinition route : routes) {
+            endpoints(RouteInputs.direct(route.getInput().getEndpointUri()), route.getOutputs(), endpoints);
+        }
+        for (String[] endpoint : endpoints) {
+            String where = endpoint[0];
+            String uri = endpoint[1];
+            Matcher scheme = SCHEME.matcher(uri);
+            if (!scheme.matches() || scheme.group(1).equals("direct")) continue;
+            String name = scheme.group(1);
+            Component component = context.getComponent(name, true);
+            if (component == null) throw new Refused(where + ": this host has no component " + name);
+            if (!(component.getComponentPropertyConfigurer() instanceof PropertyConfigurerGetter getter)) continue;
+            String[] autowired = getter.getAutowiredNames();
+            if (autowired == null) continue;
+            for (String option : autowired) {
+                if (Pattern.compile("[?&]" + Pattern.quote(option) + "=", Pattern.CASE_INSENSITIVE)
+                        .matcher(uri).find()) continue;
+                Object value = getter.getOptionValue(component, option, true);
+                if (value != null && !listed.contains(value)) {
+                    throw new Refused(where + ": the " + name + " component's " + option
+                            + " is a bean of this host's that a written route may not use; name one in the uri, "
+                            + option + "=#<bean> (allowed: "
+                            + String.join(", ", rules.beans().stream().sorted().toList()) + ")");
+                }
+            }
+        }
+    }
+
+    private static void endpoints(String route, List<ProcessorDefinition<?>> nodes, List<String[]> out) {
+        if (nodes == null) return;
+        for (ProcessorDefinition<?> node : nodes) {
+            String where = "route " + route + ", " + node.getShortName();
+            if (node instanceof ToDefinition to) out.add(new String[] {where, to.getUri()});
+            if (node instanceof ToDynamicDefinition to) out.add(new String[] {where, to.getUri()});
+            if (node instanceof ChoiceDefinition choice) {
+                for (WhenDefinition when : choice.getWhenClauses()) endpoints(route, when.getOutputs(), out);
+                if (choice.getOtherwise() != null) endpoints(route, choice.getOtherwise().getOutputs(), out);
+            } else {
+                endpoints(route, node.getOutputs(), out);
+            }
+        }
+    }
+
+    /** Every {@code ${…}} in {@code text} is one {@link #SIMPLE} allows. */
+    static void simple(String where, String text) throws Refused {
+        if (text == null) return;
+        int from = 0;
+        while (true) {
+            int start = text.indexOf("${", from);
+            if (start < 0) return;
+            int end = text.indexOf('}', start);
+            if (end < 0) throw new Refused(where + ": ${ without }");
+            String inside = text.substring(start + 2, end).trim();
+            if (inside.contains("${") || !SIMPLE.matcher(inside).matches()) {
+                throw new Refused(where + ": ${" + inside + "} is not allowed in a written route: "
+                        + "it may read the body and its [indexes], a header, exchangeProperty or "
+                        + "variable by name, ids, an exception's message, date: and random()");
+            }
+            from = end + 1;
+        }
+    }
+}

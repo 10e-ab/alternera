@@ -83,7 +83,12 @@ defmodule AlterneraProxy.PluginHosts.Step do
 
   @enforce_keys [:plugin, :id, :name, :op_key, :op_noun, :op_description]
   defstruct @enforce_keys ++
-              [reserved_inputs: [], input_destinations?: false, answer_headers?: false]
+              [
+                reserved_inputs: [],
+                input_destinations?: false,
+                answer_headers?: false,
+                definitions?: false
+              ]
 
   @typedoc """
   A plugin's step: `plugin`, its module, which is also the hosts' kind;
@@ -97,7 +102,9 @@ defmodule AlterneraProxy.PluginHosts.Step do
   each input row says where it goes (`as`: a field of the input object, a
   header or a property), which only Camel's exchange has; `answer_headers?`,
   whether the step offers the answer's headers as its keyed `headers`
-  output (`outputs/1`), which a Camel host sends with every answer.
+  output (`outputs/1`), which a Camel host sends with every answer;
+  `definitions?`, whether a step may hold the document its operation is in
+  (`definition`, `PluginHosts.Definition`): Camel's routes "written here".
   """
   @type t :: %__MODULE__{
           plugin: module(),
@@ -108,7 +115,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
           op_description: String.t(),
           reserved_inputs: [String.t()],
           input_destinations?: boolean(),
-          answer_headers?: boolean()
+          answer_headers?: boolean(),
+          definitions?: boolean()
         }
 
   require Logger
@@ -123,6 +131,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
   alias AlterneraProxy.Plugin.Provisional.SavedOutput
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.PluginHosts
+  alias AlterneraProxy.PluginHosts.Definition
   alias AlterneraProxy.PluginHosts.HttpCall
 
   @keys ~w(host inputs source content_type targets target direction)
@@ -130,6 +139,10 @@ defmodule AlterneraProxy.PluginHosts.Step do
   @try_deadline_ms 15_000
   @content_type ~r/\A[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+(\s*;[\x20-\x7e]*)?\z/
   @operation ~r/\A[A-Za-z0-9_][A-Za-z0-9_.:\/-]{0,127}\z/
+  # The name of a written document's entry: its route's direct name.
+  @entry ~r/\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\z/
+  # The most a written document holds, here; a host may hold it to less.
+  @max_definition_bytes 64 * 1024
 
   @doc """
   The outputs every plugin host step has: `body`, the operation's answer,
@@ -175,9 +188,10 @@ defmodule AlterneraProxy.PluginHosts.Step do
   def init(%__MODULE__{} = step, settings) when is_map(settings) do
     access = access(Map.get(settings, "direction"))
 
-    with [] <- Map.keys(settings) -- [step.op_key | @keys],
+    with [] <- Map.keys(settings) -- ([step.op_key | @keys] ++ definition_keys(step)),
          {:ok, host} <- host(settings),
-         {:ok, operation} <- operation(step, settings),
+         {:ok, definition} <- definition(step, settings),
+         {:ok, operation} <- operation(step, settings, definition),
          {:ok, source} <- source(settings, access),
          {:ok, inputs} <- input_rows(step, Map.get(settings, "inputs"), access, source),
          :ok <- reserved_inputs(step, inputs),
@@ -188,6 +202,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
          direction: direction(access),
          host: host,
          operation: operation,
+         definition: definition,
          inputs: inputs,
          source: source,
          content_type: content_type,
@@ -317,10 +332,43 @@ defmodule AlterneraProxy.PluginHosts.Step do
     end
   end
 
-  defp operation(%{op_key: key, op_noun: noun}, settings) do
+  defp definition_keys(%{definitions?: true}), do: ["definition"]
+  defp definition_keys(_step), do: []
+
+  # The document the operation is in, when the step holds it: text, at most
+  # @max_definition_bytes.
+  defp definition(%{definitions?: true}, settings) do
+    case Map.get(settings, "definition") do
+      nil ->
+        {:ok, nil}
+
+      text when is_binary(text) ->
+        cond do
+          String.trim(text) == "" ->
+            {:error, "definition is empty: write the routes, or call one on the host"}
+
+          byte_size(text) > @max_definition_bytes ->
+            {:error,
+             "definition is #{byte_size(text)} bytes, past the #{@max_definition_bytes} a step holds"}
+
+          true ->
+            {:ok, text}
+        end
+
+      other ->
+        {:error, "definition must be text, not #{inspect(other)}"}
+    end
+  end
+
+  defp definition(_step, _settings), do: {:ok, nil}
+
+  # With a written document the operation is its entry: a route's name.
+  defp operation(%{op_key: key, op_noun: noun}, settings, definition) do
+    pattern = if definition, do: @entry, else: @operation
+
     case Map.get(settings, key) do
       op when is_binary(op) ->
-        if Regex.match?(@operation, op),
+        if Regex.match?(pattern, op),
           do: {:ok, op},
           else: {:error, "#{key} #{inspect(op)} is not a #{noun} name"}
 
@@ -445,7 +493,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
     kind = step.plugin
 
     with {:ok, input} <- input(inputs, opts),
-         :ok <- allowed(kind, opts, context) do
+         :ok <- allowed(kind, opts, context),
+         {:ok, definition} <- written(kind, opts, Map.get(context, :tenant_id)) do
       started = System.monotonic_time(:microsecond)
       deadline = Map.get(context, :time_left_ms) || 5_000
 
@@ -453,7 +502,9 @@ defmodule AlterneraProxy.PluginHosts.Step do
         PluginHosts.http?(kind, opts.host) ->
           with {:ok, body} <- body(inputs, opts) do
             {result, calls, exchanged} =
-              HttpCall.call(kind, opts.host, opts.operation, input, body, context, deadline)
+              HttpCall.call(kind, opts.host, opts.operation, input, body, context, deadline,
+                definition: definition
+              )
 
             answered_http(
               step,
@@ -476,7 +527,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
           result =
             PluginHosts.call(kind, opts.host, opts.operation, fields,
               deadline_ms: deadline,
-              extras: extras
+              extras: extras,
+              definition: definition
             )
 
           answered(step, result, {inputs, opts}, context, input, elapsed(started))
@@ -501,7 +553,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
           {:ok, map()} | {:error, map()}
   def try_call(%__MODULE__{} = step, settings, samples, body, tenant_id) do
     with {:ok, opts} <- try_init(step, settings),
-         :ok <- try_allowed(step, opts, tenant_id) do
+         :ok <- try_allowed(step, opts, tenant_id),
+         {:ok, definition} <- try_written(step, opts, tenant_id) do
       {fields, extras} =
         opts.inputs
         |> Enum.reduce(%{}, fn row, acc ->
@@ -515,7 +568,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
       result =
         PluginHosts.call(step.plugin, opts.host, opts.operation, input,
           deadline_ms: @try_deadline_ms,
-          extras: extras
+          extras: extras,
+          definition: definition
         )
 
       ms = div(elapsed(started), 1000)
@@ -568,6 +622,30 @@ defmodule AlterneraProxy.PluginHosts.Step do
          "type" => "unavailable",
          "message" => "plugin host #{opts.host} is not available to this tenant"
        }}
+    end
+  end
+
+  defp try_written(step, opts, tenant_id) do
+    case written(step.plugin, opts, tenant_id) do
+      {:ok, _definition} = ok -> ok
+      {:error, type, message} -> {:error, %{"type" => type, "message" => message}}
+    end
+  end
+
+  # The step's written document, for the tenant: nil when it calls a route
+  # of the host's own, refused on a host that takes none.
+  defp written(_kind, %{definition: nil}, _tenant_id), do: {:ok, nil}
+
+  defp written(kind, %{definition: text} = opts, tenant_id) do
+    if PluginHosts.written_routes?(kind, opts.host) do
+      {:ok, Definition.new(tenant_id, text)}
+    else
+      Logger.warning(
+        "#{kind.host_label()} plugin host #{opts.host} takes no written routes; a step holds some"
+      )
+
+      {:error, "unavailable",
+       "plugin host #{opts.host} takes no written routes: its entry has no written_routes"}
     end
   end
 
@@ -1131,9 +1209,16 @@ defmodule AlterneraProxy.PluginHosts.Step do
   # a digest of its bytes.
   defp fingerprint(step, opts, input, body) do
     SavedOutput.fingerprint(
-      [step.id, opts.host, opts.operation, canonical(input)] ++ body_digest(body)
+      [step.id, opts.host, opts.operation, canonical(input)] ++
+        body_digest(body) ++ definition_digest(opts)
     )
   end
+
+  # A written document counts by its text: a changed route is another call.
+  defp definition_digest(%{definition: text}) when is_binary(text),
+    do: [Definition.new(nil, text).hash]
+
+  defp definition_digest(_opts), do: []
 
   defp body_digest(nil), do: []
 
@@ -1175,8 +1260,12 @@ defmodule AlterneraProxy.PluginHosts.Step do
   @doc "The step's one-line description (`c:AlterneraProxy.Plugin.describe/1`)."
   def describe(%__MODULE__{} = step, settings) do
     case {Map.get(settings, "host"), Map.get(settings, step.op_key)} do
-      {host, op} when is_binary(host) and is_binary(op) -> "#{step.name}: #{host} #{op}"
-      _other -> step.name
+      {host, op} when is_binary(host) and is_binary(op) ->
+        written = if is_binary(Map.get(settings, "definition")), do: " (written here)", else: ""
+        "#{step.name}: #{host} #{op}#{written}"
+
+      _other ->
+        step.name
     end
   end
 
@@ -1212,63 +1301,82 @@ defmodule AlterneraProxy.PluginHosts.Step do
         required: true,
         configurable: false,
         description: step.op_description
-      },
+      }
+    ] ++
+      definition_field(step) ++
+      [
+        %{
+          key: "inputs",
+          type: :list,
+          required: false,
+          configurable: false,
+          description:
+            "The operation's input, one JSON object of these names: each an object with a `name` and either a `value` (a template of plain variables, resolved here) or `from` (a location of this exchange).",
+          item_label: "input",
+          item: %{
+            fields:
+              [
+                %{
+                  key: "name",
+                  type: :string,
+                  required: true,
+                  description:
+                    "The input's name: a letter or _ first, then letters, digits and _."
+                },
+                # The input templates go to the host: plain variables only.
+                %{
+                  key: "value",
+                  type: :string,
+                  required: false,
+                  role: :template,
+                  secrecy: :plain,
+                  description: "A template resolved in this pipeline, instead of `from`."
+                },
+                "from"
+                |> Location.schema_field(
+                  "A place of this exchange read, instead of `value`.",
+                  false
+                )
+                |> Map.put(:role, :location),
+                %{
+                  key: "omit_empty",
+                  type: :boolean,
+                  required: false,
+                  description:
+                    "Leave out when empty: true sends nothing when the value is empty text."
+                }
+              ] ++ as_field(step)
+          }
+        },
+        "source"
+        |> Location.schema_field(
+          "A body sent with the call, as it is: the request or response body, a part of one, a variable or a step output (text as text, anything else as JSON). The inputs then go beside it, in the call's Alternera-Inputs header (a Camel step's as headers and properties). Needs a host that serves HTTP. Without one the inputs are the call's JSON body.",
+          false
+        )
+        |> Map.put(:role, :location),
+        %{
+          key: "content_type",
+          type: :string,
+          required: false,
+          description:
+            "The source's media type, such as text/csv. Without one a whole body keeps its own Content-Type, text is text/plain and anything else application/json."
+        },
+        Targets.schema_field(outputs(step), "Without rows the answer is only kept.")
+      ]
+  end
+
+  defp definition_field(%{definitions?: true} = step) do
+    [
       %{
-        key: "inputs",
-        type: :list,
+        key: "definition",
+        type: :string,
         required: false,
         configurable: false,
         description:
-          "The operation's input, one JSON object of these names: each an object with a `name` and either a `value` (a template of plain variables, resolved here) or `from` (a location of this exchange).",
-        item_label: "input",
-        item: %{
-          fields:
-            [
-              %{
-                key: "name",
-                type: :string,
-                required: true,
-                description: "The input's name: a letter or _ first, then letters, digits and _."
-              },
-              # The input templates go to the host: plain variables only.
-              %{
-                key: "value",
-                type: :string,
-                required: false,
-                role: :template,
-                secrecy: :plain,
-                description: "A template resolved in this pipeline, instead of `from`."
-              },
-              "from"
-              |> Location.schema_field(
-                "A place of this exchange read, instead of `value`.",
-                false
-              )
-              |> Map.put(:role, :location),
-              %{
-                key: "omit_empty",
-                type: :boolean,
-                required: false,
-                description:
-                  "Leave out when empty: true sends nothing when the value is empty text."
-              }
-            ] ++ as_field(step)
-        }
-      },
-      "source"
-      |> Location.schema_field(
-        "A body sent with the call, as it is: the request or response body, a part of one, a variable or a step output (text as text, anything else as JSON). The inputs then go beside it, in the call's Alternera-Inputs header (a Camel step's as headers and properties). Needs a host that serves HTTP. Without one the inputs are the call's JSON body.",
-        false
-      )
-      |> Map.put(:role, :location),
-      %{
-        key: "content_type",
-        type: :string,
-        required: false,
-        description:
-          "The source's media type, such as text/csv. Without one a whole body keeps its own Content-Type, text is text/plain and anything else application/json."
-      },
-      Targets.schema_field(outputs(step), "Without rows the answer is only kept.")
+          "The #{step.op_noun}s written here, as a YAML document of route: entries, when the step does not call one of the host's own. The #{step.op_key} setting then names the entry: a route of the document whose from is direct:<#{step.op_key}>. Needs a host whose entry has written_routes, whose rules say which components, languages, beans and host routes the document may use."
+      }
     ]
   end
+
+  defp definition_field(_step), do: []
 end

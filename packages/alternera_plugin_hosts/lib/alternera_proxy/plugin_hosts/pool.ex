@@ -23,12 +23,20 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   call that was sent and then lost (`:host_down`, `:timeout`) is never
   repeated: its operation may have had effects. With no ready member the
   call fails with `:no_ready_host`.
+
+  ## Definitions
+
+  A call with `:definition` (`PluginHosts.Definition`) names its hash. A
+  member that answers `unknown_definition` is sent the document
+  (`Host.define/3`) and called again, once, within the same deadline; a
+  document the member refuses is that refusal.
   """
 
   use Supervisor
 
   require Logger
 
+  alias AlterneraProxy.PluginHosts.Definition
   alias AlterneraProxy.PluginHosts.Host
 
   @registry AlterneraProxy.PluginHosts.PoolRegistry
@@ -86,14 +94,25 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   @doc """
   Calls `op` on a ready member of pool `name` (see `Host.call/4`; options
-  `:deadline_ms` and `:registry`). Returns what the member returned, or
-  `{:error, :no_ready_host}`.
+  `:deadline_ms`, `:registry` and `:definition`, a `PluginHosts.Definition`
+  the operation is in). Returns what the member returned, or `{:error,
+  :no_ready_host}`.
   """
   @spec call(term(), String.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def call(name, op, input, opts \\ []) do
     registry = Keyword.get(opts, :registry, @registry)
     deadline_ms = Keyword.get(opts, :deadline_ms, 5_000)
     members = Registry.lookup(registry, {:pool, name})
+
+    opts =
+      case Keyword.get(opts, :definition) do
+        %Definition{hash: hash} ->
+          Keyword.update(opts, :extras, %{"definition" => hash}, &Map.put(&1, "definition", hash))
+
+        nil ->
+          opts
+      end
+
     attempt(members, name, op, input, opts, now() + deadline_ms, nil)
   end
 
@@ -114,7 +133,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     else
       {pid, _value} = member = pick(members)
 
-      case Host.call(pid, op, input, Keyword.put(opts, :deadline_ms, left)) do
+      case call_member(pid, op, input, Keyword.put(opts, :deadline_ms, left), deadline) do
         {:error, reason} = error ->
           if Host.not_sent?(reason),
             do: attempt(List.delete(members, member), name, op, input, opts, deadline, reason),
@@ -123,6 +142,39 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         reply ->
           reply
       end
+    end
+  end
+
+  defp call_member(pid, op, input, opts, deadline) do
+    case Host.call(pid, op, input, opts) do
+      {:error, reason} = error ->
+        with true <- Definition.unknown?(reason),
+             %Definition{} = definition <- Keyword.get(opts, :definition),
+             left when left > 0 <- deadline - now(),
+             {:ok, _defined} <-
+               Host.define(pid, Definition.frame(definition),
+                 deadline_ms: left,
+                 codec: Keyword.get(opts, :codec, :json)
+               ),
+             left when left > 0 <- deadline - now() do
+          Host.call(pid, op, input, Keyword.put(opts, :deadline_ms, left))
+        else
+          {:error, define_error} ->
+            Logger.warning(
+              "Plugin host: defining #{op}'s document failed: #{inspect(define_error)}"
+            )
+
+            {:error, define_error}
+
+          left when is_integer(left) ->
+            {:error, :timeout}
+
+          _not_a_definition ->
+            error
+        end
+
+      reply ->
+        reply
     end
   end
 

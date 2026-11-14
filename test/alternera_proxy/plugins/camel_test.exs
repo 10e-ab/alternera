@@ -130,7 +130,9 @@ defmodule AlterneraProxy.Plugins.CamelTest do
 
   test "the settings schema names every setting init/1 takes" do
     keys = Enum.map(Camel.settings_schema(), & &1.key)
-    assert Enum.sort(keys) == Enum.sort(~w(host route inputs source content_type targets))
+
+    assert Enum.sort(keys) ==
+             Enum.sort(~w(host route definition inputs source content_type targets))
   end
 
   test "describe/1" do

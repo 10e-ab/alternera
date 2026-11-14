@@ -32,5 +32,13 @@ defmodule AlterneraProxy.PluginHosts.Kind do
   """
   @callback reloads_in_place?() :: boolean()
 
-  @optional_callbacks reloads_in_place?: 0
+  @doc """
+  Whether the kind's hosts take documents a step writes
+  (`PluginHosts.Definition`, the `define` frame): Camel's routes "written
+  here". A host of such a kind takes them only when its entry has
+  `written_routes` (`PluginHosts.written_routes?/2`).
+  """
+  @callback definitions?() :: boolean()
+
+  @optional_callbacks reloads_in_place?: 0, definitions?: 0
 end

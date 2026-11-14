@@ -51,6 +51,11 @@ defmodule AlterneraProxy.PluginHosts do
   place (`c:PluginHosts.Kind.reloads_in_place?/0`, Camel) reads them again
   without a new process; any other restarts its members one at a time.
   With no hosts configured nothing starts but the registries.
+
+  `written_routes` lets steps write the operations they call
+  (`PluginHosts.Definition`) on a host of a kind that takes them
+  (`c:PluginHosts.Kind.definitions?/0`, Camel): its value is the kind's
+  rules for what a document may hold (`written_routes?/2`).
   """
 
   require Logger
@@ -222,6 +227,21 @@ defmodule AlterneraProxy.PluginHosts do
       with :ok <- Pool.rolling_restart(pool), do: catalogue(kind, name)
     end
   end
+
+  @doc """
+  Whether `kind`'s host `name` takes documents a step writes: its kind
+  takes them (`c:PluginHosts.Kind.definitions?/0`) and its entry has
+  `written_routes`.
+  """
+  @spec written_routes?(module(), String.t()) :: boolean()
+  def written_routes?(kind, name) do
+    function_exported?(kind, :definitions?, 0) and kind.definitions?() and
+      match?(%{written_routes: %{}}, host(kind, name))
+  end
+
+  @doc "`kind`'s hosts the tenant may call that take written documents, by name."
+  def written_names_for(kind, tenant_id),
+    do: for(name <- names_for(kind, tenant_id), written_routes?(kind, name), do: name)
 
   @doc "Every member's status of `kind`'s host `name`, or `{:error, :not_found}`."
   def status(kind, name) do

@@ -32,6 +32,11 @@ final class Channel {
     static final byte RELOAD = 7;
     /** Host to proxy: the operations after a reload, of the reload's id, or of id 0 after a watched change. */
     static final byte CATALOGUE = 8;
+    /**
+     * Proxy to host: a written route document ({@link WrittenRoutes}). The
+     * host answers with a {@link #REPLY} of the same id.
+     */
+    static final byte DEFINE = 9;
 
     record Frame(byte type, long id, byte[] payload) {}
 

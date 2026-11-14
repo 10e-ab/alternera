@@ -73,7 +73,39 @@ adds `"inputs_from":"expressions"`; its debug operations declare theirs.
 for `{{…}}` placeholders), `--max-frame <bytes>`, `--debug-ops` (the
 `debug.*` operations the Elixir tests use to make the host misbehave),
 `--watch` (reload the routes when the files of the `file:` patterns
-change; a host entry's `reload: :watch`).
+change; a host entry's `reload: :watch`), `--written-routes <json>` (take
+routes the proxy writes in a step, under these rules; a host entry's
+`written_routes`).
+
+## Written routes
+
+A host started with `--written-routes` also runs routes a step holds
+("written here" in the step editor), which the proxy sends in `define`
+frames and calls by the document's hash. The rules say what such a
+document may use:
+
+```elixir
+written_routes: %{
+  components: ["sql", "sql-stored", "log"], # direct is always allowed
+  beans: ["erp"],                           # disk beans a route may name (#erp)
+  calls: ["customer.lookup"],               # disk routes it may call (to: direct:…)
+  languages: ["simple", "constant", "jsonpath"], # default: simple, constant,
+                                            # header, exchangeProperty, variable, jsonpath
+  max_definitions: 200,                     # per member, least recently used go first
+  max_bytes: 65536
+}
+```
+
+Anything else is refused: beans, other steps than the plain EIPs, code
+languages, `${properties:…}`, `${env:…}`, method calls in simple, and
+`{{…}}` placeholders, which would read this host's own properties, and an
+endpoint whose component would fill an option it leaves out with a bean
+the rules do not list (camel-sql autowires the host's one data source:
+name it, `dataSource=#erp`). A
+written route runs with the credentials of what it calls: with `sql` and
+`erp` it runs any statement the `erp` login allows. The full list is in
+the Camel plugin's internals chapter. A native image does not take written
+routes yet.
 
 ## Reloading routes
 

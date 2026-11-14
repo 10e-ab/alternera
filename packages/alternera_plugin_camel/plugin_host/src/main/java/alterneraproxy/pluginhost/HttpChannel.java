@@ -43,7 +43,9 @@ import org.apache.camel.Exchange;
  * A Camel step's header and property rows come in {@code
  * Alternera-Headers} and {@code Alternera-Properties}, JSON objects,
  * with or without a source; a name of Camel's own is refused in either
- * ({@link CamelRuntime#call}). The
+ * ({@link CamelRuntime#call}). A call of a written route names its
+ * document's hash in {@code Alternera-Definition} ({@link WrittenRoutes}); a
+ * hash this member does not hold is a 404 {@code unknown_definition}. The
  * answer's status says the outcome: 200 (or 204 for no body) with the
  * route's body and content type, else a JSON {@code {"error":{"type",
  * "message"}}}.
@@ -147,6 +149,7 @@ final class HttpChannel {
         String inputs = request.getHeader("Alternera-Inputs");
         String headers = request.getHeader("Alternera-Headers");
         String properties = request.getHeader("Alternera-Properties");
+        String definition = request.getHeader("Alternera-Definition");
         long deadlineMs = parseLong(request.getHeader("Alternera-Deadline-Ms"), 30_000);
         Context context = Vertx.currentContext();
         Buffer body = Buffer.buffer();
@@ -162,7 +165,7 @@ final class HttpChannel {
             }
         });
         request.endHandler(ignored -> {
-            if (!refused.get()) run(context, response, new Call(op, contentType, inputs, headers, properties, body.getBytes()), deadlineMs);
+            if (!refused.get()) run(context, response, new Call(op, definition, contentType, inputs, headers, properties, body.getBytes()), deadlineMs);
         });
     }
 
@@ -170,7 +173,7 @@ final class HttpChannel {
      * What a request asks for: the operation, its body and content type, and
      * the inputs, headers and properties headers.
      */
-    private record Call(String op, String contentType, String inputs, String headers, String properties,
+    private record Call(String op, String definition, String contentType, String inputs, String headers, String properties,
             byte[] body) {}
 
     private void run(Context context, HttpServerResponse response, Call call, long deadlineMs) {
@@ -180,6 +183,11 @@ final class HttpChannel {
                 answer = call(call);
             } catch (CamelRuntime.UnknownOperation e) {
                 answer = Answer.error(404, "unknown_op", e.getMessage());
+            } catch (WrittenRoutes.UnknownDefinition e) {
+                // The proxy defines it over the frame channel and calls again.
+                answer = Answer.error(404, "unknown_definition", e.getMessage());
+            } catch (CamelRuntime.NotAccepted e) {
+                answer = Answer.error(409, "not_accepted", e.getMessage());
             } catch (CamelRuntime.BadInput e) {
                 answer = Answer.error(400, "invalid_input", e.getMessage());
             } catch (InterruptedException e) {
@@ -233,7 +241,7 @@ final class HttpChannel {
 
         // A parsed JSON input carries no content type: a route answering
         // text would otherwise be labelled with its input's application/json.
-        Exchange exchange = camel.call(op, input, json ? null : contentType, headers, properties);
+        Exchange exchange = camel.call(op, call.definition(), input, json ? null : contentType, headers, properties);
         RouteOutcome.Trace trace = RouteOutcome.trace(exchange);
         RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace);
         if (failure != null) {

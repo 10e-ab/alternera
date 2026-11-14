@@ -29,7 +29,17 @@ import org.msgpack.jackson.dataformat.MessagePackFactory;
  * --properties <location>} (a Camel properties location), {@code --max-frame
  * <bytes>}, {@code --debug-ops} (adds the {@code debug.*} operations the
  * proxy's tests use to make the host misbehave), {@code --watch} (reload the
- * routes when their files change, {@link RouteWatch}).
+ * routes when their files change, {@link RouteWatch}), {@code
+ * --written-routes <json>} (take routes the proxy writes, under these rules,
+ * {@link WrittenRoutes} and {@link WrittenGuard.Rules}).
+ *
+ * <p>A {@code define} frame carries a written document, {@code {"definition",
+ * "tenant", "text", "values"}}; the host answers with a reply of the same
+ * id, {@code {"ok": true, "values": {"routes", "inputs"}}} or an error
+ * {@code invalid_definition} (with {@code line} and {@code column} when the
+ * text says where) or {@code not_accepted}. A call frame's {@code
+ * definition} names the document whose route {@code op} is; a member that
+ * does not hold it answers {@code unknown_definition}.
  *
  * <p>A {@code reload} frame reads the route files again ({@link
  * CamelRuntime#reload}); the host answers with a {@code catalogue} frame of
@@ -57,6 +67,7 @@ public final class PluginHost {
         int maxFrame = 16 * 1024 * 1024;
         boolean debugOps = false;
         boolean watch = false;
+        WrittenGuard.Rules written = null;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--routes" -> routes.add(args[++i]);
@@ -64,13 +75,14 @@ public final class PluginHost {
                 case "--max-frame" -> maxFrame = Integer.parseInt(args[++i]);
                 case "--debug-ops" -> debugOps = true;
                 case "--watch" -> watch = true;
+                case "--written-routes" -> written = WrittenGuard.Rules.parse(args[++i]);
                 default -> throw new IllegalArgumentException("unknown argument " + args[i]);
             }
         }
 
         Channel channel = new Channel(maxFrame);
         long started = System.nanoTime();
-        CamelRuntime camel = CamelRuntime.start(routes, properties);
+        CamelRuntime camel = CamelRuntime.start(routes, properties, written);
         err.printf("plugin host: Camel started in %d ms, %d operation(s)%n",
                 (System.nanoTime() - started) / 1_000_000, camel.operations().size());
 
@@ -111,6 +123,11 @@ public final class PluginHost {
                     case Channel.PING -> channel.write(Channel.PONG, frame.id(), new byte[0]);
                     case Channel.CALL -> call(frame.id(), frame.payload());
                     case Channel.CANCEL -> cancel(frame.id());
+                    case Channel.DEFINE -> {
+                        long id = frame.id();
+                        byte[] payload = frame.payload();
+                        workers.execute(() -> define(id, payload));
+                    }
                     case Channel.RELOAD -> {
                         long id = frame.id();
                         workers.execute(() -> reload(id));
@@ -205,7 +222,9 @@ public final class PluginHost {
                 } else {
                     // The input is the body; a Camel step's header and
                     // property rows come beside it.
-                    Exchange exchange = camel.call(op, input, null,
+                    JsonNode definition = request.path("definition");
+                    Exchange exchange = camel.call(op,
+                            definition.isTextual() ? definition.asText() : null, input, null,
                             object(request, "headers"), object(request, "properties"));
                     RouteOutcome.Trace trace = RouteOutcome.trace(exchange);
                     RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace);
@@ -216,6 +235,10 @@ public final class PluginHost {
                 }
             } catch (CamelRuntime.UnknownOperation e) {
                 reply = error("unknown_op", e.getMessage());
+            } catch (WrittenRoutes.UnknownDefinition e) {
+                reply = error("unknown_definition", e.getMessage());
+            } catch (CamelRuntime.NotAccepted e) {
+                reply = error("not_accepted", e.getMessage());
             } catch (CamelRuntime.BadInput e) {
                 reply = error("invalid_input", e.getMessage());
             } catch (InterruptedException e) {
@@ -234,6 +257,47 @@ public final class PluginHost {
         }, null);
         running.put(id, task);
         workers.execute(task);
+    }
+
+    /**
+     * Defines a written document ({@link CamelRuntime#define}) and replies
+     * with what it holds, or why it was refused.
+     */
+    @SuppressWarnings("unchecked")
+    private void define(long id, byte[] payload) {
+        byte[] reply;
+        try {
+            JsonNode request = payloads.readTree(payload);
+            String hash = request.path("definition").asText("");
+            String tenant = request.path("tenant").asText("");
+            String text = request.path("text").asText("");
+            Map<String, String> values = new LinkedHashMap<>();
+            JsonNode given = request.path("values");
+            if (given.isObject()) {
+                for (var field : given.properties()) {
+                    if (!field.getValue().isTextual()) {
+                        throw new WrittenGuard.Refused("the value of " + field.getKey() + " is not text");
+                    }
+                    values.put(field.getKey(), field.getValue().asText());
+                }
+            }
+            Map<String, Object> defined = camel.define(hash, tenant, text, values);
+            reply = ok(defined, Map.of(), RouteOutcome.Trace.NONE);
+        } catch (WrittenGuard.Refused e) {
+            System.err.println("plugin host: refused a written definition: " + e.getMessage());
+            reply = error(e.toMap());
+        } catch (CamelRuntime.NotAccepted e) {
+            reply = error("not_accepted", e.getMessage());
+        } catch (Throwable e) {
+            Throwable cause = CamelRuntime.rootCause(e);
+            System.err.println("plugin host: a definition failed: " + cause);
+            reply = error("invalid_definition", cause.getClass().getSimpleName() + ": " + cause.getMessage());
+        }
+        try {
+            channel.write(Channel.REPLY, id, reply);
+        } catch (IOException e) {
+            System.err.println("plugin host: could not write the reply to define " + id + ": " + e);
+        }
     }
 
     /** A call frame's {@code headers} or {@code properties}: an object, or none. */

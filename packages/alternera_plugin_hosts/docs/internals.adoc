@@ -293,3 +293,36 @@ only while `:experimental_plugins` is on. A flag turned on after the boot
 leaves the suffixes unclaimed and every HTTP call refused
 `invalid_request`; `test/test_helper.exs`, which sets the flag after the
 application started, installs the claims again.
+
+[[plugin-hosts-definitions]]
+=== Definitions
+
+A kind whose hosts take documents a step writes (`definitions?/0` of
+`PluginHosts.Kind`, an optional callback; Camel, <<camel-written-routes>>)
+lets a step hold the document its operation is in, in its `definition`
+setting (`definitions?` of `%PluginHosts.Step{}`), and a host takes one
+only when its entry has `written_routes` (`PluginHosts.written_routes?/2`).
+The proxy keeps no member, restart or release in step with what a member
+holds: a document travels by content (`PluginHosts.Definition`).
+
+Its identity is a hash, the first 32 hex digits of the SHA-256 of the
+JSON of the tenant, the text and its values sorted by name, so two
+tenants, two revisions of a pipeline and an unsaved draft in Try are three
+documents, side by side on the host. A call names the hash, the call
+frame's `definition` key or, over HTTP, the `Alternera-Definition` header,
+and a member that does not hold it answers `unknown_definition`, a 404
+over HTTP. The caller then sends the document to that member in a
+`define` frame (type 9, `Host.define/3`), `{"definition", "tenant",
+"text", "values"}` in the host's codec, which the host answers with a
+`reply` of the same id, as a call: the routes it holds and their inputs,
+or the refusal, `invalid_definition` with `line` and `column` when it
+knows where. A define goes over the frame channel whatever the call
+protocol, has the call's deadline and limits, and is answered after the
+call it was sent for failed; the call is then sent again, once, on the
+same member, within the time the first left: by `Pool.call/4` over the
+port, by `HttpCall.call/8` over HTTP, where the step's summary lists both
+calls and both are exchanges of their own. A refused document is the
+step's failure, `operation_failed`, its message the host's. So a member
+that restarted, one added by a rolling restart, and one that dropped a
+document (a reload, an eviction) learn it on the next call that needs it.
+The dry run's fingerprint adds the hash of the text alone.

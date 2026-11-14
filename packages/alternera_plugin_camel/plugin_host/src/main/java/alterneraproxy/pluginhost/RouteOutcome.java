@@ -81,10 +81,12 @@ final class RouteOutcome {
         for (Object entry : history) {
             if (!(entry instanceof MessageHistory step)) continue;
             Map<String, Object> map = new LinkedHashMap<>();
-            map.put("route", step.getRouteId());
+            // A written route's names carry its definition's hash, which
+            // says nothing to whoever reads the trace.
+            map.put("route", WrittenRoutes.shown(step.getRouteId()));
             if (step.getNode() != null) {
-                map.put("step", step.getNode().getId());
-                map.put("label", cut(step.getNode().getLabel()));
+                map.put("step", WrittenRoutes.shown(step.getNode().getId()));
+                map.put("label", cut(WrittenRoutes.shown(step.getNode().getLabel())));
             }
             map.put("ms", step.getElapsed());
             steps.add(map);
@@ -118,7 +120,7 @@ final class RouteOutcome {
             return at;
         }
         String route = exchange.getProperty(ExchangePropertyKey.FAILURE_ROUTE_ID, String.class);
-        return route == null ? null : "route " + route;
+        return route == null ? null : "route " + WrittenRoutes.shown(route);
     }
 
     private static Integer status(Object value) {

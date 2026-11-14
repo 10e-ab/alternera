@@ -53,21 +53,54 @@ final class CamelRuntime {
     // finding its route gone, and a reload waits for the calls in flight.
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
     private volatile Map<String, Map<String, Object>> operations = Map.of();
+    // The routes the proxy sends, or null for a host that takes none.
+    private final WrittenRoutes written;
 
-    private CamelRuntime(Main main, List<String> routes) {
+    private CamelRuntime(Main main, List<String> routes, WrittenGuard.Rules writtenRules) {
         this.main = main;
         this.context = main.getCamelContext();
         this.producer = context.createProducerTemplate();
         this.routes = List.copyOf(routes);
+        this.written = writtenRules == null ? null : new WrittenRoutes(context, writtenRules);
         this.operations = catalogue();
     }
 
+    /** Whether the host takes routes the proxy writes ({@link WrittenRoutes}). */
+    boolean takesWrittenRoutes() {
+        return written != null;
+    }
+
+    /** A host that takes no written routes was sent one. */
+    static final class NotAccepted extends Exception {
+        NotAccepted() {
+            super("this host takes no written routes (its written_routes is not set)");
+        }
+    }
+
+    /**
+     * Defines a written document ({@link WrittenRoutes#define}), with no
+     * reload running meanwhile.
+     */
+    Map<String, Object> define(String hash, String tenant, String text, Map<String, String> values)
+            throws NotAccepted, WrittenGuard.Refused {
+        if (written == null) throw new NotAccepted();
+        lock.readLock().lock();
+        try {
+            return written.define(hash, tenant, text, values);
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
     // Every route that starts at direct:<name>, with the inputs its
-    // expressions read (RouteInputs), from the context as it stands.
+    // expressions read (RouteInputs), from the context as it stands. The
+    // written routes are not operations of the host: a call names their
+    // definition.
     private Map<String, Map<String, Object>> catalogue() {
         Map<String, RouteDefinition> definitions = new LinkedHashMap<>();
         if (context instanceof ModelCamelContext model) {
             for (RouteDefinition definition : model.getRouteDefinitions()) {
+                if (WrittenRoutes.GROUP.equals(definition.getGroup())) continue;
                 definitions.put(definition.getRouteId(), definition);
             }
         }
@@ -75,6 +108,7 @@ final class CamelRuntime {
 
         Map<String, Map<String, Object>> ops = new LinkedHashMap<>();
         for (Route route : context.getRoutes()) {
+            if (WrittenRoutes.GROUP.equals(route.getGroup())) continue;
             String name = RouteInputs.direct(route.getEndpoint().getEndpointUri());
             if (name == null) continue;
             Map<String, Object> op = new LinkedHashMap<>();
@@ -110,6 +144,8 @@ final class CamelRuntime {
      * wait for it.
      */
     List<Map<String, Object>> reload() throws ReloadFailed {
+        // Every route goes, the written ones too: the proxy defines them
+        // again on their next call.
         if (routes.isEmpty()) throw new ReloadFailed("the host was started with no route files", null);
         long started = System.nanoTime();
         boolean locked;
@@ -133,7 +169,9 @@ final class CamelRuntime {
 
             ModelCamelContext model = (ModelCamelContext) context;
             List<RouteDefinition> previous = new ArrayList<>(model.getRouteDefinitions());
+            previous.removeIf(definition -> WrittenRoutes.GROUP.equals(definition.getGroup()));
             removeAll();
+            if (written != null) written.clear();
             try {
                 for (RoutesBuilder builder : builders) context.addRoutes(builder);
                 requireUniqueIds(model);
@@ -167,7 +205,7 @@ final class CamelRuntime {
      * checks each file's on their own, so without this a reload would serve
      * routes the next start of the host refuses.
      */
-    private static void requireUniqueIds(ModelCamelContext model) {
+    static void requireUniqueIds(ModelCamelContext model) {
         List<RouteDefinition> all = model.getRouteDefinitions();
         for (RouteDefinition definition : all) {
             String duplicate = RouteDefinitionHelper.validateUniqueIds(definition, all, definition.getNodePrefixId());
@@ -202,7 +240,8 @@ final class CamelRuntime {
 
     static final int RELOAD_WAIT_S = 30;
 
-    static CamelRuntime start(List<String> routes, String properties) throws Exception {
+    static CamelRuntime start(List<String> routes, String properties, WrittenGuard.Rules writtenRules)
+            throws Exception {
         Main main = new Main();
         if (!routes.isEmpty()) main.configure().withRoutesIncludePattern(String.join(",", routes));
         if (properties != null) main.setPropertyPlaceholderLocations(properties);
@@ -234,7 +273,7 @@ final class CamelRuntime {
 
         if (!started.await(120, TimeUnit.SECONDS)) throw new IllegalStateException("Camel did not start in 120 s");
         if (failure[0] != null) throw new IllegalStateException("Camel failed to start", failure[0]);
-        return new CamelRuntime(main, routes);
+        return new CamelRuntime(main, routes, writtenRules);
     }
 
     List<Map<String, Object>> operations() {
@@ -257,17 +296,44 @@ final class CamelRuntime {
      */
     Exchange call(String op, Object body, String contentType, Map<String, Object> headers,
             Map<String, Object> properties) throws UnknownOperation, BadInput {
+        try {
+            return call(op, null, body, contentType, headers, properties);
+        } catch (WrittenRoutes.UnknownDefinition | NotAccepted e) {
+            throw new IllegalStateException(e); // no definition was named
+        }
+    }
+
+    /**
+     * A call of {@code op}: a route of the host's files, or with {@code
+     * definition}, the route {@code op} of that written document ({@link
+     * WrittenRoutes}), which fails {@link WrittenRoutes.UnknownDefinition}
+     * when this member does not hold it.
+     */
+    Exchange call(String op, String definition, Object body, String contentType, Map<String, Object> headers,
+            Map<String, Object> properties)
+            throws UnknownOperation, BadInput, WrittenRoutes.UnknownDefinition, NotAccepted {
         refuseControl("header", headers);
         refuseControl("property", properties);
         lock.readLock().lock();
         try {
-            if (!operations.containsKey(op)) throw new UnknownOperation(op);
-            return producer.request("direct:" + op, exchange -> {
-                exchange.getIn().setBody(body);
-                exchange.getIn().getHeaders().putAll(headers);
-                properties.forEach(exchange::setProperty);
-                if (contentType != null) exchange.getIn().setHeader(Exchange.CONTENT_TYPE, contentType);
-            });
+            String endpoint;
+            if (definition == null) {
+                if (!operations.containsKey(op)) throw new UnknownOperation(op);
+                endpoint = "direct:" + op;
+            } else {
+                if (written == null) throw new NotAccepted();
+                endpoint = written.acquire(definition, op);
+            }
+            try {
+                return producer.request(endpoint, exchange -> {
+                    exchange.getIn().setBody(body);
+                    exchange.getIn().getHeaders().putAll(headers);
+                    properties.forEach(exchange::setProperty);
+                    if (contentType != null) exchange.getIn().setHeader(Exchange.CONTENT_TYPE, contentType);
+                });
+            } finally {
+                if (definition != null) written.release(definition);
+            }
         } finally {
             lock.readLock().unlock();
         }

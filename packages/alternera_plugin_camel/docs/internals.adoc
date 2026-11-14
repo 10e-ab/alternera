@@ -98,6 +98,96 @@ reloads and sends the proxy a `catalogue` frame of id 0. A host started
 with no route files refuses a reload. Camel splits a route pattern at
 commas, so a route directory's path cannot hold one.
 
+[[camel-written-routes]]
+==== Written routes
+
+A step may hold its routes instead of naming one of the host's
+(`definitions?` of the step, `definitions?/0` of the kind): its
+`definition` setting is a YAML document of `route:` entries, at most
+65536 bytes, and `route` then names the entry, the document's route whose
+`from` is `direct:<route>`. It reaches the host as a definition
+(<<plugin-hosts-definitions>>), and only a host whose entry has
+`written_routes` takes one; a step that holds routes for any other host
+fails `unavailable` before anything is sent. `HostSpec` passes the entry's
+`written_routes` map to the host as `--written-routes <json>`, the rules
+of `WrittenGuard.Rules`: `components`, `languages`, `beans` and `calls`,
+lists of names, and `max_definitions` (default 200) and `max_bytes`
+(default 65536). A host that takes none answers a `define` with
+`not_accepted`, a 409 over HTTP. A `native: true` entry is started without
+`written_routes`, logged: the EIPs a document may use have not been run in
+an image yet.
+
+`WrittenRoutes.define` checks the document (`WrittenGuard`, below), loads
+it from text (`ResourceHelper.fromString`), and adds its routes under
+names of the hash: route ids `<hash>.<name>`, inputs `direct:<hash>.<name>`,
+a step's own id `<hash>.<id>`, a `to: direct:<name>` of one of the
+document's routes rewritten to that route's input, a `direct:` call of a
+listed host route left as written. The routes are in the group
+`alternera.written`, which the catalogue leaves out, so written routes are
+no operations of the host, and the trace and `at` show their names with
+the hash taken out (`WrittenRoutes.shown`). The answer is the document's
+route names and, by name, the inputs `RouteInputs` reads from each. A
+definition's values go to Camel as the routes' template parameters
+(`setTemplate`, `setTemplateParameters` and a `DefaultRouteTemplateContext`
+with no beans): Camel resolves a template route's parameters as local
+properties while it builds the route, in `to`, `toD` and `simple` alike,
+and they never become properties of the context. A local bean in that
+context is not what an endpoint's `#name` resolves to, and Camel renames
+a parameter whose value equals a local bean's name, so none is bound.
+
+Past `max_definitions` a define first removes the least recently used
+definitions with no call in flight. A call of a definition
+(`CamelRuntime.call` with its hash, under the read lock) counts itself in
+flight on it until it answers. A reload removes every route, the written
+ones too, and forgets the definitions, so the next call of each fails
+`unknown_definition` and defines it again; a failed reload puts back the
+host's own routes only.
+
+`WrittenGuard` refuses, with `invalid_definition` and, for YAML, the line
+and column:
+
+* *Text:* more than `max_bytes`; `$simple{`; a `{{…}}` placeholder other
+  than `{{NAME}}` or `{{secret.NAME}}` whose key is among the definition's
+  values, since Camel resolves any other key from the host (its properties
+  file, `env:`, `sys:`).
+* *Structure,* read with snakeyaml-engine before Camel sees the text,
+  because Camel binds a `beans:` entry while it loads: anything but a list
+  of `route:` entries, a route key other than `id`, `description` and
+  `from`, a `from` key other than `uri` and `steps`. After Camel loads it,
+  any bean, template, rest, `onException`, `onCompletion` or intercept.
+* *Steps:* any outside `WrittenGuard.STEPS` (`to`, `toD`, `setBody`,
+  `setHeader`, `setProperty`, `setVariable`, `transform`, `convertBodyTo`,
+  the four removes, `choice`, `filter`, `split`, `log`, `stop`, `doTry`,
+  `doCatch`, `doFinally`); a split with an aggregation strategy, executor
+  or onPrepare; a log with a logger; `convertBodyTo` a type outside
+  `WrittenGuard.CONVERT_TYPES`.
+* *Endpoints:* a route that does not start at `direct:<name>`, two that
+  start at the same name; a `to` or `toD` whose scheme is not literal or
+  not `direct` or listed in `components`; a `direct:` target neither of
+  the document nor in `calls`, or in a `toD`; a `#bean` option whose bean
+  is not in `beans`, and any `#…:` reference (`#class:`, `#type:`).
+* *Component defaults* (`WrittenGuard.componentDefaults`, against the
+  running context): an endpoint that leaves out an autowired option of its
+  component (`getAutowiredNames` of the component's configurer, camel-sql's
+  `dataSource` and `rowMapperFactory`, log's `exchangeFormatter`) while the
+  component holds a value for it that is not a bean in `beans`. Camel
+  autowires such an option from the registry's one bean of its type, and
+  the host's configuration may set it, so a `sql:` with no `dataSource`
+  would otherwise run as the host's own data source.
+* *Expressions:* a language not in `languages` (default `simple`,
+  `constant`, `header`, `exchangeProperty`, `variable`, `jsonpath`); a
+  result type outside `java.lang`; in simple, anywhere it appears (an
+  expression, a log message, a URI), a token that is not the body and its
+  `[indexes]`, a header, exchange property or variable by name, the
+  exchange's and route's ids, `messageTimestamp`, `uuid`, `null`, an
+  exception and its `message` or `stacktrace`, `date:` or `random()`
+  (`WrittenGuard.SIMPLE`). That leaves out `${properties:…}` and
+  `${env:…}`, which read the host's properties and environment, `${bean:…}`
+  and `${type:…}`, and every method call and getter chain, which run code.
+
+A route still runs with the credentials of what it calls: with `sql` and
+a listed data source it runs any statement that login allows.
+
 Besides `direct`, `bean`, `sql` and `jackson`, the build bundles `http`,
 `file`, `ftp` (with SFTP and FTPS), `jsonpath`, `log` and `xslt`. A JVM
 host takes more on its classpath: the entry's `classpath` adds entries
