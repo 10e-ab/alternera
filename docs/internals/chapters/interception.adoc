@@ -1706,9 +1706,12 @@ step per request.
   unknown plugin, a field that is not configurable, and Configuration's
   own id. A plugin's entry may also hold the reserved `step_defaults`
   (<<step-defaults>>), which `parse/1` checks and leaves out of the
-  values, so the directive never carries it and the fill never sees it. The values become template entries of Configuration's
-  signature, at `["plugins", id, key]`, with the kind the plugin's own
-  `templates/1` gives that field, so the save checks their references.
+  values, so the directive never carries it and the fill never sees it.
+  The values become template entries of Configuration's signature, at
+  `["plugins", id, key]` (`PluginSettings.templates/1`): every text in a
+  value, those inside a list or a map too, with the kind the plugin's own
+  `templates/1` gives it, `:plain` where it gives none, so the save checks
+  their references.
   `Runner.Prepare` keeps a `fill` on a step whose plugin has configurable
   fields the step leaves empty (`Runner.Fill.prepare/2`): those keys,
   the required ones among them, and the stored settings. Such a step
