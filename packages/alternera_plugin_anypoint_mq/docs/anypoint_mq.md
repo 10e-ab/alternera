@@ -123,7 +123,9 @@ no messages.
 later steps acknowledge each message once its work is done, and one whose
 work failed is delivered again. **On arrival** (`immediate`) acknowledges
 every message as it arrives, before any work, so a message whose work
-fails is lost.
+fails is lost. When that acknowledgement fails, the step fails and the
+messages stay locked until their lock time runs out, when the queue
+delivers them again.
 
 The pipeline that consumes runs from a **Continuous** schedule on the
 [**Schedules**](app:/pipelines?pipelines_tab=schedules) tab, whose next
@@ -207,7 +209,7 @@ the step fails with `mq_failure`.
 | `auth_failed` | No auth profile for the broker's host, or its token could not be fetched. |
 | `http_status` | The broker answered outside 2xx, such as 404 for a destination that does not exist; the message carries the start of its answer and the error the status. |
 | `mq_failure` | The broker refused an ack, a nack or a message with `status: failure`, such as for a lock that ran out. |
-| `invalid_response` | The answer to a consume is not a list of messages. |
+| `invalid_response` | The answer to a consume is not a list of messages, or holds an entry that is not one. |
 | `invalid_source` | A publish's body has no value or is not text. |
 | `invalid_config` | The broker URL, organization or environment is not set, by the step or a Configuration step, or resolves to nothing. |
 | `connection`, `timeout`, `tls`, … | The call failed as a [Request](plugin-request.md#statuses-errors-and-retries) step's does. |

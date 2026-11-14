@@ -46,7 +46,7 @@ resolves to nothing is `invalid_config`. The calls:
 * consume: `GET …/destinations/<d>/messages?pollingTime&batchSize&lockTtl`,
   `pollingTime` cut to the step's time left less 1500 ms, so the poll ends
   before the step's timeout does. 204, or an empty body, is no message;
-  an answer that is not a JSON array is `invalid_response`.
+  an answer that is not a JSON array of objects is `invalid_response`.
 * ack: `DELETE …/messages/<id>` with `{"lockId"}`.
 * nack: `DELETE …/messages/<id>/locks/<lockId>`.
 

@@ -142,7 +142,12 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
         )
 
       assert {:ok, _body, %{status: 201}, %{values: %{"message_id" => "m-1", "status" => 201}}} =
-               PluginTest.run_step(step, :request_body, ~s({"a":1}), PluginTest.context(%{phase: :request_body, content_type: "application/json"}))
+               PluginTest.run_step(
+                 step,
+                 :request_body,
+                 ~s({"a":1}),
+                 PluginTest.context(%{phase: :request_body, content_type: "application/json"})
+               )
 
       assert_received {:called, call, opts}
       assert call.method == "PUT"
@@ -186,9 +191,12 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
                Jason.decode!(call.body)["properties"]
 
       assert {:error, ["Anypoint MQ: property 1: a property needs a name"]} =
-               AnypointMq.init(settings("publish", %{"properties" => [%{"name" => "", "value" => "v"}]}))
+               AnypointMq.init(
+                 settings("publish", %{"properties" => [%{"name" => "", "value" => "v"}]})
+               )
 
-      assert {:error, ["Anypoint MQ: direction \"Request\" is not one of request, response, answer"]} =
+      assert {:error,
+              ["Anypoint MQ: direction \"Request\" is not one of request, response, answer"]} =
                AnypointMq.init(settings("publish", %{"direction" => "Request"}))
     end
 
@@ -205,7 +213,12 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
 
       result =
         try do
-          PluginTest.run_step(step, :request_body, "x", PluginTest.context(%{phase: :request_body}))
+          PluginTest.run_step(
+            step,
+            :request_body,
+            "x",
+            PluginTest.context(%{phase: :request_body})
+          )
         rescue
           error -> {:raised, error}
         end
@@ -233,16 +246,24 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
 
       assert id =~ ~r/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/
       assert_received {:called, call, _opts}
+
       assert %{"body" => ~s({"id":7}), "properties" => %{"Content-Type" => "application/json"}} =
                Jason.decode!(call.body)
     end
 
     test "a status outside 2xx fails http_status with the broker's words" do
       stub(fn _call -> answer(404, "destination not found") end)
-      step = PluginTest.step!(AnypointMq, settings("publish", %{"source" => %{"in" => "vars", "name" => "x"}}))
+
+      step =
+        PluginTest.step!(
+          AnypointMq,
+          settings("publish", %{"source" => %{"in" => "vars", "name" => "x"}})
+        )
+
       context = PluginTest.context(%{view: %{Location.empty_view() | vars: %{"x" => "hi"}}})
 
-      assert {:error, "http_status", "the broker answered 404: destination not found", %{status: 404}} =
+      assert {:error, "http_status", "the broker answered 404: destination not found",
+              %{status: 404}} =
                PluginTest.run_step(step, :request, @request, context)
     end
   end
@@ -291,12 +312,31 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
       assert String.to_integer(query["pollingTime"]) <= 8_500
     end
 
+    test "an answer with an entry that is not a message fails, and nothing is acked" do
+      stub(fn _call ->
+        answer(200, ~s([{"headers":{"messageId":"m-1","lockId":"l-1"},"body":"x"},"stray"]))
+      end)
+
+      step = PluginTest.step!(AnypointMq, settings("consume", %{"ack" => "immediate"}))
+
+      assert {:error, "invalid_response", message, %{calls: [_poll]}} =
+               PluginTest.run_step(step, :request, @request)
+
+      assert message =~ "not a message"
+      assert_received {:called, %{method: "GET"}, _opts}
+      refute_received {:called, %{method: "DELETE"}, _opts}
+    end
+
     test "an empty poll ends the pipeline with nothing, or goes on with none" do
       stub(fn _call -> answer(204, "") end)
 
       # The summary keeps the poll, for the execution to show.
       assert {:return, nil, %{operation: "consume", status: 204, calls: [%{status: 204}]}} =
-               PluginTest.run_step(PluginTest.step!(AnypointMq, settings("consume")), :request, @request)
+               PluginTest.run_step(
+                 PluginTest.step!(AnypointMq, settings("consume")),
+                 :request,
+                 @request
+               )
 
       step = PluginTest.step!(AnypointMq, settings("consume", %{"when_empty" => "continue"}))
 
@@ -305,7 +345,8 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
     end
 
     test "immediate acks delete what arrived in one call" do
-      body = Jason.encode!([%{"headers" => %{"messageId" => "m-1", "lockId" => "l-1"}, "body" => "x"}])
+      body =
+        Jason.encode!([%{"headers" => %{"messageId" => "m-1", "lockId" => "l-1"}, "body" => "x"}])
 
       stub(fn
         %{method: "GET"} -> answer(200, body)
@@ -313,7 +354,9 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
       end)
 
       step = PluginTest.step!(AnypointMq, settings("consume", %{"ack" => "immediate"}))
-      assert {:cont, _request, %{values: %{"count" => 1}}} = PluginTest.run_step(step, :request, @request)
+
+      assert {:cont, _request, %{values: %{"count" => 1}}} =
+               PluginTest.run_step(step, :request, @request)
 
       assert_received {:called, %{method: "GET"}, _}
       assert_received {:called, %{method: "DELETE", url: @base, body: acks}, _}
@@ -339,7 +382,11 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
       end)
 
       assert {:return, nil, %{calls: [%{status: 401}, %{status: 204}]}} =
-               PluginTest.run_step(PluginTest.step!(AnypointMq, settings("consume")), :request, @request)
+               PluginTest.run_step(
+                 PluginTest.step!(AnypointMq, settings("consume")),
+                 :request,
+                 @request
+               )
 
       assert_received {:auth, {_, "bearer tok-1"}}
       assert_received {:auth, {_, "bearer tok-2"}}
@@ -350,7 +397,11 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
       PluginTest.stub_outbound(fn _call, _context, _opts -> flunk("a call went out") end)
 
       assert {:error, "auth_failed", message, _extra} =
-               PluginTest.run_step(PluginTest.step!(AnypointMq, settings("consume")), :request, @request)
+               PluginTest.run_step(
+                 PluginTest.step!(AnypointMq, settings("consume")),
+                 :request,
+                 @request
+               )
 
       assert message =~ "mq-us-east-1.anypoint.mulesoft.com"
     end
@@ -359,11 +410,12 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
   describe "ack and nack" do
     defp item_context do
       PluginTest.context(%{
-        view: %{
-          Location.empty_view()
-          | vars: %{}
-        }
-        |> Map.put(:input, %{"item" => %{"message_id" => "m 1", "lock_id" => "l-1"}})
+        view:
+          %{
+            Location.empty_view()
+            | vars: %{}
+          }
+          |> Map.put(:input, %{"item" => %{"message_id" => "m 1", "lock_id" => "l-1"}})
       })
     end
 
@@ -409,7 +461,8 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
     PluginTest.stub_outbound(fn _call, _context, _opts -> flunk("a preview sent the call") end)
     step = PluginTest.step!(AnypointMq, settings("consume"))
 
-    assert {:cont, _request, %{summary: %{would_call: "GET " <> url, fingerprint: "hmac-sha256:" <> _}}} =
+    assert {:cont, _request,
+            %{summary: %{would_call: "GET " <> url, fingerprint: "hmac-sha256:" <> _}}} =
              PluginTest.run_step(step, :request, @request, PluginTest.context(%{dry_run?: true}))
 
     assert String.starts_with?(url, @base)

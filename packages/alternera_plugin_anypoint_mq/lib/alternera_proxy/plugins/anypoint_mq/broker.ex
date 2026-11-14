@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   # broker answers an empty poll when `pollingTime` is up, and the answer
   # has to come back in time.
   @poll_margin_ms 1_500
-  @shown_error_bytes 300
+  @shown_error_chars 300
   @max_segment 256
 
   @doc """
@@ -616,7 +616,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
         {:ok, consumed([], status)}
 
       {:ok, list} when is_list(list) ->
-        {:ok, consumed(Enum.map(list, &message/1), status)}
+        if Enum.all?(list, &is_map/1),
+          do: {:ok, consumed(Enum.map(list, &message/1), status)},
+          else:
+            {:error, "invalid_response",
+             "the broker's answer to a consume holds an entry that is not a message"}
 
       {:ok, _other} ->
         {:error, "invalid_response", "the broker's answer to a consume is not a list of messages"}
@@ -685,8 +689,6 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
     |> with_json(text)
   end
 
-  defp message(other), do: %{"body" => Jason.encode!(other)}
-
   defp with_json(message, text) do
     case Jason.decode(text) do
       {:ok, value} when is_map(value) or is_list(value) -> Map.put(message, "json", value)
@@ -719,7 +721,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
 
   defp shown(body) when is_binary(body) and body != "" do
     text =
-      if String.valid?(body), do: String.slice(body, 0, @shown_error_bytes), else: "(not text)"
+      if String.valid?(body), do: String.slice(body, 0, @shown_error_chars), else: "(not text)"
 
     ": " <> text
   end
