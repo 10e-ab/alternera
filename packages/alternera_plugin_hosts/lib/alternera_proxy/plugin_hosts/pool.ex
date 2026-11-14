@@ -160,6 +160,9 @@ defmodule AlterneraProxy.PluginHosts.Pool do
           Host.call(pid, op, input, Keyword.put(opts, :deadline_ms, left))
         else
           {:error, define_error} ->
+            # The host scrubs its refusal; this is the proxy's own guard.
+            define_error = Definition.scrub(define_error, Keyword.get(opts, :definition))
+
             Logger.warning(
               "Plugin host: defining #{op}'s document failed: #{inspect(define_error)}"
             )

@@ -36,6 +36,17 @@ defmodule AlterneraProxy.Plugin.Test do
   def call(plugin, function, args), do: apply(plugin, function, args)
 
   @doc """
+  Sets the tenant variables `Plugin.Secret.values/4` reads in the calling
+  process from here on: `NAME` to a plain variable's value, `secret.NAME`
+  to a secret's, for every tenant.
+  """
+  @spec stub_tenant_vars(%{String.t() => String.t()}) :: :ok
+  def stub_tenant_vars(vars) when is_map(vars) do
+    TestHost.put_tenant_vars(vars)
+    :ok
+  end
+
+  @doc """
   Answers the outbound calls (`Plugin.Provisional.Outbound.call/3`) the calling
   process makes from here on with `stub`, a function of the request, the
   context and the options (`:upstream` carries the plugin's id) that returns

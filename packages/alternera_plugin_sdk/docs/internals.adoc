@@ -749,6 +749,22 @@ the value. `Plugin.Secret.value/1` unwraps it where it is used. Revealing a
 key that is not declared raises `ArgumentError`. The test host reads the
 context's `:test_secrets`.
 
+A step that sends a whole text out with the values of every reference in
+it, for something outside the proxy to resolve (a Camel step's written
+routes), takes them with `Plugin.Secret.values/4`: the plugin, a key its
+schema declares `reveal: true`, the tenant and the text. It asks the host
+(`tenant_var_values/2`) for each `{{NAME}}` and `{{secret.NAME}}` once and
+answers `{values, errors}`, `values` keyed `NAME` and `secret.NAME`, the
+secrets as plain text, and `errors` saying why each reference that did not
+resolve did not. It needs no context, so the editor and a save can use it
+too. The caller must take the secrets out of what comes back:
+`Plugin.Secret.scrub/2` replaces each secret value of at least four bytes,
+as written and in its URL-encoded forms, by its reference in one pass
+(the longest match at a place wins), in text, maps, lists and tuples at
+any depth. `Plugin.Secret.references/1` lists a text's references, each
+once, for the plugin's templates. The test host answers from `Plugin.Test.stub_tenant_vars/1`, set in
+the calling process.
+
 The contract kit holds a plugin to all this with three tests:
 
 * settings the plugin accepts still pass `init/2` with each required

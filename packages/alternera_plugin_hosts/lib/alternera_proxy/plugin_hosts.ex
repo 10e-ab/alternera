@@ -245,7 +245,9 @@ defmodule AlterneraProxy.PluginHosts do
   "inputs", "diagnostics"}}`, or `{:error, reason}`: `:not_accepted` (the
   host takes no written documents), `:not_found`, `:not_ready` or the
   member's error. `entry` is the route the step names, or nil. Options:
-  `:deadline_ms` (default 5000).
+  `:deadline_ms` (default 5000); `:values`, the tenant variables the text
+  reads (`PluginHosts.Definition`), none by default, so each `{{…}}` is
+  refused.
   """
   @spec check(module(), String.t(), term(), String.t(), String.t() | nil, keyword()) ::
           {:ok, map()} | {:error, term()}
@@ -254,7 +256,11 @@ defmodule AlterneraProxy.PluginHosts do
     # No entry is left out, not sent as nil: `:json` writes the atom as
     # the string "nil".
     document =
-      %{"tenant" => to_string(tenant_id), "text" => text, "values" => %{}}
+      %{
+        "tenant" => to_string(tenant_id),
+        "text" => text,
+        "values" => Keyword.get(opts, :values, %{})
+      }
       |> then(&if(is_binary(entry), do: Map.put(&1, "entry", entry), else: &1))
 
     with {:written, true} <- {:written, written_routes?(kind, name)},

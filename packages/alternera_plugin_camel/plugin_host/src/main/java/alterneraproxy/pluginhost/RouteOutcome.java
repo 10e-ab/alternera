@@ -27,6 +27,9 @@ import org.apache.camel.MessageHistory;
  * error is that type, {@code on_purpose}. Any other exception the route
  * ends with is an error of the exception's class, {@code at} the step that
  * threw (the history's last).
+ *
+ * <p>For a written route both take its definition's secret values out of
+ * the labels and the message ({@link Scrubber}).
  */
 final class RouteOutcome {
     static final int MAX_TRACE = 100;
@@ -74,7 +77,7 @@ final class RouteOutcome {
 
     private RouteOutcome() {}
 
-    static Trace trace(Exchange exchange) {
+    static Trace trace(Exchange exchange, Scrubber scrubber) {
         List<?> history = exchange.getProperty(ExchangePropertyKey.MESSAGE_HISTORY, List.class);
         if (history == null || history.isEmpty()) return Trace.NONE;
         List<Map<String, Object>> steps = new ArrayList<>();
@@ -86,7 +89,8 @@ final class RouteOutcome {
             map.put("route", WrittenRoutes.shown(step.getRouteId()));
             if (step.getNode() != null) {
                 map.put("step", WrittenRoutes.shown(step.getNode().getId()));
-                map.put("label", cut(WrittenRoutes.shown(step.getNode().getLabel())));
+                // Scrubbed before it is cut, so no part of a secret is left.
+                map.put("label", cut(scrubber.scrub(WrittenRoutes.shown(step.getNode().getLabel()))));
             }
             map.put("ms", step.getElapsed());
             steps.add(map);
@@ -94,8 +98,8 @@ final class RouteOutcome {
         return new Trace(steps, 0).last(MAX_TRACE);
     }
 
-    /** How the call failed, or null when it answered. */
-    static Failure failure(Exchange exchange, Trace trace) {
+    /** How the call failed, or null when it answered: its message scrubbed. */
+    static Failure failure(Exchange exchange, Trace trace, Scrubber scrubber) {
         Throwable cause = exchange.getException() == null ? null : CamelRuntime.rootCause(exchange.getException());
         Object type = exchange.getProperty(ERROR_TYPE);
 
@@ -104,10 +108,12 @@ final class RouteOutcome {
             String text = message != null ? message.toString()
                     : cause != null ? String.valueOf(cause.getMessage())
                     : "the route failed";
-            return new Failure(type.toString(), text, status(exchange.getProperty(ERROR_STATUS)), true, null, null);
+            return new Failure(type.toString(), scrubber.scrub(text), status(exchange.getProperty(ERROR_STATUS)), true,
+                    null, null);
         }
         if (cause == null) return null;
-        return new Failure(cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()), null, false,
+        return new Failure(cause.getClass().getSimpleName(), scrubber.scrub(String.valueOf(cause.getMessage())), null,
+                false,
                 cause.getClass().getName(), at(exchange, trace));
     }
 

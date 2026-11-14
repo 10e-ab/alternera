@@ -194,7 +194,9 @@ final class HttpChannel {
                 return; // cancelled: the proxy has stopped waiting
             } catch (Throwable e) {
                 Throwable cause = CamelRuntime.rootCause(e);
-                answer = Answer.error(500, cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()));
+                // The definition is not known here: every one held is scrubbed.
+                answer = Answer.error(500, cause.getClass().getSimpleName(),
+                        LogScrub.scrub(String.valueOf(cause.getMessage())));
             }
             Answer done = answer;
             context.runOnContext(ignored -> write(response, done));
@@ -241,16 +243,19 @@ final class HttpChannel {
 
         // A parsed JSON input carries no content type: a route answering
         // text would otherwise be labelled with its input's application/json.
-        Exchange exchange = camel.call(op, call.definition(), input, json ? null : contentType, headers, properties);
-        RouteOutcome.Trace trace = RouteOutcome.trace(exchange);
-        RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace);
+        CamelRuntime.Called called =
+                camel.call(op, call.definition(), input, json ? null : contentType, headers, properties);
+        Exchange exchange = called.exchange();
+        Scrubber scrubber = called.scrubber();
+        RouteOutcome.Trace trace = RouteOutcome.trace(exchange, scrubber);
+        RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace, scrubber);
         if (failure != null) {
             Map<String, Object> error = failure.toMap();
             trace.putInto(error);
             return Answer.error(500, error);
         }
         return Answer.of(exchange.getMessage().getBody(), exchange.getMessage().getHeader(Exchange.CONTENT_TYPE, String.class))
-                .with(CamelRuntime.answerHeaders(exchange.getMessage()))
+                .with(scrubber.scrubHeaders(CamelRuntime.answerHeaders(exchange.getMessage())))
                 .traced(trace);
     }
 

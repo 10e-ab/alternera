@@ -305,10 +305,38 @@ only when its entry has `written_routes` (`PluginHosts.written_routes?/2`).
 The proxy keeps no member, restart or release in step with what a member
 holds: a document travels by content (`PluginHosts.Definition`).
 
-Its identity is a hash, the first 32 hex digits of the SHA-256 of the
-JSON of the tenant, the text and its values sorted by name, so two
-tenants, two revisions of a pipeline and an unsaved draft in Try are three
-documents, side by side on the host. A call names the hash, the call
+Its identity is a hash, the first 32 hex digits of the HMAC-SHA-256,
+under the fingerprint key (`fingerprint_key/0` of the SDK's host, the one
+a saved output's fingerprint is keyed with), of the JSON of the tenant,
+the text and its values sorted by name, so two tenants, two revisions of
+a pipeline and an unsaved draft in Try are three documents, side by side
+on the host. The key keeps the hash, which travels in calls, route ids and
+recorded headers, from confirming a guessed short secret.
+
+The values are the tenant variables the text references, `{{NAME}}` and
+`{{secret.NAME}}`, resolved by `Plugin.Secret.values/4` for the step's
+`definition` setting, which the schema declares `reveal: true`: the SDK's
+host (`tenant_var_values/2`) looks each name up in the scope a step of the
+tenant resolves in, secrets decrypted, and says why each that does not
+resolve does not. They travel beside the text, never substituted into it,
+keyed `NAME` and `secret.NAME`; a changed value is another hash, so the
+next call defines anew and no secret version is kept. A reference that
+does not resolve fails the call `unresolved_variable` before anything is
+sent; a check sends what resolved, lets the host refuse the rest on its
+line, and puts the proxy's reason for each first, an error with no line. The step's `signature/2` lists the references as templates of the
+`definition` setting (`:secret`, unlabelled, since a document's `${…}` is
+Camel's simple language), so a save checks them, an export lists them and
+a release asks for them. `%Definition{}` leaves the values out of
+`inspect/1`. What comes back of a written document is scrubbed of its
+secret values (`Definition.scrub/2`, `Plugin.Secret.scrub/2`: each value of
+at least four bytes replaced by its reference in one pass, the longest
+match at a place first, as written and URL-encoded): a reply's
+trace and headers, an error's message and details, a refused define and a
+check's diagnostics. The answer's body is not: it is the route's output,
+and a route that puts a secret there means to. The host scrubs the same
+before it answers (<<camel-written-routes>>), which also covers what the
+HTTP channel's recorded exchange carries; the proxy's scrub is its own
+guard. A call names the hash, the call
 frame's `definition` key or, over HTTP, the `Alternera-Definition` header,
 and a member that does not hold it answers `unknown_definition`, a 404
 over HTTP. The caller then sends the document to that member in a
@@ -325,7 +353,9 @@ calls and both are exchanges of their own. A refused document is the
 step's failure, `operation_failed`, its message the host's. So a member
 that restarted, one added by a rolling restart, and one that dropped a
 document (a reload, an eviction) learn it on the next call that needs it.
-The dry run's fingerprint adds the hash of the text alone.
+The fingerprint, of the dry run and of the call alike, adds the
+definition's hash: the text and the values that resolve, so a changed
+variable or secret is another call.
 
 A `check` frame (type 10, `Host.check/3`, `PluginHosts.check/6` on a
 ready member) asks the host to check a document without defining it:

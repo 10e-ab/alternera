@@ -27,10 +27,16 @@ defmodule AlterneraProxy.PluginHosts.Step do
   inputs then travel beside it (`PluginHosts.HttpCall`). Only a host
   over HTTP or HTTPS takes a body: on any other the step fails
   `invalid_input`. A source that is its side's body runs the step in that
-  body phase. Templates take
-  plain variables only: credentials belong in the host's own configuration,
-  which whoever runs the proxy writes, never in a step (the input values
-  are `:plain` templates, so a save refuses `{{secret.…}}`).
+  body phase. Input templates take plain variables only (they are
+  `:plain` templates, so a save refuses `{{secret.…}}`): a secret an input
+  carried would be the route's data. Routes written in the step
+  (`definition`) read the tenant's variables and secrets as `{{NAME}}`
+  and `{{secret.NAME}}`: the step sends their values beside the text
+  (`PluginHosts.Definition`), the host builds the routes with them as
+  Camel properties, and both the host and the step take the secrets out of
+  the trace, the headers and the errors that come back
+  (`Plugin.Secret.scrub/2`). A reference that does not resolve fails the
+  step `unresolved_variable` before anything is sent.
 
   A step with `answer_headers?` (Camel) also has a keyed `headers` output,
   the answer's headers (`outputs/1`): over the port the reply's
@@ -129,6 +135,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
   alias AlterneraProxy.Plugin.Provisional.Inputs, as: InputRows
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Provisional.SavedOutput
+  alias AlterneraProxy.Plugin.Secret
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.Definition
@@ -429,9 +436,13 @@ defmodule AlterneraProxy.PluginHosts.Step do
   ## The step
 
   # What the schema cannot say: the Content-Type a whole-body source is
-  # sent with when the step names none, read from its side's head, and the
+  # sent with when the step names none, read from its side's head, the
   # response's Content-Type, which a row to the whole response body reads
-  # and sets (`type_write/3`).
+  # and sets (`type_write/3`), and the tenant variables and secrets the
+  # routes written here read, as templates (secrets allowed: their values
+  # go to the host), so a save checks them, an export lists them and a
+  # release asks for them. They carry no label: the document's `${…}` are
+  # Camel's simple language, not the pipeline's templates.
   @doc "The step's signature (`c:AlterneraProxy.Plugin.signature/2`)."
   def signature(settings, derived) when is_map(settings) do
     source = parsed_location(Map.get(settings, "source"))
@@ -449,11 +460,20 @@ defmodule AlterneraProxy.PluginHosts.Step do
     %{
       derived
       | reads: derived.reads ++ reads ++ response_type,
-        writes: derived.writes ++ response_type
+        writes: derived.writes ++ response_type,
+        templates: derived.templates ++ definition_templates(Map.get(settings, "definition"))
     }
   end
 
   def signature(_settings, derived), do: derived
+
+  defp definition_templates(text) when is_binary(text) do
+    text
+    |> Secret.references()
+    |> Enum.map(&%{text: &1, at: ["definition"], secrecy: :secret, label: nil})
+  end
+
+  defp definition_templates(_none), do: []
 
   defp parsed_location(%{} = stored) do
     case Location.parse(stored) do
@@ -482,7 +502,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
         {:ok, [], %{deferred: true, needs_body: true}}
 
       Map.get(context, :dry_run?) == true ->
-        {:ok, [], would_call(step, inputs, opts)}
+        {:ok, [], would_call(step, inputs, opts, context)}
 
       true ->
         run(step, inputs, opts, context)
@@ -506,6 +526,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
                 definition: definition
               )
 
+            result = scrubbed(result, definition)
+
             answered_http(
               step,
               result,
@@ -525,11 +547,13 @@ defmodule AlterneraProxy.PluginHosts.Step do
           {fields, extras} = input
 
           result =
-            PluginHosts.call(kind, opts.host, opts.operation, fields,
+            kind
+            |> PluginHosts.call(opts.host, opts.operation, fields,
               deadline_ms: deadline,
               extras: extras,
               definition: definition
             )
+            |> scrubbed(definition)
 
           answered(step, result, {inputs, opts}, context, input, elapsed(started))
       end
@@ -566,11 +590,13 @@ defmodule AlterneraProxy.PluginHosts.Step do
       started = System.monotonic_time(:microsecond)
 
       result =
-        PluginHosts.call(step.plugin, opts.host, opts.operation, input,
+        step.plugin
+        |> PluginHosts.call(opts.host, opts.operation, input,
           deadline_ms: @try_deadline_ms,
           extras: extras,
           definition: definition
         )
+        |> scrubbed(definition)
 
       ms = div(elapsed(started), 1000)
 
@@ -624,29 +650,49 @@ defmodule AlterneraProxy.PluginHosts.Step do
     if is_binary(host) and is_binary(text) and String.trim(text) != "" and
          PluginHosts.written_routes?(step.plugin, host) and
          PluginHosts.allowed?(step.plugin, host, tenant_id) do
-      case PluginHosts.check(step.plugin, host, tenant_id, text, entry) do
-        {:ok, checked} ->
-          listed = Enum.map(Map.get(checked["inputs"], entry) || [], &listed_input/1)
-
-          diagnostics =
-            Enum.map(checked["diagnostics"], &diagnostic/1) ++
-              if(entry && Map.has_key?(checked["inputs"], entry),
-                do: input_warnings(step, settings, listed),
-                else: []
-              )
-
-          {:ok, %{diagnostics: diagnostics, inputs: listed, routes: checked["routes"] || []}}
-
-        {:error, reason} ->
-          Logger.warning("#{step.name} check on host #{host} failed: #{inspect(reason)}")
-          {:error, check_error(reason)}
-      end
+      checked(step, settings, {host, entry, text}, tenant_id)
     else
       :none
     end
   end
 
   def check(%__MODULE__{}, _settings, _tenant_id), do: :none
+
+  defp checked(step, settings, {host, entry, text}, tenant_id) do
+    # The values the routes read, as a call sends them: a reference that
+    # does not resolve is left out, and the host refuses it on its line.
+    # Why it did not resolve is the proxy's to say: the host knows only
+    # that it is missing.
+    {values, unresolved} = Secret.values(step.plugin, "definition", tenant_id, text)
+
+    if unresolved != [] do
+      Logger.warning(
+        "#{step.name} check on host #{host}: the routes written here do not resolve: " <>
+          Enum.join(unresolved, "; ")
+      )
+    end
+
+    case PluginHosts.check(step.plugin, host, tenant_id, text, entry, values: values) do
+      {:ok, checked} ->
+        checked = Secret.scrub(checked, values)
+        listed = Enum.map(Map.get(checked["inputs"], entry) || [], &listed_input/1)
+
+        diagnostics =
+          Enum.map(unresolved, &unresolved_diagnostic/1) ++
+            Enum.map(checked["diagnostics"], &diagnostic/1) ++
+            if(entry && Map.has_key?(checked["inputs"], entry),
+              do: input_warnings(step, settings, listed),
+              else: []
+            )
+
+        {:ok, %{diagnostics: diagnostics, inputs: listed, routes: checked["routes"] || []}}
+
+      {:error, reason} ->
+        reason = Secret.scrub(reason, values)
+        Logger.warning("#{step.name} check on host #{host} failed: #{inspect(reason)}")
+        {:error, check_error(reason)}
+    end
+  end
 
   @doc """
   The step's save warnings (`c:AlterneraProxy.Plugin.save_warnings/2`):
@@ -737,6 +783,11 @@ defmodule AlterneraProxy.PluginHosts.Step do
   defp listed_input(%{"name" => name} = input),
     do: %{name: name, as: Map.get(input, "as", "field")}
 
+  # A reference the proxy could not resolve for the tenant, with its reason
+  # (missing, out of scope, not decrypted); the host marks its line.
+  defp unresolved_diagnostic(message),
+    do: %{severity: :error, kind: :routes, message: message, line: nil, column: nil}
+
   defp diagnostic(d) do
     %{
       severity: if(d["severity"] == "warning", do: :warning, else: :error),
@@ -795,13 +846,25 @@ defmodule AlterneraProxy.PluginHosts.Step do
     end
   end
 
-  # The step's written document, for the tenant: nil when it calls a route
-  # of the host's own, refused on a host that takes none.
+  # The step's written document, for the tenant, with the values of the
+  # tenant variables and secrets it reads (`Plugin.Secret.values/4`): nil
+  # when it calls a route of the host's own, refused on a host that takes
+  # none, and `unresolved_variable` when a reference does not resolve.
   defp written(_kind, %{definition: nil}, _tenant_id), do: {:ok, nil}
 
   defp written(kind, %{definition: text} = opts, tenant_id) do
     if PluginHosts.written_routes?(kind, opts.host) do
-      {:ok, Definition.new(tenant_id, text)}
+      case Secret.values(kind, "definition", tenant_id, text) do
+        {values, []} ->
+          {:ok, Definition.new(tenant_id, text, values)}
+
+        {_values, [message | _more]} ->
+          Logger.warning(
+            "#{kind.host_label()} plugin host #{opts.host}: the routes written here do not resolve: #{message}"
+          )
+
+          {:error, "unresolved_variable", "the routes written here: #{message}"}
+      end
     else
       Logger.warning(
         "#{kind.host_label()} plugin host #{opts.host} takes no written routes; a step holds some"
@@ -811,6 +874,24 @@ defmodule AlterneraProxy.PluginHosts.Step do
        "plugin host #{opts.host} takes no written routes: its entry has no written_routes"}
     end
   end
+
+  # What the host answered for a written document, its secret values
+  # taken out of everything but the answer's body (the route's output,
+  # which a route that puts a secret there means to): the trace, the
+  # headers, an error's message and details. The host scrubs them before
+  # they leave it; this is the proxy's own guard. Nil passes.
+  defp scrubbed(result, nil), do: result
+
+  defp scrubbed({:ok, %{} = values}, definition) do
+    {:ok,
+     Map.new(values, fn
+       {"body", body} -> {"body", body}
+       {key, value} -> {key, Definition.scrub(value, definition)}
+     end)}
+  end
+
+  defp scrubbed({:ok, _body, _content_type} = answered, _definition), do: answered
+  defp scrubbed(failed, definition), do: Definition.scrub(failed, definition)
 
   defp try_body(nil), do: ""
 
@@ -951,7 +1032,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
     summary =
       %{
         call: call_summary(opts),
-        fingerprint: fingerprint(step, opts, shown(input), nil),
+        fingerprint: fingerprint(step, opts, context, shown(input), nil),
         outbound_us: outbound_us
       }
       |> Map.merge(trace_summary(values))
@@ -984,7 +1065,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
       %{
         call: call_summary(opts),
         calls: calls,
-        fingerprint: fingerprint(step, opts, shown(input), sent),
+        fingerprint: fingerprint(step, opts, context, shown(input), sent),
         outbound_us: outbound_us
       }
       |> Map.merge(
@@ -1347,14 +1428,14 @@ defmodule AlterneraProxy.PluginHosts.Step do
 
   defp call_summary(opts), do: %{host: opts.host, operation: opts.operation}
 
-  defp would_call(step, inputs, opts) do
+  defp would_call(step, inputs, opts, context) do
     with {:ok, input} <- input(inputs, opts),
          {:ok, body} <- body(inputs, opts) do
       %{
         would_call: call_label(opts),
         call: call_summary(opts),
         input: shown(input),
-        fingerprint: fingerprint(step, opts, shown(input), body)
+        fingerprint: fingerprint(step, opts, context, shown(input), body)
       }
     else
       {:error, _type, message} ->
@@ -1370,18 +1451,23 @@ defmodule AlterneraProxy.PluginHosts.Step do
   # run and the real one. The input is canonical JSON (keys sorted), so a
   # map's order does not change it; a body counts by its content type and
   # a digest of its bytes.
-  defp fingerprint(step, opts, input, body) do
+  defp fingerprint(step, opts, context, input, body) do
     SavedOutput.fingerprint(
       [step.id, opts.host, opts.operation, canonical(input)] ++
-        body_digest(body) ++ definition_digest(opts)
+        body_digest(body) ++ definition_digest(step, opts, context)
     )
   end
 
-  # A written document counts by its text: a changed route is another call.
-  defp definition_digest(%{definition: text}) when is_binary(text),
-    do: [Definition.new(nil, text).hash]
+  # A written document counts by its text and the values it reads: a
+  # changed route, variable or secret is another call. The hash is keyed,
+  # so the values do not show through it.
+  defp definition_digest(step, %{definition: text}, context) when is_binary(text) do
+    tenant_id = Map.get(context, :tenant_id)
+    {values, _unresolved} = Secret.values(step.plugin, "definition", tenant_id, text)
+    [Definition.new(tenant_id, text, values).hash]
+  end
 
-  defp definition_digest(_opts), do: []
+  defp definition_digest(_step, _opts, _context), do: []
 
   defp body_digest(nil), do: []
 
@@ -1535,8 +1621,11 @@ defmodule AlterneraProxy.PluginHosts.Step do
         type: :string,
         required: false,
         configurable: false,
+        # The text goes to the host whole, with the values of the tenant
+        # variables and secrets it reads (`Plugin.Secret.values/4`).
+        reveal: true,
         description:
-          "The #{step.op_noun}s written here, as a YAML document of route: entries, when the step does not call one of the host's own. The #{step.op_key} setting then names the entry: a route of the document whose from is direct:<#{step.op_key}>. Needs a host whose entry has written_routes, whose rules say which components, languages, beans and host routes the document may use."
+          "The #{step.op_noun}s written here, as a YAML document of route: entries, when the step does not call one of the host's own. The #{step.op_key} setting then names the entry: a route of the document whose from is direct:<#{step.op_key}>. Needs a host whose entry has written_routes, whose rules say which components, languages, beans and host routes the document may use. The routes read the tenant's variables and secrets as {{NAME}} and {{secret.NAME}}: their values go to the host beside the text, which Camel resolves them in, and no other {{…}} is allowed."
       }
     ]
   end

@@ -70,6 +70,34 @@ defmodule AlterneraProxy.Plugins.PluginHost do
     end
   end
 
+  # Every value a text references, for a field declared `reveal: true`
+  # whose text goes out whole with its values (`Plugin.Secret.values/4`):
+  # in the scope a step of the tenant resolves in, secrets decrypted.
+  @impl true
+  def tenant_var_values(tenant_id, %{plain: plain, secret: secret}) do
+    scope = TenantVars.scope(tenant_id, TenantVars.environment(nil))
+
+    plain_values =
+      Enum.map(plain, fn name -> {name, TenantVars.value(:plain, name, scope)} end)
+
+    secret_values =
+      Enum.map(secret, fn name ->
+        result =
+          case TenantVars.secret_value(name, scope) do
+            {:ok, value} -> {:ok, value}
+            :unknown -> TenantVars.value(:secret, name, scope)
+            {:error, message} -> {:error, message}
+          end
+
+        {"secret." <> name, result}
+      end)
+
+    Enum.reduce(plain_values ++ secret_values, {%{}, []}, fn
+      {key, {:ok, value}}, {values, errors} -> {Map.put(values, key, value), errors}
+      {_key, {:error, message}}, {values, errors} -> {values, errors ++ [message]}
+    end)
+  end
+
   @impl true
   def read_timeout_ms(nil), do: Defaults.pool_defaults()[:read_timeout_ms]
   def read_timeout_ms(tenant_id), do: Settings.get_pool_setting(tenant_id, :read_timeout_ms)

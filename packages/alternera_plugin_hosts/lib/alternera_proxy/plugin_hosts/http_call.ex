@@ -159,6 +159,9 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
       {result, calls ++ more, exchanged}
     else
       {:error, reason} ->
+        # The host scrubs its refusal; this is the proxy's own guard.
+        reason = Definition.scrub(reason, definition)
+
         Logger.warning(
           "Plugin host #{name}: defining the document of #{op} failed: #{inspect(reason)}"
         )

@@ -35,6 +35,8 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback tenant_var_value(:plain | :secret, String.t(), map() | nil, keyword()) ::
               {:ok, String.t()} | {:error, String.t()}
   @callback reveal_secret(String.t(), map()) :: {:ok, String.t()} | {:error, String.t()}
+  @callback tenant_var_values(String.t() | nil, %{plain: [String.t()], secret: [String.t()]}) ::
+              {%{String.t() => String.t()}, [String.t()]}
   @callback read_timeout_ms(String.t() | nil) :: pos_integer()
   @callback script_cache_max_entries(String.t() | nil) :: pos_integer()
   @callback error_map(term()) :: %{String.t() => term()}

@@ -308,11 +308,18 @@ final class CamelRuntime {
     Exchange call(String op, Object body, String contentType, Map<String, Object> headers,
             Map<String, Object> properties) throws UnknownOperation, BadInput {
         try {
-            return call(op, null, body, contentType, headers, properties);
+            return call(op, null, body, contentType, headers, properties).exchange();
         } catch (WrittenRoutes.UnknownDefinition | NotAccepted e) {
             throw new IllegalStateException(e); // no definition was named
         }
     }
+
+    /**
+     * A call's exchange, and what to take out of what it says about itself:
+     * a written definition's secret values ({@link Scrubber}), none for a
+     * route of the host's files.
+     */
+    record Called(Scrubber scrubber, Exchange exchange) {}
 
     /**
      * A call of {@code op}: a route of the host's files, or with {@code
@@ -320,7 +327,7 @@ final class CamelRuntime {
      * WrittenRoutes}), which fails {@link WrittenRoutes.UnknownDefinition}
      * when this member does not hold it.
      */
-    Exchange call(String op, String definition, Object body, String contentType, Map<String, Object> headers,
+    Called call(String op, String definition, Object body, String contentType, Map<String, Object> headers,
             Map<String, Object> properties)
             throws UnknownOperation, BadInput, WrittenRoutes.UnknownDefinition, NotAccepted {
         refuseControl("header", headers);
@@ -328,20 +335,23 @@ final class CamelRuntime {
         lock.readLock().lock();
         try {
             String endpoint;
+            Scrubber scrubber = Scrubber.NONE;
             if (definition == null) {
                 if (!operations.containsKey(op)) throw new UnknownOperation(op);
                 endpoint = "direct:" + op;
             } else {
                 if (written == null) throw new NotAccepted();
-                endpoint = written.acquire(definition, op);
+                WrittenRoutes.Acquired acquired = written.acquire(definition, op);
+                endpoint = acquired.endpoint();
+                scrubber = acquired.scrubber();
             }
             try {
-                return producer.request(endpoint, exchange -> {
+                return new Called(scrubber, producer.request(endpoint, exchange -> {
                     exchange.getIn().setBody(body);
                     exchange.getIn().getHeaders().putAll(headers);
                     properties.forEach(exchange::setProperty);
                     if (contentType != null) exchange.getIn().setHeader(Exchange.CONTENT_TYPE, contentType);
-                });
+                }));
             } finally {
                 if (definition != null) written.release(definition);
             }

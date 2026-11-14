@@ -137,6 +137,30 @@ and they never become properties of the context. A local bean in that
 context is not what an endpoint's `#name` resolves to, and Camel renames
 a parameter whose value equals a local bean's name, so none is bound.
 
+A resolved secret ends up in endpoint URIs, which trace labels, Camel's
+exceptions and a `log:` endpoint's logger name quote. A `Scrubber`, made
+of a definition's `secret.NAME` values of at least four characters,
+replaces each value by its reference in one pass, the longest match
+first. Camel normalises an endpoint URI, so a value may show
+percent-encoded there: each is matched as written, form-encoded (a space
+as `+`), percent-encoded (a space as `%20`) and both with lower-case hex
+digits. `WrittenRoutes.acquire`
+hands a call its definition's scrubber with the endpoint
+(`CamelRuntime.Called`), and both channels scrub the trace labels (before
+they are cut), the failure's message and the answer headers with it; a
+refused define, a failed check and a check's diagnostics are scrubbed with
+the frame's values. The host's stdout and stderr, its log file, go through
+`LogScrub`, which holds a line's bytes until its newline (a flush does
+not cut it, so a value written in pieces is matched whole) and writes it
+with the secrets of every definition held and every check running
+replaced: a definition's from just before its routes start until its
+eviction, a reload, or a define that fails after they were installed,
+which removes the routes again. A line longer than 65536 bytes is written
+in parts, cut between characters, and a secret across a cut can stay. A
+call's unexpected failure (any exception the call itself throws) is
+scrubbed with the same union, since its definition is not known where it
+is caught. The answer's body is left as the route made it.
+
 Past `max_definitions` a define first removes the least recently used
 definitions with no call in flight. A call of a definition
 (`CamelRuntime.call` with its hash, under the read lock) counts itself in

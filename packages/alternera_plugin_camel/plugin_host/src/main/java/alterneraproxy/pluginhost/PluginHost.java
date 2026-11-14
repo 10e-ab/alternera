@@ -59,7 +59,10 @@ public final class PluginHost {
     public static void main(String[] args) throws Exception {
         // Nothing may print to the real stdout's place in the protocol: it is
         // not the channel (fds 3 and 4 are), but keep it quiet and in one log.
-        PrintStream err = System.err;
+        // The log loses the written definitions' secrets (LogScrub):
+        // slf4j-simple writes to System.err at each line.
+        PrintStream err = LogScrub.wrap(System.err);
+        System.setErr(err);
         System.setOut(err);
 
         List<String> routes = new ArrayList<>();
@@ -228,15 +231,17 @@ public final class PluginHost {
                     // The input is the body; a Camel step's header and
                     // property rows come beside it.
                     JsonNode definition = request.path("definition");
-                    Exchange exchange = camel.call(op,
+                    CamelRuntime.Called called = camel.call(op,
                             definition.isTextual() ? definition.asText() : null, input, null,
                             object(request, "headers"), object(request, "properties"));
-                    RouteOutcome.Trace trace = RouteOutcome.trace(exchange);
-                    RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace);
+                    Exchange exchange = called.exchange();
+                    Scrubber scrubber = called.scrubber();
+                    RouteOutcome.Trace trace = RouteOutcome.trace(exchange, scrubber);
+                    RouteOutcome.Failure failure = RouteOutcome.failure(exchange, trace, scrubber);
                     reply = failure != null
                             ? error(failure, trace)
                             : ok(exchange.getMessage().getBody(),
-                                    CamelRuntime.answerHeaders(exchange.getMessage()), trace);
+                                    scrubber.scrubHeaders(CamelRuntime.answerHeaders(exchange.getMessage())), trace);
                 }
             } catch (CamelRuntime.UnknownOperation e) {
                 reply = error("unknown_op", e.getMessage());
@@ -250,7 +255,7 @@ public final class PluginHost {
                 return; // cancelled: the proxy has stopped waiting
             } catch (Throwable e) {
                 Throwable cause = CamelRuntime.rootCause(e);
-                reply = error(cause.getClass().getSimpleName(), String.valueOf(cause.getMessage()));
+                reply = error(cause.getClass().getSimpleName(), LogScrub.scrub(String.valueOf(cause.getMessage())));
             }
             if (running.remove(id) != null) {
                 try {
@@ -271,23 +276,29 @@ public final class PluginHost {
     @SuppressWarnings("unchecked")
     private void define(long id, byte[] payload) {
         byte[] reply;
+        // What a refusal quotes may hold the values: the definition's
+        // secrets come out of it, here and in the log line.
+        Scrubber scrubber = Scrubber.NONE;
         try {
             JsonNode request = payloads.readTree(payload);
             String hash = request.path("definition").asText("");
             String tenant = request.path("tenant").asText("");
             String text = request.path("text").asText("");
             Map<String, String> values = values(request);
+            scrubber = Scrubber.of(values);
             Map<String, Object> defined = camel.define(hash, tenant, text, values);
             reply = ok(defined, Map.of(), RouteOutcome.Trace.NONE);
         } catch (WrittenGuard.Refused e) {
-            System.err.println("plugin host: refused a written definition: " + e.getMessage());
-            reply = error(e.toMap());
+            Map<String, Object> refused = scrubber.scrubValues(e.toMap());
+            System.err.println("plugin host: refused a written definition: " + refused.get("message"));
+            reply = error(refused);
         } catch (CamelRuntime.NotAccepted e) {
             reply = error("not_accepted", e.getMessage());
         } catch (Throwable e) {
             Throwable cause = CamelRuntime.rootCause(e);
-            System.err.println("plugin host: a definition failed: " + cause);
-            reply = error("invalid_definition", cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            String message = scrubber.scrub(cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            System.err.println("plugin host: a definition failed: " + message);
+            reply = error("invalid_definition", message);
         }
         try {
             channel.write(Channel.REPLY, id, reply);
@@ -317,21 +328,24 @@ public final class PluginHost {
      */
     private void check(long id, byte[] payload) {
         byte[] reply;
+        Scrubber scrubber = Scrubber.NONE;
         try {
             JsonNode request = payloads.readTree(payload);
             String text = request.path("text").asText("");
             JsonNode entry = request.path("entry");
-            Map<String, Object> checked =
-                    camel.check(text, values(request), entry.isTextual() ? entry.asText() : null);
+            Map<String, String> values = values(request);
+            scrubber = Scrubber.of(values);
+            Map<String, Object> checked = camel.check(text, values, entry.isTextual() ? entry.asText() : null);
             reply = ok(checked, Map.of(), RouteOutcome.Trace.NONE);
         } catch (WrittenGuard.Refused e) {
-            reply = error(e.toMap());
+            reply = error(scrubber.scrubValues(e.toMap()));
         } catch (CamelRuntime.NotAccepted e) {
             reply = error("not_accepted", e.getMessage());
         } catch (Throwable e) {
             Throwable cause = CamelRuntime.rootCause(e);
-            System.err.println("plugin host: a check failed: " + cause);
-            reply = error("check_failed", cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            String message = scrubber.scrub(cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            System.err.println("plugin host: a check failed: " + message);
+            reply = error("check_failed", message);
         }
         try {
             channel.write(Channel.REPLY, id, reply);

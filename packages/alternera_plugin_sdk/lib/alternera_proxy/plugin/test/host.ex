@@ -13,6 +13,10 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   stores and caches live in the calling process: a test starts empty and sees
   its own writes.
 
+  The values a step reads by reference (`Plugin.Secret.values/4`) are the
+  ones `AlterneraProxy.Plugin.Test.stub_tenant_vars/1` set in the calling
+  process.
+
   Nothing leaves the process. An outbound call (`Plugin.Provisional.Outbound`)
   goes to the function `AlterneraProxy.Plugin.Test.stub_outbound/1` set in the
   calling process, and fails `unavailable` without one. A recorded exchange's
@@ -261,6 +265,25 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
   @impl true
   def cache_key_reads_body?(_key), do: false
+
+  @doc false
+  def put_tenant_vars(vars) when is_map(vars), do: Process.put({__MODULE__, :tenant_vars}, vars)
+
+  # A tenant's values by reference (`Plugin.Secret.values/4`): what
+  # `Plugin.Test.stub_tenant_vars/1` set in the calling process, `NAME`
+  # and `secret.NAME` keys, whatever the tenant.
+  @impl true
+  def tenant_var_values(_tenant_id, %{plain: plain, secret: secret}) do
+    vars = Process.get({__MODULE__, :tenant_vars}, %{})
+    keys = plain ++ Enum.map(secret, &("secret." <> &1))
+
+    Enum.reduce(keys, {%{}, []}, fn key, {values, errors} ->
+      case vars do
+        %{^key => value} -> {Map.put(values, key, value), errors}
+        _none -> {values, errors ++ ["variable {{#{key}}} is not defined"]}
+      end
+    end)
+  end
 
   @doc false
   def put_outbound_stub(stub) when is_function(stub, 3),

@@ -70,17 +70,24 @@ final class WrittenRoutes {
         final List<String> names;
         final List<String> routeIds;
         final Map<String, Object> answer;
+        final Scrubber scrubber;
         int inFlight;
         long lastUsed;
         boolean gone;
 
-        Definition(String hash, String tenant, List<String> names, List<String> routeIds, Map<String, Object> answer) {
+        Definition(String hash, String tenant, List<String> names, List<String> routeIds, Map<String, Object> answer,
+                Scrubber scrubber) {
             this.hash = hash;
             this.tenant = tenant;
             this.names = names;
             this.routeIds = routeIds;
             this.answer = answer;
+            this.scrubber = scrubber;
         }
+    }
+
+    /** A call's way in to a definition's route, and what to scrub from what it says. */
+    record Acquired(String endpoint, Scrubber scrubber) {
     }
 
     private final CamelContext context;
@@ -121,7 +128,34 @@ final class WrittenRoutes {
         WrittenGuard.componentDefaults(context, routes, rules);
 
         evict(rules.maxDefinitions() - 1);
-        Map<String, RouteDefinition> byId = install(hash, routes, names, values);
+        // Routes may log as they start: the log scrubs the values already,
+        // and goes on doing so while the definition is held.
+        Scrubber scrubber = Scrubber.of(values);
+        LogScrub.put(hash, scrubber);
+        Map<String, RouteDefinition> byId;
+        try {
+            byId = install(hash, routes, names, values);
+        } catch (WrittenGuard.Refused | RuntimeException e) {
+            LogScrub.remove(hash);
+            throw e;
+        }
+        Map<String, Object> answer;
+        try {
+            answer = held(hash, tenant, names, byId, scrubber);
+        } catch (RuntimeException e) {
+            // Installed but not held: nothing would ever evict the routes
+            // or let go of the values.
+            remove(List.copyOf(byId.keySet()));
+            LogScrub.remove(hash);
+            throw e;
+        }
+        System.err.printf("plugin host: defined %s for tenant %s, route(s) %s%n", hash, tenant, names);
+        return answer;
+    }
+
+    // What a defined document answers, held under its hash.
+    private Map<String, Object> held(String hash, String tenant, List<String> names,
+            Map<String, RouteDefinition> byId, Scrubber scrubber) {
         List<String> routeIds = List.copyOf(byId.keySet());
 
         Map<String, List<RouteInputs.Input>> read = RouteInputs.of(byId);
@@ -134,10 +168,10 @@ final class WrittenRoutes {
         answer.put("routes", names);
         answer.put("inputs", inputs);
 
-        Definition definition = new Definition(hash, tenant, List.copyOf(names), routeIds, answer);
+        Definition definition =
+                new Definition(hash, tenant, List.copyOf(names), routeIds, answer, scrubber);
         definition.lastUsed = System.nanoTime();
         definitions.put(hash, definition);
-        System.err.printf("plugin host: defined %s for tenant %s, route(s) %s%n", hash, tenant, names);
         return answer;
     }
 
@@ -196,6 +230,26 @@ final class WrittenRoutes {
      * waits for a check.
      */
     Map<String, Object> check(String text, Map<String, String> values, String entry) {
+        // A trial start quotes endpoint URIs, which hold the values, in
+        // the log and in the diagnostics.
+        Scrubber scrubber = Scrubber.of(values);
+        Object checking = new Object();
+        LogScrub.put(checking, scrubber);
+        Map<String, Object> answer;
+        try {
+            answer = unscrubbedCheck(text, values, entry);
+        } finally {
+            LogScrub.remove(checking);
+        }
+        if (!scrubber.isEmpty()) {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> diagnostics = (List<Map<String, Object>>) answer.get("diagnostics");
+            answer.put("diagnostics", diagnostics.stream().map(scrubber::scrubValues).toList());
+        }
+        return answer;
+    }
+
+    private Map<String, Object> unscrubbedCheck(String text, Map<String, String> values, String entry) {
         List<Map<String, Object>> diagnostics = new ArrayList<>();
         Map<String, Object> answer = new LinkedHashMap<>();
         answer.put("routes", List.of());
@@ -398,14 +452,14 @@ final class WrittenRoutes {
      * The endpoint a call of {@code op} on definition {@code hash} goes to,
      * counted as in flight until {@link #release}.
      */
-    synchronized String acquire(String hash, String op)
+    synchronized Acquired acquire(String hash, String op)
             throws UnknownDefinition, CamelRuntime.UnknownOperation {
         Definition definition = definitions.get(hash);
         if (definition == null) throw new UnknownDefinition(hash);
         if (!definition.names.contains(op)) throw new CamelRuntime.UnknownOperation(op);
         definition.inFlight++;
         definition.lastUsed = System.nanoTime();
-        return "direct:" + hash + "." + op;
+        return new Acquired("direct:" + hash + "." + op, definition.scrubber);
     }
 
     synchronized void release(String hash) {
@@ -423,6 +477,7 @@ final class WrittenRoutes {
         if (!definitions.isEmpty()) {
             System.err.printf("plugin host: a reload removed %d written definition(s)%n", definitions.size());
         }
+        definitions.keySet().forEach(LogScrub::remove);
         definitions.clear();
     }
 
@@ -437,6 +492,7 @@ final class WrittenRoutes {
             if (oldest == null) return;
             definitions.remove(oldest.hash);
             remove(oldest.routeIds);
+            LogScrub.remove(oldest.hash);
             System.err.printf("plugin host: evicted written definition %s of tenant %s%n", oldest.hash, oldest.tenant);
         }
     }
