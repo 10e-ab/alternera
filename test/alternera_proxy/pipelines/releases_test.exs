@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
 
   alias AlterneraProxy.Accounts.TenantDeletion
   alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.Pipelines.Cache
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
@@ -571,7 +572,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert map_size(after_save) == 1
       refute Map.has_key?(after_save, row)
 
-      AlterneraProxy.Pipelines.Cache.clear(ctx.tenant.id, :test)
+      Cache.clear(ctx.tenant.id, :test)
       assert :ets.lookup(:pipelines_cache, key) == []
     end
 

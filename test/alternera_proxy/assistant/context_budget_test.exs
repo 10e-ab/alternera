@@ -27,6 +27,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.Turn.ToolProfile
@@ -223,7 +224,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     report = ContextReport.build(ctx.tenant.id, ctx.admin, data_access: :masked)
 
     entries =
-      Map.new(AlterneraProxy.Assistant.MigrationGuides.entries(ctx.tenant.id), &{&1.slug, &1})
+      Map.new(MigrationGuides.entries(ctx.tenant.id), &{&1.slug, &1})
 
     assert [_ | _] = report.migration_guides
 
