@@ -65,7 +65,8 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
     "max-messages" => {"max_messages", :number},
     "wait-time-s" => {"wait_time_s", :number},
     "visibility-timeout-s" => {"visibility_timeout_s", :number},
-    "receipt-handle" => {"receipt_handle", :text}
+    "receipt-handle" => {"receipt_handle", :text},
+    "release-after" => {"delay", :seconds}
   }
 
   @common ~w(direction queue_url region access_key_id secret_access_key proxy_user_id targets)
@@ -127,6 +128,9 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
 
       {:field, {key, :number}} when is_binary(value) ->
         put_settings(socket, put_number(settings, key, value))
+
+      {:field, {_key, :seconds}} when is_binary(value) ->
+        put_settings(socket, put_release_after(settings, value))
 
       {:proxy_user, _} when is_binary(value) ->
         put_settings(socket, put_text(settings, "proxy_user_id", value))
@@ -261,6 +265,23 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
   end
 
   defp keep_rows(settings, _operation), do: settings
+
+  # A release's one "Visible again after" box: a whole number is stored
+  # as `visibility_timeout_s`, anything else (a template) as `delay`, so
+  # the step never carries both.
+  defp put_release_after(settings, value) do
+    settings = Map.drop(settings, ["visibility_timeout_s", "delay"])
+
+    case String.trim(value) do
+      "" ->
+        settings
+
+      trimmed ->
+        if Regex.match?(~r/\A\d+\z/, trimmed),
+          do: put_number(settings, "visibility_timeout_s", trimmed),
+          else: Map.put(settings, "delay", trimmed)
+    end
+  end
 
   defp put_attribute(settings, row, part, value) do
     rows = Map.get(settings, "attributes", [])
@@ -696,14 +717,15 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
             target={@myself}
             class="md:col-span-2"
           />
-          <.number_field
+          <%!-- A whole number or a template, `put_release_after/2` --%>
+          <.text_field
             :if={@operation == "release"}
             prefix={@prefix}
-            field="visibility-timeout-s"
-            key="visibility_timeout_s"
+            field="release-after"
             label="Visible again after (s)"
-            value={@values["visibility_timeout_s"]}
+            value={@values["delay"] || @values["visibility_timeout_s"]}
             placeholder="0"
+            suggestions={@templates}
             read_only={@read_only}
             target={@myself}
           />

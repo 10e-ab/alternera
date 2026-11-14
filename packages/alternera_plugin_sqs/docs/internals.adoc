@@ -68,7 +68,15 @@ AmazonSQS.<Action>`, and a JSON body that carries `QueueUrl`:
   `["All"]`.
 * delete: `DeleteMessage` with `ReceiptHandle`.
 * release: `ChangeMessageVisibility` with `ReceiptHandle` and
-  `VisibilityTimeout` (default 0).
+  `VisibilityTimeout`: `visibility_timeout_s` (default 0), or `delay`, a
+  template resolved at the call and parsed by `Client.delay_seconds/1`
+  into whole seconds within `visibility_timeout_s`'s range (else
+  `invalid_config`, whose message names no value: the resolved one can
+  hold message data). A pipeline compiled before `delay` existed embeds
+  opts without the key and runs on its `visibility_timeout_s`. `init/1` refuses the two together and checks a
+  `delay` that holds no template the same way. The editor shows one box
+  for both and stores a whole number as `visibility_timeout_s`, anything
+  else as `delay`.
 * counts: `GetQueueAttributes` with `AttributeNames`
   `ApproximateNumberOfMessages`, `ApproximateNumberOfMessagesDelayed`
   and `ApproximateNumberOfMessagesNotVisible` (`@counts`). Their values
@@ -143,7 +151,8 @@ has a `proxy_user_id` field, so `ValidateSections`, `Exporter` and
 Request step's.
 
 The package's tests check the signer against the vectors, the contract
-with the SDK's kit, and the calls against stubs (`mix test`). Tagged
+with the SDK's kit, the calls against stubs, and the editor's storing of
+what is typed (`mix test`). Tagged
 `elasticmq` and left out by default, `sqs_elasticmq_test.exs` runs send,
 receive, delete, release and counts against a real ElasticMQ, which speaks the
 JSON protocol and does not check signatures: `docker run -d -p 9324:9324

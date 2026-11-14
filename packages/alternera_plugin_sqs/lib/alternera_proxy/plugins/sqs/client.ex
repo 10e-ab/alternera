@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Provisional.SavedOutput
   alias AlterneraProxy.Plugin.Secret
+  alias AlterneraProxy.Plugins.Sqs
   alias AlterneraProxy.Plugins.Sqs.SigV4
 
   # A counts step's outputs, by the queue attribute each is read from.
@@ -365,9 +366,10 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   end
 
   defp operation_fields("release", inputs, opts, _queue_url, _left) do
-    with {:ok, handle} <- receipt_handle(inputs) do
+    with {:ok, handle} <- receipt_handle(inputs),
+         {:ok, visibility} <- release_visibility(inputs, opts) do
       {:ok, "ChangeMessageVisibility",
-       %{"ReceiptHandle" => handle, "VisibilityTimeout" => opts.visibility_timeout_s}}
+       %{"ReceiptHandle" => handle, "VisibilityTimeout" => visibility}}
     end
   end
 
@@ -385,6 +387,41 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   end
 
   defp fifo_delay(_queue_url, _opts), do: :ok
+
+  # `Map.get/2`: a pipeline compiled before releases took a delay embeds
+  # opts without the key, and still runs on its `visibility_timeout_s`.
+  defp release_visibility(inputs, opts) do
+    case Map.get(opts, :delay) do
+      nil ->
+        {:ok, opts.visibility_timeout_s}
+
+      _template ->
+        # The resolved value can hold message data, so the error names none.
+        case delay_seconds(Inputs.resolve(inputs, ["delay"])) do
+          {:ok, seconds} -> {:ok, seconds}
+          {:error, message} -> {:error, "invalid_config", message <> " when resolved"}
+        end
+    end
+  end
+
+  @doc """
+  A release's `delay` as whole seconds within `visibility_timeout_s`'s
+  range: `{:ok, seconds}` or `{:error, message}`, a message that names
+  the editor's box and not the value. `Sqs.init/1` checks a literal one
+  with it, the run one a template resolved to.
+  """
+  @spec delay_seconds(String.t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
+  def delay_seconds(text) when is_binary(text) do
+    {min, max} = Sqs.range("visibility_timeout_s")
+
+    case Integer.parse(String.trim(text)) do
+      {seconds, ""} when seconds >= min and seconds <= max ->
+        {:ok, seconds}
+
+      _other ->
+        {:error, "delay (Visible again after) is not a whole number of seconds, #{min} to #{max}"}
+    end
+  end
 
   defp receipt_handle(inputs) do
     case String.trim(Inputs.resolve(inputs, ["receipt_handle"])) do

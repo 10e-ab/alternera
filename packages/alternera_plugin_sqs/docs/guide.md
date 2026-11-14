@@ -27,8 +27,9 @@ pipeline with nothing ("when_empty": "return", the default), which the
 schedule counts as an empty run; "continue" goes on with count 0.
 "delete": "immediate" deletes on arrival instead (at most once; the step goes on with the messages SQS deleted and fails only when it refused all). A message
 that is not deleted is delivered again when its visibility timeout runs
-out; release ("visibility_timeout_s", default 0) makes it visible again
-sooner. The schedule's timeout must cover the wait time plus the work.
+out; release ("visibility_timeout_s", default 0, or "delay", a template
+resolving to the seconds, e.g. "${input.item.receive_count}0") makes it
+visible again sooner. The schedule's timeout must cover the wait time plus the work.
 
 counts reads the queue's approximate "waiting", "in_flight" and "delayed"
 (integers; one SQS leaves out is not written).

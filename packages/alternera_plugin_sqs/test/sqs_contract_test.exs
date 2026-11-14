@@ -574,6 +574,89 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
                "VisibilityTimeout" => 30
              }
     end
+
+    test "a release's delay is a template that resolves to the seconds" do
+      stub(fn _call -> answer(200, "{}") end)
+      ctx = context(%{view: %{Location.empty_view() | vars: %{"tries" => 3}}})
+
+      step =
+        PluginTest.step!(
+          Sqs,
+          settings("release", %{"receipt_handle" => "h-1", "delay" => "${var.tries}0"})
+        )
+
+      assert {:cont, _request, _extras} = PluginTest.run_step(step, :request, @request, ctx)
+      assert_received {:called, call, _}
+      assert %{"VisibilityTimeout" => 30} = Jason.decode!(call.body)
+    end
+
+    test "a release compiled before delays existed runs on its visibility timeout" do
+      stub(fn _call -> answer(200, "{}") end)
+
+      step =
+        PluginTest.step!(
+          Sqs,
+          settings("release", %{"receipt_handle" => "h-1", "visibility_timeout_s" => 7})
+        )
+
+      assert Map.has_key?(step.opts, :delay)
+      old = %{step | opts: Map.delete(step.opts, :delay)}
+
+      assert {:cont, _request, _extras} = PluginTest.run_step(old, :request, @request, context())
+      assert_received {:called, call, _}
+      assert %{"VisibilityTimeout" => 7} = Jason.decode!(call.body)
+    end
+
+    test "a delay that resolves to no whole number in range fails invalid_config" do
+      PluginTest.stub_outbound(fn _call, _context, _opts -> flunk("sent a bad delay") end)
+
+      for tries <- ["soon", "1.5", 4321, -1] do
+        ctx = context(%{view: %{Location.empty_view() | vars: %{"tries" => tries}}})
+
+        step =
+          PluginTest.step!(
+            Sqs,
+            settings("release", %{"receipt_handle" => "h-1", "delay" => "${var.tries}0"})
+          )
+
+        assert {:error, "invalid_config", message} =
+                 PluginTest.run_step(step, :request, @request, ctx)
+
+        assert message ==
+                 "delay (Visible again after) is not a whole number of seconds, 0 to 43200 when resolved"
+
+        refute message =~ to_string(tries)
+      end
+    end
+
+    test "init takes a delay or visibility_timeout_s, and checks a literal delay" do
+      handle = %{"receipt_handle" => "h"}
+
+      assert {:ok, %{delay: "${var.d}", visibility_timeout_s: nil}} =
+               Sqs.init(settings("release", Map.put(handle, "delay", " ${var.d} ")))
+
+      assert {:ok, %{delay: nil, visibility_timeout_s: 0}} = Sqs.init(settings("release", handle))
+      assert {:ok, %{delay: "45"}} = Sqs.init(settings("release", Map.put(handle, "delay", "45")))
+
+      assert {:error, ["Amazon SQS: a release takes visibility_timeout_s or delay, not both"]} =
+               Sqs.init(
+                 settings("release", Map.merge(handle, %{"delay" => "${var.d}", "visibility_timeout_s" => 5}))
+               )
+
+      assert {:error, ["Amazon SQS: delay (Visible again after) is not a whole number" <> _]} =
+               Sqs.init(settings("release", Map.put(handle, "delay", "50000")))
+
+      assert {:ok, %{delay: "${var.d}", visibility_timeout_s: nil}} =
+               Sqs.init(
+                 settings(
+                   "release",
+                   Map.merge(handle, %{"delay" => "${var.d}", "visibility_timeout_s" => nil})
+                 )
+               )
+
+      assert {:error, ["Amazon SQS: a delete step does not take delay"]} =
+               Sqs.init(settings("delete", Map.put(handle, "delay", "5")))
+    end
   end
 
   describe "counts" do

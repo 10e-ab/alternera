@@ -83,7 +83,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
     guide: "../../../docs/guide.md",
     name: "Amazon SQS",
     description:
-      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. Receiving runs from a continuous pipeline schedule. Calls are signed with AWS Signature Version 4 from an access key and a tenant secret, as a proxy user.",
+      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. Receiving runs from a continuous pipeline schedule. Calls are signed (AWS Signature Version 4) with an access key and a tenant secret, as a proxy user.",
     feature: nil,
     directional: true,
     stoppable: true,
@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
     "send" => ~w(source message_group_id deduplication_id delay_seconds attributes),
     "receive" => ~w(max_messages wait_time_s visibility_timeout_s when_empty delete),
     "delete" => ~w(receipt_handle),
-    "release" => ~w(receipt_handle visibility_timeout_s),
+    "release" => ~w(receipt_handle visibility_timeout_s delay),
     "counts" => []
   }
 
@@ -123,6 +123,10 @@ defmodule AlterneraProxy.Plugins.Sqs do
   @wait_time_s {0, 20}
   @visibility_timeout_s {0, 43_200}
   @delay_seconds {0, 900}
+
+  # The longest delay template a release takes, in bytes: ours, not SQS's.
+  @max_delay 1024
+
   @default_max_messages 1
   @default_wait_time_s 20
   @max_id 128
@@ -360,8 +364,10 @@ defmodule AlterneraProxy.Plugins.Sqs do
 
   defp operation_opts("release", settings, _direction, _access) do
     with {:ok, handle} <- receipt_handle(settings),
-         {:ok, visibility} <- number(settings, "visibility_timeout_s", 0) do
-      {:ok, %{receipt_handle: handle, visibility_timeout_s: visibility}}
+         {:ok, delay} <- delay(settings),
+         {:ok, visibility} <-
+           number(settings, "visibility_timeout_s", if(delay, do: nil, else: 0)) do
+      {:ok, %{receipt_handle: handle, visibility_timeout_s: visibility, delay: delay}}
     end
   end
 
@@ -377,6 +383,27 @@ defmodule AlterneraProxy.Plugins.Sqs do
   end
 
   defp fifo_delay(_queue_url, _opts), do: :ok
+
+  # A release's delay as a template, for one the pipeline works out; a
+  # whole number of seconds is `visibility_timeout_s`. Text with no
+  # template is checked here, a template when it resolves (`Sqs.Client`).
+  defp delay(settings) do
+    with {:ok, delay} <- optional_text(settings, "delay", @max_delay) do
+      cond do
+        is_nil(delay) ->
+          {:ok, nil}
+
+        Map.get(settings, "visibility_timeout_s") != nil ->
+          {:error, "a release takes visibility_timeout_s or delay, not both"}
+
+        template?(delay) ->
+          {:ok, delay}
+
+        true ->
+          with {:ok, _seconds} <- Client.delay_seconds(delay), do: {:ok, delay}
+      end
+    end
+  end
 
   defp receipt_handle(settings) do
     case Map.get(settings, "receipt_handle") do
@@ -684,7 +711,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: true,
         values: @operations,
         description:
-          "What the step does: `send` a message, `receive` messages (a long poll), `delete` or `release` a received one (released, it comes again), or read the queue's message `counts`."
+          "What the step does: `send` a message, `receive` messages (a long poll), `delete` or `release` (deliver again) a received one, or read the queue's `counts`."
       },
       %{
         key: "direction",
@@ -712,7 +739,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "region",
         description:
-          "The AWS region signed for, such as `eu-north-1`; read from an AWS queue URL when left out, needed for any other URL. A Configuration step may set it."
+          "The AWS region signed for, such as `eu-north-1`; needed unless an AWS queue URL's host names it. A Configuration step may set it."
       },
       %{
         key: "access_key_id",
@@ -732,15 +759,14 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :secret,
         reveal: true,
         description:
-          "The secret access key as one tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`, read to sign and never sent. A Configuration step may set it."
+          "The secret access key as one tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`, never sent. A Configuration step may set it."
       },
       %{
         key: "proxy_user_id",
         configurable: false,
         type: :string,
         required: true,
-        description:
-          "The proxy user the calls go as: the tenant's, active, granted \"Pipelines may act as this user\"."
+        description: "The calls' proxy user: active, granted \"Pipelines may act as this user\"."
       },
       Map.put(
         Location.schema_field(
@@ -770,7 +796,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "deduplication id",
         description:
-          "send: the id a FIFO queue drops a repeat by within five minutes; left out, content-based deduplication uses the body's hash."
+          "send: a FIFO queue drops a repeat of this id within five minutes; left out, content-based deduplication hashes the body."
       },
       %{
         key: "delay_seconds",
@@ -778,8 +804,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         type: :integer,
         required: false,
         range: @delay_seconds,
-        description:
-          "send: how long the queue holds the message first. A FIFO queue refuses it: its delay is the queue's."
+        description: "send: how long the queue holds the message first; a FIFO queue refuses it."
       },
       %{
         key: "attributes",
@@ -819,7 +844,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         range: @wait_time_s,
         description:
-          "receive: how long SQS waits for a message (default 20), cut to the step's time left."
+          "receive: how long SQS waits for a message (default 20, cut to the time left)."
       },
       %{
         key: "visibility_timeout_s",
@@ -828,7 +853,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         range: @visibility_timeout_s,
         description:
-          "receive: how long each message stays hidden from other consumers (the queue's setting when left out); it must cover the work and the delete. release: how long until it comes again (default 0)."
+          "receive: how long each message stays hidden (the queue's setting when left out), covering its work and delete. release: until it comes again (default 0)."
       },
       %{
         key: "when_empty",
@@ -849,6 +874,16 @@ defmodule AlterneraProxy.Plugins.Sqs do
           "receive: `manual` (default) leaves deleting to later steps, so a message whose work fails comes again; `immediate` deletes on arrival (at most once)."
       },
       %{
+        key: "delay",
+        configurable: false,
+        type: :string,
+        required: false,
+        role: :template,
+        secrecy: :plain,
+        template_label: "delay",
+        description: "release: the seconds as a template, instead of `visibility_timeout_s`."
+      },
+      %{
         key: "receipt_handle",
         configurable: false,
         type: :string,
@@ -857,7 +892,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "receipt handle",
         description:
-          "delete, release (required): the receive's handle for the message, `${input.item.receipt_handle}` in a For each over its messages."
+          "delete, release (required): the message's handle, `${input.item.receipt_handle}` in a For each over a receive's messages."
       },
       Targets.schema_field(
         outputs(),

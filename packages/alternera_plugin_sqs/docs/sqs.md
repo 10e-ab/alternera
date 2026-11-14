@@ -197,9 +197,15 @@ handle** (`receipt_handle`), which a For each over a receive's messages
 reads as `${input.item.receipt_handle}`; the editor fills that in. A
 delete removes the message. A release sets its visibility timeout to
 **Visible again after** (`visibility_timeout_s`, default 0), so the queue
-delivers it again that many seconds later. A receipt handle is good only
-until the message's visibility timeout runs out; after that SQS refuses a
-release with `400`, and the step fails with `http_status`.
+delivers it again that many seconds later. The field also takes a
+template, such as `${input.item.receive_count}0` to wait longer each
+time a message comes back; a template is stored as `delay` in place of
+`visibility_timeout_s`, and must resolve to a whole number of seconds
+from 0 to 43200, or the step fails with `invalid_config`.
+
+A receipt handle is good only until the message's visibility timeout
+runs out; after that SQS refuses a release with `400`, and the step
+fails with `http_status`.
 
 ## Reading the counts
 
@@ -228,7 +234,7 @@ changes nothing on the queue.
 | `sqs_failure` | SQS refused to delete every one of an immediate receive's messages. |
 | `invalid_response` | The answer is not the JSON it should be, a receive's holds an entry that is not a message with an id and a receipt handle, or a counts answer carries no `Attributes`. |
 | `invalid_source` | A send's body has no value or is not text. |
-| `invalid_config` | The queue URL is not one, the region is not set and the URL names none, the access key id or the receipt handle resolves to nothing, or a send sets a delay for a FIFO queue. |
+| `invalid_config` | The queue URL is not one, the region is not set and the URL names none, the access key id or the receipt handle resolves to nothing, a release's delay resolves to no whole number of seconds in range, or a send sets a delay for a FIFO queue. |
 | `connection`, `timeout`, `tls`, … | The call failed as a [Request](plugin-request.md#statuses-errors-and-retries) step's does. |
 
 A step whose access key id or secret access key is set neither by the
