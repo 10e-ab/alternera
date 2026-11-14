@@ -301,6 +301,14 @@ defmodule AlterneraProxy.PluginHosts.Host do
   def restart(host), do: GenServer.call(host, :restart)
 
   @doc """
+  Drains the host as `restart/1` does, then stops the Host, `:normal`,
+  its OS process with it. Returns at once. A Host that is not ready has
+  nothing to drain and stops now.
+  """
+  @spec retire(GenServer.server()) :: :ok
+  def retire(host), do: GenServer.call(host, :retire)
+
+  @doc """
   Has the host read its operations again in place (see the moduledoc):
   `{:ok, catalogue}`, or `{:error, reason}`, `{:reload_failed, message}`
   when the host kept its old operations, `:timeout`, or the error of a
@@ -390,6 +398,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
         tls: nil,
         http_calls: MapSet.new(),
         tracked: 0,
+        retiring: false,
         pool: Keyword.get(opts, :pool)
       }
       |> Map.merge(
@@ -429,10 +438,17 @@ defmodule AlterneraProxy.PluginHosts.Host do
       "Plugin host #{state.name}: restart requested, draining #{in_flight(state)} call(s)"
     )
 
-    if state.ping, do: Process.cancel_timer(elem(state.ping, 1))
-    timer = Process.send_after(self(), {:drain_timeout, state.gen}, state.drain_timeout_ms)
-    state = leave_pool(%{state | status: :draining, ping: nil, drain_timer: timer})
-    {:reply, :ok, settled(state)}
+    {:reply, :ok, drain(state)}
+  end
+
+  def handle_call(:retire, _from, %{status: :ready} = state) do
+    Logger.info("Plugin host #{state.name}: stopping, draining #{in_flight(state)} call(s)")
+    {:reply, :ok, drain(%{state | retiring: true})}
+  end
+
+  def handle_call(:retire, _from, state) do
+    Logger.info("Plugin host #{state.name}: stopping (#{state.status})")
+    {:stop, :normal, :ok, state |> leave_pool() |> fail_pending()}
   end
 
   def handle_call(:reload, from, %{status: :ready} = state) do
@@ -554,6 +570,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
       do: {:noreply, end_http_call(state, mref)},
       else: {:noreply, caller_gone(state, mref)}
   end
+
+  def handle_info(:retired, state), do: {:stop, :normal, state}
 
   def handle_info({:drain_timeout, gen}, %{gen: gen, status: :draining} = state) do
     Logger.warning(
@@ -911,6 +929,20 @@ defmodule AlterneraProxy.PluginHosts.Host do
   defp end_http_call(state, mref) do
     Process.demonitor(mref, [:flush])
     settled(%{state | http_calls: MapSet.delete(state.http_calls, mref)})
+  end
+
+  defp drain(state) do
+    if state.ping, do: Process.cancel_timer(elem(state.ping, 1))
+    timer = Process.send_after(self(), {:drain_timeout, state.gen}, state.drain_timeout_ms)
+    settled(leave_pool(%{state | status: :draining, ping: nil, drain_timer: timer}))
+  end
+
+  # Drained for `retire/1`: what is still in flight fails, and the Host
+  # stops (`:retired`), `terminate/2` ending the OS process.
+  defp restart_now(%{retiring: true} = state) do
+    if state.drain_timer, do: Process.cancel_timer(state.drain_timer)
+    send(self(), :retired)
+    fail_pending(%{state | drain_timer: nil})
   end
 
   # A planned restart: close the channel (the host exits at end of file),

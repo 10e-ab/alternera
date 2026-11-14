@@ -72,7 +72,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
 
     entry = %{
       name: "camel-db",
-      size: 1,
+      pool: %{min: 1, max: 1},
       root: @root,
       routes: ["file:" <> routes],
       classpath: Path.wildcard(Path.join(@root, "target/test-lib/h2-*.jar")),

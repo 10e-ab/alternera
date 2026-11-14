@@ -18,13 +18,19 @@ defmodule AlterneraProxy.PluginHosts do
 
       config :alternera_plugin_camel,
         hosts: [
-          %{name: "erp", size: 2,
+          %{name: "erp", pool: %{min: 2, max: 2},
             routes: ["file:/etc/alternera/routes/erp/*.yaml"],
             properties: "file:/etc/alternera/routes/erp/erp.properties",
             tenants: :all}
         ]
 
-  Each host is a pool of `size` members (default 2). The kind builds the
+  Each host is a pool of members (`PluginHosts.Pool`): `pool` says how
+  many, `min` (default 1, at least 1), `max` (default 4, from `min` to
+  64) and `idle_minutes` (default 10). For now the pool runs `min`
+  members: it grows past them only for a rolling restart of a lone member
+  (`Pool.rolling_restart/2`), and `idle_minutes` is checked but not yet
+  used. An entry that says `size`, or a `pool` outside those bounds, is
+  logged at boot and is no host at all, like an unknown `protocol`. The kind builds the
   command from the rest of the entry (`c:PluginHosts.Kind.host_spec/1`).
   `protocol` says how calls reach the host, and so whether they are
   recorded:
@@ -39,7 +45,7 @@ defmodule AlterneraProxy.PluginHosts do
   | `:https2` | HTTP/2 over TLS on a loopback port | yes |
 
   An entry with another value is logged at boot and is no host at all:
-  `configured/1` leaves it out. `tenants` is `:all` or a list of tenant ids
+  `configured/1` leaves it out (`problem/1`). `tenants` is `:all` or a list of tenant ids
   allowed to call it; a call from any other tenant is refused before it
   leaves the proxy, and an entry that does not say is logged at boot and
   open to no tenant. `host_opts` passes `Host` tunables.
@@ -78,6 +84,8 @@ defmodule AlterneraProxy.PluginHosts do
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   @http_protocols [:http1, :http2, :https1, :https2]
   @protocols [:frames, :msgpack | @http_protocols]
+  @pool_defaults %{min: 1, max: 4, idle_minutes: 10}
+  @pool_max 64
   @labels %{
     frames: "JSON frames over Ports",
     msgpack: "MessagePack over Ports",
@@ -97,7 +105,7 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc "`kind`'s hosts this node's application environment configures, that can start."
   @spec configured(module()) :: [map()]
-  def configured(kind), do: Enum.filter(entries(kind), &valid_protocol?/1)
+  def configured(kind), do: Enum.filter(entries(kind), &(problem(&1) == nil))
 
   @doc """
   `kind`'s hosts a step on this node can call: those it configures, and
@@ -121,7 +129,7 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc "`kind`'s configured entries `configured/1` leaves out."
   @spec invalid_hosts(module()) :: [map()]
-  def invalid_hosts(kind), do: Enum.reject(entries(kind), &valid_protocol?/1)
+  def invalid_hosts(kind), do: Enum.reject(entries(kind), &(problem(&1) == nil))
 
   defp entries(kind), do: Application.get_env(kind.hosts_app(), :hosts, [])
 
@@ -178,6 +186,49 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc "Whether a host entry's `protocol` can be started."
   def valid_protocol?(entry), do: Map.get(entry, :protocol, :frames) in @protocols
+
+  @doc "Why a host entry cannot start, or nil when it can."
+  @spec problem(map()) :: String.t() | nil
+  def problem(entry) do
+    cond do
+      not valid_protocol?(entry) ->
+        "protocol #{inspect(entry.protocol)} is none of #{inspect(@protocols)}"
+
+      Map.has_key?(entry, :size) ->
+        "`size` is gone: say `pool: %{min: n, max: n}`"
+
+      true ->
+        pool_problem(Map.get(entry, :pool, %{}))
+    end
+  end
+
+  defp pool_problem(%{} = pool) do
+    %{min: min, max: max, idle_minutes: idle} = Map.merge(@pool_defaults, pool)
+
+    cond do
+      Map.keys(pool) -- Map.keys(@pool_defaults) != [] ->
+        "`pool` takes only #{inspect(Map.keys(@pool_defaults))}, not " <>
+          inspect(Map.keys(pool) -- Map.keys(@pool_defaults))
+
+      not (is_integer(min) and min >= 1) ->
+        "`pool` min #{inspect(min)} is not an integer of at least 1"
+
+      not (is_integer(max) and max >= min and max <= @pool_max) ->
+        "`pool` max #{inspect(max)} is not an integer from min (#{min}) to #{@pool_max}"
+
+      not (is_integer(idle) and idle >= 1) ->
+        "`pool` idle_minutes #{inspect(idle)} is not an integer of at least 1"
+
+      true ->
+        nil
+    end
+  end
+
+  defp pool_problem(other), do: "`pool` #{inspect(other)} is not a map"
+
+  @doc "A host entry's `pool`, its defaults filled in (`problem/1` said nil)."
+  @spec pool(map()) :: %{min: pos_integer(), max: pos_integer(), idle_minutes: pos_integer()}
+  def pool(entry), do: Map.merge(@pool_defaults, Map.get(entry, :pool, %{}))
 
   @doc "The protocol of `kind`'s host `name` (see the moduledoc), or nil for no such host."
   def protocol(kind, name) do
@@ -659,11 +710,14 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc "The `Pool` child spec of one of `kind`'s configured host entries."
   def pool_child(kind, %{name: name} = entry) do
+    pool = pool(entry)
+
     {Pool,
      [
        name: name,
        scope: Cluster.scope(kind),
-       size: Map.get(entry, :size, 2),
+       min: pool.min,
+       max: pool.max,
        spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry)),
        registry: pool_registry(kind),
        supervisor_name: {:via, Registry, {registry(kind), {:pool_sup, name}}}

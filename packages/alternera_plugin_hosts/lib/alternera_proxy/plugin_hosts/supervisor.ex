@@ -51,8 +51,8 @@ defmodule AlterneraProxy.PluginHosts.Supervisor do
 
   defp log_invalid(kind, entry) do
     Logger.error(
-      "#{kind.host_label()} plugin host #{entry.name} not started: protocol " <>
-        "#{inspect(entry.protocol)} is none of #{inspect(PluginHosts.protocols())}"
+      "#{kind.host_label()} plugin host #{entry.name} not started: " <>
+        PluginHosts.problem(entry)
     )
   end
 

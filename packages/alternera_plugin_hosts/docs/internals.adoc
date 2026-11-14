@@ -18,10 +18,14 @@ HTTP channel (`upstream_suffix/0`). Every function of `PluginHosts` takes
 the kind first, and each kind has its own registries, supervisor and
 suffix, so a Camel host and a command host may share a name. The hosts are
 the installation's, not a tenant's: the kind's application env lists them
-with their credentials, and each is a pool of `size` members
+with their credentials, and each is a pool of members
 (`PluginHosts.Pool`) under the kind's `PluginHosts.Supervisor`
-(<<plugin-hosts-supervision>>). A host without `tenants` is open to no
-tenant.
+(<<plugin-hosts-supervision>>), as many as the entry's `pool` says:
+`min` (default 1, at least 1), `max` (default 4, at most 64) and
+`idle_minutes` (default 10), read by `PluginHosts.pool/1`. The pool runs
+`min` members and goes past them only for a lone member's rolling restart;
+`idle_minutes` is checked but not yet used. A host without `tenants` is
+open to no tenant.
 
 [[plugin-hosts-supervision]]
 === Supervision
@@ -35,15 +39,34 @@ members), the `:pg` scope `<Kind>.HostScope` and `PluginHosts.Cluster`
 kind's application env lists (`:alternera_plugin_camel, :hosts`, `:alternera_plugin_command,
 :hosts`). Only the dev config's example lists any
 (`EXTERNAL_PLUGINS_EXAMPLE=1`), so by default only the registries start. A
-pool is a `:one_for_one` supervisor of `PluginHosts.Host` processes, each
-the owner of a port to an OS process (a JVM running Camel, say); a Host
+pool is a `:one_for_all` supervisor of a `DynamicSupervisor` and a
+`Pool.Manager`. The `DynamicSupervisor` runs the members,
+`PluginHosts.Host` processes started `restart: :temporary`, each the owner
+of a port to an OS process (a JVM running Camel, say). The manager starts
+`min` members when the pool starts, and another whenever fewer than `min`
+run; it monitors each. A member that stopped normally (`Host.retire/1`) is
+replaced at once, a failed start is tried again after 1 s, and a member
+that crashed is replaced after a backoff that doubles with each crash of
+the last minute, from 1 s to 30 s, so a member that crashes as it starts
+is not a loop. `Pool.rolling_restart/2` restarts the members one at a
+time; with a lone member it first has the manager start one more
+(`Pool.Manager.add/1`, when `max` allows), waits for it to be ready, and
+retires it (drained, then stopped) once the restart is done, so calls
+always find a ready member. A
+member holds a slot from 1 to `max`, the lowest free one when it starts:
+its place in the pool's `:counters` of calls in flight (set to 0 when the
+slot is taken), its name `<host>/<slot>` and its log file
+(`host-<slot>.log`). Only the manager knows the slots, so should it stop,
+`:one_for_all` restarts the members with it. A Host
 restarts its own OS process with a backoff and never exits because of it,
 so a host that crashes, hangs or sends bytes that are not a frame restarts
 nothing outside its Host. Each start hands the OS process a new random
 token (`ALTERNERA_HOST_TOKEN`) and the entry's `protocol`
 (`ALTERNERA_HOST_PROTOCOL`); an entry naming any other value than the six
-protocols of `PluginHosts` is logged at boot and left out of
-`PluginHosts.configured/1`, and one without `tenants` is logged and open to no
+protocols of `PluginHosts`, one that still says `size`, or one whose `pool`
+is out of those bounds is logged at boot with the reason
+(`PluginHosts.problem/1`) and left out of `PluginHosts.configured/1`, and
+one without `tenants` is logged and open to no
 tenant. A host that serves calls over HTTP or HTTPS names its loopback port
 in its hello, and the Host registers that endpoint in the pool registry
 beside its in-flight counter while it is ready. The packages are

@@ -1,10 +1,15 @@
 defmodule AlterneraProxy.PluginHosts.Pool do
   @moduledoc """
-  One plugin host served by several processes: `:size` `PluginHosts.Host`
-  members, each with its own OS process started from the same spec. Calls
-  spread over them, a crash takes down only the calls in flight on one
-  member, and `rolling_restart/2` replaces them one at a time while the
-  others serve.
+  One plugin host served by several processes: `PluginHosts.Host` members,
+  each with its own OS process started from the same spec. Calls spread
+  over them, a crash takes down only the calls in flight on one member, and
+  `rolling_restart/2` replaces them one at a time while the others serve.
+
+  The pool is a supervisor of a `DynamicSupervisor`, which runs the
+  members, and a `Pool.Manager`, which decides how many run: `:min` at
+  boot, never more than `:max`, each in a slot (`Pool.Manager`). Should
+  the manager stop, the pool restarts everything (`:one_for_all`), since
+  only the manager knows the slots.
 
   ## Picking a member
 
@@ -38,13 +43,16 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   alias AlterneraProxy.PluginHosts.Definition
   alias AlterneraProxy.PluginHosts.Host
+  alias AlterneraProxy.PluginHosts.Pool.Manager
 
   @registry AlterneraProxy.PluginHosts.PoolRegistry
 
   @doc """
   Starts a pool. Options: `:name` (the pool's name: the key calls use),
-  `:size` (default 2), `:spec` (`t:Host.spec/0`; each member's log file
-  gets its number, `host.log` → `host-1.log`), `:registry` (a registry
+  `:min` (members started at boot, default 1; 0 starts none) and `:max`
+  (most members, default 4; an `ArgumentError` unless `0 <= min <= max`
+  and `max >= 1`), `:spec` (`t:Host.spec/0`; each member's log file gets its
+  slot, `host.log` → `host-1.log`), `:registry` (a registry
   with duplicate keys, default `#{inspect(@registry)}`), `:supervisor_name`,
   `:scope` (the `:pg` scope each ready member joins, `PluginHosts.Cluster`;
   none by default), and the `Host` tunables, passed to every member.
@@ -67,29 +75,46 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   @impl true
   def init(opts) do
     name = Keyword.fetch!(opts, :name)
-    size = Keyword.get(opts, :size, 2)
+    min = Keyword.get(opts, :min, 1)
+    max = Keyword.get(opts, :max, 4)
+
+    unless is_integer(min) and is_integer(max) and min >= 0 and max >= 1 and min <= max do
+      raise ArgumentError,
+            "plugin host pool #{inspect(name)}: min #{inspect(min)} and max " <>
+              "#{inspect(max)} must be integers with 0 <= min <= max and max >= 1"
+    end
+
     spec = Keyword.fetch!(opts, :spec)
     registry = Keyword.get(opts, :registry, @registry)
-    counters = :counters.new(size, [:write_concurrency])
+    counters = :counters.new(max, [:write_concurrency])
     scope = Keyword.get(opts, :scope)
-    host_opts = Keyword.drop(opts, [:name, :size, :spec, :registry, :supervisor_name, :scope])
 
-    members =
-      for index <- 1..size do
-        pool = %{
-          registry: registry,
-          key: {:pool, name},
-          index: index,
-          counters: counters,
-          scope: scope
-        }
+    host_opts =
+      Keyword.drop(opts, [:name, :min, :max, :spec, :registry, :supervisor_name, :scope])
 
-        {Host,
-         host_opts ++
-           [name: "#{name}/#{index}", spec: member_spec(spec, index), pool: pool]}
-      end
+    member = fn slot ->
+      pool = %{
+        registry: registry,
+        key: {:pool, name},
+        index: slot,
+        counters: counters,
+        scope: scope
+      }
 
-    Supervisor.init(members, strategy: :one_for_one)
+      {Host, host_opts ++ [name: "#{name}/#{slot}", spec: member_spec(spec, slot), pool: pool]}
+    end
+
+    children = [
+      %{
+        id: :members,
+        start: {DynamicSupervisor, :start_link, [[strategy: :one_for_one]]},
+        type: :supervisor
+      },
+      {Manager,
+       pool_sup: self(), name: name, min: min, max: max, member: member, counters: counters}
+    ]
+
+    Supervisor.init(children, strategy: :one_for_all)
   end
 
   defp member_spec(spec, index) do
@@ -268,18 +293,60 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   ## Administration
 
-  @doc "Every member's `Host.status/1`, in order."
+  @doc "Every running member's `Host.status/1`, by slot."
   def status(pool), do: Enum.map(members(pool), &Host.status/1)
 
   @doc """
   Restarts the members one at a time, each drained first, waiting for each
   to be ready again (with a new OS process) before the next. The others
-  serve meanwhile. Option: `:timeout_ms` per member (default 120000).
+  serve meanwhile. A lone member would leave none to serve, so when `max`
+  allows the pool first starts one more (`Pool.Manager.add/1`), waits for
+  it to be ready, and stops it (`Host.retire/1`) once the restart is done.
+  Option: `:timeout_ms` per member (default 120000).
   """
   def rolling_restart(pool, opts \\ []) do
     timeout = Keyword.get(opts, :timeout_ms, 120_000)
+    members = members(pool)
+    extra = surge(pool, members, timeout)
+    result = restart_each(members, timeout)
+    if extra, do: Host.retire(extra)
+    result
+  end
 
-    Enum.reduce_while(members(pool), :ok, fn member, :ok ->
+  defp surge(pool, [_lone], timeout) do
+    case Manager.add(manager(pool)) do
+      {:ok, extra} ->
+        case await_replaced(extra, nil, now() + timeout) do
+          :ok ->
+            extra
+
+          error ->
+            Logger.error(
+              "Plugin host pool: the member started to serve during a restart " <>
+                "never got ready (#{inspect(error)}); restarting without it"
+            )
+
+            Host.retire(extra)
+            nil
+        end
+
+      {:error, :full} ->
+        nil
+
+      {:error, reason} ->
+        Logger.error(
+          "Plugin host pool: starting a member to serve during a restart failed: " <>
+            inspect(reason)
+        )
+
+        nil
+    end
+  end
+
+  defp surge(_pool, _members, _timeout), do: nil
+
+  defp restart_each(members, timeout) do
+    Enum.reduce_while(members, :ok, fn member, :ok ->
       %{name: name, os_pid: old_pid} = Host.status(member)
 
       with :ok <- Host.restart(member),
@@ -328,12 +395,14 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     end
   end
 
-  @doc "The members' pids, in order."
-  def members(pool) do
-    pool
-    |> Supervisor.which_children()
-    |> Enum.sort_by(fn {{Host, name}, _pid, _type, _modules} -> name end)
-    |> Enum.map(fn {_id, pid, _type, _modules} -> pid end)
+  @doc "The running members' pids, by slot."
+  def members(pool), do: Manager.members(manager(pool))
+
+  defp manager(pool) do
+    {_id, manager, _type, _modules} =
+      pool |> Supervisor.which_children() |> List.keyfind(:manager, 0)
+
+    manager
   end
 
   defp now, do: System.monotonic_time(:millisecond)

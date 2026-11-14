@@ -49,7 +49,7 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
 
     entry = %{
       name: "tools",
-      size: 1,
+      pool: %{min: 1, max: 1},
       executable: java.executable,
       args: java.args,
       cd: @root,

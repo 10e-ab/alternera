@@ -43,7 +43,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
 
     entry = %{
       name: "camel-http",
-      size: 2,
+      pool: %{min: 2, max: 2},
       root: @root,
       routes: [@routes],
       debug_ops: true,

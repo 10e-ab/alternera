@@ -65,7 +65,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
 
     entry = %{
       name: "camel-written",
-      size: 2,
+      pool: %{min: 2, max: 2},
       root: @root,
       routes: [@routes],
       log_path: Path.join(tmp_dir, "host.log"),
@@ -413,7 +413,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
 
       entry = %{
         name: "camel-ds",
-        size: 1,
+        pool: %{min: 1, max: 1},
         root: @root,
         routes: [@routes, "file:" <> beans <> "/*.yaml"],
         log_path: Path.join(tmp_dir, "ds.log"),
@@ -641,7 +641,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
 
       entry = %{
         name: "camel-props",
-        size: 1,
+        pool: %{min: 1, max: 1},
         root: @root,
         routes: [@routes],
         properties: "file:" <> properties,

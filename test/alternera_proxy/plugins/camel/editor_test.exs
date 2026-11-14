@@ -717,7 +717,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
 
       entry = %{
         name: "erp",
-        size: 1,
+        pool: %{min: 1, max: 1},
         root: @root,
         routes: ["file:" <> routes <> "/*.yaml"],
         log_path: Path.join(ctx.tmp_dir, "host.log"),
@@ -1258,7 +1258,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
 
       entry = %{
         name: "erp",
-        size: 1,
+        pool: %{min: 1, max: 1},
         root: @root,
         routes: ["file:" <> Path.join(dir, "db.yaml")],
         classpath: @h2,

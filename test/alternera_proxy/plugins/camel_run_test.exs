@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Plugins.CamelRunTest do
 
     entry = %{
       name: "camel-test",
-      size: 2,
+      pool: %{min: 2, max: 2},
       root: @root,
       routes: [@routes],
       debug_ops: true,

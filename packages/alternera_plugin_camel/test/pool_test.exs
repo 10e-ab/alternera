@@ -107,7 +107,7 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
   end
 
   test "calls spread over the members", %{tmp_dir: tmp_dir} do
-    pool = start_pool(tmp_dir, size: 3)
+    pool = start_pool(tmp_dir, min: 3, max: 3)
     pids = pool |> all_ready(3) |> Enum.map(& &1.os_pid)
 
     served =
@@ -122,7 +122,7 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
   end
 
   test "a member that crashes fails only its own calls in flight", %{tmp_dir: tmp_dir} do
-    pool = start_pool(tmp_dir, size: 3)
+    pool = start_pool(tmp_dir, min: 3, max: 3)
     [%{os_pid: victim} | _] = all_ready(pool, 3)
 
     tasks = load(6, "debug.sleep", %{"ms" => 20})
@@ -141,8 +141,30 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     refute victim in Enum.map(statuses, & &1.os_pid)
   end
 
+  test "a member that crashes is replaced in its own slot, after a backoff",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 2, max: 2)
+    all_ready(pool, 2)
+    [first, second] = Pool.members(pool)
+    log = Path.join(tmp_dir, "host-1.log")
+    logged = File.stat!(log).size
+
+    killed_at = now()
+    Process.exit(first, :kill)
+
+    assert wait_until(fn ->
+             match?([new, ^second] when new != first, Pool.members(pool))
+           end)
+
+    # The first crash of the minute waits 1 s before the next start.
+    assert now() - killed_at >= 900
+    assert pool |> all_ready(2) |> Enum.map(& &1.name) == ["p/1", "p/2"]
+    # The replacement's OS process wrote to slot 1's log.
+    assert wait_until(fn -> File.stat!(log).size > logged end)
+  end
+
   test "a busy member's calls go to another", %{tmp_dir: tmp_dir} do
-    pool = start_pool(tmp_dir, size: 2, max_in_flight: 1)
+    pool = start_pool(tmp_dir, min: 2, max: 2, max_in_flight: 1)
     all_ready(pool, 2)
     [busy, _free] = Pool.members(pool)
 
@@ -164,12 +186,12 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
       log_path: Path.join(tmp_dir, "host.log")
     }
 
-    start_pool(tmp_dir, size: 2, spec: spec)
+    start_pool(tmp_dir, min: 2, max: 2, spec: spec)
     assert {:error, :no_ready_host} = call("greet", %{})
   end
 
   test "a restart drains: the call in flight is answered first", %{tmp_dir: tmp_dir} do
-    pool = start_pool(tmp_dir, size: 1)
+    pool = start_pool(tmp_dir, min: 1, max: 1)
     [%{os_pid: old}] = all_ready(pool, 1)
     [member] = Pool.members(pool)
 
@@ -183,8 +205,29 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     assert new != old
   end
 
+  test "a lone member's rolling restart is served by one more, stopped after",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 2)
+    [%{os_pid: old}] = all_ready(pool, 1)
+    [member] = Pool.members(pool)
+
+    tasks = load(4, "debug.sleep", %{"ms" => 10})
+    assert :ok = Pool.rolling_restart(pool, timeout_ms: 60_000)
+    results = stop_load(tasks)
+
+    assert results != []
+
+    assert Enum.all?(results, &match?({:ok, _}, &1)),
+           inspect(Enum.reject(results, &match?({:ok, _}, &1)))
+
+    # The extra member drains and stops; the lone one has a new process.
+    assert wait_until(fn -> Pool.members(pool) == [member] end)
+    assert [%{os_pid: new, name: "p/1"}] = all_ready(pool, 1)
+    assert new != old
+  end
+
   test "a rolling restart replaces every member without failing a call", %{tmp_dir: tmp_dir} do
-    pool = start_pool(tmp_dir, size: 3)
+    pool = start_pool(tmp_dir, min: 3, max: 3)
     before = pool |> all_ready(3) |> Enum.map(& &1.os_pid)
 
     tasks = load(6, "debug.sleep", %{"ms" => 10})

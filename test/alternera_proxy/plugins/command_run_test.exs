@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Plugins.CommandRunTest do
 
     entry = %{
       name: "command-test",
-      size: 1,
+      pool: %{min: 1, max: 1},
       executable: java.executable,
       args: java.args,
       cd: @root,

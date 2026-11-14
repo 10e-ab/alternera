@@ -60,7 +60,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenValuesTest do
 
     entry = %{
       name: "camel-values",
-      size: 1,
+      pool: %{min: 1, max: 1},
       root: @root,
       routes: [@routes],
       log_path: Path.join(tmp_dir, "host.log"),

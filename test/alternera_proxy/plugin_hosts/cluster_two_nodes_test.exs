@@ -55,7 +55,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
     previous = Application.get_env(:alternera_plugin_camel, :hosts)
 
     base = %{
-      size: 1,
+      pool: %{min: 1, max: 1},
       root: @root,
       routes: [@routes],
       tenants: [tenant.id],
@@ -274,7 +274,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
     entry = %{
       name: "camel-here",
       tenants: [tenant.id],
-      size: 1,
+      pool: %{min: 1, max: 1},
       root: @root,
       routes: [@routes],
       written_routes: %{}

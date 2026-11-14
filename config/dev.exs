@@ -259,7 +259,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
     hosts: [
       %{
         name: "camel-example",
-        size: 2,
+        pool: %{min: 2, max: 2},
         root: camel,
         routes: ["file:#{examples}/routes/*.yaml", "file:#{examples}/sqlserver/local.yaml"],
         properties: "file:#{examples}/sqlserver/local.properties",
@@ -291,7 +291,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
     hosts: [
       %{
         name: "command-example",
-        size: 1,
+        pool: %{min: 1, max: 1},
         executable: System.find_executable("java") || "java",
         args: [
           "-cp",

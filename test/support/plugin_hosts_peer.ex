@@ -8,6 +8,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
   """
 
   alias AlterneraProxy.PluginHosts
+  alias AlterneraProxy.PluginHosts.Pool
   alias AlterneraProxy.Plugins.Camel
 
   def boot(test_node) do
@@ -34,20 +35,27 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
 
   @doc """
   Makes this node run a pool of Camel host `entry` whose members are all
-  down: its entry configured and an empty supervisor registered as its pool. `PluginHosts.local?/2` is then true and a call finds no
-  ready member.
+  down: its entry configured and a `Pool` of `min: 0` registered as its
+  pool, which starts no member. `PluginHosts.local?/2` is then true and a
+  call finds no ready member.
   """
   def down_pool(entry) do
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
     caller = self()
 
-    # An empty supervisor under the pool's name, as a pool whose members
-    # have all stopped is to its callers.
+    # A pool that starts no member (`min: 0`, which a configured entry may
+    # not say yet), as a pool whose members have all stopped is to its
+    # callers. Its spec is read only when a member starts.
     spawn(fn ->
       {:ok, _} =
-        Supervisor.start_link([],
-          strategy: :one_for_one,
-          name: {:via, Registry, {PluginHosts.registry(Camel), {:pool_sup, entry.name}}}
+        Pool.start_link(
+          name: entry.name,
+          min: 0,
+          max: 1,
+          spec: %{},
+          registry: PluginHosts.pool_registry(Camel),
+          supervisor_name:
+            {:via, Registry, {PluginHosts.registry(Camel), {:pool_sup, entry.name}}}
         )
 
       send(caller, :registered)

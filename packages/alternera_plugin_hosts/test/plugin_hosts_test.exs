@@ -51,6 +51,34 @@ defmodule AlterneraProxy.PluginHostsTest do
     assert PluginHosts.http?(KindB, "erp")
   end
 
+  test "a host's pool is checked, its defaults filled in" do
+    assert PluginHosts.problem(%{name: "x"}) == nil
+    assert PluginHosts.pool(%{name: "x"}) == %{min: 1, max: 4, idle_minutes: 10}
+    assert PluginHosts.pool(%{pool: %{max: 2}}) == %{min: 1, max: 2, idle_minutes: 10}
+    assert PluginHosts.problem(%{pool: %{min: 3, max: 3, idle_minutes: 1}}) == nil
+
+    assert PluginHosts.problem(%{size: 2}) =~ "`size` is gone"
+    assert PluginHosts.problem(%{pool: %{min: 0}}) =~ "min 0"
+    assert PluginHosts.problem(%{pool: %{min: 3, max: 2}}) =~ "max 2"
+    assert PluginHosts.problem(%{pool: %{max: 65}}) =~ "max 65"
+    assert PluginHosts.problem(%{pool: %{idle_minutes: 0}}) =~ "idle_minutes 0"
+    assert PluginHosts.problem(%{pool: %{workers: 2}}) =~ "[:workers]"
+    assert PluginHosts.problem(%{pool: 2}) =~ "not a map"
+    assert PluginHosts.problem(%{protocol: :carrier_pigeon}) =~ "protocol"
+  end
+
+  test "a pool refuses a min and max it cannot keep" do
+    for {min, max} <- [{3, 2}, {0, 0}, {-1, 1}, {1, :many}] do
+      assert {:error, {{%ArgumentError{message: message}, _stack}, _child}} =
+               start_supervised(
+                 {AlterneraProxy.PluginHosts.Pool,
+                  name: "p", min: min, max: max, spec: %{log_path: "p.log"}}
+               )
+
+      assert message =~ "0 <= min <= max"
+    end
+  end
+
   test "tenants are each kind's own" do
     assert PluginHosts.allowed?(KindA, "erp", "t2")
     refute PluginHosts.allowed?(KindB, "erp", "t2")
