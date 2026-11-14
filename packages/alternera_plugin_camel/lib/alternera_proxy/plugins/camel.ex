@@ -172,21 +172,6 @@ defmodule AlterneraProxy.Plugins.Camel do
     |> HostSpec.spec()
   end
 
-  # A native image takes no written routes until the EIPs they may use have
-  # been run in one (docs: the Camel plugin's internals). The entry starts
-  # without them, and steps that hold routes fail `unavailable`.
-  defp put_written_routes(spec, %{written_routes: rules, native: true} = entry)
-       when is_map(rules) do
-    require Logger
-
-    Logger.error(
-      "Camel plugin host #{entry.name}: written_routes is not taken by a native host yet; " <>
-        "starting it without"
-    )
-
-    spec
-  end
-
   defp put_written_routes(spec, %{written_routes: rules}) when is_map(rules),
     do: Map.put(spec, :written_routes, rules)
 

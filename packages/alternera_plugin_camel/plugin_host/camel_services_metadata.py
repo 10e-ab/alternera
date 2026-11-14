@@ -2,7 +2,8 @@
 
 Camel finds its components, languages, data formats, type converters and
 configurers through files under META-INF/services/org/apache/camel/ that
-name a class (`class=...`), and makes them by reflection. The tracing agent
+name a class (`class=...`, or one class name per line in
+`TypeConverterLoader`), and makes them by reflection. The tracing agent
 records only the ones a training run touched, so a route written later that
 uses another one (even the `constant` language) fails in the native image.
 This registers all of them: every such file as a resource, every class it
@@ -23,10 +24,13 @@ def classes_in(jar):
         for entry in archive.namelist():
             if not entry.startswith(PREFIX) or entry.endswith("/"):
                 continue
+            bare = entry.rsplit("/", 1)[-1] == "TypeConverterLoader"
             for line in archive.read(entry).decode("utf-8", "replace").splitlines():
                 line = line.strip()
                 if line.startswith("class="):
                     names.add(line[len("class="):].strip())
+                elif bare and line and not line.startswith("#"):
+                    names.add(line)
     return names
 
 

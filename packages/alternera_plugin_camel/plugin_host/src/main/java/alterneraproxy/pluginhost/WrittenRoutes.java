@@ -173,14 +173,16 @@ final class WrittenRoutes {
         Map<String, RouteDefinition> byId;
         try {
             byId = install(hash, routes, names, values, beans.acquire(hash, tenant, resolved));
-        } catch (WrittenGuard.Refused | RuntimeException e) {
+        } catch (WrittenGuard.Refused | RuntimeException | Error e) {
+            // An Error too (a bean's class failing to initialise): the
+            // beans acquired so far and the scrub would stay held.
             forget(hash);
             throw e;
         }
         Map<String, Object> answer;
         try {
             answer = held(hash, tenant, names, byId, scrubber);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             // Installed but not held: nothing would ever evict the routes
             // or let go of the values.
             remove(List.copyOf(byId.keySet()));

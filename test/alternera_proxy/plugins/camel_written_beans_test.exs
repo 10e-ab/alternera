@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
   import AlterneraProxy.TenantVarFixtures
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.{Error, Result}
   alias AlterneraProxy.PluginHosts
@@ -27,6 +28,8 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
   if not HostSpec.built?(@root) do
     @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"
   end
+
+  if reason = CamelHostRun.skip_reason(@root), do: @moduletag(skip: reason)
 
   @moduletag :tmp_dir
   @moduletag timeout: 120_000
@@ -68,7 +71,9 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
       tenants: [tenant.id],
       written_routes: %{
         components: ["sql", "log"],
-        bean_types: ["com.zaxxer.hikari.HikariDataSource"],
+        # The second is on no class path: the host names it at start, and
+        # a step that defines one is refused with the reason.
+        bean_types: ["com.zaxxer.hikari.HikariDataSource", "com.example.NotHere"],
         jdbc_urls: ["jdbc:sqlserver://*.invalid:1433;databaseName=*;encrypt=false"],
         max_pool_size: 3,
         bean_idle_seconds: 1,
@@ -77,7 +82,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, entry))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
     assert wait_until(fn ->
              match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-beans"))
@@ -225,6 +230,50 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
     assert by_line[8] =~ "maximumPoolSize is at most 3"
     assert by_line[12] =~ "driverClassName is not one a step may set"
     assert by_line[20] =~ "#nosuch is not a bean a written route may use"
+  end
+
+  # A check creates the beans (and connects to nothing): every setter it
+  # calls must be callable, in a native image too (native-image-kept).
+  test "any property a step may set is set, beyond those the tests recorded", %{tenant: tenant} do
+    text =
+      """
+      - beans:
+          - name: crm
+            type: com.zaxxer.hikari.HikariDataSource
+            properties:
+              jdbcUrl: "jdbc:sqlserver://crm.invalid:1433;databaseName=crm;encrypt=false"
+              minimumIdle: 0
+              idleTimeout: 60000
+              readOnly: true
+              schema: sales
+              autoCommit: false
+      """ <> @route
+
+    assert {:ok, %{diagnostics: diagnostics}} =
+             Step.check(Camel.step(), settings(text), tenant.id)
+
+    assert Enum.filter(diagnostics, &(&1.severity == :error)) == []
+  end
+
+  test "an allowed type the host cannot load is refused with the reason", %{tenant: tenant} do
+    text =
+      """
+      - beans:
+          - name: gone
+            type: com.example.NotHere
+      """ <> @route
+
+    assert {:ok, %{diagnostics: diagnostics}} =
+             Step.check(Camel.step(), settings(text), tenant.id)
+
+    assert %{message: message} = Enum.find(diagnostics, &(&1.line == 2))
+
+    reason =
+      if CamelHostRun.native?(),
+        do: "this native image has no metadata for the type",
+        else: "it is not on the class path"
+
+    assert message =~ "this host cannot create a com.example.NotHere: #{reason}"
   end
 
   test "a #bean in a to's parameters: map is checked as one in its uri", %{tenant: tenant} do

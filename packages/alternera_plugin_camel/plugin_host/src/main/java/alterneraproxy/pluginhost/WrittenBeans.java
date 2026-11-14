@@ -89,6 +89,52 @@ final class WrittenBeans {
             return thread;
         });
         sweeper.scheduleWithFixedDelay(this::sweep, every, every, TimeUnit.SECONDS);
+        for (String type : rules.beanTypes()) {
+            try {
+                type(context, type);
+            } catch (Uncreatable e) {
+                System.err.println("plugin host: written routes: bean type " + type + ": " + e.getMessage()
+                        + "; a step that defines one is refused");
+            }
+        }
+    }
+
+    /** Whether this process is a GraalVM native image. */
+    static boolean nativeImage() {
+        return "runtime".equals(System.getProperty("org.graalvm.nativeimage.imagecode"));
+    }
+
+    /** Why a bean type cannot be created here. */
+    static final class Uncreatable extends Exception {
+        Uncreatable(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * The class {@code name}, with a public no-argument constructor and its
+     * public methods readable. A native image reads only the types it has
+     * reflection metadata for (recorded by record_native_metadata.sh);
+     * another one throws a {@link LinkageError} there
+     * ({@code MissingReflectionRegistrationError}).
+     */
+    static Class<?> type(CamelContext context, String name) throws Uncreatable {
+        try {
+            Class<?> type = context.getClassResolver().resolveMandatoryClass(name);
+            type.getConstructor();
+            type.getMethods();
+            return type;
+        } catch (NoSuchMethodException e) {
+            throw new Uncreatable("it has no public constructor without arguments");
+        } catch (ClassNotFoundException | LinkageError e) {
+            // In a native image a type of the build without metadata, and
+            // one not in the build at all, both end here.
+            throw new Uncreatable(nativeImage() ? "this native image has no metadata for the type"
+                    : e instanceof ClassNotFoundException ? "it is not on the class path"
+                    : e instanceof NoClassDefFoundError ? "a class it needs is not on the class path: "
+                            + e.getMessage()
+                    : "it cannot be loaded: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
     }
 
     /** A bean ready to create: its type and properties resolved and checked. */
@@ -137,10 +183,10 @@ final class WrittenBeans {
         }
         Class<?> type;
         try {
-            type = context.getClassResolver().resolveMandatoryClass(spec.type());
-            type.getConstructor();
-        } catch (ClassNotFoundException | NoSuchMethodException e) {
-            throw new WrittenGuard.Refused(where + ": this host cannot create a " + spec.type(), line, null);
+            type = type(context, spec.type());
+        } catch (Uncreatable e) {
+            throw new WrittenGuard.Refused(where + ": this host cannot create a " + spec.type() + ": "
+                    + e.getMessage(), line, null);
         }
 
         Map<String, Method> setters = new LinkedHashMap<>();
@@ -351,6 +397,13 @@ final class WrittenBeans {
                 setter.invoke(instance, convert(property.getValue(), setter.getParameterTypes()[0]));
             }
             return instance;
+        } catch (LinkageError e) {
+            // A native image calls only the setters it has metadata for
+            // (src/main/native-image-kept for the bean types it ships with).
+            throw new WrittenGuard.Refused("the bean " + bean.spec().name() + " could not be created: "
+                    + (nativeImage() ? "this native image has no metadata for setting one of its properties"
+                            : e.getClass().getSimpleName() + ": " + e.getMessage()),
+                    bean.spec().line(), null);
         } catch (ReflectiveOperationException | RuntimeException e) {
             Throwable cause = CamelRuntime.rootCause(e);
             throw new WrittenGuard.Refused("the bean " + bean.spec().name() + " could not be created: "

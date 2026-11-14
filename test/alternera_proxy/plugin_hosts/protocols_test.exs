@@ -11,6 +11,7 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.PluginHosts
@@ -88,6 +89,8 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
       @describetag skip: "the Camel package's plugin_host is not built (mvn package)"
     end
 
+    if reason = CamelHostRun.skip_reason(@root), do: @describetag(skip: reason)
+
     @describetag :tmp_dir
     @describetag timeout: 120_000
 
@@ -110,7 +113,7 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
       }
 
       Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
       assert ready?(System.monotonic_time(:millisecond) + 60_000)
 
       on_exit(fn ->

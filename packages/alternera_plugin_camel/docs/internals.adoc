@@ -117,9 +117,8 @@ lists of names, and `max_definitions` (default 200) and `max_bytes`
 of characters other than `;` and whitespace, so a pattern spells out each
 `;` property an address may carry; absent: none), `max_pool_size` (default 5) and
 `bean_idle_seconds` (default 600). A host that takes none answers a `define` with
-`not_accepted`, a 409 over HTTP. A `native: true` entry is started without
-`written_routes`, logged: the EIPs a document may use have not been run in
-an image yet.
+`not_accepted`, a 409 over HTTP. A `native: true` entry takes
+`written_routes` as a JVM entry does (see the native image, below).
 
 `WrittenRoutes.define` checks the document (`WrittenGuard`, below), loads
 it from text (`ResourceHelper.fromString`) with the lines of its `beans:`
@@ -180,7 +179,10 @@ one is blanked to the line before. A `#name` is taken as written: one with
 whitespace, a `:` or a `(` is refused rather than trimmed, so the guard and
 the rewrite to the registry name read the same name.
 `WrittenBeans` checks and creates them. The type must be in
-`bean_types` and have a public no-argument constructor; each property is
+`bean_types`, and `WrittenBeans.type` must load it with a public
+no-argument constructor and its public methods; at start the host logs each
+of `bean_types` that it cannot, and a step that defines one is refused with
+the reason; each property is
 set through its public setter that takes text, an int, a long, a double or
 a boolean, after its `{{NAME}}` and `{{secret.NAME}}` are put in from the
 definition's values. A property named like a class name or a JNDI name
@@ -408,6 +410,40 @@ need into a directory for it, leaving out the jars the host already has
 so its own versions win. A native image loads no jar after its build, so
 `classpath` does not apply to it; the pom's profiles `kafka` and `jms`
 (an Artemis client) add components to the build it is made from.
+
+[[camel-native]]
+A native image (`plugin_host/build_native.sh`, `target/plugin-host`) holds
+what its build had: the jars of `target/lib`, every Camel component,
+language, data format, configurer and type converter loader they list
+(`camel_services_metadata.py` registers the classes named under
+`META-INF/services/org/apache/camel/`, `TypeConverterLoader` by bare
+class names), and the reflection the tracing agent recorded into
+`src/main/native-image`. A use the metadata lacks fails with GraalVM's
+`MissingReflectionRegistrationError`. `record_native_metadata.sh` records it
+from the proxy's Camel host tests, each host on GraalVM's `java` under the
+agent (`PLUGIN_HOST_RECORD=1`, `AlterneraProxy.CamelHostRun` in the tests),
+and merges it with what is there (`native-image-utils generate`). One test
+document holds every step of `WrittenGuard.STEPS`, every default language,
+a `java.lang` result type and every convert type, so a written route
+takes in the image what the guard lets it hold; a method call in simple, the
+reflection by name an image would lack, is refused on every host. A written
+bean's type needs metadata for its constructor and every setter a step may
+call: `src/main/native-image-kept`, written by hand and read beside the
+recorded directory, registers all public constructors and methods of
+`com.zaxxer.hikari.HikariDataSource` and `HikariConfig`. `WrittenBeans.type`
+refuses another type as above, and a setter the image cannot call is a
+refusal of the bean too ("no metadata for setting one of its properties"),
+not GraalVM's error (`nativeImage()` reads `org.graalvm.nativeimage.imagecode`
+to word the reasons). Netty, under Vert.x for the HTTP channel, initialises
+`io.netty` at build time by its own `native-image.properties` and logs
+through slf4j-simple, so the build initialises `org.slf4j` at build time
+too. What of Netty cannot be initialised at build time is at run time: its
+TLS handlers, which the `https1` and `https2` channels use on the JDK's TLS,
+and tcnative, the native transports and the DNS resolver, which the host
+never uses. `PLUGIN_HOST_NATIVE=1` runs the same tests against the image;
+the database tests need H2 in it, `build_native.sh --with-test-lib`, which
+leaves `target/plugin-host.test-lib` beside the image, and skip without it.
+The GraalVM version is in `plugin_host/.graalvm-version`.
 
 The package's tests run `PluginHosts.Host` and `PluginHosts.Pool` against
 the built host (they skip when it is not built); the proxy's tests run the

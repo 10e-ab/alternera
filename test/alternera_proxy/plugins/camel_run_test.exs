@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Plugins.CamelRunTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.{Error, Result}
@@ -18,11 +19,12 @@ defmodule AlterneraProxy.Plugins.CamelRunTest do
 
   @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
   @routes "file:" <> Path.join(@root, "examples/routes") <> "/*.yaml"
-  @native System.get_env("PLUGIN_HOST_NATIVE") == "1"
 
   if not HostSpec.built?(@root) do
     @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"
   end
+
+  if reason = CamelHostRun.skip_reason(@root), do: @moduletag(skip: reason)
 
   @moduletag :tmp_dir
 
@@ -44,13 +46,12 @@ defmodule AlterneraProxy.Plugins.CamelRunTest do
       root: @root,
       routes: [@routes],
       debug_ops: true,
-      native: @native,
       log_path: Path.join(tmp_dir, "host.log"),
       tenants: ["tenant-1"]
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, entry))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
     assert wait_until(fn ->
              match?({:ok, [_ | _]}, PluginHosts.catalogue(Camel, "camel-test"))

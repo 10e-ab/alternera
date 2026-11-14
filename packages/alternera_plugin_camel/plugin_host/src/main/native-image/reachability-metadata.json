@@ -1,6 +1,9 @@
 {
   "reflection": [
     {
+      "type": "android.os.Build$VERSION"
+    },
+    {
       "type": "apple.security.AppleProvider",
       "methods": [
         {
@@ -19,7 +22,16 @@
       ]
     },
     {
+      "type": "com.ibm.icu.text.Collator"
+    },
+    {
       "type": "com.ibm.security.auth.module.Krb5LoginModule"
+    },
+    {
+      "type": "com.jayway.jsonpath.spi.cache.CacheProvider"
+    },
+    {
+      "type": "com.jcraft.jzlib.JZlib"
     },
     {
       "type": "com.microsoft.sqlserver.jdbc.ConfigurableRetryLogic"
@@ -91,6 +103,71 @@
       ]
     },
     {
+      "type": "com.sun.crypto.provider.HKDFKeyDerivation$HKDFSHA384",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "javax.crypto.KDFParameters"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.HmacCore$HmacSHA256",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.HmacCore$HmacSHA384",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.PBEKeyFactory$PBEWithMD5AndDES",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.PBES2Core$HmacSHA256AndAES_256",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.PBES2Parameters$General",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "com.sun.crypto.provider.PBES2Parameters$HmacSHA256AndAES_256",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "com.sun.crypto.provider.TlsKeyMaterialGenerator",
       "methods": [
         {
@@ -121,12 +198,22 @@
       "type": "com.zaxxer.hikari.HikariConfig",
       "methods": [
         {
+          "name": "getDataSource",
+          "parameterTypes": []
+        },
+        {
           "name": "getJdbcUrl",
           "parameterTypes": []
         },
         {
           "name": "getUsername",
           "parameterTypes": []
+        },
+        {
+          "name": "setConnectionTimeout",
+          "parameterTypes": [
+            "long"
+          ]
         },
         {
           "name": "setJdbcUrl",
@@ -142,6 +229,12 @@
         },
         {
           "name": "setPassword",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        },
+        {
+          "name": "setPoolName",
           "parameterTypes": [
             "java.lang.String"
           ]
@@ -173,7 +266,162 @@
       "type": "com.zaxxer.hikari.util.ConcurrentBag$IConcurrentBagEntry[]"
     },
     {
+      "type": "io.netty.bootstrap.ServerBootstrap$1"
+    },
+    {
+      "type": "io.netty.bootstrap.ServerBootstrap$ServerBootstrapAcceptor"
+    },
+    {
+      "type": "io.netty.buffer.AbstractByteBufAllocator"
+    },
+    {
+      "type": "io.netty.buffer.AbstractReferenceCountedByteBuf",
+      "fields": [
+        {
+          "name": "refCnt"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.channel.AbstractChannelHandlerContext"
+    },
+    {
+      "type": "io.netty.channel.ChannelOutboundBuffer"
+    },
+    {
+      "type": "io.netty.channel.DefaultChannelConfig"
+    },
+    {
+      "type": "io.netty.channel.DefaultChannelPipeline"
+    },
+    {
+      "type": "io.netty.channel.DefaultChannelPipeline$HeadContext"
+    },
+    {
+      "type": "io.netty.channel.DefaultChannelPipeline$TailContext"
+    },
+    {
+      "type": "io.netty.handler.codec.haproxy.HAProxyMessageDecoder"
+    },
+    {
+      "type": "io.netty.handler.codec.http.websocketx.extensions.WebSocketServerExtensionHandler"
+    },
+    {
+      "type": "io.netty.handler.ssl.SslHandler"
+    },
+    {
+      "type": "io.netty.handler.stream.ChunkedWriteHandler"
+    },
+    {
+      "type": "io.netty.resolver.dns.Cache$Entries"
+    },
+    {
+      "type": "io.netty.resolver.dns.macos.MacOSDnsServerAddressStreamProvider"
+    },
+    {
+      "type": "io.netty.util.DefaultAttributeMap"
+    },
+    {
+      "type": "io.netty.util.Recycler$DefaultHandle"
+    },
+    {
+      "type": "io.netty.util.ReferenceCountUtil"
+    },
+    {
+      "type": "io.netty.util.concurrent.DefaultPromise"
+    },
+    {
+      "type": "io.netty.util.concurrent.SingleThreadEventExecutor"
+    },
+    {
+      "type": "io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueColdProducerFields",
+      "fields": [
+        {
+          "name": "producerLimit"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueConsumerFields",
+      "fields": [
+        {
+          "name": "consumerIndex"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.util.internal.shaded.org.jctools.queues.BaseMpscLinkedArrayQueueProducerFields",
+      "fields": [
+        {
+          "name": "producerIndex"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.util.internal.shaded.org.jctools.queues.unpadded.MpscUnpaddedArrayQueueConsumerIndexField",
+      "fields": [
+        {
+          "name": "consumerIndex"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.util.internal.shaded.org.jctools.queues.unpadded.MpscUnpaddedArrayQueueProducerIndexField",
+      "fields": [
+        {
+          "name": "producerIndex"
+        }
+      ]
+    },
+    {
+      "type": "io.netty.util.internal.shaded.org.jctools.queues.unpadded.MpscUnpaddedArrayQueueProducerLimitField",
+      "fields": [
+        {
+          "name": "producerLimit"
+        }
+      ]
+    },
+    {
+      "type": "io.vertx.core.eventbus.impl.EventBusImpl"
+    },
+    {
+      "type": "io.vertx.core.http.impl.Http1xUpgradeToH2CHandler"
+    },
+    {
+      "type": "io.vertx.core.http.impl.HttpServerWorker$1"
+    },
+    {
+      "type": "io.vertx.core.http.impl.VertxHttp2ConnectionHandler"
+    },
+    {
+      "type": "io.vertx.core.http.impl.VertxHttpRequestDecoder"
+    },
+    {
+      "type": "io.vertx.core.http.impl.VertxHttpResponseEncoder"
+    },
+    {
+      "type": "io.vertx.core.logging.SLF4JLogDelegateFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "io.vertx.core.net.impl.ServerChannelLoadBalancer"
+    },
+    {
+      "type": "io.vertx.core.net.impl.SslHandshakeCompletionHandler"
+    },
+    {
+      "type": "io.vertx.core.net.impl.VertxHandler"
+    },
+    {
       "type": "java.io.Serializable"
+    },
+    {
+      "type": "java.lang.BaseVirtualThread"
     },
     {
       "type": "java.lang.Boolean",
@@ -186,6 +434,9 @@
           ]
         }
       ]
+    },
+    {
+      "type": "java.lang.CharSequence"
     },
     {
       "type": "java.lang.Class",
@@ -206,7 +457,30 @@
       "type": "java.lang.Double"
     },
     {
+      "type": "java.lang.IllegalArgumentException"
+    },
+    {
+      "type": "java.lang.Integer",
+      "methods": [
+        {
+          "name": "parseInt",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Iterable"
+    },
+    {
+      "type": "java.lang.Math"
+    },
+    {
       "type": "java.lang.Number"
+    },
+    {
+      "type": "java.lang.NumberFormatException"
     },
     {
       "type": "java.lang.Object"
@@ -215,11 +489,58 @@
       "type": "java.lang.Object[]"
     },
     {
+      "type": "java.lang.ProcessHandle",
+      "methods": [
+        {
+          "name": "current",
+          "parameterTypes": []
+        },
+        {
+          "name": "pid",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.lang.String",
+      "methods": [
+        {
+          "name": "toUpperCase",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "java.lang.Thread",
       "methods": [
         {
           "name": "isVirtual",
           "parameterTypes": []
+        },
+        {
+          "name": "ofVirtual",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Thread$Builder",
+      "methods": [
+        {
+          "name": "factory",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.lang.Thread$Builder$OfVirtual",
+      "methods": [
+        {
+          "name": "name",
+          "parameterTypes": [
+            "java.lang.String",
+            "long"
+          ]
         }
       ]
     },
@@ -245,16 +566,48 @@
       ]
     },
     {
+      "type": "java.nio.Bits"
+    },
+    {
+      "type": "java.nio.Buffer",
+      "fields": [
+        {
+          "name": "address"
+        }
+      ]
+    },
+    {
+      "type": "java.nio.ByteBuffer"
+    },
+    {
+      "type": "java.nio.DirectByteBuffer"
+    },
+    {
+      "type": "java.nio.channels.spi.SelectorProvider"
+    },
+    {
       "type": "java.security.AlgorithmParametersSpi"
     },
     {
+      "type": "java.security.KeyStoreSpi"
+    },
+    {
       "type": "java.security.MessageDigestSpi"
+    },
+    {
+      "type": "java.security.interfaces.ECPrivateKey"
+    },
+    {
+      "type": "java.security.interfaces.ECPublicKey"
     },
     {
       "type": "java.security.interfaces.RSAPrivateKey"
     },
     {
       "type": "java.security.interfaces.RSAPublicKey"
+    },
+    {
+      "type": "java.sql.SQLException"
     },
     {
       "type": "java.sql.Statement[]"
@@ -382,13 +735,46 @@
       ]
     },
     {
+      "type": "java.util.AbstractCollection"
+    },
+    {
+      "type": "java.util.AbstractList"
+    },
+    {
       "type": "java.util.AbstractMap"
+    },
+    {
+      "type": "java.util.ArrayList",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "java.util.Collection"
     },
     {
       "type": "java.util.HashMap"
     },
     {
+      "type": "java.util.ImmutableCollections$AbstractImmutableCollection"
+    },
+    {
+      "type": "java.util.ImmutableCollections$AbstractImmutableList"
+    },
+    {
       "type": "java.util.ImmutableCollections$AbstractImmutableMap"
+    },
+    {
+      "type": "java.util.ImmutableCollections$List12"
+    },
+    {
+      "type": "java.util.ImmutableCollections$ListN"
+    },
+    {
+      "type": "java.util.ImmutableCollections$Map1"
     },
     {
       "type": "java.util.ImmutableCollections$MapN"
@@ -397,13 +783,62 @@
       "type": "java.util.LinkedHashMap"
     },
     {
+      "type": "java.util.List"
+    },
+    {
       "type": "java.util.Map"
+    },
+    {
+      "type": "java.util.RandomAccess"
     },
     {
       "type": "java.util.SequencedMap"
     },
     {
       "type": "javax.net.ssl.ExtendedSSLSession"
+    },
+    {
+      "type": "javax.net.ssl.SSLEngine",
+      "methods": [
+        {
+          "name": "getApplicationProtocol",
+          "parameterTypes": []
+        },
+        {
+          "name": "getHandshakeApplicationProtocol",
+          "parameterTypes": []
+        },
+        {
+          "name": "getHandshakeApplicationProtocolSelector",
+          "parameterTypes": []
+        },
+        {
+          "name": "setHandshakeApplicationProtocolSelector",
+          "parameterTypes": [
+            "java.util.function.BiFunction"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "javax.net.ssl.SSLParameters",
+      "methods": [
+        {
+          "name": "setApplicationProtocols",
+          "parameterTypes": [
+            "java.lang.String[]"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "jdk.internal.misc.Unsafe",
+      "methods": [
+        {
+          "name": "getUnsafe",
+          "parameterTypes": []
+        }
+      ]
     },
     {
       "type": "jdk.net.ExtendedSocketOptions",
@@ -417,6 +852,15 @@
       ]
     },
     {
+      "type": "org.apache.camel.attachment.AttachmentConverterLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.apache.camel.builder.BuilderSupport"
     },
     {
@@ -424,6 +868,15 @@
     },
     {
       "type": "org.apache.camel.builder.RouteConfigurationBuilder"
+    },
+    {
+      "type": "org.apache.camel.catalog.impl.DefaultRuntimeCamelCatalog",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
     },
     {
       "type": "org.apache.camel.component.bean.BeanComponent",
@@ -445,6 +898,15 @@
     },
     {
       "type": "org.apache.camel.component.bean.BeanEndpointConfigurer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.bean.DefaultBeanProcessorFactory",
       "methods": [
         {
           "name": "<init>",
@@ -480,7 +942,64 @@
       ]
     },
     {
+      "type": "org.apache.camel.component.file.GenericFileConverterLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.http.HttpConvertersLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.http.HttpEntityConverterLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.apache.camel.component.jackson.converter.JacksonTypeConvertersLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.log.LogComponent",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.log.LogComponentConfigurer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.log.LogEndpoint"
+    },
+    {
+      "type": "org.apache.camel.component.log.LogEndpointConfigurer",
       "methods": [
         {
           "name": "<init>",
@@ -525,7 +1044,52 @@
       ]
     },
     {
+      "type": "org.apache.camel.component.sql.SqlEndpointUriFactory",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.sql.stored.SqlStoredComponent",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.sql.stored.SqlStoredComponentConfigurer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.component.sql.stored.SqlStoredEndpointConfigurer",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.apache.camel.converter.CamelBaseBulkConverterLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.converter.jaxp.CamelXmlJaxpBulkConverterLoader",
       "methods": [
         {
           "name": "<init>",
@@ -555,10 +1119,73 @@
       "type": "org.apache.camel.dsl.yaml.YamlRoutesBuilderLoader$1"
     },
     {
+      "type": "org.apache.camel.http.common.HttpConverterLoader",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.apache.camel.impl.DefaultCamelContext"
     },
     {
       "type": "org.apache.camel.impl.engine.DefaultResourceResolvers$FileResolver",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.impl.health.ConsumersHealthCheckRepository",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.impl.health.ContextHealthCheck",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.impl.health.DefaultHealthCheckRegistry",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.impl.health.ProducersHealthCheckRepository",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.impl.health.RoutesHealthCheckRepository",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.jsonpath.JsonPathLanguage",
       "methods": [
         {
           "name": "<init>",
@@ -576,7 +1203,43 @@
       ]
     },
     {
+      "type": "org.apache.camel.language.constant.ConstantLanguage",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.language.header.HeaderLanguage",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.language.property.ExchangePropertyLanguage",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.apache.camel.language.simple.SimpleLanguage",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.apache.camel.language.variable.VariableLanguage",
       "methods": [
         {
           "name": "<init>",
@@ -592,6 +1255,195 @@
           "parameterTypes": []
         }
       ]
+    },
+    {
+      "type": "org.apache.camel.model.A2ASubTaskDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.AggregateDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.BeanDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ChoiceDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.CircuitBreakerDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ClaimCheckDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ConvertBodyDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ConvertHeaderDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ConvertVariableDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.DelayDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.DynamicRouterDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.EnrichDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.FilterDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.IdempotentConsumerDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.KameletDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.LoadBalanceDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.LogDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.LoopDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.MarshalDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.MulticastDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.PausableDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.PipelineDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.PolicyDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.PollDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.PollEnrichDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ProcessDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RecipientListDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RemoveHeaderDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RemoveHeadersDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RemovePropertiesDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RemovePropertyDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RemoveVariableDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ResequenceDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ResumableDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RollbackDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.RoutingSlipDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SagaDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SamplingDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ScriptDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetBodyDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetExchangePatternDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetHeaderDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetHeadersDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetPropertyDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetVariableDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SetVariablesDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SortDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.SplitDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.StepDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.StopDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ThreadsDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ThrottleDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ThrowExceptionDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ToDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ToDynamicDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.TokenizerDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.TransactedDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.TransformDataTypeDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.TransformDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.TryDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.UnmarshalDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.ValidateDefinition"
+    },
+    {
+      "type": "org.apache.camel.model.WireTapDefinition"
     },
     {
       "type": "org.apache.camel.processor.DefaultInternalProcessorFactory",
@@ -610,6 +1462,24 @@
           "parameterTypes": []
         }
       ]
+    },
+    {
+      "type": "org.apache.camel.support.DefaultEndpoint"
+    },
+    {
+      "type": "org.apache.camel.support.DefaultPollingEndpoint"
+    },
+    {
+      "type": "org.apache.camel.support.ProcessorEndpoint"
+    },
+    {
+      "type": "org.apache.camel.support.ScheduledPollEndpoint"
+    },
+    {
+      "type": "org.apache.camel.support.service.BaseService"
+    },
+    {
+      "type": "org.apache.camel.support.service.ServiceSupport"
     },
     {
       "type": "org.apache.commons.logging.LogFactory"
@@ -639,6 +1509,134 @@
       "type": "org.apache.logging.slf4j.SLF4JProvider"
     },
     {
+      "type": "org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider"
+    },
+    {
+      "type": "org.bouncycastle.jce.provider.BouncyCastleProvider"
+    },
+    {
+      "type": "org.bouncycastle.jsse.provider.BouncyCastleJsseProvider"
+    },
+    {
+      "type": "org.bouncycastle.openssl.PEMParser"
+    },
+    {
+      "type": "org.h2.Driver"
+    },
+    {
+      "type": "org.h2.jdbcx.JdbcDataSource",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        },
+        {
+          "name": "getUrl",
+          "parameterTypes": []
+        },
+        {
+          "name": "getUser",
+          "parameterTypes": []
+        },
+        {
+          "name": "setUrl",
+          "parameterTypes": [
+            "java.lang.String"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "org.h2.message.TraceObject"
+    },
+    {
+      "type": "org.h2.mvstore.MVStore$TxCounter"
+    },
+    {
+      "type": "org.h2.mvstore.Page"
+    },
+    {
+      "type": "org.h2.store.fs.async.FilePathAsync",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.mem.FilePathMem",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.mem.FilePathMemLZF",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.niomapped.FilePathNioMapped",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.niomem.FilePathNioMem",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.niomem.FilePathNioMemLZF",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.retry.FilePathRetryOnInterrupt",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.split.FilePathSplit",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "org.h2.store.fs.zip.FilePathZip",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "org.slf4j.simple.SimpleServiceProvider"
     },
     {
@@ -651,7 +1649,52 @@
       "type": "org.springframework.util.LinkedCaseInsensitiveMap"
     },
     {
+      "type": "sun.misc.Unsafe",
+      "fields": [
+        {
+          "name": "theUnsafe"
+        }
+      ],
+      "methods": [
+        {
+          "name": "invokeCleaner",
+          "parameterTypes": [
+            "java.nio.ByteBuffer"
+          ]
+        }
+      ]
+    },
+    {
       "type": "sun.net.www.protocol.http.Handler",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.nio.ch.SelectorImpl",
+      "fields": [
+        {
+          "name": "publicSelectedKeys"
+        },
+        {
+          "name": "selectedKeys"
+        }
+      ]
+    },
+    {
+      "type": "sun.security.pkcs12.PKCS12KeyStore",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.pkcs12.PKCS12KeyStore$DualFormatPKCS12",
       "methods": [
         {
           "name": "<init>",
@@ -788,7 +1831,25 @@
       ]
     },
     {
+      "type": "sun.security.ssl.KeyManagerFactoryImpl$SunX509",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
       "type": "sun.security.ssl.SSLContextImpl$TLSContext",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": []
+        }
+      ]
+    },
+    {
+      "type": "sun.security.ssl.TrustManagerFactoryImpl$PKIXFactory",
       "methods": [
         {
           "name": "<init>",
@@ -881,6 +1942,42 @@
       ]
     },
     {
+      "type": "sun.security.x509.NetscapeCertTypeExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.PrivateKeyUsageExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "sun.security.x509.SubjectAlternativeNameExtension",
+      "methods": [
+        {
+          "name": "<init>",
+          "parameterTypes": [
+            "java.lang.Boolean",
+            "java.lang.Object"
+          ]
+        }
+      ]
+    },
+    {
       "type": "sun.security.x509.SubjectKeyIdentifierExtension",
       "methods": [
         {
@@ -920,13 +2017,34 @@
       "glob": "META-INF/maven/org.apache.camel/camel-main/pom.properties"
     },
     {
+      "glob": "META-INF/org/apache/camel/component/direct/direct.json"
+    },
+    {
+      "glob": "META-INF/org/apache/camel/component/log/log.json"
+    },
+    {
+      "glob": "META-INF/org/apache/camel/component/sql/sql.json"
+    },
+    {
+      "glob": "META-INF/services/io.vertx.core.spi.VerticleFactory"
+    },
+    {
+      "glob": "META-INF/services/io.vertx.core.spi.VertxServiceProvider"
+    },
+    {
       "glob": "META-INF/services/java.net.spi.InetAddressResolverProvider"
     },
     {
       "glob": "META-INF/services/java.net.spi.URLStreamHandlerProvider"
     },
     {
+      "glob": "META-INF/services/java.nio.channels.spi.SelectorProvider"
+    },
+    {
       "glob": "META-INF/services/java.sql.Driver"
+    },
+    {
+      "glob": "META-INF/services/java.time.zone.ZoneRulesProvider"
     },
     {
       "glob": "META-INF/services/java.util.spi.ResourceBundleControlProvider"
@@ -953,6 +2071,9 @@
       "glob": "META-INF/services/org/apache/camel/YamlDeserializerResolver"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/bean-processor-factory"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/cli-connector-factory"
     },
     {
@@ -962,10 +2083,19 @@
       "glob": "META-INF/services/org/apache/camel/component/direct"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/component/log"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/component/sql"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/component/sql-stored"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/configurer/HikariDataSource"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/JdbcDataSource"
     },
     {
       "glob": "META-INF/services/org/apache/camel/configurer/bean-component"
@@ -980,13 +2110,34 @@
       "glob": "META-INF/services/org/apache/camel/configurer/com.zaxxer.hikari.HikariDataSource"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/configurer/constant-language"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/configurer/direct-component"
     },
     {
       "glob": "META-INF/services/org/apache/camel/configurer/direct-endpoint"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/configurer/exchangeProperty-language"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/header-language"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/jsonpath-language"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/log-component"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/log-endpoint"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/configurer/org.apache.camel.main.HealthConfigurationProperties"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/org.h2.jdbcx.JdbcDataSource"
     },
     {
       "glob": "META-INF/services/org/apache/camel/configurer/simple-language"
@@ -996,6 +2147,15 @@
     },
     {
       "glob": "META-INF/services/org/apache/camel/configurer/sql-endpoint"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/sql-stored-component"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/sql-stored-endpoint"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/configurer/variable-language"
     },
     {
       "glob": "META-INF/services/org/apache/camel/debugger-factory"
@@ -1010,7 +2170,34 @@
       "glob": "META-INF/services/org/apache/camel/headers-map-factory"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/health-check/consumers-check"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/consumers-repository"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/context-check"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/health-check/default-registry"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/producers-check"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/producers-repository"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/registry-check"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/registry-repository"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/routes-check"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/health-check/routes-repository"
     },
     {
       "glob": "META-INF/services/org/apache/camel/internal-processor-factory"
@@ -1019,7 +2206,22 @@
       "glob": "META-INF/services/org/apache/camel/language/bean"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/language/constant"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/language/exchangeProperty"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/language/header"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/language/jsonpath"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/language/simple"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/language/variable"
     },
     {
       "glob": "META-INF/services/org/apache/camel/lru-cache-factory"
@@ -1031,10 +2233,67 @@
       "glob": "META-INF/services/org/apache/camel/model-reifier-factory"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/model/BeanDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/CatchDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/ChoiceDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/ConvertBodyDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/FilterDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/FinallyDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/LogDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/RemoveHeaderDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/RemoveHeadersDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/RemovePropertiesDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/RemovePropertyDefinition"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/model/SetBodyDefinition"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/model/SetHeaderDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/SetPropertyDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/SetVariableDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/SplitDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/StopDefinition"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/model/ToDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/ToDynamicDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/TransformDefinition"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/model/TryDefinition"
     },
     {
       "glob": "META-INF/services/org/apache/camel/processor-exchange-factory"
@@ -1064,6 +2323,15 @@
       "glob": "META-INF/services/org/apache/camel/routes-loader/yaml"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/runtime-camelcatalog"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/send-dynamic/log"
+    },
+    {
+      "glob": "META-INF/services/org/apache/camel/send-dynamic/sql"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/startup-step-recorder"
     },
     {
@@ -1073,6 +2341,9 @@
       "glob": "META-INF/services/org/apache/camel/thread-pool-factory"
     },
     {
+      "glob": "META-INF/services/org/apache/camel/urifactory/sql-endpoint"
+    },
+    {
       "glob": "META-INF/services/org/apache/camel/variable-repository/global"
     },
     {
@@ -1080,6 +2351,9 @@
     },
     {
       "glob": "META-INF/services/org/apache/camel/variable-repository/route"
+    },
+    {
+      "glob": "application.properties"
     },
     {
       "glob": "camel-groovy"
@@ -1118,13 +2392,34 @@
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/HikariDataSource"
     },
     {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/JdbcDataSource"
+    },
+    {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/bean-language"
     },
     {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/com.zaxxer.hikari.HikariDataSource"
     },
     {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/constant-language"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/exchangeProperty-language"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/header-language"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/jsonpath-language"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/org.h2.jdbcx.JdbcDataSource"
+    },
+    {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/simple-language"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/configurer/variable-language"
     },
     {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/debugger-factory"
@@ -1139,7 +2434,22 @@
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/headers-map-factory"
     },
     {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/health-check/consumers-check"
+    },
+    {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/health-check/default-registry"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/health-check/producers-check"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/health-check/registry-check"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/health-check/registry-repository"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/health-check/routes-check"
     },
     {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/management/ManagementStrategyFactory"
@@ -1148,10 +2458,67 @@
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model-reifier-factory"
     },
     {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/BeanDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/CatchDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/ChoiceDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/ConvertBodyDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/FilterDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/FinallyDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/LogDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/RemoveHeaderDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/RemoveHeadersDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/RemovePropertiesDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/RemovePropertyDefinition"
+    },
+    {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/SetBodyDefinition"
     },
     {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/SetHeaderDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/SetPropertyDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/SetVariableDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/SplitDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/StopDefinition"
+    },
+    {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/ToDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/ToDynamicDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/TransformDefinition"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/model/TryDefinition"
     },
     {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/processor-exchange-factory"
@@ -1167,6 +2534,12 @@
     },
     {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/resource-loader"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/send-dynamic/log"
+    },
+    {
+      "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/send-dynamic/sql"
     },
     {
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/startup-step-recorder"
@@ -1187,7 +2560,16 @@
       "glob": "org/apache/camel/util/META-INF/services/org/apache/camel/variable-repository/route"
     },
     {
+      "glob": "org/apache/camel/util/application.properties"
+    },
+    {
       "glob": "org/apache/camel/util/observability-services.properties"
+    },
+    {
+      "glob": "org/h2/util/data.zip"
+    },
+    {
+      "glob": "schema/camelYamlDsl.json"
     },
     {
       "glob": "simplelogger.properties"
@@ -1196,12 +2578,23 @@
       "glob": "spring.properties"
     },
     {
+      "glob": "vertx-default-jul-logging.properties"
+    },
+    {
       "module": "java.base",
       "glob": "jdk/internal/icu/impl/data/icudt76b/nfc.nrm"
     },
     {
       "module": "java.base",
       "glob": "jdk/internal/icu/impl/data/icudt76b/nfkc.nrm"
+    },
+    {
+      "module": "java.base",
+      "glob": "jdk/internal/icu/impl/data/icudt76b/uprops.icu"
+    },
+    {
+      "module": "java.base",
+      "glob": "sun/net/idn/uidna.spp"
     },
     {
       "bundle": "com.microsoft.sqlserver.jdbc.SQLServerResource"

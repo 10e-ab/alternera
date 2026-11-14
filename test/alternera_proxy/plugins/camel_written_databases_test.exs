@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.Plugins.Camel
   alias AlterneraProxy.Plugins.Camel.HostSpec
@@ -29,6 +30,8 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
     true ->
       :ok
   end
+
+  if reason = CamelHostRun.skip_reason(@root, test_lib: true), do: @moduletag(skip: reason)
 
   @moduletag :tmp_dir
   @moduletag timeout: 120_000
@@ -57,9 +60,10 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
     File.write!(routes, """
     - beans:
         - name: erp
-          type: org.h2.jdbcx.JdbcDataSource
+          type: com.zaxxer.hikari.HikariDataSource
           properties:
-            url: "jdbc:h2:mem:#{database};DB_CLOSE_DELAY=-1;INIT=RUNSCRIPT FROM '#{init}'"
+            maximumPoolSize: 2
+            jdbcUrl: "jdbc:h2:mem:#{database};DB_CLOSE_DELAY=-1;INIT=RUNSCRIPT FROM '#{init}'"
         - name: notASource
           type: java.util.ArrayList
     """)
@@ -81,7 +85,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, entry))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
     assert wait_until(fn ->
              match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-db"))

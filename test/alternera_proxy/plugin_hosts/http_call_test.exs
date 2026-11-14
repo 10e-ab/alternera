@@ -13,6 +13,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.{Error, Result}
   alias AlterneraProxy.Plugin.Body
@@ -29,6 +30,8 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   if not HostSpec.built?(@root) do
     @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"
   end
+
+  if reason = CamelHostRun.skip_reason(@root), do: @moduletag(skip: reason)
 
   @moduletag :tmp_dir
   @moduletag timeout: 120_000
@@ -51,7 +54,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, entry))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
     assert wait_until(fn ->
              match?(

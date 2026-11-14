@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.PluginSaveWarnings
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.{Error, Result}
@@ -24,6 +25,8 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
   if not HostSpec.built?(@root) do
     @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"
   end
+
+  if reason = CamelHostRun.skip_reason(@root), do: @moduletag(skip: reason)
 
   @moduletag :tmp_dir
   @moduletag timeout: 120_000
@@ -75,7 +78,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
     plain = %{name: "camel-plain", root: @root, routes: [@routes], tenants: ["tenant-1"]}
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry, plain])
-    start_supervised!(PluginHosts.pool_child(Camel, entry))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
     assert wait_until(fn ->
              match?(
@@ -168,6 +171,150 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
     # The trace names the routes as written, without the document's hash.
     routes = summary(result).trace |> Enum.map(& &1["route"]) |> Enum.uniq()
     assert routes == ["main", "shape", "greet"]
+  end
+
+  # Every step (`WrittenGuard.STEPS`), every default language, a result type
+  # and every convert type (`CONVERT_TYPES`) a written route may hold: what a
+  # native image must take (record_native_metadata.sh records it from this
+  # run, and PLUGIN_HOST_NATIVE=1 runs it against the image).
+  @every """
+  - route:
+      from:
+        uri: direct:main
+        steps:
+          - convertBodyTo:
+              type: java.util.Map
+          - setVariable:
+              name: who
+              jsonpath: "$.name"
+          - setProperty:
+              name: tier
+              constant: gold
+          - setHeader:
+              name: XCount
+              simple:
+                expression: "${random(3,4)}"
+                resultType: java.lang.Integer
+          - setHeader:
+              name: copy
+              header: XCount
+          - removeHeader:
+              name: copy
+          - setHeader:
+              name: XGone
+              constant: x
+          - removeHeaders:
+              pattern: "XGone*"
+          - setProperty:
+              name: scratchOne
+              exchangeProperty: tier
+          - setProperty:
+              name: scratchTwo
+              variable: who
+          - removeProperty:
+              name: scratchOne
+          - removeProperties:
+              pattern: "scratch*"
+          - filter:
+              simple: "${exchangeProperty.tier} == 'gold'"
+              steps:
+                - setVariable:
+                    name: seen
+                    constant: "yes"
+                - log: "gold ${variable.who}"
+          - choice:
+              when:
+                - simple: "${variable.who} == 'Ada'"
+                  steps:
+                    - setBody:
+                        constant: "12"
+              otherwise:
+                steps:
+                  - setBody:
+                      constant: "0"
+          - convertBodyTo:
+              type: Integer
+          - convertBodyTo:
+              type: java.lang.Integer
+          - convertBodyTo:
+              type: Long
+          - convertBodyTo:
+              type: java.lang.Long
+          - convertBodyTo:
+              type: Double
+          - convertBodyTo:
+              type: java.lang.Double
+          - convertBodyTo:
+              type: String
+          - convertBodyTo:
+              type: java.lang.String
+          - convertBodyTo:
+              type: byte[]
+          - convertBodyTo:
+              type: String
+          - setVariable:
+              name: number
+              simple: "${body}"
+          - setBody:
+              constant: "true"
+          - convertBodyTo:
+              type: Boolean
+          - convertBodyTo:
+              type: java.lang.Boolean
+          - setVariable:
+              name: flag
+              simple: "${body}"
+          - doTry:
+              steps:
+                - setBody:
+                    constant: twelve
+                - convertBodyTo:
+                    type: java.lang.Integer
+              doCatch:
+                - exception:
+                    - java.lang.NumberFormatException
+                    - java.lang.IllegalArgumentException
+                  steps:
+                    - setVariable:
+                        name: caught
+                        simple: "${exception.message}"
+              doFinally:
+                steps:
+                  - setProperty:
+                      name: done
+                      constant: "yes"
+          - setBody:
+              constant: "a,b,c"
+          - split:
+              simple: "${body}"
+              steps:
+                - to: "log:every?level=OFF"
+                - toD: "log:every-${body}?level=OFF"
+          - setVariable:
+              name: year
+              simple: "${date:now:yyyy}"
+          - transform:
+              simple: "${variable.who} ${variable.seen} ${variable.number} ${exchangeProperty.done} ${header.XCount} ${variable.flag} ${variable.year}"
+          - to: direct:tail
+          - setBody:
+              constant: never reached
+  - route:
+      from:
+        uri: direct:tail
+        steps:
+          - setBody:
+              simple: "${body} [${variable.caught}]"
+          - stop: {}
+  """
+
+  test "a document with every step, language and convert type a written route may hold" do
+    result = run(settings(@every))
+
+    assert result.status == :cont, inspect(result.error)
+    year = Date.utc_today().year
+
+    assert result.exchange.vars["answer"] =~
+             ~r/\AAda yes 12\.0 yes 3 true #{year} \[.*twelve.*\]\z/
   end
 
   test "every member learns the document on its first call there" do
@@ -280,7 +427,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         Application.get_env(:alternera_plugin_camel, :hosts) ++ [entry]
       )
 
-      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
       assert wait_until(fn ->
                match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-ds"))
@@ -509,7 +656,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         Application.get_env(:alternera_plugin_camel, :hosts) ++ [entry]
       )
 
-      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
 
       assert wait_until(fn ->
                match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-props"))

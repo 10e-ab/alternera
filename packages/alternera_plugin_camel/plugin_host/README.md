@@ -18,18 +18,27 @@ This writes `target/plugin-host.jar` and its dependencies to `target/lib/`.
 
 ### Native image (optional)
 
-With GraalVM CE 25 (`asdf install java graalvm-community-25.0.4.1.1`, or
-`GRAALVM_HOME`), after `mvn package`:
+With GraalVM CE 25 (`asdf install java graalvm-community-25.0.4.1.1`, the
+version in `.graalvm-version`, or `GRAALVM_HOME`), after `mvn package`:
 
 ```bash
 plugin_host/build_native.sh
 ```
 
-This writes `target/plugin-host`; `CamelHost.spec(native: true)` runs it.
-`PLUGIN_HOST_NATIVE=1 mix test test/alternera_proxy/external_plugins/` runs
-the Elixir tests against it. The metadata in `src/main/native-image` was
-recorded by the tracing agent; to record more (a new driver, say), run the
-host on GraalVM's `java` with
+This writes `target/plugin-host`; `HostSpec.spec(native: true)` runs it.
+`PLUGIN_HOST_NATIVE=1` runs the proxy's Camel host tests against it
+(`test/alternera_proxy/plugins/camel_*_test.exs`,
+`test/alternera_proxy/plugin_hosts/`); the database ones need H2 in the
+image, `build_native.sh --with-test-lib` after `mvn package -Ph2`, an image
+for the tests only (they skip without it).
+
+The metadata in `src/main/native-image` was recorded by GraalVM's tracing
+agent. `record_native_metadata.sh` records it again from those tests, each
+host on GraalVM's `java` under the agent (`PLUGIN_HOST_RECORD=1`), and
+merges what they reached into what is there; then rebuild. The written-route
+tests run a document with every step and language a written route may
+hold, and every convert type. To record more (a new
+driver, a bean type of your own), run the host on GraalVM's `java` with
 `-agentlib:native-image-agent=config-merge-dir=src/main/native-image`
 through the new paths, then rebuild. Trade-offs and measurements:
 `docs/EXTERNAL_PLUGINS_RESEARCH.md`, "Start-up".
@@ -106,8 +115,16 @@ the rules do not list (camel-sql autowires the host's one data source:
 name it, `dataSource=#erp`). A
 written route runs with the credentials of what it calls: with `sql` and
 `erp` it runs any statement the `erp` login allows. The full list is in
-the Camel plugin's internals chapter. A native image does not take written
-routes yet.
+the Camel plugin's internals chapter.
+
+A native image takes written routes too, within what it holds: the
+components it was built with, and for `bean_types` only the types it has
+reflection metadata for: `src/main/native-image-kept` registers
+`HikariDataSource` with every setter; add your own type there. The host
+names any other at start, and a step that defines one is refused ("this
+native image has no metadata for the type"); record it (above) or run the
+host on a JVM. Method calls in simple are refused on every host, so nothing a
+written route may hold calls a method by name.
 
 ## Reloading routes
 

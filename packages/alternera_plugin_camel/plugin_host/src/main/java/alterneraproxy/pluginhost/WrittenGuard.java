@@ -194,11 +194,16 @@ final class WrittenGuard {
             FilterDefinition.class, SplitDefinition.class, LogDefinition.class, StopDefinition.class,
             TryDefinition.class, CatchDefinition.class, FinallyDefinition.class);
 
-    /** What {@code convertBodyTo} may convert to: a name by class loads that class. */
+    /**
+     * What {@code convertBodyTo} may convert to: a name by class loads that
+     * class. Each one a converter of the build makes; java.math.BigDecimal
+     * and java.util.List are left out, since text converted to them in some
+     * runs and not in others.
+     */
     static final Set<String> CONVERT_TYPES = Set.of(
             "String", "java.lang.String", "byte[]", "Integer", "java.lang.Integer", "Long",
             "java.lang.Long", "Double", "java.lang.Double", "Boolean", "java.lang.Boolean",
-            "java.util.Map", "java.util.List", "java.math.BigDecimal");
+            "java.util.Map");
 
     private static final Set<String> ROUTE_KEYS = Set.of("id", "description", "from");
     private static final Set<String> FROM_KEYS = Set.of("uri", "steps");

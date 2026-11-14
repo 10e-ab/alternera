@@ -134,7 +134,9 @@ final class WrittenVocabulary {
         types.put("document", document(rules));
         types.put("route", route(definitions));
         types.put("from", from());
-        types.put("bean", bean(beanTypes));
+        // Only the types this host can create (WrittenBeans.type).
+        Map<String, Object> creatable = beanTypes(context, beanTypes);
+        types.put("bean", bean(new java.util.TreeSet<>(creatable.keySet())));
 
         out.put("types", types);
         out.put("steps", steps);
@@ -142,7 +144,7 @@ final class WrittenVocabulary {
         out.put("components", components(context, rules));
         out.put("beans", new java.util.TreeSet<>(rules.beans()));
         out.put("calls", new java.util.TreeSet<>(rules.calls()));
-        out.put("bean_types", beanTypes(context, beanTypes));
+        out.put("bean_types", creatable);
         out.put("simple", SIMPLE);
         return out;
     }
@@ -334,12 +336,12 @@ final class WrittenVocabulary {
         Map<String, Object> out = new TreeMap<>();
         for (String name : names) {
             try {
-                Class<?> type = context.getClassResolver().resolveMandatoryClass(name);
+                Class<?> type = WrittenBeans.type(context, name);
                 Map<String, Object> entry = new LinkedHashMap<>();
                 entry.put("properties", WrittenBeans.settableProperties(type));
                 out.put(name, entry);
-            } catch (ClassNotFoundException e) {
-                System.err.println("plugin host: written routes: bean type " + name + " is not on the class path");
+            } catch (WrittenBeans.Uncreatable e) {
+                // Logged when the host starts (WrittenBeans).
             }
         }
         return out;
