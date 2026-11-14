@@ -70,8 +70,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   variables again. A poll that works ends the count and its backoff. A
   message whose run is retried counts towards `notify_after_failures` too,
   but backs off only from there, so one bad message among good ones does
-  not slow the queue; an ack resets the count, resolves the notification
-  and lifts the pause, a reject leaves it. A message task that crashes
+  not slow the queue; a reject leaves the count. An ack ends it, and so
+  does an empty poll with nothing in flight once every retried message was
+  due back (they left the queue): the notification is resolved and the
+  pause lifted, unless failed polls hold them. A message whose settle
+  failed counts as retried, an ack included. A message task that crashes
   leaves its message unsettled; it comes back when its hold lapses.
 
   A consumer takes an expired lease without waiting: a message the last
@@ -99,6 +102,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   alias AlterneraProxy.Pipelines.Schedules.Verdict
 
   @registry AlterneraProxy.Pipelines.Schedules.Registry
+
+  # What a source's rounding of a delay to its own unit may add (SQS rounds
+  # up to whole seconds).
+  @due_slack_ms 1_000
 
   @doc "The registry runners register in, by schedule id."
   @spec registry() :: atom()
@@ -172,7 +179,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       message_failures_in_row: 0,
       poll_timer: nil,
       reopen?: false,
-      # Releases of what a poll brought back after the runner stopped.
+      # When the last retried message is due back (monotonic ms), or nil.
+      retries_due_at: nil,
+      # Releases of what a poll brought back after the runner stopped
+      # (ref => how many messages).
       releasing: %{}
     }
 
@@ -272,7 +282,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     {:noreply, fill_loops(state)}
   end
 
-  def handle_info(:poll, state), do: {:noreply, fill_consume(%{state | poll_timer: nil})}
+  def handle_info({:poll, token}, %{poll_timer: {_timer, token, _why}} = state),
+    do: {:noreply, fill_consume(%{state | poll_timer: nil})}
+
+  # A poll timer cancelled or replaced after it fired.
+  def handle_info({:poll, _stale}, state), do: {:noreply, state}
 
   def handle_info({ref, result}, %{poll: ref} = state) do
     Process.demonitor(ref, [:flush])
@@ -289,10 +303,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   # A release ended: `Source.settle/2` logged what it could not give back,
   # which comes back when its hold lapses.
-  def handle_info({ref, _released}, %{releasing: releasing} = state)
+  def handle_info({ref, answers}, %{releasing: releasing} = state)
       when is_map_key(releasing, ref) do
     Process.demonitor(ref, [:flush])
-    maybe_finish(%{state | releasing: Map.delete(releasing, ref)})
+    maybe_finish(released(state, ref, answers))
   end
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{releasing: releasing} = state)
@@ -302,7 +316,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         inspect(reason)
     )
 
-    maybe_finish(%{state | releasing: Map.delete(releasing, ref)})
+    maybe_finish(released(state, ref, :crashed))
   end
 
   def handle_info({ref, result}, %{messages: messages} = state)
@@ -573,7 +587,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         reopen(state)
 
       blocked?(state) ->
-        %{state | poll_timer: Process.send_after(self(), :poll, block_left(state))}
+        arm_poll(state, block_left(state), :block)
 
       free <= 0 ->
         state
@@ -615,14 +629,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     state = poll_worked(state)
 
     cond do
-      # Given back at once, which is a retry with no delay: counted as
-      # retried, so what was received adds up. The release runs in a task,
-      # which the runner waits for before it closes the source.
+      # Given back at once, which is a retry with no delay. The release runs
+      # in a task, which the runner waits for before it closes the source,
+      # and counts each message retried, or not settled, as it went
+      # (`released/3`), so what was received adds up.
       state.stopping? ->
-        maybe_finish(%{
-          start_release(state, opened, messages)
-          | pending: State.add_settled(state.pending, :retried, length(messages))
-        })
+        maybe_finish(start_release(state, opened, messages))
 
       messages == [] ->
         {:noreply, after_empty_poll(state)}
@@ -678,13 +690,56 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         Consumer.release(opened, messages)
       end)
 
-    %{state | releasing: Map.put(state.releasing, task.ref, true)}
+    %{state | releasing: Map.put(state.releasing, task.ref, length(messages))}
   end
 
-  defp after_empty_poll(%{schedule: %{idle_delay_ms: delay}} = state) when delay > 0,
-    do: %{state | poll_timer: Process.send_after(self(), :poll, delay)}
+  # A release ended with the source's answers (`Consumer.release/2`), or
+  # crashed (`:crashed`), leaving its messages unsettled.
+  defp released(state, ref, answers) do
+    {count, releasing} = Map.pop!(state.releasing, ref)
 
-  defp after_empty_poll(state), do: fill_consume(state)
+    failed =
+      case answers do
+        :crashed -> count
+        answers -> Enum.count(answers, &match?({_handle, {:error, _type, _text}}, &1))
+      end
+
+    pending =
+      state.pending
+      |> State.add_settled(:retried, count - failed)
+      |> State.add_settled(:settle_failed, failed)
+
+    pending =
+      if failed > 0,
+        do:
+          State.add_consumer_error(
+            pending,
+            "could not release #{failed} of #{count} messages at the stop",
+            DateTime.utc_now()
+          ),
+        else: pending
+
+    %{state | releasing: releasing, pending: pending}
+  end
+
+  # An empty poll also ends retried messages in a row once every retried
+  # message was due back and none is in flight: the ones that kept failing
+  # have left the queue (its redrive moved them on). Before that, one may
+  # just be waiting out its delay.
+  defp after_empty_poll(state) do
+    state =
+      if map_size(state.messages) == 0 and retries_due?(state),
+        do: end_message_failures(state),
+        else: state
+
+    case state do
+      %{schedule: %{idle_delay_ms: delay}} = state when delay > 0 ->
+        arm_poll(state, delay, :idle)
+
+      state ->
+        fill_consume(state)
+    end
+  end
 
   defp start_message(state, message) do
     %{schedule: schedule, source: opened} = state
@@ -694,7 +749,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         Consumer.message(schedule, opened, message)
       end)
 
-    entry = %{at: DateTime.utc_now(), message: message}
+    # Only what a crashed run's result needs (`crashed/1`), not the body.
+    entry = %{at: DateTime.utc_now(), id: message.id, receive_count: message.receive_count}
 
     %{
       state
@@ -718,10 +774,18 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
     state =
       %{state | messages: Map.delete(state.messages, ref), pending: pending}
-      |> after_message(verdict)
+      |> after_message(as_settled(verdict, settled, state.schedule))
 
     if state.stopping?, do: maybe_finish(state), else: {:noreply, fill_consume(state)}
   end
+
+  # What became of the message for the counts in a row: the verdict when it
+  # was settled; else a retry, the message back when its hold lapses,
+  # whatever the run said (an ack that could not delete it included).
+  defp as_settled(verdict, :ok, _schedule), do: verdict
+
+  defp as_settled(_verdict, {:error, _type, _text}, schedule),
+    do: {:retry, Consumer.hold_ms(schedule)}
 
   defp settled_kind(:ack), do: :acked
   defp settled_kind({:retry, _delay}), do: :retried
@@ -735,7 +799,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   # What a message task that crashed leaves: its run failed and its message
   # unsettled, back when its hold lapses.
-  defp crashed(%{at: at, message: message}) do
+  defp crashed(%{at: at, id: id, receive_count: receive_count}) do
     %{
       run: %{
         outcome: :failed,
@@ -743,8 +807,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         duration_ms: DateTime.diff(DateTime.utc_now(), at, :millisecond),
         error: "the run crashed",
         exchange_id: nil,
-        message_id: message.id,
-        receive_count: Map.get(message, :receive_count)
+        message_id: id,
+        receive_count: receive_count
       },
       verdict: {:retry, 0},
       settled: {:error, "crashed", "the message run crashed before it settled"}
@@ -755,10 +819,16 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   # backoff once there are `notify_after_failures` of them, and notify; an
   # ack ends the run and resolves the notification; a reject is the
   # message's fault and leaves the count.
-  defp after_message(state, {:retry, _delay}) do
+  defp after_message(state, {:retry, delay}) do
     n = state.message_failures_in_row + 1
     schedule = state.schedule
-    state = %{state | message_failures_in_row: n}
+    due = now() + delay
+
+    state = %{
+      state
+      | message_failures_in_row: n,
+        retries_due_at: max(state.retries_due_at || due, due)
+    }
 
     if n >= schedule.notify_after_failures do
       over = n - schedule.notify_after_failures
@@ -774,21 +844,47 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     end
   end
 
-  # An ack lifts the pause retried messages put on the polls, unless failed
-  # polls hold one of their own.
-  defp after_message(state, :ack) do
-    paused? = state.message_failures_in_row >= state.schedule.notify_after_failures
-    if paused?, do: resolve(state.schedule)
+  # An ack ends retried messages' run in a row (`end_message_failures/1`).
+  defp after_message(state, :ack), do: end_message_failures(state)
+  defp after_message(state, :reject), do: state
+
+  # Retried messages in a row end (an ack, or an empty poll: the messages
+  # that kept failing have left the queue): the notification they hold is
+  # resolved and their pause lifted, unless failed polls hold one of their
+  # own, which only a poll that works ends (`poll_worked/1`).
+  defp end_message_failures(%{message_failures_in_row: 0} = state), do: state
+
+  defp end_message_failures(state) do
+    threshold = state.schedule.notify_after_failures
+    paused? = state.message_failures_in_row >= threshold
+    polls_failing? = state.failures_in_row >= threshold
+
+    if paused? and not polls_failing?, do: resolve(state.schedule)
     state = %{state | message_failures_in_row: 0}
 
     if paused? and state.failures_in_row == 0, do: unblock(state), else: state
   end
 
-  defp after_message(state, :reject), do: state
+  # Whether every retried message is due back, with the source's rounding
+  # to its own unit to spare.
+  defp retries_due?(%{retries_due_at: nil}), do: true
+  defp retries_due?(%{retries_due_at: at}), do: now() >= at + @due_slack_ms
 
-  defp unblock(state) do
-    if state.poll_timer, do: Process.cancel_timer(state.poll_timer)
+  # Lifts a block: the poll timer that waits it out goes, a timer of an
+  # idle delay stays.
+  defp unblock(%{poll_timer: {timer, _token, :block}} = state) do
+    Process.cancel_timer(timer)
     %{state | blocked_until: nil, poll_timer: nil}
+  end
+
+  defp unblock(state), do: %{state | blocked_until: nil}
+
+  # The next poll in `ms`, for `why` (`:block` or `:idle`). The timer's
+  # message carries a token of its own, so one that fires after it was
+  # cancelled or replaced is told apart (`handle_info({:poll, _}, _)`).
+  defp arm_poll(state, ms, why) do
+    token = make_ref()
+    %{state | poll_timer: {Process.send_after(self(), {:poll, token}, ms), token, why}}
   end
 
   ## Runs

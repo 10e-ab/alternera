@@ -109,11 +109,17 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
     settings = value(changeset, :source_settings) || %{}
 
     cond do
+      value(changeset, :mode) != :consume and not is_nil(source) ->
+        {:error,
+         field: :source, message: "only a consume schedule reads a message source: clear source"}
+
+      value(changeset, :mode) != :consume and settings != %{} ->
+        {:error,
+         field: :source_settings,
+         message: "only a consume schedule has source settings: set source_settings to {}"}
+
       value(changeset, :mode) != :consume ->
-        if is_nil(source) and settings == %{},
-          do: :ok,
-          else:
-            {:error, field: :source, message: "only a consume schedule reads a message source"}
+        :ok
 
       is_nil(source) ->
         {:error, field: :source, message: "a consume schedule needs a source"}

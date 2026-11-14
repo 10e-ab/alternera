@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesSourceTest.CallingSource do
 
   @impl true
   def capabilities(_opts),
-    do: %{max_batch: 10, max_wait_ms: 20_000, max_hold_ms: 43_200_000, delay: :native}
+    do: %{max_batch: 10, max_wait_ms: 20_000, max_hold_ms: 43_200_000}
 
   @impl true
   def open(opts, context) do

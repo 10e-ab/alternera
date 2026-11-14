@@ -162,7 +162,8 @@ acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-schedules-source)
 queue is such a source.
 
 The pipeline gets the message as its call input `message`: its `id`, its
-`body`, the body parsed as `json` when it is a JSON object or array, its
+`body`, the body parsed as `json` when it is a JSON object or array (left
+out when the message would otherwise be too large for an input), its
 `attributes`, how many times it was delivered (`receive_count`) and when
 it was sent (`sent_at`). A pipeline that declares parameters must declare
 `message` as an input, of type json. With **Record runs** on, each run is
@@ -187,7 +188,14 @@ answer, so a pipeline decides with a Fail step: 422 to reject a message,
 503 to try it again.
 
 A message can be delivered more than once (a run whose answer was lost,
-an instance that stopped mid-run), so make the work safe to repeat.
+an instance that stopped mid-run, a delete the queue refused), so make the
+work safe to repeat.
+
+As many messages coming back in a row as **Notify after failures** pause
+the consumer and notify you. A message that is then deleted, or the queue
+running empty once those messages were due back (its dead-letter settings
+moved them on), ends the pause and the notice, unless the queue itself
+cannot be read.
 
 Consume mode is set through the [API](api.md) or the [MCP tools](mcp.md) for now.
 The Schedules tab lists a consume schedule with what it received, acked,

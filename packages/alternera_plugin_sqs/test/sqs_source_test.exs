@@ -164,8 +164,7 @@ defmodule AlterneraProxy.Plugins.SqsSourceTest do
       assert Source.capabilities(opts) == %{
                max_batch: 10,
                max_wait_ms: 20_000,
-               max_hold_ms: 43_200_000,
-               delay: :native
+               max_hold_ms: 43_200_000
              }
     end
   end

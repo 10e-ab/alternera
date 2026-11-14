@@ -89,15 +89,15 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   @typedoc """
   What a source can do: the most messages one `receive/4` brings
   (`max_batch`), the longest it blocks waiting for the first
-  (`max_wait_ms`), the longest it can keep a message from other consumers
-  (`max_hold_ms`), and whether `{:retry, delay}` delays the redelivery at
-  the broker (`:native`) or the broker can only redeliver at once (`:none`).
+  (`max_wait_ms`) and the longest it can keep a message from other
+  consumers (`max_hold_ms`). A source must honour `{:retry, delay}`'s delay
+  at the broker: the proxy's backoff and its floor on a reject rely on it,
+  and a broker that can only redeliver at once cannot be a source.
   """
   @type capabilities :: %{
           required(:max_batch) => pos_integer(),
           required(:max_wait_ms) => pos_integer(),
-          required(:max_hold_ms) => pos_integer(),
-          required(:delay) => :native | :none
+          required(:max_hold_ms) => pos_integer()
         }
 
   @typedoc """
@@ -328,10 +328,10 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   @spec capabilities(module(), term()) :: {:ok, capabilities()} | {:error, String.t()}
   def capabilities(module, opts) do
     case module.capabilities(opts) do
-      %{max_batch: batch, max_wait_ms: wait, max_hold_ms: hold, delay: delay} = capabilities
+      %{max_batch: batch, max_wait_ms: wait, max_hold_ms: hold} = capabilities
       when is_integer(batch) and batch > 0 and is_integer(wait) and wait > 0 and
-             is_integer(hold) and hold > 0 and delay in [:native, :none] ->
-        {:ok, Map.take(capabilities, [:max_batch, :max_wait_ms, :max_hold_ms, :delay])}
+             is_integer(hold) and hold > 0 ->
+        {:ok, Map.take(capabilities, [:max_batch, :max_wait_ms, :max_hold_ms])}
 
       other ->
         {:error, "source_failed", message} = failed(module, :capabilities, inspect(other))

@@ -178,6 +178,18 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
     assert error =~ "body_inspect_max_bytes"
   end
 
+  test "a JSON message that fits only without its json copy runs without json", ctx do
+    schedule =
+      consumer(ctx, [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}])
+
+    cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
+    # The body alone fits; the body and its parsed copy do not.
+    body = Jason.encode!(%{"s" => String.duplicate("x", div(cap * 6, 10))})
+
+    assert %{outcome: :done, status: 200, unfit: false} =
+             MessageRun.run(schedule, message(%{body: body}))
+  end
+
   test "the input holds the message without its handle; json only for an object or array" do
     input = MessageRun.input(message(%{attributes: %{"k" => "v"}}))
 

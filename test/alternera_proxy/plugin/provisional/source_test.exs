@@ -22,8 +22,7 @@ defmodule AlterneraProxy.Plugin.Provisional.SourceTest.Broken do
       answer(:capabilities, %{
         max_batch: 10,
         max_wait_ms: 20_000,
-        max_hold_ms: 60_000,
-        delay: :none
+        max_hold_ms: 60_000
       })
 
   @impl true
@@ -195,8 +194,8 @@ defmodule AlterneraProxy.Plugin.Provisional.SourceTest do
 
   describe "the wrappers" do
     test "capabilities are checked" do
-      assert {:ok, %{delay: :none}} = Source.capabilities(Broken, %{})
-      put(:capabilities, %{max_batch: 0, max_wait_ms: 1, max_hold_ms: 1, delay: :none})
+      assert {:ok, %{max_hold_ms: 60_000}} = Source.capabilities(Broken, %{})
+      put(:capabilities, %{max_batch: 0, max_wait_ms: 1, max_hold_ms: 1})
 
       log =
         capture_log(fn ->

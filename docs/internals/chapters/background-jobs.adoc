@@ -433,11 +433,13 @@ message, so a slow settle never holds the runner. An empty poll waits
 `inputs`: the runner's `callee_inputs/3` resolves a Call step's stored
 rows, then merges its `input_values` over them. The message is `id`,
 `body`, `json` (when the body parses as an object or array),
-`attributes`, `receive_count` and `sent_at`, never its handle. A message
-larger as an input than a variable may be in the tenant
-(`body_inspect_max_bytes`, at least the floor), or one that does not
-encode as JSON, fails at once without an exchange and is marked `unfit`:
-every delivery would fail the same way. The run is recorded under `http://schedules.alternera/<name>/<id>`
+`attributes`, `receive_count` and `sent_at`, never its handle. The size
+cap on a call input (`CallInputs.check_size/2`) is a variable's in the
+tenant (`body_inspect_max_bytes`, at least the floor), and `json` holds
+the body a second time: a message that fits only without it is passed
+with `json` null, logged. One larger than the cap even then, or one that
+does not encode as JSON, fails at once without an exchange and is marked
+`unfit`: every delivery would fail the same way. The run is recorded under `http://schedules.alternera/<name>/<id>`
 (the id percent-encoded), and a `traceparent` among the attributes puts
 it in that trace. It is done only on a 2xx answer.
 
@@ -487,14 +489,30 @@ are none; otherwise it is kept, marked to reopen, and closed once they are
 done, no poll starting before that. A poll that works ends the count and
 its backoff, and resolves the notification unless retried messages hold it.
 A retried run counts towards `notify_after_failures` too but backs off only
-from there, so one bad message among good ones does not slow the queue; an
-ack resets the count, resolves the notification and lifts the pause (unless
-failed polls hold one of their own), a reject leaves it. A message task
-that crashes leaves its message unsettled, back when its hold lapses.
+from there, so one bad message among good ones does not slow the queue; a
+reject leaves the count. An ack ends it: the count starts over, and the
+notification is resolved and the pause lifted unless failed polls hold
+them, which only a poll that works ends. So does an empty poll with no
+message in flight once every retried message was due back (the latest
+delay plus 1 000 ms for a source's rounding): the messages that kept
+failing have left the queue, its redrive moving them on. A message whose
+settle failed counts as retried whatever its run said, an ack included,
+due back when its hold lapses: it was not deleted. A message task that
+crashes leaves its message unsettled, back when its hold lapses. The
+runner keeps of a message in flight only its id and `receive_count`.
+
+The poll timer is armed for a block (`:block`) or an idle delay
+(`:idle`), and its message carries a token of its own: one that fires
+after it was cancelled or replaced is dropped. Lifting a block cancels
+only a block's timer, so an idle delay still holds. A poll task that
+opened the source and then crashes closes it before it ends, since the
+runner learns of a source only from a poll's answer.
 
 A stopping consumer starts no poll, releases at once (`{:retry, 0}`) what
 a poll in flight brings back, in a task the runner waits for as it waits
-for a message run, counting it as retried, lets its message runs end and
+for a message run, counting each message retried, or `settle_failed` with
+a consumer error when the source did not take it back (all of them when
+the task crashed), lets its message runs end and
 settle, and closes the source. An update that changes the
 source, its settings or the proxy user, while the source is open or a
 poll in flight may be opening it, closes the source once nothing is in

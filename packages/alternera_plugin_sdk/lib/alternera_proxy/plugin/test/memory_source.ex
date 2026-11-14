@@ -80,6 +80,15 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
   @spec pending(String.t()) :: [String.t()]
   def pending(name), do: Agent.get(via(name), fn state -> Enum.map(state.messages, & &1.id) end)
 
+  @doc """
+  Takes the message `id` out of the queue as a broker's redrive policy
+  moves one to its dead-letter queue: it is never delivered again.
+  """
+  @spec dead_letter(String.t(), String.t()) :: :ok
+  def dead_letter(name, id),
+    do:
+      Agent.update(via(name), &%{&1 | messages: Enum.reject(&1.messages, fn m -> m.id == id end)})
+
   @doc "Moves the queue's clock on by `ms`."
   @spec advance(String.t(), non_neg_integer()) :: :ok
   def advance(name, ms) when is_integer(ms) and ms >= 0,
@@ -129,8 +138,7 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
     do: %{
       max_batch: 10,
       max_wait_ms: 1_000,
-      max_hold_ms: Map.get(opts, :max_hold_ms, @default_hold_ms),
-      delay: :native
+      max_hold_ms: Map.get(opts, :max_hold_ms, @default_hold_ms)
     }
 
   @impl true

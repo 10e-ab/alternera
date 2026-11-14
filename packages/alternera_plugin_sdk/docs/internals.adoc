@@ -1019,8 +1019,8 @@ callback `Plugin.Host` declares.
   behaviour; `Source.of/1` finds it with `function_exported?/3`, and
   `source?/1` checks that every callback is there. The callbacks are
   `source_schema/0` (fields as `settings_schema/0`'s), `source_init/1`,
-  `capabilities/1` (`max_batch`, `max_wait_ms`, `max_hold_ms`, `delay`
-  `:native` or `:none`), `open/2`, `receive/4` (at most `max`, waiting up to
+  `capabilities/1` (`max_batch`, `max_wait_ms`, `max_hold_ms`; a source
+  must delay a retry at the broker), `open/2`, `receive/4` (at most `max`, waiting up to
   `wait_ms`, each held `hold_ms`), `settle/2` (a list of handle and
   verdict, `:ack`, `{:retry, delay_ms}` or `:reject`) and `close/2`. The
   session `open/2` answers is a handle the later calls take and never hand

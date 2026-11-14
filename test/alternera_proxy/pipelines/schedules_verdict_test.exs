@@ -5,12 +5,12 @@ defmodule AlterneraProxy.Pipelines.SchedulesVerdictTest do
   alias AlterneraProxy.Pipelines.Schedules.Verdict
 
   @schedule %{retry_base_ms: 1_000, retry_max_ms: 60_000}
-  @capabilities %{max_batch: 10, max_wait_ms: 20_000, max_hold_ms: 43_200_000, delay: :native}
+  @capabilities %{max_batch: 10, max_wait_ms: 20_000, max_hold_ms: 43_200_000}
 
   defp run(status, attrs \\ %{}),
     do: Map.merge(%{status: status, retry_after_ms: nil, receive_count: 1}, attrs)
 
-  defp verdict(run), do: run |> Verdict.of(@schedule, @capabilities) |> elem(0)
+  defp verdict(run), do: Verdict.of(run, @schedule, @capabilities)
 
   test "2xx acks, 4xx rejects except 401, 403, 408 and 429, the rest retries" do
     for status <- [200, 201, 204, 299], do: assert(verdict(run(status)) == :ack)
@@ -20,13 +20,8 @@ defmodule AlterneraProxy.Pipelines.SchedulesVerdictTest do
         do: assert(match?({:retry, _delay}, verdict(run(status))), "#{inspect(status)}")
   end
 
-  test "says why" do
-    assert Verdict.of(run(422), @schedule, @capabilities) == {:reject, "422"}
-    assert {_retry, "no answer"} = Verdict.of(run(nil), @schedule, @capabilities)
-  end
-
   test "a message the pipeline cannot take is rejected, whatever came of it" do
-    assert Verdict.of(run(nil, %{unfit: true}), @schedule, @capabilities) == {:reject, "unfit"}
+    assert verdict(run(nil, %{unfit: true})) == :reject
     assert match?({:retry, _delay}, verdict(run(nil, %{unfit: false})))
   end
 

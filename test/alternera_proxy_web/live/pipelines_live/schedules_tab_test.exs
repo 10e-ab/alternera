@@ -552,6 +552,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert has_element?(view, "#p0-schedule-mode-continuous")
       refute has_element?(view, "#p0-schedule-mode-consume")
       refute has_element?(view, "#p0-schedule-consume")
+
+      # A posted mode the form does not offer is ignored, not taken.
+      view
+      |> element("#p0-schedule-form")
+      |> render_change(%{"schedule_form" => %{"mode" => "consume"}})
+
+      assert has_element?(view, "#p0-schedule-mode-continuous")
+      refute has_element?(view, "#p0-schedule-consume")
     end
 
     test "a new schedule's zone is the user's, picked from the settings' list", ctx do

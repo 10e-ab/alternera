@@ -21,9 +21,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   (`Schedules.Verdict`) and the last runs read. A run is `:done` only on a
   2xx answer; any other is `:failed`.
 
-  A message the pipeline could never take, larger as an input than a
-  variable may be in the tenant (`body_inspect_max_bytes`, at least the
-  shipped floor) or not encodable as JSON, fails at once, without an
+  `json` is left out (null) when the message with it would be larger as
+  an input than a variable may be in the tenant (`body_inspect_max_bytes`,
+  at least the shipped floor) and fits without it: it holds the body a
+  second time. A message the pipeline could never take, larger than that
+  even without `json`, or not encodable as JSON, fails at once, without an
   exchange, marked `unfit`, with an error that names the cause: every
   delivery would fail the same way, so the verdict rejects it rather than
   retrying it, and the cause is in the schedule's last runs.
@@ -58,11 +60,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   @doc "Runs `schedule`'s pipeline once for `message` and says how it went."
   @spec run(Schedule.t(), Source.message()) :: result()
   def run(%Schedule{} = schedule, %{id: id} = message) do
-    input = input(message)
-
     result =
-      case fits(input, schedule.tenant_id) do
-        :ok ->
+      case fitted(input(message), schedule.tenant_id) do
+        {:ok, input} ->
           Run.execute(
             schedule,
             &CallHarness.message_caller(&1, schedule.inputs, input, &2),
@@ -135,22 +135,52 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   defp outcome(%{status: status}) when status in 200..299, do: :done
   defp outcome(_result), do: :failed
 
-  defp fits(input, tenant_id) do
+  # The input as it fits the tenant's cap on a variable: whole, else
+  # without `json` (which holds the body a second time, parsed), else not
+  # at all.
+  defp fitted(input, tenant_id) do
     cap = max_bytes(tenant_id)
 
-    case Jason.encode(input) do
-      {:ok, json} when byte_size(json) > cap ->
-        {:error,
-         "the message is #{byte_size(json)} bytes as the input message, over the " <>
-           "#{cap} a variable may hold in the tenant (body_inspect_max_bytes)"}
+    case encoded_size(input) do
+      {:ok, bytes} when bytes <= cap ->
+        {:ok, input}
 
-      {:ok, _json} ->
-        :ok
+      {:ok, bytes} when is_map(input) and not is_nil(:erlang.map_get("json", input)) ->
+        without = Map.put(input, "json", nil)
+
+        case encoded_size(without) do
+          {:ok, smaller} when smaller <= cap ->
+            Logger.warning(
+              "[Schedules.MessageRun] Message #{inspect(input["id"])} is #{bytes} bytes as the " <>
+                "input message with its json, over #{cap}: passed without json"
+            )
+
+            {:ok, without}
+
+          _too_large ->
+            too_large(bytes, cap)
+        end
+
+      {:ok, bytes} ->
+        too_large(bytes, cap)
 
       {:error, error} ->
         {:error, "the message cannot be passed as the input message: #{inspect(error)}"}
     end
   end
+
+  defp encoded_size(input) do
+    case Jason.encode(input) do
+      {:ok, json} -> {:ok, byte_size(json)}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp too_large(bytes, cap),
+    do:
+      {:error,
+       "the message is #{bytes} bytes as the input message, over the " <>
+         "#{cap} a variable may hold in the tenant (body_inspect_max_bytes)"}
 
   # As `Runner` caps a call's inputs.
   defp max_bytes(tenant_id),

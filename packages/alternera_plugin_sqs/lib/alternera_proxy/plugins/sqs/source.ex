@@ -176,8 +176,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
     do: %{
       max_batch: @max_batch,
       max_wait_ms: @max_wait_s * 1000,
-      max_hold_ms: @max_visibility_s * 1000,
-      delay: :native
+      max_hold_ms: @max_visibility_s * 1000
     }
 
   @impl true

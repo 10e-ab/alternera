@@ -133,7 +133,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       result =
         consumer(ctx, work, %{mode: :continuous, source: nil, source_settings: %{"queue" => "x"}})
 
-      assert error_text(result) =~ "only a consume schedule reads a message source"
+      assert error_text(result) =~ "only a consume schedule has source settings"
     end
 
     test "refuses a source that does not exist or settings its plugin refuses", ctx do
@@ -397,6 +397,91 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       stop(pid)
     end
 
+    test "an ack leaves the notification that failing polls hold", ctx do
+      for n <- 1..2, do: MemorySource.push(ctx.queue, "#{n}")
+
+      {schedule, pid} =
+        start(ctx, %{
+          notify_after_failures: 1,
+          max_parallel: 3,
+          idle_delay_ms: 0,
+          backoff_base_ms: 60_000,
+          backoff_max_ms: 60_000
+        })
+
+      assert_receive {:run, _a, run_a}, 5_000
+      assert_receive {:run, _b, run_b}, 5_000
+      # The third slot's next poll fails, and the polls back off a minute.
+      MemorySource.fail_next(ctx.queue, :receive, "unavailable", "the broker is away")
+      wait_until(fn -> runner_state(pid).failures_in_row == 1 end)
+
+      answer(run_a, 500)
+      wait_until(fn -> runner_state(pid).message_failures_in_row == 1 end)
+      answer(run_b, 200)
+      wait_until(fn -> runner_state(pid).message_failures_in_row == 0 end)
+
+      # The polls still fail: only a poll that works resolves it.
+      assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id)
+      assert runner_state(pid).blocked_until != nil
+      stop(pid)
+    end
+
+    test "retried messages that leave the queue end their run once due and polled empty", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+
+      {schedule, pid} =
+        start(ctx, %{notify_after_failures: 1, max_parallel: 1, idle_delay_ms: 0})
+
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 500)
+
+      wait_until(fn ->
+        SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id)
+      end)
+
+      # The queue's redrive moves it on: it never comes back.
+      MemorySource.dead_letter(ctx.queue, id)
+
+      wait_until(fn ->
+        SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id) == nil
+      end)
+
+      assert runner_state(pid).message_failures_in_row == 0
+      stop(pid)
+    end
+
+    test "an ack that could not be settled counts as a retry, not an ack", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+
+      {schedule, pid} =
+        start(ctx, %{
+          notify_after_failures: 1,
+          max_parallel: 1,
+          backoff_base_ms: 60_000,
+          backoff_max_ms: 60_000
+        })
+
+      assert_receive {:run, ^id, run}, 5_000
+      MemorySource.fail_next(ctx.queue, :settle, "connection", "away")
+      answer(run, 200)
+
+      wait_until(fn -> runner_state(pid).message_failures_in_row == 1 end)
+      assert runner_state(pid).blocked_until != nil
+      assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id)
+      stop(pid)
+    end
+
+    test "a poll timer's message that comes after it was replaced starts no poll", ctx do
+      {_schedule, pid} = start(ctx, %{idle_delay_ms: 60_000, max_parallel: 1})
+      wait_until(fn -> match?({_timer, _token, :idle}, runner_state(pid).poll_timer) end)
+      timer = runner_state(pid).poll_timer
+
+      send(pid, {:poll, make_ref()})
+      assert runner_state(pid).poll_timer == timer
+      assert runner_state(pid).poll == nil
+      stop(pid)
+    end
+
     test "a poll that works ends the failures in a row, retried messages or not", ctx do
       id = MemorySource.push(ctx.queue, "x")
       {_schedule, pid} = start(ctx, %{notify_after_failures: 3, max_parallel: 1})
@@ -457,6 +542,29 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       # What it gave back counts as retried, so what was received adds up.
       state = stored(schedule.id)
       assert {state.received, state.acked, state.retried} == {2, 1, 1}
+    end
+
+    test "a release at the stop that fails counts its messages not settled", ctx do
+      id = MemorySource.push(ctx.queue, "first")
+      {schedule, pid} = start(ctx)
+      assert_receive {:run, ^id, run}, 5_000
+      wait_until(fn -> runner_state(pid).poll != nil end)
+      # Only what a crashed run needs is held, never the body.
+      assert [%{id: ^id, receive_count: 1} = entry] = Map.values(runner_state(pid).messages)
+      refute Map.has_key?(entry, :message)
+
+      ref = Process.monitor(pid)
+      Runner.stop(pid)
+      MemorySource.fail_next(ctx.queue, :settle, "connection", "away")
+      _late = MemorySource.push(ctx.queue, "late")
+      wait_until(fn -> runner_state(pid).releasing == %{} and runner_state(pid).poll == nil end)
+
+      answer(run, 200)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+
+      state = stored(schedule.id)
+      assert {state.received, state.acked, state.retried, state.settle_failed} == {2, 1, 0, 1}
+      assert state.last_consumer_error =~ "could not release 1 of 1"
     end
 
     test "an update while the first poll opens the source opens it anew", ctx do

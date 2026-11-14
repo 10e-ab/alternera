@@ -44,24 +44,19 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
 
   @doc """
   The verdict on `run` (`MessageRun.result/0`) for a schedule with
-  `retry_base_ms` and `retry_max_ms`, under a source of `capabilities`,
-  and why, as text.
+  `retry_base_ms` and `retry_max_ms`, under a source of `capabilities`.
   """
-  @spec of(map(), map(), Source.capabilities()) :: {t(), String.t()}
-  def of(%{status: status}, _schedule, _capabilities) when status in 200..299,
-    do: {:ack, "#{status}"}
+  @spec of(map(), map(), Source.capabilities()) :: t()
+  def of(%{status: status}, _schedule, _capabilities) when status in 200..299, do: :ack
 
   # Every delivery of it would fail the same way (`MessageRun`).
-  def of(%{unfit: true}, _schedule, _capabilities), do: {:reject, "unfit"}
+  def of(%{unfit: true}, _schedule, _capabilities), do: :reject
 
   def of(%{status: status}, _schedule, _capabilities)
       when status in 400..499 and status not in [401, 403, 408, 429],
-      do: {:reject, "#{status}"}
+      do: :reject
 
-  def of(run, schedule, capabilities) do
-    reason = if run.status, do: "#{run.status}", else: "no answer"
-    {{:retry, delay(run, schedule, capabilities)}, reason}
-  end
+  def of(run, schedule, capabilities), do: {:retry, delay(run, schedule, capabilities)}
 
   @doc """
   The delay before a message `run` ran comes back, in ms: the answer's

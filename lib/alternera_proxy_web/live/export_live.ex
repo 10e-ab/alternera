@@ -90,8 +90,9 @@ defmodule AlterneraProxyWeb.ExportLive do
          {:ok, tests} <- read_tests(user, tenant.id),
          {:ok, recipes} <- Recipes.list(tenant.id) do
       # Each pipeline with its schedules' documents, whose variables the
-      # selection's manifest lists as the download's does.
-      schedules = Transfer.documents(Enum.map(pipelines, & &1.id), tenant.id)
+      # selection's manifest lists as the download's does. The manifest
+      # reads no proxy user, so their names are not read (`%{}`).
+      schedules = Transfer.documents(Enum.map(pipelines, & &1.id), tenant.id, %{})
 
       pipelines =
         Enum.map(pipelines, &Map.put(&1, :schedules, Map.get(schedules, to_string(&1.id), [])))

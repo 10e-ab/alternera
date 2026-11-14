@@ -17,6 +17,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   raises on a source's account.
   """
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules.MessageRun
   alias AlterneraProxy.Pipelines.Schedules.Source
@@ -42,8 +44,21 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   @spec poll(Schedule.t(), Source.opened() | nil, pos_integer()) :: poll_result()
   def poll(schedule, nil, max) do
     case Source.open(schedule) do
+      # The runner learns of the source only from the answer: a poll that
+      # crashes closes the one it opened, or nothing would.
       {:ok, opened} ->
-        poll(schedule, opened, max)
+        try do
+          poll(schedule, opened, max)
+        catch
+          kind, reason ->
+            Logger.error(
+              "[Schedules.Consumer] Schedule #{schedule.id}'s poll crashed after opening its " <>
+                "source, which is closed: #{Exception.format(kind, reason)}"
+            )
+
+            Source.close(opened, :poll_crashed)
+            :erlang.raise(kind, reason, __STACKTRACE__)
+        end
 
       {:error, type, message} ->
         {:poll_failed, nil, "could not open the source: #{type}: #{message}"}
@@ -72,7 +87,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
       |> MessageRun.run(message)
       |> Map.put(:held_ms, System.monotonic_time(:millisecond) - started)
 
-    {verdict, _reason} = Verdict.of(run, schedule, opened.capabilities)
+    verdict = Verdict.of(run, schedule, opened.capabilities)
     asked = Verdict.settle_as(verdict, run, schedule, opened.capabilities)
 
     settled =
@@ -84,14 +99,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
     %{run: run, verdict: verdict, settled: settled}
   end
 
-  @doc "Gives `messages` back to the source at once; failures are logged by `Source.settle/2`."
-  @spec release(Source.opened(), [map()]) :: :ok
-  def release(_opened, []), do: :ok
+  @doc """
+  Gives `messages` back to the source at once: one answer per message, its
+  failures logged by `Source.settle/2`.
+  """
+  @spec release(Source.opened(), [map()]) :: [{term(), :ok | {:error, String.t(), String.t()}}]
+  def release(_opened, []), do: []
 
-  def release(opened, messages) do
-    Source.settle(opened, Enum.map(messages, &{&1.handle, @release_now}))
-    :ok
-  end
+  def release(opened, messages),
+    do: Source.settle(opened, Enum.map(messages, &{&1.handle, @release_now}))
 
   @doc "Closes `opened`, if there is one."
   @spec close(Source.opened() | nil, term()) :: :ok

@@ -531,6 +531,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
         posted = Map.new(inputs, fn {k, v} -> {k, to_string(v)} end)
         Map.update(acc, "inputs", posted, &Map.merge(&1, posted))
 
+      # A choice takes only a value it offers (`set_choice` is how one is
+      # picked; a posted one is held to the same list).
+      {name, value}, acc when is_map_key(@choices, name) and is_binary(value) ->
+        if Map.has_key?(@choices[name], value), do: Map.put(acc, name, value), else: acc
+
       {name, value}, acc when is_binary(value) ->
         if Map.has_key?(@defaults, name), do: Map.put(acc, name, value), else: acc
 
@@ -869,9 +874,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       assign(assigns,
         form: state.form,
         errors: state.errors,
-        mode: state.form["mode"],
-        consume_source:
-          if(state.form["mode"] == "consume", do: Source.name(state.schedule.source)),
+        mode: to_string(form_mode(state)),
+        consume_source: if(form_mode(state) == :consume, do: Source.name(state.schedule.source)),
         inputs: declared_inputs(state),
         pipeline_suggestions: pipeline_suggestions(state.pipelines),
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
