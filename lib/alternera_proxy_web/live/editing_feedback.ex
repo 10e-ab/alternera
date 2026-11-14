@@ -514,4 +514,33 @@ defmodule AlterneraProxyWeb.EditingFeedback do
   end
 
   def saved_at(_at, _user), do: nil
+
+  @doc """
+  Who saved the document outside the editor (an `Editing.Session`
+  divergence), as the subject of a sentence for this viewer: "You" when
+  the viewer saved it themself on another page, the saver's display name
+  with a capital (an email address as written), "Someone" when unknown.
+  """
+  @spec diverged_saver(map() | nil, map() | nil) :: String.t()
+  def diverged_saver(info, user) do
+    cond do
+      own_save?(info, user) -> "You"
+      is_binary(info[:by]) and info[:by] not in ["", "someone"] -> capitalized(info[:by])
+      true -> "Someone"
+    end
+  end
+
+  @doc "Whether the viewer made the save outside the editor (`diverged_saver/2`)."
+  @spec own_save?(map() | nil, map() | nil) :: boolean()
+  def own_save?(%{by_user_id: id}, %{id: id}) when is_binary(id), do: true
+  def own_save?(_info, _user), do: false
+
+  defp capitalized(name) do
+    if String.contains?(name, "@") do
+      name
+    else
+      {first, rest} = String.split_at(name, 1)
+      String.upcase(first) <> rest
+    end
+  end
 end

@@ -409,7 +409,12 @@ defmodule AlterneraProxyWeb.SearchLive do
     # param OR any of the scalar filter params as a deep link. Expansion params
     # also qualify: they can only exist if the user had results on screen, so
     # re-running the search is what restores the view they navigated away from.
-    deep_link? = deep_link_params?(params, target) || expansion_params?(params)
+    # A link that asks to run (`run=true`, the pipeline executions' Open in
+    # Search with no filter set) lands on results too.
+    deep_link? =
+      deep_link_params?(params, target) || expansion_params?(params) ||
+        params["run"] == "true"
+
     initial_mount? = socket.assigns[:initial_mount]
     skip = (initial_mount? && !deep_link?) || socket.assigns[:skip_search]
 

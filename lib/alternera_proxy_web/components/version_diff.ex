@@ -57,8 +57,10 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
     assigns = assign(assigns, :to, to)
 
     cond do
-      is_binary(from) and is_binary(to) and
-          (String.contains?(from, "\n") or String.contains?(to, "\n")) ->
+      # Text on both sides, or text added or removed: a line diff, the
+      # missing side empty.
+      text_or_nil?(from) and text_or_nil?(to) and
+          (multiline?(from) or multiline?(to)) ->
         render_text_diff(assigns)
 
       is_map(from) or is_map(to) ->
@@ -68,6 +70,29 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
         render_simple_diff(assigns)
     end
   end
+
+  # Text added or removed whole is every line added or removed: a diff
+  # against "" would also mark an empty line as gone.
+  defp text_diff(nil, to), do: whole_lines(to, :added)
+  defp text_diff(from, nil), do: whole_lines(from, :removed)
+  defp text_diff(from, to), do: DiffHelper.numbered_diff(from, to)
+
+  defp whole_lines(text, type) do
+    text
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Enum.map(fn {line, number} ->
+      %{
+        type: type,
+        old: if(type == :removed, do: number),
+        new: if(type == :added, do: number),
+        segments: [{:eq, line}]
+      }
+    end)
+  end
+
+  defp text_or_nil?(value), do: is_nil(value) or is_binary(value)
+  defp multiline?(value), do: is_binary(value) and String.contains?(value, "\n")
 
   defp render_simple_diff(assigns) do
     ~H"""
@@ -84,7 +109,7 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
   end
 
   defp render_text_diff(assigns) do
-    diff_lines = DiffHelper.numbered_diff(to_string(assigns.from), to_string(assigns.to))
+    diff_lines = text_diff(assigns.from, assigns.to)
     assigns = assign(assigns, :diff_lines, diff_lines)
 
     render_diff_lines(assigns)
@@ -153,7 +178,8 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
   defp line_marker(:removed), do: "-"
   defp line_marker(_type), do: ""
 
-  defp format_value(nil), do: "nil"
+  # No value on that side (a field added or removed).
+  defp format_value(nil), do: "(none)"
   defp format_value(val) when is_binary(val), do: val
   defp format_value(val) when is_map(val), do: Jason.encode!(val, pretty: true)
   defp format_value(val) when is_list(val), do: Jason.encode!(val, pretty: true)

@@ -1633,6 +1633,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     params =
       [
         search_type: "pipeline_executions",
+        # Lands on results, filters or none (`SearchLive`'s `run`).
+        run: "true",
         pipeline: filters["pipeline_name"],
         host: filters["host"],
         url: filters["path"],

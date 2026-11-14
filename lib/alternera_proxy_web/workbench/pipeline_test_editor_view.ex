@@ -1099,6 +1099,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   end
 
   # How a call test's call ended (`TestRun`'s observed `call`).
+  defp call_text(%{outcome: :returned, result: result}) when result in [nil, ""],
+    do: "The call returned nothing."
+
   defp call_text(%{outcome: :returned}), do: "The call returned:"
   defp call_text(%{outcome: :answered}), do: "A step of the call answered the request itself."
 

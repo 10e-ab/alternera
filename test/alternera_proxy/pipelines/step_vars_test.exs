@@ -425,4 +425,80 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       refute StepVars.shown(%{"p" => "abc"}, ctx.tenant.id, ctx.tenant.id, marks)["p"] == "abc"
     end
   end
+
+  describe "what a template read, as shown" do
+    setup %{tenant: tenant} do
+      tenant =
+        tenant
+        |> Ash.Changeset.for_update(:update, %{mask_query_params: ["key"]}, authorize?: false)
+        |> Ash.update!(authorize?: false)
+
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      {:ok, tenant: tenant}
+    end
+
+    test "a header read at a path inside all the headers is masked as that header", ctx do
+      t = ctx.tenant.id
+      assert StepVars.shown_read("t-1", "*", ["token"], "h", t, t) != "t-1"
+      assert StepVars.shown_read("ok", "*", ["other"], "h", t, t) == "ok"
+
+      whole = StepVars.shown_read(~s({"token":"t-1","other":"ok"}), "*", [], "h", t, t)
+      refute whole =~ "t-1"
+      assert whole =~ "ok"
+
+      assert StepVars.shown_read("t-1", "*", ["token"], "h", t, :unmasked) == "t-1"
+    end
+
+    test "a header mark, a secret mark and a masked name each mask what was read", ctx do
+      t = ctx.tenant.id
+      assert StepVars.shown_read("v", "token", ["a", "b"], "x", t, t) != "v"
+
+      assert StepVars.shown_read("v", StepVars.secret_mark(), [], "x", t, t) ==
+               StepVars.secret_placeholder()
+
+      assert StepVars.shown_read("v", nil, ["a"], "token", t, t) != "v"
+      assert StepVars.shown_read("v", nil, ["a"], nil, t, t) == "v"
+      assert StepVars.shown_read("", "token", [], "x", t, t) == ""
+    end
+
+    test "a failed call's headers, URL and query parameters are masked", ctx do
+      t = ctx.tenant.id
+      assert StepVars.shown_error_read("t-1", ["headers", "token"], t, t) != "t-1"
+      assert StepVars.shown_error_read("v", ["query", "key"], t, t) != "v"
+      refute StepVars.shown_error_read("https://a.test/x?key=k-1", ["url"], t, t) =~ "k-1"
+
+      whole =
+        StepVars.shown_error_read(
+          Jason.encode!(%{
+            "url" => "https://a.test/x?key=k-1",
+            "query" => %{"key" => "k-1", "page" => "2"},
+            "headers" => %{"token" => "t-1", "accept" => "json"}
+          }),
+          [],
+          t,
+          t
+        )
+
+      refute whole =~ "k-1"
+      refute whole =~ "t-1"
+      assert whole =~ "json"
+      assert whole =~ ~s("page":"2")
+    end
+
+    test "step_output_marks/1 marks every step's headers, header outputs and secret value" do
+      result = %{
+        request_outcomes: [
+          %{id: "copy", summary: %{header_outputs: %{"body" => "token"}}},
+          %{id: "read", summary: %{secret_outputs: true}, calls: [%{id: "inner", summary: %{}}]}
+        ]
+      }
+
+      marks = StepVars.step_output_marks(result)
+      assert marks["steps.copy.body"] == "token"
+      assert marks["steps.copy.headers"] == "*"
+      assert marks["steps.read.value"] == StepVars.secret_mark()
+      assert marks["steps.inner.headers"] == "*"
+      refute Map.has_key?(marks, "steps.copy.value")
+    end
+  end
 end

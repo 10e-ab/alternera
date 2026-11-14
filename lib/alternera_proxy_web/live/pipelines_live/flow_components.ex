@@ -32,6 +32,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
+  alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
@@ -2005,7 +2006,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       class="flex flex-wrap items-center gap-2 border-b border-gray-200 border-l-4 border-l-amber-500 bg-white px-3 py-1.5 text-xs text-gray-800 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-100"
     >
       <span class="flex-1">
-        {saved_by(@diverged[:by])} saved this pipeline after you started editing. Your changes are not saved yet.
+        {EditingFeedback.diverged_saver(@diverged, @current_user)} saved this pipeline{if EditingFeedback.own_save?(
+                                                                                            @diverged,
+                                                                                            @current_user
+                                                                                          ),
+                                                                                          do:
+                                                                                            " on another page"} after you started editing. Your changes are not saved yet.
       </span>
       <button
         :if={FlowParallel.available?(@state)}
@@ -2018,6 +2024,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       >
         Take theirs or overwrite
       </button>
+      <span :if={not FlowParallel.available?(@state)} class="text-gray-500 dark:text-gray-400">
+        Leave this view to take theirs or overwrite.
+      </span>
     </div>
     <div
       :if={
@@ -2067,15 +2076,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   defp notice_text({_kind, text}), do: text
-
-  # Who saved, at the start of a sentence: the session says "someone" when
-  # it does not know.
-  defp saved_by(name) when is_binary(name) and name != "" do
-    {first, rest} = String.split_at(name, 1)
-    String.upcase(first) <> rest
-  end
-
-  defp saved_by(_unknown), do: "Someone"
 
   # A pipeline drawn inside the wrappers: its three sections, its On error
   # under them when it has any, the next pipeline inside its Continue.

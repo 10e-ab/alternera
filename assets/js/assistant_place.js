@@ -222,18 +222,27 @@ function idsOf(target) {
 }
 
 // The place `target` is in, or null when there is nothing to say.
+// The crumbs a place keeps, outermost first: each name once, where it
+// first stands (a page titled Pipelines whose filter panel is headed
+// Pipelines reads "Pipelines › Executions", not "Pipelines › Executions ›
+// Pipelines"); the page's or tab's title (`root`) first, always, then the
+// innermost that fit.
+export function keptCrumbs(crumbs, root) {
+  const inner = crumbs.filter(
+    (c, i, all) => c.t !== root && all.findIndex((d) => d.t === c.t) === i,
+  );
+
+  return root
+    ? [{ t: root, p: false }, ...inner.slice(-(CRUMBS_MAX - 1))]
+    : inner.slice(-CRUMBS_MAX);
+}
+
 function placeOf(target) {
   if (!(target instanceof Element) || target === document.body) return null;
   const stop = target.closest("[data-workbench-item]");
 
-  // Neighbours that say the same thing once; the page's or tab's title
-  // first, always, then the innermost that fit.
   const { crumbs, region } = crumbsOf(target, stop);
-  const inner = crumbs.filter((c, i, all) => i === 0 || c.t !== all[i - 1].t);
-  const root = rootCrumb(target);
-  const kept = root
-    ? [{ t: root, p: false }, ...inner.filter((c, i) => i > 0 || c.t !== root).slice(-(CRUMBS_MAX - 1))]
-    : inner.slice(-CRUMBS_MAX);
+  const kept = keptCrumbs(crumbs, rootCrumb(target));
 
   const control = target.closest(CONTROL);
   const fieldText = control && control.type !== "hidden" ? fieldName(control) : "";

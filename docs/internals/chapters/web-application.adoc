@@ -601,6 +601,10 @@ API key's name when the version row has one, else its user. The
 pipeline and test resources record that name with a paper-trail
 `metadata :api_key_name` column, which `PaperTrail.ApiKeyMetadata` fills
 in a before-action hook from the actor's key (`ApiKey.from_actor/1`).
+`info.by_user_id` is that user's id, none for a key's save, so that
+`EditingFeedback.diverged_saver/2` names the viewer's own save on another
+page "You" in the editor's notice and the flow's diverged row; a
+divergence read back from the draft row (`diverged_by`) has no id.
 `resolve_divergence/3` is *Take theirs* (rebase on
 the stored pipeline) or *Overwrite* (commit with the base check skipped).
 
@@ -914,16 +918,32 @@ gave on the preview exchange. `Runner.Prepare.templates/1` lists the
 strings of a step's settings with a `${` or `{{` in them, each once, at
 most 64 and each at most 4,096 bytes long (a longer one is taken for a
 source), on the prepared step as `templates`. Under `trace_steps?`,
-`Runner`'s `traced_templates/2` resolves each with `Template.resolve/3`
-against the view the step starts with (`head_view/2` or `body_view/2`,
-with the tenant's variables of the pipeline's environment and no
-exchange token, so a secret stays the reference as written) and puts
-`%{text, parts}` or `%{error}` on the trace; `parts` are the values each
-`${var.…}`, `${context.…}` and `${input.…}` reference gave. A step that
-runs in two phases resolves them in each. `Preview.mask/3` turns them
-into the outcome's `templates`, `{:ok, text}` or `{:error, message}`: each
-part replaced by itself as `StepVars.shown/4` shows that name, then the
-whole text through `DataMasker.shown_body/3`. `FlowState.template_values/2`
+`Runner`'s `traced_templates/2` cuts each at its `${…}` references and
+resolves every piece on its own with `Template.resolve/3` against the
+view the step starts with (`head_view/2` or `body_view/2`, with the
+tenant's variables of the pipeline's environment and no exchange token,
+so a secret stays the reference as written), and puts `%{pieces}` or
+`%{error}` on the trace. A `${var.…}`, `${context.…}`, `${input.…}`,
+`${steps.<id>.<output>…}`, `${error.outputs.…}` or
+`${error.request|response|answer…}` piece is kept as `%{namespace, name,
+segments, value}`, `segments` the path it took inside the value; any
+other piece is its text. A step that runs in two phases resolves them in each.
+`Preview.mask/3` turns them into the outcome's `templates`, `{:ok, text}`
+or `{:error, message}`: each kept piece through `StepVars.shown_read/6`,
+which masks the part a path read as the whole value is masked (under all
+the headers, `"*"`, an object key by key and a single value as the header
+its last segment names; under one header's mark, as that header; a
+secret store value as the placeholder) and a variable, context name or
+input by its name too; a failed step's selected value as the variable
+it would have written, and its call or answer through
+`StepVars.shown_error_read/4` (headers as headers, the URL and query
+parameters as the exchange's). A step output's marks come from
+`StepVars.step_output_marks/1` over the whole result (`headers` is all
+the headers, `header_outputs`, `secret_outputs`). The pieces are joined,
+then the whole text goes through `DataMasker.shown_body/3`. Masking a
+piece where it was read, instead of replacing its value in the text,
+leaves the same characters elsewhere in the template alone.
+`FlowState.template_values/2`
 merges a step's phases, a value over a refusal, each cut at 2,000
 characters, and `FlowStepEditor` puts them on its form as
 `data-template-values`. The `TemplateValues` hook
@@ -1583,10 +1603,13 @@ since and reads the flow again (`refresh/2`). When the save is of this
 pipeline, made from another page than this one (the meta's `origin`),
 and the flow now draws the saved version, with no unsaved changes in
 front of it, an `edit_notice` says who saved it: "The assistant" for
-`via: :assistant`, else the actor's name. A draft with unsaved changes
+`via: :assistant`, "You … on another page" when the actor is the viewer,
+else the actor's name (a display name with a capital first letter, an
+email address as written). A draft with unsaved changes
 stays on its base; the edit bar names who saved and offers *Take theirs
 or overwrite*, which turns to Parallel, where the editor asks
-(`Editor.Heading.notices/1`). A flow
+(`Editor.Heading.notices/1`); where Parallel is not offered (As
+recorded, a past revision) the bar says to leave the view instead. A flow
 opened at an earlier revision (`?revision=` on the page,
 `"pipeline-flow:<id>?revision=<n>"` in the Workbench, a tab of its own;
 `FlowState.read_revision/5`) draws the version that holds it and

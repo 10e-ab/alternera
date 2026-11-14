@@ -171,6 +171,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
@@ -3585,12 +3586,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # What each template the step's settings hold (`templates`,
   # `Runner.Prepare.templates/1`) gives against the view the step starts
-  # with, for the flow's editor to show on hover: `%{template => %{text,
-  # parts}}`, `parts` the value each named reference in it gave
-  # (`{namespace, name, value}`) for `Pipelines.Preview` to mask as that
-  # variable, context name or input; `%{error: message}` for one that does
-  # not resolve. Text only, never the view. A tenant variable resolves in
-  # the step's environment, a secret as its reference, as written.
+  # with, for the flow's editor to show on hover: `%{template => %{pieces:
+  # [...]}}`, the template cut at each `${…}` and every piece resolved on
+  # its own. A reference to a variable, context name, input, step output,
+  # failed step's selected value or failed call (`reference_root/1`) is
+  # kept as `%{namespace, name, segments, value}` (`name` a step's
+  # `<id>.<output>`, `segments` the path inside it) for `Pipelines.Preview`
+  # to mask as what it read, at that path; any other piece is its text.
+  # `%{error: message}` for a template that does not resolve. Text only,
+  # never the view. A tenant variable resolves in the step's environment,
+  # a secret as its reference, as written.
   defp traced_templates(step, frame) do
     case Map.get(step, :templates) do
       [_ | _] = templates ->
@@ -3602,14 +3607,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  @named_reference ~r/\$\{(var|context|input)\.([^}.]+)[^}]*\}/
+  @template_reference ~r/\$\{[^}]*\}/
+  @named_reference ~r/\A\$\{(var|context|input)\.([^}.]+)(?:\.([^}]*))?\}\z/
+  @step_output_reference StepOutputs.template()
+  @error_output_reference ~r/\A\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}\z/
+  @error_message_reference ~r/\A\$\{error\.(request|response|answer)(?:\.([^}]*))?\}\z/
 
   defp traced_template(template, view) do
-    parts =
-      for [reference, namespace, name] <- Regex.scan(@named_reference, template),
-          do: {namespace, name, Template.resolve(reference, view)}
+    pieces =
+      @template_reference
+      |> Regex.split(template, include_captures: true, trim: true)
+      |> Enum.map(&traced_piece(&1, view))
 
-    %{text: Template.resolve(template, view), parts: parts}
+    %{pieces: pieces}
   rescue
     error in UnresolvedVariableError ->
       %{error: Exception.message(error)}
@@ -3620,6 +3630,47 @@ defmodule AlterneraProxy.Pipelines.Runner do
       )
 
       %{error: Exception.message(error)}
+  end
+
+  defp traced_piece("${" <> _rest = reference, view) do
+    value = Template.resolve(reference, view)
+
+    case reference_root(reference) do
+      {namespace, name, path} ->
+        %{namespace: namespace, name: name, segments: JsonPath.segments(path), value: value}
+
+      nil ->
+        value
+    end
+  end
+
+  defp traced_piece(text, view), do: Template.resolve(text, view)
+
+  # The value a reference reads and the path it takes inside it:
+  # `{namespace, name, path}`, nil for a reference that reads nothing a
+  # viewer may see masked. `error_output` is a value a failed step's To row
+  # selected, named like the variable it would have written; `error` is
+  # the failed step's call (`request`, `response`) or the answer it gave.
+  defp reference_root(reference) do
+    Enum.find_value(
+      [
+        {@named_reference, fn [namespace, name | path] -> {namespace, name, path} end},
+        {@step_output_reference,
+         fn [id, output | path] -> {"steps", "#{id}.#{output}", path} end},
+        {@error_output_reference, fn [name] -> {"error_output", name, []} end},
+        {@error_message_reference, fn [message | path] -> {"error", message, path} end}
+      ],
+      fn {pattern, root} ->
+        case Regex.run(pattern, reference, capture: :all_but_first) do
+          nil ->
+            nil
+
+          captures ->
+            {namespace, name, path} = root.(captures)
+            {namespace, name, List.first(path, "")}
+        end
+      end
+    )
   end
 
   defp template_view(frame) do
@@ -3867,7 +3918,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     else
       case CacheKey.resolve(node.key, key_data(node, frame, tenant)) do
         :unresolved ->
-          Store.count_bypass(store_tenant, ref)
+          unless cache_dry_run?(node, frame), do: Store.count_bypass(store_tenant, ref)
           cache_decided(node, frame, {:bypass, "key_unresolved"}, %{key: nil})
 
         {:ok, key} ->
@@ -3881,22 +3932,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp look_up(node, frame, target) do
-    dry_run? =
-      store_dry_run?(
-        frame.ex,
-        Map.get(frame.ex, :dry_run?) == true or Map.get(node, :dry_run?) == true
-      )
+    dry_run? = cache_dry_run?(node, frame)
 
     if node.skip_lookup_when != [] and
          Matcher.node_matches?(node.skip_lookup_when, subject(frame)) do
-      Store.count_bypass(target.tenant, target.ref)
-      fill = new_fill(target, nil, "bypass", "skip_lookup")
-
-      if dry_run?,
-        do: dry_bypass(node, frame, target),
-        else: cache_decided(node, frame, {:fill, fill}, target)
+      if dry_run? do
+        dry_bypass(node, frame, target)
+      else
+        Store.count_bypass(target.tenant, target.ref)
+        fill = new_fill(target, nil, "bypass", "skip_lookup")
+        cache_decided(node, frame, {:fill, fill}, target)
+      end
     else
-      case Store.lookup(target.tenant, target.ref, target.entry_key) do
+      case read_cache_entry(dry_run?, target) do
         {:ok, %{kind: :cache} = entry} ->
           cache_decided(node, frame, {:hit, entry}, target)
 
@@ -3908,6 +3956,22 @@ defmodule AlterneraProxy.Pipelines.Runner do
       end
     end
   end
+
+  defp cache_dry_run?(node, frame),
+    do:
+      store_dry_run?(
+        frame.ex,
+        Map.get(frame.ex, :dry_run?) == true or Map.get(node, :dry_run?) == true
+      )
+
+  # A dry run reads the entry as a viewer does (`Store.peek/3`): it counts
+  # no hit, miss or bypass and does not mark the entry read, so a preview
+  # leaves the store's counters and eviction order as the traffic left them.
+  defp read_cache_entry(true, target),
+    do: Store.peek(target.tenant, target.ref, target.entry_key)
+
+  defp read_cache_entry(false, target),
+    do: Store.lookup(target.tenant, target.ref, target.entry_key)
 
   # A dry run (a preview, the match tester) reads real entries, but never
   # writes one nor leads a flight others would wait on (FR-047).
@@ -7840,22 +7904,39 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp callee_needs?(_step, _phase, depth) when depth >= @max_call_depth, do: false
 
   defp callee_needs?(step, phase, depth) do
-    with tenant_id when is_binary(tenant_id) <-
-           step
-           |> Map.get(:contexts, %{})
-           |> Map.values()
-           |> Enum.find_value(&Map.get(&1, :tenant_id)),
-         {:ok, callee} <- CallTargets.fetch(tenant_id, call_target(step)) do
-      Process.put(:runner_needs_depth, depth + 1)
+    case needs_callee(step) do
+      {:ok, callee} ->
+        Process.put(:runner_needs_depth, depth + 1)
 
-      try do
-        needs_phase?([callee], phase)
-      after
-        Process.put(:runner_needs_depth, depth)
-      end
-    else
-      _ -> false
+        try do
+          # The nodes a call runs (`callee_nodes/2`), not the callee's own
+          # flow: in a call its Implementation is on the caller's side, so
+          # a step that writes the response there writes the request body
+          # here and asks for that phase.
+          callee
+          |> callee_nodes(phase_side(phase))
+          |> Node.steps_in()
+          |> Enum.any?(&asks_for?(&1, phase))
+        after
+          Process.put(:runner_needs_depth, depth)
+        end
+
+      :error ->
+        false
     end
+  end
+
+  # The pipeline a call runs, for the phases it asks for: the one the step
+  # carries (`CallHarness`: a call test's or a preview's pipeline, which
+  # need not be stored), else the tenant's.
+  defp needs_callee(%{opts: %{callee: %{} = callee}}), do: {:ok, callee}
+
+  defp needs_callee(step) do
+    step
+    |> Map.get(:contexts, %{})
+    |> Map.values()
+    |> Enum.find_value(&Map.get(&1, :tenant_id))
+    |> CallTargets.fetch(call_target(step))
   end
 
   defp log_failure(step, frame, %Error{} = error),

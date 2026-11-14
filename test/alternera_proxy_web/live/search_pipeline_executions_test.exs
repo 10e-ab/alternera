@@ -102,6 +102,12 @@ defmodule AlterneraProxyWeb.SearchPipelineExecutionsTest do
     assert html =~ "rev 4"
   end
 
+  test "a link with no filter that asks to run lands on results", ctx do
+    # The pipeline executions' Open in Search (`run=true`).
+    {:ok, view, _html} = live(log_in_user(ctx.conn, ctx.user), @type_path <> "&run=true")
+    await(view, &(&1 =~ "login-beta.example.test"))
+  end
+
   test "the Pipeline filter matches names, with alternatives", ctx do
     {:ok, view, _html} =
       live(log_in_user(ctx.conn, ctx.user), @type_path <> "&pipeline=AUTH")

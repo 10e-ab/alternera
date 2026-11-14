@@ -323,10 +323,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       |> render_change(%{"_target" => ["pipeline", "name"], "pipeline" => %{"name" => name}})
     end
 
-    defp save_elsewhere(ctx, description) do
+    defp save_elsewhere(ctx, description, actor \\ nil) do
       ctx.pipeline
       |> Ash.Changeset.for_update(:update, %{description: description})
-      |> Ash.update!(actor: ctx.user)
+      |> Ash.update!(actor: actor || other_editor(ctx))
+    end
+
+    defp other_editor(ctx) do
+      create_user(%{
+        email: "other-editor-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: ctx.tenant.id,
+        role: :tenant_admin
+      })
     end
 
     # The draft's follow, then the flow's own (`schedule_follow/1`).
@@ -348,10 +356,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       save_elsewhere(ctx, "Saved by an agent")
       settle(view)
 
+      # Named by the address as written, with no capital forced on it.
       assert has_element?(
                view,
                "#{flow}-edit-inline-notice",
-               "saved this pipeline: this is the saved"
+               ~r/other-editor-\d+@example\.com saved this pipeline: this is the saved/
              )
 
       assert has_element?(view, "#{flow}-edit-changes", "No unsaved changes")
@@ -360,6 +369,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
       assert view |> element("#{flow}-pipeline-form textarea") |> render() =~
                "Saved by an agent"
+    end
+
+    test "the user's own save on another page says so", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+
+      save_elsewhere(ctx, "Saved in another tab", ctx.user)
+      settle(view)
+
+      assert has_element?(
+               view,
+               "#{flow}-edit-inline-notice",
+               "You saved this pipeline on another page"
+             )
     end
 
     test "with unsaved changes, the edit bar says so and leads to the question", ctx do
@@ -371,10 +394,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       save_elsewhere(ctx, "Saved by an agent")
       settle(view)
 
-      assert has_element?(view, "#{flow}-edit-diverged", "saved this pipeline")
+      assert has_element?(
+               view,
+               "#{flow}-edit-diverged",
+               ~r/other-editor-\d+@example\.com saved this pipeline after/
+             )
+
       assert has_element?(view, "#{flow}-edit-diverged-resolve")
       assert draft_document(ctx.key)["name"] == "Renamed"
       refute has_element?(view, "#{flow}-edit-notice")
+    end
+
+    test "with unsaved changes, the user's own save on another page says You", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+      rename(view, flow, "Renamed")
+
+      save_elsewhere(ctx, "Saved in another tab", ctx.user)
+      settle(view)
+
+      assert has_element?(
+               view,
+               "#{flow}-edit-diverged",
+               "You saved this pipeline on another page after you started editing"
+             )
     end
 
     test "out of edit mode, with no draft, the flow reads the saved pipeline", ctx do

@@ -206,7 +206,8 @@ defmodule AlterneraProxy.Pipelines.ConnectExchangeTest do
       :ok = make_old(pipeline, source_exchange_id: Ecto.UUID.dump!(gone))
       before = copy(pipeline).linked_exchange_snapshot
 
-      ExchangeCopyRefresh.run()
+      # Not selected: no read, no warning, nothing counted, on every start.
+      assert %{refreshed: 0, failed: 0} = ExchangeCopyRefresh.run()
 
       stored = copy(pipeline)
       assert stored.source_exchange_id == gone

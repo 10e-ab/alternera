@@ -309,7 +309,11 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # How the call ended: `:failed` with its error, `:answered` when a step
   # of it answered the request itself (Respond), else `:returned` with its
   # result, which the harness made the response body (JSON decoded when it
-  # is JSON).
+  # is JSON). A call that returned nothing leaves the harness's To row
+  # nothing to write, and the harness, whose Implementation is the call
+  # alone, then fails `no_response` (a callee's own steps never do: a call
+  # skips the pivot). That is the call returning nil, not its result: the
+  # error answer is the harness's.
   defp call(run, request) do
     outcomes =
       for pipeline <- Map.get(run, :applied) || [],
@@ -330,6 +334,9 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       # The caller's own answer (`own`) is the result it made the body.
       match?(%{status: :respond}, stop) and Map.get(stop, :own) != true ->
         %{outcome: :answered, result: nil, error: nil}
+
+      match?(%{status: :error, error: %{type: "no_response"}}, stop) ->
+        %{outcome: :returned, result: nil, error: nil}
 
       true ->
         body = get_in(run, [:response, :body]) || ""

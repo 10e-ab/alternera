@@ -2882,7 +2882,8 @@ its draft.
 If the pipeline is saved somewhere else while you edit it (an import, an
 assistant using the MCP tools, the JSON:API, a version restore), the
 editor says so at once under **Saved outside this editor**, with who
-saved it and when (an assistant's save names its API key), and refuses
+saved it and when (an assistant's save names its API key; your own save
+on another page reads "You saved this pipeline on another page"), and refuses
 to save until you choose, each asked once more:
 
 - **Take theirs** drops your unsaved changes and loads the pipeline as it
@@ -4427,8 +4428,8 @@ points to [Search](app:/search) for older history; a query over five
 seconds is abandoned with a message.
 
 **Open in Search** takes the filters and the range to the Search page's
-[**Pipeline Executions**](search.md#pipeline-executions) type, which
-searches the whole history and charts the executions per pipeline:
+[**Pipeline Executions**](search.md#pipeline-executions) type and runs
+the search there, which searches the whole history and charts the executions per pipeline:
 succeeded and failed per bucket, the time in each pipeline's own steps,
 and the response time of the exchanges they ran on.
 

@@ -1383,7 +1383,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
     # header too, wherever it shows (`StepVars.header_marks/1`); `extra_marks`
     # are those of the steps the preview did not run (the recorded
     # pipelines', `PreviewInputs`' `marks`), for the variables they wrote.
-    marks = Map.merge(extra_marks, StepVars.header_marks(result))
+    # A step's outputs carry marks of their own, keyed `steps.<id>.<output>`
+    # (`StepVars.step_output_marks/1`), for what a template read of them.
+    marks =
+      extra_marks
+      |> Map.merge(StepVars.header_marks(result))
+      |> Map.merge(StepVars.step_output_marks(result))
 
     result
     |> Map.delete(:played)
@@ -2849,10 +2854,14 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   # What the step's templates gave (`Runner`'s `traced_templates/2`), as
   # `templates`, `%{template => {:ok, text} | {:error, message}}`, the text
-  # shown as the variables and inputs it read are: each value a named
-  # reference gave is put in masked as that variable, context name or input
-  # (`StepVars.shown/4`, by its name and the header it came from), then the
-  # whole text as a body is (`DataMasker.shown_body/3`).
+  # shown as the values it read are: the piece each reference to a
+  # variable, context name, input or step output gave is masked as that
+  # part of the value is, at the path the reference took
+  # (`StepVars.shown_read/6`: by the header it came from, a step output by
+  # its marks, `StepVars.step_output_marks/1`, and a variable, context name
+  # or input by its name too), then the whole text as a body is
+  # (`DataMasker.shown_body/3`). The pieces are joined after masking, so a
+  # masked value is masked where it was read and nowhere else.
   defp put_templates(outcome, %{} = templates, tenant_id, scope, marks)
        when map_size(templates) > 0 do
     Map.put(
@@ -2866,21 +2875,52 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   defp put_templates(outcome, _templates, _tenant_id, _scope, _marks), do: outcome
 
-  defp shown_template(%{text: text, parts: parts}, tenant_id, scope, marks) do
-    masked =
-      Enum.reduce(parts, text, fn {namespace, name, value}, text ->
-        marks = if namespace == "context", do: StepVars.context_marks(marks), else: marks
-        shown = Map.fetch!(StepVars.shown(%{name => value}, tenant_id, scope, marks), name)
-
-        if shown != value and value != "",
-          do: String.replace(text, value, shown),
-          else: text
+  defp shown_template(%{pieces: pieces}, tenant_id, scope, marks) do
+    text =
+      Enum.map_join(pieces, fn
+        text when is_binary(text) -> text
+        read -> shown_read(read, tenant_id, scope, marks)
       end)
 
-    {:ok, DataMasker.shown_body(masked, tenant_id, scope)}
+    {:ok, DataMasker.shown_body(text, tenant_id, scope)}
   end
 
   defp shown_template(%{error: message}, _tenant_id, _scope, _marks), do: {:error, message}
+
+  defp shown_read(%{namespace: "steps"} = read, tenant_id, scope, marks),
+    do:
+      StepVars.shown_read(
+        read.value,
+        Map.get(marks, "steps." <> read.name),
+        read.segments,
+        nil,
+        tenant_id,
+        scope
+      )
+
+  defp shown_read(
+         %{namespace: "error", segments: segments, value: value},
+         tenant_id,
+         scope,
+         _marks
+       ),
+       do: StepVars.shown_error_read(value, segments, tenant_id, scope)
+
+  defp shown_read(%{namespace: "error_output", name: name} = read, tenant_id, scope, marks),
+    do: StepVars.shown_read(read.value, Map.get(marks, name), [], name, tenant_id, scope)
+
+  defp shown_read(%{namespace: namespace, name: name} = read, tenant_id, scope, marks) do
+    mark = if namespace == "context", do: "context." <> name, else: name
+
+    StepVars.shown_read(
+      read.value,
+      Map.get(marks, mark),
+      read.segments,
+      name,
+      tenant_id,
+      scope
+    )
+  end
 
   defp step_changes(
          %{phase: :request, before: %{msg: %{} = before}, after: after_view},
