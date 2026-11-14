@@ -277,6 +277,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   end
 
   # The pipelines whose steps (not descriptions) hold `text`.
+  # Sorted: the pipelines come back in no set order.
   defp steps_naming(ctx, text) do
     for pipeline <- tenant_pipelines(ctx),
         steps =
@@ -284,8 +285,10 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
             Flow.keys(),
             &Flow.get(pipeline, &1)
           ),
-        inspect(steps, limit: :infinity, printable_limit: :infinity) =~ text,
-        do: pipeline.name
+        inspect(steps, limit: :infinity, printable_limit: :infinity) =~ text do
+      pipeline.name
+    end
+    |> Enum.sort()
   end
 
   defp all_step_ids(pipeline) do
