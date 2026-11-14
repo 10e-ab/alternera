@@ -103,9 +103,10 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   today's value), `range` (`{min, max}`, inclusive) or `item`, which is
   `:string`, the objects of a list told apart by one key,
   `%{tag: "type", variants: [...]}`, each variant with its `value`,
-  `description`, `fields` and an optional `only` (`%{"direction" => ["request"]}`) limiting it to
-  settings whose other keys hold those values, or objects all of one
-  shape, `%{fields: [...]}` (a Map step's `fields`). Four optional keys
+  `description`, `fields` and an optional `only`
+  (`%{"direction" => ["request"]}`) limiting it to settings whose other
+  keys hold those values, or objects all of one shape,
+  `%{fields: [...]}` (a Map step's `fields`). Four optional keys
   say more: `role` (<<plugin-sdk-adapters>>), `configurable` and `reveal`
   (<<plugin-sdk-settings-by-match>>), and `feature`, a licence feature
   that gates that field alone, as `feature: :configuration_plugin` gates
