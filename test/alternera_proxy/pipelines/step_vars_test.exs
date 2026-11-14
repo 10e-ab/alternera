@@ -449,6 +449,15 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       assert StepVars.shown_read("t-1", "*", ["token"], "h", t, :unmasked) == "t-1"
     end
 
+    test "all the headers read whole but not as an object are not shown", ctx do
+      t = ctx.tenant.id
+
+      assert StepVars.shown_read("Bearer t-1", "*", [], "h", t, t) ==
+               StepVars.secret_placeholder()
+
+      assert StepVars.shown_read(~s(["t-1"]), "*", [], "h", t, t) == StepVars.secret_placeholder()
+    end
+
     test "a header mark, a secret mark and a masked name each mask what was read", ctx do
       t = ctx.tenant.id
       assert StepVars.shown_read("v", "token", ["a", "b"], "x", t, t) != "v"
@@ -499,6 +508,17 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       assert marks["steps.read.value"] == StepVars.secret_mark()
       assert marks["steps.inner.headers"] == "*"
       refute Map.has_key?(marks, "steps.copy.value")
+    end
+
+    test "step_output_marks/1 keeps a secret mark over a later step of the same id" do
+      result = %{
+        request_outcomes: [
+          %{id: "read", summary: %{secret_outputs: true}},
+          %{id: "read", summary: %{header_outputs: %{"value" => "accept"}}}
+        ]
+      }
+
+      assert StepVars.step_output_marks(result)["steps.read.value"] == StepVars.secret_mark()
     end
   end
 end

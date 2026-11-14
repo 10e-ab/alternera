@@ -495,6 +495,11 @@ defmodule AlterneraProxy.Pipelines.StepVars do
       {:ok, %{} = value} ->
         value |> shown_all(tenant_id, scope) |> text()
 
+      # All the headers read whole, yet not an object: nothing names the
+      # header, so nothing tells whether it is safe to show.
+      _single when segments == [] ->
+        @secret_value
+
       _single ->
         shown_as_header(text, List.last(segments), tenant_id, scope)
     end
@@ -590,8 +595,11 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   defp collect_output_marks(%{} = map, acc) do
     acc =
       case entry_id(map) do
-        id when is_binary(id) and id != "" -> Map.merge(acc, own_output_marks(id, map))
-        _none -> acc
+        id when is_binary(id) and id != "" ->
+          Map.merge(acc, own_output_marks(id, map), fn _key, kept, new -> stricter(kept, new) end)
+
+        _none ->
+          acc
       end
 
     Enum.reduce(map, acc, fn {_key, value}, acc -> collect_output_marks(value, acc) end)
@@ -601,6 +609,11 @@ defmodule AlterneraProxy.Pipelines.StepVars do
     do: Enum.reduce(list, acc, &collect_output_marks/2)
 
   defp collect_output_marks(_other, acc), do: acc
+
+  # Two steps with the same id (in two pipelines) mark the same read: the
+  # secret mark wins, so a later step never unmasks an earlier secret.
+  defp stricter(@secret_mark, _new), do: @secret_mark
+  defp stricter(_kept, new), do: new
 
   defp entry_id(map) do
     if Map.has_key?(map, :summary) or Map.has_key?(map, "summary"),

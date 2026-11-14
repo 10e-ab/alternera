@@ -3609,7 +3609,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @template_reference ~r/\$\{[^}]*\}/
   @named_reference ~r/\A\$\{(var|context|input)\.([^}.]+)(?:\.([^}]*))?\}\z/
-  @step_output_reference StepOutputs.template()
+  # Anchored as the other references are: a piece is one reference whole,
+  # never a reference inside other text.
+  @step_output_reference Regex.compile!("\\A" <> Regex.source(StepOutputs.template()) <> "\\z")
   @error_output_reference ~r/\A\$\{error\.outputs\.([A-Za-z0-9_][A-Za-z0-9_.-]{0,319})\}\z/
   @error_message_reference ~r/\A\$\{error\.(request|response|answer)(?:\.([^}]*))?\}\z/
 
