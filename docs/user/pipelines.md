@@ -605,9 +605,12 @@ step), in the editor **on failure: fail** or **on failure: go on**:
   the type and the message, whatever the answer shows.
 - **Go on** (`on_error: continue`): the failure is recorded, the
   message stays as it was before the step, and the steps after it run.
-  A [Set](plugin-set.md) step added in the editor or on the canvas
-  starts with it, since its failure is a value that is not there; one
-  written without `on_error` through the API or a file fails.
+  A new [Set](plugin-set.md) step starts with it, since its failure is
+  a value that is not there: one added in the editor or on the canvas,
+  typed in the Text layout without `on_error`, or added by the assistant
+  or the MCP tools. One that fails says `on_error: fail` in the Text
+  layout. A pipeline imported, or written through the API, keeps what it
+  carries: a step there without `on_error` fails.
   This is the step's error policy, not the [Continue](#the-sections)
   step.
 
@@ -4618,7 +4621,9 @@ unless revoked. Send it as the `ALTERNERA-RELEASE-PREVIEW` header, or the
 a header. **Preview traffic gets** chooses what that request runs: the
 saved pipelines, or a ready release (what is live with that release's
 pipelines over it, as activating it would serve). Its Call steps call
-the same set; every other request runs what is live. Activating or
+the same set, and so do its Request steps' calls through the forward
+side, whichever proxy user they act as; every other request runs what
+is live. Activating or
 deleting the release sets the choice back to the saved pipelines. The
 token is removed before the request goes on, valid or not, and redacted
 in the recording whatever the tenant's settings. It is read only from

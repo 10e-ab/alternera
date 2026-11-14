@@ -83,6 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugins.Configuration.StepDefaults
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.EditingPostedFields
@@ -517,22 +518,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   # (`Editing.Document`, `Plugins.Configuration.StepDefaults`), and so does
   # `Diff.diff/2`, whose copy and operations come back with them; the
   # editor's tree still holds the step as it was built. When a step of a
-  # plugin with defaults was inserted, the editor shows the copy, so the
-  # new step's On error and timeout read as stored; the Text layout's text
-  # is replaced too (`TextMode.show_stamped/2`).
+  # plugin with defaults, or of one that continues on its own (Set), was
+  # inserted, the editor shows the copy, so the new step's On error and
+  # timeout read as stored; the Text layout's text is replaced too
+  # (`TextMode.show_stamped/2`).
   defp show_step_defaults(socket, doc, ops) do
     defaults = StepDefaults.of_flow(doc)
 
     inserted =
-      if defaults == %{},
-        do: [],
-        else:
-          for(
-            %{"type" => "insert_node", "node" => %{} = node} <- ops,
-            step <- node |> List.wrap() |> Node.steps_in(),
-            Map.has_key?(defaults, Node.step_kind(step)),
-            do: Node.id(step)
-          )
+      for %{"type" => "insert_node", "node" => %{} = node} <- ops,
+          step <- node |> List.wrap() |> Node.steps_in(),
+          kind = Node.step_kind(step),
+          Map.has_key?(defaults, kind) or Step.initial_policy(kind) != "fail",
+          do: Node.id(step)
 
     socket = if inserted == [], do: socket, else: show_document(socket, doc)
     TextMode.show_stamped(socket, Enum.filter(inserted, &is_binary/1))

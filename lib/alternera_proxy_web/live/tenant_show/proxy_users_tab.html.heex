@@ -460,7 +460,7 @@
         <div class="text-xs text-gray-500 dark:text-gray-300">
           <p>Requests (24h): {user.total_requests || 0}</p>
           <p :if={user.last_used_at} class="mt-1">
-            Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")}
+            Last used: {Calendar.strftime(user.last_used_at, "%Y-%m-%d %H:%M")} UTC
           </p>
           <button
             :if={user.usage_plan_id}
@@ -851,6 +851,7 @@
         caller_key={CallerUsage.user_key(@usage_user.id)}
         can_reset={@can_reset_usage}
         reset_event="reset_usage"
+        refresh_event="refresh_usage"
         target={@myself}
         confirm={"Reset the usage of #{@usage_user.display_name}? Its rate starts with a full burst and this window's quota counts from zero, at every site and the forward proxy port."}
       />
@@ -971,7 +972,7 @@
                     <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                       Requests (24h): {ip_addr.total_requests || 0}
                       <%= if ip_addr.last_used_at do %>
-                        • Last used: {Calendar.strftime(ip_addr.last_used_at, "%Y-%m-%d %H:%M")}
+                        • Last used: {Calendar.strftime(ip_addr.last_used_at, "%Y-%m-%d %H:%M")} UTC
                       <% end %>
                     </p>
                   </div>

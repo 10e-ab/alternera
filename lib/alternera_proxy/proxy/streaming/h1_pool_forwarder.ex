@@ -3070,6 +3070,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # A Request step's call: when its pipelines must be done
       # (`Proxy.ForwardCall`), which bounds every step's time left.
       call_deadline: call_deadline(state),
+      # A preview's call is a preview: the engine runs the stored pipelines
+      # for it (`Pipelines.Releases.preview/2`) whatever its proxy user.
+      release_candidate: release_candidate?(state),
       # What the head declares, for the `has_request_body` condition: a
       # Content-Length above zero or a chunked transfer coding. The body
       # itself has not arrived, and a chunked one may still turn out empty.
@@ -3083,6 +3086,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     do: deadline
 
   defp call_deadline(_state), do: nil
+
+  defp release_candidate?(%{forward_call: %{release_candidate: true}}), do: true
+  defp release_candidate?(_state), do: false
 
   defp client_cert_of(%{auth_info: %{client_cert: cert}}), do: cert
   defp client_cert_of(_state), do: nil

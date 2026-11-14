@@ -49,7 +49,9 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # The core plus the tools of the page's area (`ToolProfile.area/1`).
     compact_page: %{tools: 34_000},
     # It names the small pieces below, so a model reads those and not
-    # the whole guide and catalogue.
+    # the whole guide and catalogue. Measured with the user's name "Ada"
+    # (`reference_name/0`), as the budget test fills it in: a longer name
+    # is the user's, not the prompt's (`system_prompt_for/1`).
     system_prompt: 5_300,
     # The same with the tenant's notes at their cap
     # (`Assistant.TenantSettings`, #{2_048} bytes) and the line that
@@ -82,6 +84,27 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # describe_pipelines with one plugin set.
     plugin_entry: 9_500
   }
+
+  @reference_name "Ada"
+
+  @doc """
+  The user's name the `system_prompt` budgets are measured with, which the
+  prompt's first line names ("…, working with Ada.").
+  """
+  @spec reference_name() :: String.t()
+  def reference_name, do: @reference_name
+
+  @doc """
+  The `system_prompt` budget for a prompt filled in for `user_name`: the
+  budget, and the bytes its name has beyond `reference_name/0`, so the
+  tenant page's Context view does not flag the shipped prompt for a viewer
+  with a long name.
+  """
+  @spec system_prompt_for(String.t() | nil) :: pos_integer()
+  def system_prompt_for(user_name) do
+    extra = byte_size(user_name || "") - byte_size(@reference_name)
+    @budgets.system_prompt + max(extra, 0)
+  end
 
   @doc "Every budget, by name."
   @spec all() :: map()

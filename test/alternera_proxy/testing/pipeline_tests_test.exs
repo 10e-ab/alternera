@@ -231,6 +231,38 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
                "(3 bytes of an unknown size)"
     end
 
+    test "the note names each cut body: the request sent upstream, a call's request" do
+      stub = fn kind, extra ->
+        Map.merge(
+          %{
+            kind: kind,
+            response_is_truncated: true,
+            response_text_body: "ab",
+            response_body_size: 4096,
+            request_is_truncated: true,
+            request_text_body: "abc",
+            request_body_size: 2048
+          },
+          extra
+        )
+      end
+
+      note =
+        PipelineTestFromExchange.cut_note(%{
+          input_body_is_truncated: true,
+          input: %{"body" => "a"},
+          input_body_size: 3072,
+          stubs: [stub.(:upstream, %{}), stub.(:call, %{step_id: "lookup", ordinal: 0})]
+        })
+
+      assert note =~
+               "kept only part of the request body (1 byte of 3.0 KB), " <>
+                 "the upstream's answer (2 bytes of 4.0 KB), " <>
+                 "the request body sent upstream (3 bytes of 2.0 KB), " <>
+                 "the answer to call 1 of step lookup (2 bytes of 4.0 KB) and " <>
+                 "the request body of call 1 of step lookup (3 bytes of 2.0 KB). "
+    end
+
     test "a whole answer has no note", %{tenant: tenant, admin: admin} do
       pipeline = add_pipeline(tenant, %{})
       assert {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)

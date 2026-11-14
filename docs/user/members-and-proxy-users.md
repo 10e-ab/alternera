@@ -257,9 +257,10 @@ listed on the left for jumping to one:
   headers** and **Relay client address**.
 - **Overrides**, where there are compiled versions to pin or a pin to
   clear: the [version pins](#pinning-a-version-to-one-proxy-user).
-- **Usage**: requests in the last 24 hours, the last request, the
-  [usage plan](usage-plans.md), and **Connections in Live**, which opens
+- **Usage**: requests in the last 24 hours, the last request (in UTC),
+  the [usage plan](usage-plans.md), and **Connections in Live**, which opens
   the monitor's [Connections](monitor-tabs.md#connections) tab filtered to this user.
+  They are read when the tab opens; **Refresh** reads them again.
 - **Delete**.
 
 The switches, fields and selects are saved together by **Save** in the

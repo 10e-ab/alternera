@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaultsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugins.Configuration
   alias AlterneraProxy.Plugins.Configuration.PluginSettings
   alias AlterneraProxy.Plugins.Configuration.StepDefaults
@@ -129,6 +130,51 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaultsTest do
       assert StepDefaults.stamp(step, %{"request" => %{"timeout_ms" => 1}}) == step
       choice = %{"type" => "choice", "branches" => [], "otherwise" => []}
       assert StepDefaults.stamp(choice, d) == choice
+    end
+
+    test "a step that stores no On error takes the default, whatever the plugin's own" do
+      # Set continues on its own; a Set step typed in the Text layout or
+      # written through MCP stores no on_error at all.
+      assert Step.initial_policy("set") == "continue"
+      typed = %{"plugin" => "set", "settings" => %{}}
+
+      assert StepDefaults.stamp(typed, %{"set" => %{"on_error" => "fail"}}) == typed
+
+      assert StepDefaults.stamp(typed, %{"set" => %{"on_error" => "continue"}}) ==
+               Map.put(typed, "on_error", "continue")
+
+      # From the palette it holds Set's own, which the default replaces.
+      palette = Map.put(typed, "on_error", "continue")
+      assert StepDefaults.stamp(palette, %{"set" => %{"on_error" => "fail"}}) == typed
+
+      # A fail the author wrote out differs from Set's own, and stays.
+      written = Map.put(typed, "on_error", "fail")
+      assert StepDefaults.stamp(written, %{"set" => %{"on_error" => "continue"}}) == written
+    end
+
+    test "with no default, a step that stores no On error starts with its plugin's own" do
+      typed = %{"plugin" => "set", "settings" => %{}}
+      assert StepDefaults.stamp(typed, %{}) == Map.put(typed, "on_error", "continue")
+
+      # A plugin that fails on its own: fail is stored as no key.
+      script = %{"plugin" => "script", "settings" => %{}}
+      assert StepDefaults.stamp(script, %{}) == script
+
+      # An On error the author wrote stays.
+      written = Map.put(typed, "on_error", "fail")
+      assert StepDefaults.stamp(written, %{}) == written
+      assert StepDefaults.stamp_all([written], %{}) == [written]
+
+      # A write through MCP: only the steps new against the stored pipeline.
+      stored = %{"before" => [Map.put(typed, "id", "old")]}
+
+      changes = %{
+        "before" => [Map.put(typed, "id", "old"), Map.put(typed, "id", "new")]
+      }
+
+      assert %{"before" => [old, new]} = StepDefaults.stamp_new(changes, stored)
+      refute Map.has_key?(old, "on_error")
+      assert new["on_error"] == "continue"
     end
 
     test "stamp_new/2 leaves a step the stored pipeline holds" do

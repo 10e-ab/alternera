@@ -1548,7 +1548,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     end
   end
 
-  defp put_step_default({"on_error", policy}, node), do: Map.put(node, :on_error, policy)
+  defp put_step_default({"on_error", policy}, node),
+    do: node |> Map.put(:on_error, policy) |> Map.delete(:on_error_unset)
 
   defp put_step_default({"timeout_ms", ms}, node),
     do: Map.put(node, :timeout_ms, if(is_integer(ms), do: Integer.to_string(ms), else: ""))

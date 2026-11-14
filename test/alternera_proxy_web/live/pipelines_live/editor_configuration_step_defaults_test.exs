@@ -236,6 +236,69 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationStepDefaultsTest do
       assert added["on_error"] == "continue"
     end
 
+    test "a typed step of a plugin that continues on its own takes the On error default", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      # Set continues on its own; a typed Set step stores no on_error, which
+      # acts as fail, so a default of continue has to be written in.
+      pipeline =
+        create_pipeline(tenant, [
+          config(%{"set" => %{"step_defaults" => %{"on_error" => "continue"}}})
+        ])
+
+      view = text_layout(conn, pipeline)
+
+      typed =
+        String.replace(
+          current_text(view),
+          "implementation:",
+          "  - id: typed\n    plugin: set\n    configuration:\n      values:\n" <>
+            "        - to:\n            in: request_headers\n            name: X-Env\n" <>
+            "          value: staging\nimplementation:"
+        )
+
+      change_text(view, typed)
+      assert_push_event(view, "pipeline_text:set", %{text: shown})
+      assert shown =~ "value: staging\n    on_error: continue"
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+      assert [_config, added] = stored_request(pipeline, tenant)
+      assert added["id"] == "typed"
+      assert added["on_error"] == "continue"
+    end
+
+    test "with no defaults, a typed Set step starts with Set's own On error", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline = create_pipeline(tenant, [])
+      view = text_layout(conn, pipeline)
+      assert current_text(view) =~ "before: []\n"
+
+      typed =
+        String.replace(
+          current_text(view),
+          "before: []\n",
+          "before:\n  - id: typed\n    plugin: set\n    configuration:\n      values:\n" <>
+            "        - to:\n            in: request_headers\n            name: X-Env\n" <>
+            "          value: staging\n  - id: written\n    plugin: set\n    configuration:\n" <>
+            "      values:\n        - to:\n            in: request_headers\n" <>
+            "            name: X-Two\n          value: two\n    on_error: fail\n"
+        )
+
+      change_text(view, typed)
+      assert_push_event(view, "pipeline_text:set", %{text: shown})
+      assert shown =~ "value: staging\n    on_error: continue"
+      # The fail written out stays, and the text still says so.
+      assert shown =~ "value: two\n    on_error: fail"
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+      assert [added, written] = stored_request(pipeline, tenant)
+      assert added["on_error"] == "continue"
+      refute Map.has_key?(written, "on_error")
+    end
+
     test "once the text shows the defaults, taking them out of it takes them out", %{
       conn: conn,
       tenant: tenant,

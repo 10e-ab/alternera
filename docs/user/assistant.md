@@ -517,7 +517,8 @@ error it got.
   Text layout. A chip above the message box shows what it will be told,
   such as `Email address › New Email Address` or `Script › Source ·
   lines 3–6`, with the whole path in its tooltip. It follows you as you
-  move, and clicking into the message box does not change it. While you
+  move, and clicking into the message box does not change it; on
+  another page it is gone until you come back. While you
   are in the assistant, or point at the chip, a thin outline marks that
   place on the page. Its **×** leaves it out until you go somewhere else. The sent message keeps the
   chip, so you can see later what each question was about. "This" or

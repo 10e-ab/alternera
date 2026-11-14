@@ -529,9 +529,11 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
       cuts ->
         listed =
-          Enum.map_join(cuts, "; ", fn {what, kept, whole} ->
+          cuts
+          |> Enum.map(fn {what, kept, whole} ->
             "#{what} (#{format_bytes(kept)} of #{whole_text(whole)})"
           end)
+          |> join_listed()
 
         "The recording kept only part of #{listed}. The test runs on that part, so it may " <>
           "not behave as the real traffic did. To record bodies whole, add the host to " <>
@@ -560,28 +562,38 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   defp stub_cuts(stub) do
     response =
       if stub.response_is_truncated == true,
-        do: [{stub_name(stub), stub_kept(stub, :response), stub.response_body_size}],
+        do: [{answer_name(stub), stub_kept(stub, :response), stub.response_body_size}],
         else: []
 
     request =
       if stub.request_is_truncated == true,
-        do: [
-          {"the request of " <> stub_name(stub), stub_kept(stub, :request),
-           stub.request_body_size}
-        ],
+        do: [{sent_name(stub), stub_kept(stub, :request), stub.request_body_size}],
         else: []
 
     response ++ request
+  end
+
+  # "a, b and c": the parts are names with sizes, no clause of their own.
+  defp join_listed([one]), do: one
+
+  defp join_listed(parts) do
+    {init, [last]} = Enum.split(parts, -1)
+    Enum.join(init, ", ") <> " and " <> last
   end
 
   # A mark set without a size (by hand, through the API) has none to give.
   defp whole_text(whole) when is_integer(whole), do: format_bytes(whole)
   defp whole_text(_unknown), do: "an unknown size"
 
-  defp stub_name(%{kind: :call, step_id: step_id, ordinal: ordinal}),
-    do: "the answer to call #{(ordinal || 0) + 1} of step #{step_id}"
+  defp answer_name(%{kind: :call} = stub), do: "the answer to " <> call_name(stub)
+  defp answer_name(_upstream), do: "the upstream's answer"
 
-  defp stub_name(_upstream), do: "the upstream's answer"
+  # A stub's request is the one the proxy sent: upstream, or as the call.
+  defp sent_name(%{kind: :call} = stub), do: "the request body of " <> call_name(stub)
+  defp sent_name(_upstream), do: "the request body sent upstream"
+
+  defp call_name(%{step_id: step_id, ordinal: ordinal}),
+    do: "call #{(ordinal || 0) + 1} of step #{step_id}"
 
   defp stub_kept(stub, side) do
     case Map.get(stub, column(side, "text_body")) || Map.get(stub, column(side, "binary_body")) do
@@ -593,6 +605,7 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   defp format_bytes(bytes) when is_integer(bytes) and bytes >= 1024,
     do: "#{Float.round(bytes / 1024, 1)} KB"
 
+  defp format_bytes(1), do: "1 byte"
   defp format_bytes(bytes), do: "#{bytes || 0} bytes"
 
   defp body_columns(side, nil, _cut, _content_type),

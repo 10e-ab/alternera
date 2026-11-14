@@ -28,7 +28,8 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   the trace the call joins, the secret token its stamped references resolve
   with, the auth-profile token fetch the exchange is (so a call does not wait
   on its own token), the signed-in caller the call is made for, and the
-  call's depth.
+  call's depth, and whether the exchange is a release preview, whose calls
+  are previews too.
   """
   @spec context_fields(map()) :: map()
   def context_fields(context) do
@@ -45,7 +46,10 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
       secret_token: request_string(request, :secret_token),
       token_fetch: token_fetch(request),
       on_behalf_of: CallerAssertion.on_behalf_of(Map.get(request, :auth_info)),
-      depth: Map.get(context, :call_depth, 0) + 1
+      depth: Map.get(context, :call_depth, 0) + 1,
+      # A preview request's call is a preview too: it reaches the stored
+      # pipelines, as the request's Call steps do, not the released ones.
+      release_candidate: Map.get(context, :release_candidate?) == true
     }
     |> with_record_exchange(request)
   end

@@ -164,7 +164,8 @@ defmodule AlterneraProxy.Mcp.ContextReport do
     core_json = encode(core)
 
     prompt_part =
-      part("system_prompt", "System prompt", byte_size(system), :system_prompt, system)
+      part("system_prompt", "System prompt", byte_size(system), nil, system)
+      |> Map.put(:budget, ContextBudget.system_prompt_for(prompt_opts[:user_name]))
       |> editable(
         tenant_id,
         ContextOverrides.system_prompt_part(),

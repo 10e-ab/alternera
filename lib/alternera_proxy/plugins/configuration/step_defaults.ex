@@ -86,18 +86,23 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
     do: Map.get(settings, "plugins", Map.get(settings, :plugins))
 
   @doc """
-  `node` (a stored step, string keys) with its plugin's defaults written
-  in. A new step holds the plugin's own On error (`Step.initial_policy/1`,
-  where `"fail"` is stored as no key) and no timeout until its author picks
-  one, so the default replaces an `on_error` that is still the plugin's own
-  and fills a missing `timeout_ms`. A container, a pivot and a step of a
-  plugin with no defaults come back as they are.
+  `node` (a stored step, string keys) as a new step: its plugin's defaults
+  written in, else its plugin's own On error. A step added from the palette
+  holds the plugin's own On error (`Step.initial_policy/1`, where `"fail"`
+  is stored as no key), one typed in the Text layout or written through
+  MCP holds none, and neither has a timeout until its author picks one. So
+  a step that stores no `on_error` takes the default, else the plugin's
+  own (Set continues); one that still holds the plugin's own takes the
+  default; and a missing `timeout_ms` is filled. An `on_error` the author
+  wrote that differs from the plugin's own stays. A container and a pivot
+  come back as they are.
   """
   @spec stamp(map(), PluginSettings.defaults()) :: map()
   def stamp(node, defaults) when is_map(node) and is_map(defaults) do
     with :step <- Node.type(node),
-         id when is_binary(id) <- Node.step_kind(node),
-         %{} = own <- Map.get(defaults, id) do
+         id when is_binary(id) <- Node.step_kind(node) do
+      own = Map.get(defaults, id) || %{}
+
       node
       |> stamp_policy(id, Map.get(own, "on_error"))
       |> stamp_timeout(Map.get(own, "timeout_ms"))
@@ -108,15 +113,21 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
 
   def stamp(node, _defaults), do: node
 
-  defp stamp_policy(node, _id, nil), do: node
+  # No default: a step that stores no On error starts with its plugin's own.
+  defp stamp_policy(node, id, nil) do
+    if node_value(node, "on_error") == nil,
+      do: put_policy(node, Step.initial_policy(id)),
+      else: node
+  end
 
   defp stamp_policy(node, id, policy) do
-    cond do
-      Step.policy(node) != Step.initial_policy(id) -> node
-      policy == "fail" -> Map.drop(node, ["on_error", :on_error])
-      true -> node |> Map.delete(:on_error) |> Map.put("on_error", policy)
-    end
+    if node_value(node, "on_error") != nil and Step.policy(node) != Step.initial_policy(id),
+      do: node,
+      else: put_policy(node, policy)
   end
+
+  defp put_policy(node, "fail"), do: Map.drop(node, ["on_error", :on_error])
+  defp put_policy(node, policy), do: node |> Map.delete(:on_error) |> Map.put("on_error", policy)
 
   defp stamp_timeout(node, nil), do: node
 
@@ -131,15 +142,14 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
   (`stamp/2`), for a block of new nodes: a recipe's, an added branch's.
   """
   @spec stamp_all([map()], PluginSettings.defaults()) :: [map()]
-  def stamp_all(nodes, defaults) when defaults == %{}, do: nodes
-
   def stamp_all(nodes, defaults) when is_list(nodes),
     do: Node.map_tree(nodes, "", fn node, _path -> stamp(node, defaults) end)
 
   @doc """
   `changes` (a pipeline's sections, or the attributes of a write that
-  gives some of them; atom or string keys) with the step defaults written
-  into every step new against `stored` (an id `stored` does not hold; nil
+  gives some of them; atom or string keys) with every step new against
+  `stored` stamped (`stamp/2`: the step defaults, else the plugin's own On
+  error) (an id `stored` does not hold; nil
   for a new pipeline). The defaults are read from the pipeline the write
   leaves: `changes`' sections, `stored`'s for the rest. For a write that
   bypasses the editing session (the MCP `create_pipeline`,
@@ -159,7 +169,7 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
 
     defaults = of_flow(view)
 
-    if defaults == %{} or given == [] do
+    if given == [] do
       changes
     else
       known = stored |> sections() |> Enum.flat_map(&Node.ids/1) |> MapSet.new()
@@ -179,7 +189,7 @@ defmodule AlterneraProxy.Plugins.Configuration.StepDefaults do
     given = Enum.filter(Flow.keys(), &section_key(pipeline, &1))
     defaults = of_flow(pipeline)
 
-    if defaults == %{} or MapSet.size(ids) == 0,
+    if MapSet.size(ids) == 0,
       do: pipeline,
       else: stamp_where(pipeline, given, defaults, &MapSet.member?(ids, &1))
   end

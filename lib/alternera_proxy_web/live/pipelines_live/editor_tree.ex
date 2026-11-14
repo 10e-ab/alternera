@@ -370,6 +370,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
           description: text(normalized, "description"),
           enabled: Step.enabled?(normalized),
           on_error: Step.policy(normalized),
+          # It stores none: fail for a stored step, its plugin's own for a
+          # new one (`to_document/2`). Read before `Step.normalize/1`,
+          # which drops a "fail".
+          on_error_unset: Map.get(step, "on_error", Map.get(step, :on_error)) == nil,
           timeout_ms: timeout_text(Map.get(normalized, "timeout_ms")),
           stored: %{settings: settings, skipped: skipped.(plugin, settings, section)}
         })
@@ -717,6 +721,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   the editor as `"_rename"` when it differs, and every branch, catch and
   condition with its `"_eid"`. Every node, branch, catch and condition
   must have its ids (`AlterneraProxyWeb.PipelinesLive.EditorSync.assign_ids/3`).
+  A step of a plugin that continues on its own (Set) that fails says
+  `"on_error" => "fail"`, so the session does not take it for a new step
+  without one; a step read from a node that stores none
+  (`on_error_unset`, until On error is picked) still stores none.
   """
   @spec to_document(sections(), (String.t(), map() -> map())) :: %{String.t() => [map()]}
   def to_document(sections, strip) do
@@ -737,7 +745,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     step.plugin
     |> Node.new_step(settings)
     |> identity(step, ids?)
-    |> put_policy(Map.get(step, :on_error))
+    |> put_policy(Map.get(step, :on_error), ids? and say_fail?(step))
     |> put_timeout(Map.get(step, :timeout_ms))
     |> put_inline_steps(step, strip, ids?)
   end
@@ -970,8 +978,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     end
   end
 
-  defp put_policy(stored, "continue"), do: Map.put(stored, "on_error", "continue")
-  defp put_policy(stored, _fail), do: stored
+  # Fail is stored as no key. For the session, a step of a plugin that
+  # continues on its own (Set) says fail: a new step that stores none
+  # starts with its plugin's own (`Plugins.Configuration.StepDefaults`).
+  defp say_fail?(step),
+    do:
+      not Map.get(step, :on_error_unset, false) and Step.initial_policy(step.plugin) == "continue"
+
+  defp put_policy(stored, "continue", _say_fail?), do: Map.put(stored, "on_error", "continue")
+  defp put_policy(stored, _fail, true), do: Map.put(stored, "on_error", "fail")
+  defp put_policy(stored, _fail, false), do: stored
 
   defp put_timeout(stored, value) when is_binary(value) do
     case String.trim(value) do

@@ -97,8 +97,10 @@ On the tenant page, three screens show where callers stand:
   plan has a **Plan usage** link in its **Usage** column. It shows the
   plan, what the user has used of the current day's or month's quota at
   each site and at the forward proxy port, what is left, when the window
-  ends, and how many of its requests were refused today. The same panel is
-  in the Workbench's proxy user editor, under **Usage plan**.
+  ends, and how many of its requests were refused today. The numbers are
+  read when the panel opens; **Refresh** reads them again. The same panel
+  is in the Workbench's proxy user editor, under **Usage plan**, where the
+  **Refresh** beside the **Usage** heading reads the whole section again.
 - [**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in):
   a trusted issuer whose unmapped callers have a plan has a **Usage** link
   listing the subjects that used most of it, with their refusals today.

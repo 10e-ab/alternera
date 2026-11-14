@@ -266,8 +266,17 @@ body of a Try or an around container among them, enabled ones only (not a
 Choice's branch, a catch, a Cache, a guard, a For each or On error), the
 last in walk order winning key by key. `StepDefaults.stamp/2` writes them
 into a new step: the timeout where it has none, On error where the step
-still holds its plugin's own (`Step.initial_policy/1`, `"fail"` stored as
-no key, so an absent key cannot tell a choice from none). Every add that
+stores none or still holds its plugin's own (`Step.initial_policy/1`,
+`"fail"` stored as no key). With no default, a step that stores no
+`on_error` takes its plugin's own, so a Set step typed in the Text layout
+or written through MCP continues as one from the palette does. An
+`on_error` written out that differs from the plugin's own stays. As fail
+is stored as no key, a Set step that fails would read as new and unset:
+`PipelineText.render/2` writes `on_error: fail` for a step of a plugin
+that continues on its own and stores none, and `EditorTree.to_document/2`
+sends the session `"on_error" => "fail"` for one, unless the tree read it
+from a node that stored none (`on_error_unset`, dropped when On error is
+picked), which stays without. Every add that
 goes through the session meets them twice: `Document.apply/2` stamps the
 node of an `insert_node` with the document's defaults, and
 `Diff.diff/2` stamps the nodes of the wanted document whose ids the
