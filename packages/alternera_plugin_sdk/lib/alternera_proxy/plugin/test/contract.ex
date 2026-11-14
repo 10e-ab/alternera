@@ -18,11 +18,29 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
   directional plugin); every one `init/1` accepts is run in each phase its
   signature needs. `stream_bodies` adds bodies a streaming step is fed to
   check that a skip sends the body as it came.
+
+  `source_contract/2` does the same for a message source
+  (`AlterneraProxy.Plugin.Provisional.Source`):
+
+      source_contract MyPlugin.Source,
+        plugin: MyPlugin,
+        settings: [%{"queue_url" => "https://queue.example/q"}],
+        broker: :broker
+
+      # Arranges the broker (a stub, a queue) for `state` and answers the
+      # settings to open the source with and the context's overrides.
+      def broker(:messages), do: ...  # at least one message waits
+      def broker(:empty), do: ...     # none waits
+      def broker(:failing), do: ...   # the next receive fails
+
+  `settings` lists settings `source_init/1` accepts. Without `broker` the
+  tests that open the source are left out.
   """
 
   defmacro __using__(_opts) do
     quote do
-      import AlterneraProxy.Plugin.Test.Contract, only: [plugin_contract: 1, plugin_contract: 2]
+      import AlterneraProxy.Plugin.Test.Contract,
+        only: [plugin_contract: 1, plugin_contract: 2, source_contract: 2]
     end
   end
 
@@ -276,6 +294,141 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
           assert is_list(sides) and sides != []
           assert sides -- [:request, :response, :on_error, :pivot] == []
           assert sides == Enum.uniq(sides)
+        end
+      end
+    end
+  end
+
+  @doc """
+  The contract tests for the message source `source`: `settings:` (settings
+  it accepts, at least one), `plugin:` (the plugin whose `source/0` names
+  it), `broker:` (the name of a public function of the test module that
+  arranges the broker, see the moduledoc).
+  """
+  # The branches credo counts are the bodies of the tests the macro writes.
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
+  defmacro source_contract(source, opts) do
+    settings = Keyword.get(opts, :settings, [])
+    plugin = Keyword.get(opts, :plugin)
+    broker = Keyword.get(opts, :broker)
+
+    # credo:disable-for-next-line Credo.Check.Refactor.LongQuoteBlocks
+    quote bind_quoted: [source: source, settings: settings, plugin: plugin, broker: broker] do
+      alias AlterneraProxy.Plugin.Provisional.Source, as: PluginSource
+      alias AlterneraProxy.Plugin.Test, as: PluginTest
+
+      @source_contract_source source
+      @source_contract_settings settings
+      @source_contract_plugin plugin
+      @source_contract_broker broker
+
+      describe "#{inspect(source)} keeps the source contract:" do
+        if @source_contract_plugin do
+          test "its plugin names it as its source" do
+            assert PluginSource.of(@source_contract_plugin) == {:ok, @source_contract_source}
+          end
+        end
+
+        test "exports every callback of a source" do
+          assert PluginSource.source?(@source_contract_source)
+        end
+
+        test "describes its settings as well-formed plain data, one entry per key" do
+          fields = PluginTest.call(@source_contract_source, :source_schema, [])
+          assert is_list(fields) and fields != []
+          keys = Enum.map(fields, & &1.key)
+          assert keys == Enum.uniq(keys)
+
+          for field <- fields, do: assert(PluginTest.schema_field_problems(field) == [])
+        end
+
+        test "accepts its settings into plain data, with capabilities of the contract" do
+          assert @source_contract_settings != [], "source_contract needs settings: it accepts"
+
+          for settings <- @source_contract_settings do
+            assert {:ok, opts} = PluginSource.init(@source_contract_source, settings),
+                   "refused #{inspect(settings)}"
+
+            assert PluginTest.plain_data?(opts)
+            assert {:ok, _capabilities} = PluginSource.capabilities(@source_contract_source, opts)
+          end
+        end
+
+        test "refuses garbage, an exchange reference and a secret it does not reveal, with messages" do
+          [settings | _] = @source_contract_settings
+          reveal = PluginSource.reveal_keys(@source_contract_source)
+
+          text_keys =
+            for %{key: key, type: :string} <-
+                  PluginTest.call(@source_contract_source, :source_schema, []),
+                key not in reveal,
+                do: key
+
+          bad =
+            ["text", 1, nil, Map.put(settings, "not_a_setting", "x")] ++
+              Enum.flat_map(text_keys, fn key ->
+                [
+                  Map.put(settings, key, "${request.path}"),
+                  Map.put(settings, key, "{{secret.SOME_SECRET}}")
+                ]
+              end)
+
+          for value <- bad do
+            assert {:error, [_ | _] = messages} =
+                     PluginSource.init(@source_contract_source, value),
+                   "accepted #{inspect(value)}"
+
+            assert Enum.all?(messages, &is_binary/1)
+          end
+        end
+
+        if @source_contract_broker do
+          test "receives well-formed messages and settles each verdict" do
+            for verdict <- [:ack, {:retry, 0}, {:retry, 5_000}, :reject] do
+              {session, module} = source_contract_open(:messages)
+
+              assert {:ok, [_ | _] = messages} = module.receive(session, 10, 1_000, 30_000)
+              assert length(messages) <= 10
+
+              for message <- messages do
+                assert {:ok, _message} = PluginSource.check_message(message),
+                       "not a message: #{inspect(message)}"
+              end
+
+              handles = Enum.map(messages, & &1.handle)
+              assert {:ok, answers} = module.settle(session, Enum.map(handles, &{&1, verdict}))
+              assert Enum.sort(Enum.map(answers, &elem(&1, 0))) == Enum.sort(handles)
+
+              assert Enum.all?(answers, &(elem(&1, 1) == :ok)),
+                     "#{inspect(verdict)}: #{inspect(answers)}"
+
+              assert module.close(session, :normal) == :ok
+            end
+          end
+
+          test "answers an empty receive with no messages" do
+            {session, module} = source_contract_open(:empty)
+            assert module.receive(session, 10, 0, 30_000) == {:ok, []}
+            assert module.close(session, :normal) == :ok
+          end
+
+          test "answers a failed receive with an error type and a message, never a raise" do
+            {session, module} = source_contract_open(:failing)
+            assert {:error, type, message} = module.receive(session, 10, 0, 30_000)
+            assert is_binary(type) and is_binary(message)
+            assert module.close(session, {:error, type}) == :ok
+          end
+        end
+      end
+
+      if @source_contract_broker do
+        defp source_contract_open(state) do
+          module = @source_contract_source
+          {settings, overrides} = apply(__MODULE__, @source_contract_broker, [state])
+          assert {:ok, opts} = PluginSource.init(module, settings)
+          context = PluginTest.source_context(module, overrides)
+          assert {:ok, session} = module.open(opts, context)
+          {session, module}
         end
       end
     end

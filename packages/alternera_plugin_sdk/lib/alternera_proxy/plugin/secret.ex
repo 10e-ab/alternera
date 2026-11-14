@@ -46,6 +46,14 @@ defmodule AlterneraProxy.Plugin.Secret do
     end
   end
 
+  @doc """
+  Whether `text` is exactly one secret reference, `{{secret.NAME}}`,
+  stamped or not: what `reveal/3` accepts.
+  """
+  @spec reference?(term()) :: boolean()
+  def reference?(text) when is_binary(text), do: Regex.match?(@reference, text)
+  def reference?(_text), do: false
+
   @doc "The value, for the call that uses it. Never log, record or output it."
   @spec value(t()) :: String.t()
   def value(%__MODULE__{value: value}), do: value

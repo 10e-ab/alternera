@@ -346,6 +346,40 @@ listed. A release freezes its pipelines' schedules into
 them after its activation commits, on the same rules; a release file's
 import writes none until then.
 
+[[schedule-sources]]
+==== Message sources
+
+A plugin may offer a message source (`Plugin.Provisional.Source`,
+xref:plugins.adoc#plugin-sdk-provisional[The provisional modules]), a
+queue a runner reads messages from and settles them on.
+`Schedules.Source` is the proxy's side of one; no schedule mode opens a
+source yet. `fetch/1` finds the plugin by id (`PluginRegistry.fetch/1`)
+and its source (`Source.of/1`); `check/2` checks stored settings, their
+tenant variable references unresolved, with the plugin's name before each
+message, for a save.
+
+`open/1` (or `open/3`, the plugin and module already found) resolves
+every `{{NAME}}` in the settings in the tenant's scope
+(`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused) except
+in the `reveal: true` fields, checks them (`Source.init/2`), reads the
+capabilities and calls `open/2` with a context of the tenant, the proxy
+user, the reveal keys, the plugin, `record_exchange: false` and a
+`time_left_ms` of the source's `max_wait_ms` plus 10 s, the time a call
+that names none takes, so a long poll's call outlasts its wait. A source
+runs outside any exchange: its calls have no parent and no trace, a
+secret reference resolves only through `Plugin.Secret.reveal/3`, and
+`OutboundCall.context_fields/1` reads `record_exchange: false` from such a
+context as it does from a run's `auth_info`, so none of its calls is
+recorded. A variable changed later reaches the source when it is opened
+again. `receive/3` takes a positive `max` and hold, asks for at most the
+source's `max_batch`, waits its `max_wait_ms` and holds at most its
+`max_hold_ms`; `settle/2` answers every handle and logs each distinct
+failure once, with how many messages it failed; `close/2` is always `:ok`.
+A failure of `open` or `receive` is logged and answered
+`{:error, type, message}` (`invalid_config` for settings, `source_failed`
+for a source that raised or answered wrongly, which `Plugin.Provisional.Source`
+logged already and the proxy does not log again).
+
 === Conventions
 
 Workers run as `SystemActor`. Every failure is logged before it is

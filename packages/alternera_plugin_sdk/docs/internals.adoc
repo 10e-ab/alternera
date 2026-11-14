@@ -763,7 +763,14 @@ an editor suggests (<<plugin-sdk-header-suggestions>>),
 (<<plugin-sdk-adapters>>), and `Test` with
 `Test.Contract`, the kit a plugin's own suite checks the contract with (a
 context, `run/5` the way the runner calls a phase, `step!/2` and
-`run_step/4` the way it runs a prepared step, the result shapes as predicates, and `plugin_contract/2`,
+`run_step/4` the way it runs a prepared step, the result shapes as
+predicates, `source_context/2` and `Test.MemorySource`, a message source
+over an `Agent` (globally named, so a runner's task finds it) with a
+clock a test moves on and a failure it arranges, `source_contract/2`, the
+tests a message source is held to (its schema, its settings refused for
+an unknown key, a `${…}` and a secret it does not reveal, and, with a
+`broker:` function of the test module, a receive, a settle of each
+verdict, an empty receive and a failed one), and `plugin_contract/2`,
 the `describe` block of tests the proxy's
 `test/alternera_proxy/plugin_contract_test.exs` runs over its registry
 and `packages/alternera_plugin_map/test`,
@@ -1005,6 +1012,36 @@ callback `Plugin.Host` declares.
   (xref:index.adoc#run-steps[Running a step from the preview, and saved outputs]).
 * `Provisional.Outbound` and `Provisional.Upstream` are a plugin's own calls
   out of the proxy (<<plugin-sdk-outbound>>).
+* `Provisional.Source` is a message source: a queue a plugin reads
+  messages from and settles them on, for a runner the proxy owns (a
+  pipeline schedule that consumes a queue). A plugin offers one by
+  exporting `source/0`, answering the module that implements the
+  behaviour; `Source.of/1` finds it with `function_exported?/3`, and
+  `source?/1` checks that every callback is there. The callbacks are
+  `source_schema/0` (fields as `settings_schema/0`'s), `source_init/1`,
+  `capabilities/1` (`max_batch`, `max_wait_ms`, `max_hold_ms`, `delay`
+  `:native` or `:none`), `open/2`, `receive/4` (at most `max`, waiting up to
+  `wait_ms`, each held `hold_ms`), `settle/2` (a list of handle and
+  verdict, `:ack`, `{:retry, delay_ms}` or `:reject`) and `close/2`. The
+  session `open/2` answers is a handle the later calls take and never hand
+  back, since a runner receives and settles from different processes at
+  once. `Source.init/2` checks settings before `source_init/1` sees them:
+  only keys the schema names, no `${…}` (there is no exchange), and a
+  `{{secret.NAME}}` only in a `reveal: true` field, and there as the whole
+  value or not at all (`Plugin.Secret.reference?/1`): the source reveals
+  it itself, as written. The proxy calls a source only through `Source.of/1`,
+  `reveal_keys/1`, `init/2`, `capabilities/2`, `open/3`, `receive/5`,
+  `settle/3` and `close/3`, which rescue a raise, throw or exit, check the
+  answer's shape and log what is wrong, answering `source_failed`: a
+  message whose `check_message/1` fails is dropped, messages past `max`
+  are settled `{:retry, 0}` at once, every handle given gets an answer from
+  `settle/3` (an answer entry of the wrong shape is logged and its handle
+  left unsettled), and `close/3` is always `:ok`. Opts and messages must
+  be plain data (`plain_data?/1`: no pid, port, reference, function or
+  compiled regex). A source makes its calls with `Outbound.call/3` on
+  `Source.call_context/2` of the context `open/2` got, as the proxy user
+  that context names. The proxy's side is `Schedules.Source`
+  (xref:index.adoc#schedule-sources[Message sources]).
 
 [[plugin-sdk-outbound]]
 === Outbound calls and reserved names

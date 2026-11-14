@@ -51,15 +51,23 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
       # pipelines, as the request's Call steps do, not the released ones.
       release_candidate: Map.get(context, :release_candidate?) == true
     }
-    |> with_record_exchange(request)
+    |> with_record_exchange(request, context)
   end
 
   # An exchange that is not recorded (a schedule's run with recording off)
-  # makes calls that are not recorded either (`Proxy.ForwardCall`).
-  defp with_record_exchange(fields, request) do
-    case Map.get(request, :auth_info) do
-      %{record_exchange: false} -> Map.put(fields, :record_exchange, false)
-      _recorded -> fields
+  # makes calls that are not recorded either (`Proxy.ForwardCall`), and a
+  # context that says so itself (a message source's, `Schedules.Source`,
+  # which has no exchange) makes none that are.
+  defp with_record_exchange(fields, request, context) do
+    cond do
+      Map.get(context, :record_exchange) == false ->
+        Map.put(fields, :record_exchange, false)
+
+      match?(%{record_exchange: false}, Map.get(request, :auth_info)) ->
+        Map.put(fields, :record_exchange, false)
+
+      true ->
+        fields
     end
   end
 

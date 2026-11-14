@@ -1,0 +1,301 @@
+defmodule AlterneraProxy.Pipelines.Schedules.Source do
+  @moduledoc """
+  The proxy's side of a plugin's message source
+  (`AlterneraProxy.Plugin.Provisional.Source`), for a schedule that
+  consumes a queue: it finds the source by its plugin's id, checks its
+  settings for a save, and opens, receives from, settles on and closes it.
+
+  A source runs outside any exchange. What it would otherwise get from one
+  comes from here:
+
+    * its settings with every tenant variable reference (`{{NAME}}`)
+      resolved in the tenant's scope (`WireSecrets.scope/1`) when it is
+      opened, except in its `reveal: true` fields, whose one
+      `{{secret.NAME}}` the source reveals itself
+      (`Plugin.Secret.reveal/3`, which reads the context's tenant). A
+      variable changed later reaches the source when it is opened again;
+    * the context its calls are made with: the tenant, the proxy user the
+      schedule runs as (the source passes it to `Outbound.call/3`), the
+      keys it may reveal, and `record_exchange: false`, so
+      `OutboundCall.context_fields/1` sends none of its calls to the
+      recording. A call has no parent exchange and no trace.
+
+  Every function answers a tagged result and logs what failed: a source
+  that raises or answers wrongly is caught by `Provisional.Source`, and
+  its failure is the consumer's, never the caller's crash.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
+
+  @typedoc "A source opened by `open/1`."
+  @type opened :: %{
+          plugin: module(),
+          module: module(),
+          session: term(),
+          capabilities: Contract.capabilities(),
+          label: String.t()
+        }
+
+  @typedoc "What `open/1` needs of a schedule."
+  @type spec :: %{
+          required(:tenant_id) => String.t(),
+          required(:proxy_user_id) => String.t(),
+          required(:source) => String.t() | nil,
+          required(:source_settings) => map() | nil,
+          optional(atom()) => term()
+        }
+
+  @doc """
+  The installed plugin with id `plugin_id` and its source module, or
+  `{:error, message}` when no plugin has that id or it offers no source.
+  """
+  @spec fetch(term()) :: {:ok, module(), module()} | {:error, String.t()}
+  def fetch(plugin_id) when is_binary(plugin_id) do
+    with {:ok, plugin} <- plugin(plugin_id) do
+      case Contract.of(plugin) do
+        {:ok, module} -> {:ok, plugin, module}
+        :none -> {:error, "#{plugin.__plugin__().name} cannot be a schedule's source"}
+      end
+    end
+  end
+
+  def fetch(_plugin_id), do: {:error, "a source is a plugin's id"}
+
+  defp plugin(plugin_id) do
+    case PluginRegistry.fetch(plugin_id) do
+      {:ok, plugin} -> {:ok, plugin}
+      :error -> {:error, "no plugin #{inspect(plugin_id)} is installed"}
+    end
+  end
+
+  @doc """
+  Whether `settings` are settings of `plugin_id`'s source, as stored (their
+  tenant variable references unresolved): `:ok` or messages, each prefixed
+  with the plugin's name. For the save check of a schedule.
+  """
+  @spec check(term(), term()) :: :ok | {:error, [String.t()]}
+  def check(plugin_id, settings) do
+    case fetch(plugin_id) do
+      {:ok, plugin, module} ->
+        case Contract.init(module, settings || %{}) do
+          {:ok, _opts} ->
+            :ok
+
+          {:error, messages} ->
+            {:error, Enum.map(messages, &"#{plugin.__plugin__().name}: #{&1}")}
+        end
+
+      {:error, message} ->
+        {:error, [message]}
+    end
+  end
+
+  @doc """
+  Opens the source `spec` (a schedule) names: its settings resolved and
+  checked, its capabilities read, its `open/2` called with the context the
+  moduledoc describes. `{:error, type, message}`, logged, when any of it
+  fails.
+  """
+  @spec open(spec()) :: {:ok, opened()} | Contract.failure()
+  def open(%{source: plugin_id} = spec) do
+    case fetch_failure(plugin_id) do
+      {:ok, plugin, module} -> open(plugin, module, spec)
+      error -> logged(error, "open", spec)
+    end
+  end
+
+  @doc """
+  `open/1` with the plugin and its source module already found
+  (`fetch/1`).
+  """
+  @spec open(module(), module(), spec()) :: {:ok, opened()} | Contract.failure()
+  def open(plugin, module, spec) do
+    label = plugin.__plugin__().name
+    reveal = Contract.reveal_keys(module)
+
+    result =
+      with {:ok, settings} <- resolve(spec.source_settings || %{}, reveal, spec.tenant_id),
+           {:ok, opts} <- init_failure(module, settings, label),
+           {:ok, capabilities} <- capabilities_failure(module, opts, label),
+           {:ok, session} <-
+             Contract.open(module, opts, context(spec, plugin, reveal, capabilities)) do
+        {:ok,
+         %{
+           plugin: plugin,
+           module: module,
+           session: session,
+           capabilities: capabilities,
+           label: label
+         }}
+      end
+
+    logged(result, "open", %{label: label})
+  end
+
+  defp fetch_failure(plugin_id) do
+    case fetch(plugin_id) do
+      {:ok, plugin, module} -> {:ok, plugin, module}
+      {:error, message} -> {:error, "invalid_config", message}
+    end
+  end
+
+  defp init_failure(module, settings, label) do
+    case Contract.init(module, settings) do
+      {:ok, opts} -> {:ok, opts}
+      {:error, messages} -> {:error, "invalid_config", "#{label}: #{Enum.join(messages, "; ")}"}
+    end
+  end
+
+  # `Provisional.Source` logged the failure.
+  defp capabilities_failure(module, opts, label) do
+    case Contract.capabilities(module, opts) do
+      {:ok, capabilities} -> {:ok, capabilities}
+      {:error, message} -> {:error, "source_failed", "#{label}: #{message}"}
+    end
+  end
+
+  # What a call may take beyond the source's longest wait: a long poll
+  # answers only after `max_wait_ms`, so its call must outlast that.
+  @call_margin_ms 10_000
+
+  @doc """
+  The context a source opened for `spec` makes its calls with, for the
+  `plugin` whose source it is. Its `time_left_ms`, the time a call takes
+  when it names none, covers the source's longest wait (`max_wait_ms`)
+  with #{@call_margin_ms} ms to spare.
+  """
+  @spec context(spec(), module(), [String.t()], Contract.capabilities()) :: Contract.context()
+  def context(spec, plugin, reveal_keys, capabilities) do
+    %{
+      tenant_id: spec.tenant_id,
+      proxy_user_id: spec.proxy_user_id,
+      reveal_keys: reveal_keys,
+      plugin: plugin,
+      record_exchange: false,
+      time_left_ms: capabilities.max_wait_ms + @call_margin_ms
+    }
+  end
+
+  # Every text in the settings with its tenant variables resolved, the
+  # `reveal` fields left as written.
+  defp resolve(settings, reveal, tenant_id) when is_map(settings) do
+    scope = WireSecrets.scope(tenant_id)
+
+    Enum.reduce_while(settings, {:ok, %{}}, fn {key, value}, {:ok, acc} ->
+      if key in reveal do
+        {:cont, {:ok, Map.put(acc, key, value)}}
+      else
+        case resolve_value(value, scope) do
+          {:ok, resolved} ->
+            {:cont, {:ok, Map.put(acc, key, resolved)}}
+
+          {:error, message} ->
+            {:halt, {:error, "invalid_config", "the source's #{key}: #{message}"}}
+        end
+      end
+    end)
+  end
+
+  defp resolve(_settings, _reveal, _tenant_id),
+    do: {:error, "invalid_config", "a source's settings are an object"}
+
+  defp resolve_value(text, scope) when is_binary(text),
+    do: TenantVars.resolve(text, scope, allow_secret?: false)
+
+  defp resolve_value(list, scope) when is_list(list) do
+    Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
+      case resolve_value(item, scope) do
+        {:ok, resolved} -> {:cont, {:ok, [resolved | acc]}}
+        error -> {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, items} -> {:ok, Enum.reverse(items)}
+      error -> error
+    end
+  end
+
+  defp resolve_value(%{} = map, scope) do
+    Enum.reduce_while(map, {:ok, %{}}, fn {key, item}, {:ok, acc} ->
+      case resolve_value(item, scope) do
+        {:ok, resolved} -> {:cont, {:ok, Map.put(acc, key, resolved)}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp resolve_value(other, _scope), do: {:ok, other}
+
+  @doc """
+  Up to `max` messages (at most the source's `max_batch`), waiting up to its
+  `max_wait_ms` for the first, each held `hold_ms` (at most its
+  `max_hold_ms`). A failure is logged.
+  """
+  @spec receive(opened(), pos_integer(), pos_integer()) ::
+          {:ok, [Contract.message()]} | Contract.failure()
+  def receive(%{module: module, session: session, capabilities: caps} = opened, max, hold_ms)
+      when is_integer(max) and max > 0 and is_integer(hold_ms) and hold_ms > 0 do
+    module
+    |> Contract.receive(
+      session,
+      min(max, caps.max_batch),
+      caps.max_wait_ms,
+      min(hold_ms, caps.max_hold_ms)
+    )
+    |> logged("receive", opened)
+  end
+
+  @doc """
+  Settles each `{handle, verdict}`: one answer per handle, in order. What
+  failed is logged once per distinct failure, with how many messages it
+  failed; a source's broken answer (`source_failed`) `Provisional.Source`
+  has logged already.
+  """
+  @spec settle(opened(), [{term(), Contract.verdict()}]) :: [{term(), Contract.settle_result()}]
+  def settle(%{module: module, session: session, label: label}, verdicts) do
+    answers = Contract.settle(module, session, verdicts)
+
+    answers
+    |> Enum.flat_map(fn
+      {_handle, {:error, type, message}} when type != "source_failed" -> [{type, message}]
+      _settled_or_logged -> []
+    end)
+    |> Enum.frequencies()
+    |> Enum.each(fn {{type, message}, count} ->
+      Logger.warning(
+        "[Schedules.Source] #{label} could not settle #{count} " <>
+          "#{if count == 1, do: "message", else: "messages"}: #{type}: #{message}"
+      )
+    end)
+
+    answers
+  end
+
+  @doc "Closes the source; always `:ok`."
+  @spec close(opened(), term()) :: :ok
+  def close(%{module: module, session: session}, reason),
+    do: Contract.close(module, session, reason)
+
+  # `Provisional.Source` logged a source's broken answer already.
+  defp logged({:error, "source_failed", _message} = error, _what, _about), do: error
+
+  defp logged({:error, type, message} = error, what, about) do
+    Logger.warning(
+      "[Schedules.Source] could not #{what} the source #{describe(about)}: #{type}: #{message}"
+    )
+
+    error
+  end
+
+  defp logged(result, _what, _about), do: result
+
+  defp describe(%{label: label}), do: label
+
+  defp describe(%{source: source} = spec),
+    do: "#{inspect(source)} of tenant #{inspect(Map.get(spec, :tenant_id))}"
+end
