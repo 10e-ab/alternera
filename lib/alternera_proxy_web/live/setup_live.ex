@@ -138,7 +138,10 @@ defmodule AlterneraProxyWeb.SetupLive do
          |> redirect(to: ~p"/sign-in")}
 
       {:error, error} ->
-        Logger.warning("First-run setup attempt failed: #{inspect(error, limit: 5)}")
+        Logger.warning(
+          "First-run setup attempt failed: " <> AlterneraProxy.ErrorMessage.loggable(error)
+        )
+
         {:noreply, assign(socket, :error_message, error_message(error))}
     end
   end

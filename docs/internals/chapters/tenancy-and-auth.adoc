@@ -435,6 +435,23 @@ bearer tokens specifically — `:api_key` credentials are a wholly separate
 mechanism (`ApiKey`/`api_key_hash`) and are never touched by a password
 change, by design.
 
+A refusal of these actions carries the typed secret: Ash keeps the refused
+value in an `InvalidAttribute` or `InvalidArgument` although `password`
+and `password_confirmation` are `sensitive?` arguments, so a confirmation
+that does not match holds the confirmation and a short password holds the
+password, and `inspect/1` of the error (or of the changeset an
+`AuthenticationFailed` carries) prints them. The forms that run them
+(`Settings.SecurityTab`, `ChangePasswordLive`, `SetupLive`, the admin's
+set-password in `UserShowLive` and the create form in `Admin.UsersTab`)
+therefore log `ErrorMessage.loggable/1`: the class, then each inner
+error's code, field and message, never a value or a changeset.
+`ErrorMessage.human/1` and `detailed/1` leave out the value of any field
+whose name holds `password`, `secret`, `token`, `api_key` or
+`private_key` (`ErrorMessage.secret_field?/1`). A wrong current password
+comes back as a `Forbidden` holding an `AuthenticationFailed` beside any
+other refusal of the same submit, so `SecurityTab` looks for it among the
+errors to answer "Current password is incorrect".
+
 === Disabling a tenant
 
 A disabled tenant is refused at identity establishment. The traffic doors

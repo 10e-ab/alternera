@@ -13,9 +13,12 @@ defmodule AlterneraProxy.ErrorMessageTest do
 
   alias AlterneraProxy.Accounts.Errors.TenantHasDependents
   alias AlterneraProxy.ErrorMessage
+  alias Ash.Error.Changes.InvalidArgument
   alias Ash.Error.Changes.InvalidAttribute
+  alias Ash.Error.Forbidden
   alias Ash.Error.Forbidden.Policy
   alias Ash.Error.Unknown.UnknownError
+  alias AshAuthentication.Errors.AuthenticationFailed
 
   defp blocked do
     Ash.Error.to_error_class(
@@ -160,6 +163,72 @@ defmodule AlterneraProxy.ErrorMessageTest do
     test "renders anything without a message as is invalid" do
       assert ErrorMessage.field_message(%{field: :password}) == "is invalid"
       assert ErrorMessage.field_message(:nonsense) == "is invalid"
+    end
+  end
+
+  # Ash keeps a refused value in the error even for a `sensitive?`
+  # argument: a mismatched confirmation carries the confirmation, a short
+  # password the password (F36: both reached logs/error.log).
+  describe "a secret's value" do
+    test "is never rendered, for an attribute or an argument" do
+      mismatch =
+        InvalidAttribute.exception(
+          field: :password_confirmation,
+          message: "confirmation did not match value",
+          value: "typed-secret-9"
+        )
+
+      short =
+        InvalidArgument.exception(
+          field: :password,
+          message: "length must be greater than or equal to %{min}",
+          vars: [min: 8],
+          value: "abc"
+        )
+
+      for error <- [mismatch, short, Ash.Error.to_error_class([mismatch, short])],
+          render <- [&ErrorMessage.human/1, &ErrorMessage.detailed/1, &ErrorMessage.loggable/1] do
+        message = render.(error)
+        refute message =~ "typed-secret-9"
+        refute message =~ "\"abc\""
+      end
+
+      assert ErrorMessage.human(short) =~ "length must be greater than or equal to 8"
+      assert ErrorMessage.human(mismatch) =~ "confirmation did not match value"
+    end
+
+    test "names a secret field by its name" do
+      assert ErrorMessage.secret_field?(:current_password)
+      assert ErrorMessage.secret_field?("api_key")
+      assert ErrorMessage.secret_field?(:refresh_token)
+      refute ErrorMessage.secret_field?(:priority)
+      refute ErrorMessage.secret_field?(nil)
+    end
+  end
+
+  describe "loggable/1" do
+    test "names the class and each inner error, without values or a changeset" do
+      error =
+        Forbidden.exception(
+          errors: [
+            InvalidAttribute.exception(field: :priority, message: "too high", value: 7),
+            AuthenticationFailed.exception(field: :current_password)
+          ]
+        )
+
+      line = ErrorMessage.loggable(error)
+
+      assert line =~ "forbidden: "
+      assert line =~ "priority: "
+      assert line =~ "too high"
+      assert line =~ "Authentication failed"
+      refute line =~ "Value: 7"
+      refute line =~ "Changeset"
+    end
+
+    test "shows no field of a struct that is not an error" do
+      assert ErrorMessage.loggable(%URI{host: "secret.example"}) == "URI (not shown)"
+      assert ErrorMessage.loggable(:timeout) == ":timeout"
     end
   end
 end

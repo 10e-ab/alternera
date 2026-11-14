@@ -193,6 +193,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       description:
         "A Call step's input could not be read, its template did not resolve, or its value is over the variable cap."
     },
+    %{
+      type: "not_configured",
+      source: "step",
+      description:
+        "A step left a required setting empty for a Configuration step to fill (plugins), and no Configuration step that ran before it in the exchange set it; the step did not run."
+    },
+    %{
+      type: "invalid_config",
+      source: "step",
+      description:
+        "The settings a Configuration step filled into a step (plugins) were refused by its plugin, or would change what the step reads or writes; the step did not run."
+    },
     %{type: "failed", source: "step", description: "A Fail step's default type."},
     %{
       type: "store_key_not_found",

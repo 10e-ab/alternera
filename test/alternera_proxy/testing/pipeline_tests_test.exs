@@ -231,6 +231,27 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
                "(3 bytes of an unknown size)"
     end
 
+    test "a text request body cut inside a character keeps the whole characters",
+         %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+      # "é" is two bytes; the cut kept the first of the second one.
+      kept = "aé" <> binary_part("é", 0, 1)
+
+      ex =
+        exchange(tenant, pipeline, %{
+          method: :post,
+          request_storage_type: :inline_binary,
+          request_binary_body: kept,
+          request_body_size: 90_000,
+          request_is_truncated: true
+        })
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+      assert test.input["body"] == "aé"
+      assert test.input_body_is_truncated
+      assert test.input_body_size == 90_000
+    end
+
     test "the note names each cut body: the request sent upstream, a call's request" do
       stub = fn kind, extra ->
         Map.merge(
@@ -382,6 +403,25 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       ex = exchange(tenant, pipeline, %{url: "http://elsewhere.example/parts/1"})
       assert {:error, message} = save(ex, pipeline, admin, tenant)
       assert message =~ "no longer applies"
+    end
+
+    test "a binary request body, whole or cut", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{})
+
+      for cut? <- [false, true] do
+        ex =
+          exchange(tenant, pipeline, %{
+            method: :post,
+            request_headers: %{"content-type" => "application/octet-stream"},
+            request_storage_type: :inline_binary,
+            request_binary_body: <<0x89, "PNG", 0xCF, 0xFF, 0x00, 0xA7>>,
+            request_body_size: if(cut?, do: 90_000, else: 8),
+            request_is_truncated: cut?
+          })
+
+        assert {:error, message} = save(ex, pipeline, admin, tenant)
+        assert message =~ "the request body is binary"
+      end
     end
   end
 

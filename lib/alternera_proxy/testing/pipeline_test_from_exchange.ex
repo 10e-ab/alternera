@@ -277,7 +277,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
           headers: Map.get(exchange, :request_headers)
         }
 
-    with {:ok, body, cut} <- body(exchange, :request, "the request body") do
+    with {:ok, body, cut} <- body(exchange, :request, "the request body"),
+         {:ok, body} <- text_input_body(exchange, body, cut) do
       {:ok,
        %{
          "method" => head.method |> to_string() |> String.upcase(),
@@ -285,6 +286,32 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
          "headers" => head.headers |> Kernel.||(%{}) |> Map.new() |> without_instructions(),
          "body" => body
        }, cut}
+    end
+  end
+
+  # A test's input is stored as JSON, so its body is UTF-8 text. A cut
+  # that split a character drops the incomplete character's bytes; a
+  # binary body is refused, as no test request can hold it. (A stub's
+  # bodies have binary columns and are kept as recorded.)
+  defp text_input_body(_exchange, nil, _cut), do: {:ok, nil}
+
+  defp text_input_body(exchange, body, cut) do
+    case :unicode.characters_to_binary(body) do
+      text when is_binary(text) ->
+        {:ok, text}
+
+      {:incomplete, text, _rest} when cut != nil ->
+        {:ok, text}
+
+      _invalid ->
+        Logger.warning(
+          "Pipeline test from exchange #{inspect(Map.get(exchange, :id))}: the request " <>
+            "body is binary (#{byte_size(body)} bytes, not UTF-8 text); refused"
+        )
+
+        {:error,
+         "the request body is binary data, not UTF-8 text, and a pipeline test's " <>
+           "request holds only a text body"}
     end
   end
 

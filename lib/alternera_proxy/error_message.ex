@@ -22,6 +22,14 @@ defmodule AlterneraProxy.ErrorMessage do
   Only `Ash.Error.Invalid` is rendered from its inner errors: those messages
   are written for the operator (`TenantHasDependents` naming what still
   blocks a tenant delete, a validation naming the field it rejected).
+
+  A refused value is rendered (`Value: 7`) except where its field names a
+  secret (`secret_field?/1`: a password, its confirmation, a token, a key).
+  Ash keeps the value in an `InvalidAttribute` or `InvalidArgument` even
+  for a `sensitive?` argument: a mismatched password confirmation carries
+  the confirmation, a short password the password. For the same reason a
+  log line about an action that takes a secret uses `loggable/1`, never
+  `inspect/1`, which prints every value and the changeset's errors again.
   """
 
   @denied "You don't have permission to perform this action"
@@ -34,6 +42,44 @@ defmodule AlterneraProxy.ErrorMessage do
   @doc "One sentence for an API/MCP client; inner errors carry their code."
   @spec detailed(term()) :: String.t()
   def detailed(error), do: render(error, :detailed)
+
+  @doc """
+  The error for a log line about an action that takes a secret (a
+  password): its class, then each inner error's code, field and message,
+  and never a value it refused nor the changeset it carries. Unlike
+  `human/1` and `detailed/1` it says what a denial was made of (an
+  `AuthenticationFailed` among them), since the log is where that belongs.
+  """
+  @spec loggable(term()) :: String.t()
+  def loggable(%{errors: [_ | _] = errors} = error) when is_exception(error) do
+    class = error.__struct__ |> Module.split() |> List.last() |> Macro.underscore()
+    class <> ": " <> Enum.map_join(errors, "; ", &loggable/1)
+  end
+
+  def loggable(error) when is_exception(error) do
+    label(error, :detailed) <> field_part(error) <> String.trim(valueless_message(error))
+  end
+
+  def loggable(error) when is_binary(error), do: error
+  def loggable(%module{}), do: "#{inspect(module)} (not shown)"
+  def loggable(error) when is_atom(error), do: inspect(error)
+  def loggable(_error), do: "(not shown)"
+
+  defp field_part(%{field: field}) when not is_nil(field), do: "#{field}: "
+  defp field_part(_error), do: ""
+
+  @doc """
+  Whether a field's value is a secret that no message prints: a name that
+  holds `password`, `secret`, `token`, `api_key` or `private_key`.
+  """
+  @spec secret_field?(term()) :: boolean()
+  def secret_field?(field) when is_atom(field) and not is_nil(field),
+    do: secret_field?(Atom.to_string(field))
+
+  def secret_field?(field) when is_binary(field),
+    do: Regex.match?(~r/password|secret|token|api_key|private_key/i, field)
+
+  def secret_field?(_field), do: false
 
   @doc """
   ONE inner error's message, with its `vars` substituted into the `%{…}`
@@ -105,10 +151,37 @@ defmodule AlterneraProxy.ErrorMessage do
   defp clean_message(%Ash.Error.Changes.InvalidAttribute{value: nil} = error),
     do: Exception.message(%{error | has_value?: false, bread_crumbs: []})
 
+  # A secret's value is never shown (see the moduledoc).
+  defp clean_message(%{field: field} = error)
+       when is_struct(error, Ash.Error.Changes.InvalidAttribute) or
+              is_struct(error, Ash.Error.Changes.InvalidArgument) do
+    if secret_field?(field),
+      do: valueless_message(error),
+      else: Exception.message(%{error | bread_crumbs: []})
+  end
+
   # Splode (Ash) errors prepend a "Bread Crumbs:" block naming the action path
   # to their message — useful in logs, noise in a message for a person.
   defp clean_message(%{bread_crumbs: _} = error),
     do: Exception.message(%{error | bread_crumbs: []})
 
   defp clean_message(error), do: Exception.message(error)
+
+  # An `InvalidArgument` prints its value whatever it holds, so both kinds
+  # are rendered as an `InvalidAttribute` that has none.
+  defp valueless_message(error)
+       when is_struct(error, Ash.Error.Changes.InvalidAttribute) or
+              is_struct(error, Ash.Error.Changes.InvalidArgument) do
+    fields = error |> Map.from_struct() |> Map.take([:field, :message, :vars])
+
+    Ash.Error.Changes.InvalidAttribute
+    |> struct(fields)
+    |> Map.merge(%{has_value?: false, value: nil, bread_crumbs: []})
+    |> Exception.message()
+  end
+
+  defp valueless_message(%{bread_crumbs: _} = error),
+    do: Exception.message(%{error | bread_crumbs: []})
+
+  defp valueless_message(error), do: Exception.message(error)
 end
