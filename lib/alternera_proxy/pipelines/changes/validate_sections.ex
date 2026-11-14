@@ -69,6 +69,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.ForEachSkips
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Pipelines.UnfilledSettings
@@ -668,17 +669,21 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
   defp text_call_value(input), do: input
 
-  # Every Request step names a granted proxy user of the tenant. An import
+  # Every step that calls as a proxy user (Request, Anypoint MQ:
+  # `PluginRegistry.proxy_user_plugin_ids/0`) names a granted proxy user
+  # of the tenant. An import
   # comes from another installation or tenant, whose users are not these:
   # its steps are kept, and fail `not_found` until edited, unless the export
   # named a user this tenant has one of (`Importer`, `proxy_user_name`).
   defp check_request_users(changeset, _normalized, true), do: changeset
 
   defp check_request_users(changeset, normalized, _import?) do
+    plugins = PluginRegistry.proxy_user_plugin_ids()
+
     steps =
       for {name, nodes} <- normalized,
           step <- Node.steps_in(nodes),
-          step["plugin"] == "request",
+          step["plugin"] in plugins,
           do: {name, step}
 
     if steps == [] do

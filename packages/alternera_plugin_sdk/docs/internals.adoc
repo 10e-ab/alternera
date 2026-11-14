@@ -5,7 +5,7 @@ The SDK is two path dependencies under `packages/`, each a Mix project of
 its own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
 contract and the modules a step builds on, and `alternera_plugin_editor`, the
 contract of a step's editor, apart so that the runtime SDK does not depend on
-LiveView. Five plugin packages are built on those two alone, and none on
+LiveView. Six plugin packages are built on those two alone, and none on
 another: `alternera_plugin_map`, the Map plugin
 (xref:plugins.adoc#map-plugin[Map]), `alternera_plugin_throttle` and
 `alternera_plugin_circuit_breaker`, each a step and the gate the proxy's
@@ -14,7 +14,9 @@ xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]),
 `alternera_plugin_response_cache`, the Response cache step
 (xref:plugins.adoc#response-cache-plugin[Response cache]), and
 `alternera_plugin_validate`, the Validate JSON step
-(xref:plugins.adoc#validate-plugin[Validate JSON]). How the proxy registers the plugins and
+(xref:plugins.adoc#validate-plugin[Validate JSON]), and
+`alternera_plugin_anypoint_mq`, the Anypoint MQ step
+(xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]). How the proxy registers the plugins and
 runs their steps is in xref:index.adoc#interception[Interception].
 
 [[plugin-contract]]
@@ -211,7 +213,8 @@ editor's draft check settings with `CallAdapter.init/2`.
 * `{:refuse, type, message, retry_in_ms}`, with a type the plugin's
   `refuses: %{type => status}` declares;
 * `{:skip, reason}`, a reason that is text or an atom, and `{:return,
-  value}`;
+  value}` or `{:return, value, summary}`, which keeps the step's summary
+  (the calls it made) on its outcome;
 * a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
   values, target: text, on_purpose: true, outbound_us: us, header_vars:

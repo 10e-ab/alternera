@@ -59,8 +59,9 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     system_prompt_with_notes: 5_300 + 2_100,
     largest_tool: 8_800,
     # get_pipeline_guide without a topic: the core, which step for which
-    # change, and an index.
-    guide_core: 14_800,
+    # change, and an index. Raised from 14,800 on 2026-11-14 for the
+    # anypoint_mq plugin's id in its plugin list (14,808 bytes measured).
+    guide_core: 14_900,
     # Any one topic of it: a section, or a plugin's notes (script's
     # carries the Lua brief).
     guide_topic: 12_500,

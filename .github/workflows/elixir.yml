@@ -234,6 +234,7 @@ jobs:
         runuser -u ci -- sh -c "cd packages/alternera_plugin_circuit_breaker && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_response_cache && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_validate && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_anypoint_mq && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_set && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_rewrite && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_transform && mix deps.get && mix test --warnings-as-errors"

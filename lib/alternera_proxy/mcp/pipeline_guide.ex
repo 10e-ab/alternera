@@ -521,6 +521,17 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     With continue a mismatch is written and the walk goes on; with fail
     the step fails and the rows' values are on error.outputs.
     """,
+    "anypoint_mq" => """
+    settings: {"operation": "publish|consume|ack|nack", "destination": "<queue>",
+               "proxy_user_id": "<id>", "broker_url", "organization_id",
+               "environment_id" (usually from a configuration step's plugins key)}.
+    publish takes source, message_id, message_group_id, delivery_delay_ms,
+    properties [{name, value}]; consume polling_time_ms, batch_size,
+    lock_ttl_ms, when_empty (return|continue), ack (manual|immediate); ack and
+    nack message_id and lock_id. A queue consumer runs from a continuous
+    schedule: consume, then a for_each over its messages output ending in an
+    ack. The token comes from the tenant's auth profile for the broker host.
+    """,
     "request" => """
     settings: {"method": "GET", "url": "https://host/path?q=${var.q}",
                "headers": [{"name": ..., "value": "<template>"}],

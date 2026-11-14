@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     * `{:refuse, type, message, retry_in_ms}`, for a plugin that declares
       `refuses: %{type => status}`: the step refuses the exchange with that
       status;
-    * `{:skip, reason}`, `{:return, value}`, a failure.
+    * `{:skip, reason}`, `{:return, value[, summary]}`, a failure.
 
   What the adapter does so that the plugin does not:
 
@@ -621,6 +621,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         result
 
       {:return, _value} ->
+        result
+
+      {:return, _value, %{}} ->
         result
 
       {:error, type, message} when (is_binary(type) or is_atom(type)) and is_binary(message) ->

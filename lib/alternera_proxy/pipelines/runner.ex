@@ -5443,7 +5443,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
         responded(step, frame, answer, extras)
 
       {:return, value} ->
-        returned(step, frame, value)
+        returned(step, frame, value, %{})
+
+      {:return, value, %{} = summary} ->
+        returned(step, frame, value, summary)
 
       {:hold, held, %{} = summary} when frame.phase == :request ->
         held(step, context, frame, held, summary)
@@ -5477,11 +5480,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # result of the call the pipeline runs in (`run_callee/4`). A spooled
   # body stays a handle, unread: `call_result/5` reads it only where a row
   # needs the value, within the cap (`read_result/3`), as any result.
-  defp returned(step, frame, value) do
+  # A step that ends the walk with a value (`{:return, value[, summary]}`):
+  # its summary, the calls it made among it, stays on its outcome.
+  defp returned(step, frame, value, summary) do
     value = with {:inline, body} <- value, do: body
 
     {:return, value, %{frame | last_value: value},
-     outcome(step, frame, :applied, %{returned: true}, nil)}
+     outcome(step, frame, :applied, Map.put(summary, :returned, true), nil)}
   end
 
   # A step in Before that holds something for the rest of the exchange
@@ -6339,7 +6344,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
         responded(step, frame, answer, extras)
 
       {:return, value} ->
-        returned(step, frame, value)
+        returned(step, frame, value, %{})
+
+      {:return, value, %{} = summary} ->
+        returned(step, frame, value, summary)
 
       {:error, type, message} ->
         {:failed, plugin_error(step, frame, type, message, nil), frame}

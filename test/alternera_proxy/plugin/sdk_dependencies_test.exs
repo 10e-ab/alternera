@@ -164,4 +164,11 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
+
+  test "the Anypoint MQ package calls only itself, the SDK and the editor contract" do
+    own = modules(:alternera_plugin_anypoint_mq)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
 end

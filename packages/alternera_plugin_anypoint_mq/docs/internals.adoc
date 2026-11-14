@@ -1,0 +1,99 @@
+[[anypoint-mq-plugin]]
+== Anypoint MQ
+
+`packages/alternera_plugin_anypoint_mq` holds the Anypoint MQ step plugin
+(`Plugins.AnypointMq`), the calls it makes to the broker's REST API
+(`AnypointMq.Broker`) and its editor (`AnypointMq.Editor`, a
+LiveComponent on the editor contract). It depends on the SDK, the editor
+contract and Jason, and calls nothing of the proxy: the broker call goes
+through `Provisional.Outbound`, the token through
+`Provisional.Credentials`.
+
+An `anypoint_mq` step is a `call/3` plugin (<<plugin-sdk>>), `use
+AlterneraProxy.Plugin` with `directional`, `stoppable`, `run_in_task` and
+`exchange`, and `side_effect?/0` true. Its `"operation"` is one of
+`publish`, `consume`, `ack` and `nack`; `init/1` refuses a key that
+belongs to another operation (`operation_keys/1`), so a step carries only
+what it uses. `broker_url`, `organization_id` and `environment_id` are
+the step's only `configurable` fields: a Configuration step's
+`plugins.anypoint_mq` fills them, and `init/1` accepts each empty. A
+literal `broker_url` is checked by `Broker.check_url/1` (http or https,
+a host, no query or fragment, a trailing `/` trimmed); one holding a
+reference is checked when it is resolved. `proxy_user_id` is a UUID, the
+proxy user the call goes out as. The numeric fields are checked against
+`range/1`: `polling_time_ms` 0 to 20000, `batch_size` 1 to 10,
+`lock_ttl_ms` 1000 to 86400000, `delivery_delay_ms` 0 to 900000, the
+broker's own limits. A publish without `source` reads its side's own
+body (`Location.own_body(Location.phase_side(dir))`), which
+`signature/2` adds as a read so that the step runs in the body phase.
+
+`call/3` defers while the step is provisional, returns
+`Broker.would_call/3` on a dry run (`would_call` as `"METHOD url"`,
+`as_proxy_user_id`, `fingerprint`, `call`; nothing is sent), and
+otherwise `Broker.run/3`: build the call, send it, settle the answer.
+The base URL is `<broker_url>/organizations/<org>/environments/<env>`,
+each part resolved with `Inputs.resolve/2` and each path segment
+URI-encoded, the destination and message ids likewise; a part that
+resolves to nothing is `invalid_config`. The calls:
+
+* publish: `PUT …/destinations/<d>/messages/<id>` with
+  `{"headers": {messageId, messageGroupId, deliveryDelay}, "properties",
+  "body"}`. The id is the step's, else a new UUID v4. The body is the
+  source's text, or the JSON of a value that is not a binary. A
+  `Content-Type` property is added from `context.content_type` for a
+  whole-body source, `application/json` for an encoded value, unless the
+  step's properties name one.
+* consume: `GET …/destinations/<d>/messages?pollingTime&batchSize&lockTtl`,
+  `pollingTime` cut to the step's time left less 1500 ms, so the poll ends
+  before the step's timeout does. 204, or an empty body, is no message;
+  an answer that is not a JSON array of objects whose `headers` carry a
+  `messageId` and a `lockId` is `invalid_response`.
+* ack: `DELETE …/messages/<id>` with `{"lockId"}`.
+* nack: `DELETE …/messages/<id>/locks/<lockId>`.
+
+`send_call` asks `Provisional.Credentials.for_call/3` for the token of
+the auth profile that matches the call's URL and sends the call through
+`Provisional.Outbound.call/3` as `{:proxy_user, proxy_user_id}`, with
+`redact_credentials?: true` so the recorded call shows `[REDACTED]` in
+place of the token, and the time the step has left less
+`call_reserve_ms/1` (500 ms, or a tenth of what is left when that is
+less). No token is `auth_failed` and nothing is sent. A 401 asks once
+more with `renew:` the rejected value, as the Request step does
+(xref:plugins.adoc#request-plugin[Request]), and sends again. The answer's
+body is read whole (`Body.wrap/1`, `Body.read/1`) and released.
+
+Every template of the step is `secrecy: :plain`, the properties' values
+included: each goes into the URL or the message, which the broker keeps
+and hands to its consumers, and the broker's credentials come from the
+auth profile. The call's `references` (`SecretParts.of_call/4`) are the
+URL's templates joined, and as its source the publish's `source`, or,
+when a message id, group, lock id or property value holds a `${…}`, a
+location kind of no exchange part (`%{in: :templates}`), which
+`of_call/4` counts as able to carry a stamped reference into the body.
+
+A status outside 2xx is `http_status` with the start of the answer; an
+ack, nack or publish answered `{"status": "failure"}` is `mq_failure`.
+A consume makes each message `%{"message_id", "lock_id", "body",
+"properties", "headers", "delivery_count", "created"}`, plus `"json"`
+when the body decodes to a map or a list, and outputs `messages`,
+`message` (the first), `count` and `status`. With none it returns
+`{:return, nil, summary}` when `when_empty` is `return` (the default),
+so the execution still shows the poll's call: the
+pipeline ends with no answer body, which a pipeline schedule counts as
+an empty run (xref:index.adoc#pipeline-schedules[Pipeline schedules]).
+With `ack: immediate` the step acknowledges the batch at once with
+`DELETE …/destinations/<d>/messages` and `[{messageId, lockId}]`, and a
+`failure` in that answer is `mq_failure`.
+
+The summary carries `operation`, `destination`, `base`, `status`,
+`calls`, `outbound_us` and `fingerprint`; `record` is built only when the
+step is played from the preview. The fingerprint leaves out a generated
+message id and the polling time, so a played consume or publish matches
+the step after either changes. The step has no consumer loop of its
+own: a continuous schedule runs its pipeline again as soon as a run
+ends, and the long poll is what keeps an idle consumer from spinning.
+
+`PluginRegistry.proxy_user_plugin_ids/0` lists every plugin whose schema
+has a `proxy_user_id` field, so `ValidateSections`, `Exporter` and
+`Importer` check, name and re-point this step's proxy user as they do a
+Request step's.

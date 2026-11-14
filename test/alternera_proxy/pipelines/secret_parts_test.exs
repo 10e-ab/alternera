@@ -182,7 +182,15 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "response_cache" => %{},
       "close" => %{"of" => "t"},
       "continue" => %{},
-      "upstream" => %{}
+      "upstream" => %{},
+      # Its templates are plain: the broker's token comes from an auth
+      # profile, and the call is a child exchange (`SecretParts.of_call/4`).
+      "anypoint_mq" => %{
+        "operation" => "publish",
+        "destination" => "orders",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "properties" => [%{"name" => "p", "value" => "${header.x-id}"}]
+      }
     }
 
     test "that takes a secret in a template names a part it lands in" do

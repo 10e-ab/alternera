@@ -2624,7 +2624,8 @@ so the callee's body steps read what its head steps made.
 The callee is walked with `walk_nodes/2`, which passes on a status
 `walk/2` turns into the end of the section: `{:return, value, frame}`,
 from a Return step (`Plugins.Return`, any-phase, `{:return, value}` from
-its `call/3`; `returned/3`), which stops every container around it. A
+its `call/3`; `returned/4`, which keeps the summary of a
+`{:return, value, summary}`), which stops every container around it. A
 Return in a pipeline that is not being called therefore ends its side's
 walk: in Before the pivot still runs, among an Implementation's own steps
 `building` holds what the steps before it wrote. The call's result is the
@@ -2945,8 +2946,11 @@ step, and the H2 scrub and the bridges run after the transforms.
 back to the proxy, through a reverse site, runs one level deeper and
 stops at 8.
 
-`ValidateSections` refuses a `request` step whose `proxy_user_id` is not
-among `ProxyUser.granted_proxy_users/1` of the tenant, except on import.
+`ValidateSections` refuses a step whose `proxy_user_id` is not among
+`ProxyUser.granted_proxy_users/1` of the tenant, except on import; the
+steps it checks are those of `PluginRegistry.proxy_user_plugin_ids/0`,
+every plugin whose settings schema has a `proxy_user_id` field (Request
+and Anypoint MQ).
 `Pipelines.Preview` prepares with `dry_run?: true` in the identity: every
 step context then carries `dry_run?: true`, the runner hands it on to a
 callee through the exchange, and a Request step returns `would_call`,
