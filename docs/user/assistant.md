@@ -546,7 +546,8 @@ The conversation's heading names its backend and carries these controls:
 - **Clear context** makes the agent forget the conversation so far while
   you keep the messages: they stay above a "Context cleared" line, and
   what is below it is all the agent knows. **New conversation** starts a
-  new one instead. Both make the agent leave the pipeline and test
+  new one instead, and it stays new on the pages you go to until you send
+  its first message or pick another conversation from the list. Both make the agent leave the pipeline and test
   drafts it had joined, so the next conversation joins afresh rather
   than beside a leftover copy of itself.
 

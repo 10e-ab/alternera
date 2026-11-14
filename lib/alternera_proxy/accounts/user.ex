@@ -977,6 +977,7 @@ defmodule AlterneraProxy.Accounts.User do
     update :update_assistant_preferences do
       accept [
         :assistant_sidebar_open,
+        :assistant_new_conversation_at,
         :assistant_show_tools,
         :assistant_backend,
         :pipeline_suggestions,
@@ -1541,6 +1542,12 @@ defmodule AlterneraProxy.Accounts.User do
       description "Whether the assistant sidebar is open when you load a page."
       default false
       allow_nil? false
+      public? true
+    end
+
+    attribute :assistant_new_conversation_at, :utc_datetime_usec do
+      description "When you last pressed New conversation in the assistant sidebar. Until a conversation is used after it, a page opens the sidebar on a new conversation rather than the latest one."
+      allow_nil? true
       public? true
     end
 

@@ -581,6 +581,36 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert {:error, _} = Ash.get(Conversation, conversation.id, authorize?: false)
     end
 
+    test "New conversation holds on the next page until a conversation is used", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert has_element?(view, "#assistant-stream-#{conversation.id}")
+
+      view |> element("#assistant-new-conversation") |> render_click()
+      assert has_element?(view, "#assistant-empty")
+
+      # Another page: still the new conversation, not the latest one.
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert has_element?(view, "#assistant-empty")
+      refute has_element?(view, "#assistant-stream-#{conversation.id}")
+
+      # Closed and opened again on this page: the same.
+      view |> element("#assistant-close") |> render_click()
+      view |> element(@toggle) |> render_click()
+      render_async(view, 5_000)
+      assert has_element?(view, "#assistant-empty")
+
+      # Opening it uses it, so the next page shows it again.
+      view |> element("#assistant-conversations-toggle") |> render_click()
+      view |> element("#assistant-conversation-#{conversation.id}") |> render_click()
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert has_element?(view, "#assistant-stream-#{conversation.id}")
+    end
+
     test "a message without a conversation starts one", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)

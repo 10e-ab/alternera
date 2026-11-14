@@ -1376,7 +1376,10 @@ LiveComponent cannot subscribe or read its parent's assigns, so the
 LiveView does both:
 
 * The topic, `"assistant:conversation:<id>"`, is subscribed when the
-  sidebar shows a conversation (it picks the most recently used one) and
+  sidebar shows a conversation (it picks the most recently used one,
+  unless the user pressed New conversation after it was last used: the
+  user's `assistant_new_conversation_at`, so a new conversation holds
+  across pages until a message or a pick moves a `last_used_at` past it) and
   unsubscribed when it switches or closes, through
   `AssistantHook.subscribe/1`, in the LiveView process. Events are
   `{:assistant, id, event}`: the turn's start, streamed text, new and
