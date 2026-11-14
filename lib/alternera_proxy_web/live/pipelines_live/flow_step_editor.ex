@@ -188,16 +188,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   # host (`OtherPipelines`): what the editor read from the other pipelines
   # (a Call step's pipelines, the shared names, the Configuration steps
   # that set the plugin's settings) is read again a moment later.
-  def update(%{other_pipelines_changed: ids}, socket),
-    do: {:ok, OtherPipelines.note(socket, ids, socket.assigns.node.pipeline_id)}
+  # A component is drawn with its node before any of these can reach it;
+  # one without a node yet has nothing to read again.
+  def update(%{other_pipelines_changed: ids}, %{assigns: %{node: node}} = socket),
+    do: {:ok, OtherPipelines.note(socket, ids, Map.get(node, :pipeline_id))}
 
-  def update(%{refresh_other_pipelines: true}, socket) do
+  def update(%{refresh_other_pipelines: true}, %{assigns: %{node: _node}} = socket) do
     {:ok,
      socket
      |> OtherPipelines.refreshed()
      |> assign(call_targets: nil, shared_names: nil, configured_by: nil)
      |> load_editor_context()}
   end
+
+  def update(%{other_pipelines_changed: _ids}, socket), do: {:ok, socket}
+
+  def update(%{refresh_other_pipelines: true}, socket),
+    do: {:ok, OtherPipelines.refreshed(socket)}
 
   # Another step picked, or another step now where it was (a step put in
   # before it in the draft): whatever was being typed for the last one
