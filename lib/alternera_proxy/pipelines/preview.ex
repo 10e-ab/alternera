@@ -102,6 +102,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   alias AlterneraProxy.Pipelines.{
     BodySample,
+    CallAnswers,
     CallHarness,
     CallTargets,
     Flow,
@@ -462,7 +463,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
         upstream
         |> not_called(prepared)
         |> recorded_answer(source, shared),
-      pivot: pivot_state(pipeline),
+      pivot: pivot_state(pipeline, tenant_id),
       match: match(pipeline, request),
       request: %{
         before: before_view,
@@ -2071,8 +2072,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   # What the Implementation is, as the editor shows it: `continue` or
   # `upstream` with the pivot's step id; own steps, `none` when a step can
-  # make the response, `empty` when none can.
-  defp pivot_state(pipeline) do
+  # make the response, a stored callee's through a Call included
+  # (`CallAnswers`), `empty` when none can.
+  defp pivot_state(pipeline, tenant_id) do
     sections =
       if Flow.sectioned?(pipeline),
         do: pipeline,
@@ -2083,7 +2085,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
         %{state: Atom.to_string(kind), step_id: id}
 
       %{own: own} ->
-        %{state: if(Runner.produces_response?(own), do: "none", else: "empty"), step_id: nil}
+        answers = tenant_id |> CallAnswers.for_tenant() |> CallAnswers.answering()
+
+        %{
+          state: if(Runner.produces_response?(own, answers), do: "none", else: "empty"),
+          step_id: nil
+        }
     end
   end
 

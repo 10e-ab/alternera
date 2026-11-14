@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   require Ash.Query
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Conventions
@@ -267,8 +268,12 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     import? = Map.get(changeset.context, @import_key) == true
 
     opts =
-      [import?: import?, unchanged: unchanged, private?: private?(changeset)] ++
-        upstream_opt(changeset, changed)
+      [
+        import?: import?,
+        unchanged: unchanged,
+        private?: private?(changeset),
+        callee_answers: callee_answers(changeset)
+      ] ++ upstream_opt(changeset, changed)
 
     case FlowCheck.check_with_warnings(changed, stored, opts) do
       {:ok, normalized, warnings} ->
@@ -444,6 +449,15 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   end
 
   defp private?(changeset), do: Ash.Changeset.get_attribute(changeset, :private) == true
+
+  # A Call step answers through a callee that answers (`CallAnswers`), as
+  # each is stored.
+  defp callee_answers(changeset) do
+    changeset
+    |> Ash.Changeset.get_attribute(:tenant_id)
+    |> CallAnswers.for_tenant()
+    |> CallAnswers.answering()
+  end
 
   defp declares?(changeset),
     do: (Ash.Changeset.get_attribute(changeset, :parameters) || []) != []

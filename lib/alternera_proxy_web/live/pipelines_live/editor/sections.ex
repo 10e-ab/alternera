@@ -148,6 +148,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   require Logger
 
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Runner
@@ -362,7 +363,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       pivot_try: EditorTree.pivot_try(sections),
       pivot_cache: EditorTree.pivot_cache(sections),
       pivot_lists: pivot_lists(sections),
-      pivot_state: pivot_state(sections),
+      pivot_state: pivot_state(sections, assigns.call_targets),
       pivot_place: EditorTree.pivot_place(sections),
       opener_lists: EditorTree.opener_lists(sections),
       before_lists: [
@@ -810,15 +811,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   # Implementation's state (`#pipeline-section-implementation`'s
   # `data-state`): the pivot's kind, else `none` when an own step can make
-  # the response (`Runner.produces_response?/1`), else `empty`.
-  defp pivot_state(sections) do
+  # the response, a callee's through a Call included
+  # (`Runner.produces_response?/2`, the call targets' `CallAnswers`
+  # summaries), else `empty`.
+  defp pivot_state(sections, call_targets) do
     case EditorTree.pivot_kind(sections) do
       kind when kind in ["continue", "upstream"] ->
         kind
 
       nil ->
         implementation = sections |> Draft.stored_sections() |> Map.get("implementation", [])
-        if Runner.produces_response?(implementation), do: "none", else: "empty"
+
+        answers =
+          call_targets
+          |> Map.new(&{to_string(&1.id), Map.get(&1, :answer)})
+          |> CallAnswers.from_summaries()
+          |> CallAnswers.answering()
+
+        if Runner.produces_response?(implementation, answers), do: "none", else: "empty"
     end
   end
 

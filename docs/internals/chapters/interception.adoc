@@ -785,11 +785,18 @@ so the user picks Continue, Upstream or own steps; typing the host
 pattern only reads the site again for the pickers
 (`Editor.Events`' `follow_host_site/3`). An editing session does not
 create an enabled pipeline whose Implementation has no pivot and no step
-that makes a response (`Editing.Kinds.Pipeline.refuse_save/2`, and its
+that makes a response (`Editing.Kinds.Pipeline.refuse_save/3`, and its
 `validate/3` lists it among what to fix): it would fail every request it
 matches with `no_response`. A saved pipeline keeps `FlowCheck`'s warning
 for the same case, and the resource's `create` action itself does not
-refuse it. `Flow.split/1` gives the runner's view, `%{request:,
+refuse it. A Call step counts as making a response when its To rows write
+the response or when its callee answers (`Pipelines.CallAnswers`): the
+callee is enabled and its own Implementation steps make a response, or
+call one that does, to the runner's call depth, since a call runs those
+steps on the caller's message. The save check and the editing session
+read each callee as stored in the pipeline's tenant
+(`CallAnswers.for_tenant/1`); the editor's Implementation state and
+`Preview` answer from the call targets they have already read. `Flow.split/1` gives the runner's view, `%{request:,
 pivot: %{kind:, id:, in_try:}, own:, response:}`: Before, the pivot (or
 nil), the Implementation's own steps when it holds no pivot, and After.
 The sections and On error are trees of nodes
@@ -1396,7 +1403,7 @@ around the pivot, and On error). The old keys (`on_receive`, `on_send`,
 or path (`"after step rewrite-2: …"`), carries the plugin's message, and
 lands on the section's field; accepted lists are stored in normalised
 form. An accepted Implementation of own steps in which no step can make
-a response (`Runner.produces_response?/1`) is accepted
+a response (`Runner.produces_response?/2`, a Call through its callee) is accepted
 with a warning, and so is a switched-on Set step with no values
 (`"Step <id>: a Set step with no values changes nothing"`; the editor
 adds a Set step empty, so a half-built pipeline still saves, and the
@@ -2387,7 +2394,8 @@ head to the request body phase): its steps see it as the response
 (`Location.allowed/3` admits them for `:answer`; a Script's default target
 writes there, a Request, a Call or a Script with a To list only through
 its rows: with none it keeps its outputs, and
-`Runner.produces_response?/1` counts it alike: it asks each enabled step's
+`Runner.produces_response?/2` counts it alike, a Call also through a
+callee that answers (`Pipelines.CallAnswers`): it asks each enabled step's
 plugin, `Plugin.Provisional.Analysis.produces_response?/1` through
 `StepAnalysis.produces_response?/1`, and a plugin that does not say makes
 no response), and the last step that changed

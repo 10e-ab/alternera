@@ -10,7 +10,9 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   Nothing is loaded while the panel is closed or the socket is not
   connected. On opening it reads the user's conversations and shows the most
   recently used one (opening another touches it, so it stays the current one
-  on the next page): it opens the conversation's server
+  on the next page), unless New conversation was pressed after that one was
+  last used (the user's `assistant_new_conversation_at`), when it shows none
+  and the next message starts one. To show a conversation it opens the conversation's server
   (`Assistant.Conversations.open/2`, lookup-or-start), subscribes the
   LiveView to its topic (`Live.Hooks.AssistantHook.subscribe/1`), attaches
   (`ConversationServer.attach/2`, which returns the turn in progress, the
@@ -63,6 +65,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
      |> assign(:open?, false)
      |> assign(:conversations, [])
      |> assign(:show_list?, false)
+     |> assign(:new_conversation_at, nil)
      |> reset_conversation()
      |> assign(:form, to_form(%{"text" => ""}, as: :assistant))}
   end
@@ -120,9 +123,55 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     socket = socket |> assign(:loaded?, true) |> assign(:conversations, conversations)
 
     case conversations do
-      [conversation | _] -> show(socket, conversation)
-      [] -> socket
+      [conversation | _] ->
+        if used_since_new?(conversation, new_conversation_at(socket)),
+          do: show(socket, conversation),
+          else: socket
+
+      [] ->
+        socket
     end
+  end
+
+  # After New conversation the next page opens on a new conversation too,
+  # until one is used again: a message sent or a conversation opened bumps
+  # its `last_used_at` past the user's mark.
+  defp used_since_new?(_conversation, nil), do: true
+
+  defp used_since_new?(conversation, at),
+    do: DateTime.compare(conversation.last_used_at, at) == :gt
+
+  # The stored mark, or this page's own when New conversation was pressed
+  # here: the page's `current_user` was read before it.
+  defp new_conversation_at(socket) do
+    [
+      Map.get(socket.assigns.current_user, :assistant_new_conversation_at),
+      socket.assigns.new_conversation_at
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.max(DateTime, fn -> nil end)
+  end
+
+  # Stored through the user's own preferences, as the open flag is; a
+  # refused write is logged and only this page starts fresh.
+  defp mark_new_conversation(socket) do
+    user = socket.assigns.current_user
+    at = DateTime.utc_now()
+
+    case Ash.update(user, %{assistant_new_conversation_at: at},
+           action: :update_assistant_preferences,
+           actor: user
+         ) do
+      {:ok, _updated} ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning(
+          "[Assistant] new conversation of user #{user.id} not remembered: #{inspect(error)}"
+        )
+    end
+
+    assign(socket, :new_conversation_at, at)
   end
 
   defp unload(socket) do
@@ -633,8 +682,9 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     server = socket.assigns.server
     if server && Process.alive?(server), do: ConversationServer.leave_drafts(server)
 
-    # The next message starts it: no empty conversations are stored.
-    {:noreply, socket |> leave() |> assign(:show_list?, false)}
+    # The next message starts it: no empty conversations are stored. The
+    # mark keeps the next page on it as well (`load/1`).
+    {:noreply, socket |> leave() |> mark_new_conversation() |> assign(:show_list?, false)}
   end
 
   def handle_event("open_conversation", %{"id" => id}, socket) do

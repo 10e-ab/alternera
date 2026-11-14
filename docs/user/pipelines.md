@@ -296,7 +296,10 @@ after it. A [Request](plugin-request.md#as-the-response) or a
 only through its To rows. The status is `200` when no step set one. An
 Implementation whose steps wrote nothing fails with `no_response`, which
 [On error](#on-error) can answer; the editor notes, and a save warns,
-when no step of the Implementation can make a response. The response is
+when no step of the Implementation can make a response. A Call pipeline
+step counts as one when the pipeline it calls is switched on and
+answers itself, with a Respond in its Implementation say, since the
+called steps run on this request. The response is
 a pipeline answer (`answered_by: pipeline`). This pipeline's After runs
 on it, a Respond's answer included, then the After steps of the
 pipelines outside it. When a step of the Implementation reads the

@@ -399,8 +399,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @doc "The direction a side's directional steps get: `Prepare.side_direction/2`."
   defdelegate side_direction(side, own?), to: Prepare
 
-  @doc "Whether an Implementation's own steps make a response: `Prepare.produces_response?/1`."
+  @doc "Whether an Implementation's own steps make a response: `Prepare.produces_response?/2`."
   defdelegate produces_response?(nodes), to: Prepare
+  defdelegate produces_response?(nodes, callee_answers), to: Prepare
+
+  @doc "The pipeline a Call step names: `Prepare.call_target_id/1`."
+  defdelegate call_target_id(step), to: Prepare
 
   @doc "Why a step a choice strands on the head does not run: `Prepare.stranded_reason/0`."
   defdelegate stranded_reason(), to: Prepare
