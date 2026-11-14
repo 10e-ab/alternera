@@ -18,8 +18,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
   the number of earlier deliveries (`receive_count - 1`, none when the
   source does not count), capped at `retry_max_ms` and at what is left of
   the source's `max_hold_ms` once the message has been held `held_ms`
-  (the run's `held_ms`, from its receipt), less 5 000 ms for the gap
-  between the receipt and the run's start and the source's rounding: a
+  (the run's `held_ms`, from its receipt), less 5 000 ms for the
+  broker's clock and the source's rounding: a
   broker counts its longest hold from the receipt, SQS's 12 hours among
   them, and refuses a delay past it.
 

@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   The work a consume schedule's runner (`Schedules.Runner`) does in its
   tasks, so that the runner itself never waits on a source or a run:
 
-  - `poll/4`: opens the source when it is not open, then receives up to
+  - `poll/3`: opens the source when it is not open, then receives up to
     `max` messages, each held for the schedule's `timeout_ms` and the
     settle margin (`Validate.settle_margin_ms/0`);
   - `message/3`: runs the pipeline for one message (`MessageRun`), finds
@@ -67,8 +67,14 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
 
   def poll(schedule, opened, max) do
     case Source.receive(opened, max, hold_ms(schedule)) do
-      {:ok, messages} -> {:polled, opened, messages}
-      {:error, type, message} -> {:poll_failed, opened, "could not receive: #{type}: #{message}"}
+      # Stamped at the receipt, where the source's hold starts, so that
+      # `message/3` measures the hold from there and not from its task.
+      {:ok, messages} ->
+        received_at = System.monotonic_time(:millisecond)
+        {:polled, opened, Enum.map(messages, &Map.put(&1, :received_at, received_at))}
+
+      {:error, type, message} ->
+        {:poll_failed, opened, "could not receive: #{type}: #{message}"}
     end
   end
 
@@ -79,13 +85,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   @doc "Runs `schedule`'s pipeline for `message`, then settles it with `opened`."
   @spec message(Schedule.t(), Source.opened(), map()) :: message_result()
   def message(schedule, opened, message) do
-    started = System.monotonic_time(:millisecond)
-    # How long the message has been held when it is settled: the hold runs
-    # from the receipt, just before this task started (`Verdict.delay/3`).
+    # How long the message has been held when it is settled, from its
+    # receipt (`poll/3` stamps it), where the source's hold starts
+    # (`Verdict.delay/3`).
+    received_at = Map.get(message, :received_at) || System.monotonic_time(:millisecond)
+
     run =
       schedule
       |> MessageRun.run(message)
-      |> Map.put(:held_ms, System.monotonic_time(:millisecond) - started)
+      |> Map.put(:held_ms, System.monotonic_time(:millisecond) - received_at)
 
     verdict = Verdict.of(run, schedule, opened.capabilities)
     asked = Verdict.settle_as(verdict, run, schedule, opened.capabilities)

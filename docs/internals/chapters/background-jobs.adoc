@@ -472,8 +472,8 @@ the consumer, and the messages should survive until then. The delay is the
 `Retry-After`, else `retry_base_ms * 2^(receive_count - 1)`, at most
 `retry_max_ms` and what is left of the source's `max_hold_ms` after the
 time the message has been held (`held_ms`, which `Consumer.message/3`
-measures from the task's start), less 5 000 ms for the gap before the
-task and the source's rounding: a broker counts its longest hold from the
+measures from the receipt `Consumer.poll/3` stamped), less 5 000 ms for
+the broker's clock and the source's rounding: a broker counts its longest hold from the
 receipt (SQS's 12 hours) and refuses a delay past it. A reject is settled as a
 retry and counted as rejected: the queue's redrive policy moves a message
 that keeps coming back (`Verdict.settle_as/4`). Its delay is the backoff
