@@ -473,6 +473,15 @@
     @apply translate-x-3;
   }
 
+  /* A switch for a set that is partly on (a tree group, some of whose
+   * pipelines are enabled): `data-mixed` on the button, a blue knob
+   * halfway along the off track, so it reads as neither on nor off in
+   * either theme. aria-checked stays "false", since a click turns the
+   * whole set on. */
+  [data-mixed] > .alternera-switch-knob {
+    @apply translate-x-1.5 bg-blue-600;
+  }
+
   :focus-visible ~ .alternera-switch,
   [role="switch"]:focus-visible > .alternera-switch {
     @apply ring-2 ring-blue-500 ring-offset-1;
@@ -1435,6 +1444,16 @@
         background-color: color-mix(in oklab, var(--color-gray-700) 50%, transparent);
       }
     }
+  }
+
+  /* A row whose record is switched off (a disabled pipeline or test):
+   * its cells dimmed as a hint, all but the cell holding its switch,
+   * which says so outright. `data-muted` comes from the table's
+   * `row_muted`, or from `tree_leaf_row`'s `muted` on a tree leaf, whose
+   * first child is the name side (its buttons stay as they are). */
+  .alternera-row[data-muted] > .main-row-content > [data-col-id]:not(:has([role="switch"])),
+  [data-tree-node="leaf"][data-muted] > :first-child {
+    opacity: 0.6;
   }
 
   .alternera-row.row-expanded {

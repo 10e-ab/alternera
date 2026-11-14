@@ -46,6 +46,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
   import AlterneraProxyWeb.Components.AlterneraExpandableTree
   import AlterneraProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   import AlterneraProxyWeb.Components.ListView,
     only: [
@@ -53,7 +54,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       label_filter_chips: 1,
       active_label_filters: 1,
       tree_leaf_row: 1,
-      group_action_button: 1
+      group_action_button: 1,
+      group_enabled_switch: 1
     ]
 
   import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
@@ -4504,8 +4506,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   defp unused_group_keys(available_keys, group_by_keys),
     do: Enum.reject(available_keys, &(&1 in group_by_keys))
 
-  defp all_enabled?(node), do: node.enabled_count == node.total_count and node.total_count > 0
-
   @doc false
   def tree_node_actions(assigns) do
     ~H"""
@@ -4546,37 +4546,13 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       title="Check staleness for all tests in this group"
       class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
     />
-    <.group_action_button
-      event="node_enable_tests"
+    <.group_enabled_switch
+      id={"tests-tree-node-enabled-#{@node.group.path}"}
+      node={@node}
+      noun="tests"
+      enable_event="node_enable_tests"
+      disable_event="node_disable_tests"
       target={@ctx.myself}
-      path={@node.group.path}
-      icon="hero-play-circle"
-      running={"enable" in @node.running}
-      disabled={@node.busy? or all_enabled?(@node)}
-      dimmed={@node.busy? or all_enabled?(@node)}
-      aria_label={"Enable all tests in group #{@node.group.key}: #{@node.group.value}"}
-      title={
-        if all_enabled?(@node),
-          do: "All tests already enabled",
-          else: "Enable all tests in this group"
-      }
-      class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
-    />
-    <.group_action_button
-      event="node_disable_tests"
-      target={@ctx.myself}
-      path={@node.group.path}
-      icon="hero-pause-circle"
-      running={"disable" in @node.running}
-      disabled={@node.busy? or @node.enabled_count == 0}
-      dimmed={@node.busy? or @node.enabled_count == 0}
-      aria_label={"Disable all tests in group #{@node.group.key}: #{@node.group.value}"}
-      title={
-        if @node.enabled_count == 0,
-          do: "All tests already disabled",
-          else: "Disable all tests in this group"
-      }
-      class="text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
     />
     <.group_action_button
       event="node_delete_tests"
@@ -4633,8 +4609,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       name={@item.name || "Unnamed Test"}
       expand_label={@item.name}
       aria_label={"Test: #{@item.name || "Unnamed Test"}"}
-      enabled={@item.enabled}
       description={@item.description}
+      muted={!@item.enabled}
       change_mark={@state[:change_mark]}
       target={@ctx.myself}
       actions_class="pl-3"
@@ -4713,29 +4689,16 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         >
           <.icon name="hero-pencil" class="h-4 w-4" />
         </button>
-        <button
+        <.switch_button
+          id={"test-tree-toggle-#{@item.id}"}
+          checked={@item.enabled}
           phx-click="toggle_enabled"
           phx-target={@ctx.myself}
           phx-value-test-id={@item.id}
-          aria-label={
-            if @item.enabled,
-              do: "Disable test: #{@item.name}",
-              else: "Enable test: #{@item.name}"
-          }
-          class={[
-            "cursor-pointer",
-            @item.enabled &&
-              "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300",
-            !@item.enabled &&
-              "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-          ]}
-          title={if @item.enabled, do: "Disable", else: "Enable"}
-        >
-          <.icon
-            name={if @item.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
-            class="h-4 w-4"
-          />
-        </button>
+          aria-label={"Test on: #{@item.name || "Unnamed Test"}"}
+          palette_label={"#{if @item.enabled, do: "Disable", else: "Enable"} test: #{@item.name || "Unnamed Test"}"}
+          title={if @item.enabled, do: "On", else: "Off"}
+        />
         <button
           :if={AlterneraProxy.Licensing.feature_enabled?(:version_history)}
           phx-click="show_history"
@@ -5156,7 +5119,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
   # The panel's actions as `DetailPanel.detail_actions/1` takes them
   # (`test-details-<key>-<id>` as a button, `test-menu-<key>-<id>` in the
-  # menu), each an event of this component.
+  # menu), each an event of this component. On/off is not among them: it is
+  # the row's switch.
   defp test_actions(assigns) do
     %{test: test, myself: myself} = assigns
     on = fn event -> ["phx-click": event, "phx-target": myself, "phx-value-test-id": test.id] end
@@ -5169,14 +5133,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         tone: :primary,
         navigate: nil,
         attrs: on.("edit_test")
-      },
-      %{
-        key: "toggle",
-        label: if(test.enabled, do: "Disable", else: "Enable"),
-        icon: if(test.enabled, do: "hero-pause-circle", else: "hero-play-circle"),
-        tone: :secondary,
-        navigate: nil,
-        attrs: on.("toggle_enabled")
       },
       AlterneraProxy.Licensing.feature_enabled?(:version_history) &&
         %{

@@ -377,6 +377,7 @@
               rows={@streams.pipelines}
               row_id={fn pipeline -> pipeline.id end}
               row_label={fn pipeline -> pipeline.name end}
+              row_muted={fn pipeline -> not pipeline.enabled end}
               empty_message={
                 cond do
                   @list_loading ->
@@ -558,47 +559,31 @@
               </:col>
               <:col
                 :let={pipeline}
-                label="Status"
+                label="On"
                 field={:enabled}
                 sortable={true}
-                class="hidden sm:block w-24"
+                class="w-16"
               >
-                <%!-- Read-only for a member who may not write pipelines: the same
-                   badge without the click. --%>
-                <span
-                  :if={not @can_write_pipelines}
-                  id={"pipeline-status-#{pipeline.id}"}
-                  class={[
-                    "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium select-none",
-                    if(pipeline.enabled,
-                      do: "alternera-pill-green",
-                      else: "alternera-pill-gray"
-                    )
-                  ]}
-                >
-                  {if pipeline.enabled, do: "Enabled", else: "Disabled"}
-                </span>
-                <.link
-                  :if={@can_write_pipelines}
-                  id={"pipeline-status-toggle-#{pipeline.id}"}
-                  phx-click="toggle_enabled"
+                <%!-- Shown at every width: the row's details hold no other
+                   on/off. For a member who may not write pipelines it is
+                   disabled, sends nothing and is `pipeline-status-<id>`.
+                   No class: a static class list in this stream row (see
+                   `switch_button/1`). data-no-expand keeps the click from
+                   opening the row. --%>
+                <.switch_button
+                  id={
+                    if @can_write_pipelines,
+                      do: "pipeline-status-toggle-#{pipeline.id}",
+                      else: "pipeline-status-#{pipeline.id}"
+                  }
+                  checked={pipeline.enabled}
+                  aria-label={"Pipeline on: #{pipeline.name}"}
+                  palette_label={"#{if pipeline.enabled, do: "Disable", else: "Enable"} pipeline: #{pipeline.name}"}
+                  disabled={not @can_write_pipelines}
+                  phx-click={@can_write_pipelines && "toggle_enabled"}
                   phx-value-pipeline_id={pipeline.id}
                   data-no-expand
-                  aria-label={
-                    if pipeline.enabled,
-                      do: "Disable pipeline: #{pipeline.name}",
-                      else: "Enable pipeline: #{pipeline.name}"
-                  }
-                  class={[
-                    "alternera-pill alternera-pill-round px-2.5 cursor-pointer transition-colors select-none",
-                    if(pipeline.enabled,
-                      do: "alternera-pill-green hover:bg-green-200 dark:hover:bg-green-900/50",
-                      else: "alternera-pill-gray hover:bg-gray-200 dark:hover:bg-gray-600"
-                    )
-                  ]}
-                >
-                  {if pipeline.enabled, do: "Enabled", else: "Disabled"}
-                </.link>
+                />
               </:col>
               <:col
                 :let={pipeline}

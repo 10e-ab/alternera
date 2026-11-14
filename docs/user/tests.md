@@ -67,18 +67,20 @@ enabled mocks whose last execution failed and an amber badge with the
 number of tests that have updates to review. Hovering a group reveals
 its action icons: review the updates, review the failures, check
 staleness for the group (the first and third belong to the
-`test_staleness` feature, which every installation has), enable all,
-disable all and delete all ("Delete all N tests under key: value? This
-cannot be undone."). A leaf shows a status dot, a **Mock** or **Spy**
-chip, the name, the **Update** and **Error** / **Failed** badges, an
-execution count and the description; its hover icons are check
-staleness (mocks), enable or disable, version history (gated by
-`version_history`), edit and delete.
+`test_staleness` feature, which every installation has), an on/off
+switch and delete all ("Delete all N tests under key: value? This
+cannot be undone."). The switch is on when every test under the group
+is enabled, and its knob sits halfway along the off track when only
+some are (pointing at it says how many, "2 of 3 on"); a click enables
+them all, or disables them all when they already are. A leaf shows a
+**Mock** or **Spy** chip, the name, the **Update** and
+**Error** / **Failed** badges, an execution count and the description;
+its hover icons are check staleness (mocks), the test's on/off switch,
+version history (gated by `version_history`), edit and delete.
 
 **Table** shows twenty tests per page with **Name / Description**,
 **Type**, **Priority**, **Executions** (how many times the test has
-matched) and **Status**; clicking the **Enabled** / **Disabled** pill
-toggles the test. Every column sorts; the default is priority
+matched) and **On**, the test's on/off switch. Every column sorts; the default is priority
 ascending. Two badges can sit next to the name:
 
 - **Update** — the staleness check found newer traffic that differs
@@ -96,8 +98,7 @@ opens and kept current while it stays open:
 - **Matches** — what the test matches, in one line: method and path
   first, then the other conditions, masked as the editor masks them
   ("any request" with none).
-- The actions, in this order: **Edit**, **Enable** / **Disable**,
-  **History** (gated by `version_history`), **Run Probe** (on a probe,
+- The actions, in this order: **Edit**, **History** (gated by `version_history`), **Run Probe** (on a probe,
   for the [roles that create tests](#who-may-create-a-test)), **Check
   staleness** (on a mock), **Add to scenario** (with scenarios on) and
   **Delete**. Where the panel is narrow, an open side pane included,
@@ -128,11 +129,11 @@ has them as hover icons, in the same order.
 
 ### Enabling, disabling and deleting tests
 
-One test: the **Enabled** / **Disabled** pill in the table, the enable
-or disable icon on a tree leaf, or **Enable** / **Disable** and
-**Delete** in the expanded row. A whole group: the enable all,
-disable all and delete all icons on a tree group. A disabled test never
-matches. On a tenant whose active compiled version is static, a toggle
+One test: its switch, on a tree leaf or in the table's **On** column,
+and **Delete** in the expanded row. A disabled test's row is dimmed in
+both views. A whole group: the switch and the
+delete all icon that pointing at a tree group shows. A disabled test
+never matches. On a tenant whose active compiled version is static, a toggle
 takes effect only after a recompile, and the toggle says so. Deleting
 asks "Are you sure you want to delete this test?", releases a
 file-backed body, keeps the test's past [executions](#executions) under

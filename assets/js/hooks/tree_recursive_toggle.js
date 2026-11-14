@@ -87,6 +87,12 @@ export default {
 
       if (!toggle || !this.el.contains(toggle)) return;
 
+      // A control inside the node with an event of its own (a leaf's
+      // on/off switch, its edit or delete button) keeps its click: the
+      // gesture belongs to the node's own toggle and its chevron.
+      const control = event.target.closest("[phx-click]");
+      if (control && control !== toggle) return;
+
       event.preventDefault();
       event.stopPropagation();
 

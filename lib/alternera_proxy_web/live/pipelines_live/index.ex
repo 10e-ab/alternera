@@ -94,6 +94,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   import AlterneraProxyWeb.Components.AlterneraExpandableTree
   import AlterneraProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
   import AlterneraProxyWeb.Components.DetailPanel, only: [detail_actions: 1]
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   import AlterneraProxyWeb.Components.ListView,
     only: [
@@ -101,7 +102,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       label_filter_chips: 1,
       active_label_filters: 1,
       tree_leaf_row: 1,
-      group_action_button: 1
+      group_action_button: 1,
+      group_enabled_switch: 1
     ]
 
   import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
@@ -3073,13 +3075,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     """
   end
 
-  defp all_enabled?(node), do: node.enabled_count == node.total_count and node.total_count > 0
-
   @doc false
   def tree_node_actions(assigns) do
     ~H"""
     <%!-- In the order of a pipeline row's buttons: the tests first, then
-         Enable all and Disable all, Delete all last. --%>
+         the on/off switch, Delete all last. --%>
     <%!-- Not gated on the write role: whoever may open the editor may run
          the tests, which stores results and changes nothing else. --%>
     <.group_action_button
@@ -3133,37 +3133,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       title="Review updates"
       class="text-amber-600 hover:text-amber-800 dark:text-amber-400 dark:hover:text-amber-300"
     />
-    <.group_action_button
-      :if={@ctx.can_write?}
-      event="node_enable_pipelines"
-      path={@node.group.path}
-      icon="hero-play-circle"
-      running={"enable" in @node.running}
-      disabled={@node.busy? or all_enabled?(@node)}
-      dimmed={@node.busy? or all_enabled?(@node)}
-      aria_label={"Enable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title={
-        if all_enabled?(@node),
-          do: "All pipelines already enabled",
-          else: "Enable all pipelines in this group"
-      }
-      class="text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300"
-    />
-    <.group_action_button
-      :if={@ctx.can_write?}
-      event="node_disable_pipelines"
-      path={@node.group.path}
-      icon="hero-pause-circle"
-      running={"disable" in @node.running}
-      disabled={@node.busy? or @node.enabled_count == 0}
-      dimmed={@node.busy? or @node.enabled_count == 0}
-      aria_label={"Disable all pipelines in group #{@node.group.key}: #{@node.group.value}"}
-      title={
-        if @node.enabled_count == 0,
-          do: "All pipelines already disabled",
-          else: "Disable all pipelines in this group"
-      }
-      class="text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
+    <.group_enabled_switch
+      id={"pipelines-tree-node-enabled-#{@node.group.path}"}
+      node={@node}
+      noun="pipelines"
+      enable_event="node_enable_pipelines"
+      disable_event="node_disable_pipelines"
+      can_write={@ctx.can_write?}
     />
     <.group_action_button
       :if={@ctx.can_write?}
@@ -3227,8 +3203,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       name={@item.name}
       expand_label={@item.name}
       aria_label={"Pipeline: #{@item.name}"}
-      enabled={@item.enabled}
       description={@item.description}
+      muted={!@item.enabled}
       change_mark={@state[:change_mark]}
     >
       <:tag>
@@ -3335,7 +3311,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       </:badges>
       <:actions>
         <%!-- The order of the expanded row's buttons: Edit, Send a request,
-             Match tester, Disable/Enable, Delete. --%>
+             Match tester, the on/off switch, Delete. --%>
         <%!-- The pipeline: its flow, in edit mode for a member who may edit
              it; with the Workbench on, a tab there instead
              (`Workbench.PipelineFlowItem`). --%>
@@ -3383,30 +3359,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         >
           <.icon name="hero-beaker" class="h-4 w-4" />
         </button>
-        <button
-          :if={@ctx.can_write?}
+        <.switch_button
           id={"pipeline-tree-toggle-#{@item.id}"}
-          phx-click="toggle_enabled"
+          checked={@item.enabled}
+          disabled={not @ctx.can_write?}
+          phx-click={@ctx.can_write? && "toggle_enabled"}
           phx-value-pipeline_id={@item.id}
-          aria-label={
-            if @item.enabled,
-              do: "Disable pipeline: #{@item.name}",
-              else: "Enable pipeline: #{@item.name}"
-          }
-          class={[
-            "alternera-icon-btn",
-            @item.enabled &&
-              "text-yellow-600 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300 hover:bg-yellow-50 dark:hover:bg-yellow-900/20",
-            !@item.enabled &&
-              "text-green-600 hover:text-green-800 dark:text-green-400 dark:hover:text-green-300 hover:bg-green-50 dark:hover:bg-green-900/20"
-          ]}
-          title={if @item.enabled, do: "Disable", else: "Enable"}
-        >
-          <.icon
-            name={if @item.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
-            class="h-4 w-4"
-          />
-        </button>
+          aria-label={"Pipeline on: #{@item.name}"}
+          palette_label={"#{if @item.enabled, do: "Disable", else: "Enable"} pipeline: #{@item.name}"}
+          title={if @item.enabled, do: "On", else: "Off"}
+        />
         <button
           :if={@ctx.can_write?}
           id={"pipeline-tree-delete-#{@item.id}"}
@@ -3447,7 +3409,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   attr :buttons, :boolean,
     default: true,
     doc:
-      "Edit, Send a request, Match tester, Enable/Disable and Delete; false in the tree, whose row has them"
+      "Edit, Send a request, Match tester and Delete; false in the tree, whose row has them (on/off is the row's switch)"
 
   attr :can_save_recipe, :boolean,
     default: false,
@@ -3547,7 +3509,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           navigate: nil,
           attrs: ["phx-click": "test_pipeline", "phx-value-id": id]
         },
-      (buttons and can_write) && toggle_action(pipeline),
       assigns.can_save_recipe &&
         %{
           key: "save-recipe",
@@ -3588,17 +3549,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   defp replay_offered?(%{pipeline: pipeline, buttons: buttons} = assigns),
     do: buttons and assigns.can_write_tests and not Private.private?(pipeline)
-
-  defp toggle_action(pipeline) do
-    %{
-      key: "toggle",
-      label: if(pipeline.enabled, do: "Disable", else: "Enable"),
-      icon: if(pipeline.enabled, do: "hero-pause-circle", else: "hero-play-circle"),
-      tone: :secondary,
-      navigate: nil,
-      attrs: ["phx-click": "toggle_enabled", "phx-value-pipeline_id": pipeline.id]
-    }
-  end
 
   # What the pipeline matches, in one line: the host (`*` for any), then
   # each condition with its label.

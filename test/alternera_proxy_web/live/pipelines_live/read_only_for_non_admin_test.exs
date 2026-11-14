@@ -31,8 +31,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     "#pipelines-import-link",
     "[phx-click='toggle_enabled']",
     "[phx-click='delete']",
-    "[phx-click='node_enable_pipelines']",
-    "[phx-click='node_disable_pipelines']",
+    # The group's on/off switch: half-on here (one of two enabled), so it
+    # enables them all. Shown to every member, with no event to a reader.
+    "#pipelines-tree-node-enabled-0[phx-click='node_enable_pipelines']",
     "[phx-click='node_delete_pipelines']"
   ]
 
@@ -153,8 +154,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
           live(conn, "/pipelines?pipelines_view=table&pipelines_row_expanded=#{id}")
 
         assert has_element?(view, "#pipelines-table", "Readable A")
-        assert has_element?(view, "#pipeline-status-#{id}", "Enabled")
-        assert has_element?(view, "#pipeline-status-#{ctx.disabled_pipeline.id}", "Disabled")
+        assert has_element?(view, "#pipeline-status-#{id}[aria-checked='true'][disabled]")
+
+        assert has_element?(
+                 view,
+                 "#pipeline-status-#{ctx.disabled_pipeline.id}[aria-checked='false'][disabled]"
+               )
+
         assert has_element?(view, "#pipeline-details-flow-#{id}", "View pipeline")
 
         for selector <- @write_controls do
@@ -382,8 +388,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       assert has_element?(view, "#new-pipeline-link")
       assert has_element?(view, "#pipelines-import-link")
-      assert has_element?(view, "#pipeline-status-toggle-#{id}", "Enabled")
-      assert has_element?(view, "#pipeline-details-toggle-#{id}")
+      assert has_element?(view, "#pipeline-status-toggle-#{id}[aria-checked='true']")
       assert has_element?(view, "#pipeline-details-flow-#{id}", "Edit")
       assert has_element?(view, "#pipeline-details-delete-#{id}")
       refute has_element?(view, "#pipeline-status-#{id}")
@@ -408,7 +413,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       {:ok, view, _html} = live(conn, "/pipelines")
 
       view
-      |> element("button[phx-click='node_enable_pipelines'][phx-value-path='0']")
+      |> element("#pipelines-tree-node-enabled-0[phx-click='node_enable_pipelines']")
       |> render_click()
 
       assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)

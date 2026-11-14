@@ -150,6 +150,11 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
     doc:
       "optional title to show in the expanded section header (e.g., 'Pipeline Execution Details')"
 
+  attr :row_muted, :any,
+    default: nil,
+    doc:
+      "function that takes a row and returns true when its record is switched off: the row's cells are dimmed (`data-muted`), all but an On column"
+
   attr :row_label, :any,
     default: nil,
     doc: "function that takes a row and returns a label string used in the Focus/Jump to palette"
@@ -334,6 +339,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
                     data-expanded={is_expanded && "true"}
+                    data-muted={@row_muted && @row_muted.(row) && "true"}
                     class={["alternera-row group", is_expanded && "row-expanded"]}
                   >
                     <%!-- Main row content (click to expand/collapse). Only
