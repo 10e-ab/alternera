@@ -29,6 +29,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   retrying it, and the cause is in the schedule's last runs.
   """
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.CallHarness
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules.Run
@@ -68,6 +70,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
           )
 
         {:error, error} ->
+          Logger.warning(
+            "[Schedules.MessageRun] Schedule #{schedule.id} rejects message #{inspect(id)}: #{error}"
+          )
+
           %{
             outcome: :failed,
             at: DateTime.utc_now(),

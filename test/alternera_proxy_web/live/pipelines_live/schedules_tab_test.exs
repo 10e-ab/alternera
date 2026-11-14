@@ -253,6 +253,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
                "7 received, 5 acked, 1 retried, 1 rejected, 2 not settled"
              )
 
+      # The column truncates the line; its title keeps all of it.
+      assert has_element?(
+               view,
+               "#pipelines-schedule-messages-#{schedule.id}[title='7 received, 5 acked, 1 retried, 1 rejected, 2 not settled']"
+             )
+
       refute has_element?(view, "#pipelines-schedule-run-#{schedule.id}")
 
       view |> element(row(schedule)) |> render_click()

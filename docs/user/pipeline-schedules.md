@@ -165,7 +165,8 @@ The pipeline gets the message as its call input `message`: its `id`, its
 `body`, the body parsed as `json` when it is a JSON object or array, its
 `attributes`, how many times it was delivered (`receive_count`) and when
 it was sent (`sent_at`). A pipeline that declares parameters must declare
-`message` as an input, of type json. Each run is recorded as its own exchange.
+`message` as an input, of type json. With **Record runs** on, each run is
+recorded as its own exchange.
 
 How the run ends decides what becomes of the message:
 
@@ -178,8 +179,9 @@ How the run ends decides what becomes of the message:
 
 A message that comes back waits the run's `Retry-After` when it gave one,
 else the schedule's retry time, doubled on each delivery up to its cap. A
-rejected message comes back too, and the queue's own dead-letter settings
-move it once it has come back often enough. A 401 or 403 retries: fix the
+rejected message comes back too, after the retry time alone and never
+sooner than a second, and the queue's own dead-letter settings move it
+once it has come back often enough. A 401 or 403 retries: fix the
 credential, and the messages are still there. A Fail step's status is the
 answer, so a pipeline decides with a Fail step: 422 to reject a message,
 503 to try it again.

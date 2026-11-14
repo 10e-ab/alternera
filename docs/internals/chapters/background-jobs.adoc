@@ -473,21 +473,29 @@ time the message has been held (`held_ms`, which `Consumer.message/3`
 measures from the task's start), less 5 000 ms for the gap before the
 task and the source's rounding: a broker counts its longest hold from the
 receipt (SQS's 12 hours) and refuses a delay past it. A reject is settled as a
-retry with that delay and counted as rejected: the queue's redrive policy
-moves a message that keeps coming back (`Verdict.settle_as/4`). A
-rejected message does not count towards the pause below.
+retry and counted as rejected: the queue's redrive policy moves a message
+that keeps coming back (`Verdict.settle_as/4`). Its delay is the backoff
+alone, no `Retry-After`, with `retry_base_ms` and `retry_max_ms` raised to
+at least 1 000 ms: a rejected message does not count towards the pause
+below, so a delay of 0 would bring it straight back, again and again.
 
 A failed open or receive is a consumer failure: counted, backed off and
-notified as a failed run is, and the source is closed and opened again at
-the next poll, which reads the tenant's variables again. A retried run
-counts towards `notify_after_failures` too but backs off only from there,
-so one bad message among good ones does not slow the queue; an ack resets
-the count and resolves the notification, a reject leaves it. A message
-task that crashes leaves its message unsettled, back when its hold lapses.
+notified as a failed run is, and the source is opened again at the next
+poll, which reads the tenant's variables again. The message runs in flight
+settle through the failed source, so it is closed at once only when there
+are none; otherwise it is kept, marked to reopen, and closed once they are
+done, no poll starting before that. A poll that works ends the count and
+its backoff, and resolves the notification unless retried messages hold it.
+A retried run counts towards `notify_after_failures` too but backs off only
+from there, so one bad message among good ones does not slow the queue; an
+ack resets the count, resolves the notification and lifts the pause (unless
+failed polls hold one of their own), a reject leaves it. A message task
+that crashes leaves its message unsettled, back when its hold lapses.
 
 A stopping consumer starts no poll, releases at once (`{:retry, 0}`) what
-a poll in flight brings back, counting it as retried, lets its message
-runs end and settle, and closes the source. An update that changes the
+a poll in flight brings back, in a task the runner waits for as it waits
+for a message run, counting it as retried, lets its message runs end and
+settle, and closes the source. An update that changes the
 source, its settings or the proxy user, while the source is open or a
 poll in flight may be opening it, closes the source once nothing is in
 flight and opens it anew; any other update takes effect at the next poll.

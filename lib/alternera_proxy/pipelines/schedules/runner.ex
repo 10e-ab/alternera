@@ -65,20 +65,21 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   A failed open or receive is a consumer failure: counted as a failed run
   is, backed off from the first and notified at `notify_after_failures`;
-  the source is closed and opened again at the next poll, which reads the
-  tenant's variables again. A message whose run is retried counts towards
-  `notify_after_failures` too, but backs off only from there, so one bad
-  message among good ones does not slow the queue; an ack resets the
-  count and resolves the notification, a reject leaves it. A message task
-  that crashes leaves its message unsettled; it comes back when its hold
-  lapses.
+  the source is closed, once the message runs that settle through it are
+  done, and opened again at the next poll, which reads the tenant's
+  variables again. A poll that works ends the count and its backoff. A
+  message whose run is retried counts towards `notify_after_failures` too,
+  but backs off only from there, so one bad message among good ones does
+  not slow the queue; an ack resets the count, resolves the notification
+  and lifts the pause, a reject leaves it. A message task that crashes
+  leaves its message unsettled; it comes back when its hold lapses.
 
   A consumer takes an expired lease without waiting: a message the last
   holder still had is hidden from this one by the queue.
 
   A stopping consumer starts no poll, releases at once what a poll in
-  flight brings back, lets its message runs end and settle, and closes the
-  source. An update that changes the source, its settings or the proxy
+  flight brings back (in a task, as a settle is), lets its message runs end
+  and settle, and closes the source. An update that changes the source, its settings or the proxy
   user closes the source once nothing is in flight and opens it anew; any
   other update takes effect at the next poll. What a node shutting down
   cannot settle in `terminate/2`'s 25 000 ms comes back after its hold.
@@ -170,7 +171,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       messages: %{},
       message_failures_in_row: 0,
       poll_timer: nil,
-      reopen?: false
+      reopen?: false,
+      # Releases of what a poll brought back after the runner stopped.
+      releasing: %{}
     }
 
     state = if leased?(schedule), do: renew_now(state), else: state
@@ -282,6 +285,24 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     )
 
     polled(%{state | poll: nil}, {:poll_failed, state.source, "the poll crashed"})
+  end
+
+  # A release ended: `Source.settle/2` logged what it could not give back,
+  # which comes back when its hold lapses.
+  def handle_info({ref, _released}, %{releasing: releasing} = state)
+      when is_map_key(releasing, ref) do
+    Process.demonitor(ref, [:flush])
+    maybe_finish(%{state | releasing: Map.delete(releasing, ref)})
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, reason}, %{releasing: releasing} = state)
+      when is_map_key(releasing, ref) do
+    Logger.error(
+      "[Schedules.Runner] A release of schedule #{state.schedule.id}'s messages crashed: " <>
+        inspect(reason)
+    )
+
+    maybe_finish(%{state | releasing: Map.delete(releasing, ref)})
   end
 
   def handle_info({ref, result}, %{messages: messages} = state)
@@ -591,17 +612,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         pending: State.add_poll(state.pending, length(messages), DateTime.utc_now())
     }
 
-    # A poll that worked ends a run of consumer failures.
-    state = if state.message_failures_in_row == 0, do: count_failures(state, :done), else: state
+    state = poll_worked(state)
 
     cond do
       # Given back at once, which is a retry with no delay: counted as
-      # retried, so what was received adds up.
+      # retried, so what was received adds up. The release runs in a task,
+      # which the runner waits for before it closes the source.
       state.stopping? ->
-        Consumer.release(opened, messages)
-
         maybe_finish(%{
-          state
+          start_release(state, opened, messages)
           | pending: State.add_settled(state.pending, :retried, length(messages))
         })
 
@@ -614,14 +633,52 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   end
 
   defp polled(state, {:poll_failed, opened, error}) do
-    Consumer.close(opened, :poll_failed)
-
     state =
-      %{state | source: nil, reopen?: false}
+      state
+      |> drop_source(opened)
       |> Map.update!(:pending, &State.add_consumer_error(&1, error, DateTime.utc_now()))
       |> count_failures(:failed)
 
     if state.stopping?, do: maybe_finish(state), else: {:noreply, fill_consume(state)}
+  end
+
+  # A source a poll failed on is opened anew. The message runs in flight
+  # settle through it, so it is closed at once only when there are none;
+  # otherwise `reopen/1` closes it once they are done, and no poll starts
+  # before that.
+  defp drop_source(state, nil), do: %{state | source: nil, reopen?: false}
+
+  defp drop_source(%{messages: messages} = state, opened) when map_size(messages) > 0,
+    do: %{state | source: opened, reopen?: true}
+
+  defp drop_source(state, opened) do
+    Consumer.close(opened, :poll_failed)
+    %{state | source: nil, reopen?: false}
+  end
+
+  # A poll that worked ends a run of failed opens and receives: the count
+  # and its backoff start over. The notification they share with retried
+  # messages is resolved only when those are not what holds it.
+  defp poll_worked(%{failures_in_row: 0} = state), do: state
+
+  defp poll_worked(state) do
+    threshold = state.schedule.notify_after_failures
+
+    if state.failures_in_row >= threshold and state.message_failures_in_row < threshold,
+      do: resolve(state.schedule)
+
+    %{state | failures_in_row: 0}
+  end
+
+  defp start_release(state, _opened, []), do: state
+
+  defp start_release(state, opened, messages) do
+    task =
+      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        Consumer.release(opened, messages)
+      end)
+
+    %{state | releasing: Map.put(state.releasing, task.ref, true)}
   end
 
   defp after_empty_poll(%{schedule: %{idle_delay_ms: delay}} = state) when delay > 0,
@@ -717,14 +774,22 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     end
   end
 
+  # An ack lifts the pause retried messages put on the polls, unless failed
+  # polls hold one of their own.
   defp after_message(state, :ack) do
-    if state.message_failures_in_row >= state.schedule.notify_after_failures,
-      do: resolve(state.schedule)
+    paused? = state.message_failures_in_row >= state.schedule.notify_after_failures
+    if paused?, do: resolve(state.schedule)
+    state = %{state | message_failures_in_row: 0}
 
-    %{state | message_failures_in_row: 0}
+    if paused? and state.failures_in_row == 0, do: unblock(state), else: state
   end
 
   defp after_message(state, :reject), do: state
+
+  defp unblock(state) do
+    if state.poll_timer, do: Process.cancel_timer(state.poll_timer)
+    %{state | blocked_until: nil, poll_timer: nil}
+  end
 
   ## Runs
 
@@ -809,7 +874,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   end
 
   defp busy?(state),
-    do: map_size(state.in_flight) > 0 or map_size(state.messages) > 0 or state.poll != nil
+    do:
+      map_size(state.in_flight) > 0 or map_size(state.messages) > 0 or state.poll != nil or
+        map_size(state.releasing) > 0
 
   # Waits for the runs in flight to end, at most `ms`.
   defp await_runs(state, ms) do
@@ -830,13 +897,16 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
           {:DOWN, ref, :process, _pid, _reason} when is_map_key(acc.in_flight, ref) ->
             {:cont, %{acc | in_flight: Map.delete(acc.in_flight, ref)}}
 
-          # A consumer's last poll and message runs, as a stopped runner
-          # takes them (`polled/2`, `message_done/3`).
-          {ref, _result} = message when ref == acc.poll or is_map_key(acc.messages, ref) ->
+          # A consumer's last poll, message runs and releases, as a stopped
+          # runner takes them (`polled/2`, `message_done/3`).
+          {ref, _result} = message
+          when ref == acc.poll or is_map_key(acc.messages, ref) or
+                 is_map_key(acc.releasing, ref) ->
             {:cont, await_consumer(acc, message)}
 
           {:DOWN, ref, :process, _pid, _reason} = message
-          when ref == acc.poll or is_map_key(acc.messages, ref) ->
+          when ref == acc.poll or is_map_key(acc.messages, ref) or
+                 is_map_key(acc.releasing, ref) ->
             {:cont, await_consumer(acc, message)}
 
           # A node shutting down ends its runs here, in `terminate/2`, not

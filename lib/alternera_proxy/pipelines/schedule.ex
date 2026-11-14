@@ -343,7 +343,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       public? true
       constraints min: 0, max: 3_600_000
 
-      description "consume mode: a retried message comes back after this times 2 to the number of earlier deliveries, in ms, unless its run answered a Retry-After. Default 5000."
+      description "consume mode: a retried message comes back after this times 2 to the number of earlier deliveries, in ms, unless its run answered a Retry-After. A rejected message waits this backoff alone, with base and cap of at least 1000 ms. Default 5000."
     end
 
     attribute :retry_max_ms, :integer do

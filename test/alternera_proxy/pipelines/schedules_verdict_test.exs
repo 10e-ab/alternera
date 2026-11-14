@@ -80,4 +80,18 @@ defmodule AlterneraProxy.Pipelines.SchedulesVerdictTest do
     assert Verdict.settle_as({:retry, 5}, run(500), @schedule, @capabilities) == {:retry, 5}
     assert Enum.map([:ack, {:retry, 1}, :reject], &Verdict.name/1) == ["ack", "retry", "reject"]
   end
+
+  test "a reject waits the backoff alone, never less than a second" do
+    zero = %{retry_base_ms: 0, retry_max_ms: 0}
+
+    # A schedule with no backoff would bring the message straight back.
+    assert Verdict.settle_as(:reject, run(422), zero, @capabilities) == {:retry, 1_000}
+
+    # Its Retry-After is not a reason to come back sooner.
+    assert Verdict.settle_as(:reject, run(422, %{retry_after_ms: 0}), @schedule, @capabilities) ==
+             {:retry, 1_000}
+
+    # A retry keeps the schedule's own, Retry-After included.
+    assert Verdict.delay(run(503, %{retry_after_ms: 0}), zero, @capabilities) == 0
+  end
 end

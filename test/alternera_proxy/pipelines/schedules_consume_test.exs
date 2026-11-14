@@ -370,6 +370,71 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       stop(pid)
     end
 
+    test "an ack lifts the pause that retried runs put on the polls", ctx do
+      ids = for n <- 1..4, do: MemorySource.push(ctx.queue, "#{n}")
+
+      {_schedule, pid} =
+        start(ctx, %{
+          notify_after_failures: 2,
+          max_parallel: 3,
+          backoff_base_ms: 60_000,
+          backoff_max_ms: 60_000
+        })
+
+      assert_receive {:run, _a, run_a}, 5_000
+      assert_receive {:run, _b, run_b}, 5_000
+      assert_receive {:run, _c, run_c}, 5_000
+      answer(run_a, 500)
+      answer(run_b, 500)
+      wait_until(fn -> runner_state(pid).blocked_until != nil end)
+
+      # Without the ack the polls would wait a minute.
+      answer(run_c, 200)
+      assert_receive {:run, next, run}, 5_000
+      assert next in ids
+      answer(run, 200)
+      stop(pid)
+    end
+
+    test "a poll that works ends the failures in a row, retried messages or not", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+      {_schedule, pid} = start(ctx, %{notify_after_failures: 3, max_parallel: 1})
+
+      assert_receive {:run, ^id, run}, 5_000
+      MemorySource.fail_next(ctx.queue, :receive, "unavailable", "the broker is away")
+      answer(run, 500)
+
+      wait_until(fn -> runner_state(pid).failures_in_row == 1 end)
+      assert runner_state(pid).message_failures_in_row == 1
+      polls = runner_state(pid).pending.polls
+      wait_until(fn -> runner_state(pid).pending.polls > polls end)
+      assert runner_state(pid).failures_in_row == 0
+
+      MemorySource.advance(ctx.queue, 1_000)
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 200)
+      stop(pid)
+    end
+
+    test "a failed poll leaves the source open until the runs settling through it end", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+      {_schedule, pid} = start(ctx, %{idle_delay_ms: 0, max_parallel: 2})
+
+      assert_receive {:run, ^id, run}, 5_000
+      MemorySource.fail_next(ctx.queue, :receive, "unavailable", "the broker is away")
+      wait_until(fn -> runner_state(pid).reopen? end)
+
+      # Kept for the run in flight, and no poll starts before it ends.
+      state = runner_state(pid)
+      assert state.source != nil
+      assert state.poll == nil
+
+      answer(run, 200)
+      wait_until(fn -> MemorySource.settled(ctx.queue) == [{id, :ack}] end)
+      wait_until(fn -> not runner_state(pid).reopen? end)
+      stop(pid)
+    end
+
     test "a stop releases what a poll in flight brings, lets a run settle, and ends", ctx do
       id = MemorySource.push(ctx.queue, "first")
       {schedule, pid} = start(ctx)

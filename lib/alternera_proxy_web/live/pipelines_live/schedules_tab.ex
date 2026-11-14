@@ -519,11 +519,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
           </div>
           <%!-- A consumer has no next run; its message counters instead. --%>
           <div
-            :if={row.schedule.mode == :consume}
+            :if={row.messages}
             id={"pipelines-schedule-messages-#{row.id}"}
             class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap truncate"
+            title={row.messages}
           >
-            {message_counts(row.state)}
+            {row.messages}
           </div>
         </:col>
         <:col :let={row} label="On" class="w-16">
@@ -585,15 +586,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     """
   end
 
-  # One table row per schedule, with its state and its pipeline's name.
+  # One table row per schedule, with its state, its pipeline's name and, for
+  # a consumer, its message counters in words.
   defp schedule_rows(schedules, states, pipeline_names, upcoming) do
     Enum.map(schedules, fn schedule ->
+      state = Map.get(states, schedule.id)
+
       %{
         id: schedule.id,
         schedule: schedule,
-        state: Map.get(states, schedule.id),
+        state: state,
         pipeline_name: Map.get(pipeline_names, schedule.pipeline_id),
-        next_run: Map.get(upcoming, schedule.id)
+        next_run: Map.get(upcoming, schedule.id),
+        messages: if(schedule.mode == :consume, do: message_counts(state))
       }
     end)
   end
