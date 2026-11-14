@@ -107,6 +107,56 @@ defmodule AlterneraProxy.Proxy.CredentialRedactionTest do
     end
   end
 
+  # Amazon's JSON protocols (`x-amz-json-1.0`, `-1.1`: an SQS call) are
+  # JSON too, read field by field; a vendor's `+json` type is not.
+  describe "redact_recorded_body/2 on another JSON type" do
+    @amz "application/x-amz-json-1.0"
+
+    test "an x-amz-json body with no credential field keeps its bytes as sent" do
+      body = ~s({"QueueUrl":"https://sqs.example/q","MaxNumberOfMessages":10})
+
+      assert {^body, _, nil, @amz, false} =
+               CredentialRedaction.redact_recorded_body(inline(body, @amz), %{})
+    end
+
+    test "an x-amz-json-1.1 body has a credential field masked" do
+      ct = "application/x-amz-json-1.1; charset=utf-8"
+
+      {redacted, _, nil, ^ct, false} =
+        CredentialRedaction.redact_recorded_body(
+          inline(~s({"Name":"q","token":"t-1"}), ct),
+          %{}
+        )
+
+      assert Jason.decode!(redacted) == %{"Name" => "q", "token" => @marker}
+    end
+
+    test "an x-amz-json body that is not JSON is replaced whole" do
+      assert {@marker, _, {:ok, %{content: @marker}}, @amz, false} =
+               CredentialRedaction.redact_recorded_body(inline("Action=x&token=t-1", @amz), %{})
+    end
+
+    # A vendor may name a credential differently (`accessToken`), which
+    # the field rule would miss: such a body fails closed.
+    test "a vendor +json type is replaced whole" do
+      ct = "application/vnd.api+json"
+
+      assert {@marker, _, {:ok, %{content: @marker}}, ^ct, false} =
+               CredentialRedaction.redact_recorded_body(
+                 inline(~s({"data":{"accessToken":"at-1"}}), ct),
+                 %{}
+               )
+    end
+
+    test "an x-amz-json type of another version is not" do
+      assert {@marker, _, {:ok, _}, _, false} =
+               CredentialRedaction.redact_recorded_body(
+                 inline(~s({"a":1}), "application/x-amz-json-2.0"),
+                 %{}
+               )
+    end
+  end
+
   describe "redact_recorded_body/2 fails closed" do
     test "an unknown content type replaces the whole body" do
       assert {@marker, 17, {:ok, storage}, "text/plain", false} =

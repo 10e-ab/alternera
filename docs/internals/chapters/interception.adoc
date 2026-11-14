@@ -8921,9 +8921,16 @@ returns, which every codec keeps whole until `SpyInjection.evaluate/4`.
 `CredentialRedaction` rewrites a form or JSON body field by field,
 replacing the credential fields (nested ones too, in JSON) with the
 redaction marker and keeping the rest, so a failed grant still shows the
-`grant_type` sent and the `error` answered. A body it cannot read in full
+`grant_type` sent and the `error` answered. JSON is `application/json`
+and Amazon's `application/x-amz-json-1.0` and `-1.1` (`@json_types`), so
+an SQS call's request and answer are recorded with their fields; its
+credential is the `Authorization` header, masked by name. A JSON body
+with no credential field keeps its bytes as sent; one with a field is
+re-encoded. A body it cannot read in full
 — a `content-encoding` other than identity, a truncated prefix, a staged
-file, invalid JSON or any other content type — is replaced whole and a
+file, invalid JSON or any other content type, a vendor's `+json` among
+them, since it may name a credential the field list does not — is
+replaced whole and a
 staged file is deleted: it fails closed rather than guessing.
 
 `AuthTokenCache` keys tokens by tenant, profile and environment. A cached
