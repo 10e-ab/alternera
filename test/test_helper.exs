@@ -14,7 +14,10 @@
 # The timeout is an upper bound rather than a delay — the assertion still
 # returns the moment the message lands — so a longer one costs nothing on a
 # healthy run.
-ExUnit.configure(exclude: [:integration, :network, :assistant_eval], assert_receive_timeout: 500)
+ExUnit.configure(
+  exclude: [:integration, :network, :assistant_eval, :elasticmq],
+  assert_receive_timeout: 500
+)
 
 # Install the experimental plugins (AlterneraProxy.Plugins, @experimental: the
 # Map plugin today) so their tests keep running. Set here rather than in

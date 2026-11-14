@@ -556,11 +556,21 @@ defmodule AlterneraProxy.Pipelines.Releases do
     held = if release.activated_at, do: release.items, else: release.selection
 
     with {:ok, pipelines} <- held_pipelines(tenant_id, held || %{}) do
-      manifest = VariableManifest.of(pipelines)
+      manifest = pipelines |> with_schedules(release.pinned_schedules) |> VariableManifest.of()
       items = VariableManifest.check(manifest, tenant_id, suggestions(release))
       {:ok, items, manifest.unseen}
     end
   end
+
+  # The schedules the release froze, by pipeline, for the manifest to read
+  # their variables too.
+  defp with_schedules(pipelines, %{} = pinned) do
+    Enum.map(pipelines, fn pipeline ->
+      Map.put(pipeline, :schedules, Map.get(pinned, to_string(pipeline.id), []))
+    end)
+  end
+
+  defp with_schedules(pipelines, _none), do: pipelines
 
   defp suggestions(%{imported_from: %{"variable_suggestions" => %{} = suggestions}}),
     do: for({name, value} <- suggestions, is_binary(value), into: %{}, do: {name, value})

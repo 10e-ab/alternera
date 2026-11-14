@@ -136,12 +136,19 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   The call, or its error type and message (see the moduledoc). An error
   after the handler took the call carries the exchange it was recorded
   under (`exchange_id`): the call reached the forward side, so its row,
-  and the pipelines that ran on it, say what happened there.
+  and the pipelines that ran on it, say what happened there. A
+  `forward_pipeline_failed` also carries the `status` and `headers` of the
+  error answer the forward side made for the failed pipeline.
   """
   @callback request(call(), keyword()) ::
               {:ok, response()}
               | {:error, error_type(), String.t()}
-              | {:error, error_type(), String.t(), %{exchange_id: String.t()}}
+              | {:error, error_type(), String.t(),
+                 %{
+                   required(:exchange_id) => String.t(),
+                   optional(:status) => 100..599,
+                   optional(:headers) => [{String.t(), String.t()}]
+                 }}
 
   @behaviour __MODULE__
 
@@ -711,7 +718,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
     report =
       receive do
-        {^ref, :forward_failure, type, message} -> {:error, type, message}
+        {^ref, :forward_failure, type, message, details} -> {:error, type, message, details}
       after
         0 -> nil
       end
@@ -720,11 +727,11 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     flush_reports(ref)
 
     case {report, result} do
-      {{:error, _, _} = error, {:read, spool}} ->
+      {{:error, _, _, _} = error, {:read, spool}} ->
         BodySpool.discard(spool)
         with_exchange(error, exchange_id)
 
-      {{:error, _, _} = error, _} ->
+      {{:error, _, _, _} = error, _} ->
         with_exchange(error, exchange_id)
 
       {nil, {:read, spool}} ->
@@ -742,6 +749,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # the step links to it as it links to a response's.
   defp with_exchange({:error, type, message}, exchange_id),
     do: {:error, type, message, %{exchange_id: exchange_id}}
+
+  defp with_exchange({:error, type, message, details}, exchange_id) when is_map(details),
+    do: {:error, type, message, Map.put(details, :exchange_id, exchange_id)}
 
   defp with_exchange(result, _exchange_id), do: result
 
@@ -783,7 +793,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
   defp flush_reports(ref) do
     receive do
-      {^ref, :forward_failure, _type, _message} -> flush_reports(ref)
+      {^ref, :forward_failure, _type, _message, _details} -> flush_reports(ref)
       {^ref, :auth_renewal, _outcome} -> flush_reports(ref)
     after
       0 -> :ok

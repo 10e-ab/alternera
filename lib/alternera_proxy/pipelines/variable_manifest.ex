@@ -15,7 +15,10 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
   The references are read as the save-time checks read them
   (`Pipelines.TenantVars.placed_templates/2`): every text a step's plugin
   names in `templates/1`, the conditions of branches, catches and caches,
-  and the match conditions. A step whose plugin says it may read others
+  and the match conditions; and every text of the pipeline's schedules'
+  `inputs` and `source_settings`, when the pipeline carries them under
+  `schedules` (an export's documents, `Pipelines.Schedules.Transfer`). A
+  step whose plugin says it may read others
   (`StepAnalysis.tenant_vars_unseen?/1`, a script's `tenant.var(name)`
   with a computed name) is listed under `unseen`: a warning, never a
   gate. A disabled pipeline runs nothing and needs nothing.
@@ -27,8 +30,15 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
   alias AlterneraProxy.Pipelines.TenantVars
 
   @type kind :: :plain | :secret
-  @typedoc "Where a variable is used: a pipeline, and a node's id or nil for its match."
-  @type place :: %{pipeline: String.t(), step: String.t() | nil}
+  @typedoc """
+  Where a variable is used: a pipeline, and a node's id or nil for its
+  match; or one of its schedules, by name, with `step` nil.
+  """
+  @type place :: %{
+          required(:pipeline) => String.t(),
+          required(:step) => String.t() | nil,
+          optional(:schedule) => String.t()
+        }
   @type variable :: %{name: String.t(), kind: kind(), used_in: [place()]}
   @type t :: %{variables: [variable()], unseen: [place()]}
 
@@ -65,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
           do: {{var, kind}, %{pipeline: name, step: step_id(place)}}
 
     variables =
-      uses
+      (uses ++ Enum.flat_map(pipelines, &schedule_uses/1))
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.map(fn {{name, kind}, places} ->
         %{name: name, kind: kind, used_in: Enum.uniq(places)}
@@ -83,6 +93,26 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
 
     %{variables: variables, unseen: unseen}
   end
+
+  # The variables a pipeline's schedules name: in their inputs and their
+  # source's settings, at any depth.
+  defp schedule_uses(pipeline) do
+    name = to_string(field(pipeline, :name) || "")
+
+    for schedule <- List.wrap(field(pipeline, :schedules)),
+        is_map(schedule),
+        schedule_name = to_string(field(schedule, :name) || ""),
+        text <- texts([field(schedule, :inputs), field(schedule, :source_settings)]),
+        refs = TenantVars.refs(text),
+        {kind, names} <- [plain: refs.plain, secret: refs.secret],
+        var <- names,
+        do: {{var, kind}, %{pipeline: name, step: nil, schedule: schedule_name}}
+  end
+
+  defp texts(text) when is_binary(text), do: [text]
+  defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
+  defp texts(%{} = map), do: map |> Map.values() |> texts()
+  defp texts(_other), do: []
 
   @doc "Whether `manifest` names nothing."
   @spec empty?(t()) :: boolean()
@@ -117,6 +147,9 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
     do: Map.put(entry, "value", Map.fetch!(values, name))
 
   defp put_value(entry, _variable, _values), do: entry
+
+  defp place_to_file(%{pipeline: pipeline, schedule: schedule}),
+    do: %{"pipeline" => pipeline, "schedule" => schedule}
 
   defp place_to_file(%{pipeline: pipeline, step: nil}), do: %{"pipeline" => pipeline}
 
@@ -226,8 +259,11 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
   def reference(%{kind: :secret, name: name}), do: "{{secret.#{name}}}"
   def reference(%{name: name}), do: "{{#{name}}}"
 
-  @doc ~s|One place in words: `"a", step s1` or `"a", match conditions`.|
+  @doc ~s|One place in words: `"a", step s1`, `"a", match conditions` or `"a", schedule nightly`.|
   @spec place_text(place()) :: String.t()
+  def place_text(%{pipeline: pipeline, schedule: schedule}),
+    do: "#{inspect(pipeline)}, schedule #{schedule}"
+
   def place_text(%{pipeline: pipeline, step: nil}), do: "#{inspect(pipeline)}, match conditions"
   def place_text(%{pipeline: pipeline, step: step}), do: "#{inspect(pipeline)}, step #{step}"
 

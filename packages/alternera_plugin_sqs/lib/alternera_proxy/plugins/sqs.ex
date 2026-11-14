@@ -32,11 +32,12 @@ defmodule AlterneraProxy.Plugins.Sqs do
         "proxy_user_id" => "0192…",
         "max_messages" => 5}
 
-  A queue is consumed by a pipeline that a continuous pipeline schedule
-  runs (`Pipelines.Schedule`): a receive step, a For each over its
-  messages that does the work and deletes each message
-  (`${input.item.receipt_handle}`), and nothing when the poll was empty.
-  The plugin has no consumer process of its own.
+  A queue is consumed by a consume schedule (`Pipelines.Schedule`, mode
+  `consume`) whose source is this plugin's (`source/0`, `Sqs.Source`): the
+  proxy polls the queue, runs the pipeline once per message and deletes or
+  releases each one by how its run ended. A receive step in a pipeline a
+  continuous schedule runs, with a For each that deletes each message
+  (`${input.item.receipt_handle}`), does the same by hand.
 
   ## The calls
 
@@ -83,7 +84,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
     guide: "../../../docs/guide.md",
     name: "Amazon SQS",
     description:
-      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. Receiving runs from a continuous pipeline schedule. Calls are signed (AWS Signature Version 4) with an access key and a tenant secret, as a proxy user.",
+      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. It is also the message source of a consume schedule. Calls are signed (AWS Signature Version 4) with an access key and a tenant secret, as a proxy user.",
     feature: nil,
     directional: true,
     stoppable: true,
@@ -95,6 +96,10 @@ defmodule AlterneraProxy.Plugins.Sqs do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Sqs.Client
+
+  @doc "The queue as a message source, for a consume schedule (`Sqs.Source`)."
+  @spec source() :: module()
+  def source, do: AlterneraProxy.Plugins.Sqs.Source
 
   @operations ~w(send receive delete release counts)
   @directions ~w(request response answer)
@@ -133,6 +138,10 @@ defmodule AlterneraProxy.Plugins.Sqs do
   @max_name 256
   @max_attributes 10
   @max_access_key_id 128
+
+  @doc "The longest access key id a step or a source takes, in bytes."
+  @spec max_access_key_id() :: pos_integer()
+  def max_access_key_id, do: @max_access_key_id
 
   # A proxy user's id: a UUID in its hyphenated form, either case.
   @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/

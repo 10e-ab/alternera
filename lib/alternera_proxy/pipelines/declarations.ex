@@ -112,7 +112,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
   defp entry_errors(%{} = entry) do
     keys = Enum.map(Map.keys(entry), &to_string/1)
     name = get(entry, "name")
-    type = get(entry, "type") || "text"
+    type = type(entry)
     required = get(entry, "required")
 
     [
@@ -179,7 +179,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
       base = %{
         "name" => entry |> get("name") |> String.trim(),
         "required" => get(entry, "required") == true,
-        "type" => get(entry, "type") || "text",
+        "type" => type(entry),
         "kind" => get(entry, "kind") || "input",
         "description" => get(entry, "description") || ""
       }
@@ -231,6 +231,10 @@ defmodule AlterneraProxy.Pipelines.Declarations do
   @doc "A parameter's kind: `input` unless it says `inner`."
   @spec kind(map()) :: String.t()
   def kind(entry), do: get(entry, "kind") || "input"
+
+  @doc "A parameter's value type: `text` unless it names one."
+  @spec type(map()) :: String.t()
+  def type(entry), do: get(entry, "type") || "text"
 
   @doc "The parameters a caller fills (kind `input`), in order."
   @spec input_parameters(list() | nil) :: [map()]
@@ -304,7 +308,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
   defp bind_one(parameter, inputs, callee) do
     name = parameter |> get("name") |> trim()
-    type = get(parameter, "type") || "text"
+    type = type(parameter)
 
     case Map.fetch(inputs, name) do
       {:ok, value} ->
@@ -332,7 +336,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
     |> inner_parameters()
     |> Enum.reduce_while(:ok, fn entry, :ok ->
       name = entry |> get("name") |> trim()
-      type = get(entry, "type") || "text"
+      type = type(entry)
 
       case Map.fetch(written, name) do
         {:ok, value} ->
@@ -375,7 +379,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
         Enum.reduce(wrapper, %{}, fn entry, acc ->
           name = entry |> get("name") |> trim()
-          type = get(entry, "type") || "text"
+          type = type(entry)
 
           case Map.fetch(written, name) do
             {:ok, value} ->

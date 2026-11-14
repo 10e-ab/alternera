@@ -18,7 +18,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Coordinator do
 
   A runner whose schedule or share changed is given the new settings
   (`Runner.update/3`); one this node no longer runs is stopped
-  (`Runner.stop/1`), which lets its runs in flight end. Without the
+  (`Runner.stop/1`), which lets its runs in flight end. A change of mode
+  to or from consume stops the runner too, and a new one starts in the new
+  mode once it has ended. Without the
   licence, or with schedules switched off, every runner is stopped.
   """
 
@@ -45,7 +47,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Coordinator do
 
   @doc "The share of `schedule`'s loops this node runs among `members`."
   @spec share(Schedule.t(), [node()], node()) :: non_neg_integer()
-  def share(%Schedule{mode: :continuous, placement: :spread} = schedule, members, me) do
+  def share(%Schedule{mode: mode, placement: :spread} = schedule, members, me)
+      when mode in [:continuous, :consume] do
     members = Enum.sort(members)
     count = length(members)
     owner = owner(schedule)
@@ -183,8 +186,27 @@ defmodule AlterneraProxy.Pipelines.Schedules.Coordinator do
 
   defp keep(pid, schedule, loops) do
     case Runner.settings(pid) do
-      {%Schedule{updated_at: at}, ^loops} when at == schedule.updated_at -> :ok
-      _changed -> Runner.update(pid, schedule, loops)
+      {%Schedule{updated_at: at}, ^loops} when at == schedule.updated_at ->
+        :ok
+
+      {running, _loops} ->
+        if restart?(running, schedule),
+          do: Runner.stop(pid),
+          else: Runner.update(pid, schedule, loops)
+
+      nil ->
+        :ok
     end
   end
+
+  @doc """
+  Whether a runner of `running` given `schedule` is stopped rather than
+  updated: a runner reads a message source or starts runs, not both, so a
+  change of mode to or from consume stops it (its runs and messages end and
+  settle, its source closes), and the next reconcile, which the stopping
+  runner asks for, starts one in the new mode.
+  """
+  @spec restart?(Schedule.t(), Schedule.t()) :: boolean()
+  def restart?(%Schedule{mode: old}, %Schedule{mode: new}),
+    do: old != new and :consume in [old, new]
 end

@@ -1,0 +1,125 @@
+defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
+  @moduledoc """
+  The work a consume schedule's runner (`Schedules.Runner`) does in its
+  tasks, so that the runner itself never waits on a source or a run:
+
+  - `poll/3`: opens the source when it is not open, then receives up to
+    `max` messages, each held for the schedule's `timeout_ms` and the
+    settle margin (`Validate.settle_margin_ms/0`);
+  - `message/3`: runs the pipeline for one message (`MessageRun`), finds
+    its verdict (`Verdict`) and settles it with the source;
+  - `release/2`: gives messages back at once (a stopping runner's poll
+    brought them after it stopped);
+  - `close/1`.
+
+  Every failure is logged where it happens (`Schedules.Source`,
+  `Plugin.Provisional.Source`) and answered as a value; nothing here
+  raises on a source's account.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.MessageRun
+  alias AlterneraProxy.Pipelines.Schedules.Source
+  alias AlterneraProxy.Pipelines.Schedules.Validate
+  alias AlterneraProxy.Pipelines.Schedules.Verdict
+
+  @release_now {:retry, 0}
+
+  @type poll_result ::
+          {:polled, Source.opened(), [map()]}
+          | {:poll_failed, Source.opened() | nil, String.t()}
+
+  @type message_result :: %{
+          run: MessageRun.result(),
+          verdict: Verdict.t(),
+          settled: :ok | {:error, String.t(), String.t()}
+        }
+
+  @doc """
+  Opens the source of `schedule` unless `opened` is one, then receives up
+  to `max` messages from it.
+  """
+  @spec poll(Schedule.t(), Source.opened() | nil, pos_integer()) :: poll_result()
+  def poll(schedule, nil, max) do
+    case Source.open(schedule) do
+      # The runner learns of the source only from the answer: a poll that
+      # crashes closes the one it opened, or nothing would.
+      {:ok, opened} ->
+        try do
+          poll(schedule, opened, max)
+        catch
+          kind, reason ->
+            Logger.error(
+              "[Schedules.Consumer] Schedule #{schedule.id}'s poll crashed after opening its " <>
+                "source, which is closed: #{Exception.format(kind, reason)}"
+            )
+
+            Source.close(opened, :poll_crashed)
+            :erlang.raise(kind, reason, __STACKTRACE__)
+        end
+
+      {:error, type, message} ->
+        {:poll_failed, nil, "could not open the source: #{type}: #{message}"}
+    end
+  end
+
+  def poll(schedule, opened, max) do
+    case Source.receive(opened, max, hold_ms(schedule)) do
+      # Stamped at the receipt, where the source's hold starts, so that
+      # `message/3` measures the hold from there and not from its task.
+      {:ok, messages} ->
+        received_at = System.monotonic_time(:millisecond)
+        {:polled, opened, Enum.map(messages, &Map.put(&1, :received_at, received_at))}
+
+      {:error, type, message} ->
+        {:poll_failed, opened, "could not receive: #{type}: #{message}"}
+    end
+  end
+
+  @doc "How long a received message is held: a run's time and the settle margin, in ms."
+  @spec hold_ms(Schedule.t()) :: pos_integer()
+  def hold_ms(schedule), do: schedule.timeout_ms + Validate.settle_margin_ms()
+
+  @doc "Runs `schedule`'s pipeline for `message`, then settles it with `opened`."
+  @spec message(Schedule.t(), Source.opened(), map()) :: message_result()
+  def message(schedule, opened, message) do
+    # How long the message has been held when it is settled, from its
+    # receipt (`poll/3` stamps it), where the source's hold starts
+    # (`Verdict.delay/3`).
+    # A message reaches here only from `poll/3`: a missing stamp is a bug.
+    %{received_at: received_at} = message
+
+    run =
+      schedule
+      |> MessageRun.run(message)
+      |> Map.put(:held_ms, System.monotonic_time(:millisecond) - received_at)
+
+    verdict = Verdict.of(run, schedule, opened.capabilities)
+    asked = Verdict.settle_as(verdict, run, schedule, opened.capabilities)
+
+    settled =
+      case Source.settle(opened, [{message.handle, asked}]) do
+        [{_handle, :ok}] -> :ok
+        [{_handle, {:error, type, text}}] -> {:error, type, text}
+      end
+
+    %{run: run, verdict: verdict, settled: settled}
+  end
+
+  @doc """
+  Gives `messages` back to the source at once: one answer per message, its
+  failures logged by `Source.settle/2`.
+  """
+  @spec release(Source.opened(), [map()]) :: [{term(), :ok | {:error, String.t(), String.t()}}]
+  def release(_opened, []), do: []
+
+  def release(opened, messages),
+    do: Source.settle(opened, Enum.map(messages, &{&1.handle, @release_now}))
+
+  @doc "Closes `opened`, if there is one."
+  @spec close(Source.opened() | nil, term()) :: :ok
+  def close(nil, _reason), do: :ok
+  def close(opened, reason), do: Source.close(opened, reason)
+end

@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Plugin.Test do
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Source
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
   alias AlterneraProxy.Plugin.UnresolvedVariableError
 
@@ -100,6 +101,29 @@ defmodule AlterneraProxy.Plugin.Test do
         call_depth: 0,
         body_max_bytes: nil,
         view: Location.empty_view()
+      },
+      Map.new(overrides)
+    )
+  end
+
+  @doc """
+  A context like the one the proxy opens a message source with
+  (`t:AlterneraProxy.Plugin.Provisional.Source.context/0`): a nil tenant, a
+  proxy user's id, the `reveal: true` keys of `source` (a source module, or
+  nil for none) and 10 000 ms; `overrides` are merged on top. Put the
+  secrets a source reveals under `:test_secrets`, as for a step.
+  """
+  @spec source_context(module() | nil, map() | keyword()) :: map()
+  def source_context(source \\ nil, overrides \\ %{}) do
+    reveal_keys =
+      if source, do: Source.reveal_keys(source), else: []
+
+    Map.merge(
+      %{
+        tenant_id: nil,
+        proxy_user_id: "0192f0c4-0000-7000-8000-000000000001",
+        reveal_keys: reveal_keys,
+        time_left_ms: 10_000
       },
       Map.new(overrides)
     )
@@ -372,24 +396,11 @@ defmodule AlterneraProxy.Plugin.Test do
   def stop?(_other), do: false
 
   @doc """
-  Whether `term` is plain data the compiler can embed as a literal: no
-  pid, port, reference, function or compiled regex anywhere in it.
+  Whether `term` is plain data the compiler can embed as a literal
+  (`Provisional.Source.plain_data?/1`).
   """
   @spec plain_data?(term()) :: boolean()
-  def plain_data?(term)
-      when is_pid(term) or is_port(term) or is_reference(term) or is_function(term),
-      do: false
-
-  def plain_data?(%Regex{}), do: false
-  # A struct (a Range, a MapSet) is plain when its fields are.
-  def plain_data?(%_{} = struct), do: struct |> Map.from_struct() |> plain_data?()
-
-  def plain_data?(%{} = map),
-    do: Enum.all?(map, fn {k, v} -> plain_data?(k) and plain_data?(v) end)
-
-  def plain_data?(list) when is_list(list), do: Enum.all?(list, &plain_data?/1)
-  def plain_data?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> plain_data?()
-  def plain_data?(_other), do: true
+  defdelegate plain_data?(term), to: Source
 
   # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
   # (`Plugin.Signature`); `configurable` and `reveal` are settings by match;

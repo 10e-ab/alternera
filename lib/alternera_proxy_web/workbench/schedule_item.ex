@@ -50,6 +50,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
@@ -68,6 +69,10 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     "overlap" => %{"skip" => :skip, "coalesce" => :coalesce, "allow" => :allow},
     "placement" => %{"one_node" => :one_node, "spread" => :spread}
   }
+
+  # A consume schedule has no editor yet (its source and settings are set
+  # through the API or the MCP tools), so "consume" is no posted choice: the
+  # mode stays the saved schedule's own (`form_mode/1`), never the form's.
 
   # Resource fields shown under another form field.
   @form_field %{interval_ms: "interval_s", timeout_ms: "timeout_s"}
@@ -418,10 +423,19 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   defp dirty?(state), do: state.form != state.saved_form
 
   # The declared call inputs of the form's pipeline.
+  # A consumer's message arrives as the input `message`, which the
+  # schedule's inputs cannot hold, so the form does not offer it.
   defp declared_inputs(state) do
     case Enum.find(state.pipelines, &(&1.id == state.form["pipeline_id"])) do
-      nil -> []
-      pipeline -> Declarations.input_parameters(pipeline.parameters)
+      nil ->
+        []
+
+      pipeline ->
+        inputs = Declarations.input_parameters(pipeline.parameters)
+
+        if form_mode(state) == :consume,
+          do: Enum.reject(inputs, &(param(&1, "name") == "message")),
+          else: inputs
     end
   end
 
@@ -516,6 +530,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       {"inputs", inputs}, acc when is_map(inputs) ->
         posted = Map.new(inputs, fn {k, v} -> {k, to_string(v)} end)
         Map.update(acc, "inputs", posted, &Map.merge(&1, posted))
+
+      # A choice takes only a value it offers (`set_choice` is how one is
+      # picked; a posted one is held to the same list).
+      {name, value}, acc when is_map_key(@choices, name) and is_binary(value) ->
+        if Map.has_key?(@choices[name], value), do: Map.put(acc, name, value), else: acc
 
       {name, value}, acc when is_binary(value) ->
         if Map.has_key?(@defaults, name), do: Map.put(acc, name, value), else: acc
@@ -640,7 +659,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   # (a number that is not one).
   defp attrs(state) do
     form = state.form
-    mode = @choices["mode"][form["mode"]] || :interval
+    mode = form_mode(state)
 
     placement = form_placement(form, mode)
     inputs = form_inputs(state, form)
@@ -667,7 +686,13 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     end
   end
 
-  defp form_placement(form, :continuous),
+  # The mode a save sends: a saved consume schedule keeps its mode (the form
+  # cannot pick it); any other takes the form's, interval when unknown. The
+  # save sends no source, source settings or retry delays, so they stay.
+  defp form_mode(%{schedule: %{mode: :consume}}), do: :consume
+  defp form_mode(%{form: form}), do: @choices["mode"][form["mode"]] || :interval
+
+  defp form_placement(form, mode) when mode in [:continuous, :consume],
     do: @choices["placement"][form["placement"]] || :one_node
 
   defp form_placement(_form, _mode), do: :one_node
@@ -837,6 +862,10 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
   # ---- Render ----------------------------------------------------------------
 
+  defp max_parallel_label("continuous"), do: "Loops"
+  defp max_parallel_label("consume"), do: "Messages at once"
+  defp max_parallel_label(_mode), do: "Parallel runs"
+
   @impl Phoenix.LiveComponent
   def render(assigns) do
     state = assigns.state
@@ -845,7 +874,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       assign(assigns,
         form: state.form,
         errors: state.errors,
-        mode: state.form["mode"],
+        mode: to_string(form_mode(state)),
+        consume_source: if(form_mode(state) == :consume, do: Source.name(state.schedule.source)),
         inputs: declared_inputs(state),
         pipeline_suggestions: pipeline_suggestions(state.pipelines),
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
@@ -1016,7 +1046,17 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
           <section id={@dom_prefix <> "timing"} class="py-5 space-y-4">
             <h3 class="text-sm font-medium text-gray-900 dark:text-white">Timing</h3>
+            <.callout
+              :if={@mode == "consume"}
+              id={@dom_prefix <> "consume"}
+              kind={:info}
+              size={:sm}
+            >
+              The schedule runs its pipeline once per message it consumes from {@consume_source}.
+              The source and its settings are set through the API or the MCP tools until this editor has the mode.
+            </.callout>
             <.segmented
+              :if={@mode != "consume"}
               id={@dom_prefix <> "mode"}
               label="Mode"
               field="mode"
@@ -1070,7 +1110,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
               help="From one run's start to the next; 1 to 86400."
             />
 
-            <div :if={@mode == "continuous"} class="space-y-4">
+            <div :if={@mode in ["continuous", "consume"]} class="space-y-4">
               <.segmented
                 id={@dom_prefix <> "placement"}
                 label="Placement"
@@ -1082,7 +1122,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
               />
               <.alternera_input
                 id={@dom_prefix <> "idle-delay"}
-                label="Wait after an empty run (ms)"
+                label={
+                  if @mode == "consume",
+                    do: "Wait after an empty poll (ms)",
+                    else: "Wait after an empty run (ms)"
+                }
                 type="number"
                 name="schedule_form[idle_delay_ms]"
                 value={@form["idle_delay_ms"]}
@@ -1109,7 +1153,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <.alternera_input
                 id={@dom_prefix <> "max-parallel"}
-                label={if @mode == "continuous", do: "Loops", else: "Parallel runs"}
+                label={max_parallel_label(@mode)}
                 type="number"
                 name="schedule_form[max_parallel]"
                 value={@form["max_parallel"]}

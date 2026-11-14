@@ -1,7 +1,9 @@
 defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
   @moduledoc """
   A round trip against a real ElasticMQ, which speaks SQS's JSON protocol:
-  send, receive, release, receive again, delete, and an empty receive. The
+  send, receive, release, receive again, delete, and an empty receive; and
+  the queue as a message source (`Sqs.Source`): receive, ack, a retry with
+  a delay, a lapsed hold. The
   step's calls go to it over HTTP from the outbound stub, as the proxy's
   forward side would send them; ElasticMQ does not check signatures, so
   this checks the protocol, not the signer (`sig_v4_test.exs` does).
@@ -15,8 +17,10 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Sqs
+  alias AlterneraProxy.Plugins.Sqs.Source
 
   @moduletag :elasticmq
 
@@ -31,6 +35,11 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
 
   setup_all do
     {:ok, _apps} = Application.ensure_all_started(:inets)
+    :ok
+  end
+
+  # A queue of each test's own: what one leaves in it never reaches another.
+  setup do
     base = System.get_env("ELASTICMQ_URL", "http://127.0.0.1:9324")
     name = "alternera-test-#{System.unique_integer([:positive])}"
 
@@ -171,6 +180,63 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
 
     assert message =~ "QueueDoesNotExist"
   end
+
+  describe "the source" do
+    setup %{queue_url: queue} do
+      settings = %{
+        "queue_url" => queue,
+        "region" => "elasticmq",
+        "access_key_id" => "x",
+        "secret_access_key" => "{{secret.SQS_SECRET}}"
+      }
+
+      {:ok, opts} = Contract.init(Source, settings)
+      context = PluginTest.source_context(Source, %{test_secrets: %{"SQS_SECRET" => "x"}})
+      {:ok, session} = Source.open(opts, context)
+      %{session: session}
+    end
+
+    test "receives, acks, retries after a delay, and gets back a message whose hold lapsed",
+         %{queue_url: queue, session: session} do
+      for n <- 1..3,
+          do: {200, _} = http_post(base(), "SendMessage", %{"QueueUrl" => queue, "MessageBody" => "m#{n}"})
+
+      messages = receive_all(session, 3, 2_000)
+      assert messages |> Enum.map(& &1.body) |> Enum.sort() == ~w(m1 m2 m3)
+      assert Enum.all?(messages, &(&1.receive_count == 1 and match?(%DateTime{}, &1.sent_at)))
+      by_body = Map.new(messages, &{&1.body, &1})
+
+      assert {:ok, [_acked, _retried] = answers} =
+               Source.settle(session, [
+                 {by_body["m1"].handle, :ack},
+                 {by_body["m2"].handle, {:retry, 4_000}}
+               ])
+
+      assert Enum.all?(answers, &(elem(&1, 1) == :ok))
+
+      # m3's 2 s hold lapses first; m2 waits out its 4 s delay.
+      Process.sleep(2_500)
+      assert [%{body: "m3", receive_count: 2}] = receive_all(session, 1, 30_000)
+      Process.sleep(2_000)
+      assert [%{body: "m2", receive_count: 2} = m2] = receive_all(session, 1, 30_000)
+
+      # A handle whose hold lapsed is refused; the new one is settled.
+      assert {:ok, [{_old, {:error, "sqs_failure", _}}, {_new, :ok}]} =
+               Source.settle(session, [{by_body["m3"].handle, :ack}, {m2.handle, :ack}])
+    end
+  end
+
+  # Up to `count` messages, polling a second at a time until they came or a
+  # poll brings none.
+  defp receive_all(session, count, hold_ms, got \\ []) do
+    case Source.receive(session, count - length(got), 1_000, hold_ms) do
+      {:ok, []} -> got
+      {:ok, more} when length(got) + length(more) >= count -> got ++ more
+      {:ok, more} -> receive_all(session, count, hold_ms, got ++ more)
+    end
+  end
+
+  defp base, do: System.get_env("ELASTICMQ_URL", "http://127.0.0.1:9324") <> "/"
 
   ## HTTP
 

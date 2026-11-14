@@ -198,13 +198,21 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
   without a header that parses.
   """
   @spec retry_after_ms(100..599, [{String.t(), String.t()}]) :: non_neg_integer() | nil
-  def retry_after_ms(status, headers) when status in [429, 503] and is_list(headers) do
+  def retry_after_ms(status, headers) when status in [429, 503] and is_list(headers),
+    do: retry_after_ms(headers)
+
+  def retry_after_ms(_status, _headers), do: nil
+
+  @doc """
+  The pause, in ms, that `headers`' `Retry-After` asks for (seconds or an
+  HTTP date), whatever the status; nil without one that parses.
+  """
+  @spec retry_after_ms([{String.t(), String.t()}]) :: non_neg_integer() | nil
+  def retry_after_ms(headers) when is_list(headers) do
     Enum.find_value(headers, fn {name, value} ->
       if String.downcase(name) == "retry-after", do: parse_retry_after(String.trim(value))
     end)
   end
-
-  def retry_after_ms(_status, _headers), do: nil
 
   defp parse_retry_after(value) do
     case Integer.parse(value) do

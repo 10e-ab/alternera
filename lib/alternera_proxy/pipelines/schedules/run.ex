@@ -67,14 +67,26 @@ defmodule AlterneraProxy.Pipelines.Schedules.Run do
   @doc "Runs `schedule` once and says how it went."
   @spec run(Schedule.t()) :: result()
   def run(%Schedule{} = schedule) do
+    schedule
+    |> execute(&CallHarness.scheduled_caller(&1, schedule.inputs, &2), %{url: url(schedule.name)})
+    |> Map.drop([:status, :headers])
+  end
+
+  @doc false
+  # A run of `schedule` with the caller `build.(prepared, opts)` makes of
+  # its pipeline, sent with the call fields `extra` (`url`, a trace) over
+  # the run's own: `result/0` with the answer's `status` and `headers` (nil
+  # and [] when none came). `Schedules.MessageRun` shares it.
+  @spec execute(Schedule.t(), (map(), keyword() -> map()), map()) :: map()
+  def execute(%Schedule{} = schedule, build, extra) do
     at = DateTime.utc_now()
     started = System.monotonic_time(:millisecond)
     exchange_id = Uniq.UUID.uuid7()
 
-    {outcome, error, recorded_id} =
-      case harness(schedule) do
-        {:ok, harness} -> call(schedule, harness, exchange_id)
-        {:error, message} -> {:failed, message, nil}
+    {outcome, error, recorded_id, status, headers} =
+      case harness(schedule, build) do
+        {:ok, harness} -> call(schedule, harness, exchange_id, extra)
+        {:error, message} -> {:failed, message, nil, nil, []}
       end
 
     %{
@@ -82,50 +94,53 @@ defmodule AlterneraProxy.Pipelines.Schedules.Run do
       at: at,
       duration_ms: System.monotonic_time(:millisecond) - started,
       error: error,
-      exchange_id: if(schedule.record_runs, do: recorded_id)
+      exchange_id: if(schedule.record_runs, do: recorded_id),
+      status: status,
+      headers: headers
     }
   end
 
   # The pipeline as a Call step finds it (`Pipelines.CallTargets`): the one
   # the proxy serves (its released revision under releases), enabled, with
   # its sections prepared.
-  defp harness(schedule) do
+  defp harness(schedule, build) do
     case CallTargets.fetch(schedule.tenant_id, schedule.pipeline_id) do
       {:ok, prepared} ->
-        {:ok,
-         CallHarness.scheduled_caller(prepared, schedule.inputs,
-           tenant_id: schedule.tenant_id,
-           timeout_ms: schedule.timeout_ms
-         )}
+        {:ok, build.(prepared, tenant_id: schedule.tenant_id, timeout_ms: schedule.timeout_ms)}
 
       :error ->
         {:error, "the pipeline is disabled, not served, or no longer exists"}
     end
   end
 
-  defp call(schedule, harness, exchange_id) do
-    call = %{
-      method: "GET",
-      url: url(schedule.name),
-      tenant_id: schedule.tenant_id,
-      proxy_user_id: schedule.proxy_user_id,
-      timeout_ms: schedule.timeout_ms,
-      headers: [],
-      depth: 0,
-      record_exchange: schedule.record_runs,
-      candidates: [harness]
-    }
+  defp call(schedule, harness, exchange_id, extra) do
+    call =
+      Map.merge(
+        %{
+          method: "GET",
+          tenant_id: schedule.tenant_id,
+          proxy_user_id: schedule.proxy_user_id,
+          timeout_ms: schedule.timeout_ms,
+          headers: [],
+          depth: 0,
+          record_exchange: schedule.record_runs,
+          candidates: [harness]
+        },
+        extra
+      )
 
     case OutboundCall.forward_call().request(call, exchange_id: exchange_id, cap: @answer_cap) do
-      {:ok, %{status: status, body: body, exchange_id: id}} ->
+      {:ok, %{status: status, body: body, exchange_id: id} = response} ->
         {outcome, error} = outcome(status, body)
-        {outcome, error, id}
+        {outcome, error, id, status, Map.get(response, :headers, [])}
 
-      {:error, type, message, %{exchange_id: id}} ->
-        {:failed, "#{type}: #{message}", id}
+      # A failed pipeline's error answer, as the forward side made it.
+      {:error, type, message, %{exchange_id: id} = details} ->
+        {:failed, "#{type}: #{message}", id, Map.get(details, :status),
+         Map.get(details, :headers, [])}
 
       {:error, type, message} ->
-        {:failed, "#{type}: #{message}", nil}
+        {:failed, "#{type}: #{message}", nil, nil, []}
     end
   end
 

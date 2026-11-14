@@ -230,6 +230,18 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       names = Map.merge(called_names(pipelines, tenant_id), pipeline_names(pipelines))
       users = if pipelines == [], do: %{}, else: proxy_user_names(tenant_id)
 
+      exported =
+        Enum.map(pipelines, fn pipeline ->
+          tests = frozen_tests(release, pipeline, scope)
+          schedules = frozen_schedules(release, pipeline)
+
+          export_pipeline(pipeline, names, users,
+            scope: scope,
+            tests: tests,
+            schedules: schedules
+          )
+        end)
+
       {:ok,
        %{
          "format_version" => Format.current_version(),
@@ -238,25 +250,16 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "note" => release.note,
          "number" => release.number,
          "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
-         "pipelines" =>
-           Enum.map(pipelines, fn pipeline ->
-             tests = frozen_tests(release, pipeline, scope)
-             schedules = frozen_schedules(release, pipeline)
-
-             export_pipeline(pipeline, names, users,
-               scope: scope,
-               tests: tests,
-               schedules: schedules
-             )
-           end)
+         "pipelines" => exported
        }
-       |> with_requires(pipelines, tenant_id)}
+       |> with_requires(with_schedules(pipelines, exported), tenant_id)}
     end
   end
 
   @doc """
   `doc` with `requires`, what `pipelines` need from the environment
-  (`Pipelines.VariableManifest`): every tenant variable they reference, a
+  (`Pipelines.VariableManifest`; their schedules too when they carry them,
+  `with_schedules/2`): every tenant variable they reference, a
   plain one with its value in `tenant_id` as the importer's suggestion, a
   secret by name and kind only. Left out when they need nothing. A masking
   scope does not change it: a plain value is configuration, not traffic.
@@ -268,6 +271,20 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     if VariableManifest.empty?(manifest),
       do: doc,
       else: Map.put(doc, "requires", VariableManifest.to_file(manifest, tenant_id))
+  end
+
+  @doc """
+  Each of `pipelines` (stored records) with the schedule documents its
+  export in `exported` (`export_pipeline/4`'s maps, in the same order)
+  carries, under `:schedules`, for `with_requires/3` to read their
+  variables. The manifest reads a pipeline's steps from the record: an
+  export writes them in its own shape.
+  """
+  @spec with_schedules([map()], [map()]) :: [map()]
+  def with_schedules(pipelines, exported) do
+    Enum.zip_with(pipelines, exported, fn pipeline, doc ->
+      Map.put(pipeline, :schedules, Map.get(doc, "schedules") || [])
+    end)
   end
 
   defp frozen_tests(%{pinned_tests: %{} = pinned, tenant_id: tenant_id}, pipeline, scope) do

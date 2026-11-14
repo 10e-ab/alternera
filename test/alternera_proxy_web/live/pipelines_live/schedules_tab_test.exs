@@ -76,6 +76,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
     |> Ash.create!(authorize?: false)
   end
 
+  # A consume schedule over the test-only source `"memory_queue"`
+  # (`config/test.exs`), on a pipeline that declares no parameters.
+  defp consumer!(ctx, attrs) do
+    pipeline =
+      insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Order worker", private: true})
+
+    schedule!(
+      ctx,
+      Map.merge(
+        %{
+          pipeline_id: pipeline.id,
+          mode: :consume,
+          interval_ms: nil,
+          inputs: %{},
+          source: "memory_queue",
+          source_settings: %{"queue" => "orders"}
+        },
+        attrs
+      )
+    )
+  end
+
   defp reload(schedule), do: Ash.get!(Schedule, schedule.id, authorize?: false)
 
   defp set_timezone(user, zone) do
@@ -184,6 +206,86 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
              )
 
       refute has_element?(view, "#{row(schedule)} [data-col-id=pipeline] a")
+    end
+
+    test "lists a consume schedule with its source and message counters", ctx do
+      schedule = consumer!(ctx, %{name: "orders-in", max_parallel: 4, placement: :spread})
+      error_at = ~U[2026-11-14 10:00:00Z]
+
+      Ash.Seed.seed!(ScheduleState, %{
+        schedule_id: schedule.id,
+        tenant_id: ctx.tenant.id,
+        started: 7,
+        done: 6,
+        failed: 1,
+        received: 7,
+        acked: 5,
+        retried: 1,
+        rejected: 1,
+        settle_failed: 2,
+        last_consumer_error: "the queue refused the receive",
+        last_consumer_error_at: error_at,
+        last_runs: [
+          %{
+            "at" => DateTime.to_iso8601(DateTime.utc_now()),
+            "outcome" => "done",
+            "duration_ms" => 12,
+            "message_id" => "m-1",
+            "receive_count" => 1,
+            "verdict" => "ack"
+          }
+        ]
+      })
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#{row(schedule)} [data-col-id=timing]", "Consume")
+
+      assert has_element?(
+               view,
+               "#{row(schedule)} [data-col-id=timing]",
+               "Memory queue, 4 messages at once, spread"
+             )
+
+      assert has_element?(
+               view,
+               "#pipelines-schedule-messages-#{schedule.id}",
+               "7 received, 5 acked, 1 retried, 1 rejected, 2 not settled"
+             )
+
+      # The column truncates the line; its title keeps all of it.
+      assert has_element?(
+               view,
+               "#pipelines-schedule-messages-#{schedule.id}[title='7 received, 5 acked, 1 retried, 1 rejected, 2 not settled']"
+             )
+
+      refute has_element?(view, "#pipelines-schedule-run-#{schedule.id}")
+
+      view |> element(row(schedule)) |> render_click()
+
+      assert has_element?(view, "#pipelines-schedule-consumer-#{schedule.id}", "Received")
+      assert has_element?(view, "#pipelines-schedule-consumer-#{schedule.id}", "Not settled")
+
+      assert has_element?(
+               view,
+               "#pipelines-schedule-consumer-error-#{schedule.id}",
+               "the queue refused the receive"
+             )
+    end
+
+    test "a consume schedule's timing names its source, slots and placement" do
+      schedule = %Schedule{
+        mode: :consume,
+        source: "memory_queue",
+        max_parallel: 1,
+        placement: :one_node
+      }
+
+      assert SchedulesTab.mode_label(:consume) == "Consume"
+      assert SchedulesTab.timing(schedule) == "Memory queue, 1 message at once, one instance"
+
+      assert SchedulesTab.timing(%{schedule | source: "no-such-plugin"}) ==
+               "no-such-plugin, 1 message at once, one instance"
     end
 
     test "a cron schedule's next run is in the user's time zone", ctx do
@@ -417,6 +519,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert updated.cron == "0 6 * * *"
       assert updated.timezone == "Europe/Stockholm"
       assert updated.timeout_ms == 30_000
+    end
+
+    test "a consume schedule opens with a callout, and a save keeps its source", ctx do
+      schedule = consumer!(ctx, %{name: "consume-me", placement: :spread, max_parallel: 3})
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      assert has_element?(view, "#p0-schedule-consume", "Memory queue")
+      refute has_element?(view, "#p0-schedule-mode")
+      refute has_element?(view, "#p0-schedule-interval")
+      assert has_element?(view, "#p0-schedule-placement")
+      assert has_element?(view, "label[for=p0-schedule-max-parallel]", "Messages at once")
+      assert has_element?(view, "label[for=p0-schedule-idle-delay]", "Wait after an empty poll")
+
+      change(view, %{"name" => "consume-renamed"})
+      view |> element("#wb-schedule-save") |> render_click()
+
+      updated = reload(schedule)
+      assert updated.name == "consume-renamed"
+      assert updated.mode == :consume
+      assert updated.source == "memory_queue"
+      assert updated.source_settings == %{"queue" => "orders"}
+      assert updated.placement == :spread
+      assert updated.max_parallel == 3
+      assert updated.retry_base_ms == schedule.retry_base_ms
+      assert updated.retry_max_ms == schedule.retry_max_ms
+    end
+
+    test "a new schedule offers no consume mode", ctx do
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+
+      assert has_element?(view, "#p0-schedule-mode-continuous")
+      refute has_element?(view, "#p0-schedule-mode-consume")
+      refute has_element?(view, "#p0-schedule-consume")
+
+      # A posted mode the form does not offer is ignored, not taken.
+      view
+      |> element("#p0-schedule-form")
+      |> render_change(%{"schedule_form" => %{"mode" => "consume"}})
+
+      assert has_element?(view, "#p0-schedule-mode-continuous")
+      refute has_element?(view, "#p0-schedule-consume")
     end
 
     test "a new schedule's zone is the user's, picked from the settings' list", ctx do

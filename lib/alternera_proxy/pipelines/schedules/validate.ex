@@ -4,8 +4,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
 
   - the timing its mode needs: a cron expression that parses (five fields,
     or six with seconds first) in a time zone that exists, or an interval;
-  - `spread`, which only a continuous schedule may use;
-  - a backoff cap below its base;
+  - `spread`, which only a continuous or consume schedule may use;
+  - a backoff cap below its base, and a retry cap below its base;
+  - for a consume schedule: no `source`, a source whose settings its
+    plugin refuses (`Schedules.Source.check/2`), a `timeout_ms` that with
+    the settle margin is longer than the source holds a message, a
+    pipeline that cannot take the call input `message` (it declares
+    inputs, none of them a json `message`), and `inputs` that hold a
+    `message` of their own; for any other mode, a `source` or source
+    settings;
   - a pipeline that is not the tenant's;
   - a proxy user that is not the tenant's, active and granted to pipelines;
   - a required call input of the pipeline that `inputs` leaves out;
@@ -26,6 +33,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxy.SystemActor
 
@@ -34,6 +42,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
     with :ok <- timing(changeset),
          :ok <- placement(changeset),
          :ok <- backoff(changeset),
+         :ok <- retry(changeset),
+         :ok <- source(changeset),
          :ok <- pipeline_and_inputs(changeset),
          :ok <- proxy_user(changeset) do
       tenant_cap(changeset)
@@ -53,16 +63,18 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
           do: :ok,
           else: {:error, field: :interval_ms, message: "an interval schedule needs interval_ms"}
 
-      :continuous ->
+      mode when mode in [:continuous, :consume] ->
         :ok
     end
   end
 
   defp placement(changeset) do
-    if value(changeset, :placement) == :spread and value(changeset, :mode) != :continuous do
+    if value(changeset, :placement) == :spread and
+         value(changeset, :mode) not in [:continuous, :consume] do
       {:error,
        field: :placement,
-       message: "only a continuous schedule can spread; cron and interval run on one node"}
+       message:
+         "only a continuous or consume schedule can spread; cron and interval run on one node"}
     else
       :ok
     end
@@ -76,18 +88,128 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
     end
   end
 
+  defp retry(changeset) do
+    if value(changeset, :retry_max_ms) < value(changeset, :retry_base_ms) do
+      {:error, field: :retry_max_ms, message: "the retry cap is below its base"}
+    else
+      :ok
+    end
+  end
+
+  # What a settle may take after a run's time is up: a message's hold
+  # covers the run and this (`Schedules.Runner`).
+  @settle_margin_ms 30_000
+
+  @doc "The time a consume schedule leaves to settle a message after its run, in ms."
+  @spec settle_margin_ms() :: pos_integer()
+  def settle_margin_ms, do: @settle_margin_ms
+
+  defp source(changeset) do
+    source = value(changeset, :source)
+    settings = value(changeset, :source_settings) || %{}
+
+    cond do
+      value(changeset, :mode) != :consume and not is_nil(source) ->
+        {:error,
+         field: :source, message: "only a consume schedule reads a message source: clear source"}
+
+      value(changeset, :mode) != :consume and settings != %{} ->
+        {:error,
+         field: :source_settings,
+         message: "only a consume schedule has source settings: set source_settings to {}"}
+
+      value(changeset, :mode) != :consume ->
+        :ok
+
+      is_nil(source) ->
+        {:error, field: :source, message: "a consume schedule needs a source"}
+
+      checking?(changeset, [:mode, :source, :source_settings, :timeout_ms]) ->
+        source_settings(source, settings, value(changeset, :timeout_ms))
+
+      true ->
+        :ok
+    end
+  end
+
+  defp source_settings(source, settings, timeout_ms) do
+    case Source.check(source, settings) do
+      {:ok, %{max_hold_ms: hold}} when timeout_ms + @settle_margin_ms > hold ->
+        {:error,
+         field: :timeout_ms,
+         message:
+           "the source holds a message for at most #{hold} ms; a run's #{timeout_ms} ms " <>
+             "and #{@settle_margin_ms} ms to settle it do not fit"}
+
+      {:ok, _capabilities} ->
+        :ok
+
+      {:error, messages} ->
+        {:error, field: :source_settings, message: Enum.join(messages, "; ")}
+    end
+  end
+
   defp pipeline_and_inputs(changeset) do
-    if checking?(changeset, [:pipeline_id, :inputs]) do
+    if checking?(changeset, [:pipeline_id, :inputs, :mode]) do
       tenant_id = value(changeset, :tenant_id)
+      mode = value(changeset, :mode)
+      inputs = value(changeset, :inputs) || %{}
 
       case read_pipeline(tenant_id, value(changeset, :pipeline_id)) do
-        {:ok, pipeline} -> required_inputs(pipeline, value(changeset, :inputs) || %{})
-        :not_found -> {:error, field: :pipeline_id, message: "no such pipeline in the tenant"}
+        {:ok, pipeline} ->
+          with :ok <- message_input(mode, pipeline, inputs),
+               do: required_inputs(pipeline, with_message(mode, inputs))
+
+        :not_found ->
+          {:error, field: :pipeline_id, message: "no such pipeline in the tenant"}
       end
     else
       :ok
     end
   end
+
+  # A consumer's `message` comes with each run, so it is never missing.
+  defp with_message(:consume, inputs), do: Map.put(inputs, "message", %{})
+  defp with_message(_mode, inputs), do: inputs
+
+  # A consumer's run passes the message as the call input `message`
+  # (`Schedules.MessageRun`), which a pipeline that declares inputs must
+  # declare, as json, or every run fails binding it.
+  defp message_input(:consume, pipeline, inputs) do
+    message =
+      pipeline.parameters
+      |> Declarations.input_parameters()
+      |> Enum.find(&(Declarations.names([&1]) == ["message"]))
+
+    cond do
+      Map.has_key?(inputs, "message") ->
+        {:error,
+         field: :inputs,
+         message:
+           "a consume schedule passes the message as the input message; inputs cannot set it"}
+
+      # A pipeline that declares nothing takes any input (`Declarations.bind/3`).
+      pipeline.parameters in [nil, []] ->
+        :ok
+
+      is_nil(message) ->
+        {:error,
+         field: :pipeline_id,
+         message:
+           "the pipeline declares parameters but no input message: a consume schedule " <>
+             "passes each message as the json input message"}
+
+      Declarations.type(message) != "json" ->
+        {:error,
+         field: :pipeline_id,
+         message: "the pipeline's input message must be json: a consume schedule passes an object"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp message_input(_mode, _pipeline, _inputs), do: :ok
 
   defp required_inputs(pipeline, inputs) do
     missing =

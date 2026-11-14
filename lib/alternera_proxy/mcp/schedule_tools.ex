@@ -99,8 +99,8 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
       argument :enabled, :boolean, description: "Whether it runs"
 
       argument :mode, :atom do
-        description "cron, interval (default) or continuous (the next run starts as the last ends: a queue consumer)"
-        constraints one_of: [:cron, :interval, :continuous]
+        description "cron, interval (default), continuous (the next run starts as the last ends) or consume (one run per message of source, settled by the run's status)"
+        constraints one_of: [:cron, :interval, :continuous, :consume]
       end
 
       argument :cron, :string,
@@ -112,7 +112,8 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
         description: "interval mode: ms from one run's start to the next, 1000-86400000"
 
       argument :max_parallel, :integer,
-        description: "Runs in flight at once, 1-100; in continuous mode the number of loops"
+        description:
+          "Runs in flight at once, 1-100; in continuous mode the number of loops; in consume mode the messages in flight"
 
       argument :overlap, :atom do
         description "cron/interval, a run due while one runs: skip (default), coalesce (once after) or allow (up to max_parallel)"
@@ -120,7 +121,7 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
       end
 
       argument :placement, :atom do
-        description "continuous: one_node (default, never two nodes at once) or spread (loops over the nodes)"
+        description "continuous and consume: one_node (default, never two nodes at once) or spread (loops over the nodes)"
         constraints one_of: [:one_node, :spread]
       end
 
@@ -142,6 +143,21 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
 
       argument :notify_after_failures, :integer,
         description: "Failures in a row before the tenant is notified"
+
+      argument :source, :string,
+        description:
+          "consume: the plugin id of the message source (sqs); each message reaches the pipeline as the json input message"
+
+      argument :source_settings, :map,
+        description:
+          "consume: the source's settings by its plugin's names; {{VAR}} allowed, {{secret.NAME}} only in a field the source reveals"
+
+      argument :retry_base_ms, :integer,
+        description:
+          "consume: a retried message comes back after this times 2^(deliveries-1), in ms, unless Retry-After says"
+
+      argument :retry_max_ms, :integer,
+        description: "consume: the longest wait before a retried message comes back, in ms"
 
       run fn input, context ->
         with_context(context, "save_pipeline_schedule", fn tenant_id, opts ->
@@ -184,7 +200,7 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
         with_context(context, "run_pipeline_schedule_now", fn _tenant_id, opts ->
           with {:ok, schedule} <- Ash.get(Schedule, input.arguments.schedule_id, opts),
                :ok <- enabled(schedule),
-               :ok <- Schedules.run_now(schedule.id) do
+               :ok <- Schedules.run_now(schedule) do
             {:ok, %{started: true, id: schedule.id, name: schedule.name}}
           else
             {:error, message} when is_binary(message) ->

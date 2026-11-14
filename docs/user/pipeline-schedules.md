@@ -2,7 +2,7 @@
 title: Pipeline schedules
 section: Traffic control
 order: 12
-summary: Run a pipeline on its own, on a cron expression, at an interval, or continuously as a queue consumer that long-polls for messages, with each run recorded as an exchange.
+summary: Run a pipeline on its own, on a cron expression, at an interval, continuously as a queue consumer that long-polls for messages, or once per message of a queue, with each run recorded as an exchange.
 licensed: pipeline_schedules
 verified: "0.1.0"
 ---
@@ -151,6 +151,55 @@ consume operation ends the run with nothing when no message comes. An
 [Amazon SQS](plugin-sqs.md#consuming-a-queue) step does the same for an
 SQS queue with its receive operation, and a Delete step in place of the
 acknowledgement.
+
+## Consume mode
+
+A consume schedule reads a queue for you. It names a message source, a
+queue plugin that offers one, with that source's settings, and runs the
+pipeline once for each message that arrives, up to its parallel runs at
+once. The pipeline holds only the work: no receive, no For each, no
+acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-schedules-source)
+queue is such a source.
+
+The pipeline gets the message as its call input `message`: its `id`, its
+`body`, the body parsed as `json` when it is a JSON object or array (left
+out when the message would otherwise be too large for an input), its
+`attributes`, how many times it was delivered (`receive_count`) and when
+it was sent (`sent_at`). A pipeline that declares parameters must declare
+`message` as an input, of type json. With **Record runs** on, each run is
+recorded as its own exchange.
+
+How the run ends decides what becomes of the message:
+
+| The run answers | The message |
+|---|---|
+| 200 to 299 | is deleted from the queue |
+| 400 to 499, except 401, 403, 408 and 429 | is rejected |
+| anything else, or no answer | comes back later |
+| no run: the message is too large for the input `message` | is rejected |
+
+A message that comes back waits the run's `Retry-After` when it gave one,
+else the schedule's retry time, doubled on each delivery up to its cap. A
+rejected message comes back too, after the retry time alone and never
+sooner than a second, and the queue's own dead-letter settings move it
+once it has come back often enough. A 401 or 403 retries: fix the
+credential, and the messages are still there. A Fail step's status is the
+answer, so a pipeline decides with a Fail step: 422 to reject a message,
+503 to try it again.
+
+A message can be delivered more than once (a run whose answer was lost,
+an instance that stopped mid-run, a delete the queue refused), so make the
+work safe to repeat.
+
+As many messages coming back in a row as **Notify after failures** pause
+the consumer and notify you. A message that is then deleted, or the queue
+running empty once those messages were due back (its dead-letter settings
+moved them on), ends the pause and the notice, unless the queue itself
+cannot be read.
+
+Consume mode is set through the [API](api.md) or the [MCP tools](mcp.md) for now.
+The Schedules tab lists a consume schedule with what it received, acked,
+retried and rejected, and its editor keeps its source as it is.
 
 ## Import, export and releases
 

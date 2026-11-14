@@ -188,7 +188,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
 
     test "spread on a cron or interval schedule", ctx do
       result = schedule(ctx, callee(ctx, [return_step("x")]), %{placement: :spread})
-      assert error_text(result) =~ "only a continuous schedule can spread"
+      assert error_text(result) =~ "only a continuous or consume schedule can spread"
     end
 
     test "a cron expression that does not parse, and a zone that does not exist", ctx do

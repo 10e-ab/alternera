@@ -1,0 +1,148 @@
+defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
+  @moduledoc """
+  A consume schedule over a real queue: the SQS source (`Sqs.Source`)
+  against ElasticMQ, its calls through the proxy's own forward call as the
+  schedule's proxy user, its secret revealed from the tenant's secrets, and
+  a pipeline run for each message, which acks it.
+
+  ElasticMQ speaks SQS's JSON protocol and does not check signatures. Left
+  out by default; with ElasticMQ on port 9324 (`ELASTICMQ_URL` for another
+  place, a loopback one: the test config's SSRF allowlist takes only that):
+
+      docker run -d --name alternera-elasticmq -p 9324:9324 softwaremill/elasticmq-native
+      MIX_TEST_PARTITION=… mix test --only elasticmq
+
+  async: false — the runner writes the schedule's state outside the
+  sandbox's ownership, as `SchedulesConsumeTest` does.
+  """
+  use ExUnit.Case, async: false
+
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.TenantVarFixtures
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.Runner
+  alias AlterneraProxy.Pipelines.ScheduleState
+
+  @moduletag :elasticmq
+  @moduletag timeout: 60_000
+
+  setup_all do
+    {:ok, _apps} = Application.ensure_all_started(:inets)
+    :ok
+  end
+
+  setup do
+    checkout_proxy_repos!()
+    tenant = create_tenant()
+    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    create_variable(tenant.id, "SQS_SECRET", "not-checked", secret: true)
+
+    base = System.get_env("ELASTICMQ_URL", "http://127.0.0.1:9324")
+    name = "alternera-consume-#{System.unique_integer([:positive])}"
+    {200, %{"QueueUrl" => queue_url}} = sqs(base, "CreateQueue", %{"QueueName" => name})
+    on_exit(fn -> sqs(base, "DeleteQueue", %{"QueueUrl" => queue_url}) end)
+
+    %{tenant: tenant, user: user, base: base, queue_url: queue_url}
+  end
+
+  test "each message runs the pipeline once and is deleted from the queue", ctx do
+    for n <- 1..3 do
+      {200, _sent} =
+        sqs(ctx.base, "SendMessage", %{
+          "QueueUrl" => ctx.queue_url,
+          "MessageBody" => ~s({"n": #{n}})
+        })
+    end
+
+    pipeline =
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "work #{System.unique_integer([:positive])}",
+        host_pattern: "queue.invalid",
+        enabled: true,
+        private: true,
+        before: [],
+        implementation: [
+          %{"id" => "return", "plugin" => "return", "settings" => %{"value" => "ok"}}
+        ],
+        after: []
+      })
+
+    schedule =
+      Schedule
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "c#{System.unique_integer([:positive])}",
+          pipeline_id: pipeline.id,
+          proxy_user_id: ctx.user.id,
+          mode: :consume,
+          source: "sqs",
+          source_settings: %{
+            "queue_url" => ctx.queue_url,
+            "region" => "elasticmq",
+            "access_key_id" => "x",
+            "secret_access_key" => "{{secret.SQS_SECRET}}"
+          },
+          record_runs: false,
+          max_parallel: 2
+        },
+        authorize?: false
+      )
+      |> Ash.create!(authorize?: false)
+
+    {:ok, pid} = Runner.start_link({schedule, 2})
+
+    wait_until(fn -> state(schedule.id).acked == 3 end)
+    ref = Process.monitor(pid)
+    Runner.stop(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 30_000
+
+    state = state(schedule.id)
+    assert {state.received, state.acked, state.retried, state.failed} == {3, 3, 0, 0}
+    assert state.last_consumer_error == nil
+
+    {200, %{"Attributes" => attributes}} =
+      sqs(ctx.base, "GetQueueAttributes", %{
+        "QueueUrl" => ctx.queue_url,
+        "AttributeNames" => [
+          "ApproximateNumberOfMessages",
+          "ApproximateNumberOfMessagesNotVisible"
+        ]
+      })
+
+    assert attributes["ApproximateNumberOfMessages"] == "0"
+    assert attributes["ApproximateNumberOfMessagesNotVisible"] == "0"
+  end
+
+  defp state(schedule_id) do
+    case Ash.get(ScheduleState, schedule_id, authorize?: false) do
+      {:ok, state} -> state
+      {:error, _not_yet} -> %{acked: 0}
+    end
+  end
+
+  defp wait_until(check, attempts \\ 750) do
+    cond do
+      check.() -> :ok
+      attempts == 0 -> flunk("the consumer never got there")
+      true -> Process.sleep(20) && wait_until(check, attempts - 1)
+    end
+  end
+
+  # A call to ElasticMQ from the test itself, unsigned.
+  defp sqs(base, action, body) do
+    request =
+      {String.to_charlist(base <> "/"),
+       [{~c"x-amz-target", ~c"AmazonSQS." ++ String.to_charlist(action)}],
+       ~c"application/x-amz-json-1.0", Jason.encode!(body)}
+
+    {:ok, {{_version, status, _reason}, _headers, answer}} =
+      :httpc.request(:post, request, [timeout: 30_000], body_format: :binary)
+
+    {status, if(answer == "", do: nil, else: Jason.decode!(answer))}
+  end
+end

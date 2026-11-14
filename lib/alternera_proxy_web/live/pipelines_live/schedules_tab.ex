@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxy.Pipelines.Schedules.Lease
+  alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -246,7 +247,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
         assign(socket, :error, "#{schedule.name} is off: switch it on to run it.")
 
       true ->
-        case Schedules.run_now(schedule.id) do
+        case Schedules.run_now(schedule) do
           :ok ->
             socket |> assign(:error, nil) |> put_flash(:info, "#{schedule.name} starts a run")
 
@@ -516,6 +517,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
           >
             next {row.next_run} <.zone_suffix timezone={@timezone} />
           </div>
+          <%!-- A consumer has no next run; its message counters instead. --%>
+          <div
+            :if={row.messages}
+            id={"pipelines-schedule-messages-#{row.id}"}
+            class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap truncate"
+            title={row.messages}
+          >
+            {row.messages}
+          </div>
         </:col>
         <:col :let={row} label="On" class="w-16">
           <span data-no-expand phx-click={%JS{}} class="inline-flex">
@@ -576,15 +586,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     """
   end
 
-  # One table row per schedule, with its state and its pipeline's name.
+  # One table row per schedule, with its state, its pipeline's name and, for
+  # a consumer, its message counters in words.
   defp schedule_rows(schedules, states, pipeline_names, upcoming) do
     Enum.map(schedules, fn schedule ->
+      state = Map.get(states, schedule.id)
+
       %{
         id: schedule.id,
         schedule: schedule,
-        state: Map.get(states, schedule.id),
+        state: state,
         pipeline_name: Map.get(pipeline_names, schedule.pipeline_id),
-        next_run: Map.get(upcoming, schedule.id)
+        next_run: Map.get(upcoming, schedule.id),
+        messages: if(schedule.mode == :consume, do: message_counts(state))
       }
     end)
   end
@@ -616,6 +630,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
           <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" /> <span>Edit</span>
         </button>
         <button
+          :if={@schedule.mode != :consume}
           type="button"
           id={"pipelines-schedule-run-#{@schedule.id}"}
           phx-click="run_now"
@@ -653,6 +668,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
 
     ~H"""
     <div id={"pipelines-schedule-details-#{@schedule.id}"}>
+      <div :if={@schedule.mode == :consume} id={"pipelines-schedule-consumer-#{@schedule.id}"}>
+        <.alternera_detail_list layout="grid" cols={4} size="xs" class="mb-3">
+          <:item label="Received">{count(@state, :received)}</:item>
+          <:item label="Acked">{count(@state, :acked)}</:item>
+          <:item label="Retried">{count(@state, :retried)}</:item>
+          <:item label="Rejected">{count(@state, :rejected)}</:item>
+          <:item :if={count(@state, :settle_failed) > 0} label="Not settled">
+            {count(@state, :settle_failed)}
+          </:item>
+          <:item :if={@state && @state.last_received_at} label="Last received">
+            {FormatHelpers.format_timestamp(@state.last_received_at, @timezone)}
+          </:item>
+        </.alternera_detail_list>
+      </div>
+      <p
+        :if={@schedule.mode == :consume && @state && @state.last_consumer_error}
+        id={"pipelines-schedule-consumer-error-#{@schedule.id}"}
+        class="text-xs text-orange-700 dark:text-orange-300 mb-2 break-words"
+      >
+        Last source error<span :if={@state.last_consumer_error_at}>, {FormatHelpers.format_timestamp(
+            @state.last_consumer_error_at,
+            @timezone
+          )}</span>: {@state.last_consumer_error}
+      </p>
       <p
         :if={@state && @state.failures_in_row > 0}
         class="text-xs text-gray-600 dark:text-gray-300 mb-2"
@@ -730,8 +769,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   def mode_label(:cron), do: "Cron"
   def mode_label(:interval), do: "Interval"
   def mode_label(:continuous), do: "Continuous"
+  def mode_label(:consume), do: "Consume"
 
-  @doc "A schedule's timing in words: its cron and zone, its interval, or its loops and placement."
+  @doc "A schedule's timing in words: its cron and zone, its interval, its loops and placement, or its source, messages at once and placement."
   @spec timing(Schedule.t()) :: String.t()
   def timing(%{mode: :cron, cron: cron, timezone: zone}), do: "#{cron} (#{zone})"
   def timing(%{mode: :interval, interval_ms: ms}), do: "every #{seconds(ms)}"
@@ -740,6 +780,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     loops_text = if loops == 1, do: "1 loop", else: "#{loops} loops"
     place = if placement == :spread, do: "spread", else: "one instance"
     "#{loops_text}, #{place}"
+  end
+
+  def timing(%{mode: :consume, source: source, max_parallel: slots, placement: placement}) do
+    slots_text = if slots == 1, do: "1 message at once", else: "#{slots} messages at once"
+    place = if placement == :spread, do: "spread", else: "one instance"
+    "#{Source.name(source)}, #{slots_text}, #{place}"
   end
 
   @doc """
@@ -776,6 +822,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   end
 
   defp lease_node(_none), do: nil
+
+  # A consumer's message counters in words, `settle_failed` only when some
+  # message could not be settled.
+  defp message_counts(state) do
+    settle_failed = count(state, :settle_failed)
+
+    [
+      "#{count(state, :received)} received",
+      "#{count(state, :acked)} acked",
+      "#{count(state, :retried)} retried",
+      "#{count(state, :rejected)} rejected",
+      settle_failed > 0 && "#{settle_failed} not settled"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(", ")
+  end
 
   defp count(nil, _field), do: 0
   defp count(state, field), do: Map.get(state, field) || 0

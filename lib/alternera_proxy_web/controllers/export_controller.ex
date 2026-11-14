@@ -68,10 +68,11 @@ defmodule AlterneraProxyWeb.ExportController do
         # Its tests hold recorded values: masked as a test's export is.
         scope = MaskingAccess.scope(actor, tenant_id)
 
+        exported = Exporter.export_pipeline(pipeline, nil, nil, scope: scope, schedules: :read)
+
         yaml =
-          pipeline
-          |> Exporter.export_pipeline(nil, nil, scope: scope, schedules: :read)
-          |> Exporter.with_requires([pipeline], tenant_id)
+          exported
+          |> Exporter.with_requires(Exporter.with_schedules([pipeline], [exported]), tenant_id)
           |> Exporter.to_yaml()
 
         send_yaml(conn, yaml, "pipeline-#{sanitize(pipeline.name)}.yaml")
