@@ -229,6 +229,27 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
     assert text(doc, "#steps-1") =~ "redact_headers: x-api-key, x-token"
   end
 
+  test "a Configuration step's plugin settings render one value each" do
+    doc =
+      render_steps([
+        %{
+          "plugin" => "configuration",
+          "outcome" => "applied",
+          "summary" => %{
+            "overrides" => %{
+              "plugin_settings" => %{
+                "fail" => %{"message" => "Teapot", "status" => 418},
+                "respond" => %{"headers" => %{"x-a" => "1"}}
+              }
+            }
+          }
+        }
+      ])
+
+    assert text(doc, "#steps-1") =~
+             "plugin_settings: fail.message = Teapot, fail.status = 418, respond.headers.x-a = 1"
+  end
+
   test "both no-host evaluation modes read as one" do
     assert HttpExchangeComponents.normalize_pipeline_mode(:no_host_rules) == :no_host_pipelines
     assert HttpExchangeComponents.normalize_pipeline_mode("no_host_rules") == :no_host_pipelines

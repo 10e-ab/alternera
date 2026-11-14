@@ -3823,8 +3823,31 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # A Configuration step's redaction lists are lists of names or patterns.
-  defp override_text(values) when is_list(values), do: Enum.join(values, ", ")
-  defp override_text(value), do: to_string(value)
+  defp override_text(values) when is_list(values),
+    do: Enum.map_join(values, ", ", &override_text/1)
+
+  # `plugin_settings` (a Configuration step's `plugins` key) holds a map of
+  # plugin ids to their values: one `id.key = value` per value.
+  defp override_text(value) when is_map(value) and not is_struct(value) do
+    value
+    |> flat_override([])
+    |> Enum.map_join(", ", fn {path, leaf} ->
+      "#{Enum.join(path, ".")} = #{override_text(leaf)}"
+    end)
+  end
+
+  defp override_text(value) when is_binary(value) or is_number(value) or is_atom(value),
+    do: to_string(value)
+
+  defp override_text(value), do: inspect(value)
+
+  defp flat_override(map, path) when is_map(map) and not is_struct(map) and map != %{} do
+    map
+    |> Enum.sort_by(fn {key, _value} -> to_string(key) end)
+    |> Enum.flat_map(fn {key, value} -> flat_override(value, path ++ [to_string(key)]) end)
+  end
+
+  defp flat_override(value, path), do: [{path, value}]
 
   # The steps of an execution's summary; an execution written before steps
   # existed has none.

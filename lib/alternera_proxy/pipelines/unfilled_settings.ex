@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettings do
   require Logger
 
   alias AlterneraProxy.Pipelines.Callers
+  alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
@@ -67,20 +68,11 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettings do
   end
 
   # The `{plugin, key}` pairs the enabled Configuration steps among
-  # `lists` set: their `plugins` map as stored, which the Configuration
-  # plugin checked when it was saved; `step_defaults` fills nothing.
+  # `lists` set (`Pipelines.ConfiguredBy`).
   defp set_keys(lists) do
-    for {node, _path} <- nodes(lists),
-        is_map(node),
-        Node.step_kind(node) == "configuration",
-        not Node.disabled?(node),
-        %{} = plugins <- [Map.get(Node.settings(node), "plugins")],
-        {plugin, %{} = values} <- plugins,
-        {key, value} <- values,
-        to_string(key) != "step_defaults",
-        not Plugin.empty_setting?(value),
+    for {plugin, key, _step} <- ConfiguredBy.in_lists(lists),
         into: MapSet.new(),
-        do: {to_string(plugin), to_string(key)}
+        do: {plugin, key}
   end
 
   defp nodes(lists) do

@@ -44,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Editing.StepRename
+  alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
@@ -880,6 +881,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         Logger.error(
           "PipelinesLive.FlowEditing: the names other pipelines share were not read: " <>
             inspect(error)
+        )
+
+        %{}
+    end
+  end
+
+  @doc """
+  What the Configuration steps of the tenant's pipelines other than
+  `pipeline_id` set, as stored (`Pipelines.ConfiguredBy.by_plugin/1`).
+  """
+  @spec other_configured_by(String.t(), term(), String.t() | nil) :: map()
+  def other_configured_by(tenant_id, user, pipeline_id) do
+    Pipeline
+    |> other_pipelines(pipeline_id)
+    |> Ash.Query.select([:id, :name, :host_pattern, :enabled, :conditions] ++ Flow.keys())
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        ConfiguredBy.by_plugin(pipelines)
+
+      {:error, error} ->
+        Logger.error(
+          "PipelinesLive.FlowEditing: the Configuration steps of other pipelines were not " <>
+            "read: " <> inspect(error)
         )
 
         %{}

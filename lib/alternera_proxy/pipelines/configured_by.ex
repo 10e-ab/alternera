@@ -1,0 +1,145 @@
+defmodule AlterneraProxy.Pipelines.ConfiguredBy do
+  @moduledoc """
+  Where a tenant's Configuration steps set other plugins' settings
+  (`plugins.<id>.<key>`, "Settings by match" in the plugin contract), for
+  a step editor to show under a step of that plugin: which Configuration
+  step fills a setting depends on the request, so the editor lists every
+  one that may, with its pipeline's host.
+
+  A Configuration step counts when it and every container around it are
+  enabled, in a pipeline that is enabled; `step_defaults` sets nothing a
+  step runs with, and an empty value fills nothing (`Pipelines.Runner.Fill`
+  skips both), so neither counts. `Pipelines.UnfilledSettings` reads the
+  same pairs for its save warning.
+  """
+
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Plugin
+
+  @typedoc "A Configuration step that sets a key, as a step editor lists it."
+  @type entry :: %{
+          pipeline_id: String.t() | nil,
+          pipeline: String.t() | nil,
+          host_pattern: String.t() | nil,
+          conditions: [map()],
+          step: String.t() | nil
+        }
+
+  @typedoc """
+  Every enabled step of a pipeline in walk order, its id with the
+  `{plugin_id, key}` pairs it sets (none but for a Configuration step).
+  """
+  @type walk :: [{String.t() | nil, [{String.t(), String.t()}]}]
+
+  @doc """
+  The `{plugin_id, key, step_id}` each enabled Configuration step of
+  `lists` (a pipeline's sections, stored or as written) sets, in walk
+  order.
+  """
+  @spec in_lists(map()) :: [{String.t(), String.t(), String.t() | nil}]
+  def in_lists(lists) when is_map(lists) do
+    for {step, sets} <- walk(lists), {plugin, key} <- sets, do: {plugin, key, step}
+  end
+
+  @doc """
+  Every enabled step of `lists` in walk order, with what it sets
+  (`t:walk/0`): what `before/2` reads to find the Configuration steps that
+  run before a given step.
+  """
+  @spec walk(map()) :: walk()
+  def walk(lists) when is_map(lists) do
+    for key <- Flow.keys(),
+        {node, _path} <- Node.flatten(Flow.get(lists, key), key, skip_disabled: true),
+        is_map(node),
+        Node.type(node) == :step,
+        not Node.disabled?(node) do
+      {Node.id(node), sets(node)}
+    end
+  end
+
+  @doc """
+  The `{plugin_id, key, step_id}` the Configuration steps of `walk` before
+  the step `step_id` set: a later one never fills it (`Runner.Fill`). All
+  of them when `step_id` is not in `walk` (a step not yet given an id).
+  """
+  @spec before(walk(), String.t() | nil) :: [{String.t(), String.t(), String.t() | nil}]
+  def before(walk, step_id) do
+    earlier =
+      if step_id != nil and Enum.any?(walk, &(elem(&1, 0) == step_id)),
+        do: Enum.take_while(walk, &(elem(&1, 0) != step_id)),
+        else: walk
+
+    for {step, sets} <- earlier, {plugin, key} <- sets, do: {plugin, key, step}
+  end
+
+  defp sets(node) do
+    with "configuration" <- Node.step_kind(node),
+         %{} = plugins <- Map.get(Node.settings(node), "plugins") do
+      for {plugin, %{} = values} <- plugins,
+          {setting, value} <- values,
+          to_string(setting) != "step_defaults",
+          not Plugin.empty_setting?(value),
+          do: {to_string(plugin), to_string(setting)}
+    else
+      _other -> []
+    end
+  end
+
+  @doc """
+  What `pipelines` (stored, each with `id`, `name`, `host_pattern`,
+  `enabled`, `conditions` and its sections) set, by plugin and key:
+  `%{plugin_id => %{key => [entry]}}`, in the order of `pipelines`. A
+  disabled pipeline sets nothing.
+  """
+  @spec by_plugin([map()]) :: %{String.t() => %{String.t() => [entry()]}}
+  def by_plugin(pipelines) do
+    pipelines
+    |> Enum.filter(&(Map.get(&1, :enabled) != false))
+    |> Enum.flat_map(fn pipeline ->
+      for {plugin, key, step} <- in_lists(Flow.sections(pipeline)) do
+        {plugin, key, entry(pipeline, step)}
+      end
+    end)
+    |> Enum.reduce(%{}, fn {plugin, key, entry}, acc ->
+      update_in(acc, [Access.key(plugin, %{}), Access.key(key, [])], &(&1 ++ [entry]))
+    end)
+  end
+
+  @doc """
+  The keys of `plugin` a step editor lists, each with its entries, sorted
+  by key: those `by_plugin/1` found in the other pipelines, after those
+  the pipeline being edited sets before the step (`here`, its `before/2`,
+  each entry with `pipeline_id` nil).
+  """
+  @spec for_plugin(map(), String.t() | nil, [{String.t(), String.t(), String.t() | nil}]) ::
+          [{String.t(), [entry()]}]
+  def for_plugin(elsewhere, plugin, here \\ [])
+
+  def for_plugin(elsewhere, plugin, here) when is_binary(plugin) do
+    own =
+      for {^plugin, key, step} <- here, reduce: %{} do
+        acc -> Map.update(acc, key, [own_entry(step)], &(&1 ++ [own_entry(step)]))
+      end
+
+    elsewhere
+    |> Map.get(plugin, %{})
+    |> Map.merge(own, fn _key, others, mine -> mine ++ others end)
+    |> Enum.sort_by(&elem(&1, 0))
+  end
+
+  def for_plugin(_elsewhere, _plugin, _here), do: []
+
+  defp entry(pipeline, step) do
+    %{
+      pipeline_id: pipeline |> Map.get(:id) |> then(&(&1 && to_string(&1))),
+      pipeline: Map.get(pipeline, :name),
+      host_pattern: Map.get(pipeline, :host_pattern),
+      conditions: pipeline |> Map.get(:conditions) |> List.wrap() |> Enum.filter(&is_map/1),
+      step: step
+    }
+  end
+
+  defp own_entry(step),
+    do: %{pipeline_id: nil, pipeline: nil, host_pattern: nil, conditions: [], step: step}
+end

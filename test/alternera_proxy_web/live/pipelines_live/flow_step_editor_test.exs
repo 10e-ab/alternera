@@ -599,4 +599,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
       assert has_element?(view, "[id='#{canvas}-node-after/0']", "added")
     end
   end
+
+  test "the step lists the other pipelines' Configuration steps that set its settings", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    other =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Fail defaults",
+          host_pattern: "fail-defaults-#{tenant.id}.example.com",
+          priority: 40,
+          before: [
+            %{
+              "id" => "set-fail",
+              "plugin" => "configuration",
+              "settings" => %{"plugins" => %{"fail" => %{"message" => "go away"}}}
+            }
+          ],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    view = open_deny(conn, pipeline)
+
+    assert has_element?(
+             view,
+             "#{@editor} [data-configured-key='message'] a[href='/pipelines/#{other.id}/edit']",
+             "Fail defaults"
+           )
+
+    assert has_element?(view, "#{@editor} [data-configured-key='message']", "set-fail")
+  end
 end
