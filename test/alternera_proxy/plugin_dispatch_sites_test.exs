@@ -23,9 +23,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
   @site ~r/plugin(?::| ==) "[a-z_]+"|"plugin" => "[a-z_]+"/
 
   @known %{
-    "lib/alternera_proxy/export_import/exporter.ex" => 1,
     "lib/alternera_proxy/export_import/format.ex" => 1,
-    "lib/alternera_proxy/export_import/importer.ex" => 2,
     # Not dispatch: the steps extract and inline write. An extract puts a
     # Call step in place of the steps it moves; an inline writes the Call's
     # inputs as variables with a Set step. Both are the proxy's own plugins.
