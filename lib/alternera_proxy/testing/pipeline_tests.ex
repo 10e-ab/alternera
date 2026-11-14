@@ -378,17 +378,20 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   defp atom_input(input) do
     %{
-      kind: input["kind"] || input[:kind] || "request",
-      method: input["method"] || input[:method],
-      url: input["url"] || input[:url],
-      headers: input["headers"] || input[:headers] || %{},
-      body: input["body"] || input[:body],
+      kind: input_field(input, :kind) || "request",
+      method: input_field(input, :method),
+      url: input_field(input, :url),
+      headers: input_field(input, :headers) || %{},
+      body: input_field(input, :body),
       # A call test's (`PipelineTest.call?/1`): what the call is passed and
       # the context it sees.
-      inputs: input["inputs"] || input[:inputs] || %{},
-      context: input["context"] || input[:context] || %{}
+      inputs: input_field(input, :inputs) || %{},
+      context: input_field(input, :context) || %{}
     }
   end
+
+  # The input's value under the text key, else under the atom key.
+  defp input_field(input, key), do: input[Atom.to_string(key)] || input[key]
 
   defp seed_entry(entry) do
     %{

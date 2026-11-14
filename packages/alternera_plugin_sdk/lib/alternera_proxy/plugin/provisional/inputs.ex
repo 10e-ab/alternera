@@ -96,23 +96,10 @@ defmodule AlterneraProxy.Plugin.Provisional.Inputs do
         {:error, "omit_empty of #{name} is true or false"}
 
       Map.has_key?(input, "value") ->
-        case value_text(Map.get(input, "value")) do
-          {:ok, text} ->
-            {:ok, %{name: name, value: text, omit_empty: omit_empty?(input)}}
-
-          :error ->
-            {:error,
-             "the value of #{name} must be text (a template): write a boolean as true or " <>
-               "false and a number as 3, which a parameter of that type converts"}
-        end
+        parse_value(input, name)
 
       Map.has_key?(input, "from") ->
-        with {:ok, location} <- Location.parse(Map.get(input, "from")),
-             :ok <- Location.allowed(location, direction, :read) do
-          {:ok, %{name: name, from: location, omit_empty: omit_empty?(input)}}
-        else
-          {:error, message} -> {:error, "#{name}: #{message}"}
-        end
+        parse_from(input, name, direction)
 
       true ->
         {:error, "#{name} needs a value or a from location"}
@@ -120,6 +107,27 @@ defmodule AlterneraProxy.Plugin.Provisional.Inputs do
   end
 
   defp parse_one(_other, _direction), do: {:error, "an input is an object with a name"}
+
+  defp parse_value(input, name) do
+    case value_text(Map.get(input, "value")) do
+      {:ok, text} ->
+        {:ok, %{name: name, value: text, omit_empty: omit_empty?(input)}}
+
+      :error ->
+        {:error,
+         "the value of #{name} must be text (a template): write a boolean as true or " <>
+           "false and a number as 3, which a parameter of that type converts"}
+    end
+  end
+
+  defp parse_from(input, name, direction) do
+    with {:ok, location} <- Location.parse(Map.get(input, "from")),
+         :ok <- Location.allowed(location, direction, :read) do
+      {:ok, %{name: name, from: location, omit_empty: omit_empty?(input)}}
+    else
+      {:error, message} -> {:error, "#{name}: #{message}"}
+    end
+  end
 
   defp omit_empty?(input), do: Map.get(input, "omit_empty") == true
 

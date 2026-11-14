@@ -5500,15 +5500,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:cont, %{} = new_message, %{} = extras} ->
         applied_head(step, frame, new_message, extras)
 
-      {:respond, answer, %{} = extras} ->
-        responded(step, frame, answer, extras)
-
-      {:return, value} ->
-        returned(step, frame, value, %{})
-
-      {:return, value, %{} = summary} ->
-        returned(step, frame, value, summary)
-
       {:hold, held, %{} = summary} when frame.phase == :request ->
         held(step, context, frame, held, summary)
 
@@ -5518,16 +5509,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:answer_below_close, answer, %{} = summary} when frame.phase == :request ->
         answered_below_close(step, frame, answer, summary)
 
-      {:error, type, message} ->
-        {:failed, plugin_error(step, frame, type, message, nil), frame}
-
-      {:error, type, message, status} ->
-        {:failed, plugin_error(step, frame, type, message, status), frame}
-
       other ->
-        {:failed,
-         step_error(step, frame, "invalid_result", "invalid result #{inspect(other, limit: 5)}"),
-         frame}
+        step_result(other, step, frame, &inspect(&1, limit: 5))
     end
   catch
     kind, reason ->
@@ -5535,6 +5518,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
+  end
+
+  # The results a head step and a body step share: an answer, a return, an
+  # error, or (`describe` says how the shape is shown) an invalid result.
+  defp step_result(result, step, frame, describe) do
+    case result do
+      {:respond, answer, %{} = extras} ->
+        responded(step, frame, answer, extras)
+
+      {:return, value} ->
+        returned(step, frame, value, %{})
+
+      {:return, value, %{} = summary} ->
+        returned(step, frame, value, summary)
+
+      {:error, type, message} ->
+        {:failed, plugin_error(step, frame, type, message, nil), frame}
+
+      {:error, type, message, status} ->
+        {:failed, plugin_error(step, frame, type, message, status), frame}
+
+      other ->
+        {:failed, step_error(step, frame, "invalid_result", "invalid result #{describe.(other)}"),
+         frame}
+    end
   end
 
   # A Return step (`Plugins.Return`): the walk stops with its value, the
@@ -6411,26 +6419,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:skip, reason, %{} = kept} ->
         held_skip(step, frame, reason, kept)
 
-      {:respond, answer, %{} = extras} ->
-        responded(step, frame, answer, extras)
-
-      {:return, value} ->
-        returned(step, frame, value, %{})
-
-      {:return, value, %{} = summary} ->
-        returned(step, frame, value, summary)
-
-      {:error, type, message} ->
-        {:failed, plugin_error(step, frame, type, message, nil), frame}
-
-      {:error, type, message, status} ->
-        {:failed, plugin_error(step, frame, type, message, status), frame}
-
       other ->
         # The shape only: a result holds the body, which is never logged.
-        {:failed,
-         step_error(step, frame, "invalid_result", "invalid result #{describe_result(other)}"),
-         frame}
+        step_result(other, step, frame, &describe_result/1)
     end
   catch
     kind, reason ->

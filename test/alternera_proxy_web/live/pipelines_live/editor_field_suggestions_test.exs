@@ -14,6 +14,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
 
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Plugin.Provisional.ResponseCache
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
 
   setup %{conn: conn} do
@@ -325,7 +326,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
       assert "orders-cache" in suggested(view, "pipeline-step-before-0-store")
       assert suggested(view, "pipeline-step-before-1-cache-store") == ["orders-cache"]
       key = suggested(view, "pipeline-step-before-1-cache-key")
-      assert hd(key) == AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+      assert hd(key) == ResponseCache.default_key()
       assert ~w(method path scheme host port query) -- key == []
       # A cache key refuses these, so they are not offered.
       refute "request_id" in key
@@ -343,7 +344,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
       add_step(view, "container:cache")
 
       key = suggested(view, "pipeline-step-before-0-cache-key")
-      assert hd(key) == AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+      assert hd(key) == ResponseCache.default_key()
       assert ~w(method path scheme host port query) -- key == []
       refute "timestamp" in key
 

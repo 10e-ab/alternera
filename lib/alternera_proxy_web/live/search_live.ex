@@ -381,13 +381,9 @@ defmodule AlterneraProxyWeb.SearchLive do
     # Remember a range derived from the deep link so Clear resets it along
     # with the id filter (a user-chosen range is still preserved by Clear).
     socket =
-      if derived_range? do
-        assign(socket, :deep_link_time_range, url_time_range(params))
-      else
-        socket
-      end
-
-    socket = forget_zoom_history_on_range_change(socket, params)
+      socket
+      |> remember_derived_range(derived_range?, params)
+      |> forget_zoom_history_on_range_change(params)
 
     filters = load_filters_from_params(params, socket.assigns.filters, target)
     changes = detect_param_changes(params, filters, socket)
@@ -411,9 +407,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     # re-running the search is what restores the view they navigated away from.
     # A link that asks to run (`run=true`, the pipeline executions' Open in
     # Search with no filter set) lands on results too.
-    deep_link? =
-      deep_link_params?(params, target) || expansion_params?(params) ||
-        params["run"] == "true"
+    deep_link? = runs_on_arrival?(params, target)
 
     initial_mount? = socket.assigns[:initial_mount]
     skip = (initial_mount? && !deep_link?) || socket.assigns[:skip_search]
@@ -452,6 +446,18 @@ defmodule AlterneraProxyWeb.SearchLive do
         handle_params_without_reload(socket, params, filters, changes, search_filters_collapsed)
       end
     end
+  end
+
+  defp remember_derived_range(socket, true, params),
+    do: assign(socket, :deep_link_time_range, url_time_range(params))
+
+  defp remember_derived_range(socket, _derived_range?, _params), do: socket
+
+  # Whether the URL asks for results at once: deep-link filters, expansion
+  # params, or `run=true` (see `handle_params/3`).
+  defp runs_on_arrival?(params, target) do
+    deep_link_params?(params, target) || expansion_params?(params) ||
+      params["run"] == "true"
   end
 
   defp detect_param_changes(params, filters, socket) do

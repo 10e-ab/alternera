@@ -289,19 +289,20 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
   @doc "`draft` with the fields read from the text in it."
   @spec merge(map(), PipelineTestDraft.t()) :: PipelineTestDraft.t()
   def merge(fields, draft) when is_map(fields) and is_map(draft) do
-    Map.merge(draft, %{
+    draft
+    |> Map.merge(%{
       "name" => fields["name"] || "",
       "enabled" => fields["enabled"] != false,
       "labels" => Enum.map(fields["labels"] || %{}, fn {key, value} -> [key, text(value)] end),
-      "input" =>
-        fields["request"] |> Kernel.||(%{}) |> merged_input() |> Map.merge(merged_call(fields)),
+      "input" => fields["request"] |> merged_input() |> Map.merge(merged_call(fields)),
       "stubs" => merged_stubs(fields["answers"] || [], draft["stubs"] || []),
-      "store_seed" => fields["store_seed"] || [],
-      "expectations" => merged_group(fields["expectations"] || %{}, draft["expectations"] || %{}),
-      "ignored_headers" => fields["ignored_headers"] || [],
-      "ignored_paths" => fields["ignored_paths"] || []
+      "expectations" => merged_group(fields["expectations"] || %{}, draft["expectations"] || %{})
     })
+    # The lists the text holds as they are, empty when it leaves one out.
+    |> Map.merge(Map.new(~w(store_seed ignored_headers ignored_paths), &{&1, fields[&1] || []}))
   end
+
+  defp merged_input(nil), do: merged_input(%{})
 
   defp merged_input(request) do
     %{

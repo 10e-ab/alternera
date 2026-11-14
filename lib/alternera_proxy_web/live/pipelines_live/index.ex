@@ -3528,16 +3528,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     id = pipeline.id
 
     [
-      buttons &&
-        %{
-          key: "flow",
-          label: if(can_write, do: "Edit", else: "View pipeline"),
-          icon: if(can_write, do: "hero-pencil", else: "hero-rectangle-group"),
-          tone: :primary,
-          navigate: FlowComponents.flow_path(id, nil, edit: can_write),
-          attrs: ["data-workbench-open": FlowComponents.workbench_key(id, nil, edit: can_write)]
-        },
-      (buttons and assigns.can_write_tests and not Private.private?(pipeline)) &&
+      buttons && flow_action(id, can_write),
+      replay_offered?(assigns) &&
         %{
           key: "replay",
           label: "Send a request…",
@@ -3555,15 +3547,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           navigate: nil,
           attrs: ["phx-click": "test_pipeline", "phx-value-id": id]
         },
-      (buttons and can_write) &&
-        %{
-          key: "toggle",
-          label: if(pipeline.enabled, do: "Disable", else: "Enable"),
-          icon: if(pipeline.enabled, do: "hero-pause-circle", else: "hero-play-circle"),
-          tone: :secondary,
-          navigate: nil,
-          attrs: ["phx-click": "toggle_enabled", "phx-value-pipeline_id": id]
-        },
+      (buttons and can_write) && toggle_action(pipeline),
       assigns.can_save_recipe &&
         %{
           key: "save-recipe",
@@ -3589,6 +3573,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         }
     ]
     |> Enum.filter(& &1)
+  end
+
+  defp flow_action(id, can_write) do
+    %{
+      key: "flow",
+      label: if(can_write, do: "Edit", else: "View pipeline"),
+      icon: if(can_write, do: "hero-pencil", else: "hero-rectangle-group"),
+      tone: :primary,
+      navigate: FlowComponents.flow_path(id, nil, edit: can_write),
+      attrs: ["data-workbench-open": FlowComponents.workbench_key(id, nil, edit: can_write)]
+    }
+  end
+
+  defp replay_offered?(%{pipeline: pipeline, buttons: buttons} = assigns),
+    do: buttons and assigns.can_write_tests and not Private.private?(pipeline)
+
+  defp toggle_action(pipeline) do
+    %{
+      key: "toggle",
+      label: if(pipeline.enabled, do: "Disable", else: "Enable"),
+      icon: if(pipeline.enabled, do: "hero-pause-circle", else: "hero-play-circle"),
+      tone: :secondary,
+      navigate: nil,
+      attrs: ["phx-click": "toggle_enabled", "phx-value-pipeline_id": pipeline.id]
+    }
   end
 
   # What the pipeline matches, in one line: the host (`*` for any), then

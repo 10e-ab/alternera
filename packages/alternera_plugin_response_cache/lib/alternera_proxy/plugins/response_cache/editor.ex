@@ -85,35 +85,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
 
     case Map.fetch!(params, name) do
       value when is_binary(value) ->
-        cond do
-          field in @text_fields ->
-            changed(socket, settings, put_text(settings, field, value))
-
-          field in @number_fields ->
-            changed(socket, settings, put_number(settings, field, value))
-
-          field in @limit_keys ->
-            limits = settings |> Map.get("limits") |> map() |> put_number(field, value)
-            changed(socket, settings, put_map(settings, "limits", limits))
-
-          field == "statuses" ->
-            response = settings |> Map.get("response") |> map() |> put_statuses(value)
-            changed(socket, settings, put_map(settings, "response", response))
-
-          field in @rule_keys and value in ["true", "false"] ->
-            response = settings |> Map.get("response") |> map()
-
-            response =
-              if value == "true",
-                do: Map.put(response, field, true),
-                else: Map.delete(response, field)
-
-            changed(socket, settings, put_map(settings, "response", response))
-
-          true ->
-            Logger.warning("ResponseCache.Editor ignored a change of #{name}")
-            {:noreply, socket}
-        end
+        change_field(socket, settings, name, field, value)
 
       other ->
         Logger.warning("ResponseCache.Editor ignored #{name} = #{inspect(other)}")
@@ -224,6 +196,39 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   def handle_event(event, params, socket) do
     Logger.warning("ResponseCache.Editor ignored #{event}: #{inspect(Map.keys(params))}")
     {:noreply, socket}
+  end
+
+  # A setting's new value (`handle_event("change", …)`), by the field it is for.
+  defp change_field(socket, settings, name, field, value) do
+    cond do
+      field in @text_fields ->
+        changed(socket, settings, put_text(settings, field, value))
+
+      field in @number_fields ->
+        changed(socket, settings, put_number(settings, field, value))
+
+      field in @limit_keys ->
+        limits = settings |> Map.get("limits") |> map() |> put_number(field, value)
+        changed(socket, settings, put_map(settings, "limits", limits))
+
+      field == "statuses" ->
+        response = settings |> Map.get("response") |> map() |> put_statuses(value)
+        changed(socket, settings, put_map(settings, "response", response))
+
+      field in @rule_keys and value in ["true", "false"] ->
+        response = settings |> Map.get("response") |> map()
+
+        response =
+          if value == "true",
+            do: Map.put(response, field, true),
+            else: Map.delete(response, field)
+
+        changed(socket, settings, put_map(settings, "response", response))
+
+      true ->
+        Logger.warning("ResponseCache.Editor ignored a change of #{name}")
+        {:noreply, socket}
+    end
   end
 
   defp changed(socket, settings, settings), do: {:noreply, socket}

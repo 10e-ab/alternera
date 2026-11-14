@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerSuggestionsTest do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Plugin.Provisional.ResponseCache
 
   @rewrite %{"plugin" => "rewrite", "settings" => %{"rewrites" => []}}
 
@@ -147,7 +148,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerSuggestionsTest do
     view = open(conn, pipeline, "before/1")
 
     key = suggested(view, "cache-key")
-    assert hd(key) == AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+    assert hd(key) == ResponseCache.default_key()
     assert ~w(method path scheme host port query) -- key == []
     assert "header.accept" in key
     refute "request_id" in key

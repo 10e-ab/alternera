@@ -995,22 +995,26 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
           output -> call_each(%{records | st: st}, rest, [output | outputs])
         end
 
-      {:lua_error, {:unresolved_variable, message}, st} ->
-        {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
-
-      {:lua_error, {:script_fail, type, message, status}, st} ->
-        {:error,
-         {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
-
-      {:lua_error, {:store_error, type, message}, st} ->
-        {:error, {:store_error, type, StoreApi.scrub(message, st)}}
-
       {:lua_error, error, st} ->
-        {:error, {:lua, error_message(error, st)}}
+        each_error(error, st)
     end
   catch
     {:too_large, _cap} -> :memory_limit
   end
+
+  # An error `each` raised, scrubbed of what the call read from a secret
+  # store.
+  defp each_error({:unresolved_variable, message}, st),
+    do: {:error, {:unresolved_variable, StoreApi.scrub(message, st)}}
+
+  defp each_error({:script_fail, type, message, status}, st),
+    do:
+      {:error, {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
+
+  defp each_error({:store_error, type, message}, st),
+    do: {:error, {:store_error, type, StoreApi.scrub(message, st)}}
+
+  defp each_error(error, st), do: {:error, {:lua, error_message(error, st)}}
 
   # What `each` returned as the record's output (`encode_record/6`), or the
   # failure to write it, told in the state after the call, so it is

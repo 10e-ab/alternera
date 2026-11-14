@@ -414,48 +414,10 @@ defmodule AlterneraProxy.Editing.Session do
   @impl true
   def handle_call({:join, opts, actor}, _from, state) do
     mode = Keyword.get(opts, :mode, :edit)
-
-    access =
-      case mode do
-        :edit -> EditingAccess.edit(state.kind, actor, state.tenant_id)
-        :watch -> EditingAccess.watch(actor, state.tenant_id)
-      end
-
-    access =
-      if access == :granted and mode == :edit, do: editor_cap(state, actor), else: access
+    access = join_access(state, mode, actor)
 
     if access == :granted do
-      client =
-        if Keyword.get(opts, :lease, false) do
-          case lease_of(state, actor) do
-            # Its place, not what it was doing: a note or a focus from
-            # before would tell the others it is still working there.
-            %Client{} = held ->
-              %{
-                held
-                | lease_until: now_ms() + state.lease_ms,
-                  focus: nil,
-                  field: nil,
-                  note: nil,
-                  typing: nil
-              }
-
-            nil ->
-              %Client{
-                id: "mcp:" <> Ecto.UUID.generate(),
-                lease_until: now_ms() + state.lease_ms
-              }
-          end
-        else
-          pid = Keyword.fetch!(opts, :pid)
-
-          %Client{
-            id: "lv:" <> Ecto.UUID.generate(),
-            pid: pid,
-            ref: Process.monitor(pid),
-            quiet: Keyword.get(opts, :quiet, false)
-          }
-        end
+      client = join_client(state, opts, actor)
 
       client = %{
         client
@@ -1826,6 +1788,18 @@ defmodule AlterneraProxy.Editing.Session do
 
   # ── the licence ─────────────────────────────────────────────────────────
 
+  # Whether the actor may join (`handle_call({:join, …})`): edit or watch
+  # by its rights, and an editor within the cap on editing users.
+  defp join_access(state, mode, actor) do
+    access =
+      case mode do
+        :edit -> EditingAccess.edit(state.kind, actor, state.tenant_id)
+        :watch -> EditingAccess.watch(actor, state.tenant_id)
+      end
+
+    if access == :granted and mode == :edit, do: editor_cap(state, actor), else: access
+  end
+
   # Without the gate, one editing user: the same user may edit from a
   # second tab, anyone else watches. Editors of other instances count by
   # their rows, read now rather than at the last beat.
@@ -2183,6 +2157,41 @@ defmodule AlterneraProxy.Editing.Session do
 
   defp actor_id(%{id: id}), do: id
   defp actor_id(_actor), do: nil
+
+  # The client a join adds (`handle_call({:join, …})`): an agent's lease,
+  # renewed when it holds one, or a LiveView, monitored.
+  defp join_client(state, opts, actor) do
+    if Keyword.get(opts, :lease, false) do
+      case lease_of(state, actor) do
+        # Its place, not what it was doing: a note or a focus from
+        # before would tell the others it is still working there.
+        %Client{} = held ->
+          %{
+            held
+            | lease_until: now_ms() + state.lease_ms,
+              focus: nil,
+              field: nil,
+              note: nil,
+              typing: nil
+          }
+
+        nil ->
+          %Client{
+            id: "mcp:" <> Ecto.UUID.generate(),
+            lease_until: now_ms() + state.lease_ms
+          }
+      end
+    else
+      pid = Keyword.fetch!(opts, :pid)
+
+      %Client{
+        id: "lv:" <> Ecto.UUID.generate(),
+        pid: pid,
+        ref: Process.monitor(pid),
+        quiet: Keyword.get(opts, :quiet, false)
+      }
+    end
+  end
 
   # The lease client `actor` already holds, which a join of theirs takes
   # again (renewed, in the mode now asked for) in place of a second chip:

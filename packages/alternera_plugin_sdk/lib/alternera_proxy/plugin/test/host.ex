@@ -371,6 +371,15 @@ defmodule AlterneraProxy.Plugin.Test.Host do
       authorized?(request) and not cache.response.cache_authorized ->
         {:bypass, "authorization", %{status: "bypass", reason: "authorization"}}
 
+      true ->
+        look_up_key(cache, method, key, context)
+    end
+  end
+
+  # A request the cache may answer: a hit, a miss that fills, or one that
+  # does not (`response_cache_look_up/3`).
+  defp look_up_key(cache, method, key, context) do
+    cond do
       entry = Process.get({__MODULE__, :response_cache, key}) ->
         answer = Map.merge(%{trailers: [], content_type: nil}, entry)
         {:hit, answer, %{status: "hit", key: key, age_s: 0}}

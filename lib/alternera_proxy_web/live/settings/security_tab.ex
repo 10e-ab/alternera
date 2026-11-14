@@ -168,86 +168,105 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
     # satisfies the policy that lets a user read and update themselves.
     case Ash.get(AlterneraProxy.Accounts.User, current_user.id, actor: current_user) do
       {:ok, user_with_password} ->
-        case request_email_change(user_with_password, params, current_user) do
-          {:ok, _user} ->
-            # What "ok" means depends on whether this installation sends mail,
-            # and the sender decided that with a fresh read — so ask the same
-            # question fresh here rather than trusting the mount-time assign.
-            if AlterneraProxy.SystemSettings.email_enabled?() do
-              # The stored address does NOT change here: :change_email emails a
-              # confirmation link to the new address and applies the change when
-              # that link is clicked. Say exactly that — a component's own flash
-              # is dropped, so a toast (email_toast/3) is the channel.
-              {:noreply,
-               socket
-               |> assign(:email_enabled, true)
-               |> assign(:email_confirmation_sent_to, new_email)
-               |> assign(:email_form, to_form(blank_email_form_data()))
-               |> email_toast(
-                 :success,
-                 "Confirmation link sent to #{new_email}. Your current address stays active until you click it."
-               )}
-            else
-              {:noreply, socket |> assign(:email_enabled, false) |> email_applied(new_email)}
-            end
-
-          # A rejected address or a wrong password is ordinary user input, not
-          # a fault: warning, like the password card above, so a typo does not
-          # land in logs/error.log.
-          {:error, %Ash.Error.Invalid{errors: errors} = error} ->
-            Logger.warning(
-              "Email change validation error for user #{current_user.id}: #{inspect(error)}"
-            )
-
-            {:noreply, email_toast(socket, :error, email_error_message(errors))}
-
-          {:error,
-           %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
-            Logger.warning(
-              "Failed email change attempt for user #{current_user.id}: incorrect current password"
-            )
-
-            {:noreply, email_toast(socket, :error, "Current password is incorrect")}
-
-          # The confirmation link could not be mailed (relay unreachable,
-          # credentials missing, …). The sender raised inside the action's
-          # transaction, so it rolled back: the address, the pending change
-          # and the cooldown stamp are all as they were, and the user can try
-          # again once mail works.
-          {:error, %Ash.Error.Unknown{errors: errors} = error} ->
-            case Enum.find(errors, &match?(%DeliveryError{}, &1)) do
-              %DeliveryError{reason: reason} ->
-                Logger.error(
-                  "Could not send the email-change confirmation for user #{current_user.id}; " <>
-                    "the address is unchanged: #{inspect(reason)}"
-                )
-
-                {:noreply,
-                 email_toast(
-                   socket,
-                   :error,
-                   "Could not send the confirmation email, so your address was not changed. " <>
-                     "Try again later, or ask an administrator to check the email settings."
-                 )}
-
-              nil ->
-                Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
-
-                {:noreply,
-                 email_toast(socket, :error, "Failed to change email address. Please try again.")}
-            end
-
-          {:error, error} ->
-            Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
-
-            {:noreply,
-             email_toast(socket, :error, "Failed to change email address. Please try again.")}
-        end
+        user_with_password
+        |> request_email_change(params, current_user)
+        |> email_change_result(socket, new_email, current_user)
 
       {:error, error} ->
         Logger.error("Failed to load user data for #{current_user.id}: #{inspect(error)}")
         {:noreply, email_toast(socket, :error, "Failed to load user data")}
     end
+  end
+
+  defp email_change_result({:ok, _user}, socket, new_email, _current_user) do
+    # What "ok" means depends on whether this installation sends mail,
+    # and the sender decided that with a fresh read — so ask the same
+    # question fresh here rather than trusting the mount-time assign.
+    if AlterneraProxy.SystemSettings.email_enabled?() do
+      # The stored address does NOT change here: :change_email emails a
+      # confirmation link to the new address and applies the change when
+      # that link is clicked. Say exactly that — a component's own flash
+      # is dropped, so a toast (email_toast/3) is the channel.
+      {:noreply,
+       socket
+       |> assign(:email_enabled, true)
+       |> assign(:email_confirmation_sent_to, new_email)
+       |> assign(:email_form, to_form(blank_email_form_data()))
+       |> email_toast(
+         :success,
+         "Confirmation link sent to #{new_email}. Your current address stays active until you click it."
+       )}
+    else
+      {:noreply, socket |> assign(:email_enabled, false) |> email_applied(new_email)}
+    end
+  end
+
+  # A rejected address or a wrong password is ordinary user input, not
+  # a fault: warning, like the password card above, so a typo does not
+  # land in logs/error.log.
+  defp email_change_result(
+         {:error, %Ash.Error.Invalid{errors: errors} = error},
+         socket,
+         _new_email,
+         current_user
+       ) do
+    Logger.warning("Email change validation error for user #{current_user.id}: #{inspect(error)}")
+
+    {:noreply, email_toast(socket, :error, email_error_message(errors))}
+  end
+
+  defp email_change_result(
+         {:error,
+          %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}},
+         socket,
+         _new_email,
+         current_user
+       ) do
+    Logger.warning(
+      "Failed email change attempt for user #{current_user.id}: incorrect current password"
+    )
+
+    {:noreply, email_toast(socket, :error, "Current password is incorrect")}
+  end
+
+  # The confirmation link could not be mailed (relay unreachable,
+  # credentials missing, …). The sender raised inside the action's
+  # transaction, so it rolled back: the address, the pending change
+  # and the cooldown stamp are all as they were, and the user can try
+  # again once mail works.
+  defp email_change_result(
+         {:error, %Ash.Error.Unknown{errors: errors} = error},
+         socket,
+         _new_email,
+         current_user
+       ) do
+    case Enum.find(errors, &match?(%DeliveryError{}, &1)) do
+      %DeliveryError{reason: reason} ->
+        Logger.error(
+          "Could not send the email-change confirmation for user #{current_user.id}; " <>
+            "the address is unchanged: #{inspect(reason)}"
+        )
+
+        {:noreply,
+         email_toast(
+           socket,
+           :error,
+           "Could not send the confirmation email, so your address was not changed. " <>
+             "Try again later, or ask an administrator to check the email settings."
+         )}
+
+      nil ->
+        Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
+
+        {:noreply,
+         email_toast(socket, :error, "Failed to change email address. Please try again.")}
+    end
+  end
+
+  defp email_change_result({:error, error}, socket, _new_email, current_user) do
+    Logger.error("Email change error for user #{current_user.id}: #{inspect(error)}")
+
+    {:noreply, email_toast(socket, :error, "Failed to change email address. Please try again.")}
   end
 
   # The confirmation sender runs in the action's after_action hook, whose

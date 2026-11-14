@@ -322,12 +322,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # skips the pivot). That is the call returning nil, not its result: the
   # error answer is the harness's.
   defp call(run, request) do
-    outcomes =
-      for pipeline <- Map.get(run, :applied) || [],
-          outcome <- Map.get(pipeline, :step_outcomes) || [],
-          do: outcome
-
-    harness = CallHarness.call_outcome(outcomes) || %{}
+    harness = CallHarness.call_outcome(call_outcomes(run)) || %{}
     stop = Map.get(run, :stop) || Map.get(request, :pipeline_result)
 
     cond do
@@ -349,6 +344,12 @@ defmodule AlterneraProxy.Pipelines.TestRun do
         body = get_in(run, [:response, :body]) || ""
         %{outcome: :returned, result: decoded(body), error: nil}
     end
+  end
+
+  defp call_outcomes(run) do
+    for pipeline <- Map.get(run, :applied) || [],
+        outcome <- Map.get(pipeline, :step_outcomes) || [],
+        do: outcome
   end
 
   defp decoded(body) when is_binary(body) do
