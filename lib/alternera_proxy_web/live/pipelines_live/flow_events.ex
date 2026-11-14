@@ -10,7 +10,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       Horizontal and Vertical): the Parallel and Text layouts
       (`FlowParallel`).
     * `flow_edit`, `flow_save`, `flow_discard`,
-      `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
+      `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`);
+      `flow_confirm_resolve` (`choice`), `flow_take_theirs` and
+      `flow_overwrite` answer a draft the pipeline was saved under elsewhere.
     * `flow_set_meta`: the settings form changed one of the pipeline's
       fields (`_target` names it), a `set_meta` operation; the access
       block's fields too, and `flow_clear_access` empties it.
@@ -93,7 +95,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
 
-  @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
+  @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_confirm_resolve flow_take_theirs flow_overwrite flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_clear_access flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_add_error_switch flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
@@ -145,6 +147,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
   def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
   def handle("flow_discard", _params, state, user), do: FlowEditing.discard(state, user)
+
+  def handle("flow_confirm_resolve", %{"choice" => choice}, state, _user),
+    do: FlowEditing.confirm_resolve(state, choice)
+
+  def handle("flow_take_theirs", _params, state, user),
+    do: FlowEditing.resolve(state, :take_theirs, user)
+
+  def handle("flow_overwrite", _params, state, user),
+    do: FlowEditing.resolve(state, :overwrite, user)
 
   def handle("rename_wizard_" <> _ = event, params, state, user),
     do: FlowEditing.rename_wizard(state, event, params, user)

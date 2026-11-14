@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxyWeb.Components.DivergenceChoice
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
@@ -1998,10 +1999,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       </span>
     </div>
     <%!-- The pipeline was saved elsewhere while the draft held unsaved
-         changes (`Editing.Session`'s divergence): the editor asks whether
-         to take theirs or overwrite (`Editor.Heading.notices/1`), in
-         Parallel. A draft with nothing unsaved follows such a save by
-         itself, and the flow says so in the notice below. --%>
+         changes (`Editing.Session`'s divergence): Take theirs or
+         Overwrite, asked again in place as the editor's callout does
+         (`Editor.Heading`), in whatever layout is open
+         (`FlowEditing.resolve/3`). A draft with nothing unsaved follows
+         such a save by itself, and the flow says so in the notice below. --%>
     <div
       :if={@state.editing? and @diverged}
       id={"#{@id}-edit-diverged"}
@@ -2016,17 +2018,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                                                                                           do:
                                                                                             " on another page"} after you started editing. Your changes are not saved yet.
       </span>
-      <button
+      <DivergenceChoice.divergence_choice
         :if={FlowParallel.available?(@state)}
-        type="button"
-        id={"#{@id}-edit-diverged-resolve"}
-        phx-click="flow_layout"
-        phx-value-layout="parallel"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-warning alternera-btn-xs"
-      >
-        Take theirs or overwrite
-      </button>
+        id={"#{@id}-edit-diverged"}
+        confirm={@state[:resolve_confirm]}
+        events="flow"
+        target={@target}
+        saved_at={EditingFeedback.saved_at(@diverged[:at], @current_user)}
+        size="xs"
+      />
+      <%!-- As recorded and a past revision draw something else than the
+           draft, so the choice waits for a view that draws it. --%>
       <span :if={not FlowParallel.available?(@state)} class="text-gray-500 dark:text-gray-400">
         Leave this view to take theirs or overwrite.
       </span>

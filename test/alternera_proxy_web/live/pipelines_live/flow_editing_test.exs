@@ -400,9 +400,80 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
                ~r/other-editor-\d+@example\.com saved this pipeline after/
              )
 
-      assert has_element?(view, "#{flow}-edit-diverged-resolve")
+      assert has_element?(view, "#{flow}-edit-diverged-take-theirs")
+      assert has_element?(view, "#{flow}-edit-diverged-overwrite")
       assert draft_document(ctx.key)["name"] == "Renamed"
       refute has_element?(view, "#{flow}-edit-notice")
+    end
+
+    test "Take theirs asks, then drops the draft's changes and stays on the canvas", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+      rename(view, flow, "Renamed")
+
+      save_elsewhere(ctx, "Saved by an agent")
+      settle(view)
+
+      view |> element("#{flow}-edit-diverged-take-theirs") |> render_click()
+      assert has_element?(view, "#{flow}-edit-diverged-resolve-confirm", "will be lost")
+      assert draft_document(ctx.key)["name"] == "Renamed"
+
+      view |> element("#{flow}-edit-diverged-take-theirs-confirm") |> render_click()
+      settle(view)
+
+      refute has_element?(view, "#{flow}-edit-diverged")
+      refute draft_document(ctx.key)["name"] == "Renamed"
+      assert has_element?(view, "#{flow}-layout-parallel[aria-checked='false']")
+      assert has_element?(view, "#{flow}-edit-inline-notice", "Took the saved pipeline")
+    end
+
+    test "a question left open is forgotten once the divergence is resolved elsewhere", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+      rename(view, flow, "Renamed")
+
+      save_elsewhere(ctx, "Saved by an agent")
+      settle(view)
+      view |> element("#{flow}-edit-diverged-overwrite") |> render_click()
+      assert has_element?(view, "#{flow}-edit-diverged-overwrite-confirm")
+
+      # Taken elsewhere (the editor's callout), not through the canvas row.
+      pid = Sessions.lookup(ctx.key)
+      client = Session.client_of(pid, ctx.user, 1_000)
+      {:ok, _} = Session.resolve_divergence(pid, client, :take_theirs)
+      settle(view)
+      refute has_element?(view, "#{flow}-edit-diverged")
+
+      rename(view, flow, "Renamed again")
+      save_elsewhere(ctx, "Saved by an agent again")
+      settle(view)
+
+      assert has_element?(view, "#{flow}-edit-diverged-overwrite")
+      refute has_element?(view, "#{flow}-edit-diverged-overwrite-confirm")
+    end
+
+    test "Overwrite asks, then saves the draft over the other save", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+      rename(view, flow, "Renamed")
+
+      save_elsewhere(ctx, "Saved by an agent")
+      settle(view)
+
+      view |> element("#{flow}-edit-diverged-overwrite") |> render_click()
+      view |> element("#{flow}-edit-diverged-resolve-cancel") |> render_click()
+      assert has_element?(view, "#{flow}-edit-diverged-overwrite")
+
+      view |> element("#{flow}-edit-diverged-overwrite") |> render_click()
+      view |> element("#{flow}-edit-diverged-overwrite-confirm") |> render_click()
+      settle(view)
+
+      refute has_element?(view, "#{flow}-edit-diverged")
+      assert stored(ctx.tenant, ctx.pipeline).name == "Renamed"
+      assert has_element?(view, "#{flow}-layout-parallel[aria-checked='false']")
     end
 
     test "with unsaved changes, the user's own save on another page says You", ctx do

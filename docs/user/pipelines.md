@@ -2934,8 +2934,11 @@ With no unsaved changes in your draft there is nothing to choose: the
 editor shows the saved pipeline, marking what changed as it marks another
 editor's changes, and the flow shows it too and, in edit mode, says who
 saved it. In the flow's canvas, unsaved changes under such a save
-show in the editing row with **Take theirs or overwrite**, which opens
-the Parallel layout, where the editor asks.
+show in the editing row with **Take theirs** and **Overwrite**, each
+asked once more there; the layout stays as it is. **Overwrite** saves as
+**Save** does, so it asks first when the draft renames an input other
+pipelines pass. Viewing a recorded execution or an earlier revision,
+the row asks you to leave that view first.
 
 A step id the save would refuse, one that is not a slug or that another
 step already has, is flagged under the field as you type and keeps the

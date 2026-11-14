@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
+  alias AlterneraProxyWeb.Components.DivergenceChoice
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -292,88 +293,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
         </span>
         after you started editing. Your changes are not saved yet.
       </p>
-      <%!-- One line either way: the question replaces the buttons in
-         place, so nothing under the callout moves. --%>
-      <div
-        :if={not @read_only and is_nil(@editing_confirm)}
-        id={@dom_prefix <> "editing-resolve-actions"}
-        class="mt-2 flex gap-2"
-      >
-        <button
-          type="button"
-          id={@dom_prefix <> "editing-take-theirs"}
-          phx-click="editing_confirm_resolve"
-          phx-value-choice="take_theirs"
-          phx-target={@myself}
-          class="px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-        >
-          Take theirs
-        </button>
-        <button
-          type="button"
-          id={@dom_prefix <> "editing-overwrite"}
-          phx-click="editing_confirm_resolve"
-          phx-value-choice="overwrite"
-          phx-target={@myself}
-          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm"
-        >
-          Overwrite
-        </button>
-      </div>
-      <div
-        :if={not @read_only and not is_nil(@editing_confirm)}
-        id={@dom_prefix <> "editing-resolve-confirm"}
-        class="mt-2 flex items-center gap-2 min-w-0"
-      >
-        <span
-          :if={@editing_confirm == :take_theirs}
-          class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
-        >
-          Your unsaved changes in this draft will be lost.
-        </span>
-        <span
-          :if={@editing_confirm == :overwrite}
-          class="min-w-0 truncate text-sm text-gray-800 dark:text-gray-200"
-        >
-          Your version replaces the one saved {case EditingFeedback.saved_at(
-                                                      @editing_diverged[:at],
-                                                      @current_user
-                                                    ) do
-            nil -> "in the meantime"
-            time -> "at #{time}"
-          end}; theirs stays in History.
-        </span>
-        <button
-          :if={@editing_confirm == :take_theirs}
-          type="button"
-          id={@dom_prefix <> "editing-take-theirs-confirm"}
-          phx-click="editing_take_theirs"
-          phx-target={@myself}
-          class="shrink-0 px-3 py-1 text-sm font-medium rounded-md bg-gray-200 hover:bg-gray-300 text-gray-800 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
-        >
-          Yes, take theirs
-        </button>
-        <button
-          :if={@editing_confirm == :overwrite}
-          type="button"
-          id={@dom_prefix <> "editing-overwrite-confirm"}
-          phx-click="editing_overwrite"
-          phx-target={@myself}
-          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm shrink-0"
-        >
-          Yes, overwrite
-        </button>
-        <button
-          type="button"
-          id={@dom_prefix <> "editing-resolve-cancel"}
-          phx-click="editing_confirm_resolve"
-          phx-value-choice="cancel"
-          phx-target={@myself}
-          class="shrink-0 px-3 py-1 text-sm font-medium rounded-md text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
-        >
-          Cancel
-        </button>
-      </div>
+      <DivergenceChoice.divergence_choice
+        :if={not @read_only}
+        id={@dom_prefix <> "editing"}
+        confirm={@editing_confirm}
+        events="editing"
+        target={@myself}
+        saved_at={EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}
+        class="mt-2 text-sm text-gray-800 dark:text-gray-200"
+      />
     </.callout>
 
     <StepFields.variable_warnings warnings={@variable_warnings} dom_prefix={@dom_prefix} />

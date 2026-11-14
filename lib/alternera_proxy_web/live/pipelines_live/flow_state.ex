@@ -162,6 +162,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           edit_gen: non_neg_integer(),
           save_tried?: boolean(),
           rename_wizard: AlterneraProxyWeb.PipelinesLive.RenameWizard.t() | nil,
+          resolve_confirm: :take_theirs | :overwrite | nil,
+          overwrite?: boolean(),
           typed_host: String.t() | nil,
           unseen_draft?: boolean(),
           view_only?: boolean(),
@@ -529,6 +531,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       # Save's question about the pipelines a renamed input reaches
       # (`RenameWizard`), nil when not asked.
       rename_wizard: nil,
+      # The divergence row's open question (`FlowEditing.confirm_resolve/2`).
+      resolve_confirm: nil,
+      # Save is an Overwrite (`FlowEditing.resolve/3`): `force: true`.
+      overwrite?: false,
       typed_host: nil,
       created: nil,
       created_by: nil
@@ -2849,12 +2855,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           draft: draft && Map.delete(draft, :document),
           unseen_draft?: unseen_draft?(read, state.pipeline)
       }
+      |> forget_resolve_question(draft)
       |> follow_calls(FlowGraph.callee_nodes(state.flow), user)
       |> follow_script_calls(FlowGraph.script_targets(state.flow), user)
       |> redo_dry_run(user)
 
     if state.selected, do: select_again(state, state.selected.path, user), else: state
   end
+
+  # The divergence row's question (`FlowEditing.confirm_resolve/2`) lasts
+  # only while the draft is diverged: resolved anywhere else (the editor,
+  # another tab), the next divergence starts at the two choices again, as
+  # the editor's `editing_confirm` does.
+  defp forget_resolve_question(state, %{diverged: diverged}) when not is_nil(diverged),
+    do: state
+
+  defp forget_resolve_question(state, _draft), do: Map.put(state, :resolve_confirm, nil)
 
   # The callees are drawn by the path of the Call step that runs them: a
   # draft that moved, added or changed a Call step draws them again (the

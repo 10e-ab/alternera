@@ -97,6 +97,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Testing.Variable
   alias AlterneraProxy.Testing.VariableSubstitutor
   alias AlterneraProxyWeb.Components.ConditionEditor
+  alias AlterneraProxyWeb.Components.DivergenceChoice
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.MaskedValue

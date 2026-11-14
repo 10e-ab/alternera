@@ -1601,8 +1601,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
          {:none, state} <- ask_renames(state, user) do
       commit_and_finish(state, user, [])
     else
-      {:open, wizard, state} -> %{state | rename_wizard: wizard}
-      {:error, message} -> %{state | edit_notice: {:error, message}, save_tried?: true}
+      {:open, wizard, state} ->
+        %{state | rename_wizard: wizard}
+
+      {:error, message} ->
+        state
+        |> Map.put(:overwrite?, false)
+        |> Map.merge(%{edit_notice: {:error, message}, save_tried?: true})
     end
   end
 
@@ -1632,7 +1637,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         %{state | rename_wizard: wizard}
 
       :cancel ->
-        %{state | rename_wizard: nil}
+        %{state | rename_wizard: nil} |> Map.put(:overwrite?, false)
 
       :save_only ->
         commit_and_finish(%{state | rename_wizard: nil}, user, [])
@@ -1646,8 +1651,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
+  # An Overwrite (`resolve/3`) is this save with `force: true`; it ends
+  # with the save, whichever way.
   defp commit_and_finish(state, user, writes) do
-    case commit(state, writes) do
+    result = commit(state, writes)
+    state = if match?({:with, _, _}, result), do: state, else: Map.put(state, :overwrite?, false)
+
+    case result do
       {:ok, info} ->
         save_done(
           %{state | rename_wizard: nil},
@@ -1713,7 +1723,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   defp commit(state, writes) do
-    case Session.commit(state.draft.session, state.draft.client_id, with: writes) do
+    opts = [with: writes, force: Map.get(state, :overwrite?, false)]
+
+    case Session.commit(state.draft.session, state.draft.client_id, opts) do
       {:ok, info} ->
         {:ok, info}
 
@@ -1726,7 +1738,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         )
 
         {:error,
-         "The pipeline was saved elsewhere since this draft began. Open it in the editor to take theirs or overwrite."}
+         "The pipeline was saved elsewhere since this draft began: take theirs or overwrite."}
 
       {:error, error} ->
         Logger.warning("Pipeline flow: save of #{state.pipeline.id} refused: #{inspect(error)}")
@@ -1740,6 +1752,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     :exit, reason ->
       Logger.error("Pipeline flow: save of #{state.pipeline.id} failed: #{inspect(reason)}")
       {:error, "The save did not answer. Try again."}
+  end
+
+  @doc """
+  The divergence row's question (`DivergenceChoice`): `choice`
+  `"take_theirs"` or `"overwrite"` turns its buttons into a sentence and a
+  Yes/Cancel pair, `"cancel"` back. In the page, not `data-confirm`, which
+  a browser that suppresses dialogs cancels at once. A state from before
+  the key existed (a hot reload, a deploy) takes it with `Map.put/3`.
+  """
+  @spec confirm_resolve(FlowState.t(), String.t()) :: FlowState.t()
+  def confirm_resolve(state, choice) when choice in ["take_theirs", "overwrite"],
+    do: Map.put(state, :resolve_confirm, String.to_existing_atom(choice))
+
+  def confirm_resolve(state, "cancel"), do: Map.put(state, :resolve_confirm, nil)
+
+  def confirm_resolve(state, choice) do
+    Logger.warning("Pipeline flow: ignored resolve choice #{inspect(choice)}")
+    state
+  end
+
+  @doc """
+  Answers a draft the pipeline was saved under elsewhere, on the canvas
+  as in the editor's callout; the layout stays as it is.
+
+    * `:take_theirs` drops the unsaved edits for the saved pipeline
+      (`Session.resolve_divergence/3`), which the flow already holds
+      (`FlowState.follow_saved/4`), and draws the draft again.
+    * `:overwrite` is Save with `force: true` (what the session's own
+      overwrite is): the rename question, the refusal marking the steps,
+      and the end of a save, as `save/2` has them.
+  """
+  @spec resolve(FlowState.t(), :take_theirs | :overwrite, term()) :: FlowState.t()
+  def resolve(state, :overwrite, user) do
+    state
+    |> Map.put(:resolve_confirm, nil)
+    |> Map.put(:overwrite?, true)
+    |> save(user)
+  end
+
+  def resolve(state, :take_theirs, user) do
+    state = Map.put(state, :resolve_confirm, nil)
+
+    with {:ok, state} <- ensure_client(state, user),
+         :ok <- take_theirs(state) do
+      state
+      |> Map.merge(%{
+        edit_notice: {:info, "Took the saved pipeline; your changes are gone."},
+        edit_gen: state.edit_gen + 1,
+        save_tried?: false,
+        typed_host: nil
+      })
+      |> FlowState.follow_draft(user)
+    else
+      {:error, message} -> %{state | edit_notice: {:error, message}}
+    end
+  end
+
+  defp take_theirs(state) do
+    case Session.resolve_divergence(state.draft.session, state.draft.client_id, :take_theirs) do
+      {:ok, _snapshot} ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning(
+          "Pipeline flow: take theirs on #{state.pipeline.id} refused: #{inspect(error)}"
+        )
+
+        {:error, "The saved pipeline could not be loaded: try again."}
+    end
+  catch
+    :exit, reason ->
+      Logger.error(
+        "Pipeline flow: take theirs on #{state.pipeline.id} failed: #{inspect(reason)}"
+      )
+
+      {:error, "The draft did not answer. Try again."}
   end
 
   @doc "Drops the draft's changes (`Session.discard/2`): the saved pipeline is drawn."

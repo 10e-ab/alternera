@@ -1647,9 +1647,14 @@ front of it, an `edit_notice` says who saved it: "The assistant" for
 `via: :assistant`, "You … on another page" when the actor is the viewer,
 else the actor's name (a display name with a capital first letter, an
 email address as written). A draft with unsaved changes
-stays on its base; the edit bar names who saved and offers *Take theirs
-or overwrite*, which turns to Parallel, where the editor asks
-(`Editor.Heading.notices/1`); where Parallel is not offered (As
+stays on its base; the edit bar names who saved and offers *Take theirs*
+and *Overwrite* (`DivergenceChoice`, the editors' callouts' component),
+each asked again in place (`resolve_confirm`, forgotten when a drawn
+draft is no longer diverged), in whichever layout is open
+(`FlowEditing.resolve/3`): Take theirs is
+`Session.resolve_divergence/3` and draws the draft again, Overwrite is
+Save with `force: true` (`overwrite?`), so the rename question and a
+refusal's step marks come with it. Where Parallel is not offered (As
 recorded, a past revision) the bar says to leave the view instead. A flow
 opened at an earlier revision (`?revision=` on the page,
 `"pipeline-flow:<id>?revision=<n>"` in the Workbench, a tab of its own;
