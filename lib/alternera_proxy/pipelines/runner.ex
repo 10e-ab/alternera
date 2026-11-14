@@ -3617,8 +3617,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp traced_template(template, view) do
     pieces =
-      @template_reference
-      |> Regex.split(template, include_captures: true, trim: true)
+      Regex.split(@template_reference, template, include_captures: true, trim: true)
       |> Enum.map(&traced_piece(&1, view))
 
     %{pieces: pieces}
@@ -3654,25 +3653,33 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # selected, named like the variable it would have written; `error` is
   # the failed step's call (`request`, `response`) or the answer it gave.
   defp reference_root(reference) do
-    Enum.find_value(
-      [
-        {@named_reference, fn [namespace, name | path] -> {namespace, name, path} end},
-        {@step_output_reference,
-         fn [id, output | path] -> {"steps", "#{id}.#{output}", path} end},
-        {@error_output_reference, fn [name] -> {"error_output", name, []} end},
-        {@error_message_reference, fn [message | path] -> {"error", message, path} end}
-      ],
-      fn {pattern, root} ->
-        case Regex.run(pattern, reference, capture: :all_but_first) do
-          nil ->
-            nil
+    with nil <-
+           root_of(
+             Regex.run(@named_reference, reference, capture: :all_but_first),
+             fn [namespace, name | path] -> {namespace, name, path} end
+           ),
+         nil <-
+           root_of(
+             Regex.run(@step_output_reference, reference, capture: :all_but_first),
+             fn [id, output | path] -> {"steps", "#{id}.#{output}", path} end
+           ),
+         nil <-
+           root_of(
+             Regex.run(@error_output_reference, reference, capture: :all_but_first),
+             fn [name] -> {"error_output", name, []} end
+           ) do
+      root_of(
+        Regex.run(@error_message_reference, reference, capture: :all_but_first),
+        fn [message | path] -> {"error", message, path} end
+      )
+    end
+  end
 
-          captures ->
-            {namespace, name, path} = root.(captures)
-            {namespace, name, List.first(path, "")}
-        end
-      end
-    )
+  defp root_of(nil, _root), do: nil
+
+  defp root_of(captures, root) do
+    {namespace, name, path} = root.(captures)
+    {namespace, name, List.first(path, "")}
   end
 
   defp template_view(frame) do
