@@ -2629,9 +2629,20 @@ its caller's caller. The callee's scope is `"<caller scope>><Call step
 path>"` (plus `"#call-<n>"` for the n-th `pipeline.call` of one script
 step). In the call's entry phase (`call_entry/3`) `fresh_scope/2` drops
 what an earlier run of the same step left under that scope and the scopes
-below it (step outputs, choice decisions, call entries), so each call
-starts with no step outputs; a later phase of the same call keeps them,
-so the callee's body steps read what its head steps made.
+below it (step outputs, choice decisions, call entries, returns), so each
+call starts with no step outputs; a later phase of the same call keeps
+them, so the callee's body steps read what its head steps made.
+
+A callee whose walk ends in a Return has ended on its side:
+`call_returned/2` keeps `"call-return:<side>:<scope>"` in the exchange's
+`decisions` beside the call's entry, and in a later phase of the same call
+(`call_entry?` false) `run_callee_flow/5` does not walk the callee again.
+That phase answers as one with no step to run does: status `:cont` and no
+result, so the To rows write nothing and the caller keeps the value the
+Return gave. Without it the body phase would run the callee's body steps
+after its Return, as a consumer's delete with no message after an empty
+receive returned. A For each iteration's return is dropped with the rest
+of its scope when the iteration ends (`item_done/4`).
 
 The callee is walked with `walk_nodes/2`, which passes on a status
 `walk/2` turns into the end of the section: `{:return, value, frame}`,

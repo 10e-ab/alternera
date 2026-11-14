@@ -118,7 +118,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   #{8}: `depth_exceeded`). A phase-neutral callee step runs in the first
   phase the Call step runs in on its side of the exchange, once
   (`call_entry/3`, kept in `decisions`), so a Call reached first in the
-  body phase runs it there. The callee's own match, On error and deadline
+  body phase runs it there. A callee that returned has ended on its side:
+  a later phase of the same call does not walk it again
+  (`call_returned/2`). The callee's own match, On error and deadline
   do not apply; its failures are the calling step's, and the error keeps
   the callee's failed step as `step`. Its outcomes are
   nested under the calling step's (`calls`).
@@ -6743,6 +6745,24 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # A callee whose walk ended in a Return has ended on this side: kept with
+  # the call's entry (`call_entry/3`) under the callee's scope, so a later
+  # phase of the same call does not walk it again and run its steps of
+  # that phase. `fresh_scope/2` clears it when the call starts afresh, and
+  # when a For each's iteration ends (`item_done/4`).
+  defp call_returned(sub, side) do
+    decisions = Map.put(sub.ex.decisions, call_return_key(side, sub.scope), true)
+    %{sub | ex: %{sub.ex | decisions: decisions}}
+  end
+
+  # `sub` comes from `fresh_scope/2`, which has cleared the call's return
+  # in its entry phase.
+  defp call_returned?(sub, side),
+    do: Map.has_key?(sub.ex.decisions, call_return_key(side, sub.scope))
+
+  # `fresh_scope/2` clears a call's returns by this key's shape.
+  defp call_return_key(side, scope), do: "call-return:#{side}:#{scope}"
+
   defp callee_nodes(callee, side) do
     case prepared_flow(callee) do
       %{call: %{^side => nodes}} -> nodes
@@ -6877,7 +6897,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
     callee_vars = if entry?, do: %{}, else: Map.get(scopes, sub.scope, %{})
     sub = set_frame_vars(sub, with_outer(callee_vars, caller_outer))
 
-    {status, value, sub} = walk_nodes(callee_nodes(callee, side), sub)
+    # A callee that returned in an earlier phase of this call has ended
+    # (`call_returned/2`): it is not walked again, and answers as a phase
+    # with no step to run does, with no result, so the caller keeps the
+    # one it returned.
+    {status, value, sub} =
+      if call_returned?(sub, side),
+        do: {:cont, nil, sub},
+        else: walk_nodes(callee_nodes(callee, side), sub)
+
+    sub = if status == :return, do: call_returned(sub, side), else: sub
 
     {callee_outer, callee_vars} = sub |> frame_vars() |> Map.pop(Location.outer_key())
 
@@ -7546,9 +7575,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {"call-entry:" <> rest, _phase} ->
           rest |> String.split(":", parts: 2) |> List.last() |> String.starts_with?(scope <> ">")
 
+        # The call's own return too: it starts afresh.
+        {"call-return:" <> rest, _returned} ->
+          rest |> String.split(":", parts: 2) |> List.last() |> within?.()
+
         # The only scoped keys are a choice's (`visit_choice/2`), a cache
         # container's (`visit_cache/2`, `{scope, {:cache, id}}`, matched
-        # above) and a call's entry (`call_entry/3`); a new kind of
+        # above), a call's entry (`call_entry/3`) and its return
+        # (`call_returned/2`); a new kind of
         # decision keyed by scope must be added above, or a call keeps it
         # from an earlier run.
         _other ->

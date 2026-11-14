@@ -122,7 +122,8 @@ its last step that produced one: a Request's body, a Script's or
 Transform's result. It is the Call step's `body`
 [output](pipelines.md#step-outputs), so later steps read it as
 `${steps.<id>.body}`, and its To rows (`targets`) write it where they say; with no rows it is
-only kept. Among an Implementation's own steps a row to the response
+only kept. A Return ends the called pipeline: none of its later steps
+run, those that wait for the body included. Among an Implementation's own steps a row to the response
 body makes the result the response:
 
 ```yaml

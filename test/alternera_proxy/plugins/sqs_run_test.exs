@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
 
   import AlterneraProxy.TenantVarFixtures
 
+  alias AlterneraProxy.Pipelines.CallHarness
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugins.Sqs.SigV4
 
@@ -24,7 +25,11 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
       send(test, {:called, call})
 
       body =
-        ~s({"Messages":[{"MessageId":"m-1","ReceiptHandle":"h-1","Body":"{\\"id\\":7}"}]})
+        Application.get_env(
+          :alternera_proxy,
+          :sqs_run_test_body,
+          ~s({"Messages":[{"MessageId":"m-1","ReceiptHandle":"h-1","Body":"{\\"id\\":7}"}]})
+        )
 
       {:ok, %{status: 200, headers: [], body: body, exchange_id: "call-exchange-1"}}
     end
@@ -39,6 +44,8 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
     Application.put_env(:alternera_proxy, :forward_call, StubCall)
 
     on_exit(fn ->
+      Application.delete_env(:alternera_proxy, :sqs_run_test_body)
+
       if previous,
         do: Application.put_env(:alternera_proxy, :forward_call, previous),
         else: Application.delete_env(:alternera_proxy, :forward_call)
@@ -140,19 +147,7 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
   # one phase, passed it over: the delete in it never ran, with no error.
   test "a delete in a Choice after a Call runs for every element of a For each",
        %{tenant: tenant} do
-    work = %{
-      id: "work",
-      name: "work",
-      tenant_id: tenant.id,
-      enabled: true,
-      before: [],
-      implementation: [%{"id" => "ok", "plugin" => "return", "settings" => %{"value" => "ok"}}],
-      after: [],
-      on_error: []
-    }
-
-    :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, [work]})
-    on_exit(fn -> :ets.delete(:pipelines_cache, {tenant.id, :pipelines}) end)
+    cache_work(tenant)
 
     delete = %{
       "plugin" => "sqs",
@@ -223,5 +218,115 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
 
     assert handles == ["h-1", "h-2", "h-3"]
     refute_receive {:called, _call}
+  end
+
+  # The schedule's shape of a consumer: an empty receive returns
+  # (`when_empty: return`) in the head phase, and a callee that returned
+  # has ended, so the body phase does not run its delete with no message
+  # (which failed `invalid_config` on every poll of an idle queue).
+  test "an empty receive in a scheduled run ends it, with no delete", %{tenant: tenant} do
+    Application.put_env(:alternera_proxy, :sqs_run_test_body, ~s({"Messages":[]}))
+
+    cache_work(tenant)
+
+    sqs = fn id, settings ->
+      %{
+        "plugin" => "sqs",
+        "id" => id,
+        "settings" =>
+          Map.merge(
+            %{
+              "queue_url" => @queue,
+              "proxy_user_id" => @user,
+              "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
+              "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}"
+            },
+            settings
+          )
+      }
+    end
+
+    consumer =
+      %{id: "consumer", name: "consumer", tenant_id: tenant.id}
+      |> Map.merge(
+        Runner.prepare(
+          %{
+            implementation: [
+              sqs.("poll", %{
+                "operation" => "receive",
+                "when_empty" => "return",
+                "targets" => [
+                  %{"output" => "messages", "to" => %{"in" => "vars", "name" => "msgs"}}
+                ]
+              }),
+              %{"id" => "post", "plugin" => "call", "settings" => %{"pipeline_id" => "work"}},
+              %{
+                "id" => "settle",
+                "type" => "choice",
+                "branches" => [
+                  %{
+                    "when" => [%{"type" => "method", "operator" => "equals", "value" => "GET"}],
+                    "steps" => [
+                      sqs.("del", %{
+                        "operation" => "delete",
+                        "receipt_handle" => "${var.msgs[0].receipt_handle}"
+                      })
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          %{tenant_id: tenant.id, pipeline_id: "consumer", pipeline_name: "consumer"}
+        )
+      )
+
+    harness = CallHarness.scheduled_caller(consumer, %{}, tenant_id: tenant.id)
+
+    # The Call counts as a body step, so the harness's Respond after it
+    # waits for the body: the head goes on, and the body phase answers.
+    head = Runner.run_request(harness, request(tenant))
+    assert head.status == :cont
+
+    body = Runner.run_body([harness], :request_body, "", nil, Runner.exchange(head.message))
+    assert body.status == :respond
+
+    assert_receive {:called, receive}
+    assert target(receive) == "AmazonSQS.ReceiveMessage"
+    refute_receive {:called, _delete}
+
+    outcomes = flat(head.outcomes) ++ flat(body.outcomes)
+    refute Enum.any?(outcomes, &(&1.id == "del"))
+    refute Enum.any?(outcomes, &(&1[:error] not in [nil, ""]))
+  end
+
+  defp target(call) do
+    call.headers
+    |> Map.new(fn {name, value} -> {String.downcase(name), value} end)
+    |> Map.get("x-amz-target")
+  end
+
+  defp flat(outcomes),
+    do:
+      outcomes
+      |> List.flatten()
+      |> Enum.flat_map(&[&1 | flat(Map.get(&1, :calls, []))])
+
+  # A called pipeline `work` that returns "ok", in the engine's cache of
+  # `tenant`'s pipelines (`Pipelines.CallTargets`).
+  defp cache_work(tenant) do
+    work = %{
+      id: "work",
+      name: "work",
+      tenant_id: tenant.id,
+      enabled: true,
+      before: [],
+      implementation: [%{"id" => "ok", "plugin" => "return", "settings" => %{"value" => "ok"}}],
+      after: [],
+      on_error: []
+    }
+
+    :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, [work]})
+    on_exit(fn -> :ets.delete(:pipelines_cache, {tenant.id, :pipelines}) end)
   end
 end
