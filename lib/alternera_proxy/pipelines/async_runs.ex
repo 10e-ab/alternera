@@ -69,6 +69,10 @@ defmodule AlterneraProxy.Pipelines.AsyncRuns do
       {:start, tenant_id, step_key, max_parallel, tenant_cap(tenant_id), callers, fun}
     )
   catch
+    :exit, {:timeout, _call} = reason ->
+      Logger.error("[AsyncRuns] could not start an async run: #{inspect(reason)}")
+      {:error, "the async run counter did not answer in time"}
+
     :exit, reason ->
       Logger.error("[AsyncRuns] could not start an async run: #{inspect(reason)}")
       {:error, "the async run counter is not available"}
