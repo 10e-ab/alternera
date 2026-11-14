@@ -105,6 +105,27 @@ defmodule AlterneraProxy.Plugin.Provisional.ResponseCache do
   @spec default_key() :: String.t()
   def default_key, do: @default_key
 
+  # The key's grammar: the references a key may hold, read by the host's
+  # key (`Pipelines.Store.CacheKey`) and by the Key fields' suggestions.
+  @key_facts ~w(method path query host port scheme client_ip body)
+  @key_kinds ~w(header var steps input path body)
+
+  @doc """
+  The bare references a key may hold (`${method}`, `${query}`…); `body`
+  only in a cache that waits for the body.
+  """
+  @spec key_facts() :: [String.t()]
+  def key_facts, do: @key_facts
+
+  @doc """
+  The kinds of dotted reference a key may hold, each followed by `.` and a
+  name or path: `${header.<name>}`, `${var.<name>}`,
+  `${steps.<id>.<output>}`, `${input.<name>}`, `${path.<name>}` and
+  `${body.<path>}`.
+  """
+  @spec key_kinds() :: [String.t()]
+  def key_kinds, do: @key_kinds
+
   @doc """
   A config: `fields` merged over the defaults (`key` `default_key/0`, no
   ttl, store, wait or limits, `on_miss` `"run"`, and response rules that keep

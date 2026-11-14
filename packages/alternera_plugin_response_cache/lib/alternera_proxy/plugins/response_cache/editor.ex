@@ -5,7 +5,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   it), on the editor contract (`AlterneraProxy.Plugin.Editor`). Its
   settings are a response cache container's, and so are its fields,
   mirrored from the container's card in the proxy's editor: Key, Store, TTL, Wait and the
-  limits, each blank at its default (the placeholder); Skip the lookup
+  limits, each blank at its default (the placeholder, or for Key the line
+  under it); Skip the lookup
   when (request side) and Keep only when (response side, read at the
   Close) as condition lists (`Plugin.Editor.Conditions`); and the response rules,
   Statuses and the three checkboxes. One setting is the step's own: On
@@ -35,7 +36,6 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   alias AlterneraProxy.Plugin.Editor.Conditions
   alias AlterneraProxy.Plugin.Editor.StatusSuggestions
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
-  alias AlterneraProxy.Plugin.Provisional.ResponseCache, as: Cache
   alias AlterneraProxy.Plugins.ResponseCache
 
   @text_fields ~w(key store)
@@ -349,7 +349,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
         request_types: types("skip_lookup_when"),
         response_types: types("store_when"),
         on_miss: on_miss(settings),
-        key_suggestions: TemplateSuggestions.for_step(assigns),
+        key_suggestions: TemplateSuggestions.for_cache_key(assigns),
         problems: Enum.uniq(on_miss_errors(settings) ++ List.wrap(assigns.errors))
       )
 
@@ -368,7 +368,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
             field="key"
             label="Key"
             value={text(@values["key"])}
-            placeholder={Cache.default_key()}
+            placeholder={TemplateSuggestions.cache_key_placeholder()}
+            hint={TemplateSuggestions.cache_key_hint()}
             read_only={@read_only}
             myself={@myself}
             mode="template"
@@ -562,6 +563,7 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
     doc: "what a text field suggests (`SuggestInput`), nil for none"
 
   attr :mode, :string, default: "value", doc: "the `SuggestInput` mode"
+  attr :hint, :string, default: nil, doc: "a line under the field"
   attr :rest, :global, include: ~w(min max placeholder)
 
   defp field(assigns) do
@@ -604,6 +606,13 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
         class={["alternera-input-sm mt-1 w-full", @mono && "font-mono"]}
         {@rest}
       />
+      <p
+        :if={@hint}
+        id={"#{@prefix}-cache-#{@field}-hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300 break-words"
+      >
+        {@hint}
+      </p>
     </div>
     """
   end

@@ -32,7 +32,7 @@ and keeps the two together the same way.
   save says so; put body steps below the Close.
 * Its settings are the
   [response cache](caching-and-store.md#the-response-cache) container's:
-  **Key** (the container's default key; it may read the request,
+  **Key** (left empty, the method and full URL; it may read the request,
   variables and the outputs of the steps before it, not the body),
   **TTL**, **Store**, **Wait**,
   **Skip the lookup when**, **Keep only when** (which reads the response

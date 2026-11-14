@@ -324,14 +324,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorFieldSuggestionsTest do
 
       assert "orders-cache" in suggested(view, "pipeline-step-before-0-store")
       assert suggested(view, "pipeline-step-before-1-cache-store") == ["orders-cache"]
-      assert "method" in suggested(view, "pipeline-step-before-1-cache-key")
+      key = suggested(view, "pipeline-step-before-1-cache-key")
+      assert hd(key) == AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+      assert ~w(method path scheme host port query) -- key == []
+      # A cache key refuses these, so they are not offered.
+      refute "request_id" in key
+      refute "caller.subject" in key
+
+      assert has_element?(
+               view,
+               "#pipeline-step-before-1-cache-key-hint",
+               "Left empty, the key is the method and the full URL"
+             )
     end
 
     test "a cache container's key and store", %{conn: conn, pipeline: pipeline} do
       view = open(conn, pipeline)
       add_step(view, "container:cache")
 
-      assert "path" in suggested(view, "pipeline-step-before-0-cache-key")
+      key = suggested(view, "pipeline-step-before-0-cache-key")
+      assert hd(key) == AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+      assert ~w(method path scheme host port query) -- key == []
+      refute "timestamp" in key
+
+      assert has_element?(
+               view,
+               "#pipeline-step-before-0-cache-key-hint",
+               "Left empty, the key is the method and the full URL"
+             )
+
       assert suggested(view, "pipeline-step-before-0-cache-store") == ["orders-cache"]
     end
   end

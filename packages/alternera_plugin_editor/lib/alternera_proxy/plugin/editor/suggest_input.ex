@@ -132,7 +132,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        *     with the reference; in both nothing starts highlighted, so Tab moves
        *     on and Enter keeps the typed text. An entry marked `literal: true`
        *     is a whole value instead (a header's typical value, a constant such
-       *     as `true`): it is matched against the whole field, offered only
+       *     as `true`): its value or label is matched against the whole field, offered only
        *     while the field holds no `${`, and a pick replaces the field with
        *     it, without braces.
        *
@@ -362,7 +362,13 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
             const lower = suggestion.value.toLowerCase();
             if (suggestion.literal) {
               if (whole === null || lower === whole) return;
-              const match = fuzzy(lower, whole);
+              // A literal whose label names it in words (`Method and full URL`)
+              // is found by those words too; it is then shown unmarked.
+              const match =
+                fuzzy(lower, whole) ||
+                (suggestion.label && suggestion.label !== suggestion.value
+                  ? fuzzy(suggestion.label.toLowerCase(), whole) && { tier: 2, score: 0, indices: [] }
+                  : null);
               if (match) ranked.push({ suggestion, order, ...match });
               return;
             }

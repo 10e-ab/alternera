@@ -387,7 +387,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         value={@stored["key"]}
         suggestions={@key_suggestions}
         mode="template"
-        placeholder="method, scheme, host, port, path and query"
+        placeholder={TemplateSuggestions.cache_key_placeholder()}
+        hint={TemplateSuggestions.cache_key_hint()}
       />
       <.suggest_field
         id={"#{@dom}-cache-store"}
@@ -596,6 +597,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   attr :suggestions, :any, default: nil
   attr :mode, :string, default: "value"
   attr :placeholder, :string, default: nil
+  attr :hint, :string, default: nil, doc: "a line under the field"
 
   defp suggest_field(assigns) do
     ~H"""
@@ -615,6 +617,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         class="alternera-input-xs w-full font-mono"
         wrapper_class="mt-1"
       />
+      <p
+        :if={@hint}
+        id={"#{@id}-hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300 break-words"
+      >
+        {@hint}
+      </p>
     </div>
     """
   end
@@ -630,7 +639,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       |> Editor.with_path_hints(pipeline)
       |> FlowEditing.with_error_hints(pipeline, node.step_id)
 
-    TemplateSuggestions.for_step(%{name_hints: hints, steps_before: steps_before})
+    TemplateSuggestions.for_cache_key(%{name_hints: hints, steps_before: steps_before})
   end
 
   # A guard container's Name: the names steps and containers of its kind

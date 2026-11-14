@@ -21,8 +21,12 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestions do
   keys each as a reference of its own. Names only, never values.
 
   `for_step/1` is what a step editor calls: the JSON for its template
-  fields from its own `name_hints` and `steps_before`.
+  fields from its own `name_hints` and `steps_before`; `for_cache_key/1`
+  is the same for a cache's Key, narrowed to what a cache key reads.
   """
+
+  alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
+  alias AlterneraProxy.Plugin.Provisional.ResponseCache
 
   @facts [
     {"method", "The request's method, such as GET"},
@@ -97,6 +101,82 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestions do
   """
   @spec for_step(map(), [map()] | nil) :: String.t() | nil
   def for_step(assigns, literals \\ []), do: json(literals, step_entries(assigns))
+
+  # The parts of the request a cache key reads that `@facts` does not
+  # offer, each said as the key reads it.
+  @cache_url_parts [
+    {"scheme", "The request's scheme: http or https"},
+    {"host", "The request's host, without the port"},
+    {"port", "The port the request is addressed to, the scheme's default when it names none"},
+    {"query", "The request's query string, empty when there is none"}
+  ]
+
+  @doc """
+  What a cache Key field suggests, as the JSON `SuggestInput` reads: first
+  the whole default key as a literal (`cache_key_default/0`), then the
+  references `step_entries/1` gives that the key's grammar accepts
+  (`Provisional.ResponseCache.key_facts/0` and `key_kinds/0`; a key
+  holding any other `${…}` is refused on save), with the URL parts
+  (`${scheme}`, `${host}`, `${port}`, `${query}`) after `${path}`, and
+  last `${header.<name>}` for the source exchange's request headers and
+  the header catalogue's. `${body}` is left out: a Key is read on the
+  request head.
+  """
+  @spec for_cache_key(map()) :: String.t()
+  def for_cache_key(assigns) do
+    headers =
+      assigns
+      |> Map.get(:name_hints)
+      |> Kernel.||(%{})
+      |> Map.get(:request_headers, [])
+      |> then(&HeaderSuggestions.names(:request, &1))
+      |> Enum.map(
+        &entry("header.#{String.downcase(&1.value)}", &1.description || "Request header")
+      )
+
+    entries =
+      assigns
+      |> step_entries()
+      |> Enum.filter(&cache_key_reference?(&1.value))
+      |> Enum.flat_map(fn
+        %{value: "path"} = path ->
+          [path | Enum.map(@cache_url_parts, fn {value, text} -> entry(value, text) end)]
+
+        entry ->
+          [entry]
+      end)
+
+    json([cache_key_default()], entries ++ headers)
+  end
+
+  @doc """
+  The default key as a cache Key field suggests it: the whole template,
+  labelled as what it is, the method and the full URL an empty Key uses.
+  """
+  @spec cache_key_default() :: map()
+  def cache_key_default do
+    %{
+      value: ResponseCache.default_key(),
+      label: "Method and full URL (the default)",
+      description: "What an empty Key uses: method, scheme, host, port, path and query"
+    }
+  end
+
+  @doc "A cache Key field's placeholder: an empty Key is not empty of meaning."
+  @spec cache_key_placeholder() :: String.t()
+  def cache_key_placeholder, do: "Empty: method and full URL"
+
+  @doc "The line under a cache Key field saying what an empty Key uses."
+  @spec cache_key_hint() :: String.t()
+  def cache_key_hint,
+    do: "Left empty, the key is the method and the full URL: #{ResponseCache.default_key()}"
+
+  defp cache_key_reference?(value) do
+    case String.split(value, ".", parts: 2) do
+      [fact] -> fact in ResponseCache.key_facts() and fact != "body"
+      [kind, _rest] -> kind in ResponseCache.key_kinds() and kind != "body"
+    end
+  end
 
   @doc """
   `base/1` of a step editor's `name_hints` and the outputs of its

@@ -33,7 +33,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepKinds
-  alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Plugin.Editor
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -671,7 +670,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   @doc """
   A cache: what it does, its settings (one input per `set_cache` field,
-  each blank at its default), its two condition lists edited like a
+  each blank at its default, which Key says under it), its two condition lists edited like a
   branch's When, then its steps.
   """
   attr :node, :map, required: true
@@ -692,7 +691,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       assign(
         assigns,
         :key_suggestions,
-        TemplateSuggestions.for_step(%{
+        TemplateSuggestions.for_cache_key(%{
           name_hints: step_name_hints(assigns.ctx, assigns.node.key),
           steps_before: assigns.steps_before
         })
@@ -714,7 +713,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
           field="key"
           label="Key"
           value={@node.cache_key}
-          placeholder={CacheKey.default()}
+          placeholder={TemplateSuggestions.cache_key_placeholder()}
+          hint={TemplateSuggestions.cache_key_hint()}
           mode="template"
           suggestions={@key_suggestions}
           wide
@@ -1131,6 +1131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   attr :ctx, :map, required: true
   attr :suggestions, :any, default: nil, doc: "what a text field suggests (`SuggestInput`)"
   attr :mode, :string, default: "value", doc: "the `SuggestInput` mode"
+  attr :hint, :string, default: nil, doc: "a line under the field"
   attr :rest, :global, include: ~w(placeholder min max)
 
   defp cache_field(assigns) do
@@ -1178,6 +1179,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         ]}
         {@rest}
       />
+      <p
+        :if={@hint}
+        id={"#{@dom}-cache-#{@field}-hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300 break-words"
+      >
+        {@hint}
+      </p>
       <EditingPresence.in_field collab={@ctx.collab} node={Map.get(@node, :doc_id)} field={@field} />
     </div>
     """

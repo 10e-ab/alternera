@@ -52,8 +52,11 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   @entry_prefix "$cache/"
   @placeholder ~r/\$\{([^}]*)\}/
   @name "[A-Za-z_][A-Za-z0-9_-]*"
-  @simple ~w(method path query host port scheme client_ip body)
-  @dotted ~r/\A(header|var|steps|input|path|body)\.(.+)\z/s
+  # The grammar's references, kept with the default key in the SDK so the
+  # Key fields suggest exactly what is accepted here.
+  @simple AlterneraProxy.Plugin.Provisional.ResponseCache.key_facts()
+  @kinds AlterneraProxy.Plugin.Provisional.ResponseCache.key_kinds()
+  @dotted Regex.compile!("\\A(#{Enum.join(@kinds, "|")})\\.(.+)\\z", "s")
   @named ~r/\A#{@name}/
   @step_named ~r/\A#{@name}\.#{@name}/
 

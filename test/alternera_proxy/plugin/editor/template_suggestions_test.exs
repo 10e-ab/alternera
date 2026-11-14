@@ -154,4 +154,52 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
       assert TemplateSuggestions.literals(nil) == []
     end
   end
+
+  describe "for_cache_key/1" do
+    test "the default key first, then what a cache key reads, with the URL parts after path" do
+      hints = Map.put(@hints, :error, TemplateSuggestions.error_hints())
+
+      [default | rest] =
+        Jason.decode!(
+          TemplateSuggestions.for_cache_key(%{name_hints: hints, steps_before: @steps})
+        )
+
+      assert default["value"] ==
+               AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+
+      assert default["literal"]
+      assert default["label"] =~ "full URL"
+
+      assert [
+               "method",
+               "path",
+               "scheme",
+               "host",
+               "port",
+               "query",
+               "client_ip",
+               "input.order_id",
+               "var.total",
+               "path.id",
+               "steps.lookup.body",
+               "steps.lookup.headers",
+               "steps.lookup.headers.etag"
+               | headers
+             ] = Enum.map(rest, & &1["value"])
+
+      # Then the request headers: the source exchange's first, then the catalogue's.
+      assert hd(headers) == "header.accept"
+      assert Enum.all?(headers, &String.starts_with?(&1, "header."))
+      assert "header.accept-language" in headers
+    end
+
+    test "every suggested reference is one the cache key accepts" do
+      json = TemplateSuggestions.for_cache_key(%{name_hints: @hints, steps_before: @steps})
+      [_default | refs] = Jason.decode!(json)
+
+      for %{"value" => value} <- refs do
+        assert AlterneraProxy.Pipelines.Store.CacheKey.error("k ${#{value}}") == nil, value
+      end
+    end
+  end
 end

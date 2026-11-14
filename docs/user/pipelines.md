@@ -1158,6 +1158,12 @@ offered. A field for a header value, such as Respond's content type,
 lists the header's typical values first; picking one replaces what the
 field holds. In a JSON body the list opens as you type `${`.
 
+A cache's Key lists only what a cache key can read, with the URL parts
+(`${scheme}`, `${host}`, `${port}`, `${query}`) after `${path}` and the
+request headers (`${header.accept-language}`) last, and first **Method
+and full URL (the default)**, the key an empty Key already uses (typing
+`url` finds it); picking it writes that key out so you can change it.
+
 A list field suggests each entry where the cursor is: a catch's Errors
 the proxy's [error types](#when-a-step-fails) (and `*` for any), a Request's
 success statuses the status classes (`2xx` …) and the common statuses,

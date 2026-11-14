@@ -146,8 +146,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerSuggestionsTest do
   test "a cache's Key and Store", %{conn: conn, pipeline: pipeline} do
     view = open(conn, pipeline, "before/1")
 
-    assert "path" in suggested(view, "cache-key")
+    key = suggested(view, "cache-key")
+    assert hd(key) == AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+    assert ~w(method path scheme host port query) -- key == []
+    assert "header.accept" in key
+    refute "request_id" in key
     assert mode(view, "cache-key") == ["template"]
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-container-cache-key-hint",
+             "Left empty, the key is the method and the full URL: ${method} ${scheme}"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-container-cache-key[placeholder='Empty: method and full URL']"
+           )
+
     assert suggested(view, "cache-store") == ["orders-cache"]
   end
 
