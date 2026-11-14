@@ -45,22 +45,42 @@ defmodule AlterneraProxy.ContentTypeDetector do
   def text_type?(content_type) when is_binary(content_type) do
     content_type = String.downcase(content_type)
 
-    Enum.any?(
-      [
-        "text/",
-        "application/json",
-        "application/xml",
-        "application/javascript",
-        "application/x-www-form-urlencoded",
-        "application/soap+xml",
-        "application/rss+xml",
-        "application/atom+xml"
-      ],
-      &String.contains?(content_type, &1)
-    )
+    json_or_xml_subtype?(content_type) or
+      Enum.any?(
+        [
+          "text/",
+          "application/json",
+          "application/xml",
+          "application/javascript",
+          "application/x-www-form-urlencoded"
+        ],
+        &String.contains?(content_type, &1)
+      )
   end
 
   def text_type?(_), do: false
+
+  # A JSON or XML body under a vendor `application/` media type: the
+  # structured-syntax suffixes (`application/problem+json`,
+  # `application/rdf+xml`) and the vendor JSON types
+  # (`application/x-amz-json-1.0`, `application/x-ndjson`), which
+  # `BodyStorage`'s `application/x-` binary prefix would otherwise claim.
+  # Only `application/`: an `image/svg+xml` stays an image. The `+xml`
+  # rule covers `application/soap+xml`, `rss+xml` and `atom+xml`.
+  defp json_or_xml_subtype?(content_type) do
+    case content_type
+         |> String.split(";", parts: 2)
+         |> hd()
+         |> String.trim()
+         |> String.split("/", parts: 2) do
+      ["application", subtype] ->
+        subtype = String.trim(subtype)
+        String.contains?(subtype, "json") or String.ends_with?(subtype, "+xml")
+
+      _ ->
+        false
+    end
+  end
 
   @doc """
   Checks if content has characteristics of binary data.

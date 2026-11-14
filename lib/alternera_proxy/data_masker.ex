@@ -617,7 +617,7 @@ defmodule AlterneraProxy.DataMasker do
 
     case storage_type do
       :inline_text -> handle_inline_text_body(record, tenant_id, body_type)
-      :inline_binary -> handle_inline_binary_body(record, body_type)
+      :inline_binary -> handle_inline_binary_body(record, tenant_id, body_type)
       :file -> handle_file_body(record, tenant_id, body_type)
       _ -> {:ok, :empty, ""}
     end
@@ -648,6 +648,9 @@ defmodule AlterneraProxy.DataMasker do
       :inline_text ->
         flag_inline_text_body(record, scope, body_type)
 
+      :inline_binary ->
+        flag_inline_binary_body(record, scope, body_type)
+
       :file ->
         flag_file_body(record, scope, body_type)
 
@@ -669,6 +672,20 @@ defmodule AlterneraProxy.DataMasker do
         {{:ok, :text, masked}, masked != text}
 
       _none ->
+        {{:ok, :empty, ""}, false}
+    end
+  end
+
+  defp flag_inline_binary_body(record, scope, body_type) do
+    case inline_binary_body(record, body_type) do
+      {:text, text} ->
+        masked = mask_body(text, scope)
+        {{:ok, :text, masked}, masked != text}
+
+      {:binary, preview} ->
+        {{:ok, :binary, preview}, false}
+
+      :empty ->
         {{:ok, :empty, ""}, false}
     end
   end
@@ -732,16 +749,33 @@ defmodule AlterneraProxy.DataMasker do
     end
   end
 
-  defp handle_inline_binary_body(record, body_type) do
-    field = body_type_field(body_type, :binary_body)
-    binary_body = Map.get(record, field)
+  defp handle_inline_binary_body(record, tenant_id, body_type) do
+    case inline_binary_body(record, body_type) do
+      {:text, text} -> {:ok, :text, mask_body(text, tenant_id)}
+      {:binary, preview} -> {:ok, :binary, preview}
+      :empty -> {:ok, :empty, ""}
+    end
+  end
 
-    if is_binary(binary_body) do
-      content_type = get_content_type(record, body_type)
-      preview = AlterneraProxy.BodyStorage.create_preview(binary_body, content_type)
-      {:ok, :binary, preview}
-    else
-      {:ok, :empty, ""}
+  # A body in the binary column: `{:text, body}` when its content type is
+  # one `BodyStorage` now reads as text and the bytes are clean UTF-8 (a row
+  # recorded before the type was known as text, such as
+  # `application/x-amz-json-1.0`), so it is masked and shown like any text
+  # body; otherwise `{:binary, hex_preview}`.
+  defp inline_binary_body(record, body_type) do
+    case Map.get(record, body_type_field(body_type, :binary_body)) do
+      body when is_binary(body) ->
+        content_type = get_content_type(record, body_type)
+
+        if String.valid?(body) and not String.contains?(body, <<0>>) and
+             not BodyStorage.is_binary_content?(body, content_type) do
+          {:text, body}
+        else
+          {:binary, BodyStorage.create_preview(body, content_type)}
+        end
+
+      _none ->
+        :empty
     end
   end
 

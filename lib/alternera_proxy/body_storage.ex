@@ -11,6 +11,7 @@ defmodule AlterneraProxy.BodyStorage do
   require Logger
 
   alias AlterneraProxy.BinarySlice
+  alias AlterneraProxy.ContentTypeDetector
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Settings.Defaults
 
@@ -737,22 +738,9 @@ defmodule AlterneraProxy.BodyStorage do
 
   defp binary_content_type?(_), do: false
 
-  defp text_content_type?(content_type) when is_binary(content_type) do
-    content_type = String.downcase(content_type)
-
-    Enum.any?(
-      [
-        "text/",
-        "application/json",
-        "application/xml",
-        "application/javascript",
-        "application/x-www-form-urlencoded"
-      ],
-      &String.contains?(content_type, &1)
-    )
-  end
-
-  defp text_content_type?(_), do: false
+  # One rule for which media types are text, shared with the recorder's
+  # detector: `ContentTypeDetector.text_type?/1`.
+  defp text_content_type?(content_type), do: ContentTypeDetector.text_type?(content_type)
 
   defp has_null_bytes?(content) when is_binary(content) do
     # Check first 8KB for null bytes (common in binary files)
