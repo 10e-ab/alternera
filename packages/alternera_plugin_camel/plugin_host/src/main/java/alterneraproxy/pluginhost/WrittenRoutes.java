@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.camel.CamelContext;
 import org.apache.camel.RoutesBuilder;
@@ -55,7 +56,7 @@ import org.apache.camel.support.ResourceHelper;
 final class WrittenRoutes {
     static final String GROUP = "alternera.written";
     /** A route, step or label of a written route, with its hash as {@link #shown} strips it. */
-    private static final Pattern HASHED = Pattern.compile("\\b[0-9a-f]{32}\\.");
+    private static final Pattern HASHED = Pattern.compile("(?:\\balternera\\.w\\.)?\\b[0-9a-f]{32}\\.");
     static final Pattern HASH = Pattern.compile("[0-9a-f]{32}");
 
     static final class UnknownDefinition extends Exception {
@@ -92,6 +93,7 @@ final class WrittenRoutes {
 
     private final CamelContext context;
     private final WrittenGuard.Rules rules;
+    private final WrittenBeans beans;
     private final Map<String, Definition> definitions = new HashMap<>();
     // Held while routes are added to or removed from the context. The
     // monitor of this object guards the definitions alone, so a check,
@@ -101,6 +103,17 @@ final class WrittenRoutes {
     WrittenRoutes(CamelContext context, WrittenGuard.Rules rules) {
         this.context = context;
         this.rules = rules;
+        this.beans = new WrittenBeans(context, rules);
+        // Camel autowires a component's options from the registry's one
+        // bean of their type when it creates the component. Created now,
+        // before any written bean is bound, none can be autowired one.
+        for (String component : rules.components()) {
+            try {
+                context.getComponent(component, true);
+            } catch (RuntimeException e) {
+                System.err.println("plugin host: written routes: no component " + component + ": " + e.getMessage());
+            }
+        }
     }
 
     /** {@code text} with the written routes' hashes taken out, for a trace a person reads. */
@@ -122,10 +135,11 @@ final class WrittenRoutes {
             return existing.answer;
         }
 
-        WrittenGuard.text(text, values, rules);
-        List<RouteDefinition> routes = load(hash, text);
-        List<String> names = WrittenGuard.model(routes, rules);
+        WrittenGuard.Parsed parsed = WrittenGuard.text(text, values, rules);
+        List<RouteDefinition> routes = load(hash, parsed.routes());
+        List<String> names = WrittenGuard.model(routes, rules.withBeans(parsed.beanNames()));
         WrittenGuard.componentDefaults(context, routes, rules);
+        List<WrittenBeans.Resolved> resolved = beans.resolve(parsed.beans(), values);
 
         evict(rules.maxDefinitions() - 1);
         // Routes may log as they start: the log scrubs the values already,
@@ -134,9 +148,9 @@ final class WrittenRoutes {
         LogScrub.put(hash, scrubber);
         Map<String, RouteDefinition> byId;
         try {
-            byId = install(hash, routes, names, values);
+            byId = install(hash, routes, names, values, beans.acquire(hash, tenant, resolved));
         } catch (WrittenGuard.Refused | RuntimeException e) {
-            LogScrub.remove(hash);
+            forget(hash);
             throw e;
         }
         Map<String, Object> answer;
@@ -146,7 +160,7 @@ final class WrittenRoutes {
             // Installed but not held: nothing would ever evict the routes
             // or let go of the values.
             remove(List.copyOf(byId.keySet()));
-            LogScrub.remove(hash);
+            forget(hash);
             throw e;
         }
         System.err.printf("plugin host: defined %s for tenant %s, route(s) %s%n", hash, tenant, names);
@@ -182,7 +196,7 @@ final class WrittenRoutes {
      * again and refused. Changes {@code routes} in place.
      */
     private Map<String, RouteDefinition> install(String hash, List<RouteDefinition> routes, List<String> names,
-            Map<String, String> values) throws WrittenGuard.Refused {
+            Map<String, String> values, Map<String, String> beanNames) throws WrittenGuard.Refused {
         Map<String, RouteDefinition> byId = new LinkedHashMap<>();
         for (RouteDefinition route : routes) {
             String name = RouteInputs.direct(route.getInput().getEndpointUri());
@@ -190,7 +204,7 @@ final class WrittenRoutes {
             route.setId(id);
             route.setGroup(GROUP);
             route.getInput().setUri("direct:" + id);
-            prefix(hash, route.getOutputs(), names);
+            prefix(hash, route.getOutputs(), names, beanNames);
             if (!values.isEmpty()) {
                 DefaultRouteTemplateContext parameters = new DefaultRouteTemplateContext(context);
                 values.forEach(parameters::setParameter);
@@ -276,23 +290,27 @@ final class WrittenRoutes {
             diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
             textRefused = true;
         }
+        WrittenGuard.Parsed parsed;
         try {
-            WrittenGuard.structure(text);
+            parsed = WrittenGuard.structure(text);
         } catch (WrittenGuard.Refused e) {
             diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
             return answer;
         }
         List<RouteDefinition> routes;
         try {
-            routes = load("check", text);
+            routes = load("check", parsed.routes());
         } catch (WrittenGuard.Refused e) {
             diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
             return answer;
         }
 
         List<WrittenGuard.Refused> found = new ArrayList<>();
-        List<String> names = WrittenGuard.modelFindings(routes, rules, found);
+        List<String> names = WrittenGuard.modelFindings(routes, rules.withBeans(parsed.beanNames()), found);
         WrittenGuard.componentFindings(context, routes, rules, found);
+        // Listed with a refused placeholder too, so fixing one does not
+        // uncover the other; a bean is then not started with the routes.
+        List<WrittenBeans.Resolved> resolved = beans.findings(parsed.beans(), values, found);
         found.sort(Comparator.comparing(r -> r.line == null ? Integer.MAX_VALUE : r.line));
         for (WrittenGuard.Refused r : found) diagnostics.add(diagnostic("error", r.getMessage(), r.line, r.column));
 
@@ -340,10 +358,16 @@ final class WrittenRoutes {
         // Last, as it puts the routes under the trial's hash.
         if (!textRefused && found.isEmpty()) {
             String trial = java.util.UUID.randomUUID().toString().replace("-", "");
+            // The beans are bound for the trial and let go after it. A pool
+            // opens no connection before a call uses one, so a check
+            // connects to nothing.
             try {
-                remove(List.copyOf(install(trial, routes, names, values).keySet()));
+                remove(List.copyOf(install(trial, routes, names, values, beans.acquire(trial, null, resolved))
+                        .keySet()));
             } catch (WrittenGuard.Refused e) {
                 diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            } finally {
+                beans.release(trial);
             }
         }
         return answer;
@@ -425,28 +449,44 @@ final class WrittenRoutes {
 
     // Step ids under the hash, and a direct: call of the document's own
     // route to its hashed input.
-    private static void prefix(String hash, List<ProcessorDefinition<?>> nodes, List<String> names) {
+    private static void prefix(String hash, List<ProcessorDefinition<?>> nodes, List<String> names,
+            Map<String, String> beanNames) {
         if (nodes == null) return;
         for (ProcessorDefinition<?> node : nodes) {
             rename(hash, node);
             if (node instanceof ToDefinition to) {
                 String target = RouteInputs.direct(to.getUri());
                 if (target != null && names.contains(target)) to.setUri("direct:" + hash + "." + target);
+                else to.setUri(beans(to.getUri(), beanNames));
             }
+            if (node instanceof org.apache.camel.model.ToDynamicDefinition to) to.setUri(beans(to.getUri(), beanNames));
             if (node instanceof org.apache.camel.model.ChoiceDefinition choice) {
                 for (var when : choice.getWhenClauses()) {
                     rename(hash, when);
-                    prefix(hash, when.getOutputs(), names);
+                    prefix(hash, when.getOutputs(), names, beanNames);
                 }
                 if (choice.getOtherwise() != null) {
                     rename(hash, choice.getOtherwise());
-                    prefix(hash, choice.getOtherwise().getOutputs(), names);
+                    prefix(hash, choice.getOtherwise().getOutputs(), names, beanNames);
                 }
             } else {
-                prefix(hash, node.getOutputs(), names);
+                prefix(hash, node.getOutputs(), names, beanNames);
             }
         }
     }
+
+    // An option's #name, or #bean:name, of one of the document's beans, to
+    // the name its bean is bound under.
+    private static String beans(String uri, Map<String, String> beanNames) {
+        if (uri == null || beanNames.isEmpty()) return uri;
+        Matcher m = BEAN_REFERENCE.matcher(uri);
+        return m.replaceAll(r -> {
+            String bound = beanNames.get(r.group(2));
+            return Matcher.quoteReplacement(bound == null ? r.group() : r.group(1) + bound);
+        });
+    }
+
+    private static final Pattern BEAN_REFERENCE = Pattern.compile("(=\\s*#(?:bean:)?)([A-Za-z][A-Za-z0-9_]*)(?=&|$)");
 
     /**
      * The endpoint a call of {@code op} on definition {@code hash} goes to,
@@ -477,7 +517,7 @@ final class WrittenRoutes {
         if (!definitions.isEmpty()) {
             System.err.printf("plugin host: a reload removed %d written definition(s)%n", definitions.size());
         }
-        definitions.keySet().forEach(LogScrub::remove);
+        definitions.keySet().forEach(this::forget);
         definitions.clear();
     }
 
@@ -492,9 +532,16 @@ final class WrittenRoutes {
             if (oldest == null) return;
             definitions.remove(oldest.hash);
             remove(oldest.routeIds);
-            LogScrub.remove(oldest.hash);
+            forget(oldest.hash);
             System.err.printf("plugin host: evicted written definition %s of tenant %s%n", oldest.hash, oldest.tenant);
         }
+    }
+
+    // What a definition holds besides its routes, let go: its beans and
+    // its secrets in the log scrub.
+    private void forget(String hash) {
+        beans.release(hash);
+        LogScrub.remove(hash);
     }
 
     private void remove(List<String> routeIds) {

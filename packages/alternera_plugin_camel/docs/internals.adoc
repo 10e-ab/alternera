@@ -112,18 +112,25 @@ fails `unavailable` before anything is sent. `HostSpec` passes the entry's
 `written_routes` map to the host as `--written-routes <json>`, the rules
 of `WrittenGuard.Rules`: `components`, `languages`, `beans` and `calls`,
 lists of names, and `max_definitions` (default 200) and `max_bytes`
-(default 65536). A host that takes none answers a `define` with
+(default 65536); and for the beans a document defines, `bean_types`
+(class names, absent: none), `jdbc_urls` (patterns where `*` is any run
+of characters other than `;` and whitespace, so a pattern spells out each
+`;` property an address may carry; absent: none), `max_pool_size` (default 5) and
+`bean_idle_seconds` (default 600). A host that takes none answers a `define` with
 `not_accepted`, a 409 over HTTP. A `native: true` entry is started without
 `written_routes`, logged: the EIPs a document may use have not been run in
 an image yet.
 
 `WrittenRoutes.define` checks the document (`WrittenGuard`, below), loads
-it from text (`ResourceHelper.fromString`), and adds its routes under
+it from text (`ResourceHelper.fromString`) with the lines of its `beans:`
+entry blanked, creates or shares its beans (below), and adds its routes under
 names of the hash: route ids `<hash>.<name>`, inputs `direct:<hash>.<name>`,
 a step's own id `<hash>.<id>` (a when's and an otherwise's too; set with
 `setGeneratedId`, since a choice's `setId` passes the id on to its last
 when or otherwise and keeps its own), a `to: direct:<name>` of one of the
-document's routes rewritten to that route's input, a `direct:` call of a
+document's routes rewritten to that route's input, a `#name` or
+`#bean:name` option of one of the document's beans rewritten to the name
+it is bound under, a `direct:` call of a
 listed host route left as written. The routes are in the group
 `alternera.written`, which the catalogue leaves out, so written routes are
 no operations of the host, and the trace and `at` show their names with
@@ -161,6 +168,50 @@ call's unexpected failure (any exception the call itself throws) is
 scrubbed with the same union, since its definition is not known where it
 is caught. The answer's body is left as the route made it.
 
+A document may hold one `beans:` entry, a list of beans each with a
+`name` (a letter, then letters, digits and `_`, not a name in `beans`), a
+`type` and `properties`, each property one value; the routes name a bean
+as `#name` in an endpoint's options. `WrittenGuard.structure` reads the
+entry with snakeyaml-engine and blanks its lines in the text Camel loads,
+since Camel creates a `beans:` entry's beans while it loads one, and
+blanking keeps every route on the line it was written on. A block scalar
+(`|`, `>`) ends at column 0 of the line after it, so an entry that ends in
+one is blanked to the line before. A `#name` is taken as written: one with
+whitespace, a `:` or a `(` is refused rather than trimmed, so the guard and
+the rewrite to the registry name read the same name.
+`WrittenBeans` checks and creates them. The type must be in
+`bean_types` and have a public no-argument constructor; each property is
+set through its public setter that takes text, an int, a long, a double or
+a boolean, after its `{{NAME}}` and `{{secret.NAME}}` are put in from the
+definition's values. A property named like a class name or a JNDI name
+(`driverClassName`, `dataSourceJNDI`) is refused, since setting it loads a
+class or looks a name up; Camel's property binding is not used, as it
+creates objects from `#class:` values and resolves placeholders from the
+host. A value that starts `jdbc:` once leading whitespace is stripped,
+and any value of a property whose name ends in `url`, must match one of
+`jdbc_urls` once resolved.
+A type with a `maximumPoolSize` setter gets at most `max_pool_size`, and
+that when the document sets none. Each bean is keyed by an HMAC, under a
+key the host process draws at random at start, of the tenant, the type and
+the resolved properties, and bound in the context's registry as
+`alternera.w.<key>.<name>`: two definitions with the same bean share one
+instance, so an edit to a route opens no new pool, and a name per content
+keeps one tenant's `#crm` from another's and from Camel's endpoint cache,
+which is keyed by URI. (A bean in a route's local scope is not what an
+endpoint's `#name` resolves to, the spike found.) A definition holds its
+beans until it is evicted, a reload clears it, or its define fails; a bean
+no definition holds is unbound and closed (`AutoCloseable`) after
+`bean_idle_seconds`, by a sweep every quarter of that (between 1 and 30
+seconds). The sweep unbinds under the lock that `acquire` takes, so a
+define cannot take a bean being closed, and closes outside it. Before a
+bean closes, every endpoint whose URI names its key is removed from the
+context, since a `toD` endpoint Camel caches keeps the instance it
+resolved, and a pool opened again under the same key would otherwise be
+the closed one. A pool opens no connection until a call uses it. The components
+in `components` are created when the host starts, before any written bean
+is in the registry, so none autowires one. The host logs each bean it
+opens and closes, by name and key.
+
 Past `max_definitions` a define first removes the least recently used
 definitions with no call in flight. A call of a definition
 (`CamelRuntime.call` with its hash, under the read lock) counts itself in
@@ -178,9 +229,14 @@ and column:
   file, `env:`, `sys:`).
 * *Structure,* read with snakeyaml-engine before Camel sees the text,
   because Camel binds a `beans:` entry while it loads: anything but a list
-  of `route:` entries, a route key other than `id`, `description` and
-  `from`, a `from` key other than `uri` and `steps`. After Camel loads it,
-  any bean, template, rest, `onException`, `onCompletion` or intercept.
+  of `route:` entries and at most one `beans:` entry, written as a block
+  entry on lines of its own; a route key other than `id`, `description`
+  and `from`, a `from` key other than `uri` and `steps`; a bean key other
+  than `name`, `type` and `properties`. After Camel loads it, any bean,
+  template, rest, `onException`, `onCompletion` or intercept.
+* *Beans:* a type not in `bean_types`, a property refused as above, a
+  `jdbc:` value no `jdbc_urls` pattern matches, a `maximumPoolSize` over
+  `max_pool_size`, a value its setter cannot take.
 * *Steps:* any outside `WrittenGuard.STEPS` (`to`, `toD`, `setBody`,
   `setHeader`, `setProperty`, `setVariable`, `transform`, `convertBodyTo`,
   the four removes, `choice`, `filter`, `split`, `log`, `stop`, `doTry`,
@@ -191,7 +247,8 @@ and column:
   start at the same name; a `to` or `toD` whose scheme is not literal or
   not `direct` or listed in `components`; a `direct:` target neither of
   the document nor in `calls`, or in a `toD`; a `#bean` option whose bean
-  is not in `beans`, and any `#…:` reference (`#class:`, `#type:`).
+  is neither in `beans` nor the document's, and any `#…:` reference
+  (`#class:`, `#type:`).
 * *Component defaults* (`WrittenGuard.componentDefaults`, against the
   running context): an endpoint that leaves out an autowired option of its
   component (`getAutowiredNames` of the component's configurer, camel-sql's
@@ -215,8 +272,8 @@ A define refuses at the first problem. A `check`
 (`WrittenRoutes.check`, <<plugin-hosts-definitions>>) runs the same
 checks on a document it neither keeps nor runs, under the read lock,
 and lists every problem. The size and structure checks stop it at their
-first, before Camel reads the text, since loading a `beans:` section
-would create the beans. A refused `{{…}}` placeholder does not: the text
+first, before Camel reads the text. A refused `{{…}}` placeholder does
+not, and neither does a refused bean, each listed on its entry's line: the text
 is still read, so its routes and inputs are answered beside the error. The model's checks are collected (`WrittenGuard.modelFindings` and `componentFindings`), one
 per step, the steps under a refused step left out, each with the line
 Camel read the step from (its `LineNumberAware` line, which the YAML
@@ -227,7 +284,7 @@ answers the inputs each route reads, `RouteInputs` over the document's
 routes and the host routes in `calls`, so an input a called host route
 reads counts as read. A document with no error is then started under a
 random hash of its own (`WrittenRoutes.install`, which a define uses
-too) and removed again, so what a define refuses when its routes do not
+too), its beans bound for it, and removed again, the beans let go, so what a define refuses when its routes do not
 start, an option an endpoint does not have, is an error of the check
 too. Routes are added to and removed from the context under a lock of
 their own; the monitor of `WrittenRoutes` guards the definitions alone

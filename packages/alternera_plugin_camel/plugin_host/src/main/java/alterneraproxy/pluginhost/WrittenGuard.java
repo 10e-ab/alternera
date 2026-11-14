@@ -38,8 +38,15 @@ import org.apache.camel.model.WhenDefinition;
 import org.apache.camel.model.language.ExpressionDefinition;
 import org.apache.camel.model.language.TypedExpressionDefinition;
 import org.apache.camel.spi.PropertyConfigurerGetter;
-import org.snakeyaml.engine.v2.api.Load;
 import org.snakeyaml.engine.v2.api.LoadSettings;
+import org.snakeyaml.engine.v2.api.lowlevel.Compose;
+import org.snakeyaml.engine.v2.exceptions.Mark;
+import org.snakeyaml.engine.v2.nodes.MappingNode;
+import org.snakeyaml.engine.v2.nodes.Node;
+import org.snakeyaml.engine.v2.nodes.NodeTuple;
+import org.snakeyaml.engine.v2.nodes.ScalarNode;
+import org.snakeyaml.engine.v2.nodes.SequenceNode;
+import org.snakeyaml.engine.v2.nodes.Tag;
 import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException;
 import org.snakeyaml.engine.v2.exceptions.YamlEngineException;
 
@@ -103,20 +110,27 @@ final class WrittenGuard {
         }
     }
 
-    /** The installation's rules for one host: its {@code written_routes} entry. */
+    /**
+     * The installation's rules for one host: its {@code written_routes}
+     * entry. {@code beans} are the disk beans a written route may name;
+     * {@code beanTypes}, {@code jdbcUrls}, {@code maxPoolSize} and {@code
+     * beanIdleSeconds} govern the beans a document defines ({@link
+     * WrittenBeans}).
+     */
     record Rules(Set<String> components, Set<String> languages, Set<String> beans, Set<String> calls,
-            int maxDefinitions, int maxBytes) {
+            int maxDefinitions, int maxBytes, Set<String> beanTypes, List<Pattern> jdbcUrls, int maxPoolSize,
+            int beanIdleSeconds) {
         static final Set<String> DEFAULT_LANGUAGES =
                 Set.of("simple", "constant", "header", "exchangeProperty", "variable", "jsonpath");
+
+        private static final Set<String> KEYS = Set.of("components", "languages", "beans", "calls",
+                "max_definitions", "max_bytes", "bean_types", "jdbc_urls", "max_pool_size", "bean_idle_seconds");
 
         @SuppressWarnings("unchecked")
         static Rules parse(String json) throws Exception {
             Map<String, Object> map = PluginHost.JSON.readValue(json, Map.class);
             for (String key : map.keySet()) {
-                if (!Set.of("components", "languages", "beans", "calls", "max_definitions", "max_bytes")
-                        .contains(key)) {
-                    throw new IllegalArgumentException("written routes: unknown key " + key);
-                }
+                if (!KEYS.contains(key)) throw new IllegalArgumentException("written routes: unknown key " + key);
             }
             return new Rules(
                     names(map, "components", Set.of()),
@@ -124,7 +138,30 @@ final class WrittenGuard {
                     names(map, "beans", Set.of()),
                     names(map, "calls", Set.of()),
                     number(map, "max_definitions", 200),
-                    number(map, "max_bytes", 64 * 1024));
+                    number(map, "max_bytes", 64 * 1024),
+                    names(map, "bean_types", Set.of()),
+                    names(map, "jdbc_urls", Set.of()).stream().sorted().map(Rules::glob).toList(),
+                    number(map, "max_pool_size", 5),
+                    number(map, "bean_idle_seconds", 600));
+        }
+
+        /** These rules with the document's own beans among the ones its URIs may name. */
+        Rules withBeans(Set<String> written) {
+            if (written.isEmpty()) return this;
+            Set<String> all = new java.util.HashSet<>(beans);
+            all.addAll(written);
+            return new Rules(components, languages, Set.copyOf(all), calls, maxDefinitions, maxBytes, beanTypes,
+                    jdbcUrls, maxPoolSize, beanIdleSeconds);
+        }
+
+        // A jdbc_urls pattern: * is any run of characters but ; and
+        // whitespace, the rest literal. A driver reads ;name=value after the
+        // address as connection properties (serverName among them), so a *
+        // never stretches over one: each property a step may set is written
+        // in the pattern.
+        private static Pattern glob(String pattern) {
+            return Pattern.compile(java.util.Arrays.stream(pattern.split("\\*", -1))
+                    .map(Pattern::quote).collect(java.util.stream.Collectors.joining("[^;\\s]*")));
         }
 
         private static Set<String> names(Map<String, Object> map, String key, Set<String> fallback) {
@@ -165,11 +202,13 @@ final class WrittenGuard {
 
     private static final Set<String> ROUTE_KEYS = Set.of("id", "description", "from");
     private static final Set<String> FROM_KEYS = Set.of("uri", "steps");
+    private static final Set<String> BEAN_KEYS = Set.of("name", "type", "properties");
 
     // A route's name and an id the proxy may write: the direct name a step
     // names as its entry.
     static final Pattern NAME = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}");
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{(.*?)}}");
+    /** A {@code {{…}}} placeholder, its key in group 1. */
+    static final Pattern PLACEHOLDER = Pattern.compile("\\{\\{(.*?)}}");
     private static final Pattern PLACEHOLDER_KEY = Pattern.compile("(?:secret\\.)?[A-Z0-9_]+");
     private static final Pattern SCHEME = Pattern.compile("([a-z][a-z0-9+.-]*):.*", Pattern.DOTALL);
     private static final Pattern BEAN_OPTION = Pattern.compile("=\\s*#([^&]*)");
@@ -195,11 +234,34 @@ final class WrittenGuard {
 
     private WrittenGuard() {}
 
-    /** The checks on the text, before Camel reads it: size, placeholders, structure. */
-    static void text(String text, Map<String, String> values, Rules rules) throws Refused {
+    /**
+     * The checks on the text, before Camel reads it: size, placeholders,
+     * structure. Returns the document's beans and the text Camel may read.
+     */
+    static Parsed text(String text, Map<String, String> values, Rules rules) throws Refused {
         size(text, rules);
         placeholders(text, values);
-        structure(text);
+        return structure(text);
+    }
+
+    /**
+     * A bean a document defines: its {@code name}, {@code type} and {@code
+     * properties} as written (placeholders unresolved), and the line of its
+     * entry.
+     */
+    record BeanSpec(String name, String type, Map<String, String> properties, Integer line) {}
+
+    /**
+     * A document split for Camel: its beans, and the text with the lines of
+     * its {@code beans:} entry blanked, which Camel reads with every route
+     * on the line it was written on.
+     */
+    record Parsed(List<BeanSpec> beans, String routes) {
+        Set<String> beanNames() {
+            Set<String> names = new java.util.LinkedHashSet<>();
+            for (BeanSpec bean : beans) names.add(bean.name());
+            return names;
+        }
     }
 
     /** The size limit, {@code max_bytes}. */
@@ -245,11 +307,17 @@ final class WrittenGuard {
 
     // snakeyaml-engine builds plain maps and lists, never a class of the
     // document's choosing; aliases are capped by its defaults.
-    /** What the text may hold besides route: entries (no beans, templates, rests …). */
-    static void structure(String text) throws Refused {
-        Object document;
+    /**
+     * What the text may hold: route: entries, and one beans: entry (no
+     * templates, rests …). The beans: entry is read here, as YAML, and its
+     * lines blanked in the text Camel reads, since Camel would create its
+     * beans while loading it.
+     */
+    static Parsed structure(String text) throws Refused {
+        LoadSettings settings = LoadSettings.builder().setLabel("routes").build();
+        Node document;
         try {
-            document = new Load(LoadSettings.builder().setLabel("routes").build()).loadFromString(text);
+            document = new Compose(settings).composeString(text).orElse(null);
         } catch (MarkedYamlEngineException e) {
             var mark = e.getProblemMark().orElse(null);
             throw new Refused("the routes are not YAML: " + e.getProblem(),
@@ -257,34 +325,141 @@ final class WrittenGuard {
         } catch (YamlEngineException e) {
             throw new Refused("the routes are not YAML: " + e.getMessage());
         }
-        if (!(document instanceof List<?> entries) || entries.isEmpty()) {
+        if (!(document instanceof SequenceNode entries) || entries.getValue().isEmpty()) {
             throw new Refused("the routes are a YAML list of route: entries");
         }
+        List<BeanSpec> beans = null;
+        String routes = text;
         int index = 0;
-        for (Object entry : entries) {
+        for (Node entry : entries.getValue()) {
             index++;
-            if (!(entry instanceof Map<?, ?> map) || map.size() != 1 || !map.containsKey("route")) {
-                String what = entry instanceof Map<?, ?> map && !map.isEmpty()
-                        ? String.valueOf(map.keySet().iterator().next()) : "an entry that is not route:";
-                throw new Refused("entry " + index + ": a written route document holds route: entries only, not "
-                        + what);
+            Integer line = line(entry);
+            String key = entry instanceof MappingNode map && map.getValue().size() == 1
+                    ? scalar(map.getValue().get(0).getKeyNode()) : null;
+            if ("beans".equals(key)) {
+                if (beans != null) throw new Refused("entry " + index + ": a document holds one beans: entry", line, null);
+                beans = beans(((MappingNode) entry).getValue().get(0).getValueNode(), line);
+                routes = blank(routes, entry);
+                continue;
             }
-            if (!(map.get("route") instanceof Map<?, ?> route)) {
-                throw new Refused("entry " + index + ": route: is a map");
+            if (!"route".equals(key)) {
+                String what = entry instanceof MappingNode map && !map.getValue().isEmpty()
+                        ? String.valueOf(scalar(map.getValue().get(0).getKeyNode())) : "an entry that is not route:";
+                throw new Refused("entry " + index + ": a written route document holds route: entries and one "
+                        + "beans: entry only, not " + what, line, null);
             }
-            keys("route " + index, route, ROUTE_KEYS);
-            if (!(route.get("from") instanceof Map<?, ?> from)) {
-                throw new Refused("route " + index + ": from: is a map with uri and steps");
+            Node route = ((MappingNode) entry).getValue().get(0).getValueNode();
+            if (!(route instanceof MappingNode routeMap)) throw new Refused("entry " + index + ": route: is a map", line, null);
+            keys("route " + index, routeMap, ROUTE_KEYS);
+            Node from = value(routeMap, "from");
+            if (!(from instanceof MappingNode fromMap)) {
+                throw new Refused("route " + index + ": from: is a map with uri and steps", line, null);
             }
-            keys("route " + index + " from", from, FROM_KEYS);
+            keys("route " + index + " from", fromMap, FROM_KEYS);
         }
+        return new Parsed(beans == null ? List.of() : List.copyOf(beans), routes);
     }
 
-    private static void keys(String where, Map<?, ?> map, Set<String> allowed) throws Refused {
-        for (Object key : map.keySet()) {
-            if (!allowed.contains(String.valueOf(key))) {
+    // A beans: entry's list: each bean a map of name, type and properties,
+    // a property's value one scalar.
+    private static List<BeanSpec> beans(Node node, Integer entryLine) throws Refused {
+        if (!(node instanceof SequenceNode list) || list.getValue().isEmpty()) {
+            throw new Refused("beans: is a list of beans, each with name, type and properties", entryLine, null);
+        }
+        List<BeanSpec> beans = new ArrayList<>();
+        Set<String> seen = new java.util.HashSet<>();
+        for (Node item : list.getValue()) {
+            Integer line = line(item);
+            if (!(item instanceof MappingNode bean)) {
+                throw new Refused("a bean is a map with name, type and properties", line, null);
+            }
+            keys("a bean", bean, BEAN_KEYS);
+            String name = scalar(value(bean, "name"));
+            String type = scalar(value(bean, "type"));
+            if (name == null || !BEAN_NAME.matcher(name).matches()) {
+                throw new Refused("a bean's name is a letter, then letters, digits and _ (" + name + ")", line, null);
+            }
+            if (!seen.add(name)) throw new Refused("two beans are named " + name, line, null);
+            if (type == null) throw new Refused("the bean " + name + " has no type", line, null);
+            Map<String, String> properties = new LinkedHashMap<>();
+            Node props = value(bean, "properties");
+            if (props != null && !(props instanceof MappingNode)) {
+                throw new Refused("the bean " + name + "'s properties: is a map", line(props), null);
+            }
+            if (props instanceof MappingNode map) {
+                for (NodeTuple tuple : map.getValue()) {
+                    String key = scalar(tuple.getKeyNode());
+                    String value = scalar(tuple.getValueNode());
+                    if (key == null || value == null) {
+                        throw new Refused("the bean " + name + "'s property " + key + " is one value",
+                                line(tuple.getKeyNode()), null);
+                    }
+                    properties.put(key, value);
+                }
+            }
+            beans.add(new BeanSpec(name, type, properties, line));
+        }
+        return beans;
+    }
+
+    /** A bean's name, as {@code #name} in an endpoint's options names it. */
+    static final Pattern BEAN_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9_]{0,63}");
+
+    // The text with the lines of `entry` blanked: from its dash to the last
+    // value in it. Refused unless it is a block entry on lines of its own.
+    private static String blank(String text, Node entry) throws Refused {
+        String[] lines = text.split("\n", -1);
+        Mark start = entry.getStartMark().orElse(null);
+        int last = lastLine(entry);
+        if (start == null || last < 0) throw new Refused("the beans: entry could not be placed", null, null);
+        String before = lines[start.getLine()].substring(0, Math.min(start.getColumn(), lines[start.getLine()].length()));
+        if (!before.matches("\\s*-\\s*")) {
+            throw new Refused("write beans: as a block entry of the list, \"- beans:\" on a line of its own",
+                    start.getLine() + 1, null);
+        }
+        for (int i = start.getLine(); i <= last; i++) lines[i] = "";
+        return String.join("\n", lines);
+    }
+
+    // The 0-based line of the last scalar under `node`, -1 for none.
+    private static int lastLine(Node node) {
+        if (node instanceof ScalarNode scalar) {
+            // A block scalar (| or >) ends at column 0 of the line after it.
+            return scalar.getEndMark()
+                    .map(end -> end.getColumn() == 0 && end.getLine() > 0 ? end.getLine() - 1 : end.getLine())
+                    .orElse(-1);
+        }
+        int last = -1;
+        if (node instanceof SequenceNode list) for (Node item : list.getValue()) last = Math.max(last, lastLine(item));
+        if (node instanceof MappingNode map) {
+            for (NodeTuple tuple : map.getValue()) {
+                last = Math.max(last, Math.max(lastLine(tuple.getKeyNode()), lastLine(tuple.getValueNode())));
+            }
+        }
+        return last;
+    }
+
+    private static Integer line(Node node) {
+        return node == null ? null : node.getStartMark().map(m -> m.getLine() + 1).orElse(null);
+    }
+
+    // A scalar's text; null for a null, a list or a map.
+    private static String scalar(Node node) {
+        if (!(node instanceof ScalarNode scalar) || scalar.getTag().equals(Tag.NULL)) return null;
+        return scalar.getValue();
+    }
+
+    private static Node value(MappingNode map, String key) {
+        for (NodeTuple tuple : map.getValue()) if (key.equals(scalar(tuple.getKeyNode()))) return tuple.getValueNode();
+        return null;
+    }
+
+    private static void keys(String where, MappingNode map, Set<String> allowed) throws Refused {
+        for (NodeTuple tuple : map.getValue()) {
+            String key = scalar(tuple.getKeyNode());
+            if (key == null || !allowed.contains(key)) {
                 throw new Refused(where + ": " + key + " is not allowed in a written route (only "
-                        + String.join(", ", allowed.stream().sorted().toList()) + ")");
+                        + String.join(", ", allowed.stream().sorted().toList()) + ")", line(tuple.getKeyNode()), null);
             }
         }
     }
@@ -439,9 +614,12 @@ final class WrittenGuard {
         }
         Matcher bean = BEAN_OPTION.matcher(uri);
         while (bean.find()) {
-            String ref = bean.group(1).trim();
+            // As written, untrimmed: the name must be what WrittenRoutes
+            // rewrites and Camel looks up, character for character.
+            String ref = bean.group(1);
             String name = ref.startsWith("bean:") ? ref.substring("bean:".length()) : ref;
-            if (name.contains(":") || name.contains("(") || !rules.beans().contains(name)) {
+            if (name.contains(":") || name.contains("(") || name.chars().anyMatch(Character::isWhitespace)
+                    || !rules.beans().contains(name)) {
                 throw new Refused(where + ": #" + ref + " is not a bean a written route may use (allowed: "
                         + String.join(", ", rules.beans().stream().sorted().toList()) + ")");
             }

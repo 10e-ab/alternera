@@ -225,9 +225,12 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       assert refused(route("- process:\n    ref: anything")) =~ "the step process is not allowed"
     end
 
-    test "a bean, and a #bean reference it does not list" do
+    test "a bean on a host with no bean_types, and a #bean reference it does not list" do
       assert refused("- beans:\n    - name: x\n      type: java.util.ArrayList\n" <> @lookup) =~
-               "route: entries only"
+               "this host takes no beans written in a step"
+
+      assert refused("- rest:\n    path: /x\n" <> @lookup) =~
+               "route: entries and one beans: entry only, not rest"
 
       assert refused(route(~s(- to: "log:x?exchangeFormatter=#formatter"))) =~
                "#formatter is not a bean"
@@ -371,7 +374,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
                Step.check(Camel.step(), settings(text), "tenant-1")
     end
 
-    test "a document with beans is refused before Camel reads it, its placeholders listed too" do
+    test "a document's beans are read as YAML, never by Camel, and checked beside its placeholders" do
       text = """
       - beans:
           - name: probe
@@ -385,13 +388,11 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
               - log: hi
       """
 
-      assert {:ok, %{"diagnostics" => diagnostics, "routes" => [], "inputs" => inputs}} =
-               check(text)
+      assert {:ok, %{"diagnostics" => diagnostics, "routes" => ["main"]}} = check(text)
 
       assert [placeholder, beans] = Enum.map(diagnostics, & &1["message"])
       assert placeholder =~ "{{mssql.password}} is not a variable"
-      assert beans =~ "route: entries only, not beans"
-      assert inputs == %{}
+      assert beans =~ "this host takes no beans written in a step"
     end
 
     # Camel reads a document whose placeholders the guard refused, for its

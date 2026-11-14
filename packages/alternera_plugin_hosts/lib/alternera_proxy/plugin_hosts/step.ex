@@ -1625,7 +1625,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
         # variables and secrets it reads (`Plugin.Secret.values/4`).
         reveal: true,
         description:
-          "The #{step.op_noun}s written here, as a YAML document of route: entries, when the step does not call one of the host's own. The #{step.op_key} setting then names the entry: a route of the document whose from is direct:<#{step.op_key}>. Needs a host whose entry has written_routes, whose rules say which components, languages, beans and host routes the document may use. The routes read the tenant's variables and secrets as {{NAME}} and {{secret.NAME}}: their values go to the host beside the text, which Camel resolves them in, and no other {{…}} is allowed."
+          "The #{step.op_noun}s written here, as a YAML document of route: entries, when the step does not call one of the host's own. The #{step.op_key} setting then names the entry: a route of the document whose from is direct:<#{step.op_key}>. Needs a host whose entry has written_routes, whose rules say which components, languages, beans and host routes the document may use. One beans: entry may define connections the routes name as #name (each a name, a type the host lists and its properties), shared with every step that defines the same one. The routes read the tenant's variables and secrets as {{NAME}} and {{secret.NAME}}: their values go to the host beside the text, which Camel resolves them in, and no other {{…}} is allowed."
       }
     ]
   end

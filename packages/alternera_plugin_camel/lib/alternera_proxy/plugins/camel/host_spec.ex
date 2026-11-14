@@ -22,7 +22,9 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   `:jvm_args`, `:env` and `:log_path`, and `:written_routes`, the rules
   for routes the proxy writes (a map of `components`, `languages`, `beans`
   and `calls`, lists of names, and `max_definitions` and `max_bytes`,
-  integers), passed as `--written-routes <json>`. `native: true` runs the GraalVM
+  integers; for the beans a document defines, `bean_types`, class names,
+  `jdbc_urls`, patterns with `*`, and `max_pool_size` and
+  `bean_idle_seconds`, integers), passed as `--written-routes <json>`. `native: true` runs the GraalVM
   native image `target/plugin-host` instead of a JVM (`:java`,
   `:jvm_args` and `:classpath` then do not apply: the image holds what
   its build had, see the README's build profiles).

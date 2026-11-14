@@ -1425,7 +1425,8 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
           </ul>
           <p id={"#{@prefix}-definition-note"} class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
             A YAML document of <code class="font-mono">route:</code>
-            entries. The host's rules say which components, languages, beans and host {@editor.step.op_noun}s it may use.
+            entries, and one <code class="font-mono">beans:</code>
+            entry for connections the routes name as <code class="font-mono">#name</code>. The host's rules say which components, languages, beans, bean types and host {@editor.step.op_noun}s it may use.
           </p>
           <.callout
             :if={@host && not @takes_written?}

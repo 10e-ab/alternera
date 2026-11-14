@@ -269,11 +269,17 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
         # The editor's Reload, and a reload whenever a route file changes.
         reload: :watch,
         # Steps may hold routes of their own ("written here") that query
-        # the erp data source and call the customer routes.
+        # the erp data source and call the customer routes, and may define
+        # pools of their own to the local SQL Server container.
         written_routes: %{
           components: ["sql", "sql-stored", "log"],
           beans: ["erp"],
-          calls: ["customer.lookup", "customer.by_tier"]
+          calls: ["customer.lookup", "customer.by_tier"],
+          bean_types: ["com.zaxxer.hikari.HikariDataSource"],
+          jdbc_urls: [
+            "jdbc:sqlserver://localhost:14330;database=*;encrypt=true;trustServerCertificate=true"
+          ],
+          max_pool_size: 2
         },
         tenants: :all
       }
