@@ -50,7 +50,9 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   A callee runs in the loop's one phase: the steps of that phase, and those
   that run in any (Return, Fail, Respond, and the steps that read no body
   and write only variables). A head-phase loop therefore does not run the
-  callee's body steps, nor a body-phase loop its head steps.
+  callee's body steps, nor a body-phase loop its head steps. A Choice or a
+  cache container that would wait for the body (one after a Call or a body
+  step; a key that reads the body) is decided in the loop's phase too.
 
   A loop with `"steps"` beside its settings, and no `pipeline_id`, runs
   those steps instead of a pipeline: they are its callee, prepared as a

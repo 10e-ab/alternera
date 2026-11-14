@@ -195,6 +195,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   require Body
 
+  # A frame of an iteration: a For each's, or an Async step's run in place
+  # (`for_each_item/5`, `async_in_place/3`), which walks its callee in one
+  # phase only.
+  defguardp iteration?(frame)
+            when is_map_key(frame, :iteration?) and :erlang.map_get(:iteration?, frame) == true
+
   @default_timeout_ms 10_000
   @default_deadline_ms 10_000
   @max_timeout_ms 600_000
@@ -3741,9 +3747,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: {:cont, record_container(frame, node, :disabled, %{})}
 
   # The head phase passes a choice that waits for the body without deciding
-  # it or entering a branch; a catch decides at once, in its one phase.
+  # it or entering a branch. A catch decides at once, in its one phase, and
+  # so does an iteration (a For each's, an Async step's run in place), which
+  # runs its callee in one phase only (`for_each_item/5`): passed over there,
+  # the choice would never be decided and its steps would never run. (An
+  # inline For each's choices never wait: `Prepare.prepare_choice/4`. A
+  # called pipeline's are prepared on their own, and wait.)
   defp visit_choice(%{waits?: true} = _node, %{handler?: false} = frame)
-       when frame.phase in [:request, :response],
+       when frame.phase in [:request, :response] and not iteration?(frame),
        do: {:cont, frame}
 
   defp visit_choice(node, frame) do
@@ -3904,8 +3915,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp visit_cache(%{disabled: true} = node, frame),
     do: {:cont, record_container(frame, node, :disabled, %{})}
 
+  # A container whose key reads the body waits for it as a choice does
+  # (`visit_choice/2`), and is decided at once in an iteration too. There
+  # an iteration of a head phase has no body: the key does not resolve, so
+  # the container is bypassed (`key_unresolved`) and its steps run, which
+  # passing it over would never do.
   defp visit_cache(%{waits?: true} = _node, %{handler?: false} = frame)
-       when frame.phase in [:request, :response],
+       when frame.phase in [:request, :response] and not iteration?(frame),
        do: {:cont, frame}
 
   defp visit_cache(node, frame) do
@@ -4596,7 +4612,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       # A For each runs its callee in one phase (`for_each_item/5`), so the
       # Return, Fail and variable steps run in that one.
-      Map.get(frame, :iteration?) == true and phase_free?(step) ->
+      iteration?(frame) and phase_free?(step) ->
         step_context(step, phase, frame)
 
       # A called pipeline's phase-neutral step runs in the first phase its
@@ -7053,7 +7069,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # inputs as values, no variables, and a request of its own, a GET of
   # `AsyncRun.url/2` with no headers, in its head phase. Its steps of that
   # phase run, an inline scope's all of them; a called pipeline's After and
-  # body steps do not. What it does to the message is dropped, and its
+  # body steps do not. A choice or cache container that waits for the body
+  # is decided in that head phase (`visit_choice/2`), where the live run, an
+  # exchange walked phase by phase, decides it in the body phase: a body
+  # step inside one runs live and not here, so a dry run shows a choice's
+  # head and neutral steps only. What it does to the message is dropped, and its
   # failure is recorded under the step (`run_error` in the summary) without
   # failing it. Its outcomes are the step's `calls`. Neither a proxy user
   # nor a slot is needed: no call is made as anyone.

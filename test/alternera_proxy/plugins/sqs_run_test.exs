@@ -134,4 +134,94 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
     assert [%{"message_id" => "m-1", "json" => %{"id" => 7}}] =
              result.message.pipeline_vars["msgs"]
   end
+
+  # Finding F39 of the alternera-store demo: a Call counts as a body step, so
+  # the Choice after it waits for the body, and a For each item, which runs
+  # one phase, passed it over: the delete in it never ran, with no error.
+  test "a delete in a Choice after a Call runs for every element of a For each",
+       %{tenant: tenant} do
+    work = %{
+      id: "work",
+      name: "work",
+      tenant_id: tenant.id,
+      enabled: true,
+      before: [],
+      implementation: [%{"id" => "ok", "plugin" => "return", "settings" => %{"value" => "ok"}}],
+      after: [],
+      on_error: []
+    }
+
+    :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, [work]})
+    on_exit(fn -> :ets.delete(:pipelines_cache, {tenant.id, :pipelines}) end)
+
+    delete = %{
+      "plugin" => "sqs",
+      "id" => "del",
+      "settings" => %{
+        "operation" => "delete",
+        "queue_url" => @queue,
+        "proxy_user_id" => @user,
+        "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
+        "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}",
+        "receipt_handle" => "${input.item.receipt_handle}"
+      }
+    }
+
+    loop = %{
+      "id" => "settle-each",
+      "type" => "for_each",
+      "settings" => %{"each" => %{"in" => "vars", "name" => "msgs"}},
+      "steps" => [
+        %{"id" => "post", "plugin" => "call", "settings" => %{"pipeline_id" => "work"}},
+        %{
+          "id" => "settle",
+          "type" => "choice",
+          "branches" => [
+            %{
+              "when" => [%{"type" => "method", "operator" => "equals", "value" => "GET"}],
+              "steps" => [delete]
+            }
+          ]
+        }
+      ]
+    }
+
+    messages = %{
+      "id" => "msgs",
+      "plugin" => "set",
+      "settings" => %{
+        "values" => [
+          %{
+            "to" => %{"in" => "vars", "name" => "msgs"},
+            "value" => [
+              %{"receipt_handle" => "h-1"},
+              %{"receipt_handle" => "h-2"},
+              %{"receipt_handle" => "h-3"}
+            ]
+          }
+        ]
+      }
+    }
+
+    identity = %{tenant_id: tenant.id, pipeline_id: "p", pipeline_name: "r"}
+
+    pipeline =
+      Map.merge(
+        %{id: "p", name: "r", tenant_id: tenant.id},
+        Runner.prepare(%{on_receive: [messages, loop]}, identity)
+      )
+
+    assert %Runner.Result{status: :cont} = Runner.run_request(pipeline, request(tenant))
+
+    handles =
+      for _ <- 1..3 do
+        assert_receive {:called, call}
+        headers = Map.new(call.headers, fn {name, value} -> {String.downcase(name), value} end)
+        assert headers["x-amz-target"] == "AmazonSQS.DeleteMessage"
+        Jason.decode!(IO.iodata_to_binary(call.body))["ReceiptHandle"]
+      end
+
+    assert handles == ["h-1", "h-2", "h-3"]
+    refute_receive {:called, _call}
+  end
 end

@@ -212,6 +212,109 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
     assert warning =~ "deep"
   end
 
+  # A Call counts as a body step, so the Choice after it waits for the body;
+  # an iteration decides it in its one phase (`Runner`'s `visit_choice/2`),
+  # so a phase-neutral step in it runs, and only a body step is named in a
+  # loop of the head. (A step of the head alone is refused there on save.)
+  test "inside a Choice after a Call, only a step of the other phase is named",
+       %{tenant_id: t} do
+    choice = %{
+      "id" => "settle",
+      "type" => "choice",
+      "branches" => [
+        %{
+          "when" => [%{"type" => "method", "operator" => "equals", "value" => "GET"}],
+          "steps" => [to_var("note"), body("read-body")]
+        }
+      ]
+    }
+
+    work = callee(t, [returns()], "example · work")
+    call = %{"id" => "post", "plugin" => "call", "settings" => %{"pipeline_id" => work.id}}
+    pipeline = callee(t, [call, choice, returns()])
+
+    assert [warning] = t |> save(loop(pipeline.id, @var)) |> skip_warnings()
+    assert warning =~ "steps read-body do not run"
+  end
+
+  describe "a cache keyed on the body" do
+    defp keyed(key),
+      do: %{
+        "id" => "memo",
+        "type" => "around",
+        "plugin" => "response_cache",
+        "settings" => %{"key" => key},
+        "steps" => [to_var("note")]
+      }
+
+    defp inline_loop(each, steps),
+      do: %{
+        "id" => "loop",
+        "type" => "for_each",
+        "settings" => %{"each" => each},
+        "steps" => steps ++ [returns()]
+      }
+
+    test "in a loop of the head warns that it never caches", %{tenant_id: t} do
+      assert [warning] =
+               t |> save(inline_loop(@var, [keyed("${body}")])) |> skip_warnings()
+
+      assert warning =~ "request head phase, which has no body"
+      assert warning =~ "caches memo key on the body and never cache"
+    end
+
+    test "in a called pipeline's loop of the head warns too", %{tenant_id: t} do
+      pipeline = callee(t, [keyed("${body.a}"), returns()])
+
+      assert [warning] = t |> save(loop(pipeline.id, @var)) |> skip_warnings()
+      assert warning =~ "caches memo key on the body"
+    end
+
+    test "not in a loop over the body, nor for a key of the head", %{tenant_id: t} do
+      assert [] = t |> save(inline_loop(@body, [keyed("${body}")])) |> skip_warnings()
+      assert [] = t |> save(inline_loop(@var, [keyed("${path}")])) |> skip_warnings()
+    end
+  end
+
+  # An inline loop's steps run in its one phase, so nothing in them waits
+  # for the body (`Runner.Prepare`): a head step in a Choice after a Call is
+  # not stranded, and the save takes it, where outside a loop it is refused.
+  test "an inline loop takes a head step in a Choice after a Call", %{tenant_id: t} do
+    work = callee(t, [returns()], "example · work")
+    call = %{"id" => "post", "plugin" => "call", "settings" => %{"pipeline_id" => work.id}}
+
+    choice = %{
+      "id" => "settle",
+      "type" => "choice",
+      "branches" => [
+        %{
+          "when" => [%{"type" => "method", "operator" => "equals", "value" => "GET"}],
+          "steps" => [set("head")]
+        }
+      ]
+    }
+
+    stranded? = fn result -> Enum.any?(result.errors, &(&1.message =~ "waits for the body")) end
+
+    looped = save(t, inline_loop(@var, [call, choice]))
+    refute stranded?.(looped)
+    assert [] = skip_warnings(looped)
+
+    assert stranded?.(save_plain(t, [call, choice]))
+  end
+
+  defp save_plain(t, steps),
+    do:
+      Validation.validate(
+        %{
+          name: "example · plain",
+          host_pattern: "api.example.com",
+          before: steps,
+          implementation: [@continue]
+        },
+        tenant_id: t
+      )
+
   test "an import is not checked", %{tenant_id: t} do
     pipeline = callee(t, [set("head"), returns()])
 
