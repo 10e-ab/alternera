@@ -6,7 +6,9 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
+  alias AlterneraProxy.Plugin.Provisional.ResponseCache
   alias AlterneraProxy.Plugin.Template
 
   @hints %{
@@ -165,7 +167,7 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
         )
 
       assert default["value"] ==
-               AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
+               ResponseCache.default_key()
 
       assert default["literal"]
       assert default["label"] =~ "full URL"
@@ -198,7 +200,7 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
       [_default | refs] = Jason.decode!(json)
 
       for %{"value" => value} <- refs do
-        assert AlterneraProxy.Pipelines.Store.CacheKey.error("k ${#{value}}") == nil, value
+        assert CacheKey.error("k ${#{value}}") == nil, value
       end
     end
   end

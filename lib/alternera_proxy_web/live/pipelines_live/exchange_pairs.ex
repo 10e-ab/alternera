@@ -253,12 +253,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
     old_ids = Map.new(old.openers)
     new_refs = MapSet.new(new.openers, &elem(&1, 0))
 
-    renames =
-      for {ref, id} <- new.openers,
-          {:ok, was} <- [Map.fetch(old_ids, ref)],
-          was != id,
-          into: %{},
-          do: {was, id}
+    renames = renamed_ids(new.openers, old_ids)
 
     new_after_refs = MapSet.new(new.after, &elem(&1, 0))
 
@@ -305,12 +300,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
     # An opener new to the tree, or one whose id was blank, gets a Close
     # when none closes it.
-    missing =
-      for {ref, id} <- remaining,
-          id != "",
-          Map.get(old_ids, ref, "") == "",
-          not Enum.any?(after_list, &(elem(&1, 1) == id)),
-          do: id
+    missing = unclosed_new_openers(remaining, old_ids, after_list)
 
     positions = remaining_ids |> Enum.with_index() |> Map.new()
     after_list = Enum.reduce(missing, after_list, &insert_close(&2, &1, positions))
@@ -320,6 +310,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
       retarget: retarget,
       after: after_list |> mirror_order(remaining_ids) |> Enum.map(&elem(&1, 0))
     }
+  end
+
+  # The openers whose id changed in the edit, old id => new id.
+  defp renamed_ids(new_openers, old_ids) do
+    for {ref, id} <- new_openers,
+        {:ok, was} <- [Map.fetch(old_ids, ref)],
+        was != id,
+        into: %{},
+        do: {was, id}
+  end
+
+  # The ids of the openers new to the tree (or whose id was blank) that no
+  # Close in `after_list` closes.
+  defp unclosed_new_openers(remaining, old_ids, after_list) do
+    for {ref, id} <- remaining,
+        id != "",
+        Map.get(old_ids, ref, "") == "",
+        not Enum.any?(after_list, &(elem(&1, 1) == id)),
+        do: id
   end
 
   @doc "Whether `plan/2` changes nothing."
@@ -497,50 +506,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
           node.kind == :step and close?(node.plugin),
           do: {node, index}
 
-    close_at? = fn index ->
-      case Enum.at(after_nodes, index) do
-        %{kind: :step, plugin: plugin} -> close?(plugin)
-        _other -> false
-      end
+    Map.merge(opener_entries(openers, closes), close_entries(closes, openers, after_nodes))
+  end
+
+  defp opener_entries(openers, closes) do
+    for node <- openers, id = typed_id(node), into: %{} do
+      partner =
+        Enum.find_value(closes, fn {close, _index} ->
+          close_of(close.settings) == id && id != "" && close.key
+        end)
+
+      {node.key,
+       %{
+         role: :opener,
+         id: id,
+         kind: node.plugin,
+         on_refusal: on_refusal(node.settings),
+         partner: partner,
+         up?: true,
+         down?: true
+       }}
     end
+  end
 
-    opener_entries =
-      for node <- openers, id = typed_id(node), into: %{} do
-        partner =
-          Enum.find_value(closes, fn {close, _index} ->
-            close_of(close.settings) == id && id != "" && close.key
-          end)
+  defp close_entries(closes, openers, after_nodes) do
+    for {node, index} <- closes, into: %{} do
+      of = close_of(node.settings)
+      opener = Enum.find(openers, &(of != "" and typed_id(&1) == of))
 
-        {node.key,
-         %{
-           role: :opener,
-           id: id,
-           kind: node.plugin,
-           on_refusal: on_refusal(node.settings),
-           partner: partner,
-           up?: true,
-           down?: true
-         }}
-      end
+      {node.key,
+       %{
+         role: :close,
+         id: of,
+         kind: opener && opener.plugin,
+         on_refusal: on_refusal(opener && opener.settings),
+         partner: opener && opener.key,
+         up?: index > 0 and not close_at?(after_nodes, index - 1),
+         down?: index < length(after_nodes) - 1 and not close_at?(after_nodes, index + 1)
+       }}
+    end
+  end
 
-    close_entries =
-      for {node, index} <- closes, into: %{} do
-        of = close_of(node.settings)
-        opener = Enum.find(openers, &(of != "" and typed_id(&1) == of))
-
-        {node.key,
-         %{
-           role: :close,
-           id: of,
-           kind: opener && opener.plugin,
-           on_refusal: on_refusal(opener && opener.settings),
-           partner: opener && opener.key,
-           up?: index > 0 and not close_at?.(index - 1),
-           down?: index < length(after_nodes) - 1 and not close_at?.(index + 1)
-         }}
-      end
-
-    Map.merge(opener_entries, close_entries)
+  defp close_at?(after_nodes, index) do
+    case Enum.at(after_nodes, index) do
+      %{kind: :step, plugin: plugin} -> close?(plugin)
+      _other -> false
+    end
   end
 
   # ── the draft's document (flow canvas) ────────────────────────────────

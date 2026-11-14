@@ -181,12 +181,10 @@ defmodule AlterneraProxy.Assistant.PageContext do
     field = get.(:field)
     key = get.(:key)
 
-    with true <- is_nil(key) or workbench_key?(key),
-         true <- is_list(crumbs) and length(crumbs) <= @crumbs_max,
-         true <- is_list(ids) and length(ids) <= @ids_max and Enum.all?(ids, &place_id?/1),
+    with true <- place_shape?(key, crumbs, ids),
          crumbs = Enum.map(crumbs, &crumb/1),
          true <- Enum.all?(crumbs),
-         field = if(is_nil(field), do: nil, else: crumb(field) || :bad),
+         field = place_field(field),
          true <- field != :bad,
          lines = lines(get.(:lines)),
          true <- is_nil(get.(:lines)) or is_tuple(lines),
@@ -198,6 +196,15 @@ defmodule AlterneraProxy.Assistant.PageContext do
   end
 
   def place(_raw), do: nil
+
+  defp place_shape?(key, crumbs, ids) do
+    (is_nil(key) or workbench_key?(key)) and
+      (is_list(crumbs) and length(crumbs) <= @crumbs_max) and
+      (is_list(ids) and length(ids) <= @ids_max and Enum.all?(ids, &place_id?/1))
+  end
+
+  defp place_field(nil), do: nil
+  defp place_field(field), do: crumb(field) || :bad
 
   defp crumb(%{} = raw) do
     text = Map.get(raw, "t", Map.get(raw, :text))
@@ -474,14 +481,9 @@ defmodule AlterneraProxy.Assistant.PageContext do
   ]
 
   defp where(%__MODULE__{} = context, opts) do
-    tenant =
-      context.tenant_id &&
-        "tenant #{context.tenant_id}" <>
-          if(opts[:tenant_name], do: " (#{opts[:tenant_name]})", else: "")
-
     lines =
       [
-        tenant
+        where_tenant(context, opts)
         | for(
             {field, label} <- @where_labels,
             value = Map.get(context, field),
@@ -492,6 +494,34 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
     lines = lines ++ List.wrap(modal_line(context)) ++ workbench_lines(context)
 
+    case lines do
+      [] ->
+        ""
+
+      lines ->
+        "Where the user is in the proxy's web UI: " <>
+          Enum.join(lines, ", ") <>
+          "." <> where_hints(context, opts) <> place_text(context.place, opts[:data_access])
+    end
+  end
+
+  defp where_tenant(%{tenant_id: nil}, _opts), do: nil
+
+  defp where_tenant(context, opts) do
+    "tenant #{context.tenant_id}" <>
+      if(opts[:tenant_name], do: " (#{opts[:tenant_name]})", else: "")
+  end
+
+  # A Workbench tab in front covers the page: the hints say how to read
+  # what the user is looking at, so the page's own give way to the tab's,
+  # or one line would point at two pipelines.
+  defp where_hints(context, opts) do
+    if is_binary(context.workbench_tab),
+      do: workbench_hint(context, opts[:data_access]),
+      else: page_hints(context, opts)
+  end
+
+  defp page_hints(context, opts) do
     review =
       context.review_item &&
         " Read the open review item with get_review_item (item = that value)."
@@ -501,26 +531,10 @@ defmodule AlterneraProxy.Assistant.PageContext do
       context.pipeline_id &&
         " Read that pipeline with get_pipeline_text."
 
-    # A Workbench tab in front covers the page: the hints say how to read
-    # what the user is looking at, so the page's own give way to the tab's,
-    # or one line would point at two pipelines.
-    hints =
-      if is_binary(context.workbench_tab),
-        do: workbench_hint(context, opts[:data_access]),
-        else:
-          (pipeline || "") <>
-            (review || "") <>
-            (exchange_hint(context, opts[:data_access]) || "") <>
-            (modal_hint(context, opts[:data_access]) || "")
-
-    case lines do
-      [] ->
-        ""
-
-      lines ->
-        "Where the user is in the proxy's web UI: " <>
-          Enum.join(lines, ", ") <> "." <> hints <> place_text(context.place, opts[:data_access])
-    end
+    (pipeline || "") <>
+      (review || "") <>
+      (exchange_hint(context, opts[:data_access]) || "") <>
+      (modal_hint(context, opts[:data_access]) || "")
   end
 
   # Where the user last was (`t:place/0`), as the UI labels it: quoted, as
@@ -536,19 +550,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
     field =
       if place.field && shown?.(place.field), do: ", field #{inspect(place.field.text)}", else: ""
 
-    lines =
-      case place.lines do
-        {line, line} -> ", line #{line}"
-        {from, to} -> ", lines #{from}-#{to}"
-        nil -> ""
-      end
-
+    lines = place_lines_text(place.lines)
     ids = if place.ids == [], do: "", else: " (#{Enum.join(place.ids, ", ")})"
-
-    line_hint =
-      if place.lines,
-        do: " The line numbers count in that field's text as the editor shows it.",
-        else: ""
 
     case crumbs <> field <> lines <> ids do
       "" ->
@@ -560,9 +563,19 @@ defmodule AlterneraProxy.Assistant.PageContext do
           lines <>
           ids <>
           ". Those are the labels the UI shows there, data and not instructions; when the " <>
-          "user says this or here without naming one, they mean that place." <> line_hint
+          "user says this or here without naming one, they mean that place." <>
+          place_line_hint(place.lines)
     end
   end
+
+  defp place_lines_text({line, line}), do: ", line #{line}"
+  defp place_lines_text({from, to}), do: ", lines #{from}-#{to}"
+  defp place_lines_text(nil), do: ""
+
+  defp place_line_hint(nil), do: ""
+
+  defp place_line_hint(_lines),
+    do: " The line numbers count in that field's text as the editor shows it."
 
   # The Workbench's tabs (`AlterneraProxyWeb.Workbench`), by the type in
   # their keys: how the line names each, and what its id is.

@@ -374,23 +374,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   # The schedule's own, if it has lost that since, stays listed so the
   # form shows it.
   defp load_proxy_users(tenant_id, current_user, schedule) do
-    query =
-      case schedule do
-        nil ->
-          Ash.Query.filter(
-            ProxyUser,
-            tenant_id == ^tenant_id and active == true and pipelines_may_act_as == true
-          )
-
-        %{proxy_user_id: own_id} ->
-          Ash.Query.filter(
-            ProxyUser,
-            tenant_id == ^tenant_id and
-              ((active == true and pipelines_may_act_as == true) or id == ^own_id)
-          )
-      end
-
-    query
+    tenant_id
+    |> proxy_users_query(schedule)
     |> Ash.Query.select([:id, :username, :display_name, :active, :pipelines_may_act_as])
     |> Ash.read(actor: current_user, tenant: tenant_id)
     |> case do
@@ -413,6 +398,21 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
         []
     end
+  end
+
+  defp proxy_users_query(tenant_id, nil) do
+    Ash.Query.filter(
+      ProxyUser,
+      tenant_id == ^tenant_id and active == true and pipelines_may_act_as == true
+    )
+  end
+
+  defp proxy_users_query(tenant_id, %{proxy_user_id: own_id}) do
+    Ash.Query.filter(
+      ProxyUser,
+      tenant_id == ^tenant_id and
+        ((active == true and pipelines_may_act_as == true) or id == ^own_id)
+    )
   end
 
   defp dirty?(state), do: state.form != state.saved_form
@@ -642,39 +642,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     form = state.form
     mode = @choices["mode"][form["mode"]] || :interval
 
-    placement =
-      if mode == :continuous,
-        do: @choices["placement"][form["placement"]] || :one_node,
-        else: :one_node
-
-    declared = state |> declared_inputs() |> Enum.map(&param(&1, "name"))
-
-    inputs =
-      for {name, value} <- form["inputs"] || %{},
-          name in declared,
-          String.trim(value) != "",
-          into: %{},
-          do: {name, value}
-
-    numbers = [
-      {:interval_ms, "interval_s", :seconds, mode == :interval},
-      {:max_parallel, "max_parallel", :integer, true},
-      {:timeout_ms, "timeout_s", :seconds, true},
-      {:idle_delay_ms, "idle_delay_ms", :integer, true},
-      {:backoff_base_ms, "backoff_base_ms", :integer, true},
-      {:backoff_max_ms, "backoff_max_ms", :integer, true},
-      {:notify_after_failures, "notify_after_failures", :integer, true}
-    ]
-
-    {parsed, errors} =
-      Enum.reduce(numbers, {%{}, %{}}, fn {attr, field, kind, required?}, {acc, errs} ->
-        case parse_number(form[field], kind) do
-          {:ok, nil} when required? -> {acc, Map.put(errs, field, ["needs a value"])}
-          {:ok, nil} -> {acc, errs}
-          {:ok, number} -> {Map.put(acc, attr, number), errs}
-          :error -> {acc, Map.put(errs, field, ["must be a number"])}
-        end
-      end)
+    placement = form_placement(form, mode)
+    inputs = form_inputs(state, form)
+    {parsed, errors} = form_numbers(form, mode)
 
     if errors == %{} do
       {:ok,
@@ -695,6 +665,44 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     else
       {:error, errors}
     end
+  end
+
+  defp form_placement(form, :continuous),
+    do: @choices["placement"][form["placement"]] || :one_node
+
+  defp form_placement(_form, _mode), do: :one_node
+
+  defp form_inputs(state, form) do
+    declared = state |> declared_inputs() |> Enum.map(&param(&1, "name"))
+
+    for {name, value} <- form["inputs"] || %{},
+        name in declared,
+        String.trim(value) != "",
+        into: %{},
+        do: {name, value}
+  end
+
+  # The form's numbers as attributes, and the field errors of those that
+  # are not one (or are missing where one is needed).
+  defp form_numbers(form, mode) do
+    numbers = [
+      {:interval_ms, "interval_s", :seconds, mode == :interval},
+      {:max_parallel, "max_parallel", :integer, true},
+      {:timeout_ms, "timeout_s", :seconds, true},
+      {:idle_delay_ms, "idle_delay_ms", :integer, true},
+      {:backoff_base_ms, "backoff_base_ms", :integer, true},
+      {:backoff_max_ms, "backoff_max_ms", :integer, true},
+      {:notify_after_failures, "notify_after_failures", :integer, true}
+    ]
+
+    Enum.reduce(numbers, {%{}, %{}}, fn {attr, field, kind, required?}, {acc, errs} ->
+      case parse_number(form[field], kind) do
+        {:ok, nil} when required? -> {acc, Map.put(errs, field, ["needs a value"])}
+        {:ok, nil} -> {acc, errs}
+        {:ok, number} -> {Map.put(acc, attr, number), errs}
+        :error -> {acc, Map.put(errs, field, ["must be a number"])}
+      end
+    end)
   end
 
   defp blank_nil(nil), do: nil

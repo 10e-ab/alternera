@@ -461,6 +461,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     drawn_from = if draft, do: draft.document, else: pipeline
     flow = FlowGraph.build(drawn_from)
     new? = new?(pipeline)
+    new_or_historical? = new? or historical?
 
     others = other_pipelines(pipeline, new?, user, opts)
     wrappers = wrappers(pipeline, others)
@@ -517,11 +518,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       follow_timer: nil,
       marks_seen: MapSet.new(),
       revision: revision,
-      saved: if(new? or historical?, do: nil, else: last_save(pipeline)),
+      saved: saved_of(pipeline, new_or_historical?),
       # Whether the saved access block is the one callers meet
       # (`Releases.live_access/1`); a new pipeline or an old revision has
       # nothing to say.
-      access_live: if(new? or historical?, do: :saved, else: Releases.live_access(pipeline)),
+      access_live: access_live_of(pipeline, new_or_historical?),
       editing?: false,
       close_warning: false,
       own_client: nil,
@@ -542,8 +543,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
     state
     |> put_preview(new?, user, opts)
-    |> read_tests(user, new? or historical?)
+    |> read_tests(user, new_or_historical?)
   end
+
+  defp saved_of(_pipeline, true), do: nil
+  defp saved_of(pipeline, _new_or_historical?), do: last_save(pipeline)
+
+  defp access_live_of(_pipeline, true), do: :saved
+  defp access_live_of(pipeline, _new_or_historical?), do: Releases.live_access(pipeline)
 
   # A read-only drawing of Executions' (`FlowExecutionMode`) keeps what it
   # carried from the flow as opened: the read gives it neither.

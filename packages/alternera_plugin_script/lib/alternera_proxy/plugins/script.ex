@@ -607,13 +607,7 @@ defmodule AlterneraProxy.Plugins.Script do
          _limits,
          _context
        ) do
-    write =
-      cond do
-        target == nil or Map.get(opts, :target_row?, false) -> []
-        whole_body? and value == body -> []
-        true -> [{target, value}]
-      end
-
+    write = returned_write(opts, target, whole_body?, value, body)
     type = type_of(content_type)
 
     typed? =
@@ -621,23 +615,9 @@ defmodule AlterneraProxy.Plugins.Script do
         (Map.get(opts, :answer?) == true and target == %{in: :response_body, path: nil})
 
     summary =
-      cond do
-        whole_body? -> %{time_us: elapsed}
-        target == nil -> %{time_us: elapsed}
-        true -> %{time_us: elapsed, target: Location.describe(target)}
-      end
-
-    summary =
-      case content_type do
-        {:encoded, kind, type} when typed? ->
-          Map.merge(summary, %{content_type: type, content_type_from: "#{kind}.encode"})
-
-        type when typed? and is_binary(type) ->
-          Map.put(summary, :content_type, type)
-
-        _none ->
-          summary
-      end
+      elapsed
+      |> settled_summary(target, whole_body?)
+      |> typed_summary(content_type, typed?)
 
     type_write = if typed? and type, do: [{content_type_header(target.in), type}], else: []
     {:ok, write ++ type_write, summary}
@@ -645,6 +625,32 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp settle(failure, _opts, _place, _elapsed, limits, context),
     do: settle_failure(failure, limits, context)
+
+  # The write of what the script returned, to its place (`settle/6`).
+  defp returned_write(opts, target, whole_body?, value, body) do
+    cond do
+      target == nil or Map.get(opts, :target_row?, false) -> []
+      whole_body? and value == body -> []
+      true -> [{target, value}]
+    end
+  end
+
+  defp settled_summary(elapsed, target, whole_body?) do
+    cond do
+      whole_body? -> %{time_us: elapsed}
+      target == nil -> %{time_us: elapsed}
+      true -> %{time_us: elapsed, target: Location.describe(target)}
+    end
+  end
+
+  # The content type a typed result sets, and where it came from.
+  defp typed_summary(summary, {:encoded, kind, type}, true),
+    do: Map.merge(summary, %{content_type: type, content_type_from: "#{kind}.encode"})
+
+  defp typed_summary(summary, type, true) when is_binary(type),
+    do: Map.put(summary, :content_type, type)
+
+  defp typed_summary(summary, _none, _typed?), do: summary
 
   defp type_of({:encoded, _kind, type}), do: type
   defp type_of(type) when is_binary(type), do: type

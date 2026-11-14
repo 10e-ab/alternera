@@ -617,26 +617,31 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
       {:refuse, type, message, retry_in_ms} ->
         refusal(module, extras, type, message, retry_in_ms)
 
-      {:skip, reason} when is_binary(reason) or is_atom(reason) ->
-        result
-
-      {:return, _value} ->
-        result
-
-      {:return, _value, %{}} ->
-        result
-
-      {:error, type, message} when (is_binary(type) or is_atom(type)) and is_binary(message) ->
-        result
-
-      {:error, type, message, %{} = extra}
-      when (is_binary(type) or is_atom(type)) and is_binary(message) ->
-        failure(module, result, extra, extras)
-
       other ->
-        invalid(module, "call/3 answered #{shape(other)}, which is no result of the plugin model")
+        other_result(module, other, extras)
     end
   end
+
+  # The model's results that write nothing (`common/4`): a skip, a return
+  # and an error, each checked; anything else is `invalid_result`.
+  defp other_result(_module, {:skip, reason} = result, _extras)
+       when is_binary(reason) or is_atom(reason),
+       do: result
+
+  defp other_result(_module, {:return, _value} = result, _extras), do: result
+
+  defp other_result(_module, {:return, _value, %{}} = result, _extras), do: result
+
+  defp other_result(_module, {:error, type, message} = result, _extras)
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: result
+
+  defp other_result(module, {:error, type, message, %{} = extra} = result, extras)
+       when (is_binary(type) or is_atom(type)) and is_binary(message),
+       do: failure(module, result, extra, extras)
+
+  defp other_result(module, other, _extras),
+    do: invalid(module, "call/3 answered #{shape(other)}, which is no result of the plugin model")
 
   @doc """
   The keys a `call/3` failure's map may hold (`t:AlterneraProxy.Plugin.call_failure/0`):
@@ -660,34 +665,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   defp failure(module, result, extra, extras) do
     case Map.keys(extra) -- @failure_keys do
       [] ->
-        cond do
-          not status?(Map.get(extra, :status), Map.has_key?(extra, :status)) ->
-            invalid(module, "a failure's status is an HTTP status, 100..599")
-
-          not (is_binary(Map.get(extra, :target)) or is_nil(Map.get(extra, :target))) ->
-            invalid(module, "a failure's target is text or nil")
-
-          Map.get(extra, :on_purpose, true) != true ->
-            invalid(module, "a failure's on_purpose is true or left out")
-
-          not outbound_us?(Map.get(extra, :outbound_us)) ->
-            invalid(module, "a failure's outbound_us is a whole number of µs, 0 or more")
-
-          not optional_map?(extra, [:header_vars, :request, :response]) ->
-            invalid(module, "a failure's header_vars, request and response are maps")
-
-          not (is_list(Map.get(extra, :calls)) or is_nil(Map.get(extra, :calls))) ->
-            invalid(module, "a failure's calls are a list")
-
-          not outbound_us?(Map.get(extra, :retry_after_ms)) ->
-            invalid(module, "a failure's retry_after_ms is a whole number of ms, 0 or more")
-
-          Map.has_key?(extra, :outputs) ->
-            failed_with_outputs(module, result, extra, extras)
-
-          true ->
-            result
-        end
+        checked_failure(module, result, extra, extras)
 
       extra_keys ->
         invalid(
@@ -695,6 +673,62 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
           "a failure's map holds only #{Enum.map_join(@failure_keys, ", ", &inspect/1)}, " <>
             "not #{Enum.map_join(Enum.sort(extra_keys), ", ", &inspect/1)}"
         )
+    end
+  end
+
+  # A failure's map of known keys, each checked (`failure/4`).
+  defp checked_failure(module, result, extra, extras) do
+    cond do
+      problem = failure_problem(extra) ->
+        invalid(module, problem)
+
+      Map.has_key?(extra, :outputs) ->
+        failed_with_outputs(module, result, extra, extras)
+
+      true ->
+        result
+    end
+  end
+
+  # The first of a failure map's values that breaks its rule, in words, or
+  # nil when none does. A `cond`, so the checks stop at the first that fails.
+  defp failure_problem(extra) do
+    target = Map.get(extra, :target)
+
+    cond do
+      not status?(Map.get(extra, :status), Map.has_key?(extra, :status)) ->
+        "a failure's status is an HTTP status, 100..599"
+
+      not (is_binary(target) or is_nil(target)) ->
+        "a failure's target is text or nil"
+
+      Map.get(extra, :on_purpose, true) != true ->
+        "a failure's on_purpose is true or left out"
+
+      not outbound_us?(Map.get(extra, :outbound_us)) ->
+        "a failure's outbound_us is a whole number of µs, 0 or more"
+
+      true ->
+        failure_parts_problem(extra)
+    end
+  end
+
+  # The rest of `failure_problem/1`: the maps, the calls and the retry.
+  defp failure_parts_problem(extra) do
+    calls = Map.get(extra, :calls)
+
+    cond do
+      not optional_map?(extra, [:header_vars, :request, :response]) ->
+        "a failure's header_vars, request and response are maps"
+
+      not (is_list(calls) or is_nil(calls)) ->
+        "a failure's calls are a list"
+
+      not outbound_us?(Map.get(extra, :retry_after_ms)) ->
+        "a failure's retry_after_ms is a whole number of ms, 0 or more"
+
+      true ->
+        nil
     end
   end
 
@@ -813,47 +847,70 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         inputs = Inputs.new(Map.get(context, :view), extras.signature)
 
         case module.call(inputs, opts, context) do
-          # A hold with no summary of its own is recorded as held.
-          {:hold, state} ->
-            {:hold, {:entered, state}, %{held: true}}
-
-          {:hold, state, %{} = summary} ->
-            {:hold, {:entered, state}, summary}
-
-          {:ok, %Inputs{} = scratch} ->
-            scratched(module, inputs, scratch, &{:cont, message, &1})
-
-          {:ok, %Inputs{} = scratch, %{} = summary} ->
-            scratched(module, inputs, scratch, &{:cont, message, Map.put(&1, :summary, summary)})
-
-          {:ok, writes} ->
-            written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
-
-          {:ok, writes, %{} = summary} ->
-            written(module, inputs, writes, fn ->
-              {:cont, message, %{summary: summary, writes: writes}}
-            end)
-
-          {:respond, %{} = answer, []} ->
-            {:answer_below_close, answer, %{}}
-
-          {:respond, %{} = answer, [], %{} = summary} ->
-            {:answer_below_close, answer, summary}
-
-          {:respond, _answer, _writes} ->
-            written_answer(module)
-
-          {:respond, _answer, _writes, _summary} ->
-            written_answer(module)
-
           {:refuse, type, text, retry_in_ms} when is_map_key(meta.refuses, type) ->
             refused(meta.refuses, on_refusal, type, text, retry_in_ms)
 
-          other ->
-            common(module, inputs, other, extras)
+          result ->
+            entered(module, inputs, message, result, extras)
         end
     end
   end
+
+  # What a holding step's `call/3` answered in the request head (`hold/5`).
+  # A hold with no summary of its own is recorded as held.
+  defp entered(_module, _inputs, _message, {:hold, state}, _extras),
+    do: {:hold, {:entered, state}, %{held: true}}
+
+  defp entered(_module, _inputs, _message, {:hold, state, %{} = summary}, _extras),
+    do: {:hold, {:entered, state}, summary}
+
+  defp entered(module, inputs, message, {:ok, %Inputs{} = scratch}, _extras),
+    do: scratched(module, inputs, scratch, &{:cont, message, &1})
+
+  defp entered(
+         module,
+         inputs,
+         message,
+         {:ok, %Inputs{} = scratch, %{} = summary},
+         _extras
+       ),
+       do: scratched(module, inputs, scratch, &{:cont, message, Map.put(&1, :summary, summary)})
+
+  defp entered(module, inputs, message, {:ok, writes}, _extras),
+    do: written(module, inputs, writes, fn -> {:cont, message, %{writes: writes}} end)
+
+  defp entered(module, inputs, message, {:ok, writes, %{} = summary}, _extras) do
+    written(module, inputs, writes, fn ->
+      {:cont, message, %{summary: summary, writes: writes}}
+    end)
+  end
+
+  defp entered(_module, _inputs, _message, {:respond, %{} = answer, []}, _extras),
+    do: {:answer_below_close, answer, %{}}
+
+  defp entered(
+         _module,
+         _inputs,
+         _message,
+         {:respond, %{} = answer, [], %{} = summary},
+         _extras
+       ),
+       do: {:answer_below_close, answer, summary}
+
+  defp entered(module, _inputs, _message, {:respond, _answer, _writes}, _extras),
+    do: written_answer(module)
+
+  defp entered(
+         module,
+         _inputs,
+         _message,
+         {:respond, _answer, _writes, _summary},
+         _extras
+       ),
+       do: written_answer(module)
+
+  defp entered(module, inputs, _message, other, extras),
+    do: common(module, inputs, other, extras)
 
   defp written_answer(module),
     do: invalid(module, "a holding step's answer lands below its Close and writes nothing")
@@ -1237,31 +1294,37 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
             unquote(refuses != %{})
           )
 
-      unquote(
-        if refuses != %{} do
-          quote do
-            @impl AlterneraProxy.Plugin
-            def raises(settings),
-              do:
-                CallAdapter.raises(
-                  unquote(Macro.escape(refuses)),
-                  settings
-                )
+      unquote(refusal_definitions(refuses))
 
-            @impl AlterneraProxy.Plugin
-            def load(settings), do: CallAdapter.load(__MODULE__, settings)
-          end
-        end
-      )
+      unquote(hold_definitions(holds?))
+    end
+  end
 
-      unquote(
-        if holds? do
-          quote do
-            @impl AlterneraProxy.Plugin
-            def sides, do: [:request]
-          end
-        end
-      )
+  # What a step that refuses gets defined (`definitions/2`).
+  defp refusal_definitions(refuses) do
+    if refuses != %{} do
+      quote do
+        @impl AlterneraProxy.Plugin
+        def raises(settings),
+          do:
+            CallAdapter.raises(
+              unquote(Macro.escape(refuses)),
+              settings
+            )
+
+        @impl AlterneraProxy.Plugin
+        def load(settings), do: CallAdapter.load(__MODULE__, settings)
+      end
+    end
+  end
+
+  # What a holding step gets defined (`definitions/2`).
+  defp hold_definitions(holds?) do
+    if holds? do
+      quote do
+        @impl AlterneraProxy.Plugin
+        def sides, do: [:request]
+      end
     end
   end
 

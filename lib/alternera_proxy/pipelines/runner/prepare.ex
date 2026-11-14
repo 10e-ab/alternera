@@ -1263,10 +1263,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           # An any-phase step (Respond, Fail) may run in either phase of its
           # direction inside a catch or On error, and a phase-neutral one
           # there and in a called pipeline too; their contexts cover both.
-          context_phases =
-            if any_phase? or neutral?,
-              do: Enum.uniq(needs ++ within_direction(exported, ctx.direction)),
-              else: needs
+          context_phases = context_phases(needs, any_phase?, neutral?, exported, ctx.direction)
 
           refs = var_refs(module, settings)
           # What a Configuration step may fill in at run time (`Runner.Fill`):
@@ -1312,9 +1309,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # a setting that takes one, or a name only known at run time,
             # which its plugin says for every step (`tenant_vars: true`) or
             # its signature for this one (a script that names `tenant`).
-            tenant_vars?:
-              fill != nil or not TenantVars.none?(refs) or optional_flag.(:tenant_vars?) or
-                signature_tenant_vars?(adapter),
+            tenant_vars?: step_tenant_vars?(fill, refs, optional_flag, adapter),
             # The parts of the exchange the step can leave a stamped secret
             # reference in, so the exchange says so without a scan
             # (`SecretParts`, `note_secret_parts/2`).
@@ -1348,6 +1343,17 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           "the plugin could not prepare its settings: #{message}"
         ])
     end
+  end
+
+  defp context_phases(needs, any_phase?, neutral?, exported, direction) do
+    if any_phase? or neutral?,
+      do: Enum.uniq(needs ++ within_direction(exported, direction)),
+      else: needs
+  end
+
+  defp step_tenant_vars?(fill, refs, optional_flag, adapter) do
+    fill != nil or not TenantVars.none?(refs) or optional_flag.(:tenant_vars?) or
+      signature_tenant_vars?(adapter)
   end
 
   # The phases a section's direction runs in. On error is prepared once per

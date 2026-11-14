@@ -461,7 +461,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
       upstream:
         upstream
         |> not_called(prepared)
-        |> recorded_answer(source == :recorded and would_write?(shared)),
+        |> recorded_answer(source, shared),
       pivot: pivot_state(pipeline),
       match: match(pipeline, request),
       request: %{
@@ -481,19 +481,21 @@ defmodule AlterneraProxy.Pipelines.Preview do
       bodies: bodies,
       passed: %{
         request: passed_body(bodies.request, request_body, request_type, :request),
-        response:
-          if(response && is_nil(response_answer(response)),
-            do:
-              bodies.response
-              |> passed_body(response_input, response_type, :response)
-              |> sampled_passed(body_opts)
-          )
+        response: passed_response(response, bodies, response_input, response_type, body_opts)
       },
       cut_bodies: cut_bodies(exchange, request_body, response_input, source),
       way_out: way_out,
       variables: final_variables(ended, end_vars || ended, given_vars(inputs)),
       given_context: Map.get(inputs, :context) || %{}
     }
+  end
+
+  defp passed_response(response, bodies, response_input, response_type, body_opts) do
+    if response && is_nil(response_answer(response)),
+      do:
+        bodies.response
+        |> passed_body(response_input, response_type, :response)
+        |> sampled_passed(body_opts)
   end
 
   # The variables the exchange ends with, as the pipelines after this one
@@ -2092,10 +2094,14 @@ defmodule AlterneraProxy.Pipelines.Preview do
       else: upstream
   end
 
-  # The steps' dry run left the answer unknown (`would_write?/1`): what the
-  # preview shows is the recording, which the upstream node says.
-  defp recorded_answer(%{} = upstream, true), do: Map.put(upstream, :recorded_answer?, true)
-  defp recorded_answer(upstream, _answer), do: upstream
+  # The steps' dry run left the answer to a recorded response unknown
+  # (`would_write?/1`): what the preview shows is the recording, which the
+  # upstream node says.
+  defp recorded_answer(%{} = upstream, :recorded, shared) do
+    if would_write?(shared), do: Map.put(upstream, :recorded_answer?, true), else: upstream
+  end
+
+  defp recorded_answer(upstream, _source, _shared), do: upstream
 
   # -- the response head -------------------------------------------------------
 
