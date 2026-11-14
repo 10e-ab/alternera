@@ -101,7 +101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       for {suffix, label} <- [
             {"status", "Status"},
             {"content-type", "Content type"},
-            {"body-from-in", "Body from"},
+            {"body-source", "Body source"},
             {"body", "Body"}
           ] do
         assert has_element?(view, "label[for='#{card}-#{suffix}']", label)
@@ -142,9 +142,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       add_step(view, "respond")
 
       type_into(view, "#{@card}-body", "dropped")
-      type_into(view, "#{@card}-body-from-in", "request_headers")
+      type_into(view, "#{@card}-body-source", "from")
       refute has_element?(view, "##{@card}-body")
-      type_into(view, "#{@card}-body-from-address", "result")
+      type_into(view, "#{@card}-loc-source-in", "request_headers")
+      type_into(view, "#{@card}-loc-source-address", "result")
       type_into(view, "#{@card}-status", "201")
 
       save(view, pipeline)
@@ -153,6 +154,88 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       assert settings["status"] == 201
       assert settings["body_from"] == %{"in" => "request_headers", "name" => "result"}
       refute Map.has_key?(settings, "body")
+    end
+
+    test "From offers the section's places and stores a name as it is read", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "respond")
+      kinds = "##{@card}-loc-source-in"
+
+      type_into(view, "#{@card}-body-source", "from")
+      refute has_element?(view, "#{kinds} option[value='response_status']")
+
+      # The flow's own test covers a lost side (FlowStepEditorTest): the
+      # pipeline editor hands the section's `direction` in on every render.
+      type_into(view, "#{@card}-loc-source-in", "request_headers")
+      refute has_element?(view, "#{kinds} option[value='response_status']")
+      refute has_element?(view, "#{kinds} option[value='response_body']")
+
+      type_into(view, "#{@card}-loc-source-address", " X-Result ")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      assert settings["body_from"] == %{"in" => "request_headers", "name" => "X-Result"}
+    end
+
+    test "an error field reads the message when picked, and a cleared name stays cleared", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      add_step(view, "respond")
+
+      type_into(view, "#{@card}-body-source", "from")
+      type_into(view, "#{@card}-loc-source-in", "error")
+      assert has_element?(view, "##{@card}-loc-source-address[value='message']")
+
+      type_into(view, "#{@card}-loc-source-address", "")
+      refute has_element?(view, "##{@card}-loc-source-address[value='message']")
+
+      type_into(view, "#{@card}-loc-source-address", "status")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      assert settings["body_from"] == %{"in" => "error", "name" => "status"}
+    end
+
+    test "a body read from an earlier step's output is shown as that output, not as Text", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_pipeline(tenant, "Lookup", %{
+          on_receive: [
+            %{
+              "id" => "lookup",
+              "plugin" => "store",
+              "settings" => %{"operation" => "get", "store" => "customers", "key" => "k"}
+            },
+            %{
+              "id" => "respond",
+              "plugin" => "respond",
+              "settings" => %{
+                "status" => 200,
+                "body_from" => %{"in" => "steps", "id" => "lookup", "output" => "value"}
+              }
+            }
+          ]
+        })
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      card = "pipeline-step-before-1"
+
+      assert has_element?(view, "##{card}-body-source option[value='from'][selected]")
+      refute has_element?(view, "##{card}-body")
+
+      assert has_element?(
+               view,
+               "##{card}-loc-source-in option[value='steps:lookup:value'][selected]"
+             )
     end
   end
 

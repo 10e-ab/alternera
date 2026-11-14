@@ -3,9 +3,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   Editor for a Respond step's settings (`AlterneraProxy.Plugins.Respond`),
   mounted by the pipeline editor once per step: **Status** (a number, or a
   template such as `${error.status}`; blank is 200), **Headers** (name and
-  value rows, values are templates), **Body from** (a place of the exchange
-  to read the body from, `Plugin.Location`; none: the **Body** text, a
-  template) and **Content type**.
+  value rows, values are templates), **Body** (**Text**, a template, or
+  **From** a place of the exchange, `Plugin.Location`, picked with the
+  `LocationPicker` the Store and Transform steps use, so a step output is
+  offered with the rest) and **Content type**.
 
   The Body is edited in the code editor the Script step uses (the
   `LuaEditor` hook, CodeMirror), in its `json_template` language: JSON
@@ -39,26 +40,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
   alias AlterneraProxy.Plugin.Editor.ByMatch
   alias AlterneraProxy.Plugin.Editor.HeaderSuggestions
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins.Respond
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
-  # The places a body can be read from, as `{kind, label}`; "" is the Body
-  # text.
-  @body_kinds [
-    {"", "Body text"},
-    {"vars", "Variable"},
-    {"request_body", "Request body"},
-    {"response_body", "Response body"},
-    {"request_headers", "Request header"},
-    {"response_headers", "Response header"},
-    {"query", "Query parameter"},
-    {"error", "Error field"},
-    {"response_status", "Response status"}
-  ]
-
-  @bodies ~w(request_body response_body)
+  @body_sources [{"text", "Text"}, {"from", "From"}]
 
   @input_class "alternera-input-sm w-full"
 
@@ -70,6 +58,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
+     |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:json_paths, fn -> %{} end)
+     |> assign_new(:steps_before, fn -> [] end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -98,12 +89,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
       "content-type" ->
         put_settings(socket, put_text(settings, "content_type", String.trim(value)))
 
-      "body-from-in" ->
-        put_settings(socket, put_body_from(settings, value, ""))
-
-      "body-from-address" ->
-        kind = settings |> Map.get("body_from", %{}) |> Map.get("in", "")
-        put_settings(socket, put_body_from(settings, kind, value))
+      "body-source" ->
+        put_settings(socket, put_body_source(settings, value, side(socket.assigns.settings)))
 
       "header-" <> rest ->
         case String.split(rest, "-", parts: 2) do
@@ -116,6 +103,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
       _other ->
         ignore(socket, name)
+    end
+  end
+
+  # The Body's From picker (`LocationPicker`): a place read replaces the
+  # Body text. The picker drops a role that is the side's whole body (its
+  # default), which here is still a place, so it is put back.
+  def handle_event("location", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    side = side(raw)
+
+    case LocationPicker.changed(params, prefix, %{"source" => settings["body_from"]}, side) do
+      {:ok, changed} ->
+        from =
+          changed
+          |> Map.get("source", %{"in" => LocationPicker.default_body("source", side)})
+          |> error_field(settings["body_from"])
+
+        put_settings(socket, settings |> Map.delete("body") |> Map.put("body_from", from))
+
+      :error ->
+        Logger.warning("RespondEditor ignored a location change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
     end
   end
 
@@ -178,26 +188,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   defp put_list(settings, key, []), do: Map.delete(settings, key)
   defp put_list(settings, key, list), do: Map.put(settings, key, list)
 
-  # Body from: none drops it (the Body text applies); a kind keeps its name
-  # or path. A body read from a place replaces the Body text.
-  defp put_body_from(settings, kind, _address) when kind in ["", nil],
-    do: Map.delete(settings, "body_from")
+  # Body: Text drops the place (the Body text applies); From reads the
+  # side's whole body until another place is picked.
+  defp put_body_source(settings, "from", side) do
+    settings
+    |> Map.delete("body")
+    |> Map.put_new("body_from", %{"in" => LocationPicker.default_body("source", side)})
+  end
 
-  defp put_body_from(settings, "response_status", _address),
-    do: settings |> Map.delete("body") |> Map.put("body_from", %{"in" => "response_status"})
+  defp put_body_source(settings, _text, _side), do: Map.delete(settings, "body_from")
 
-  defp put_body_from(settings, kind, address) do
-    address = String.trim(address || "")
+  # An error field needs a name: picked as the kind, it reads the message.
+  # One already an error field keeps what is typed, blank included, so a
+  # cleared name is not filled in again under the cursor (save refuses it).
+  defp error_field(%{"in" => "error"} = location, previous)
+       when not is_map_key(location, "name") do
+    case previous do
+      %{"in" => "error"} -> location
+      _other -> Map.put(location, "name", "message")
+    end
+  end
 
-    location =
-      cond do
-        kind in @bodies and address == "" -> %{"in" => kind}
-        kind in @bodies -> %{"in" => kind, "path" => address}
-        kind == "error" and address == "" -> %{"in" => "error", "name" => "message"}
-        true -> %{"in" => kind, "name" => address}
-      end
+  defp error_field(location, _previous), do: location
 
-    settings |> Map.delete("body") |> Map.put("body_from", location)
+  # The step's side, which the pipeline editor puts in `direction`
+  # (`Editor.Draft.editor_settings/3`): what a place may be read from.
+  defp side(%{"direction" => direction}) when direction in ["request", "response", "answer"],
+    do: direction
+
+  defp side(_settings), do: "answer"
+
+  # The places a body is read from: the picker's sources on the side, and
+  # the two Respond adds, an error field and the response status (not in a
+  # request section, where there is no response yet).
+  defp body_kinds(side) do
+    LocationPicker.kinds("source", side) ++
+      [{"error", "Error field"}] ++
+      if(side == "request", do: [], else: [{"response_status", "Response status"}])
   end
 
   defp put_settings(socket, settings) do
@@ -213,7 +240,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   defp settings(settings) when is_map(settings) do
     settings
     |> Map.new(fn {key, value} -> {to_string(key), value} end)
-    |> Map.take(~w(status headers body body_from content_type))
+    # `direction` too: the section's side, which the picker reads after a
+    # change as before it (the pipeline editor strips it on save).
+    |> Map.take(~w(status headers body body_from content_type direction))
     |> Map.update("headers", [], fn
       list when is_list(list) -> Enum.filter(list, &is_map/1)
       _ -> []
@@ -229,26 +258,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   defp text(value) when is_binary(value), do: value
   defp text(value), do: to_string(value)
 
-  defp address(%{"in" => kind} = location) when kind in @bodies, do: Map.get(location, "path", "")
-  defp address(%{} = location), do: Map.get(location, "name", "")
-  defp address(_location), do: ""
-
-  defp address_placeholder(kind) when kind in @bodies, do: "JSON path (empty: the whole body)"
-  defp address_placeholder("vars"), do: "Variable name"
-  defp address_placeholder("error"), do: "type, message, step_id, status or attempt"
-  defp address_placeholder("query"), do: "Parameter name"
-  defp address_placeholder(_headers), do: "Header name"
-
-  # A header kind suggests the common header names of its side.
-  defp address_suggestions("request_headers"), do: HeaderSuggestions.names_json(:request)
-  defp address_suggestions("response_headers"), do: HeaderSuggestions.names_json(:response)
-  defp address_suggestions(_kind), do: nil
-
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
-    body_from = Map.get(settings, "body_from")
-    kind = if is_map(body_from), do: Map.get(body_from, "in", ""), else: ""
+    side = side(assigns.settings)
 
     template_entries = TemplateSuggestions.step_entries(assigns)
 
@@ -256,9 +269,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
       assign(assigns,
         values: settings,
         headers: Map.get(settings, "headers", []),
-        kind: kind,
-        address: address(body_from),
-        kinds: @body_kinds,
+        body_source: if(is_map(settings["body_from"]), do: "from", else: "text"),
+        body_sources: @body_sources,
+        side: side,
+        picker_settings: %{"source" => settings["body_from"]},
         header_names: HeaderSuggestions.names_json(:response),
         content_types:
           TemplateSuggestions.json(
@@ -394,37 +408,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)] gap-2 items-end">
-          <div>
-            <label for={"#{@prefix}-body-from-in"} class={label_class()}>Body from</label>
-            <select
-              id={"#{@prefix}-body-from-in"}
-              name={"#{@prefix}-body-from-in"}
-              phx-change="change"
-              phx-target={@myself}
-              class="alternera-input-sm"
-            >
-              <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>
-                {label}
-              </option>
-            </select>
-          </div>
-          <.suggest_input
-            :if={@kind not in ["", "response_status"]}
-            id={"#{@prefix}-body-from-address"}
-            name={"#{@prefix}-body-from-address"}
-            value={@address}
-            suggestions={address_suggestions(@kind)}
-            placeholder={address_placeholder(@kind)}
-            aria-label="Body from: name or path"
+        <div>
+          <label for={"#{@prefix}-body-source"} class={label_class()}>Body source</label>
+          <select
+            id={"#{@prefix}-body-source"}
+            name={"#{@prefix}-body-source"}
             phx-change="change"
-            phx-debounce="300"
             phx-target={@myself}
-            class={[@input_class, "font-mono"]}
-          />
+            class="alternera-input-sm"
+          >
+            <option
+              :for={{value, label} <- @body_sources}
+              value={value}
+              selected={value == @body_source}
+            >
+              {label}
+            </option>
+          </select>
         </div>
 
-        <div :if={@kind == ""}>
+        <LocationPicker.grid :if={@body_source == "from"} id={"#{@prefix}-locations"}>
+          <LocationPicker.picker
+            prefix={@prefix}
+            role="source"
+            label="From"
+            error={LocationPicker.error_for(@errors, "source")}
+            errors={@errors}
+            side={@side}
+            kinds={body_kinds(@side)}
+            settings={@picker_settings}
+            hints={LocationPicker.hints(@name_hints, @json_paths)}
+            target={@myself}
+            input_class={@input_class}
+            steps_before={@steps_before}
+          />
+        </LocationPicker.grid>
+
+        <div :if={@body_source == "text"}>
           <div class="flex items-center justify-between mb-1">
             <label id={"#{@prefix}-body-label"} for={"#{@prefix}-body"} class={label_class()}>
               Body

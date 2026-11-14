@@ -293,6 +293,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     refute view |> element(@editor) |> render() =~ "Step output"
   end
 
+  test "a Respond step's From keeps its section's side after a change", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    respond = %{
+      "id" => "answer",
+      "plugin" => "respond",
+      "settings" => %{"body_from" => %{"in" => "request_headers", "name" => "x-a"}}
+    }
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{before: [respond]},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.update!(tenant: tenant.id)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    render_hook(view, "select_node", %{"path" => "before/0"})
+
+    [id] =
+      view
+      |> element("#{@editor} [id$='-loc-source-address']")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("id")
+
+    kinds = "#{@editor} [id$='-loc-source-in']"
+    refute has_element?(view, "#{kinds} option[value='response_status']")
+
+    # The flow hands the editor back the settings it reported, which once
+    # left out the section's `direction`: Before then offered the response.
+    view |> element("##{id}") |> render_change(%{"_target" => [id], id => "x-b"})
+
+    refute has_element?(view, "#{kinds} option[value='response_status']")
+    refute has_element?(view, "#{kinds} option[value='response_body']")
+  end
+
   test "a step that handles an error is offered its fields, as the pipeline editor does", %{
     conn: conn,
     tenant: tenant,

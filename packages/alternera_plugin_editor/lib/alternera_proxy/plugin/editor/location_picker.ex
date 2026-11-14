@@ -246,6 +246,11 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   end
 
   defp put(settings, role, kind, address, path, side) do
+    # A name or JSON path holds no surrounding space: a pasted one is
+    # stored as it will be read. A "Text or a template" (`value`, the Call
+    # and Set rows) is the text itself, spaces included.
+    address = if kind == "value", do: address, else: String.trim(address)
+
     location =
       cond do
         kind in @bodies ->
@@ -422,6 +427,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   defp placeholder("outer", _role), do: "Outer pipeline parameter name"
   defp placeholder("context", _role), do: "Context name"
   defp placeholder("path", _role), do: "Parameter of the path template, e.g. id"
+  defp placeholder("error", _role), do: "type, message, step_id, status or attempt"
   defp placeholder("query", "source"), do: "Parameter name (empty: all of them)"
   defp placeholder("query", _role), do: "Parameter name"
   defp placeholder(_headers, "source"), do: "Header name (empty: all of them)"
@@ -438,6 +444,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
   defp kind_icon("path"), do: "hero-slash"
   defp kind_icon("value"), do: "hero-pencil"
+  defp kind_icon("error"), do: "hero-exclamation-triangle"
   defp kind_icon(_kind), do: "hero-question-mark-circle"
 
   @doc """

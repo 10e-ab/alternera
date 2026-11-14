@@ -33,10 +33,12 @@ to an error in a catch or On error. Add one to a pipeline from
   typical values of the header its row names, such as `no-store` for
   `Cache-Control`, then the template references it can read
   ([What a field suggests](pipelines.md#what-a-field-suggests)).
-- **Body** (`body`): a template of at most 1 MiB. **Body from**
-  (`body_from`) reads a
-  [location](pipelines.md#sources-targets-and-variables) instead: a value
-  that is not text is sent as its JSON, a missing one as an empty body.
+- **Body source**: **Text** is the **Body** (`body`), a template of at
+  most 1 MiB. **From** (`body_from`) reads a
+  [location](pipelines.md#sources-targets-and-variables) instead, picked
+  as in a Store or Transform step (an earlier step's output among them),
+  or an error field or the response status: a value that is not text is
+  sent as its JSON, a missing one as an empty body.
 - **Content type** (`content_type`): a template too
   (`${error.answer.content_type}`), with the common media types
   suggested. It adds a `Content-Type` header when
