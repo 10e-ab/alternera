@@ -12,9 +12,10 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   holds only the call, so it answers with that result once its request
   head phase is done.
 
-  Two runs use it: the preview of a pipeline another calls (spec 059
-  FR-009, `Pipelines.Preview`'s `:inputs` `call`) and a call test of one
-  (`Pipelines.TestRun`, `input.kind` `"call"`). The caller carries the
+  Two runs use `caller/3`: the preview of a pipeline another calls (spec
+  059 FR-009, `Pipelines.Preview`'s `:inputs` `call`) and a call test of
+  one (`Pipelines.TestRun`, `input.kind` `"call"`). A schedule's run uses
+  `scheduled_caller/3`. The caller carries the
   pipeline's id and name, so the run's steps are said to be the
   pipeline's, and it matches any request (`host_pattern` `*`, no
   conditions), so a test's cascade takes it; the pipeline's own
@@ -68,10 +69,18 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   (`Pipelines.Schedules.Run`): its Call step passes `templates`, a map of
   input name to template, as a Call step's stored inputs, so they resolve
   in the run's exchange (tenant variables and secrets among them) as any
-  Call step's do. `opts`: `:tenant_id`.
+  Call step's do. `opts`: `:tenant_id`, and `:timeout_ms`, the schedule's
+  limit on a run (default `Runner.default_timeout_ms/0`).
+
+  The schedule is the caller, so its limit is the run's: the Call step's
+  timeout and the harness's deadline, the budget a called pipeline runs
+  on. The pipeline's own `deadline_ms` does not apply to it, as it does
+  not to any pipeline a Call step runs (`Runner`, "Pipeline calls").
   """
   @spec scheduled_caller(map(), %{String.t() => String.t()}, keyword()) :: map()
   def scheduled_caller(prepared, templates, opts) when is_map(templates) do
+    timeout_ms = Keyword.get(opts, :timeout_ms, Runner.default_timeout_ms())
+
     inputs =
       templates
       |> Enum.sort_by(&elem(&1, 0))
@@ -83,6 +92,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     step = %{
       "id" => @step_id,
       "plugin" => "call",
+      "timeout_ms" => timeout_ms,
       "settings" => %{
         "pipeline_id" => to_string(Map.get(prepared, :id) || @step_id),
         "inputs" => inputs,
@@ -105,8 +115,14 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       })
 
     prepared
-    |> Map.take([:id, :name, :tenant_id, :deadline_ms, :body_max_bytes, :over_limit])
-    |> Map.merge(%{host_pattern: "*", conditions: [], priority: 0, enabled: true})
+    |> Map.take([:id, :name, :tenant_id, :body_max_bytes, :over_limit])
+    |> Map.merge(%{
+      host_pattern: "*",
+      conditions: [],
+      priority: 0,
+      enabled: true,
+      deadline_ms: timeout_ms
+    })
     |> Map.merge(harness)
     |> with_callee_only(prepared)
   end
