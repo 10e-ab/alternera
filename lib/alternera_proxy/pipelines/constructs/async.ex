@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Pipelines.Constructs.Async do
   @moduledoc """
   Starts another pipeline of the tenant in an exchange of its own, and
-  goes on without waiting for it (`docs/ASYNC_SCOPE_DESIGN.md`). A node of
-  its own type, its settings under `"settings"`:
+  goes on without waiting for it. A node of its own type, its settings
+  under `"settings"`:
 
       %{"id" => "audit", "type" => "async", "settings" => settings}
 

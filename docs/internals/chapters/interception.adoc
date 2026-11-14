@@ -2801,8 +2801,7 @@ nothing stored calls it.
 
 An `async` step (`Constructs.Async`, a typed node with `"settings"` and,
 when it runs steps of its own, `"steps"`) starts the pipeline it names, or
-those steps, in an exchange of its own and goes on without waiting for it
-(`docs/ASYNC_SCOPE_DESIGN.md`).
+those steps, in an exchange of its own and goes on without waiting for it.
 `Runner.async_start/3` runs in the step's one phase, picked as a For
 each's is (`requirements/1`: the head phase of its side, or its body
 phase when an input reads that body). It resolves the inputs
