@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelinesTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
-  defp create_pipeline(tenant, name, before) do
+  defp create_pipeline(tenant, name, before, priority \\ 50) do
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelinesTest do
         tenant_id: tenant.id,
         name: name,
         host_pattern: "#{System.unique_integer([:positive])}-#{tenant.id}.example.com",
-        priority: 50,
+        priority: priority,
         before: before,
         implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
@@ -56,14 +56,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelinesTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
+  # Ahead of the edited pipeline in the cascade: a step on the request head
+  # lists no pipeline after its own (`ConfiguredBy.cut/2`).
   defp fail_defaults(tenant) do
-    create_pipeline(tenant, "Fail defaults", [
-      %{
-        "id" => "set-fail",
-        "plugin" => "configuration",
-        "settings" => %{"plugins" => %{"fail" => %{"message" => "go away"}}}
-      }
-    ])
+    create_pipeline(
+      tenant,
+      "Fail defaults",
+      [
+        %{
+          "id" => "set-fail",
+          "plugin" => "configuration",
+          "settings" => %{"plugins" => %{"fail" => %{"message" => "go away"}}}
+        }
+      ],
+      40
+    )
   end
 
   defp configured_by(id), do: "[data-configured-key='message'] a[href='/pipelines/#{id}/edit']"

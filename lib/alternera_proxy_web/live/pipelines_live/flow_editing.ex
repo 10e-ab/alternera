@@ -896,7 +896,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   def other_configured_by(tenant_id, user, pipeline_id) do
     Pipeline
     |> other_pipelines(pipeline_id)
-    |> Ash.Query.select([:id, :name, :host_pattern, :enabled, :conditions] ++ Flow.keys())
+    |> Ash.Query.select(
+      [:id, :name, :host_pattern, :priority, :enabled, :private, :conditions] ++ Flow.keys()
+    )
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do

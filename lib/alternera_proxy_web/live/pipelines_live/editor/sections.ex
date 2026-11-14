@@ -265,6 +265,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   attr :pipeline_id, :string, default: nil
 
+  attr :cascade, :map,
+    default: %{},
+    doc:
+      "the draft's `priority` and `name`, its place in the cascade: a step on the request head lists no Configuration step of a pipeline after it (`ConfiguredBy.cut/2`)"
+
   attr :over_limit, :string,
     default: nil,
     doc: "the form's Over the limit: what the body steps make of a body not held"
@@ -313,6 +318,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   def pipeline_sections(assigns) do
     sections = assigns.sections
     info = Draft.node_info(sections, assigns.previous)
+    stored = Draft.stored_sections(sections)
 
     ctx = %{
       info: info,
@@ -328,9 +334,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       error_keys: EditorTree.error_handling_keys(sections),
       store_names: assigns.store_names,
       shared_names: assigns.shared_names,
-      shared_names_here: SharedNames.in_lists(Draft.stored_sections(sections)),
+      shared_names_here: SharedNames.in_lists(stored),
       configured_by: assigns.configured_by,
-      configured_here: ConfiguredBy.walk(Draft.stored_sections(sections)),
+      configured_here: ConfiguredBy.walk(stored),
+      # Where the other pipelines' Configuration steps are cut for a step
+      # on the request head (`ConfiguredBy.cut/2`), and those steps' ids.
+      configured_cut: ConfiguredBy.cut(true, Map.merge(stored, assigns.cascade)),
+      head_ids: Draft.head_step_ids(stored),
       step_input?: assigns.step_input?,
       exchange_id: assigns.exchange_id,
       body_note_key: body_note_key(sections),

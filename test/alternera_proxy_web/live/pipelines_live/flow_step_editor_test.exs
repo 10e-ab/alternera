@@ -638,4 +638,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
     assert has_element?(view, "#{@editor} [data-configured-key='message']", "set-fail")
   end
+
+  test "a step on the request head lists no pipeline after this one but a private one", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    create = fn name, priority, plugins, extra ->
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        Map.merge(
+          %{
+            tenant_id: tenant.id,
+            name: name,
+            host_pattern: "step-edit-#{tenant.id}.example.com",
+            priority: priority,
+            before: [
+              %{
+                "id" => "#{name}-config",
+                "plugin" => "configuration",
+                "settings" => %{"plugins" => %{"fail" => plugins}}
+              }
+            ],
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
+          },
+          extra
+        ),
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+    end
+
+    create.("outer", 40, %{"message" => "outer"}, %{})
+    create.("inner", 60, %{"status" => 503}, %{})
+    create.("helper", 90, %{"error_target" => "t"}, %{private: true})
+
+    view = open_deny(conn, pipeline)
+
+    assert has_element?(view, "#{@editor} [data-configured-key='message']", "outer-config")
+    # Inner runs its Before after this one's; a private pipeline runs
+    # wherever it is called.
+    refute has_element?(view, "#{@editor} [data-configured-key='status']")
+    assert has_element?(view, "#{@editor} [data-configured-key='error_target']", "helper-config")
+  end
 end

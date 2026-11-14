@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.StepKinds
@@ -415,6 +416,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
       )
 
       {:holds, "not streamable"}
+  end
+
+  @doc """
+  The ids of the steps in Before that run on the request head: the enabled
+  steps in walk order up to the first that works on the request body
+  (`body_step?/3`), after which the rest of Before runs in the request
+  body phase. `lists` is a pipeline's stored sections or a stored
+  pipeline. A step the pipelines inside this one may not have filled yet
+  is one of these (`Pipelines.ConfiguredBy.cut/2`).
+  """
+  @spec head_step_ids(map()) :: MapSet.t(String.t())
+  def head_step_ids(lists) do
+    lists
+    |> Flow.get(:before)
+    |> Node.flatten("before", skip_disabled: true)
+    |> Enum.map(&elem(&1, 0))
+    |> Enum.filter(&(is_map(&1) and Node.type(&1) == :step and not Node.disabled?(&1)))
+    |> Enum.take_while(&(not body_step?(Node.step_kind(&1), Node.settings(&1), "request")))
+    |> Enum.map(&Node.id/1)
+    |> Enum.filter(&is_binary/1)
+    |> MapSet.new()
   end
 
   @doc """
