@@ -34,7 +34,11 @@
 //
 // A place shows only while the element it was read from (by its DOM id, the
 // nearest one with an id) is on screen: one hidden (another Workbench tab,
-// a closed panel) is not offered, but kept. The user's × drops it until
+// a closed panel) is not offered, but kept. A place on the page (not in a
+// Workbench tab, which stays open above every page) shows only on the
+// path it was read on, too: the nearest id can be one the layout keeps
+// from page to page, which would offer the flow editor's place on the
+// pipelines list. The user's × drops it until
 // they go somewhere else. `onPlace(listener)` hears what is offered (a
 // place or null) whenever it changes; `currentPlace()` reads it.
 
@@ -75,6 +79,8 @@ const CONTROL = "input, select, textarea, [contenteditable=true], [role=textbox]
 
 let place = null;
 let anchorId = null;
+// The URL path a place on the page was read on.
+let placePath = null;
 // The element the place points at, for the highlight: the field, else the
 // part the innermost crumb names.
 let spot = null;
@@ -266,6 +272,7 @@ function announce() {
 export function currentPlace() {
   if (!place || dismissed) return null;
   if (anchorId && !visible(document.getElementById(anchorId))) return null;
+  if (place.key === null && placePath !== window.location.pathname) return null;
   return place;
 }
 
@@ -311,6 +318,7 @@ function moveTo(found, lines) {
   else if (place && place.lines && same({ ...place, lines: undefined }, next)) next.lines = place.lines;
   if (!same(next, place)) dismissed = false;
   anchorId = found.anchor;
+  placePath = window.location.pathname;
   spot = found.spot;
   place = next;
   announce();

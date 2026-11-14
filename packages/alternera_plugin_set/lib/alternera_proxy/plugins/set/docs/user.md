@@ -54,10 +54,12 @@ type `missing_value`, which names what was missing, and one whose source
 cannot be read as asked (a body that is not JSON, a path through a value
 that is not an object) with `unreadable_value`; none of its rows take
 effect, and the same goes for a write that fails. The step's **On failure**
-decides what follows. A Set step added in the editor or on the canvas
+decides what follows. A new Set step, added in the editor, on the
+canvas, in the Text layout without `on_error` or by the assistant,
 starts with **on failure: go on** (`on_error: continue`), so the request
-carries on without the step's values; **on failure: fail**, also what a
-step stored without `on_error` does, stops it, for
+carries on without the step's values; **on failure: fail** (written
+`on_error: fail` in the Text layout, and what an imported step without
+`on_error` does) stops it, for
 [On error](pipelines.md#when-a-step-fails) to handle. A row whose value may be absent and should not stop anything
 takes an **If missing**: with one, the row writes it and never fails.
 

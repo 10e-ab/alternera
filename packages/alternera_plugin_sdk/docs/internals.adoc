@@ -1001,7 +1001,8 @@ headers: [...]}`, a name the plugin claims. Anything else, and a
 is asked; the module becomes its `__plugin__/0` id. `Plugins.PluginHost`
 hands the call to `Pipelines.OutboundCall.request/3`, which the Request step
 shares for the exchange's parts (`context_fields/1`: tenant, parent exchange,
-trace, the secret token, the token fetch, the signed-in caller, the depth).
+trace, the secret token, the token fetch, the signed-in caller, the depth,
+and whether the exchange is a release preview, whose calls are previews too).
 It reads them from the view's request, or, for a step without the view
 (`exchange?/1` false), from the context's `exchange_request`, the reference
 to the request head the runner gives every step, so a plugin's call is the

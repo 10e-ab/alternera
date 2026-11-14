@@ -1498,7 +1498,10 @@ exchange's line and the preview of what the pipeline changed.
 The `AssistantPlace` hook, `phx-update="ignore"` in the send form, shows
 the last three crumbs and the field as a chip with no server round trip
 (the whole place in its tooltip), hides it while the element it was read
-from is not on screen (another tab, a closed panel), drops it on its
+from is not on screen (another tab, a closed panel) and, for a place on
+the page rather than in a Workbench tab, while the URL path is not the
+one it was read on (the nearest id can be an element the layout keeps
+across a live navigation), drops it on its
 **×**, and writes it as JSON into the hidden `assistant[place]` when the
 form is submitted. `AssistantHook` decodes it (4,000 bytes at most) into
 `page_context/2`; `PageContext.place/1` keeps it only in the shape the

@@ -71,6 +71,32 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
     end
   end
 
+  describe "a step that fails, of a plugin that continues on its own" do
+    test "says on_error: fail in the text, and reads back as it was stored" do
+      set = fn extra ->
+        Map.merge(%{"id" => "tag", "plugin" => "set", "settings" => %{"values" => []}}, extra)
+      end
+
+      before = [
+        set.(%{}),
+        Map.merge(set.(%{"on_error" => "continue"}), %{"id" => "tag-on"}),
+        %{"id" => "shape", "plugin" => "script", "settings" => %{"source" => "return nil\n"}}
+      ]
+
+      text = PipelineText.render(pipeline(%{before: before}), %{})
+
+      # Set continues on its own: one that stores none fails, and says so.
+      assert text =~ ~r/id: tag\n(.*\n)*?    on_error: fail\n/
+      assert text =~ ~r/id: tag-on\n(.*\n)*?    on_error: continue\n/
+      # Script fails on its own: nothing to say.
+      refute text =~ ~r/id: shape\n(.*\n)*?    on_error:/
+
+      assert {:ok, fields} = PipelineText.parse(text, %{})
+      assert [%{"on_error" => "fail"}, %{"on_error" => "continue"}, script] = fields["before"]
+      refute Map.has_key?(script, "on_error")
+    end
+  end
+
   describe "parse/2" do
     test "reads the text back into the stored shape" do
       text = PipelineText.render(pipeline(), %{"p-1" => "auth-check"})

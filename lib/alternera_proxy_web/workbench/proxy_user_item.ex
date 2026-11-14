@@ -321,6 +321,14 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
     end
   end
 
+  # The usage section read again: the request counts and the plan usage, as
+  # traffic goes on while the tab stays open.
+  defp read_usage(%{user: user, tenant_id: tenant_id} = state, current_user) do
+    state
+    |> Map.put(:stats, ProxyUserForm.request_stats(tenant_id, user.id))
+    |> Map.merge(plan_usage(tenant_id, user, current_user))
+  end
+
   # The user's credentials and usage: nothing yet for a user not created.
   defp credentials(_tenant_id, nil, _current_user) do
     %{
@@ -705,6 +713,17 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
       end)
 
     {:noreply, Workbench.navigate(socket, "/monitor?" <> URI.encode_query(query), true)}
+  end
+
+  def handle_event("refresh_usage", _params, socket) do
+    %{state: %{user: user} = state, current_user: current_user} = socket.assigns
+
+    if user do
+      push_state(socket, read_usage(state, current_user))
+    else
+      Logger.warning("#{@log} Refresh usage pressed for a user not created yet")
+      {:noreply, socket}
+    end
   end
 
   def handle_event("reset_usage", _params, socket) do
@@ -2008,6 +2027,16 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
     <section id={@prefix <> "usage"} class="py-5">
       <div class="flex items-center gap-3 mb-3">
         <h3 class="text-sm font-medium text-gray-900 dark:text-white">Usage</h3>
+        <%!-- Read when the tab opens; traffic goes on while it stays open. --%>
+        <button
+          type="button"
+          id={@prefix <> "refresh-usage"}
+          phx-click="refresh_usage"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
+        </button>
         <button
           type="button"
           id={@prefix <> "open-live"}
@@ -2026,8 +2055,11 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
           </p>
         </div>
         <div class="rounded-md bg-gray-50 dark:bg-gray-900/40 px-3 py-2">
-          <p class="text-xs text-gray-500 dark:text-gray-300">Last request</p>
-          <p class="text-sm font-medium text-gray-900 dark:text-white mt-1">
+          <p class="text-xs text-gray-500 dark:text-gray-300">Last request (UTC)</p>
+          <p
+            id={@prefix <> "last-request"}
+            class="text-sm font-medium text-gray-900 dark:text-white mt-1"
+          >
             {if @state.stats.last_used_at,
               do: Calendar.strftime(@state.stats.last_used_at, "%Y-%m-%d %H:%M"),
               else: "None in 24h"}
@@ -2059,7 +2091,7 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
           </option>
         </select>
       </form>
-      <%!-- The saved plan's usage, read when the tab opens (`CallerUsage`). --%>
+      <%!-- The saved plan's usage, read when the tab opens and on Refresh (`CallerUsage`). --%>
       <div
         :if={@state.user && @state.user.usage_plan_id}
         class="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700"

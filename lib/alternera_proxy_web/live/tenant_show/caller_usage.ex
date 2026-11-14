@@ -226,12 +226,19 @@ defmodule AlterneraProxyWeb.TenantShow.CallerUsage do
   attr :caller_key, :string, required: true
   attr :can_reset, :boolean, required: true
   attr :reset_event, :string, required: true
+
+  attr :refresh_event, :string,
+    default: nil,
+    doc: "the event that reads the usage again; nil for no Refresh (the page has its own)"
+
   attr :target, :any, default: nil
   attr :confirm, :string, required: true, doc: "the Reset button's confirm question"
 
   @doc """
   One caller's plan, what it used and has left of the quota's current window
-  per site, its refusals today, and Reset.
+  per site, its refusals today, Refresh and Reset. The usage is read when
+  the panel opens; Refresh (`refresh_event`) reads it again, as traffic
+  goes on meanwhile.
   """
   def usage_panel(assigns) do
     ~H"""
@@ -299,8 +306,19 @@ defmodule AlterneraProxyWeb.TenantShow.CallerUsage do
           <% _ -> %>
         <% end %>
 
-        <div :if={@can_reset} class="flex justify-end">
+        <div class="flex justify-end gap-2">
           <button
+            :if={@refresh_event}
+            type="button"
+            id={@id <> "-refresh"}
+            phx-click={@refresh_event}
+            phx-target={@target}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon name="hero-arrow-path" class="w-4 h-4 mr-1" /> Refresh
+          </button>
+          <button
+            :if={@can_reset}
             type="button"
             id={@id <> "-reset"}
             phx-click={@reset_event}

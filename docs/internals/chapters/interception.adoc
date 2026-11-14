@@ -2817,7 +2817,8 @@ dial, the pool, the recording.
 
 The handler's `:forward_call` option is `%{exchange_id,
 parent_exchange_id, trace_id, trace_flags, tracestate, secret_token,
-secrets, report: {pid, ref}, deadline}`, nil on every client connection:
+secrets, release_candidate, report: {pid, ref}, deadline}`, nil on every
+client connection:
 
 * `exchange_id` is the id the call's exchange is recorded under, minted
   by `ForwardCall` and used by the first request of the connection
@@ -2859,6 +2860,9 @@ secrets, report: {pid, ref}, deadline}`, nil on every client connection:
   waiting, `sent: false` with the refusal's `status` and
   `retry_after_ms`. Without a report, the response read to the close is
   the result, whatever its status.
+* `release_candidate` is true for a call made by a release preview's
+  pipeline: the forwarder puts it on the request, so the forward side
+  runs the preview's pipelines too (<<release-preview>>).
 * `deadline` is when the forward side's pipelines must be done
   (<<pipeline-time>>): the forwarder puts it on the request as
   `call_deadline`.
@@ -5718,7 +5722,7 @@ before choosing a path. An answer a response step gives after the
 upstream answered (`answer_response/7`, `answer_in_place/4`) is not
 replaced.
 
-[[body-transformations]]
+[[release-preview]]
 ==== Releases
 
 `Pipelines.Releases` decides which saved state of a tenant's pipelines a
@@ -5958,10 +5962,17 @@ A candidate request skips the host check, whose index is built from the
 live list, and reads the enabled rows for itself: no cache holds them, and
 it runs interpreted with `:candidate_pipelines` in the options. Its Call
 steps find the candidates through `:pipeline_call_targets`, the field a
-pipeline test run sets. `allowed_methods` still resolves against the live
+pipeline test run sets. Its Request steps' calls are previews too:
+`Runner.exchange/1` keeps `release_candidate` on the exchange, the
+runner hands it to every step as `release_candidate?`,
+`OutboundCall.context_fields/1` puts it on the call, `ForwardCall`
+passes it in the handler's `:forward_call`, and the H1 forwarder puts
+`release_candidate: true` on the call's request, which
+`Releases.preview/2` takes as decided, whatever the call's proxy user. `allowed_methods` still resolves against the live
 list for such a request. A forward CONNECT decides its tunnel before the
 request head is visible, so the token cannot affect that decision.
 
+[[body-transformations]]
 === Body transformations
 
 A side whose body steps all stream is not held at all (<<streaming-steps>>);

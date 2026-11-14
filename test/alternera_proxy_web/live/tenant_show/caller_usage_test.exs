@@ -104,6 +104,8 @@ defmodule AlterneraProxyWeb.TenantShow.CallerUsageTest do
       INSERT INTO caller_quota_usage
         (tenant_id, caller_key, bucket, period, window_start, used, updated_at)
       VALUES ($1, $2, $3, 'day', $4, $5, now())
+      ON CONFLICT (tenant_id, caller_key, bucket, period, window_start)
+      DO UPDATE SET used = EXCLUDED.used
       """,
       [Ecto.UUID.dump!(tenant.id), caller_key, bucket, start, used]
     )
@@ -154,6 +156,12 @@ defmodule AlterneraProxyWeb.TenantShow.CallerUsageTest do
       assert has_element?(view, "#proxy-user-usage-bucket-forward", "Forward proxy port")
       assert has_element?(view, "#proxy-user-usage-bucket-forward [data-role=left]", "990")
 
+      # Traffic goes on while the panel is open: Refresh reads it again.
+      seed_used(tenant, key, "site:" <> site.id, 300)
+      assert has_element?(view, "#{site_row} [data-role=used]", "250")
+      view |> element("#proxy-user-usage-refresh") |> render_click()
+      assert has_element?(view, "#{site_row} [data-role=used]", "300")
+
       assert has_element?(view, "#proxy-user-usage-reset[data-confirm]")
       view |> element("#proxy-user-usage-reset") |> render_click()
 
@@ -188,6 +196,14 @@ defmodule AlterneraProxyWeb.TenantShow.CallerUsageTest do
       row = "#p0-proxy-user-plan-usage-bucket-site-#{site.id}"
       assert has_element?(view, "#p0-proxy-user-plan-usage-plan", "Partner")
       assert has_element?(view, "#{row} [data-role=left]", "600")
+
+      # The tab stays open while traffic goes on: Refresh reads it again.
+      seed_used(tenant, key, "site:" <> site.id, 500)
+      assert has_element?(view, "#{row} [data-role=left]", "600")
+      refute has_element?(view, "#p0-proxy-user-plan-usage-refresh")
+      view |> element("#p0-proxy-user-refresh-usage") |> render_click()
+      assert has_element?(view, "#{row} [data-role=left]", "500")
+      assert has_element?(view, "#p0-proxy-user-last-request")
 
       view |> element("#p0-proxy-user-plan-usage-reset") |> render_click()
 

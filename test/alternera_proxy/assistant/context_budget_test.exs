@@ -71,7 +71,8 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
 
     tenant = create_tenant()
-    admin = create_user(%{is_super_admin: true, name: "Ada"})
+    # The name the system prompt budget is measured with.
+    admin = create_user(%{is_super_admin: true, name: ContextBudget.reference_name()})
     create_membership(admin, tenant, "tenant_admin")
 
     %{tenant: tenant, admin: admin}
@@ -193,7 +194,19 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     assert prompt.text <> "\n\n" <> line.text == system
     assert prompt.bytes + line.bytes == byte_size(system)
     assert prompt.bytes <= prompt.budget
+    assert prompt.budget == @budgets.system_prompt
     assert tools.bytes == byte_size(Jason.encode!(request["tools"]))
+
+    # A viewer with a longer name is not the prompt's growth: the budget
+    # the Context view shows grows by the name's extra bytes.
+    long = "Ada Lovelace-Byron, Countess of Lovelace"
+
+    [long_prompt | _] =
+      ContextReport.build(ctx.tenant.id, ctx.admin, data_access: :masked, user_name: long).every_request
+
+    assert long_prompt.bytes - prompt.bytes == byte_size(long) - byte_size("Ada")
+    assert long_prompt.budget - prompt.budget == byte_size(long) - byte_size("Ada")
+    assert long_prompt.bytes <= long_prompt.budget
     assert report.totals.every_request == byte_size(system) + tools.bytes
 
     page = PageContext.new(tenant_id: ctx.tenant.id, page: :pipelines)

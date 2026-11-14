@@ -29,6 +29,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.YamlText
 
@@ -61,6 +62,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   def render(pipeline, names \\ %{}) when is_map(pipeline) do
     pipeline
     |> Map.take(Enum.map(@fields ++ Flow.names(), &String.to_existing_atom/1))
+    |> fail_written_out()
     # No id: the export's tests are read by it, and the text has none.
     |> Map.put(:id, nil)
     |> Exporter.export_pipeline(names, %{})
@@ -71,6 +73,35 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
     |> Exporter.pipeline_yaml()
     |> String.replace_prefix("---\n", "")
   end
+
+  # A stored step that fails stores no `on_error`, and one typed without it
+  # starts with its plugin's own (`Plugins.Configuration.StepDefaults`):
+  # for a plugin that continues on its own (Set) the text says `fail`, or
+  # it would read as the plugin's own.
+  defp fail_written_out(pipeline) do
+    Enum.reduce(Flow.keys(), pipeline, fn key, acc ->
+      case Map.get(acc, key) do
+        nodes when is_list(nodes) ->
+          Map.put(acc, key, Node.map_tree(nodes, key, fn node, _path -> write_fail(node) end))
+
+        _none ->
+          acc
+      end
+    end)
+  end
+
+  defp write_fail(node) when is_map(node) do
+    with :step <- Node.type(node),
+         kind when is_binary(kind) <- Node.step_kind(node),
+         nil <- Map.get(node, "on_error", Map.get(node, :on_error)),
+         "continue" <- Step.initial_policy(kind) do
+      Map.put(node, "on_error", "fail")
+    else
+      _other -> node
+    end
+  end
+
+  defp write_fail(node), do: node
 
   @doc """
   What saving `fields` (a text read by `parse/2`) over `stored` removes

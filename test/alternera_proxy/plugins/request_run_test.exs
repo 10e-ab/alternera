@@ -745,6 +745,14 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
     end
   end
 
+  test "a release preview's call is a preview; live traffic's is not" do
+    run([step("a", settings())], %{}, Map.put(@request, :release_candidate, true))
+    assert_received {:called, %{release_candidate: true}}
+
+    run([step("a", settings())], %{})
+    assert_received {:called, %{release_candidate: false}}
+  end
+
   test "Request reaches outside the proxy" do
     assert Request.side_effect?()
     refute Transform.side_effect?()

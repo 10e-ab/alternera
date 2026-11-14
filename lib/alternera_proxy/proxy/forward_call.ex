@@ -51,6 +51,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       references the step wrote into the call are stamped with: the call's
       exchange takes it as its own, so they resolve at its upstream write
       (`Pipelines.WireSecrets`);
+    * `release_candidate` — that the exchange making the call is a release
+      preview (`Pipelines.Releases`): the call's request is one as well, so
+      the forward side runs the stored pipelines, not the released ones;
     * `report` — where the handler sends the error type when it fails the
       request with nothing to answer, so a timeout or a refused dial reaches
       the step as such and not as a 502 (FR-055). The forward retry policy is
@@ -112,6 +115,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
           optional(:on_behalf_of) => map() | nil,
+          optional(:release_candidate) => boolean(),
           optional(:depth) => non_neg_integer(),
           optional(:record_exchange) => boolean(),
           optional(:candidates) => [map()]
@@ -489,6 +493,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         trace_flags: Map.get(call, :trace_flags),
         tracestate: Map.get(call, :tracestate),
         secret_token: Map.get(call, :secret_token),
+        # A preview's call is a preview (`Pipelines.Releases`).
+        release_candidate: Map.get(call, :release_candidate) == true,
         # The parts the call carries its caller's stamped references in
         # (`Pipelines.SecretParts.of_call/4`): the call's exchange starts
         # with them. A call that does not say (one not made by a Request

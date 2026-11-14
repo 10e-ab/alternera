@@ -207,6 +207,13 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     {:noreply, socket |> assign(:usage_user, nil) |> assign(:usage, nil)}
   end
 
+  def handle_event("refresh_usage", _params, %{assigns: %{usage_user: nil}} = socket) do
+    Logger.warning("Refresh usage pressed with no proxy user's usage open")
+    {:noreply, socket}
+  end
+
+  def handle_event("refresh_usage", _params, socket), do: {:noreply, load_usage(socket)}
+
   def handle_event("reset_usage", _params, %{assigns: %{usage_user: nil}} = socket) do
     Logger.warning("Reset usage pressed with no proxy user's usage open")
     {:noreply, socket}

@@ -154,6 +154,11 @@ caller, so an [Assert caller](plugin-assert_caller.md) step on the
 forward side tells the service who the call is for, with the proxy user
 as the one acting for it.
 
+Under [release control](pipelines.md#releases), the call runs what the
+exchange that made it runs: a release preview's call reaches the same
+saved pipelines or release, whatever proxy user it acts as; live
+traffic's call reaches what is live.
+
 A call's exchange links to the exchange whose pipeline made it, and back:
 in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called
 by**, and the exchange that made calls shows **N calls**

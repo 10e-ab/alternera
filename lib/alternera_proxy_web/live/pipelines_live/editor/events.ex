@@ -906,7 +906,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp steps_event("set_step_on_error", %{"_target" => ["step_on_error", key]} = params, socket) do
     case get_in(params, ["step_on_error", key]) do
       policy when policy in ["fail", "continue"] ->
-        change_node(socket, key, "set_step_on_error", &Map.put(&1, :on_error, policy))
+        change_node(socket, key, "set_step_on_error", fn node ->
+          node |> Map.put(:on_error, policy) |> Map.delete(:on_error_unset)
+        end)
 
       other ->
         Editor.log(:warning, "PipelinesLive.Editor ignored an On failure of #{inspect(other)}")
