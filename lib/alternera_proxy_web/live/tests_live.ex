@@ -28,6 +28,7 @@ defmodule AlterneraProxyWeb.TestsLive do
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.Tests.ExecutionsTab
   alias AlterneraProxyWeb.Tests.ScenariosTab
   alias AlterneraProxyWeb.Tests.TestsListTab
@@ -191,7 +192,7 @@ defmodule AlterneraProxyWeb.TestsLive do
       |> assign(:show_history_modal, false)
       |> assign(:selected_test, nil)
       |> assign(:assistant_review_item, nil)
-      |> assign(:timezone, current_user.timezone || "UTC")
+      |> assign(:timezone, TimezoneHelpers.user_timezone(current_user))
       # Tab navigation state - nil until handle_params resolves the tests_tab
       # param, so the first handle_params always syncs the active streams
       |> assign(:active_tab, nil)

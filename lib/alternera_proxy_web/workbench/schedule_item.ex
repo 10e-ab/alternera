@@ -50,6 +50,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.Timing
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.Workbench
 
   @log "[Workbench.ScheduleItem]"
@@ -281,11 +284,13 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     pipelines = load_pipelines(tenant_id, current_user)
     proxy_users = load_proxy_users(tenant_id, current_user, schedule)
 
+    defaults = defaults_for(current_user)
+
     saved_form =
       cond do
         schedule -> form_for(schedule, pipelines, proxy_users)
-        for_pipeline -> new_form_for(for_pipeline, pipelines)
-        true -> @defaults
+        for_pipeline -> new_form_for(for_pipeline, pipelines, defaults)
+        true -> defaults
       end
 
     %{
@@ -303,12 +308,16 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     }
   end
 
+  # A new schedule's cron times are in the user's own time zone.
+  defp defaults_for(current_user),
+    do: %{@defaults | "timezone" => TimezoneHelpers.user_timezone(current_user)}
+
   # A new schedule's form with `pipeline_id` picked, when it is one of the
   # tenant's pipelines the user may read.
-  defp new_form_for(pipeline_id, pipelines) do
+  defp new_form_for(pipeline_id, pipelines, defaults) do
     case name_of(pipelines, pipeline_id) do
-      "" -> @defaults
-      name -> %{@defaults | "pipeline_id" => pipeline_id, "pipeline_name" => name}
+      "" -> defaults
+      name -> %{defaults | "pipeline_id" => pipeline_id, "pipeline_name" => name}
     end
   end
 
@@ -418,16 +427,39 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
   # ---- Component -------------------------------------------------------------
 
+  # The cron's next runs are read again this often, so an editor left open
+  # never lists a run that has passed.
+  @preview_refresh_ms 30_000
+
   @impl Phoenix.LiveComponent
+  def update(%{refresh_preview: true}, socket) do
+    {:ok, socket |> assign(:now, DateTime.utc_now()) |> schedule_preview_refresh()}
+  end
+
   def update(assigns, socket) do
     %{tab: tab, current_user: current_user} = assigns
 
-    {:ok,
-     socket
-     |> assign(:key, tab.key)
-     |> assign(:state, tab.state)
-     |> assign(:current_user, current_user)
-     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0) <> "schedule-")}
+    socket =
+      socket
+      |> assign(:key, tab.key)
+      |> assign(:state, tab.state)
+      |> assign(:current_user, current_user)
+      |> assign(:now, DateTime.utc_now())
+      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0) <> "schedule-")
+
+    socket =
+      if connected?(socket) and not Map.get(socket.assigns, :preview_ticking, false),
+        do: socket |> assign(:preview_ticking, true) |> schedule_preview_refresh(),
+        else: socket
+
+    {:ok, socket}
+  end
+
+  # A `send_update_after/3` to the component's own cid, so a closed tab
+  # stops it.
+  defp schedule_preview_refresh(socket) do
+    send_update_after(socket.assigns.myself, %{refresh_preview: true}, @preview_refresh_ms)
+    socket
   end
 
   @impl Phoenix.LiveComponent
@@ -724,6 +756,77 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
   defp error_field(_error), do: nil
 
+  # The same zones as the user settings, with a saved zone that is not
+  # among them (`Etc/UTC`, the resource's default, or one set over the API)
+  # kept first, so opening a schedule never changes its zone.
+  defp timezone_options(current) do
+    options = TimezoneHelpers.get_timezone_options()
+
+    if current in [nil, ""] or List.keymember?(options, current, 0),
+      do: options,
+      else: [{current, current} | options]
+  end
+
+  attr :id, :string, required: true
+  attr :cron, :string, default: nil
+  attr :timezone, :string, default: nil
+  attr :viewer_timezone, :string, required: true
+  attr :now, DateTime, required: true
+
+  # The cron's next runs as the user reads times: in their own zone, the
+  # schedule's zone named when its clock reads those times differently.
+  # A cron still being typed shows why it has none; Save refuses it with
+  # the same message under the field.
+  defp next_runs(assigns) do
+    {times, problem} = preview(assigns.cron, assigns.timezone, assigns.now)
+
+    assigns =
+      assign(assigns,
+        times: times,
+        problem: problem,
+        other_clock: other_clock?(times, assigns.timezone, assigns.viewer_timezone)
+      )
+
+    ~H"""
+    <p :if={@problem} id={@id} class="text-xs text-gray-600 dark:text-gray-300">{@problem}</p>
+    <div :if={@times != []} id={@id} class="text-xs text-gray-600 dark:text-gray-300">
+      <p>
+        Next runs, in your time zone ({@viewer_timezone})<span :if={@other_clock}>; the cron reads its times in {@timezone}</span>:
+      </p>
+      <ul class="mt-1 font-mono space-y-0.5">
+        <li :for={at <- @times}>{FormatHelpers.format_timestamp(at, @viewer_timezone)}</li>
+      </ul>
+    </div>
+    """
+  end
+
+  # The cron's next three runs, or why it has none.
+  defp preview(cron, timezone, now) do
+    if blank?(cron) do
+      {[], nil}
+    else
+      case Timing.next_crons(cron, timezone, 3, now) do
+        {:ok, []} ->
+          {[], "This cron never fires."}
+
+        {:ok, times} ->
+          {times, nil}
+
+        {:error, reason} ->
+          Logger.debug("#{@log} No next runs for the cron being edited: #{reason}")
+          {[], "No next runs: #{reason}."}
+      end
+    end
+  end
+
+  defp other_clock?(times, timezone, viewer_timezone),
+    do: Enum.any?(times, &(wall_clock(&1, timezone) != wall_clock(&1, viewer_timezone)))
+
+  defp blank?(value), do: value in [nil, ""] or String.trim(value) == ""
+
+  # Two zone names for one clock (`UTC` and `Etc/UTC`) read a time alike.
+  defp wall_clock(at, zone), do: FormatHelpers.format_timestamp(at, zone)
+
   # ---- Render ----------------------------------------------------------------
 
   @impl Phoenix.LiveComponent
@@ -742,7 +845,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
         proxy_user_error: name_error(state.form, state.errors, "proxy_user", "proxy user"),
         modes: @modes,
         overlaps: @overlaps,
-        placements: @placements
+        placements: @placements,
+        timezone_options: timezone_options(state.form["timezone"]),
+        viewer_timezone: TimezoneHelpers.user_timezone(assigns.current_user)
       )
 
     ~H"""
@@ -924,16 +1029,24 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 error={first_error(@errors, "cron")}
                 help="Five fields (minute hour day month weekday), or six with seconds first."
               />
-              <.alternera_input
+              <.alternera_select
                 id={@dom_prefix <> "timezone"}
                 label="Time zone"
                 name="schedule_form[timezone]"
                 value={@form["timezone"]}
-                placeholder="Etc/UTC"
-                phx-debounce="300"
+                options={@timezone_options}
                 error={first_error(@errors, "timezone")}
               />
             </div>
+
+            <.next_runs
+              :if={@mode == "cron"}
+              id={@dom_prefix <> "next-runs"}
+              cron={@form["cron"]}
+              timezone={@form["timezone"]}
+              viewer_timezone={@viewer_timezone}
+              now={@now}
+            />
 
             <.alternera_input
               :if={@mode == "interval"}

@@ -87,6 +87,7 @@ defmodule AlterneraProxyWeb.AdminLive do
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
   alias AlterneraProxyWeb.Live.Shared.AdminReturn
   alias AlterneraProxyWeb.Live.Shared.Pagination
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
@@ -177,7 +178,7 @@ defmodule AlterneraProxyWeb.AdminLive do
         |> assign(:current_scope, :admin)
         |> assign(:current_uri, "/admin")
         |> assign(:query_string, "")
-        |> assign(:timezone, current_user.timezone || "UTC")
+        |> assign(:timezone, TimezoneHelpers.user_timezone(current_user))
         # User tab params
         |> assign(:user_search, "")
         |> assign(:user_sort_field, :inserted_at)

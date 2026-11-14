@@ -20,6 +20,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxy.Pipelines.ScheduleState
+  alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
   alias AlterneraProxyWeb.Workbench.ScheduleItem
   alias AlterneraProxyWeb.WorkbenchLive
 
@@ -76,6 +77,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
   end
 
   defp reload(schedule), do: Ash.get!(Schedule, schedule.id, authorize?: false)
+
+  defp set_timezone(user, zone) do
+    Ash.update!(user, %{timezone: zone}, action: :update_preferences, authorize?: false)
+  end
 
   defp row(schedule), do: "[data-row-id='#{schedule.id}'] > .main-row-content"
 
@@ -144,6 +149,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert has_element?(view, "#pipelines-schedule-run-#{schedule.id}-0", "queue unreachable")
       assert has_element?(view, "#pipelines-schedule-run-#{schedule.id}-1 [data-workbench-open]")
+    end
+
+    test "a cron schedule's next run is in the user's time zone", ctx do
+      put_features(pipeline_schedules: true)
+      # Tokyo keeps no summer time, so the hour holds all year.
+      set_timezone(ctx.user, "Asia/Tokyo")
+
+      schedule =
+        schedule!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC", enabled: true})
+
+      off = schedule!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC"})
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#{row(schedule)} [data-col-id=timing]", "0 6 * * * (Etc/UTC)")
+      assert has_element?(view, "#pipelines-schedule-next-#{schedule.id}", "15:00:00")
+
+      {:ok, now, 0} = DateTime.from_iso8601("2026-11-13T10:00:00Z")
+
+      refute has_element?(view, "#pipelines-schedule-next-#{off.id}")
+
+      assert {:ok, [at]} = SchedulesTab.next_runs(schedule, true, 1, now)
+      assert DateTime.to_iso8601(at) == "2026-11-14T06:00:00Z"
+      assert {:ok, []} = SchedulesTab.next_runs(schedule, false, 1, now)
+      assert {:ok, []} = SchedulesTab.next_runs(off, true, 1, now)
+      assert {:ok, []} = SchedulesTab.next_runs(schedule!(ctx, %{enabled: true}), true, 1, now)
+    end
+
+    test "no next run where schedules are unlicensed", ctx do
+      put_features(pipeline_schedules: false)
+
+      schedule =
+        schedule!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC", enabled: true})
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#pipelines-schedules-unlicensed")
+      refute has_element?(view, "#pipelines-schedule-next-#{schedule.id}")
     end
 
     test "switches a schedule on", ctx do
@@ -333,6 +376,68 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert updated.timeout_ms == 30_000
     end
 
+    test "a new schedule's zone is the user's, picked from the settings' list", ctx do
+      # Tokyo keeps no summer time, so the hour holds all year.
+      set_timezone(ctx.user, "Asia/Tokyo")
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+
+      view |> element("#p0-schedule-mode-cron") |> render_click()
+
+      assert has_element?(
+               view,
+               "select#p0-schedule-timezone option[value='Asia/Tokyo'][selected]"
+             )
+
+      assert has_element?(view, "select#p0-schedule-timezone option[value='US/Pacific']")
+
+      change(view, %{"cron" => "0 6 * * *"})
+      assert has_element?(view, "#p0-schedule-next-runs", "your time zone (Asia/Tokyo)")
+      refute has_element?(view, "#p0-schedule-next-runs", "the cron reads its times in")
+
+      change(view, %{"timezone" => "UTC"})
+      assert has_element?(view, "#p0-schedule-next-runs", "the cron reads its times in UTC")
+      assert has_element?(view, "#p0-schedule-next-runs li", "15:00:00")
+    end
+
+    test "a saved zone outside the list stays selected", ctx do
+      schedule = schedule!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC"})
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      assert has_element?(view, "select#p0-schedule-timezone option[value='Etc/UTC'][selected]")
+
+      # The user's UTC and the schedule's Etc/UTC are one clock: no note.
+      assert has_element?(view, "#p0-schedule-next-runs", "your time zone (UTC)")
+      refute has_element?(view, "#p0-schedule-next-runs", "the cron reads its times in")
+    end
+
+    test "a cron that never fires or does not parse says so", ctx do
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+      view |> element("#p0-schedule-mode-cron") |> render_click()
+      refute has_element?(view, "#p0-schedule-next-runs")
+
+      change(view, %{"cron" => "0 0 30 2 *"})
+      assert has_element?(view, "#p0-schedule-next-runs", "This cron never fires.")
+
+      change(view, %{"cron" => "not a cron"})
+      assert has_element?(view, "#p0-schedule-next-runs", "No next runs:")
+    end
+
+    test "the preview is read again while the editor stays open", ctx do
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+      view |> element("#p0-schedule-mode-cron") |> render_click()
+      change(view, %{"cron" => "* * * * * *"})
+      before = view |> element("#p0-schedule-next-runs li:first-child") |> render()
+
+      Process.sleep(1_100)
+
+      Phoenix.LiveView.send_update(view.pid, ScheduleItem,
+        id: "workbench-item:" <> ScheduleItem.key(ctx.tenant.id, :new),
+        refresh_preview: true
+      )
+
+      refute view |> element("#p0-schedule-next-runs li:first-child") |> render() == before
+    end
+
     test "a bad cron shows its message under the cron field", ctx do
       raise_module_level(ScheduleItem, :none)
       schedule = schedule!(ctx)
@@ -357,6 +462,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       row = "#pipeline-flow-schedule-#{schedule.id}"
       assert has_element?(view, row, "orders-poll")
       assert has_element?(view, row, "every 60 s")
+      refute has_element?(view, "#pipeline-flow-schedule-next-#{schedule.id}")
 
       assert has_element?(
                view,
@@ -374,6 +480,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       other = schedule!(ctx, %{name: "nightly"})
       Schedules.changed(ctx.tenant.id)
       assert has_element?(view, "#pipeline-flow-schedule-#{other.id}", "nightly")
+    end
+
+    test "an enabled cron schedule shows its next run in the user's time zone", ctx do
+      put_features(pipeline_schedules: true)
+      set_timezone(ctx.user, "Asia/Tokyo")
+
+      schedule =
+        schedule!(ctx, %{mode: :cron, cron: "0 6 * * *", timezone: "Etc/UTC", enabled: true})
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+
+      assert has_element?(view, "#pipeline-flow-schedule-next-#{schedule.id}", "15:00:00")
     end
 
     test "is not drawn where schedules are unlicensed and the pipeline has none", ctx do

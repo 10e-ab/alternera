@@ -7,6 +7,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   use AlterneraProxyWeb, :live_view
 
   alias AlterneraProxyWeb.ObservatoryLive.StatusColours
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   import AlterneraProxyWeb.Components.AlterneraDetailsView
   use AlterneraProxyWeb.PaletteAction
@@ -193,7 +194,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
          # 027 option B: target/schedule configuration and non-local target
          # selection are admin-only.
          admin?: admin_user?(current_user),
-         timezone: current_user.timezone || "UTC",
+         timezone: TimezoneHelpers.user_timezone(current_user),
          total_count: 0,
          displayed_count: 0,
          # Top-level tab (system / load)

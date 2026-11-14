@@ -628,7 +628,7 @@ defmodule AlterneraProxyWeb.UserShowLive do
     %{
       "name" => user.name || "",
       "email" => to_string(user.email),
-      "timezone" => user.timezone || "UTC",
+      "timezone" => TimezoneHelpers.user_timezone(user),
       "auto_pause_on_expand" => to_string(user.auto_pause_on_expand || false)
     }
   end

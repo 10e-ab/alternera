@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.SettingsLive do
   alias AlterneraProxy.Accounts.TenantRole
   alias AlterneraProxy.Policies.SuperAdminCheck
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.Settings.UserTab
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}

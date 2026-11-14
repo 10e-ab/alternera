@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxy.Pipelines.Schedules.Lease
+  alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench
@@ -54,6 +55,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
      |> assign(:schedules, [])
      |> assign(:states, %{})
      |> assign(:pipeline_names, %{})
+     |> assign(:upcoming, %{})
+     |> assign(:upcoming_warned, MapSet.new())
      |> assign(:expanded, MapSet.new())
      |> assign(:error, nil)
      |> assign(:ticking, false)}
@@ -67,21 +70,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
 
   def update(assigns, socket) do
     tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
+    timezone = Map.get(assigns, :timezone) || "Etc/UTC"
+    timezone_changed? = timezone != socket.assigns[:timezone]
     access = assigns.write_access
 
     socket =
       socket
       |> assign(:current_user, assigns.current_user)
-      |> assign(:timezone, Map.get(assigns, :timezone) || "Etc/UTC")
+      |> assign(:timezone, timezone)
       |> assign(:write_access, access)
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:licensed, Licensing.feature_enabled?(:pipeline_schedules))
 
     socket =
-      if tenant_changed?,
-        do: socket |> assign(:expanded, MapSet.new()) |> assign(:error, nil) |> load(),
-        else: socket
+      cond do
+        tenant_changed? ->
+          socket |> assign(:expanded, MapSet.new()) |> assign(:error, nil) |> load()
+
+        timezone_changed? ->
+          put_upcoming(socket)
+
+        true ->
+          socket
+      end
 
     socket =
       if connected?(socket) and not socket.assigns.ticking,
@@ -285,6 +297,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     |> assign(:schedules, schedules)
     |> assign(:states, load_states(tenant_id, user, socket.assigns.states))
     |> assign(:pipeline_names, pipeline_names(tenant_id, user, schedules))
+    |> put_upcoming()
+  end
+
+  # Each enabled cron schedule's next run as the viewer reads times, worked
+  # out here at load rather than in the template, so a render (a row
+  # folding open) walks no cron. A schedule whose cron or zone is refused
+  # is logged once, not on every tick.
+  defp put_upcoming(socket) do
+    %{schedules: schedules, licensed: licensed, timezone: timezone} = socket.assigns
+    now = DateTime.utc_now()
+
+    {upcoming, warned} =
+      Enum.reduce(schedules, {%{}, socket.assigns.upcoming_warned}, fn schedule, {acc, warned} ->
+        case next_runs(schedule, licensed, 1, now) do
+          {:ok, [at | _]} ->
+            {Map.put(acc, schedule.id, FormatHelpers.format_timestamp(at, timezone)), warned}
+
+          {:ok, []} ->
+            {acc, warned}
+
+          {:error, reason} ->
+            {acc, warn_once(warned, schedule, reason)}
+        end
+      end)
+
+    socket |> assign(:upcoming, upcoming) |> assign(:upcoming_warned, warned)
+  end
+
+  defp warn_once(warned, schedule, reason) do
+    if MapSet.member?(warned, {schedule.id, reason}) do
+      warned
+    else
+      Logger.warning("#{@log} No next run for schedule #{schedule.id}: #{reason}")
+      MapSet.put(warned, {schedule.id, reason})
+    end
   end
 
   defp load_states(tenant_id, user, previous) do
@@ -402,7 +449,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
       <.alternera_expandable_table
         :if={@schedules != []}
         id="pipelines-schedules-table"
-        rows={schedule_rows(@schedules, @states, @pipeline_names)}
+        rows={schedule_rows(@schedules, @states, @pipeline_names, @upcoming)}
         row_id={& &1.id}
         row_label={& &1.schedule.name}
         expanded_ids={@expanded}
@@ -428,6 +475,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
             <span class="truncate text-gray-700 dark:text-gray-300" title={timing(row.schedule)}>
               {timing(row.schedule)}
             </span>
+          </div>
+          <div
+            :if={row.next_run}
+            id={"pipelines-schedule-next-#{row.id}"}
+            class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap"
+          >
+            next {row.next_run}
           </div>
         </:col>
         <:col :let={row} label="On" class="w-16">
@@ -490,13 +544,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   end
 
   # One table row per schedule, with its state and its pipeline's name.
-  defp schedule_rows(schedules, states, pipeline_names) do
+  defp schedule_rows(schedules, states, pipeline_names, upcoming) do
     Enum.map(schedules, fn schedule ->
       %{
         id: schedule.id,
         schedule: schedule,
         state: Map.get(states, schedule.id),
-        pipeline_name: Map.get(pipeline_names, schedule.pipeline_id)
+        pipeline_name: Map.get(pipeline_names, schedule.pipeline_id),
+        next_run: Map.get(upcoming, schedule.id)
       }
     end)
   end
@@ -653,6 +708,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     place = if placement == :spread, do: "spread", else: "one instance"
     "#{loops_text}, #{place}"
   end
+
+  @doc """
+  The next `count` runs after `now` (UTC) of a schedule that will run them:
+  an enabled cron schedule where schedules are `licensed`. None for another
+  mode, a schedule that is off, an unlicensed install or a cron that never
+  fires; the message when the cron or its zone is refused.
+  """
+  @spec next_runs(Schedule.t(), boolean(), pos_integer(), DateTime.t()) ::
+          {:ok, [DateTime.t()]} | {:error, String.t()}
+  def next_runs(
+        %{mode: :cron, enabled: true, cron: cron, timezone: zone},
+        true = _licensed,
+        count,
+        now
+      ),
+      do: Timing.next_crons(cron, zone, count, now)
+
+  def next_runs(_schedule, _licensed, _count, _now), do: {:ok, []}
 
   defp seconds(ms) when is_integer(ms) and rem(ms, 1000) == 0, do: "#{div(ms, 1000)} s"
   defp seconds(ms) when is_integer(ms), do: "#{ms / 1000} s"

@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorLive do
   alias AlterneraProxy.RateLimiting.RateLimitChecker
   alias AlterneraProxy.RateLimiting.RateLimitManager
   alias AlterneraProxy.Settings
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   # Shared helper modules
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
@@ -1552,7 +1553,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorLive do
     %{
       auto_pause_enabled: current_user.auto_pause_on_expand || false,
       pause_on_focus_lost: current_user.pause_on_focus_lost != false,
-      timezone: current_user.timezone || "UTC"
+      timezone: TimezoneHelpers.user_timezone(current_user)
     }
   end
 

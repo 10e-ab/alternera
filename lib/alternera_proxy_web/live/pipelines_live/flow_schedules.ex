@@ -21,6 +21,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowSchedules do
   alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   @log "[FlowSchedules]"
 
@@ -30,8 +32,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowSchedules do
           enabled: boolean(),
           mode: atom(),
           timing: String.t(),
+          upcoming: [{DateTime.t(), String.t()}],
           last_outcome: String.t() | nil
         }
+
+  # How many next runs a row keeps, so it still names one after the first
+  # has passed and before the list is read again.
+  @upcoming 3
 
   @doc "The schedules of `pipeline` (none for a pipeline not saved yet), as `user` reads them."
   @spec load(map(), boolean(), term()) :: [row()]
@@ -50,7 +57,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowSchedules do
 
       {:ok, schedules} ->
         states = states(tenant_id, user, schedules)
-        Enum.map(schedules, &row(&1, Map.get(states, &1.id)))
+        timezone = TimezoneHelpers.user_timezone(user)
+        licensed = Licensing.feature_enabled?(:pipeline_schedules)
+        now = DateTime.utc_now()
+
+        Enum.map(schedules, fn schedule ->
+          upcoming = upcoming(schedule, licensed, timezone, now)
+          row(schedule, Map.get(states, schedule.id), upcoming)
+        end)
 
       {:error, error} ->
         Logger.error(
@@ -78,7 +92,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowSchedules do
       (Map.get(state, :schedules, []) != [] or Licensing.feature_enabled?(:pipeline_schedules))
   end
 
-  defp row(schedule, state) do
+  @doc "A row's next run as its viewer reads times, after `now`; nil when it has none."
+  @spec next_run(row(), DateTime.t()) :: String.t() | nil
+  def next_run(%{upcoming: upcoming}, now \\ DateTime.utc_now()) do
+    Enum.find_value(upcoming, fn {at, text} ->
+      if DateTime.compare(at, now) == :gt, do: text
+    end)
+  end
+
+  # The schedule's next runs in the viewer's zone, read once with the list.
+  defp upcoming(schedule, licensed, timezone, now) do
+    case SchedulesTab.next_runs(schedule, licensed, @upcoming, now) do
+      {:ok, times} ->
+        Enum.map(times, &{&1, FormatHelpers.format_timestamp(&1, timezone)})
+
+      {:error, reason} ->
+        Logger.warning("#{@log} No next run for schedule #{schedule.id}: #{reason}")
+        []
+    end
+  end
+
+  defp row(schedule, state, upcoming) do
     last =
       case state do
         %{last_runs: [last | _]} -> last
@@ -91,6 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowSchedules do
       enabled: schedule.enabled,
       mode: schedule.mode,
       timing: SchedulesTab.timing(schedule),
+      upcoming: upcoming,
       last_outcome: last && last["outcome"]
     }
   end

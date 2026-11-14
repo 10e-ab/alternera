@@ -70,6 +70,28 @@ defmodule AlterneraProxy.Pipelines.Schedules.Timing do
     end
   end
 
+  @doc """
+  The next `count` times after `since` (UTC) at which `cron` fires in
+  `timezone`, in UTC: fewer when it stops firing, or the message saying why
+  the expression or the zone is refused.
+  """
+  @spec next_crons(term(), term(), pos_integer(), DateTime.t()) ::
+          {:ok, [DateTime.t()]} | {:error, String.t()}
+  def next_crons(cron, timezone, count, %DateTime{} = since) when count > 0 do
+    with {:ok, expression} <- parse(cron),
+         :ok <- check_timezone(timezone) do
+      times =
+        Stream.unfold(since, fn after_time ->
+          case next_cron(expression, timezone, after_time) do
+            {:ok, at} -> {at, at}
+            :none -> nil
+          end
+        end)
+
+      {:ok, Enum.take(times, count)}
+    end
+  end
+
   # The first local time a match may be at: the next second, or for a
   # five-field expression the next minute.
   defp start_after(%CronExpression{extended: true}, local) do

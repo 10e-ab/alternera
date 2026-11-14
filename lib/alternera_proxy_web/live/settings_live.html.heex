@@ -82,7 +82,7 @@
         module={AlterneraProxyWeb.TenantShow.UserApiTab}
         id="api-tab"
         current_user={@current_user}
-        timezone={@current_user.timezone || "UTC"}
+        timezone={TimezoneHelpers.user_timezone(@current_user)}
       />
 
       <.live_component

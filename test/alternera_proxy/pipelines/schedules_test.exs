@@ -249,6 +249,18 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
                "2026-03-30T00:30:00Z"
     end
 
+    test "the next few, in UTC, or why there are none" do
+      {:ok, at, 0} = DateTime.from_iso8601("2026-11-13T00:00:00Z")
+
+      assert {:ok, times} = Timing.next_crons("0 3 * * *", "Europe/Stockholm", 2, at)
+
+      assert Enum.map(times, &DateTime.to_iso8601/1) ==
+               ["2026-11-13T02:00:00Z", "2026-11-14T02:00:00Z"]
+
+      assert {:error, _message} = Timing.next_crons("not a cron", "Etc/UTC", 2, at)
+      assert {:error, _message} = Timing.next_crons("0 3 * * *", "Nowhere/Else", 2, at)
+    end
+
     test "run a repeated local time once" do
       # 02:30 occurs twice in Stockholm on 2026-10-25: first at 00:30 UTC.
       assert next("30 2 * * *", "Europe/Stockholm", "2026-10-24T12:00:00Z") ==

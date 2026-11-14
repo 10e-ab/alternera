@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
       current_user = socket.assigns.current_user
 
       user_form_data = %{
-        "timezone" => current_user.timezone || "UTC",
+        "timezone" => TimezoneHelpers.user_timezone(current_user),
         "auto_pause_on_expand" => to_string(current_user.auto_pause_on_expand || false),
         "pause_on_focus_lost" => to_string(current_user.pause_on_focus_lost != false),
         "default_editor_layout" => current_user.default_editor_layout || ""

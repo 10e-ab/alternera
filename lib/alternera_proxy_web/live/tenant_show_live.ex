@@ -18,6 +18,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Partition.Manager, as: PartitionManager
   alias AlterneraProxy.Partition.RowCounts
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.TenantCertificate
@@ -352,7 +353,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
     |> assign(:error, nil)
-    |> assign(:timezone, current_user.timezone || "UTC")
+    |> assign(:timezone, TimezoneHelpers.user_timezone(current_user))
     |> assign(:defaults, Defaults.all())
     # The installation's licence card sits at the top of the Configuration
     # tab: on a Free install this page is the only one its admin can reach.

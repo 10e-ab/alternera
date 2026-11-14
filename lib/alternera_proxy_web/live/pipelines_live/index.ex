@@ -86,6 +86,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
@@ -176,7 +177,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       |> assign(:memory_usage, format_memory(get_memory()))
       |> assign(:tenant_id, tenant_id)
       |> assign_pipeline_write_access(socket.assigns[:mount_memberships])
-      |> assign(:timezone, (current_user && current_user.timezone) || "UTC")
+      |> assign(:timezone, TimezoneHelpers.user_timezone(current_user))
       # Tab navigation state - nil until handle_params resolves the pipelines_tab
       # param, so the first handle_params always syncs the active streams
       |> assign(:active_tab, nil)

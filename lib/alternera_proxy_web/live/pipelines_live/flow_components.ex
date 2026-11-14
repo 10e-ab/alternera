@@ -1384,6 +1384,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <span class="block truncate text-gray-500 dark:text-gray-400">
           {SchedulesTab.mode_label(schedule.mode)} · {schedule.timing}
         </span>
+        <span
+          :if={next = FlowSchedules.next_run(schedule)}
+          id={"#{@id}-schedule-next-#{schedule.id}"}
+          class="block truncate text-gray-500 dark:text-gray-400"
+        >
+          next {next}
+        </span>
       </button>
     </div>
     """

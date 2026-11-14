@@ -254,7 +254,7 @@
               {@user.email}
             </:item>
             <:item label="Timezone">
-              {@user.timezone || "UTC"}
+              {TimezoneHelpers.user_timezone(@user)}
             </:item>
             <:item label="Auto Pause on Expand">
               {if @user.auto_pause_on_expand, do: "Yes", else: "No"}

@@ -39,7 +39,11 @@ A run ends one of three ways:
 ## The Schedules tab
 
 The list shows each schedule's pipeline, its timing, whether it is on,
-its last run and its counts of runs done, empty, failed and skipped. A
+its last run and its counts of runs done, empty, failed and skipped. An
+enabled cron schedule also shows its next run, where schedules are
+licensed. Every time on the tab, the
+next run and the time of each past run, is in your own time zone (set in
+your user settings), whatever zone the schedule's cron is read in. A
 schedule's last runs, with the error of each failed one, are kept even
 when its runs are not recorded. **Run now** starts one run at once.
 
@@ -53,7 +57,8 @@ sub-tab of the Executions tab, apart from those of traffic.
 ## Schedules in the flow
 
 A pipeline's flow lists the schedules that run it under its Pipeline
-sheet, each with its timing, whether it is on, and its last run; a name
+sheet, each with its timing, whether it is on, its last run and, for an
+enabled cron schedule, its next run in your time zone; a name
 opens the schedule in the Workbench. **Add schedule** opens a new
 schedule with the pipeline already picked. The list is shown where
 schedules are licensed, or where the pipeline has some.
@@ -72,8 +77,13 @@ schedules are licensed, or where the pipeline has some.
 - **Mode**:
   - **Cron**: at the times of a cron expression, five fields (minute,
     hour, day, month, weekday) or six with seconds first, in the time
-    zone you pick. A time that does not exist on the day the clocks go
-    forward is skipped; one that occurs twice when they go back runs once.
+    zone you pick from the same list as in your user settings. A new
+    schedule starts in your own time zone. Under the cron the editor
+    lists its next three runs in your time zone, and names the schedule's
+    zone when its clock reads them differently; a cron that never fires,
+    or one that is not valid, says so there. A time that does not exist on the day the
+    clocks go forward is skipped; one that occurs twice when they go back
+    runs once.
   - **Interval**: every so many seconds, counted from one run's start to
     the next.
   - **Continuous**: the next run starts as soon as the last one ends.

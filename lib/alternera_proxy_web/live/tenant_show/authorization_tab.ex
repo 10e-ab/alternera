@@ -23,6 +23,7 @@ defmodule AlterneraProxyWeb.TenantShow.AuthorizationTab do
   alias AlterneraProxy.Testing.AuthTokenCache
   alias AlterneraProxyWeb.Live.Shared.Pagination
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
+  alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.TestWriteAccess
 
   @oauth2_grant_types ~w(oauth2_client_credentials oauth2_password oauth2_refresh_token)
@@ -69,7 +70,7 @@ defmodule AlterneraProxyWeb.TenantShow.AuthorizationTab do
       |> assign(:current_user, current_user)
       |> assign(:is_admin, is_admin)
       |> assign(:licensed, AlterneraProxy.Licensing.feature_enabled?(:auth_profiles))
-      |> assign(:timezone, current_user.timezone || "UTC")
+      |> assign(:timezone, TimezoneHelpers.user_timezone(current_user))
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do

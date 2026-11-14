@@ -107,4 +107,12 @@ defmodule AlterneraProxyWeb.Settings.Shared.TimezoneHelpers do
   Each tuple contains {value, label}.
   """
   def get_timezone_options, do: @timezone_options
+
+  @doc """
+  The zone `user` reads times in: the one set in their user settings, or
+  UTC for a user who set none (or no user at all).
+  """
+  @spec user_timezone(map() | nil) :: String.t()
+  def user_timezone(%{timezone: zone}) when is_binary(zone) and zone != "", do: zone
+  def user_timezone(_user), do: "UTC"
 end
