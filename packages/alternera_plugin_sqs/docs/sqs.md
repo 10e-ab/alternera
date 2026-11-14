@@ -2,7 +2,7 @@
 title: Amazon SQS
 section: Pipeline plugins
 order: 27
-summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, with receiving run by a pipeline schedule.
+summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, and reads a queue's message counts, with receiving run by a pipeline schedule.
 verified: "0.1.0"
 ---
 
@@ -16,6 +16,7 @@ step does one **Operation**:
 | **Receive** (`receive`) | Waits for messages on the queue (a long poll) and hides them from other consumers. |
 | **Delete** (`delete`) | Deletes a received message from the queue. |
 | **Release** (`release`) | Makes a received message visible again, so the queue delivers it again. |
+| **Counts** (`counts`) | Reads the queue's attributes and how many messages it holds. |
 
 Sending fits anywhere in a pipeline, on traffic or in a called pipeline.
 Receiving is done by a pipeline that a
@@ -200,6 +201,24 @@ delivers it again that many seconds later. A receipt handle is good only
 until the message's visibility timeout runs out; after that SQS refuses a
 release with `400`, and the step fails with `http_status`.
 
+## Reading the counts
+
+A **Counts** step (`counts`) asks SQS for the queue's message counts
+and gives, as outputs to write with **To** rows:
+
+| Output | What it is |
+|--------|------------|
+| `waiting` | Messages that wait to be received (`ApproximateNumberOfMessages`). |
+| `in_flight` | Messages received and not yet deleted or visible again (`ApproximateNumberOfMessagesNotVisible`). |
+| `delayed` | Messages sent with a delay that has not run out (`ApproximateNumberOfMessagesDelayed`). |
+| `status` | The HTTP status of the answer. |
+
+The counts are whole numbers. A count the queue's answer leaves out is
+not written, so a variable a row writes it to keeps any value it had
+before. SQS counts approximately: a count may lag a send or a delete by
+a few seconds. The step takes no other settings, and reading the counts
+changes nothing on the queue.
+
 ## Errors
 
 | Type | When |
@@ -207,7 +226,7 @@ release with `400`, and the step fails with `http_status`.
 | `auth_failed` | The secret access key's secret could not be read, such as a name the tenant has no secret for. |
 | `http_status` | SQS answered outside 2xx; the message carries SQS's error code and its words, such as `QueueDoesNotExist` or `SignatureDoesNotMatch`, and the error the status. |
 | `sqs_failure` | SQS refused to delete every one of an immediate receive's messages. |
-| `invalid_response` | The answer is not the JSON it should be, or a receive's holds an entry that is not a message with an id and a receipt handle. |
+| `invalid_response` | The answer is not the JSON it should be, a receive's holds an entry that is not a message with an id and a receipt handle, or a counts answer carries no `Attributes`. |
 | `invalid_source` | A send's body has no value or is not text. |
 | `invalid_config` | The queue URL is not one, the region is not set and the URL names none, the access key id or the receipt handle resolves to nothing, or a send sets a delay for a FIFO queue. |
 | `connection`, `timeout`, `tls`, … | The call failed as a [Request](plugin-request.md#statuses-errors-and-retries) step's does. |

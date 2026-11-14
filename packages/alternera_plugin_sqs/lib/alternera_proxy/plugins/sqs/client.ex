@@ -14,7 +14,10 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
       immediate deletes, `DeleteMessageBatch` with an entry per message;
     * delete: `DeleteMessage` with the `ReceiptHandle`;
     * release: `ChangeMessageVisibility` with the `ReceiptHandle` and its
-      `VisibilityTimeout`.
+      `VisibilityTimeout`;
+    * counts: `GetQueueAttributes` with the three
+      `ApproximateNumberOf…` names, answered with an `Attributes` object
+      of strings.
 
   Each call is signed with AWS Signature Version 4 (`Sqs.SigV4`) over its
   `content-type`, `host`, `x-amz-date` and `x-amz-target` headers and its
@@ -38,6 +41,13 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   alias AlterneraProxy.Plugin.Secret
   alias AlterneraProxy.Plugins.Sqs.SigV4
 
+  # A counts step's outputs, by the queue attribute each is read from.
+  @counts %{
+    "waiting" => "ApproximateNumberOfMessages",
+    "in_flight" => "ApproximateNumberOfMessagesNotVisible",
+    "delayed" => "ApproximateNumberOfMessagesDelayed"
+  }
+  @count_names Enum.sort(Map.values(@counts))
   @call_reserve_ms 500
   # A receive's poll ends this long before the step's calls must: SQS
   # answers an empty poll when `WaitTimeSeconds` is up, and the answer has
@@ -361,6 +371,9 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
     end
   end
 
+  defp operation_fields("counts", _inputs, _opts, _queue_url, _left),
+    do: {:ok, "GetQueueAttributes", %{"AttributeNames" => @count_names}}
+
   # A FIFO queue refuses a message's own delay (`fifo?/1`); a literal
   # queue URL was checked by `init/1`, one with a reference is here.
   defp fifo_delay(queue_url, %{delay_seconds: delay}) when is_integer(delay) do
@@ -672,7 +685,39 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
     end
   end
 
+  defp outcome("counts", %{status: status, body: body}) do
+    case decode(body) do
+      {:ok, %{"Attributes" => %{} = attributes}} ->
+        counts = Map.new(@counts, fn {output, name} -> {output, count(attributes, name)} end)
+        {:ok, Map.put(counts, "status", status)}
+
+      {:ok, _other} ->
+        {:error, "invalid_response", "SQS's answer to a counts call carries no Attributes"}
+
+      {:error, message} ->
+        {:error, "invalid_response", "SQS's answer to a counts call #{message}"}
+    end
+  end
+
   defp outcome(_delete_or_release, %{status: status}), do: {:ok, %{"status" => status}}
+
+  # A count SQS gives as a string of digits, as a whole number; nil when the
+  # queue gave none (ElasticMQ leaves some out) or it is not a number.
+  defp count(attributes, name) do
+    case Map.get(attributes, name) do
+      value when is_integer(value) ->
+        value
+
+      value when is_binary(value) ->
+        case Integer.parse(value) do
+          {number, ""} -> number
+          _other -> nil
+        end
+
+      _other ->
+        nil
+    end
+  end
 
   # `{:ok, deleted, refused}`: the messages SQS deleted, and the `Failed`
   # entries it answered for the rest (an entry's `Id` is its message's

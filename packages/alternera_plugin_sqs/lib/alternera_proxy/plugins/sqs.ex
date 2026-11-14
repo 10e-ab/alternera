@@ -21,7 +21,9 @@ defmodule AlterneraProxy.Plugins.Sqs do
     * `delete` deletes one received message by its `receipt_handle`;
     * `release` makes a received message visible again after
       `visibility_timeout_s` (default 0: at once), so the queue delivers it
-      again.
+      again;
+    * `counts` reads the queue's approximate counts: the messages waiting (`waiting`), received and
+      not yet deleted (`in_flight`) and delayed (`delayed`).
 
       %{"operation" => "receive",
         "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
@@ -81,7 +83,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
     guide: "../../../docs/guide.md",
     name: "Amazon SQS",
     description:
-      "Sends a message to an Amazon SQS queue, receives messages from one with a long poll, or deletes or releases a received one. Receiving is run by a continuous pipeline schedule. The calls are signed with AWS Signature Version 4 from an access key and a tenant secret, and go out as a proxy user.",
+      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. Receiving runs from a continuous pipeline schedule. Calls are signed with AWS Signature Version 4 from an access key and a tenant secret, as a proxy user.",
     feature: nil,
     directional: true,
     stoppable: true,
@@ -94,7 +96,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Sqs.Client
 
-  @operations ~w(send receive delete release)
+  @operations ~w(send receive delete release counts)
   @directions ~w(request response answer)
   @when_empty ~w(return continue)
   @delete_modes ~w(manual immediate)
@@ -104,7 +106,16 @@ defmodule AlterneraProxy.Plugins.Sqs do
     "send" => ~w(source message_group_id deduplication_id delay_seconds attributes),
     "receive" => ~w(max_messages wait_time_s visibility_timeout_s when_empty delete),
     "delete" => ~w(receipt_handle),
-    "release" => ~w(receipt_handle visibility_timeout_s)
+    "release" => ~w(receipt_handle visibility_timeout_s),
+    "counts" => []
+  }
+
+  @outputs_by_operation %{
+    "send" => ~w(message_id status),
+    "receive" => ~w(messages message count status),
+    "delete" => ~w(status),
+    "release" => ~w(status),
+    "counts" => ~w(waiting in_flight delayed status)
   }
 
   # SQS's own limits.
@@ -128,6 +139,20 @@ defmodule AlterneraProxy.Plugins.Sqs do
   @doc "The operations a step does."
   @spec operations() :: [String.t()]
   def operations, do: @operations
+
+  @doc """
+  The outputs a step of `operation` produces, a subset of `outputs/0`: a
+  To row of another operation's output would write nothing, so `init/1`
+  refuses it, and the editor offers only these. An unknown operation has
+  all of them.
+  """
+  @spec operation_outputs(String.t() | nil) :: [AlterneraProxy.Plugin.output()]
+  def operation_outputs(operation) do
+    case Map.fetch(@outputs_by_operation, operation) do
+      {:ok, names} -> Enum.filter(outputs(), &(&1.name in names))
+      :error -> outputs()
+    end
+  end
 
   @doc "The settings keys `operation` takes beside the common ones."
   @spec operation_keys(String.t()) :: [String.t()]
@@ -166,7 +191,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
          {:ok, user} <- proxy_user(Map.get(settings, "proxy_user_id")),
          {:ok, own} <- operation_opts(operation, settings, direction, access),
          :ok <- fifo_delay(queue_url, own),
-         {:ok, rows} <- rows(settings, access) do
+         {:ok, rows} <- rows(settings, operation, access) do
       {:ok,
        Map.merge(own, %{
          operation: operation,
@@ -340,6 +365,8 @@ defmodule AlterneraProxy.Plugins.Sqs do
     end
   end
 
+  defp operation_opts("counts", _settings, _direction, _access), do: {:ok, %{}}
+
   # A FIFO queue takes a delay only as its own setting, and refuses a
   # message's `DelaySeconds`. A queue URL with a reference is checked when
   # it is resolved (`Sqs.Client`).
@@ -475,8 +502,8 @@ defmodule AlterneraProxy.Plugins.Sqs do
   defp attribute(%{"name" => _name}), do: {:error, "an attribute's value is text"}
   defp attribute(_entry), do: {:error, "an attribute is a {name, value} object"}
 
-  defp rows(settings, access) do
-    case Targets.parse(settings, outputs(), access) do
+  defp rows(settings, operation, access) do
+    case Targets.parse(settings, operation_outputs(operation), access) do
       {:ok, rows} -> {:ok, rows}
       {:error, message} -> {:error, message}
     end
@@ -493,7 +520,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         name: "messages",
         label: "Messages",
         description:
-          "The messages a receive got, a list (empty when none came): each with message_id, receipt_handle, body, json (when the body is JSON), attributes, system_attributes and receive_count",
+          "The messages a receive got (empty when none): each with message_id, receipt_handle, body, json (a JSON body), attributes, system_attributes, receive_count",
         kind: :value,
         keyed?: false,
         default?: true
@@ -518,6 +545,30 @@ defmodule AlterneraProxy.Plugins.Sqs do
         name: "message_id",
         label: "Message id",
         description: "The id SQS gave the message a send sent",
+        kind: :value,
+        keyed?: false,
+        default?: false
+      },
+      %{
+        name: "waiting",
+        label: "Waiting",
+        description: "Messages ready to receive",
+        kind: :value,
+        keyed?: false,
+        default?: false
+      },
+      %{
+        name: "in_flight",
+        label: "In flight",
+        description: "Messages received and not yet deleted",
+        kind: :value,
+        keyed?: false,
+        default?: false
+      },
+      %{
+        name: "delayed",
+        label: "Delayed",
+        description: "Messages sent with a delay not yet over",
         kind: :value,
         keyed?: false,
         default?: false
@@ -590,6 +641,9 @@ defmodule AlterneraProxy.Plugins.Sqs do
       "send" ->
         calls ++ ["invalid_source", "invalid_response"]
 
+      "counts" ->
+        calls ++ ["invalid_response"]
+
       "receive" ->
         received = calls ++ ["invalid_response"]
 
@@ -613,6 +667,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
       "receive" -> "Receives from #{queue}"
       "delete" -> "Deletes a message of #{queue}"
       "release" -> "Releases a message of #{queue}"
+      "counts" -> "Reads the counts of #{queue}"
       _other -> "Amazon SQS"
     end
   end
@@ -629,7 +684,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: true,
         values: @operations,
         description:
-          "What the step does: `send` one message, `receive` messages from the queue (a long poll), `delete` a received message, or `release` it (it becomes visible again, so it is delivered again)."
+          "What the step does: `send` a message, `receive` messages (a long poll), `delete` or `release` a received one (released, it comes again), or read the queue's message `counts`."
       },
       %{
         key: "direction",
@@ -657,7 +712,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "region",
         description:
-          "The AWS region the call is signed for, such as `eu-north-1`; taken from an AWS queue URL's host when left out, and needed for any other URL. A Configuration step may set it."
+          "The AWS region signed for, such as `eu-north-1`; read from an AWS queue URL when left out, needed for any other URL. A Configuration step may set it."
       },
       %{
         key: "access_key_id",
@@ -667,7 +722,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "access key id",
         description:
-          "The access key id of the IAM user or role whose key signs the calls, often a tenant variable such as `{{AWS_ACCESS_KEY_ID}}`. A Configuration step may set it."
+          "The access key id that signs the calls, often `{{AWS_ACCESS_KEY_ID}}`. A Configuration step may set it."
       },
       %{
         key: "secret_access_key",
@@ -677,7 +732,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :secret,
         reveal: true,
         description:
-          "The secret access key, as one tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`: the step reads it to sign the calls and never sends it. A Configuration step may set it."
+          "The secret access key as one tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`, read to sign and never sent. A Configuration step may set it."
       },
       %{
         key: "proxy_user_id",
@@ -685,12 +740,12 @@ defmodule AlterneraProxy.Plugins.Sqs do
         type: :string,
         required: true,
         description:
-          "The proxy user the calls are made as: one of the tenant's, active, with \"Pipelines may act as this user\" granted."
+          "The proxy user the calls go as: the tenant's, active, granted \"Pipelines may act as this user\"."
       },
       Map.put(
         Location.schema_field(
           "source",
-          "send: the place whose value is the message body (the side's body when left out); a value that is not text is sent as JSON.",
+          "send: the message body's place (the side's body when left out); a value that is not text goes as JSON.",
           false
         ),
         :role,
@@ -715,7 +770,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "deduplication id",
         description:
-          "send: the id a FIFO queue drops a second message by, within five minutes; left out, a queue with content-based deduplication uses the body's hash."
+          "send: the id a FIFO queue drops a repeat by within five minutes; left out, content-based deduplication uses the body's hash."
       },
       %{
         key: "delay_seconds",
@@ -724,7 +779,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         range: @delay_seconds,
         description:
-          "send: how long the queue holds the message before it delivers it. A FIFO queue refuses it: its delay is the queue's own setting."
+          "send: how long the queue holds the message first. A FIFO queue refuses it: its delay is the queue's."
       },
       %{
         key: "attributes",
@@ -764,7 +819,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         range: @wait_time_s,
         description:
-          "receive: how long SQS waits for a message before it answers with none (default #{@default_wait_time_s}). Cut to the step's time left."
+          "receive: how long SQS waits for a message (default 20), cut to the step's time left."
       },
       %{
         key: "visibility_timeout_s",
@@ -773,7 +828,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         range: @visibility_timeout_s,
         description:
-          "receive: how long each message stays hidden from other consumers (the queue's own setting when left out); it must cover the work on a message and its delete. release: how long until it is visible again (default 0, at once)."
+          "receive: how long each message stays hidden from other consumers (the queue's setting when left out); it must cover the work and the delete. release: how long until it comes again (default 0)."
       },
       %{
         key: "when_empty",
@@ -782,7 +837,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         values: @when_empty,
         description:
-          "receive: what a poll that brought no message does: `return` (default) ends the pipeline with nothing, which a schedule's run counts as empty; `continue` goes on with no messages."
+          "receive: a poll that brought no message: `return` (default) ends the pipeline with nothing, an empty run to a schedule; `continue` goes on with none."
       },
       %{
         key: "delete",
@@ -791,7 +846,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         values: @delete_modes,
         description:
-          "receive: `manual` (default) leaves deleting to later steps, so a message whose work fails is delivered again; `immediate` deletes the messages as they arrive (at most once)."
+          "receive: `manual` (default) leaves deleting to later steps, so a message whose work fails comes again; `immediate` deletes on arrival (at most once)."
       },
       %{
         key: "receipt_handle",
@@ -802,11 +857,11 @@ defmodule AlterneraProxy.Plugins.Sqs do
         secrecy: :plain,
         template_label: "receipt handle",
         description:
-          "delete, release (required): the handle the receive gave the message, `${input.item.receipt_handle}` in a For each over a receive's messages."
+          "delete, release (required): the receive's handle for the message, `${input.item.receipt_handle}` in a For each over its messages."
       },
       Targets.schema_field(
         outputs(),
-        "A receive's `messages` (default), `message` and `count`; a send's `message_id`; every operation's `status`."
+        "Only the operation's own: receive `messages` (default), `message`, `count`; send `message_id`; counts `waiting`, `in_flight`, `delayed`; all `status`."
       )
     ]
   end

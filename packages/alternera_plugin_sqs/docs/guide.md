@@ -1,4 +1,5 @@
-An sqs step does one "operation": send, receive, delete or release, against
+An sqs step does one "operation": send, receive, delete, release or
+counts, against
 an Amazon SQS queue (or any service that speaks SQS's JSON protocol).
 "queue_url" is the queue's URL (https://sqs.<region>.amazonaws.com/<account>/<queue>).
 The calls are signed with AWS Signature Version 4: "access_key_id" (often a
@@ -28,3 +29,7 @@ schedule counts as an empty run; "continue" goes on with count 0.
 that is not deleted is delivered again when its visibility timeout runs
 out; release ("visibility_timeout_s", default 0) makes it visible again
 sooner. The schedule's timeout must cover the wait time plus the work.
+
+counts reads the queue's approximate "waiting", "in_flight" and "delayed"
+(integers; one SQS leaves out is not written).
+Targets name only the operation's own outputs.
