@@ -17,16 +17,13 @@ defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
   """
   use AlterneraProxy.DataCase, async: false
 
+  import AlterneraProxy.MetricSnapshotHelpers
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.H2TestClient
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.Proxy.Streaming.WebSocketUpgrade
   alias AlterneraProxy.Telemetry.PerformanceMetrics
-  alias AlterneraProxy.Telemetry.PerformanceMetricSnapshot
-  alias AlterneraProxy.Telemetry.SystemMetricSnapshot
-
-  require Ash.Query
 
   # Real traffic means the recorder's Task-spawned writes go through
   # TrafficRepo; without this they fail sandbox ownership and fill the run
@@ -45,18 +42,6 @@ defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
     on_exit(&PerformanceMetrics.disable/0)
 
     %{tenant: create_tenant(%{})}
-  end
-
-  # The snapshot table is partitioned, so the read needs a time bound; the
-  # rows this test flushes are all from the last minute.
-  defp latest_snapshot(tenant_id) do
-    since = DateTime.add(DateTime.utc_now(), -3600, :second)
-
-    PerformanceMetricSnapshot
-    |> Ash.Query.filter(snapshot_at >= ^since)
-    |> Ash.Query.sort(snapshot_at: :asc)
-    |> Ash.read!(authorize?: false, tenant: tenant_id)
-    |> List.last()
   end
 
   test "H1 + H2 + WebSocket traffic lands in the tenant row and the system row", %{
@@ -96,10 +81,12 @@ defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
     # ── Flush and read back ──────────────────────────────────────────────
     sync()
     age_window(2_000)
-    assert {:ok, tenant_rows} = PerformanceMetrics.flush_to_db()
-    assert tenant_rows >= 1
 
-    row = latest_snapshot(tenant.id)
+    %{result: result, system: system, tenant: row} =
+      flushed_rows!(&PerformanceMetrics.flush_to_db/0, tenant: tenant.id)
+
+    assert {:ok, tenant_rows} = result
+    assert tenant_rows >= 1
 
     # Traffic: the two H1 requests are certain; the H2 one depends on whether
     # the bridge dial succeeded in this environment, so assert the floor.
@@ -133,8 +120,6 @@ defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
     assert row.ws_bytes_u2c >= ws_bytes.u2c
 
     # ── The system row exists and is consistent ──────────────────────────
-    system = SystemMetricSnapshot |> Ash.read!(authorize?: false) |> List.last()
-
     assert system.node == to_string(Node.self())
     assert system.interval_seconds >= 1
     assert DateTime.compare(system.snapshot_at, row.snapshot_at) == :eq
@@ -165,9 +150,11 @@ defmodule AlterneraProxy.Integration.MetricsEndToEndTest do
 
     sync()
     age_window(2_000)
-    assert {:ok, _} = PerformanceMetrics.flush_to_db()
 
-    row = latest_snapshot(tenant.id)
+    %{result: result, tenant: row} =
+      flushed_rows!(&PerformanceMetrics.flush_to_db/0, tenant: tenant.id)
+
+    assert {:ok, _} = result
 
     aggregated =
       PerformanceMetrics.get_metrics_for_tenant(tenant.id,

@@ -19,13 +19,11 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsPersistenceTest do
   GenServer's snapshot write then lands in this test's transaction.
   """
   use AlterneraProxy.DataCase, async: false
+  import AlterneraProxy.MetricSnapshotHelpers
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Proxy.StreamBudget
-  alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Telemetry.PerformanceMetrics
-  alias AlterneraProxy.Telemetry.PerformanceMetricSnapshot
-  alias AlterneraProxy.Telemetry.SystemMetricSnapshot
 
   @total_request [:alternera_proxy, :hot_path, :total_request]
 
@@ -161,9 +159,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsPersistenceTest do
     end
 
     test "the system row keeps recording its node too" do
-      flush!()
-
-      assert List.last(system_rows()).node == to_string(Node.self())
+      assert flush_system_row!().node == to_string(Node.self())
     end
   end
 
@@ -179,9 +175,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsPersistenceTest do
         put_in(state.metrics.system.reductions, 12_345)
       end)
 
-      flush!()
-
-      row = List.last(system_rows())
+      row = flush_system_row!()
       assert row.requests == 3
       # The 500ms tick may add its own delta between the replace and the flush.
       assert row.reductions >= 12_345
@@ -220,16 +214,14 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsPersistenceTest do
 
       bump_reclaimed(3)
       emit_total_request(tenant.id, :http1)
-      flush!()
 
-      assert List.last(system_rows()).stream_budget_reclaimed == 3
+      assert flush_system_row!().stream_budget_reclaimed == 3
 
       # Nothing new reclaimed — the since-boot total is still 3, but this
       # interval saw none of it.
       emit_total_request(tenant.id, :http1)
-      flush!()
 
-      assert List.last(system_rows()).stream_budget_reclaimed == 0
+      assert flush_system_row!().stream_budget_reclaimed == 0
     end
 
     test "a restarted aggregator does not re-report the whole boot history" do
@@ -243,8 +235,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsPersistenceTest do
       # since-boot history happened in one minute.
       assert :sys.get_state(PerformanceMetrics).last_reclaimed == total
 
-      flush!()
-      assert List.last(system_rows()).stream_budget_reclaimed == 0
+      assert flush_system_row!().stream_budget_reclaimed == 0
     end
   end
 
@@ -260,13 +251,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsPersistenceTest do
     assert {:ok, _count} = PerformanceMetrics.flush_to_db()
   end
 
-  defp tenant_rows(tenant_id) do
-    PerformanceMetricSnapshot
-    |> TrafficQuery.all_history("test assertion: every row this flush wrote")
-    |> Ash.read!(authorize?: false, tenant: tenant_id)
-  end
-
-  defp system_rows, do: Ash.read!(SystemMetricSnapshot, authorize?: false)
+  defp flush_system_row!, do: flushed_rows!(&flush!/0).system
 
   defp bump_reclaimed(count) do
     key = {StreamBudget, :reclaimed_counter}
