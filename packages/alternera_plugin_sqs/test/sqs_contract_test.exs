@@ -65,6 +65,13 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
         "proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001",
         "direction" => "request",
         "receipt_handle" => "${input.item.receipt_handle}"
+      },
+      %{
+        "operation" => "counts",
+        "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
+        "proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001",
+        "direction" => "request",
+        "targets" => [%{"output" => "waiting", "to" => %{"in" => "vars", "name" => "waiting"}}]
       }
     ]
   )
@@ -566,6 +573,181 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
                "ReceiptHandle" => "h-1",
                "VisibilityTimeout" => 30
              }
+    end
+
+    test "a release's delay is a template that resolves to the seconds" do
+      stub(fn _call -> answer(200, "{}") end)
+      ctx = context(%{view: %{Location.empty_view() | vars: %{"tries" => 3}}})
+
+      step =
+        PluginTest.step!(
+          Sqs,
+          settings("release", %{"receipt_handle" => "h-1", "delay" => "${var.tries}0"})
+        )
+
+      assert {:cont, _request, _extras} = PluginTest.run_step(step, :request, @request, ctx)
+      assert_received {:called, call, _}
+      assert %{"VisibilityTimeout" => 30} = Jason.decode!(call.body)
+    end
+
+    test "a release compiled before delays existed runs on its visibility timeout" do
+      stub(fn _call -> answer(200, "{}") end)
+
+      step =
+        PluginTest.step!(
+          Sqs,
+          settings("release", %{"receipt_handle" => "h-1", "visibility_timeout_s" => 7})
+        )
+
+      assert Map.has_key?(step.opts, :delay)
+      old = %{step | opts: Map.delete(step.opts, :delay)}
+
+      assert {:cont, _request, _extras} = PluginTest.run_step(old, :request, @request, context())
+      assert_received {:called, call, _}
+      assert %{"VisibilityTimeout" => 7} = Jason.decode!(call.body)
+    end
+
+    test "a delay that resolves to no whole number in range fails invalid_config" do
+      PluginTest.stub_outbound(fn _call, _context, _opts -> flunk("sent a bad delay") end)
+
+      for tries <- ["soon", "1.5", 4321, -1] do
+        ctx = context(%{view: %{Location.empty_view() | vars: %{"tries" => tries}}})
+
+        step =
+          PluginTest.step!(
+            Sqs,
+            settings("release", %{"receipt_handle" => "h-1", "delay" => "${var.tries}0"})
+          )
+
+        assert {:error, "invalid_config", message} =
+                 PluginTest.run_step(step, :request, @request, ctx)
+
+        assert message ==
+                 "delay (Visible again after) is not a whole number of seconds, 0 to 43200 when resolved"
+
+        refute message =~ to_string(tries)
+      end
+    end
+
+    test "init takes a delay or visibility_timeout_s, and checks a literal delay" do
+      handle = %{"receipt_handle" => "h"}
+
+      assert {:ok, %{delay: "${var.d}", visibility_timeout_s: nil}} =
+               Sqs.init(settings("release", Map.put(handle, "delay", " ${var.d} ")))
+
+      assert {:ok, %{delay: nil, visibility_timeout_s: 0}} = Sqs.init(settings("release", handle))
+      assert {:ok, %{delay: "45"}} = Sqs.init(settings("release", Map.put(handle, "delay", "45")))
+
+      assert {:error, ["Amazon SQS: a release takes visibility_timeout_s or delay, not both"]} =
+               Sqs.init(
+                 settings("release", Map.merge(handle, %{"delay" => "${var.d}", "visibility_timeout_s" => 5}))
+               )
+
+      assert {:error, ["Amazon SQS: delay (Visible again after) is not a whole number" <> _]} =
+               Sqs.init(settings("release", Map.put(handle, "delay", "50000")))
+
+      assert {:ok, %{delay: "${var.d}", visibility_timeout_s: nil}} =
+               Sqs.init(
+                 settings(
+                   "release",
+                   Map.merge(handle, %{"delay" => "${var.d}", "visibility_timeout_s" => nil})
+                 )
+               )
+
+      assert {:error, ["Amazon SQS: a delete step does not take delay"]} =
+               Sqs.init(settings("delete", Map.put(handle, "delay", "5")))
+    end
+  end
+
+  describe "counts" do
+    test "takes no settings of the other operations" do
+      assert {:ok, %{operation: "counts"}} = Sqs.init(settings("counts"))
+
+      assert {:error, ["Amazon SQS: a counts step does not take receipt_handle"]} =
+               Sqs.init(settings("counts", %{"receipt_handle" => "h"}))
+    end
+
+    test "reads the queue's attributes and gives its counts as whole numbers" do
+      stub(fn _call ->
+        answer(
+          200,
+          ~s({"Attributes":{"ApproximateNumberOfMessages":"12","ApproximateNumberOfMessagesNotVisible":"3","ApproximateNumberOfMessagesDelayed":"0","VisibilityTimeout":"30"}})
+        )
+      end)
+
+      step = PluginTest.step!(Sqs, settings("counts"))
+
+      assert {:cont, _request, %{values: values}} =
+               PluginTest.run_step(step, :request, @request, context())
+
+      assert %{"waiting" => 12, "in_flight" => 3, "delayed" => 0, "status" => 200} = values
+
+      assert_received {:called, call, _}
+      assert header(call, "x-amz-target") == "AmazonSQS.GetQueueAttributes"
+      assert Jason.decode!(call.body) == %{
+               "QueueUrl" => @queue,
+               "AttributeNames" => [
+                 "ApproximateNumberOfMessages",
+                 "ApproximateNumberOfMessagesDelayed",
+                 "ApproximateNumberOfMessagesNotVisible"
+               ]
+             }
+    end
+
+    test "a count the queue leaves out is nothing" do
+      stub(fn _call -> answer(200, ~s({"Attributes":{"ApproximateNumberOfMessages":"1"}})) end)
+      step = PluginTest.step!(Sqs, settings("counts"))
+
+      assert {:cont, _request, %{values: %{"waiting" => 1, "in_flight" => nil, "delayed" => nil}}} =
+               PluginTest.run_step(step, :request, @request, context())
+    end
+
+    test "an answer without Attributes fails invalid_response" do
+      stub(fn _call -> answer(200, "{}") end)
+      step = PluginTest.step!(Sqs, settings("counts"))
+
+      assert {:error, "invalid_response", "SQS's answer to a counts call carries no Attributes",
+              _details} = PluginTest.run_step(step, :request, @request, context())
+    end
+
+    test "takes To rows of its own outputs only" do
+      to = %{"in" => "vars", "name" => "backlog"}
+
+      assert {:ok, %{targets: [%{output: "waiting"}]}} =
+               Sqs.init(settings("counts", %{"targets" => [%{"output" => "waiting", "to" => to}]}))
+
+      assert {:error, [message]} =
+               Sqs.init(settings("counts", %{"targets" => [%{"output" => "messages", "to" => to}]}))
+
+      assert message =~ ~s(no output "messages")
+      assert message =~ "waiting, in_flight, delayed, status"
+
+      assert {:error, [message]} = Sqs.init(settings("counts", %{"target" => to}))
+      assert message =~ "does not take target"
+    end
+
+    test "other operations refuse its outputs, and it theirs" do
+      to = %{"in" => "vars", "name" => "x"}
+
+      for {operation, output, more} <- [
+            {"send", "waiting", %{}},
+            {"receive", "waiting", %{}},
+            {"delete", "message_id", %{"receipt_handle" => "h"}}
+          ] do
+        targets = %{"targets" => [%{"output" => output, "to" => to}]}
+        assert {:ok, _opts} = Sqs.init(settings(operation, more))
+        assert {:error, [message]} = Sqs.init(settings(operation, Map.merge(more, targets)))
+        assert message =~ ~s(no output "#{output}")
+      end
+
+      assert Enum.map(Sqs.operation_outputs("release"), & &1.name) == ["status"]
+      assert Enum.map(Sqs.operation_outputs("bogus"), & &1.name) == Enum.map(Sqs.outputs(), & &1.name)
+    end
+
+    test "describes the step and names what it raises" do
+      assert Sqs.describe(settings("counts")) == "Reads the counts of orders"
+      assert "invalid_response" in Sqs.raises(settings("counts"))
+      refute "sqs_failure" in Sqs.raises(settings("counts"))
     end
   end
 

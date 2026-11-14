@@ -562,7 +562,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     ack. The token comes from the tenant's auth profile for the broker host.
     """,
     "sqs" => """
-    settings: {"operation": "send|receive|delete|release",
+    settings: {"operation": "send|receive|delete|release|counts",
                "queue_url": "https://sqs.<region>.amazonaws.com/<account>/<queue>",
                "proxy_user_id": "<id>", "access_key_id": "{{VAR}}",
                "secret_access_key": "{{secret.NAME}}" (exactly one reference),
@@ -571,9 +571,14 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     message_group_id, deduplication_id, delay_seconds, attributes [{name,
     value}]; receive max_messages, wait_time_s, visibility_timeout_s,
     when_empty (return|continue), delete (manual|immediate); delete and
-    release receipt_handle, release also visibility_timeout_s. A queue
-    consumer runs from a continuous schedule: receive, then a for_each over
-    its messages output ending in a delete of ${input.item.receipt_handle}.
+    release receipt_handle, release also visibility_timeout_s or delay
+    (a template giving the seconds). A queue consumer runs from a
+    continuous schedule: receive, then a for_each over its messages output
+    ending in a delete of ${input.item.receipt_handle}.
+    counts takes nothing more and outputs waiting, in_flight and delayed
+    (integers). Each operation takes To rows only of
+    its own outputs: send message_id, receive messages|message|count,
+    every one status.
     """,
     "request" => """
     settings: {"method": "GET", "url": "https://host/path?q=${var.q}",

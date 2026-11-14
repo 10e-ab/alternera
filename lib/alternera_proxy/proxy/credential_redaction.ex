@@ -3,9 +3,11 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   Redaction for an exchange the proxy itself makes while carrying credentials:
   the auth-profile token fetch (`Testing.AuthTokenFetcher`), an
   introspection issuer's call about a caller's token
-  (`Proxy.IntrospectionCache`), and a Request step's call that carries a
+  (`Proxy.IntrospectionCache`), a Request step's call that carries a
   profile's token (`authorize`, through
-  `Proxy.ForwardCall`'s `redact_credentials`). Its request body
+  `Proxy.ForwardCall`'s `redact_credentials`), and a plugin's signed call
+  through the same option (an SQS step's, whose `Authorization` header
+  holds its signature). A grant's request body
   holds the client secret, the resource-owner password or the refresh token,
   its `Authorization` header a Basic client credential, and its response the
   access, refresh and ID tokens.
@@ -18,7 +20,10 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   the row is stored, on top of whatever the tenant configured.
 
   A form or JSON body keeps its other fields, so a failed grant still shows the
-  `grant_type` that was sent and the `error` the IdP answered. A body this
+  `grant_type` that was sent and the `error` the IdP answered. JSON is
+  `application/json` and Amazon's `x-amz-json-1.0` and `-1.1`, so an SQS
+  call is recorded readable; a JSON body with no credential field keeps its
+  bytes as sent. A body this
   module cannot read in full — compressed, truncated, spilled to a staging file
   or of any other content type — is replaced whole: it fails closed.
   """
@@ -34,6 +39,12 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
                         client_assertion assertion token)
 
   @credential_headers ~w(authorization proxy-authorization)
+
+  # The JSON types read field by field: `application/json` and Amazon's
+  # JSON protocols, which an SQS call speaks. Any other JSON type (a
+  # vendor's `+json`) may name a credential differently from
+  # `@credential_fields`, so it is replaced whole.
+  @json_types ~w(application/json application/x-amz-json-1.0 application/x-amz-json-1.1)
 
   @doc """
   Replaces the value of every `Authorization` / `Proxy-Authorization` header
@@ -78,21 +89,35 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   defp readable_redaction(body, ct, headers) do
     if identity_encoded?(headers) do
       case media_type(ct) do
-        "application/json" -> redact_json(body)
         "application/x-www-form-urlencoded" -> {:ok, redact_form(body)}
-        _ -> :error
+        type when type in @json_types -> redact_json(body)
+        _other -> :error
       end
     else
       :error
     end
   end
 
+  # A body with no credential field keeps its bytes as sent; one with a
+  # field is re-encoded with it masked.
   defp redact_json(body) do
     case Jason.decode(body) do
-      {:ok, decoded} -> {:ok, decoded |> redact_term() |> Jason.encode!()}
-      {:error, _} -> :error
+      {:ok, decoded} ->
+        if credential_field?(decoded),
+          do: {:ok, decoded |> redact_term() |> Jason.encode!()},
+          else: {:ok, body}
+
+      {:error, _} ->
+        :error
     end
   end
+
+  defp credential_field?(map) when is_map(map),
+    do:
+      Enum.any?(map, fn {key, value} -> key in @credential_fields or credential_field?(value) end)
+
+  defp credential_field?(list) when is_list(list), do: Enum.any?(list, &credential_field?/1)
+  defp credential_field?(_other), do: false
 
   defp redact_term(map) when is_map(map) do
     Map.new(map, fn {key, value} ->

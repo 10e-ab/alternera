@@ -146,6 +146,23 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
     assert {:return, nil, _} = run(queue, "receive", %{"wait_time_s" => 0})
   end
 
+  test "counts says what waits and what is in flight", %{queue_url: queue} do
+    for n <- 1..2 do
+      ctx = context(%{view: %{Location.empty_view() | vars: %{"n" => "m#{n}"}}})
+
+      assert {:cont, _, _} =
+               run(queue, "send", %{"source" => %{"in" => "vars", "name" => "n"}}, ctx)
+    end
+
+    assert {:cont, _, %{values: %{"waiting" => 2, "in_flight" => 0}}} = run(queue, "counts", %{})
+
+    assert {:cont, _, %{values: %{"count" => 1}}} =
+             run(queue, "receive", %{"wait_time_s" => 1, "visibility_timeout_s" => 30})
+
+    assert {:cont, _, %{values: %{"waiting" => 1, "in_flight" => 1}}} =
+             run(queue, "counts", %{})
+  end
+
   test "a queue that does not exist fails http_status with SQS's code", %{queue_url: queue} do
     missing = String.replace(queue, ~r{[^/]+\z}, "no-such-queue")
 

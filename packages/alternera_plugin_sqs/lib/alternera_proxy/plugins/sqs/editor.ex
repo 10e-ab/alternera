@@ -48,7 +48,8 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
     {"send", "Send"},
     {"receive", "Receive"},
     {"delete", "Delete"},
-    {"release", "Release"}
+    {"release", "Release"},
+    {"counts", "Counts"}
   ]
 
   # The text and number fields, by the input's suffix: the setting and how
@@ -64,7 +65,8 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
     "max-messages" => {"max_messages", :number},
     "wait-time-s" => {"wait_time_s", :number},
     "visibility-timeout-s" => {"visibility_timeout_s", :number},
-    "receipt-handle" => {"receipt_handle", :text}
+    "receipt-handle" => {"receipt_handle", :text},
+    "release-after" => {"delay", :seconds}
   }
 
   @common ~w(direction queue_url region access_key_id secret_access_key proxy_user_id targets)
@@ -127,6 +129,9 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
       {:field, {key, :number}} when is_binary(value) ->
         put_settings(socket, put_number(settings, key, value))
 
+      {:field, {_key, :seconds}} when is_binary(value) ->
+        put_settings(socket, put_release_after(settings, value))
+
       {:proxy_user, _} when is_binary(value) ->
         put_settings(socket, put_text(settings, "proxy_user_id", value))
 
@@ -177,7 +182,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
     %{prefix: prefix, settings: raw} = socket.assigns
     settings = settings(raw)
 
-    case TargetList.changed(params, prefix, rows(settings), side(settings), Sqs.outputs()) do
+    case TargetList.changed(params, prefix, rows(settings), side(settings), outputs(settings)) do
       {:ok, rows} ->
         put_settings(socket, put_rows(settings, rows))
 
@@ -189,7 +194,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
 
   def handle_event("add_target", _params, socket) do
     settings = settings(socket.assigns.settings)
-    put_settings(socket, put_rows(settings, TargetList.add(rows(settings), Sqs.outputs())))
+    put_settings(socket, put_rows(settings, TargetList.add(rows(settings), outputs(settings))))
   end
 
   def handle_event("remove_target", %{"row" => row}, socket) do
@@ -243,11 +248,39 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
     |> Map.take(@common ++ Sqs.operation_keys(operation))
     |> then(&if(from == operation, do: &1, else: Map.delete(&1, "visibility_timeout_s")))
     |> Map.put("operation", operation)
+    |> keep_rows(operation)
     |> then(fn switched ->
       if operation in ["delete", "release"],
         do: Map.put_new(switched, "receipt_handle", @item_receipt_handle),
         else: switched
     end)
+  end
+
+  # The To rows of an output `operation` produces; the others would be
+  # refused on save (`Sqs.init/1`).
+  defp keep_rows(%{"targets" => rows} = settings, operation) when is_list(rows) do
+    names = MapSet.new(Sqs.operation_outputs(operation), & &1.name)
+    kept = Enum.filter(rows, &(is_map(&1) and MapSet.member?(names, &1["output"])))
+    Map.put(settings, "targets", kept)
+  end
+
+  defp keep_rows(settings, _operation), do: settings
+
+  # A release's one "Visible again after" box: a whole number is stored
+  # as `visibility_timeout_s`, anything else (a template) as `delay`, so
+  # the step never carries both.
+  defp put_release_after(settings, value) do
+    settings = Map.drop(settings, ["visibility_timeout_s", "delay"])
+
+    case String.trim(value) do
+      "" ->
+        settings
+
+      trimmed ->
+        if Regex.match?(~r/\A\d+\z/, trimmed),
+          do: put_number(settings, "visibility_timeout_s", trimmed),
+          else: Map.put(settings, "delay", trimmed)
+    end
   end
 
   defp put_attribute(settings, row, part, value) do
@@ -276,7 +309,11 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
 
   defp settings(_settings), do: %{}
 
-  defp rows(settings), do: TargetList.rows(settings, Sqs.outputs())
+  defp rows(settings), do: TargetList.rows(settings, outputs(settings))
+
+  # The outputs the step's operation produces: the To rows offer only
+  # these (`Sqs.operation_outputs/1`).
+  defp outputs(settings), do: Sqs.operation_outputs(operation(settings))
 
   defp put_rows(settings, []), do: Map.delete(settings, "targets")
   defp put_rows(settings, rows), do: Map.put(settings, "targets", rows)
@@ -320,7 +357,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
         operations: @operations,
         side: side(settings),
         rows: rows(settings),
-        outputs: Sqs.outputs(),
+        outputs: outputs(settings),
         attributes: Map.get(settings, "attributes", []),
         when_empty: Map.get(settings, "when_empty", "return"),
         delete: Map.get(settings, "delete", "manual"),
@@ -680,14 +717,15 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
             target={@myself}
             class="md:col-span-2"
           />
-          <.number_field
+          <%!-- A whole number or a template, `put_release_after/2` --%>
+          <.text_field
             :if={@operation == "release"}
             prefix={@prefix}
-            field="visibility-timeout-s"
-            key="visibility_timeout_s"
+            field="release-after"
             label="Visible again after (s)"
-            value={@values["visibility_timeout_s"]}
+            value={@values["delay"] || @values["visibility_timeout_s"]}
             placeholder="0"
+            suggestions={@templates}
             read_only={@read_only}
             target={@myself}
           />
@@ -719,6 +757,9 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
 
   defp operation_help("release"),
     do: "Makes a received message visible again, so the queue delivers it again."
+
+  defp operation_help("counts"),
+    do: "Reads how many messages wait, are in flight or are delayed; write them with To rows."
 
   attr :prefix, :string, required: true
   attr :field, :string, required: true
