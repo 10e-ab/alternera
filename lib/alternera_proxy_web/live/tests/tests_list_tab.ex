@@ -41,7 +41,6 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
-  alias AlterneraProxyWeb.Tests.ExecutionsTab
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
 
@@ -5108,7 +5107,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
                   </span>
                 </td>
                 <td class="text-right font-mono whitespace-nowrap">
-                  {ExecutionsTab.format_duration(execution.duration_us)}
+                  {format_us(execution.duration_us)}
                 </td>
                 <td class="text-right">
                   <button

@@ -4023,8 +4023,8 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 <span
                   class="font-mono"
                   title={
-                    "direct #{download_figure(run, ["performance", "direct_duration_ms"])}ms, " <>
-                      "proxy #{download_figure(run, ["performance", "proxy_duration_ms"])}ms"
+                    "direct #{format_ms(download_figure(run, ["performance", "direct_duration_ms"]), "—")}, " <>
+                      "proxy #{format_ms(download_figure(run, ["performance", "proxy_duration_ms"]), "—")}"
                   }
                 >
                   {format_overhead(pct)}
@@ -4341,7 +4341,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     </td>
                     <td class="text-right text-gray-500 dark:text-gray-300">
                       <%= if result.duration_us do %>
-                        {FormatHelpers.format_duration_us(result.duration_us)}
+                        {format_us(result.duration_us)}
                       <% end %>
                     </td>
                   </tr>
@@ -4467,11 +4467,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           />
           <.details_field
             label="Direct"
-            value={format_download_ms(download_figure(@run, ["performance", "direct_duration_ms"]))}
+            value={format_ms(download_figure(@run, ["performance", "direct_duration_ms"]), "—")}
           />
           <.details_field
             label="Through the proxy"
-            value={format_download_ms(download_figure(@run, ["performance", "proxy_duration_ms"]))}
+            value={format_ms(download_figure(@run, ["performance", "proxy_duration_ms"]), "—")}
           />
           <.details_field
             label="Proxy overhead"
@@ -4571,7 +4571,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               <div class="text-lg font-bold font-mono">
                 {format_metric_value(@summary.p95_response_time, "ms")}
               </div>
-              <div class="text-xs text-gray-500 dark:text-gray-300">ms</div>
+              <div class="text-xs text-gray-500 dark:text-gray-300">95% of requests faster</div>
             </div>
           <% end %>
           <%= if @summary[:success_rate] do %>
@@ -4660,7 +4660,13 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                         <td class="px-4 text-right font-mono">
                           <%= if direct_val do %>
                             {format_metric_value(direct_val, unit)}
-                            <span class="text-gray-500 dark:text-gray-300 text-xs">{unit}</span>
+                            <%!-- A time carries its own unit (`Components.Duration`). --%>
+                            <span
+                              :if={unit not in ["us", "ms"]}
+                              class="text-gray-500 dark:text-gray-300 text-xs"
+                            >
+                              {unit}
+                            </span>
                           <% else %>
                             <span class="text-gray-500 dark:text-gray-300">—</span>
                           <% end %>
@@ -4668,7 +4674,13 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                         <td class="px-4 text-right font-mono">
                           <%= if proxy_val do %>
                             {format_metric_value(proxy_val, unit)}
-                            <span class="text-gray-500 dark:text-gray-300 text-xs">{unit}</span>
+                            <%!-- A time carries its own unit (`Components.Duration`). --%>
+                            <span
+                              :if={unit not in ["us", "ms"]}
+                              class="text-gray-500 dark:text-gray-300 text-xs"
+                            >
+                              {unit}
+                            </span>
                           <% else %>
                             <span class="text-gray-500 dark:text-gray-300">—</span>
                           <% end %>
@@ -4850,10 +4862,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               <.alternera_detail_list layout="rows" size="xs">
                 <.telemetry_stat label="Requests" value={h1_timing["count"]} />
                 <.detail_row label="Total Avg" class="font-mono text-gray-700 dark:text-gray-300">
-                  {format_us_value(h1_timing["avg"])}
+                  {format_us(h1_timing["avg"], "—")}
                 </.detail_row>
                 <.detail_row label="Total P95" class="font-mono text-gray-700 dark:text-gray-300">
-                  {format_us_value(h1_timing["p95"])}
+                  {format_us(h1_timing["p95"], "—")}
                 </.detail_row>
                 <%= if h1_outbound do %>
                   <.detail_row
@@ -4862,14 +4874,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     label_class="text-blue-600 dark:text-blue-400 font-medium"
                     class="font-mono font-semibold text-blue-800 dark:text-blue-200"
                   >
-                    {format_us_value(safe_subtract(h1_timing["avg"], h1_outbound["avg"]))}
+                    {format_us(safe_subtract(h1_timing["avg"], h1_outbound["avg"]), "—")}
                   </.detail_row>
                   <.detail_row
                     label="Overhead P95"
                     label_class="text-blue-600 dark:text-blue-400 font-medium"
                     class="font-mono font-semibold text-blue-800 dark:text-blue-200"
                   >
-                    {format_us_value(safe_subtract(h1_timing["p95"], h1_outbound["p95"]))}
+                    {format_us(safe_subtract(h1_timing["p95"], h1_outbound["p95"]), "—")}
                   </.detail_row>
                 <% end %>
               </.alternera_detail_list>
@@ -4886,10 +4898,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               <.alternera_detail_list layout="rows" size="xs">
                 <.telemetry_stat label="Requests" value={h2_timing["count"]} />
                 <.detail_row label="Total Avg" class="font-mono text-gray-700 dark:text-gray-300">
-                  {format_us_value(h2_timing["avg"])}
+                  {format_us(h2_timing["avg"], "—")}
                 </.detail_row>
                 <.detail_row label="Total P95" class="font-mono text-gray-700 dark:text-gray-300">
-                  {format_us_value(h2_timing["p95"])}
+                  {format_us(h2_timing["p95"], "—")}
                 </.detail_row>
                 <%= if h2_outbound do %>
                   <.detail_row
@@ -4898,14 +4910,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     label_class="text-green-600 dark:text-green-400 font-medium"
                     class="font-mono font-semibold text-green-800 dark:text-green-200"
                   >
-                    {format_us_value(safe_subtract(h2_timing["avg"], h2_outbound["avg"]))}
+                    {format_us(safe_subtract(h2_timing["avg"], h2_outbound["avg"]), "—")}
                   </.detail_row>
                   <.detail_row
                     label="Overhead P95"
                     label_class="text-green-600 dark:text-green-400 font-medium"
                     class="font-mono font-semibold text-green-800 dark:text-green-200"
                   >
-                    {format_us_value(safe_subtract(h2_timing["p95"], h2_outbound["p95"]))}
+                    {format_us(safe_subtract(h2_timing["p95"], h2_outbound["p95"]), "—")}
                   </.detail_row>
                 <% end %>
               </.alternera_detail_list>
@@ -4956,19 +4968,19 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     <td class="pr-3 text-gray-500 dark:text-gray-300">{label}</td>
                     <td class="text-right font-mono">{stats["count"]}</td>
                     <td class="text-right font-mono">
-                      {format_us_value(stats["avg"])}
+                      {format_us(stats["avg"], "—")}
                     </td>
                     <td class="text-right font-mono">
-                      {format_us_value(stats["p50"])}
+                      {format_us(stats["p50"], "—")}
                     </td>
                     <td class="text-right font-mono">
-                      {format_us_value(stats["p95"])}
+                      {format_us(stats["p95"], "—")}
                     </td>
                     <td class="text-right font-mono">
-                      {format_us_value(stats["p99"])}
+                      {format_us(stats["p99"], "—")}
                     </td>
                     <td class="pl-2 text-right font-mono">
-                      {format_us_value(stats["max"])}
+                      {format_us(stats["max"], "—")}
                     </td>
                   </tr>
                 <% end %>
@@ -5014,13 +5026,13 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     <td class="pr-3 text-gray-500 dark:text-gray-300">{label}</td>
                     <td class="text-right font-mono">{stats["count"]}</td>
                     <td class="text-right font-mono">
-                      {format_us_value(stats["avg"])}
+                      {format_us(stats["avg"], "—")}
                     </td>
                     <td class="text-right font-mono">
-                      {format_us_value(stats["p95"])}
+                      {format_us(stats["p95"], "—")}
                     </td>
                     <td class="pl-2 text-right font-mono">
-                      {format_us_value(stats["max"])}
+                      {format_us(stats["max"], "—")}
                     </td>
                   </tr>
                 <% end %>
@@ -6215,17 +6227,8 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     }
   end
 
-  defp format_metric_value(value, "us") when value >= 1_000_000 do
-    "#{Float.round(value / 1_000_000, 2)}s"
-  end
-
-  defp format_metric_value(value, "us") when value >= 1000 do
-    "#{Float.round(value / 1000, 1)}ms"
-  end
-
-  defp format_metric_value(value, "ms") when value >= 1000 do
-    "#{Float.round(value / 1000, 2)}s"
-  end
+  defp format_metric_value(value, "us") when is_number(value), do: format_us(value)
+  defp format_metric_value(value, "ms") when is_number(value), do: format_ms(value)
 
   defp format_metric_value(value, "req/s") do
     if value >= 1000 do
@@ -6358,17 +6361,6 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
   defp round_avg(avg) when is_float(avg), do: Float.round(avg, 1)
   defp round_avg(avg), do: avg
-
-  defp format_us_value(nil), do: "—"
-
-  defp format_us_value(us) when is_number(us) and us >= 1_000_000,
-    do: "#{Float.round(us / 1_000_000, 2)}s"
-
-  defp format_us_value(us) when is_number(us) and us >= 1000,
-    do: "#{Float.round(us / 1000, 1)}ms"
-
-  defp format_us_value(us) when is_number(us), do: "#{Float.round(us / 1.0, 1)}us"
-  defp format_us_value(_), do: "—"
 
   defp format_counter(nil), do: "0"
   defp format_counter(n) when is_number(n), do: to_string(n)
@@ -7883,10 +7875,6 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   defp download_figure(_run, _path), do: nil
 
   defp download_matching(run), do: download_figure(run, ["summary", "matching_files"]) || 0
-
-  defp format_download_ms(nil), do: "—"
-  defp format_download_ms(ms) when ms < 1000, do: "#{ms} ms"
-  defp format_download_ms(ms), do: "#{Float.round(ms / 1000, 1)} s"
 
   defp format_overhead(pct) when is_number(pct) do
     # The sign is the point: a negative overhead means the proxied resolution

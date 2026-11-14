@@ -91,13 +91,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
 
   def build(_state), do: nil
 
-  @doc "Microseconds in short: `840 µs`, `4.2 ms`, `866 ms`, `1.24 s`."
-  @spec format(non_neg_integer()) :: String.t()
-  def format(us) when us < 1000, do: "#{us} µs"
-  def format(us) when us < 10_000, do: "#{Float.round(us / 1000, 1)} ms"
-  def format(us) when us < 1_000_000, do: "#{round(us / 1000)} ms"
-  def format(us), do: "#{Float.round(us / 1_000_000, 2)} s"
-
   # The status the client gets (`Preview.final/1`): after the pipelines
   # around this one ran their way out, which may answer otherwise (a
   # wrapper's inner parameter left unfilled fails its Continue), else after

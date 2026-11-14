@@ -20,9 +20,9 @@ defmodule AlterneraProxyWeb.Components.TestExecutionTimingTest do
           execution: %{matching_duration_us: 712, execution_duration_us: 163}
         )
 
-      assert html =~ "Matching 712µs"
-      assert html =~ "Execution 163µs"
-      assert html =~ "875µs total test time"
+      assert html =~ "Matching 712 µs"
+      assert html =~ "Execution 163 µs"
+      assert html =~ "875 µs total test time"
     end
 
     test "renders nothing when neither half was recorded" do
@@ -46,8 +46,8 @@ defmodule AlterneraProxyWeb.Components.TestExecutionTimingTest do
           }
         )
 
-      assert html =~ "Delay 80.0ms"
-      assert html =~ "500µs total test time"
+      assert html =~ "Delay 80 ms"
+      assert html =~ "500 µs total test time"
     end
 
     test "the delay reads as a footnote after the total, not as an addend" do
@@ -63,7 +63,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionTimingTest do
         )
 
       [_, after_total] = String.split(html, "total test time", parts: 2)
-      assert after_total =~ "Delay 201.1ms"
+      assert after_total =~ "Delay 201 ms"
     end
   end
 
@@ -75,11 +75,11 @@ defmodule AlterneraProxyWeb.Components.TestExecutionTimingTest do
         )
 
       assert html =~ "Matching:"
-      assert html =~ "1.3ms"
+      assert html =~ "1.3 ms"
       assert html =~ "Execution:"
-      assert html =~ "212µs"
+      assert html =~ "212 µs"
       assert html =~ "Total:"
-      assert html =~ "1.5ms"
+      assert html =~ "1.5 ms"
     end
 
     test "the delay row appears only when there was one" do
@@ -95,7 +95,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionTimingTest do
 
       # Rows recorded before the sleep was measured carry only the configured ms
       assert with_delay =~ "Response Delay:"
-      assert with_delay =~ "80.0ms"
+      assert with_delay =~ "80 ms"
     end
 
     test "the delay row follows the total" do

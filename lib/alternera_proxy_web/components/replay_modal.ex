@@ -155,7 +155,6 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
-  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
@@ -2208,16 +2207,6 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     "alternera-input h-[38px] text-sm"
   end
 
-  defp format_time(us) when is_integer(us) do
-    cond do
-      us < 1000 -> "#{us}µs"
-      us < 1_000_000 -> "#{Float.round(us / 1000, 1)}ms"
-      true -> "#{Float.round(us / 1_000_000, 2)}s"
-    end
-  end
-
-  defp format_time(_), do: "-"
-
   defp unsafe_method?(method), do: method not in @safe_methods
 
   # When the exchange the dialog opened on was recorded (its UUIDv7 says).
@@ -2233,7 +2222,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       Map.get(execution, :pipeline_revision) && "revision #{execution.pipeline_revision}",
       Map.get(execution, :inserted_at) &&
         LastMatch.absolute_time(execution.inserted_at, user),
-      Map.get(execution, :execution_time_us) && FlowTimings.format(execution.execution_time_us)
+      Map.get(execution, :execution_time_us) && format_us(execution.execution_time_us)
     ]
     |> Enum.reject(&(&1 in [nil, false]))
     |> Enum.join(" · ")
@@ -2809,7 +2798,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           <div class="flex flex-wrap items-center gap-3 text-sm shrink-0">
             <.status_badge status_code={@response.status} />
             <span class="text-gray-500 dark:text-gray-300">
-              {format_time(@response.time_us)}
+              {format_us(@response.time_us)}
             </span>
             <span class="text-gray-500 dark:text-gray-300">
               {AlterneraProxyWeb.CoreComponents.format_bytes(byte_size(@response.body))}

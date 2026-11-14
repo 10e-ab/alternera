@@ -37,7 +37,6 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
 
   @per_page 20
@@ -367,27 +366,21 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
                    success, so its line is what tells the two apart. --%>
               <td class="text-right font-mono">
                 <div>
-                  {FormatHelpers.format_duration_us(
-                    TestExecutionComponents.total_duration_us(execution)
-                  )}
+                  {format_us(TestExecutionComponents.total_duration_us(execution))}
                 </div>
                 <div
                   :if={TestExecutionComponents.response_delay_us(execution)}
                   class="text-xs text-amber-600 dark:text-amber-400"
                   title="Configured mock response delay — deliberate waiting, not included in the total"
                 >
-                  + {FormatHelpers.format_duration_us(
-                    TestExecutionComponents.response_delay_us(execution)
-                  )} delay
+                  + {format_us(TestExecutionComponents.response_delay_us(execution))} delay
                 </div>
                 <div
                   :if={TestExecutionComponents.queue_wait_us(execution)}
                   class="text-xs text-amber-600 dark:text-amber-400"
                   title="Waiting for the mock's concurrency limit, not included in the total"
                 >
-                  + {FormatHelpers.format_duration_us(
-                    TestExecutionComponents.queue_wait_us(execution)
-                  )} queued
+                  + {format_us(TestExecutionComponents.queue_wait_us(execution))} queued
                 </div>
                 <div
                   :if={TestExecutionComponents.over_limit_text(execution)}

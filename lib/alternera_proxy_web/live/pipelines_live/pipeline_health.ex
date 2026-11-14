@@ -32,7 +32,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
   alias AlterneraProxy.Telemetry.PerformanceMetrics
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
-  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
 
   @recent 5
@@ -229,7 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
                     </span>
                   </td>
                   <td class="text-right font-mono whitespace-nowrap">
-                    {duration(execution.execution_time_us)}
+                    {format_us(execution.execution_time_us, "–")}
                   </td>
                   <td class="text-right">
                     <.link
@@ -282,8 +281,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
           <tbody>
             <tr :for={step <- @slowest} id={"#{@id}-step-#{step.id}"}>
               <td class="font-mono">{step.label}</td>
-              <td class="text-right font-mono">{duration(step.median)}</td>
-              <td class="text-right font-mono">{duration(step.max)}</td>
+              <td class="text-right font-mono">{format_us(step.median, "–")}</td>
+              <td class="text-right font-mono">{format_us(step.max, "–")}</td>
               <td class="text-right">{step.runs}</td>
             </tr>
           </tbody>
@@ -310,14 +309,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
       <.stat_tile
         :if={@activity.request_p95 > 0}
         id={"#{@id}-request-p95"}
-        value={duration(@activity.request_p95)}
+        value={format_us(@activity.request_p95, "–")}
         label="request steps p95"
         mono
       />
       <.stat_tile
         :if={@activity.response_p95 > 0}
         id={"#{@id}-response-p95"}
-        value={duration(@activity.response_p95)}
+        value={format_us(@activity.response_p95, "–")}
         label="response steps p95"
         mono
       />
@@ -353,10 +352,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
 
   defp count(n) when is_integer(n) and n >= 10_000, do: "#{Float.round(n / 1000, 1)}k"
   defp count(n), do: to_string(n)
-
-  # µs as the flow writes them; a p95 arrives as a float.
-  defp duration(nil), do: "–"
-  defp duration(us), do: FlowTimings.format(round(us))
 
   defp request_path(nil), do: ""
 

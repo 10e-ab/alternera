@@ -293,11 +293,11 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       html = open_execution_modal(conn, test_record, execution)
 
       assert html =~ "Matching:"
-      assert html =~ "606µs"
+      assert html =~ "606 µs"
       assert html =~ "Execution:"
-      assert html =~ "134µs"
+      assert html =~ "134 µs"
       assert html =~ "Total:"
-      assert html =~ "740µs"
+      assert html =~ "740 µs"
     end
 
     test "a mock's response delay is shown and kept out of the total", %{
@@ -319,8 +319,8 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       html = open_execution_modal(conn, test_record, execution)
 
       assert html =~ "Response Delay:"
-      assert html =~ "80.0ms"
-      assert html =~ "740µs"
+      assert html =~ "80 ms"
+      assert html =~ "740 µs"
     end
 
     test "the recorded payload renders through the shared body component", %{

@@ -68,10 +68,12 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpersTest do
     end
 
     test "seconds, minutes and hours" do
-      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 59)) == "59s"
-      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 60)) == "1m 0s"
-      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 3599)) == "59m 59s"
-      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 3600 + 120)) == "1h 2m"
+      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 59)) == "59.0 s"
+      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 60)) == "1 min 0 s"
+      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 3599)) == "59 min 59 s"
+
+      assert FormatHelpers.format_duration(@start, DateTime.add(@start, 3600 + 120)) ==
+               "1 h 2 min"
     end
   end
 end

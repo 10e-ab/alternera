@@ -3296,7 +3296,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           class="tabular-nums text-purple-700 dark:text-purple-400"
           title="Response time, as the exchange recorded it"
         >
-          {FlowTimings.format(@ctx.timings.response_us)}
+          {format_us(@ctx.timings.response_us)}
         </span>
         <span :if={@ctx.timings.pipeline_us}>·</span>
         <span
@@ -3304,7 +3304,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           class="tabular-nums"
           title="This pipeline's time on the exchange: matching and every step"
         >
-          {FlowTimings.format(@ctx.timings.pipeline_us)}
+          {format_us(@ctx.timings.pipeline_us)}
         </span>
       </span>
       <%!-- Tests: the test's own assertions, as pills under the end. --%>
@@ -4316,10 +4316,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           />
         </:item>
         <:item :for={attempt <- @attempts} label={attempt_label(attempt)}>
-          <span class="tabular-nums">{FlowTimings.format(attempt.time_us)}</span>
+          <span class="tabular-nums">{format_us(attempt.time_us)}</span>
         </:item>
         <:item :if={@step_us > 0} label="This step, calls included">
-          <span class="tabular-nums">{FlowTimings.format(@step_us)}</span>
+          <span class="tabular-nums">{format_us(@step_us)}</span>
         </:item>
         <:item :if={@reductions > 0} label="This step's reductions">
           <span class="tabular-nums">{FormatHelpers.format_reductions(@reductions)}</span>
@@ -4328,10 +4328,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           :if={@pipeline_us}
           label={if(@recorded?, do: "This pipeline", else: "This pipeline (dry run)")}
         >
-          <span class="tabular-nums">{FlowTimings.format(@pipeline_us)}</span>
+          <span class="tabular-nums">{format_us(@pipeline_us)}</span>
         </:item>
         <:item :for={{label, us, title} <- @rows} label={label}>
-          <span class="tabular-nums" title={title}>{FlowTimings.format(us)}</span>
+          <span class="tabular-nums" title={title}>{format_us(us)}</span>
         </:item>
       </.alternera_detail_list>
       <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -4578,7 +4578,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp response_time(assigns) do
     ~H"""
     <.alternera_badge color="purple" class="tabular-nums" title={@title} {@rest}>
-      <.icon name="hero-clock" class="w-3 h-3 mr-0.5" />{FlowTimings.format(@us)}
+      <.icon name="hero-clock" class="w-3 h-3 mr-0.5" />{format_us(@us)}
     </.alternera_badge>
     """
   end
@@ -4607,7 +4607,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp node_time(assigns) do
     ~H"""
-    <span class="alternera-flow-node-id tabular-nums" title="Time on this exchange">{@us} µs</span>
+    <.duration_text
+      us={@us}
+      label="Time on this exchange"
+      class="alternera-flow-node-id tabular-nums"
+    />
     """
   end
 

@@ -51,11 +51,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive.DownloadComponents do
       <div class="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm mt-4 pt-4 border-t border-gray-200 dark:border-gray-700">
         <div>
           <div class="text-gray-500">Direct</div>
-          <div>{format_ms(performance(@figures, "direct_duration_ms"))}</div>
+          <div>{format_ms(performance(@figures, "direct_duration_ms"), "—")}</div>
         </div>
         <div>
           <div class="text-gray-500">Through the proxy</div>
-          <div>{format_ms(performance(@figures, "proxy_duration_ms"))}</div>
+          <div>{format_ms(performance(@figures, "proxy_duration_ms"), "—")}</div>
         </div>
         <div>
           <div class="text-gray-500">Proxy overhead</div>
@@ -125,10 +125,6 @@ defmodule AlterneraProxyWeb.ObservatoryLive.DownloadComponents do
   defp summary(figures, key), do: get_in(figures, ["summary", key]) || 0
   defp performance(figures, key), do: get_in(figures, ["performance", key])
   defp excluded(figures), do: Map.get(figures, "excluded_patterns") || []
-
-  defp format_ms(nil), do: "—"
-  defp format_ms(ms) when ms < 1000, do: "#{ms} ms"
-  defp format_ms(ms), do: "#{Float.round(ms / 1000, 1)} s"
 
   # The sign is kept: a negative overhead means the proxied resolution beat
   # the direct one, which happens and is worth seeing.

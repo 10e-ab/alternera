@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatistics do
   require Ash.Expr
 
   alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxyWeb.Components.HttpExchangeComponents
+  alias AlterneraProxyWeb.Components.Duration
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias Ash.Query.Aggregate
 
@@ -108,7 +108,9 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatistics do
   """
   @spec avg_response(traffic() | nil) :: String.t()
   def avg_response(nil), do: @no_value
-  def avg_response(%{avg_response_us: us}), do: HttpExchangeComponents.format_duration(us)
+
+  def avg_response(%{avg_response_us: us}),
+    do: Duration.format_us(us)
 
   @doc """
   Value of the Data transferred card.

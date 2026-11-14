@@ -93,11 +93,4 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimingsTest do
   test "nothing in Tests" do
     assert FlowTimings.build(state(%{executions: []}, :tests)) == nil
   end
-
-  test "formats" do
-    assert FlowTimings.format(840) == "840 µs"
-    assert FlowTimings.format(4_200) == "4.2 ms"
-    assert FlowTimings.format(866_400) == "866 ms"
-    assert FlowTimings.format(1_240_000) == "1.24 s"
-  end
 end

@@ -31,7 +31,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowState
-  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
 
   attr :id, :string, required: true, doc: "the flow's DOM id"
@@ -523,7 +522,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
   end
 
   defp details_text(row) do
-    [row.time_us && FlowTimings.format(row.time_us), row.revision && "rev #{row.revision}"]
+    [row.time_us && format_us(row.time_us), row.revision && "rev #{row.revision}"]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
   end

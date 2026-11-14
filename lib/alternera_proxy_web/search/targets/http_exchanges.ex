@@ -23,6 +23,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   alias AlterneraProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
   alias AlterneraProxy.Search.Types
   alias AlterneraProxyWeb.Components.BlockedAddressNote
+  alias AlterneraProxyWeb.Components.Duration
   alias AlterneraProxyWeb.Live.Shared.ExchangePipelineChanges
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
@@ -829,7 +830,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
       {tree_display_url(@row.url)}
     </span>
     <span class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap flex-shrink-0">
-      {tree_response_time(@row.response_time_us)}
+      {Duration.format_us(@row.response_time_us, "")}
     </span>
     """
   end
@@ -891,11 +892,6 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   defp tree_display_url(url) do
     url |> String.split("?", parts: 2) |> hd()
   end
-
-  defp tree_response_time(nil), do: ""
-  defp tree_response_time(us) when us < 1000, do: "#{us}µs"
-  defp tree_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
-  defp tree_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
 
   # -- simple-mode timeline: hand-written Ecto on the schemaless table --
 

@@ -6,6 +6,7 @@
  * Drag-to-zoom updates the time range filter in the filter panel.
  */
 import ApexCharts from "apexcharts";
+import { formatMicroseconds, formatMilliseconds } from "../duration";
 
 const ObservatoryChart = {
   mounted() {
@@ -160,19 +161,9 @@ const ObservatoryChart = {
     }
   },
 
-  formatMicroseconds(us) {
-    if (us === 0) return "0\u03BCs";
-    if (us < 1000) return Math.round(us) + "\u03BCs";
-    if (us < 1000000) return (us / 1000).toFixed(1) + "ms";
-    return (us / 1000000).toFixed(2) + "s";
-  },
-
-  formatMilliseconds(ms) {
-    if (ms === 0) return "0ms";
-    if (ms < 1) return (ms * 1000).toFixed(0) + "\u03BCs";
-    if (ms < 1000) return ms.toFixed(1) + "ms";
-    return (ms / 1000).toFixed(2) + "s";
-  },
+  // The app's one time scale (`../duration`).
+  formatMicroseconds,
+  formatMilliseconds,
 };
 
 export default ObservatoryChart;

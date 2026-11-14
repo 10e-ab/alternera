@@ -414,11 +414,11 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabTraceTest do
       assert has_element?(view, root, "GET")
       assert has_element?(view, root, "https://trace.example.test/root")
       assert has_element?(view, root, "200")
-      assert has_element?(view, root, "1.0ms")
+      assert has_element?(view, root, "1.0 ms")
 
       assert has_element?(view, member(ctx.child), "POST")
       assert has_element?(view, member(ctx.child), "201")
-      assert has_element?(view, member(ctx.child), "2.5ms")
+      assert has_element?(view, member(ctx.child), "2.5 ms")
     end
 
     test "the table, its filters and the URL stay as they were, open and closed", ctx do

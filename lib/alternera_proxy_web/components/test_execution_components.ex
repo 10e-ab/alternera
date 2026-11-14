@@ -21,10 +21,9 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
   """
 
   use Phoenix.Component
+  import AlterneraProxyWeb.Components.Duration, only: [format_us: 1]
 
   import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
-
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
   Total cost of an execution: matching + execution.
@@ -177,13 +176,13 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
     ~H"""
     <.alternera_detail_list layout="rows" class={@class}>
       <:item label="Matching:">
-        {FormatHelpers.format_duration_us(@matching_us)}
+        {format_us(@matching_us)}
       </:item>
       <:item label="Execution:">
-        {FormatHelpers.format_duration_us(@execution_us)}
+        {format_us(@execution_us)}
       </:item>
       <:item :if={@total_us} label="Total:" class="font-medium">
-        {FormatHelpers.format_duration_us(@total_us)}
+        {format_us(@total_us)}
       </:item>
       <%!-- After the total, not between the parts and their sum: the delay is
             not one of the addends, and sitting mid-list it read like one. --%>
@@ -193,7 +192,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
         class="text-amber-600 dark:text-amber-400"
         title="Deliberate mock response delay — excluded from Execution and Total"
       >
-        {FormatHelpers.format_duration_us(@delay_us)}
+        {format_us(@delay_us)}
       </:item>
       <:item
         :if={@queue_us}
@@ -201,7 +200,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
         class="text-amber-600 dark:text-amber-400"
         title="Waiting for the mock's concurrency limit — excluded from Execution and Total"
       >
-        {FormatHelpers.format_duration_us(@queue_us)}
+        {format_us(@queue_us)}
       </:item>
     </.alternera_detail_list>
     """
@@ -227,13 +226,13 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
     ~H"""
     <div :if={@total_us} class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
       <span class="text-gray-500 dark:text-gray-300">
-        Matching {FormatHelpers.format_duration_us(@matching_us)}
+        Matching {format_us(@matching_us)}
       </span>
       <span class="text-gray-500 dark:text-gray-300">
-        Execution {FormatHelpers.format_duration_us(@execution_us)}
+        Execution {format_us(@execution_us)}
       </span>
       <span class="font-medium text-gray-700 dark:text-gray-300">
-        {FormatHelpers.format_duration_us(@total_us)} total test time
+        {format_us(@total_us)} total test time
       </span>
       <%!-- After the total, not between the parts and their sum: the delay is
             not one of the addends, and sitting mid-list it read like one. --%>
@@ -242,14 +241,14 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
         class="text-amber-600 dark:text-amber-400"
         title="Deliberate mock response delay — excluded from the total"
       >
-        Delay {FormatHelpers.format_duration_us(@delay_us)}
+        Delay {format_us(@delay_us)}
       </span>
       <span
         :if={@queue_us}
         class="text-amber-600 dark:text-amber-400"
         title="Waiting for the mock's concurrency limit — excluded from the total"
       >
-        Queued {FormatHelpers.format_duration_us(@queue_us)}
+        Queued {format_us(@queue_us)}
       </span>
     </div>
     """

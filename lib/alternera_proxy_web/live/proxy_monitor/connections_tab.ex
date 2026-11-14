@@ -1669,10 +1669,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.ConnectionsTab do
 
   defp format_handshake(nil), do: "-"
 
-  defp format_handshake(avg_us) do
-    ms = Decimal.to_float(avg_us) / 1000
-    "#{Float.round(ms, 1)} ms"
-  end
+  defp format_handshake(avg_us), do: format_us(Decimal.to_float(avg_us))
 
   defp decimal_to_integer(%Decimal{} = d), do: Decimal.to_integer(d)
   defp decimal_to_integer(val) when is_integer(val), do: val

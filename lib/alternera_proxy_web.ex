@@ -145,6 +145,9 @@ defmodule AlterneraProxyWeb do
       import AlterneraProxyWeb.Components.CopyButton, only: [copy_button: 1, code_block: 1]
       import AlterneraProxyWeb.Components.ScrollText, only: [scroll_pre: 1]
 
+      import AlterneraProxyWeb.Components.Duration,
+        only: [duration_text: 1, format_us: 1, format_us: 2, format_ms: 1, format_ms: 2]
+
       import AlterneraProxyWeb.Components.FilterActions,
         only: [pause_button: 1, refresh_button: 1, clear_filters_button: 1]
 

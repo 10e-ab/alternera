@@ -4,6 +4,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   Used by both ProxyMonitorLive and SearchLive to maintain consistency.
   """
   use Phoenix.Component
+  import AlterneraProxyWeb.Components.Duration, only: [format_us: 1, format_us: 2]
   use Gettext, backend: AlterneraProxyWeb.Gettext
   use AlterneraProxyWeb, :verified_routes
 
@@ -597,7 +598,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               "Not a latency sample — #{termination_label(Map.get(exchange, :termination))}"
           }
         >
-          {format_duration(exchange.response_time_us)}
+          {format_us(exchange.response_time_us)}
         </span>
         <span
           :if={!Map.has_key?(exchange, :response_time_us) && !exchange.status_code}
@@ -1314,7 +1315,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             >
               <.details_field
                 label="Response Time"
-                value={format_response_time(@response.response_time_us)}
+                value={format_us(@response.response_time_us, "")}
               />
 
               <.details_field
@@ -1323,7 +1324,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                     @response.first_byte_response_time_us
                 }
                 label="Time To First Byte"
-                value={format_response_time(@response.first_byte_response_time_us)}
+                value={format_us(@response.first_byte_response_time_us, "")}
               />
 
               <.details_field
@@ -1332,7 +1333,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                     @response.request_body_received_us
                 }
                 label="Request Body Received"
-                value={format_response_time(@response.request_body_received_us)}
+                value={format_us(@response.request_body_received_us, "")}
               />
 
               <%!-- The request's test decision window: every test lookup
@@ -1347,7 +1348,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                   class="text-sm text-gray-600 dark:text-gray-300"
                   title={test_matching_mode_title(Map.get(@response, :test_matching_mode))}
                 >
-                  {format_evaluation_time(@response.test_matching_time_us)}
+                  {format_us(@response.test_matching_time_us)}
                 </p>
               </.details_field>
 
@@ -1640,7 +1641,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               class="text-gray-500 dark:text-gray-300"
               title={pipeline_head_time_explanation()}
             >
-              {format_evaluation_time(@time)} request head (matching and head steps)
+              {format_us(@time)} request head (matching and head steps)
             </span>
             <span :if={@version} class="text-gray-500 dark:text-gray-300">
               v{@version}
@@ -2312,39 +2313,6 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
   end
 
-  @doc """
-  A response time in microseconds as the list prints it: µs, ms, s or m.
-  Anything that is not a number is `-`.
-
-  Public for the HTTP tab's statistics panel, whose average has to read the
-  same as the rows under it.
-  """
-  def format_duration(us) when is_number(us) do
-    cond do
-      us < 1000 -> "#{round(us)}µs"
-      us < 1_000_000 -> "#{Float.round(us / 1000, 1)}ms"
-      us < 60_000_000 -> "#{Float.round(us / 1_000_000, 1)}s"
-      true -> "#{Float.round(us / 60_000_000, 1)}m"
-    end
-  end
-
-  def format_duration(_), do: "-"
-
-  defp format_response_time(nil), do: ""
-  defp format_response_time(us) when us < 1000, do: "#{us}µs"
-  defp format_response_time(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
-  defp format_response_time(us), do: "#{Float.round(us / 1_000_000, 2)}s"
-
-  defp format_evaluation_time(microseconds) when is_number(microseconds) do
-    cond do
-      microseconds < 1000 -> "#{microseconds}µs"
-      microseconds < 1_000_000 -> "#{Float.round(microseconds / 1000, 2)}ms"
-      true -> "#{Float.round(microseconds / 1_000_000, 2)}s"
-    end
-  end
-
-  defp format_evaluation_time(_), do: "-"
-
   # The Timing section's Metadata lines: one per fact the row's metadata
   # sets, in a fixed order.
   defp metadata_lines(metadata) do
@@ -2460,7 +2428,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     Enum.map_join(
       [matching: pieces.match, request: pieces.request, response: pieces.response],
       separator,
-      fn {label, us} -> "#{label} #{format_evaluation_time(us)}" end
+      fn {label, us} -> "#{label} #{format_us(us)}" end
     ) <>
       outbound_text(Map.get(pieces, :outbound), separator) <>
       reductions_text(Map.get(pieces, :reductions), separator)
@@ -2472,7 +2440,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   defp reductions_text(_n, _separator), do: ""
 
   defp outbound_text(us, separator) when is_integer(us) and us > 0,
-    do: "#{separator}of which outbound #{format_evaluation_time(us)}"
+    do: "#{separator}of which outbound #{format_us(us)}"
 
   defp outbound_text(_us, _separator), do: ""
 
@@ -2485,8 +2453,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
         ""
 
       us ->
-        " (#{format_evaluation_time(pipeline_time_sum(pieces))} less " <>
-          "#{format_evaluation_time(us)} outbound)"
+        " (#{format_us(pipeline_time_sum(pieces))} less " <>
+          "#{format_us(us)} outbound)"
     end
   end
 
@@ -3002,7 +2970,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           title={@title}
         >
           <.icon name="hero-cog-8-tooth" class="w-3 h-3" />
-          <span :if={@shown_time}>{format_evaluation_time(@shown_time)}</span>
+          <span :if={@shown_time}>{format_us(@shown_time)}</span>
         </button>
       </div>
     <% end %>
@@ -3044,13 +3012,13 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       if pieces do
         split = pipeline_time_split(pieces)
 
-        "Pipelines #{format_evaluation_time(pipeline_time_total(pieces))}" <>
+        "Pipelines #{format_us(pipeline_time_total(pieces))}" <>
           less_outbound_text(pieces) <>
           ": " <>
-          "match #{format_evaluation_time(split.match)}, execution " <>
-          "#{format_evaluation_time(split.execution)} (request " <>
-          "#{format_evaluation_time(pieces.request)}, response " <>
-          "#{format_evaluation_time(pieces.response)})"
+          "match #{format_us(split.match)}, execution " <>
+          "#{format_us(split.execution)} (request " <>
+          "#{format_us(pieces.request)}, response " <>
+          "#{format_us(pieces.response)})"
       else
         @pipeline_head_time_explanation
       end
@@ -4328,7 +4296,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             </span>
             <span class="shrink-0 font-mono">{node.exchange.status_code || "-"}</span>
             <span class="shrink-0 font-normal text-gray-500 dark:text-gray-400">
-              {format_duration(node.exchange.response_time_us)}
+              {format_us(node.exchange.response_time_us)}
             </span>
             <span
               :if={node.exchange.id == @modal.opened_from}
@@ -4435,7 +4403,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     >
       <span>{datetime_cell_text(@span.from, @timezone)}</span>
       – <span>{datetime_cell_text(@span.to, @timezone)}</span>
-      <span>({format_duration(@span.us)})</span>
+      <span>({format_us(@span.us)})</span>
     </p>
     """
   end

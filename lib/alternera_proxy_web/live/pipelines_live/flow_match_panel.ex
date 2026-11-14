@@ -256,14 +256,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           <div class="flex items-center gap-2">
             <h3 class="alternera-flow-details-heading mb-0 flex-1">On this exchange</h3>
             <FlowComponents.match_pill matched?={@match.matched?} />
-            <span
+            <.duration_text
               :if={@match.us}
               id={"#{@id}-match-time"}
+              us={@match.us}
+              label="Time to match the request: the host, then every condition"
               class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
-              title="Time to match the request: the host, then every condition"
-            >
-              {@match.us} µs
-            </span>
+            />
           </div>
           <%!-- As recorded (`FlowState.dry_match/1`): an execution keeps
                that the request matched, not how each condition held. --%>

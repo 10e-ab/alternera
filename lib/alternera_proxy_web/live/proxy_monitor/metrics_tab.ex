@@ -1963,23 +1963,6 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   # ------------------------------------------------------------------
 
   @doc """
-  Renders a microsecond duration. `nil` — a percentile the aggregate does not
-  carry — renders as an en dash; it is NEVER shown as 0.
-  """
-  def format_microseconds(nil), do: "–"
-
-  def format_microseconds(us) when is_number(us) and us > 0 do
-    cond do
-      us >= 1_000_000 -> "#{Float.round(us / 1_000_000, 2)}s"
-      us >= 1_000 -> "#{Float.round(us / 1_000, 1)}ms"
-      true -> "#{round(us)}µs"
-    end
-  end
-
-  def format_microseconds(us) when is_number(us), do: "0µs"
-  def format_microseconds(_), do: "–"
-
-  @doc """
   The held-bytes figure of the "Held for pipeline bodies" card: held / limit,
   or "off" when the limit is 0 (the budget is off and counts nothing).
   """
@@ -2343,13 +2326,13 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
         <.stat_row
           scope={:tenant}
           label="Average"
-          value={format_microseconds(metric(@metrics, :"#{@prefix}_avg"))}
+          value={format_us(metric(@metrics, :"#{@prefix}_avg"), "–")}
         />
         <.stat_row
           :if={:p50 in @percentiles}
           scope={:tenant}
           label="P50"
-          value={format_microseconds(metric(@metrics, :"#{@prefix}_p50"))}
+          value={format_us(metric(@metrics, :"#{@prefix}_p50"), "–")}
         />
         <.stat_row
           :if={:p50 not in @percentiles}
@@ -2361,14 +2344,14 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
         <.stat_row
           scope={:tenant}
           label="P95"
-          value={format_microseconds(metric(@metrics, :"#{@prefix}_p95"))}
+          value={format_us(metric(@metrics, :"#{@prefix}_p95"), "–")}
           tone="text-yellow-700 dark:text-yellow-400"
         />
         <.stat_row
           :if={:p99 in @percentiles}
           scope={:tenant}
           label="P99"
-          value={format_microseconds(metric(@metrics, :"#{@prefix}_p99"))}
+          value={format_us(metric(@metrics, :"#{@prefix}_p99"), "–")}
           tone="text-orange-700 dark:text-orange-300"
         />
         <.stat_row
@@ -2381,7 +2364,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
         <.stat_row
           scope={:tenant}
           label="Max"
-          value={format_microseconds(metric(@metrics, :"#{@prefix}_max"))}
+          value={format_us(metric(@metrics, :"#{@prefix}_max"), "–")}
           tone="text-red-600 dark:text-red-300"
         />
         <.stat_row
@@ -2392,7 +2375,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
           divider
         />
         <p class="text-xs text-gray-600 dark:text-gray-300">
-          Worst minute P95: {format_microseconds(metric(@metrics, :"#{@prefix}_p95_worst"))}
+          Worst minute P95: {format_us(metric(@metrics, :"#{@prefix}_p95_worst"), "–")}
         </p>
       </div>
     </div>
@@ -2443,7 +2426,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
     """
   end
 
-  defp format_overhead(value, :us), do: format_microseconds(value)
+  defp format_overhead(value, :us), do: format_us(value, "–")
   defp format_overhead(value, :reductions), do: format_reductions(value)
 
   @doc """

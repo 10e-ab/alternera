@@ -48,7 +48,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeDetailsTestMatchingTest do
       |> details()
 
     assert html =~ "Test matching"
-    assert html =~ "1.23ms"
+    assert html =~ "1.2 ms"
     assert html =~ ~s(title="Mode: compiled")
   end
 
@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeDetailsTestMatchingTest do
       |> exchange(%{test_matching_time_us: 12, test_matching_mode: :no_host_tests})
       |> details()
 
-    assert html =~ "12µs"
+    assert html =~ "12 µs"
     assert html =~ ~s(title="Mode: no host tests")
   end
 
@@ -86,7 +86,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeDetailsTestMatchingTest do
       })
 
     assert html =~ "Test matching"
-    assert html =~ "450µs"
+    assert html =~ "450 µs"
     assert html =~ ~s(title="Mode: interpreted")
   end
 end

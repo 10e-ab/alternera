@@ -216,13 +216,13 @@
             can dominate and was previously invisible in this column. --%>
       <:col :let={execution} label="Duration" class="hidden lg:block w-36">
         <div>
-          <div>{format_duration(execution_total_duration_us(execution))}</div>
+          <div>{format_us(execution_total_duration_us(execution))}</div>
           <div
             :if={execution_total_duration_us(execution)}
             class="text-xs text-gray-500 dark:text-gray-300"
             title="matching + execution"
           >
-            {format_duration(execution.matching_duration_us || 0)} + {format_duration(
+            {format_us(execution.matching_duration_us || 0)} + {format_us(
               execution.execution_duration_us || 0
             )}
           </div>
@@ -231,14 +231,14 @@
             class="text-xs text-amber-600 dark:text-amber-400"
             title="Configured mock response delay — deliberate waiting, not included in the total"
           >
-            + {format_duration(execution_response_delay_us(execution))} delay
+            + {format_us(execution_response_delay_us(execution))} delay
           </div>
           <div
             :if={execution_queue_wait_us(execution)}
             class="text-xs text-amber-600 dark:text-amber-400"
             title="Waiting for the mock's concurrency limit, not included in the total"
           >
-            + {format_duration(execution_queue_wait_us(execution))} queued
+            + {format_us(execution_queue_wait_us(execution))} queued
           </div>
           <div
             :if={execution_over_limit_text(execution)}
@@ -297,10 +297,10 @@
                   {format_timestamp(execution.inserted_at, @timezone)}
                 </:item>
                 <:item label="Matching:">
-                  {format_duration(execution.matching_duration_us)}
+                  {format_us(execution.matching_duration_us)}
                 </:item>
                 <:item label="Execution:">
-                  {format_duration(execution.execution_duration_us)}
+                  {format_us(execution.execution_duration_us)}
                 </:item>
                 <%!-- The figure the Duration column shows, so the two views
                       can be reconciled without adding them up by hand. --%>
@@ -309,7 +309,7 @@
                   label="Total:"
                   class="font-medium"
                 >
-                  {format_duration(execution_total_duration_us(execution))}
+                  {format_us(execution_total_duration_us(execution))}
                 </:item>
                 <%!-- After the total, not between the parts and their sum: the
                       delay is not one of the addends, and sitting mid-list it
@@ -320,7 +320,7 @@
                   class="text-amber-600 dark:text-amber-400"
                   title="Deliberate mock response delay — excluded from Execution and Total"
                 >
-                  {format_duration(execution_response_delay_us(execution))}
+                  {format_us(execution_response_delay_us(execution))}
                 </:item>
                 <:item
                   :if={execution_queue_wait_us(execution)}
@@ -328,10 +328,10 @@
                   class="text-amber-600 dark:text-amber-400"
                   title="Waiting for the mock's concurrency limit — excluded from Execution and Total"
                 >
-                  {format_duration(execution_queue_wait_us(execution))}
+                  {format_us(execution_queue_wait_us(execution))}
                 </:item>
                 <:item :if={execution.response_time_us} label="Response Time:">
-                  {format_duration(execution.response_time_us)}
+                  {format_us(execution.response_time_us)}
                 </:item>
               </.alternera_detail_list>
             </div>

@@ -3,6 +3,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
   Components for displaying inbound and outbound connections in the Monitor UI.
   """
   use Phoenix.Component
+  import AlterneraProxyWeb.Components.Duration, only: [format_us: 1, format_ms: 1]
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
   import AlterneraProxyWeb.Components.AlterneraExpandableTable
   import AlterneraProxyWeb.Components.AlterneraDetailsView
@@ -111,7 +112,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
         />
       </:col>
       <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
-        {format_microseconds(conn.handshake_duration_us)}
+        {format_us(conn.handshake_duration_us)}
       </:col>
       <:col :let={conn} label="Duration" class="hidden sm:block w-28">
         <.connection_duration
@@ -232,7 +233,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
         {conn.tls_version || "-"}
       </:col>
       <:col :let={conn} label="Handshake" class="hidden lg:block w-28">
-        {format_microseconds(conn.handshake_duration_us)}
+        {format_us(conn.handshake_duration_us)}
       </:col>
       <:col :let={conn} label="Duration" class="hidden sm:block w-28">
         <.connection_duration
@@ -365,12 +366,12 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
             <.details_field
               :if={@conn[:time_to_first_request_ms]}
               label="First Request After"
-              value={format_duration_ms(@conn.time_to_first_request_ms)}
+              value={format_ms(@conn.time_to_first_request_ms)}
             />
             <.details_field
               :if={@conn[:idle_ms_at_close]}
               label="Idle At Close"
-              value={format_duration_ms(@conn.idle_ms_at_close)}
+              value={format_ms(@conn.idle_ms_at_close)}
             />
             <.details_field
               :if={@conn[:instance_id]}
@@ -503,7 +504,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
               <.details_field
                 :if={@conn.handshake_duration_us}
                 label="Handshake Duration"
-                value={"#{format_microseconds(@conn.handshake_duration_us)}"}
+                value={"#{format_us(@conn.handshake_duration_us)}"}
               />
               <%!-- nil = unknown (e.g. passthrough rows, where we never
                   terminate TLS) — omitted rather than shown as a claim --%>
@@ -681,7 +682,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
             <.details_field
               :if={@conn[:tcp_connect_duration_us]}
               label="TCP Connect"
-              value={format_microseconds(@conn.tcp_connect_duration_us)}
+              value={format_us(@conn.tcp_connect_duration_us)}
             />
             <.details_field
               :if={@conn[:instance_id]}
@@ -743,7 +744,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
               <.details_field
                 :if={@conn.handshake_duration_us}
                 label="Handshake Duration"
-                value={"#{format_microseconds(@conn.handshake_duration_us)}"}
+                value={"#{format_us(@conn.handshake_duration_us)}"}
               />
               <.details_field
                 :if={is_boolean(@conn[:tls_session_resumed])}
@@ -970,38 +971,8 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
 
   # --- Helpers ---
 
-  defp format_duration(connected_at, disconnected_at) do
-    diff_seconds = DateTime.diff(disconnected_at, connected_at, :second)
-
-    cond do
-      diff_seconds < 1 ->
-        ms = DateTime.diff(disconnected_at, connected_at, :millisecond)
-        "#{ms}ms"
-
-      diff_seconds < 60 ->
-        "#{diff_seconds}s"
-
-      diff_seconds < 3600 ->
-        minutes = div(diff_seconds, 60)
-        secs = rem(diff_seconds, 60)
-        "#{minutes}m #{secs}s"
-
-      true ->
-        hours = div(diff_seconds, 3600)
-        minutes = div(rem(diff_seconds, 3600), 60)
-        "#{hours}h #{minutes}m"
-    end
-  end
-
-  defp format_microseconds(us) when is_integer(us) do
-    cond do
-      us < 1_000 -> "#{us}us"
-      us < 1_000_000 -> "#{Float.round(us / 1_000, 1)}ms"
-      true -> "#{Float.round(us / 1_000_000, 2)}s"
-    end
-  end
-
-  defp format_microseconds(_), do: "-"
+  defp format_duration(connected_at, disconnected_at),
+    do: format_ms(DateTime.diff(disconnected_at, connected_at, :millisecond))
 
   defp session_resumption_display(true), do: "Resumed (abbreviated handshake)"
   defp session_resumption_display(false), do: "Full handshake"
@@ -1052,14 +1023,6 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
 
     if breakdown == "", do: count, else: "#{count} (#{breakdown})"
   end
-
-  defp format_duration_ms(nil), do: "-"
-  defp format_duration_ms(ms) when ms < 1_000, do: "#{ms}ms"
-
-  defp format_duration_ms(ms) when ms < 60_000,
-    do: "#{Float.round(ms / 1_000, 1)}s"
-
-  defp format_duration_ms(ms), do: "#{div(ms, 60_000)}m #{div(rem(ms, 60_000), 1_000)}s"
 
   defp format_close_reason(nil), do: "-"
 

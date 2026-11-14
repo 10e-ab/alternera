@@ -23,8 +23,8 @@ defmodule AlterneraProxyWeb.Search.ExtraColumnsTest do
     at = ~U[2026-10-22 12:00:01.000000Z]
 
     assert cell(ExtraColumns.column("Size", :n, :bytes, "w-1"), %{n: 2048}) == "2.0 KB"
-    assert cell(ExtraColumns.column("Took", :n, :duration_us, "w-1"), %{n: 1500}) == "1.5ms"
-    assert cell(ExtraColumns.column("Idle", :n, :duration_ms, "w-1"), %{n: 2}) == "2.0ms"
+    assert cell(ExtraColumns.column("Took", :n, :duration_us, "w-1"), %{n: 1500}) == "1.5 ms"
+    assert cell(ExtraColumns.column("Idle", :n, :duration_ms, "w-1"), %{n: 2}) == "2.0 ms"
     assert cell(ExtraColumns.column("Work", :n, :reductions, "w-1"), %{n: 17_833}) == "17.8k"
     assert cell(ExtraColumns.column("Work", :n, :reductions, "w-1"), %{n: 0}) == "0"
     assert cell(ExtraColumns.column("Flag", :n, :bool, "w-1"), %{n: false}) == "No"

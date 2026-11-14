@@ -3,6 +3,8 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   Shared formatting helper functions for proxy monitor components.
   """
 
+  alias AlterneraProxyWeb.Components.Duration
+
   require Logger
 
   @doc """
@@ -10,20 +12,19 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   """
   def format_duration(%{connected_at: connected_at, disconnected_at: nil})
       when is_struct(connected_at, DateTime) do
-    diff_seconds = DateTime.diff(DateTime.utc_now(), connected_at, :second)
-    format_duration_seconds(diff_seconds)
+    Duration.format_ms(DateTime.diff(DateTime.utc_now(), connected_at, :millisecond))
   end
 
   def format_duration(%{connected_at: connected_at, disconnected_at: disconnected_at})
       when is_struct(connected_at, DateTime) and is_struct(disconnected_at, DateTime) do
-    diff_seconds = DateTime.diff(disconnected_at, connected_at, :second)
-    format_duration_seconds(diff_seconds)
+    Duration.format_ms(DateTime.diff(disconnected_at, connected_at, :millisecond))
   end
 
   def format_duration(_), do: "-"
 
   @doc """
-  The time between two `DateTime`s, as `42s`, `3m 7s` or `2h 15m`.
+  The time between two `DateTime`s on the app's one scale
+  (`Components.Duration`): `42.3 s`, `3 min 7 s`, `2 h 15 min`.
   No start renders `—`; a start with no finish renders `Running...`
   (an Observatory run still in progress).
   """
@@ -32,22 +33,8 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
 
   def format_duration(started_at, finished_at) do
     finished_at
-    |> DateTime.diff(started_at, :second)
-    |> format_duration_seconds()
-  end
-
-  defp format_duration_seconds(seconds) when seconds < 60, do: "#{seconds}s"
-
-  defp format_duration_seconds(seconds) when seconds < 3600 do
-    minutes = div(seconds, 60)
-    secs = rem(seconds, 60)
-    "#{minutes}m #{secs}s"
-  end
-
-  defp format_duration_seconds(seconds) do
-    hours = div(seconds, 3600)
-    minutes = div(rem(seconds, 3600), 60)
-    "#{hours}h #{minutes}m"
+    |> DateTime.diff(started_at, :millisecond)
+    |> Duration.format_ms()
   end
 
   @doc """
@@ -151,19 +138,6 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   end
 
   def strip_query_params(_), do: ""
-
-  @doc """
-  Formats a duration in microseconds into a human-readable string.
-  Scales to µs, ms, or seconds depending on magnitude.
-  """
-  def format_duration_us(nil), do: "-"
-  def format_duration_us(us) when us < 1000, do: "#{us}µs"
-  def format_duration_us(us) when us < 1_000_000, do: "#{one_decimal(us / 1000)}ms"
-
-  def format_duration_us(us) do
-    seconds = us / 1_000_000
-    "#{:erlang.float_to_binary(seconds, decimals: 1)}s"
-  end
 
   @doc """
   A reduction count (`Plugin.Provisional.Reductions`, the BEAM's work counter) in

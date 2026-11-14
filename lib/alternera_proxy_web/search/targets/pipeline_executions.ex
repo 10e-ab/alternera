@@ -663,7 +663,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
           :if={execution.step_time_us}
           title="Time in this pipeline's own steps, every phase"
         >
-          {FormatHelpers.format_duration_us(execution.step_time_us)}
+          {format_us(execution.step_time_us)}
         </span>
         <span :if={!execution.step_time_us} class="text-gray-400">-</span>
       </:col>
@@ -675,7 +675,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
         sortable
       >
         <span :if={execution.response_time_us} title="The exchange's response time">
-          {FormatHelpers.format_duration_us(execution.response_time_us)}
+          {format_us(execution.response_time_us)}
         </span>
         <span :if={!execution.response_time_us} class="text-gray-400">-</span>
       </:col>
@@ -753,7 +753,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
       {shown_url(@row, :original_url)}
     </span>
     <span :if={@row.step_time_us} class="text-xs text-gray-500 dark:text-gray-300 flex-shrink-0">
-      {FormatHelpers.format_duration_us(@row.step_time_us)}
+      {format_us(@row.step_time_us)}
     </span>
     <span :if={@row.success == false} class="alternera-pill alternera-pill-round alternera-pill-red">
       Failed

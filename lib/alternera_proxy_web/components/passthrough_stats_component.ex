@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughStatsComponent do
             <:metric label="Total Requests" value={format_number(@stats.http.requests)} />
             <:metric
               label="Avg Response Time"
-              value={format_duration(@stats.http.avg_response_time_us)}
+              value={format_ms(@stats.http.avg_response_time_us, "0 ms")}
             />
             <:metric label="Requests/sec" value={format_rate(@stats.http.requests_per_second)} />
             <:breakdown :if={map_size(@stats.http.status_codes) > 0} title="Status Codes">
@@ -249,16 +249,6 @@ defmodule AlterneraProxyWeb.Components.PassthroughStatsComponent do
   end
 
   defp format_percentage(_), do: "0.0%"
-
-  defp format_duration(ms) when is_number(ms) and ms >= 1000 do
-    "#{Float.round(ms / 1000, 2)}s"
-  end
-
-  defp format_duration(ms) when is_number(ms) do
-    "#{round(ms)}ms"
-  end
-
-  defp format_duration(_), do: "0ms"
 
   defp format_rate(rate) when is_number(rate) do
     "#{Float.round(rate, 2)} req/s"

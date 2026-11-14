@@ -1070,11 +1070,6 @@ defmodule AlterneraProxyWeb.Tests.ExecutionsTab do
     to: TestExecutionComponents,
     as: :total_duration_us
 
-  def format_duration(nil), do: "-"
-  def format_duration(us) when us < 1000, do: "#{us}µs"
-  def format_duration(us) when us < 1_000_000, do: "#{Float.round(us / 1000, 1)}ms"
-  def format_duration(us), do: "#{Float.round(us / 1_000_000, 2)}s"
-
   def format_result(:success), do: "Success"
   def format_result(:failure), do: "Failure"
   def format_result(:error), do: "Error"

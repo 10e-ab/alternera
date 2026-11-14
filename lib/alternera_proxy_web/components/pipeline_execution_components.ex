@@ -4,6 +4,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   Used by the Executions tab on the Pipelines page.
   """
   use Phoenix.Component
+  import AlterneraProxyWeb.Components.Duration, only: [format_us: 1, format_ms: 1]
   use Gettext, backend: AlterneraProxyWeb.Gettext
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
@@ -428,7 +429,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
              times. The detail view calls it "Total Pipeline Engine Time". --%>
         <:col :let={execution} label="Engine time" class="hidden md:block w-32">
           <span :if={execution.execution_time_us}>
-            {FormatHelpers.format_duration_us(execution.execution_time_us)}
+            {format_us(execution.execution_time_us)}
           </span>
           <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
         </:col>
@@ -755,13 +756,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             <.details_field
               label="Total Pipeline Engine Time"
-              value={FormatHelpers.format_duration_us(@execution.execution_time_us)}
+              value={format_us(@execution.execution_time_us)}
             />
 
             <.details_field
               :if={execution_evaluation_time_us(@execution)}
               label="Pipeline Evaluation Time"
-              value={FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))}
+              value={format_us(execution_evaluation_time_us(@execution))}
             />
 
             <%!-- This pipeline's steps, every phase: the BEAM's work counter,
@@ -1188,13 +1189,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         <span>
           <span class="text-gray-500 dark:text-gray-400">Engine</span>
           <span class="font-mono">
-            {FormatHelpers.format_duration_us(@execution.execution_time_us)}
+            {format_us(@execution.execution_time_us)}
           </span>
           <span
             :if={execution_evaluation_time_us(@execution)}
             class="text-gray-500 dark:text-gray-400"
           >
-            (evaluation {FormatHelpers.format_duration_us(execution_evaluation_time_us(@execution))})
+            (evaluation {format_us(execution_evaluation_time_us(@execution))})
           </span>
         </span>
         <span
@@ -3493,10 +3494,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       "(the BEAM's work counter; a Script's sandbox process included)"
   end
 
-  defp body_summary_value("time_us", us) when is_integer(us) and us >= 1000,
-    do: "#{:erlang.float_to_binary(us / 1000, decimals: 1)} ms"
-
-  defp body_summary_value("time_us", us) when is_integer(us), do: "#{us} µs"
+  defp body_summary_value("time_us", us) when is_integer(us), do: format_us(us)
 
   # A Transform step's skipped body actions: `append (not JSON)`.
   defp body_summary_value("skipped", skipped) when is_list(skipped) do
@@ -3779,7 +3777,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     time =
       case {detail(call, :time_us), detail(call, :time_ms)} do
         {us, _ms} when is_integer(us) -> format_time_us(us)
-        {_us, ms} when is_integer(ms) -> "#{ms} ms"
+        {_us, ms} when is_integer(ms) -> format_ms(ms)
         _no_time -> nil
       end
 

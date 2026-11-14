@@ -291,11 +291,11 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       html = render(mount_metrics_tab(conn))
 
       # Avg / P50 / P95 / P99 / Max are five DIFFERENT measured values.
-      assert html =~ "350.0ms"
-      assert html =~ "120.0ms"
-      assert html =~ "900.0ms"
-      assert html =~ "1.5s"
-      assert html =~ "2.0s"
+      assert html =~ "350 ms"
+      assert html =~ "120 ms"
+      assert html =~ "900 ms"
+      assert html =~ "1.50 s"
+      assert html =~ "2.00 s"
     end
 
     test "renders traffic counters and the outcome split", %{conn: conn, tenant: tenant} do
@@ -672,7 +672,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       html = send_pool_stats_update(view, broadcast_payload(tenant.id, :no_update))
 
       assert html =~ "987"
-      assert html =~ "350.0ms"
+      assert html =~ "350 ms"
     end
 
     test "a data-carrying broadcast does not collapse the range aggregate", %{
@@ -781,7 +781,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       refute_push_event(view, "timeline:append", %{graph_type: _, bucket: _})
     end
 
-    test "a window with no latency samples never paints a 0µs response time", %{
+    test "a window with no latency samples never paints a 0 µs response time", %{
       conn: conn,
       tenant: tenant
     } do
@@ -2940,14 +2940,14 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       assert tile(view, "exchanges") =~ ">50<"
       assert tile(view, "exchanges") =~ "25.0 % of requests"
 
-      assert tile(view, "match") =~ "120µs"
-      assert tile(view, "match") =~ "300µs"
-      assert tile(view, "request") =~ "4.5ms"
-      assert tile(view, "request") =~ "9.0ms"
-      assert tile(view, "response") =~ "2.5s"
-      assert tile(view, "response") =~ "3.0s"
-      assert tile(view, "outbound") =~ "2.2s"
-      assert tile(view, "outbound") =~ "2.8s"
+      assert tile(view, "match") =~ "120 µs"
+      assert tile(view, "match") =~ "300 µs"
+      assert tile(view, "request") =~ "4.5 ms"
+      assert tile(view, "request") =~ "9.0 ms"
+      assert tile(view, "response") =~ "2.50 s"
+      assert tile(view, "response") =~ "3.00 s"
+      assert tile(view, "outbound") =~ "2.20 s"
+      assert tile(view, "outbound") =~ "2.80 s"
       # A count, not a time.
       assert tile(view, "reductions") =~ "12.3k"
       assert tile(view, "reductions") =~ "1.2M"
@@ -3000,10 +3000,10 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
 
       # One value per column.
       for {col, value} <- [
-            {"request-avg", "1.5ms"},
-            {"request-p95", "2.0ms"},
-            {"response-avg", "800µs"},
-            {"response-p95", "950µs"},
+            {"request-avg", "1.5 ms"},
+            {"request-p95", "2.0 ms"},
+            {"response-avg", "800 µs"},
+            {"response-p95", "950 µs"},
             {"reductions-avg", "9.4k"},
             {"reductions-p95", "21.0k"}
           ] do

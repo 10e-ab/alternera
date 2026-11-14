@@ -161,9 +161,9 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatisticsTest do
       stats = no_traffic()
 
       assert HttpTabStatistics.avg_response(stats) == "-"
-      assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 532.4}) == "532µs"
-      assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 1_500.0}) == "1.5ms"
-      assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 2_340_000.0}) == "2.3s"
+      assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 532.4}) == "532 µs"
+      assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 1_500.0}) == "1.5 ms"
+      assert HttpTabStatistics.avg_response(%{stats | avg_response_us: 2_340_000.0}) == "2.34 s"
     end
 
     test "data_transferred/1 formats the bytes" do

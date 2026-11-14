@@ -697,7 +697,7 @@
                 sortable={true}
                 class="w-36 flex justify-end"
               >
-                <span class="tabular-nums">{__MODULE__.format_microseconds(row.request_avg)}</span>
+                <span class="tabular-nums">{format_us(row.request_avg, "–")}</span>
               </:col>
               <:col
                 :let={row}
@@ -710,7 +710,7 @@
                   class="tabular-nums"
                   title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
                 >
-                  {__MODULE__.format_microseconds(row.request_p95)}
+                  {format_us(row.request_p95, "–")}
                 </span>
               </:col>
               <:col
@@ -720,7 +720,7 @@
                 sortable={true}
                 class="w-36 flex justify-end"
               >
-                <span class="tabular-nums">{__MODULE__.format_microseconds(row.response_avg)}</span>
+                <span class="tabular-nums">{format_us(row.response_avg, "–")}</span>
               </:col>
               <:col
                 :let={row}
@@ -733,7 +733,7 @@
                   class="tabular-nums"
                   title="The worst minute's p95 in the range: a percentile cannot be rebuilt across minutes"
                 >
-                  {__MODULE__.format_microseconds(row.response_p95)}
+                  {format_us(row.response_p95, "–")}
                 </span>
               </:col>
               <:col
@@ -896,13 +896,13 @@
               scope={:installation}
               mark_scope
               label="Avg"
-              value={__MODULE__.format_microseconds(@system_metrics.secure_handshake_avg)}
+              value={format_us(@system_metrics.secure_handshake_avg, "–")}
             />
             <.stat_row
               scope={:installation}
               mark_scope
               label="P95"
-              value={__MODULE__.format_microseconds(@system_metrics.secure_handshake_p95)}
+              value={format_us(@system_metrics.secure_handshake_p95, "–")}
               tone="text-yellow-700 dark:text-yellow-400"
             />
             <.stat_row
@@ -1784,8 +1784,8 @@
           />
           <.stat_tile
             label="Upgrade Latency"
-            value={__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_avg)}
-            hint={"P95 #{__MODULE__.format_microseconds(@perf_metrics.ws_upgrade_p95)} · #{format_number(@perf_metrics.ws_upgrade_samples)} samples"}
+            value={format_us(@perf_metrics.ws_upgrade_avg, "–")}
+            hint={"P95 #{format_us(@perf_metrics.ws_upgrade_p95, "–")} · #{format_number(@perf_metrics.ws_upgrade_samples)} samples"}
           />
         </div>
 
@@ -1910,18 +1910,18 @@
             <.stat_row
               scope={:installation}
               label="Avg"
-              value={__MODULE__.format_microseconds(@system_metrics.db_queue_avg)}
+              value={format_us(@system_metrics.db_queue_avg, "–")}
             />
             <.stat_row
               scope={:installation}
               label="P95"
-              value={__MODULE__.format_microseconds(@system_metrics.db_queue_p95)}
+              value={format_us(@system_metrics.db_queue_p95, "–")}
               tone="text-yellow-700 dark:text-yellow-400"
             />
             <.stat_row
               scope={:installation}
               label="Max"
-              value={__MODULE__.format_microseconds(@system_metrics.db_queue_max)}
+              value={format_us(@system_metrics.db_queue_max, "–")}
               tone="text-red-600 dark:text-red-300"
             />
             <.stat_row
@@ -1936,7 +1936,7 @@
             <.stat_row
               scope={:installation}
               label="Traffic P95"
-              value={__MODULE__.format_microseconds(@system_metrics.db_traffic_queue_p95)}
+              value={format_us(@system_metrics.db_traffic_queue_p95, "–")}
               tone="text-yellow-700 dark:text-yellow-400"
               divider
             />

@@ -594,7 +594,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
           >
             <td class="whitespace-nowrap">{run_time(run, @timezone)}</td>
             <td><.outcome_badge outcome={run["outcome"]} /></td>
-            <td class="text-right font-mono">{duration(run["duration_ms"])}</td>
+            <td class="text-right font-mono">{format_ms(run["duration_ms"], "—")}</td>
             <td class="text-orange-700 dark:text-orange-300 break-words">{run["error"]}</td>
             <td>
               <a
@@ -682,8 +682,4 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   end
 
   defp run_time(_run, _timezone), do: "—"
-
-  defp duration(ms) when is_integer(ms) and ms < 1000, do: "#{ms} ms"
-  defp duration(ms) when is_integer(ms), do: "#{Float.round(ms / 1000, 1)} s"
-  defp duration(_none), do: "—"
 end

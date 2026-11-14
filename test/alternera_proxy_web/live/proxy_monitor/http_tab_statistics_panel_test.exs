@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert has_element?(view, "#http-stat-errors .text-amber-600")
       assert has_element?(view, "#http-stat-errors", "2 5xx or terminated early")
 
-      assert card_value?(view, "avg-response", "2.0ms")
+      assert card_value?(view, "avg-response", "2.0 ms")
       assert has_element?(view, "#http-stat-avg-response", "Avg response")
       assert has_element?(view, "#http-stat-avg-response", "time to complete")
 
@@ -296,7 +296,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       assert card_value?(view, "errors", "0%")
       refute has_element?(view, "#http-stat-errors .text-amber-600")
       assert has_element?(view, "#http-stat-errors", "0 5xx or terminated early")
-      assert card_value?(view, "avg-response", "1.5ms")
+      assert card_value?(view, "avg-response", "1.5 ms")
       assert card_value?(view, "data", "524 B")
     end
 
@@ -307,7 +307,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
 
       assert card_value?(view, "requests", "2")
       assert card_value?(view, "errors", "100.0%")
-      assert card_value?(view, "avg-response", "3.0ms")
+      assert card_value?(view, "avg-response", "3.0 ms")
     end
 
     test "a list reload reads them again", %{conn: conn, tenant: tenant} do
@@ -841,7 +841,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabStatisticsPanelTest do
       end)
 
       assert card_value?(view, "errors", "50.0%")
-      assert card_value?(view, "avg-response", "2.0ms")
+      assert card_value?(view, "avg-response", "2.0 ms")
       assert card_value?(view, "data", "1.0 KB")
 
       # Read once, by opening the panel: this is also what shows the count

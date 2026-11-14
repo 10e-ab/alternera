@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.Tests.TestDetailsTest do
 
     assert has_element?(view, row <> passed, "Passed")
     assert has_element?(view, row <> passed, "POST /orders/7")
-    assert has_element?(view, row <> passed, "1.5ms")
+    assert has_element?(view, row <> passed, "1.5 ms")
     assert has_element?(view, row <> failed, "Failed")
     assert has_element?(view, row <> failed, "Status mismatch: expected 201, got 500")
     assert has_element?(view, "#test-recent-#{ctx.mock.id}-open-#{failed}", "Open")

@@ -307,7 +307,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
 
     assert text(doc, "#steps-1-response-body") =~ "(not_json)"
     assert text(doc, "#steps-2-response-body") =~ "items: 1700"
-    assert text(doc, "#steps-3-request-body") =~ "time_us: 49.0 ms"
+    assert text(doc, "#steps-3-request-body") =~ "time_us: 49 ms"
     assert doc |> LazyHTML.query("#steps-4-request-body [data-body-summary]") |> Enum.count() == 0
   end
 
@@ -374,7 +374,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
 
       assert String.trim(text(doc, "#steps-1-time")) == "9 µs"
       refute text(doc, "#steps-1") =~ "time_us"
-      assert String.trim(text(doc, "#steps-1-request-body [data-step-time]")) == "51.0 ms"
+      assert String.trim(text(doc, "#steps-1-request-body [data-step-time]")) == "51 ms"
 
       assert doc |> LazyHTML.query("#steps-1-request-body [data-body-summary]") |> Enum.count() ==
                0
@@ -749,7 +749,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
       assert first =~ "GET"
       assert first =~ url
       assert first =~ "200"
-      assert first =~ "338.2 ms"
+      assert first =~ "338 ms"
 
       link = LazyHTML.query(doc, "#steps-1-summary [data-call='1'] a")
       assert LazyHTML.attribute(link, "href") == ["/search?exchange_id=01a1-ex"]

@@ -290,7 +290,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                     <td><.run_status_badge status={result.status} /></td>
                     <td class="text-gray-500 dark:text-gray-300">
                       <%= if result.duration_us do %>
-                        {FormatHelpers.format_duration_us(result.duration_us)}
+                        {format_us(result.duration_us)}
                       <% end %>
                     </td>
                   </tr>

@@ -13,6 +13,7 @@
  * - Dark/light theme switching
  */
 import ApexCharts from "apexcharts";
+import { formatMicroseconds } from "../duration";
 
 const TimelineChart = {
   chart: null,
@@ -785,13 +786,8 @@ const TimelineChart = {
     return String(Math.round(n));
   },
 
-  formatMicroseconds(us) {
-    if (us == null || isNaN(us)) return '—';
-    if (us === 0) return '0µs';
-    if (us < 1000) return Math.round(us) + 'µs';
-    if (us < 1000000) return (us / 1000).toFixed(1) + 'ms';
-    return (us / 1000000).toFixed(2) + 's';
-  },
+  // The app's one time scale (`../duration`).
+  formatMicroseconds,
 
   // Counts are whole numbers. On a small range Apex picks half-step ticks, and
   // rounding those produced DUPLICATE labels — a 0..2 axis read "0 1 1 2 2".

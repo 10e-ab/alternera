@@ -23,6 +23,7 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
   """
 
   use Phoenix.Component
+  import AlterneraProxyWeb.Components.Duration, only: [format_us: 1, format_ms: 1]
 
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -100,8 +101,8 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
   defp format(value, %{column: %{format: format}} = assigns) do
     case format do
       :bytes -> FormatHelpers.format_bytes(value)
-      :duration_us -> FormatHelpers.format_duration_us(value)
-      :duration_ms -> FormatHelpers.format_duration_us(value * 1000)
+      :duration_us -> format_us(value)
+      :duration_ms -> format_ms(value)
       :reductions -> FormatHelpers.format_reductions(value)
       :datetime -> FormatHelpers.format_timestamp(value, assigns.timezone)
       :bool -> if value, do: "Yes", else: "No"

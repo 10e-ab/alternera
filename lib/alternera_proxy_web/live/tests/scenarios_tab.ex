@@ -10,7 +10,6 @@ defmodule AlterneraProxyWeb.Tests.ScenariosTab do
   alias AlterneraProxy.Testing.{Environment, Scenario, ScenarioExecution, ScenarioExecutor, Test}
   alias AlterneraProxyWeb.{JsonFormatter, XmlFormatter}
   alias AlterneraProxyWeb.Live.Shared.ExpansionIds
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestWriteAccess
 
   @page_size 20
