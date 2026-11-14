@@ -24,6 +24,16 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   deeper down is the error of every calling step it rose through
   (`Runner`), so it fails each of their rows; one a Try caught does not.
 
+  A call reaches the phases after the request too (a callee's body step
+  runs in the body phase), and `StepOutcomes` records those under the
+  calling step's entry, a key per phase (`response`, `request_body`,
+  `response_body`) with that phase's `calls`. Before the rows are built
+  each entry's phase `calls` are folded into its `calls` the same way
+  (`RecordedCalls.fold_phases/1`): a step the request phase visited gains the phase's
+  key, one it did not is appended. So a called pipeline's row shows each
+  of its steps in every phase it ran, and a failure in a later phase
+  fails its row as one in the request phase does.
+
   The row is its caller's with the callee's id, revision, steps, outcome
   and error, and `called_by` in its summary: `pipeline_id`, `step_id` and
   `path` of the calling step, `calls`, and the `inputs` the held call was
@@ -74,6 +84,7 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
     |> Map.get(:summary, %{})
     |> field(:steps)
     |> entries()
+    |> Enum.map(&RecordedCalls.fold_phases/1)
     |> groups(to_string(caller_id))
     |> Enum.map(&row(&1, data))
     |> with_failed_run(harness)
@@ -222,20 +233,38 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
     do: put_in(execution_data, [:summary, :called_by], called_by)
 
   defp failed?(entry) do
-    to_string(field(entry, :outcome)) == "failed" or field(entry, :error) not in [nil, ""] or
-      Enum.any?(RecordedCalls.nested(entry), &(to_string(field(&1, :outcome)) == "failed"))
+    Enum.any?(
+      RecordedCalls.phases(entry),
+      &(failed_outcome?(&1) or field(&1, :error) not in [nil, ""])
+    ) or
+      Enum.any?(RecordedCalls.nested(entry), &failed_step?/1)
   end
 
+  defp failed_outcome?(entry), do: to_string(field(entry, :outcome)) == "failed"
+
+  defp failed_step?(step), do: Enum.any?(RecordedCalls.phases(step), &failed_outcome?/1)
+
   defp error_message(entry) do
-    case field(entry, :error) do
-      error when is_binary(error) and error != "" ->
+    case Enum.find_value(RecordedCalls.phases(entry), &error_text/1) do
+      error when is_binary(error) ->
         "called by step #{field(entry, :id) || "?"}: #{error}"
 
-      _none ->
-        case Enum.find(RecordedCalls.nested(entry), &(to_string(field(&1, :outcome)) == "failed")) do
-          nil -> nil
-          step -> "step #{field(step, :id) || field(step, :plugin)}: #{failure(step)}"
+      nil ->
+        case Enum.find(RecordedCalls.nested(entry), &failed_step?/1) do
+          nil ->
+            nil
+
+          step ->
+            failed = Enum.find(RecordedCalls.phases(step), &failed_outcome?/1)
+            "step #{field(step, :id) || field(step, :plugin)}: #{failure(failed)}"
         end
+    end
+  end
+
+  defp error_text(entry) do
+    case field(entry, :error) do
+      error when is_binary(error) and error != "" -> error
+      _none -> nil
     end
   end
 

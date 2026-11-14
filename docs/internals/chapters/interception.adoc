@@ -5531,7 +5531,16 @@ partitioned table cannot carry (<<recording>>).
 A pipeline a step called (a Call step, a For each, a Script's
 `pipeline.call`) has no execution data of its own: its step entries are
 recorded under the calling step's entry (`calls`,
-`Pipelines.RecordedCalls`). `build_execution_records/4` gives it a row
+`Pipelines.RecordedCalls`). A step of the callee that runs in a later
+phase (a Script in a body phase) is recorded under that phase's key of
+the calling step's entry (`request_body.calls` and the like), and
+`RecordedCalls.fold_phases/1` moves those into `calls` by path, a step
+already there gaining the phase's key as `StepOutcomes` does for a
+pipeline's own steps (a path recorded more than once is matched in
+order, and the phase key keeps all but its `calls`, so a second fold
+changes nothing); the called rows and the callee's flow "As
+recorded" view read the folded entries, so such a step is not shown
+skipped. `build_execution_records/4` gives it a row
 anyway, after the matched ones (`Pipelines.CalledExecutions.rows/1`),
 so that a private pipeline has executions, health and figures of its
 own. The row is one per calling step, not per call: a For each records

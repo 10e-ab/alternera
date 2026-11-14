@@ -49,6 +49,91 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
   defp step(id, outcome \\ "applied"),
     do: %{id: id, path: "implementation/0", plugin: "respond", outcome: outcome}
 
+  describe "a call's later phases" do
+    # As `StepOutcomes` records them: the calling step's entry gains a key
+    # per phase, whose `calls` are the callee's steps in that phase.
+    defp body_phase(calls, extra \\ %{}) do
+      Map.merge(
+        %{
+          outcome: "called",
+          phase: "request_body",
+          summary: %{pipeline_id: @callee, pipeline_revision: 7},
+          calls: calls
+        },
+        extra
+      )
+    end
+
+    defp greet(outcome, extra \\ %{}),
+      do:
+        Map.merge(
+          %{
+            id: "greet",
+            path: "implementation/0",
+            section: "flow",
+            plugin: "script",
+            outcome: outcome
+          },
+          extra
+        )
+
+    test "a step that ran in the body phase is recorded there, not only as skipped" do
+      entry =
+        call("implementation/0", @callee, [greet("skipped")], %{
+          request_body: body_phase([greet("applied", %{phase: "request_body", time_us: 155})])
+        })
+
+      assert [%{id: @callee, execution_data: data}] = CalledExecutions.rows([row([entry])])
+      assert data.success
+
+      assert [%{id: "greet", outcome: "skipped", request_body: body}] = data.summary.steps
+      assert body.outcome == "applied"
+      assert body.time_us == 155
+      refute Map.has_key?(body, :id)
+    end
+
+    test "a step the request phase never visited is added" do
+      entry =
+        call("implementation/0", @callee, [], %{
+          request_body: body_phase([greet("applied", %{phase: "request_body"})])
+        })
+
+      assert [%{execution_data: data}] = CalledExecutions.rows([row([entry])])
+      assert [%{id: "greet", outcome: "applied"}] = data.summary.steps
+    end
+
+    test "a failure in the body phase fails the row" do
+      entry =
+        call("implementation/0", @callee, [greet("skipped")], %{
+          request_body: body_phase([greet("failed", %{error: "boom"})])
+        })
+
+      assert [%{execution_data: data}] = CalledExecutions.rows([row([entry])])
+      refute data.success
+      assert data.error_message == "step greet: boom"
+    end
+
+    test "string keys, as a row read back from the database has them" do
+      entry = %{
+        "id" => "callit",
+        "path" => "implementation/0",
+        "plugin" => "call",
+        "outcome" => "called",
+        "summary" => %{"pipeline_id" => @callee},
+        "calls" => [%{"id" => "greet", "path" => "implementation/0", "outcome" => "skipped"}],
+        "request_body" => %{
+          "outcome" => "called",
+          "calls" => [%{"id" => "greet", "path" => "implementation/0", "outcome" => "applied"}]
+        }
+      }
+
+      assert [%{execution_data: data}] = CalledExecutions.rows([row([entry])])
+
+      assert [%{"outcome" => "skipped", "request_body" => %{"outcome" => "applied"}}] =
+               data.summary.steps
+    end
+  end
+
   test "a pipeline with no calls gives no rows" do
     assert CalledExecutions.rows([row([step("a")])]) == []
   end
