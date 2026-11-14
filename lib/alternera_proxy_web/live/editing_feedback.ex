@@ -525,7 +525,7 @@ defmodule AlterneraProxyWeb.EditingFeedback do
   def diverged_saver(info, user) do
     cond do
       own_save?(info, user) -> "You"
-      is_binary(info[:by]) and info[:by] not in ["", "someone"] -> capitalized(info[:by])
+      is_binary(info[:by]) and info[:by] not in ["", "someone"] -> sentence_name(info[:by])
       true -> "Someone"
     end
   end
@@ -535,7 +535,12 @@ defmodule AlterneraProxyWeb.EditingFeedback do
   def own_save?(%{by_user_id: id}, %{id: id}) when is_binary(id), do: true
   def own_save?(_info, _user), do: false
 
-  defp capitalized(name) do
+  @doc """
+  A saver's name at the start of a sentence: a display name with a capital,
+  an email address as it is written.
+  """
+  @spec sentence_name(String.t()) :: String.t()
+  def sentence_name(name) do
     if String.contains?(name, "@") do
       name
     else

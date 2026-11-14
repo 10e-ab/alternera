@@ -2810,16 +2810,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   defp saver(%Meta{via: :assistant}), do: "The assistant"
 
-  # A display name starts the sentence with a capital; an email address is
-  # shown as it is written.
-  defp saver(%Meta{actor_name: name}) when is_binary(name) and name != "" do
-    if String.contains?(name, "@") do
-      name
-    else
-      {first, rest} = String.split_at(name, 1)
-      String.upcase(first) <> rest
-    end
-  end
+  defp saver(%Meta{actor_name: name}) when is_binary(name) and name != "",
+    do: EditingFeedback.sentence_name(name)
 
   defp saver(_meta), do: "Someone"
 
