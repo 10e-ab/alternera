@@ -8,6 +8,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
   use Phoenix.Component
 
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
+  import AlterneraProxyWeb.Components.ZoneSuffix, only: [zone_suffix: 1]
 
   @doc """
   Renders an expandable data table.
@@ -256,9 +257,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                   <span class="inline-flex items-center gap-1 whitespace-nowrap">
                     {col.label}
                     <%= if col.datetime? do %>
-                      <span class="text-[10px] text-gray-600 dark:text-gray-300 normal-case">
-                        ({get_timezone_abbreviation(@timezone)})
-                      </span>
+                      <.zone_suffix timezone={@timezone} />
                     <% end %>
                     <%= if col.sortable? do %>
                       <.sort_indicator
@@ -589,19 +588,6 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
       if current_direction == :asc, do: "desc", else: "asc"
     else
       "asc"
-    end
-  end
-
-  defp get_timezone_abbreviation(timezone) do
-    case DateTime.now(timezone) do
-      {:ok, datetime} ->
-        Calendar.strftime(datetime, "%Z")
-
-      {:error, _} ->
-        timezone
-        |> String.split("/")
-        |> List.last()
-        |> String.replace("_", " ")
     end
   end
 

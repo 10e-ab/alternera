@@ -2,8 +2,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   @moduledoc """
   The Schedules tab of the Pipelines page (`/pipelines?pipelines_tab=schedules`):
   the tenant's pipeline schedules (`Pipelines.Schedule`), each with its
-  pipeline, its mode and timing, an on/off switch, its last run, its
-  counters and the node holding its lease (`Pipelines.ScheduleState`), and
+  pipeline (a link to its flow, when the user can read it), its mode and
+  timing, an on/off switch, its last run, its counters and the node
+  holding its lease (`Pipelines.ScheduleState`), and
   an actions menu (Edit, Run now, Delete). A row folds open to the
   schedule's last runs, each failed one with its error and each recorded
   one linked to its exchange (a Workbench tab).
@@ -13,6 +14,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   (`tenant: :key`). The switch writes `enabled` at once; a refusal (the
   tenant's `max_scheduled_runs`, a proxy user that lost its grant) shows
   its message in the tab's error callout.
+
+  The times are in the user's zone, which the Last run and When headings
+  name as the other tables' time columns do (`Components.ZoneSuffix`),
+  and the next run beside its time.
 
   The parent passes `tenant_id`, `current_user`, `timezone` and
   `write_access` (`PipelineWriteAccess.check/2`). The schedules and their
@@ -41,6 +46,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
+  import AlterneraProxyWeb.Components.ZoneSuffix, only: [zone_suffix: 1]
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ScheduleItem
 
@@ -455,6 +462,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
         expanded_ids={@expanded}
         expand_event="toggle_row"
         expand_target={@myself}
+        timezone={@timezone}
       >
         <:col :let={row} label="Name">
           <div class="font-medium text-gray-900 dark:text-white truncate">{row.schedule.name}</div>
@@ -467,7 +475,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
           </div>
         </:col>
         <:col :let={row} label="Pipeline">
-          <span class="truncate">{row.pipeline_name || row.schedule.pipeline_id}</span>
+          <%!-- A pipeline the user cannot read, or one that is gone, has no
+               name and no flow to open: its id, unlinked. data-no-expand
+               and an empty phx-click: following the link does not toggle
+               the row. --%>
+          <span
+            :if={row.pipeline_name}
+            data-no-expand
+            phx-click={%JS{}}
+            class="block min-w-0 truncate"
+          >
+            <.link
+              id={"pipelines-schedule-pipeline-#{row.id}"}
+              navigate={~p"/pipelines/#{row.schedule.pipeline_id}/flow"}
+              class="text-blue-700 dark:text-blue-300 hover:underline"
+              title={row.pipeline_name}
+            >
+              {row.pipeline_name}
+            </.link>
+          </span>
+          <span
+            :if={!row.pipeline_name}
+            id={"pipelines-schedule-pipeline-#{row.id}"}
+            class="block truncate font-mono text-xs text-gray-500 dark:text-gray-300"
+          >
+            {row.schedule.pipeline_id}
+          </span>
         </:col>
         <:col :let={row} label="Timing">
           <div class="flex items-center gap-1 min-w-0 whitespace-nowrap">
@@ -481,7 +514,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
             id={"pipelines-schedule-next-#{row.id}"}
             class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap"
           >
-            next {row.next_run}
+            next {row.next_run} <.zone_suffix timezone={@timezone} />
           </div>
         </:col>
         <:col :let={row} label="On" class="w-16">
@@ -497,7 +530,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
             />
           </span>
         </:col>
-        <:col :let={row} label="Last run" class="w-52">
+        <:col :let={row} label="Last run" type="datetime" class="w-52">
           <%= if last = last_run(row.state) do %>
             <div class="flex items-center gap-1 whitespace-nowrap">
               <.outcome_badge outcome={last["outcome"]} />
@@ -635,7 +668,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
       >
         <thead>
           <tr>
-            <th>When</th>
+            <th>When <.zone_suffix timezone={@timezone} /></th>
             <th>Outcome</th>
             <th class="text-right">Duration</th>
             <th>Error</th>

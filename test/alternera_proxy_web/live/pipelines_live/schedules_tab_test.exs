@@ -132,6 +132,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert has_element?(view, "#{row(schedule)} [data-col-id=name]", "orders-consumer")
       assert has_element?(view, "#{row(schedule)} [data-col-id=pipeline]", "Queue consumer")
+
+      assert has_element?(
+               view,
+               "#pipelines-schedule-pipeline-#{schedule.id}[href='/pipelines/#{schedule.pipeline_id}/flow']",
+               "Queue consumer"
+             )
+
       assert has_element?(view, "#{row(schedule)} [data-col-id=timing]", "every 60 s")
 
       assert has_element?(
@@ -149,6 +156,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert has_element?(view, "#pipelines-schedule-run-#{schedule.id}-0", "queue unreachable")
       assert has_element?(view, "#pipelines-schedule-run-#{schedule.id}-1 [data-workbench-open]")
+      assert has_element?(view, "#pipelines-schedule-details-#{schedule.id} th", "(UTC)")
+    end
+
+    # Deleting a pipeline deletes its schedules, so a name is missing when
+    # the user cannot read the pipeline: another tenant's, seeded past the
+    # checks.
+    test "a schedule whose pipeline the user cannot read shows its id, unlinked", ctx do
+      elsewhere = insert_pipeline(%{tenant_id: create_tenant().id, name: "Elsewhere"})
+
+      schedule =
+        Ash.Seed.seed!(Schedule, %{
+          tenant_id: ctx.tenant.id,
+          name: "unreadable",
+          pipeline_id: elsewhere.id,
+          proxy_user_id: ctx.proxy_user.id,
+          mode: :interval,
+          interval_ms: 60_000
+        })
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(
+               view,
+               "span#pipelines-schedule-pipeline-#{schedule.id}",
+               schedule.pipeline_id
+             )
+
+      refute has_element?(view, "#{row(schedule)} [data-col-id=pipeline] a")
     end
 
     test "a cron schedule's next run is in the user's time zone", ctx do
@@ -165,6 +200,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert has_element?(view, "#{row(schedule)} [data-col-id=timing]", "0 6 * * * (Etc/UTC)")
       assert has_element?(view, "#pipelines-schedule-next-#{schedule.id}", "15:00:00")
+      assert has_element?(view, "#pipelines-schedule-next-#{schedule.id}", "(JST)")
+
+      # The time headings name the user's zone, as the other tables' do.
+      assert has_element?(
+               view,
+               ".alternera-table-head [data-col-id=last-run]",
+               "(JST)"
+             )
 
       {:ok, now, 0} = DateTime.from_iso8601("2026-11-13T10:00:00Z")
 

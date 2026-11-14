@@ -39,11 +39,12 @@ A run ends one of three ways:
 ## The Schedules tab
 
 The list shows each schedule's pipeline, its timing, whether it is on,
-its last run and its counts of runs done, empty, failed and skipped. An
-enabled cron schedule also shows its next run, where schedules are
-licensed. Every time on the tab, the
-next run and the time of each past run, is in your own time zone (set in
-your user settings), whatever zone the schedule's cron is read in. A
+its last run and its counts of runs done, empty, failed and skipped. The
+pipeline's name opens its flow. An enabled cron schedule also shows its
+next run, where schedules are licensed. Every time on the tab, the next
+run and the time of each past run, is in your own time zone (set in your
+user settings), whatever zone the schedule's cron is read in; the
+**Last run** and **When** headings name that zone. A
 schedule's last runs, with the error of each failed one, are kept even
 when its runs are not recorded. **Run now** starts one run at once.
 
