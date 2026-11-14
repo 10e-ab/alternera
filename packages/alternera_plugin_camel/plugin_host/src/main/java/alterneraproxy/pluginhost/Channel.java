@@ -42,6 +42,12 @@ final class Channel {
      * {"tenant","text","values","entry"}}, answered with a {@link #REPLY}.
      */
     static final byte CHECK = 10;
+    /**
+     * Proxy to host: what the editor completes in a written document
+     * ({@link WrittenVocabulary}), an empty payload, answered with a {@link
+     * #REPLY}.
+     */
+    static final byte VOCABULARY = 11;
 
     record Frame(byte type, long id, byte[] payload) {}
 

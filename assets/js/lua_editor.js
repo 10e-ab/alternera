@@ -52,6 +52,7 @@ import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor
 import { pipelineYaml, testYaml } from "./lua_editor/pipeline_yaml";
 import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
 import { testCompletions, testHover } from "./lua_editor/test_completions";
+import { camelCompletions, camelHover } from "./lua_editor/camel_completions";
 import { templateCompletionSource } from "./lua_editor/template_completions";
 import { jsonSchemaExtensions } from "./lua_editor/json_schema";
 
@@ -446,14 +447,19 @@ const textHoverDocs = (hover, getSchema, scriptContext) =>
   });
 
 // The Text layouts: a document's colouring, completion, hover and the
-// script context of its Lua block. `complete`, `hover` and `script` are
-// optional: "camel_yaml" (a Camel step's routes written here,
-// PluginHosts.StepEditor) is plain YAML with neither yet, in a shorter box
-// (`height`) that fits a step card.
+// script context of its Lua block. `script` and `height` are optional:
+// "camel_yaml" (a Camel step's routes written here, PluginHosts.StepEditor,
+// camel_completions.js) holds no Lua, in a shorter box (`height`) that
+// fits a step card.
 const TEXT_LANGUAGES = {
   pipeline_yaml: { mode: pipelineYaml, complete: pipelineCompletions, hover: pipelineHover, script: "step" },
   test_yaml: { mode: testYaml, complete: testCompletions, hover: testHover, script: "mock" },
-  camel_yaml: { mode: yaml, height: { minHeight: "12rem", maxHeight: "28rem" } },
+  camel_yaml: {
+    mode: yaml,
+    complete: camelCompletions,
+    hover: camelHover,
+    height: { minHeight: "12rem", maxHeight: "28rem" },
+  },
 };
 
 // The Text layout's suggestion (Assistant.Completion): the text the

@@ -136,6 +136,10 @@ public final class PluginHost {
                         byte[] payload = frame.payload();
                         workers.execute(() -> check(id, payload));
                     }
+                    case Channel.VOCABULARY -> {
+                        long id = frame.id();
+                        workers.execute(() -> vocabulary(id));
+                    }
                     case Channel.RELOAD -> {
                         long id = frame.id();
                         workers.execute(() -> reload(id));
@@ -351,6 +355,26 @@ public final class PluginHost {
             channel.write(Channel.REPLY, id, reply);
         } catch (IOException e) {
             System.err.println("plugin host: could not write the reply to check " + id + ": " + e);
+        }
+    }
+
+    /** Replies with what the editor completes in a written document ({@link CamelRuntime#vocabulary}). */
+    private void vocabulary(long id) {
+        byte[] reply;
+        try {
+            reply = ok(camel.vocabulary(), Map.of(), RouteOutcome.Trace.NONE);
+        } catch (CamelRuntime.NotAccepted e) {
+            reply = error("not_accepted", e.getMessage());
+        } catch (Throwable e) {
+            Throwable cause = CamelRuntime.rootCause(e);
+            String message = cause.getClass().getSimpleName() + ": " + cause.getMessage();
+            System.err.println("plugin host: the vocabulary failed: " + message);
+            reply = error("vocabulary_failed", message);
+        }
+        try {
+            channel.write(Channel.REPLY, id, reply);
+        } catch (IOException e) {
+            System.err.println("plugin host: could not write the reply to vocabulary " + id + ": " + e);
         }
     }
 

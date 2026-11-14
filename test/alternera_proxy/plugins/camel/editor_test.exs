@@ -1002,6 +1002,59 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       )
     end
 
+    test "the YAML editor gets the host's vocabulary, the tenant's names and the inputs; a renamed input goes on its own",
+         %{conn: conn, tenant: tenant} do
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - log: "${header.tier}"
+      """
+
+      step =
+        written_step(document, %{
+          "inputs" => [%{"name" => "tier", "value" => "1", "as" => "header"}]
+        })
+
+      pipeline = create_pipeline(tenant, [step])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      id = "#{@card}-definition"
+
+      view |> element("##{id}") |> render_hook("written_routes_open", %{})
+      render_async(view, 30_000)
+
+      # A fetch first empties the schema, then the host's answer fills it.
+      empty = %{}
+      assert_push_event(view, "written_routes:schema", %{id: ^id, schema: ^empty})
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, schema: %{"steps" => _} = schema},
+        30_000
+      )
+
+      assert Map.has_key?(schema["steps"], "log")
+      assert schema["routes"] |> is_list()
+      assert schema["components"] |> Map.keys() |> Enum.sort() == ["direct", "log"]
+      assert %{plain: plain, secret: secret} = schema["variables"]
+      assert is_list(plain) and is_list(secret)
+      assert schema["inputs"] == [%{"name" => "tier", "as" => "header"}]
+
+      type_into(view, "#{@card}-input-0-name", "level")
+
+      assert_push_event(view, "written_routes:schema", %{
+        id: ^id,
+        merge: true,
+        schema: %{"inputs" => [%{"name" => "level", "as" => "header"}]}
+      })
+
+      # No host: the editor's schema is emptied, not left as erp's.
+      view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => ""})
+      assert_push_event(view, "written_routes:schema", %{id: ^id, schema: ^empty})
+    end
+
     test "a written step the host refuses is marked on its line, and counted in words", %{
       conn: conn,
       tenant: tenant

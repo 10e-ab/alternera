@@ -227,6 +227,49 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
     assert by_line[20] =~ "#nosuch is not a bean a written route may use"
   end
 
+  test "a #bean in a to's parameters: map is checked as one in its uri", %{tenant: tenant} do
+    text = """
+    - route:
+        from:
+          uri: direct:main
+          steps:
+            - to:
+                uri: "sql:select 1"
+                parameters:
+                  dataSource: "#nosuch"
+    """
+
+    assert {:ok, %{diagnostics: [%{severity: :error, message: message} | _]}} =
+             Step.check(Camel.step(), settings(text), tenant.id)
+
+    assert message =~ "#nosuch is not a bean a written route may use"
+  end
+
+  test "the vocabulary lists the bean types with the properties a step may set, and sql's options",
+       %{tenant: tenant} do
+    assert {:ok, vocabulary} = PluginHosts.vocabulary(Camel, "camel-beans", tenant.id)
+
+    hikari = vocabulary["bean_types"]["com.zaxxer.hikari.HikariDataSource"]["properties"]
+    assert hikari["jdbcUrl"] == "text"
+    assert hikari["maximumPoolSize"] == "integer"
+    assert hikari["autoCommit"] == "boolean"
+    refute Map.has_key?(hikari, "driverClassName")
+    refute Map.has_key?(hikari, "dataSourceJNDI")
+
+    assert vocabulary["types"]["document"]["properties"] |> Map.keys() |> Enum.sort() ==
+             ["beans", "route"]
+
+    assert vocabulary["types"]["bean"]["properties"]["type"]["enum"] ==
+             ["com.zaxxer.hikari.HikariDataSource"]
+
+    sql = vocabulary["components"]["sql"]
+    assert [%{"name" => "query"} | _] = sql["path"]
+    assert sql["options"]["outputType"]["enum"] |> Enum.member?("SelectOne")
+    assert Map.has_key?(sql["options"], "dataSource")
+    # A consumer's option: a written URI is a to.
+    refute Map.has_key?(sql["options"], "onConsume")
+  end
+
   test "the check passes a document with a bean, and a define refuses what it refuses",
        %{tenant: tenant} do
     assert {:ok, %{diagnostics: []}} =

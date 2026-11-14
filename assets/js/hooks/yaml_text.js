@@ -19,7 +19,8 @@
 //     to a change), and "<events>:set" {id, text} replaces the text
 //     (another member of the draft changed it, or the hook just opened);
 //     "<events>:schema" {id, schema} brings what completion and
-//     hover offer. Both are asked for once, with "<events>_open",
+//     hover offer (with `merge: true`, keys to put into the schema it
+//     has: a Camel step's input rows changed). Both are asked for once, with "<events>_open",
 //     when the hook mounts: the text the element was rendered with can be
 //     the stored pipeline's, from before the page joined the draft's
 //     editing session. A replacement that arrives
@@ -70,10 +71,10 @@ export default {
       this.editor.setDiagnosticsList(diagnostics);
     });
 
-    this.handleEvent(`${this.events}:schema`, ({ id, schema }) => {
+    this.handleEvent(`${this.events}:schema`, ({ id, schema, merge }) => {
       if (id !== this.el.id) return;
-      this.schema = schema;
-      if (this.editor) this.editor.setSchema(schema);
+      this.schema = merge ? { ...(this.schema || {}), ...schema } : schema;
+      if (this.editor) this.editor.setSchema(this.schema);
     });
 
     this.handleEvent(`${this.events}:set`, ({ id, text }) => {

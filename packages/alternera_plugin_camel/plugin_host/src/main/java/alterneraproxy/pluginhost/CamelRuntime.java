@@ -103,6 +103,12 @@ final class CamelRuntime {
         }
     }
 
+    /** What the editor completes in a written document ({@link WrittenRoutes#vocabulary}). */
+    Map<String, Object> vocabulary() throws NotAccepted {
+        if (written == null) throw new NotAccepted();
+        return written.vocabulary();
+    }
+
     // Every route that starts at direct:<name>, with the inputs its
     // expressions read (RouteInputs), from the context as it stands. The
     // written routes are not operations of the host: a call names their

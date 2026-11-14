@@ -87,8 +87,8 @@ node forwards with one `:erpc` call (`Cluster.forward/5`), within the
 call's deadline plus 1 second, to a node picked at random among those
 with a ready member whose own entry lets the step's tenant call the host
 (`Cluster.nodes/4`): `PluginHosts.call/5` (and Try), which take the
-tenant as `:tenant_id`, `check/6` and `catalogue/2` run their `_here`
-variant there. That node checks its own entry again (`allowed_here?/3`)
+tenant as `:tenant_id`, `check/6`, `vocabulary/4` and `catalogue/2` run
+their `_here` variant there. That node checks its own entry again (`allowed_here?/3`)
 and refuses a tenant it does not list, `:not_allowed`. A node that cannot
 be reached, or that fails the call, is logged and passed over for the
 next; one that does not answer in time ends it `:timeout`, since the
@@ -434,3 +434,39 @@ deadline gives one warning that it could not be checked. The step
 editor checks off the LiveView as the document, host, entry or rows
 change, marks the findings on their lines, and suggests the document's
 `routes` in the entry field.
+
+A `vocabulary` frame (type 11, an empty object, `Host.vocabulary/2`,
+`PluginHosts.vocabulary/4` on a ready member, forwarded as a check is)
+asks the host what the editor completes in a document, answered with a
+`reply` whose body is the host's vocabulary (the Camel host's
+`WrittenVocabulary`, <<camel-written-vocabulary>>); a host that takes no
+documents answers `not_accepted`, and a tenant the host does not list
+gets `:not_allowed`, since it names the host's beans and routes. The
+member's `Host` process keeps the first answer for its process
+generation (`:vocabulary_cached`), so later editors get it without a
+frame and a restarted process is asked anew. The step editor reads it
+off the LiveView once the YAML editor has opened (`written_routes_open`;
+before that nothing in the page hears the push) and again when the host
+changes, adds the tenant's variable and secret names
+(`Plugin.Secret.names/1`, from the records' keys and secret flags
+through `Pipelines.Hooks.variable_names/2`: no value is read or
+decrypted) as `variables`, the step's input rows (`{name, as}`) as
+`inputs` and the last check's routes as `routes`, and pushes the lot as
+the editor's schema (`"written_routes:schema"`). A fetch first pushes an
+empty schema, so a host that takes no documents or cannot answer leaves
+the editor without completion rather than with the last host's; a failed
+host is asked again at the next open, not at every edit. A renamed or
+added row, and each check's routes, go on their own, `merge: true`, and
+the hook merges them into the schema it holds, so the vocabulary crosses
+the socket once per open. The editor's Camel dialect
+(`assets/js/lua_editor/camel_completions.js`, on the Text layouts'
+shared core) completes keys by walking the types from the document's
+list down, and, inside a value, `{{` with the tenant's names, `${` with
+the simple tokens and the input names after `header.`,
+`exchangeProperty.` and `body[`, and an endpoint URI: its scheme (only
+`direct:` in a `from`, no `direct:` in a `toD`), a `direct:` target
+(the last check's routes, those the text shows now, and the host's
+`calls`), an option after `?` or
+`&`, and after `=` a `#bean` (the host's `beans` and the document's own)
+or the option's values. Hover shows a key's description and a URI's
+component.

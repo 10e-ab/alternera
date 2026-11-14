@@ -303,6 +303,96 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
     end
   end
 
+  describe "vocabulary" do
+    test "the host's steps, languages and components, cut to what the guard allows" do
+      assert {:ok, vocabulary} = PluginHosts.vocabulary(Camel, "camel-written", "tenant-1")
+
+      assert vocabulary["camel"] =~ ~r/^4\./
+
+      steps = vocabulary["steps"]
+
+      for key <- ~w(to toD setBody setHeader choice split log doTry),
+          do: assert(Map.has_key?(steps, key))
+
+      for key <- ~w(bean process doCatch doFinally aggregate enrich),
+          do: refute(Map.has_key?(steps, key))
+
+      assert Map.keys(vocabulary["expressions"]) |> Enum.sort() ==
+               ~w(constant exchangeProperty header jsonpath simple variable)
+
+      types = vocabulary["types"]
+      split = types[steps["split"]]
+      assert split["expression"] == true
+      assert Map.has_key?(split["properties"], "streaming")
+
+      for key <- ~w(aggregationStrategy executorService onPrepare simple),
+          do: refute(Map.has_key?(split["properties"], key))
+
+      refute Map.has_key?(types[steps["log"]]["properties"], "logger")
+      assert types[steps["to"]]["string"] == true
+      assert types[steps["to"]]["properties"]["uri"]["uri"] == "to"
+      assert types[steps["to"]]["properties"]["parameters"]["options"] == true
+      assert "java.util.Map" in types[steps["convertBodyTo"]]["properties"]["type"]["enum"]
+
+      when_type = types[steps["choice"]]["properties"]["when"]["items"]
+      assert types[when_type]["expression"] == true
+      assert types[when_type]["properties"]["steps"]["steps"] == true
+
+      assert types["document"]["properties"] |> Map.keys() == ["route"]
+      assert types["route"]["properties"] |> Map.keys() |> Enum.sort() == ~w(description from id)
+      assert types["from"]["properties"]["uri"]["uri"] == "from"
+
+      assert vocabulary["components"] |> Map.keys() |> Enum.sort() == ["direct", "log"]
+      log = vocabulary["components"]["log"]
+      assert log["syntax"] =~ "log:"
+      assert Map.has_key?(log["options"], "level")
+      assert vocabulary["calls"] == ["greet"]
+      assert vocabulary["beans"] == []
+      assert vocabulary["bean_types"] == %{}
+
+      assert Enum.any?(
+               vocabulary["simple"],
+               &match?(%{"token" => "header.", "names" => true}, &1)
+             )
+    end
+
+    test "every simple token it offers is one the guard lets a route use" do
+      assert {:ok, %{"simple" => tokens}} =
+               PluginHosts.vocabulary(Camel, "camel-written", "tenant-1")
+
+      for %{"token" => token} = entry <- tokens do
+        written =
+          cond do
+            entry["names"] -> token <> "x"
+            String.ends_with?(token, "[") -> token <> "x]"
+            true -> token
+          end
+
+        text = """
+        - route:
+            from:
+              uri: direct:main
+              steps:
+                - log: "${#{written}}"
+        """
+
+        assert {:ok, %{"diagnostics" => diagnostics}} =
+                 PluginHosts.check(Camel, "camel-written", "tenant-1", text, "main")
+
+        assert Enum.filter(diagnostics, &(&1["severity"] == "error")) == [],
+               "${#{written}}: #{inspect(diagnostics)}"
+      end
+    end
+
+    test "a tenant the host does not list gets none" do
+      assert {:error, :not_allowed} = PluginHosts.vocabulary(Camel, "camel-written", "tenant-9")
+    end
+
+    test "a host that takes no written routes has none" do
+      assert {:error, :not_accepted} = PluginHosts.vocabulary(Camel, "camel-plain", "tenant-1")
+    end
+  end
+
   describe "check" do
     defp check(text, entry \\ "main"),
       do: PluginHosts.check(Camel, "camel-written", "tenant-1", text, entry)

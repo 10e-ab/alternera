@@ -98,6 +98,14 @@ defmodule AlterneraProxy.Plugin.Secret do
   end
 
   @doc """
+  The names of the tenant's variables and secrets, never their values:
+  `%{plain: names, secret: names}`, each sorted, for an editor that
+  completes `{{NAME}}` and `{{secret.NAME}}`. A nil tenant has none.
+  """
+  @spec names(String.t() | nil) :: %{plain: [String.t()], secret: [String.t()]}
+  def names(tenant_id), do: Host.impl().tenant_var_names(tenant_id)
+
+  @doc """
   The tenant variable references of `text`, `{{NAME}}` and
   `{{secret.NAME}}`, each once, in the order they first appear: what
   `values/4` resolves, for a plugin that lists them (its templates).

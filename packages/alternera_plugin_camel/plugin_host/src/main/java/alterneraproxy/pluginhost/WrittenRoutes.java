@@ -116,6 +116,22 @@ final class WrittenRoutes {
         }
     }
 
+    private volatile Map<String, Object> vocabulary;
+
+    /**
+     * What the editor completes in a document ({@link WrittenVocabulary}),
+     * built on first use: the rules and the components do not change while
+     * the host runs.
+     */
+    Map<String, Object> vocabulary() {
+        Map<String, Object> built = vocabulary;
+        if (built == null) {
+            built = WrittenVocabulary.build(context, rules);
+            vocabulary = built;
+        }
+        return built;
+    }
+
     /** {@code text} with the written routes' hashes taken out, for a trace a person reads. */
     static String shown(String text) {
         return text == null ? null : HASHED.matcher(text).replaceAll("");

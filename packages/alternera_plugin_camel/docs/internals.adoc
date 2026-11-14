@@ -290,6 +290,32 @@ too. Routes are added to and removed from the context under a lock of
 their own; the monitor of `WrittenRoutes` guards the definitions alone
 and a check never takes it, so a call's `acquire` does not wait for one.
 
+[[camel-written-vocabulary]]
+What the editor completes comes from the host's own Camel, so it
+matches its version: `WrittenVocabulary` builds it on the first
+`vocabulary` frame and `WrittenRoutes` keeps it while the host runs,
+since the rules and the components do not change. The YAML DSL's JSON
+schema (`schema/camelYamlDsl.json` in `camel-yaml-dsl`) gives the step
+keys of `ProcessorDefinition` whose class is in `WrittenGuard.STEPS`
+(`doCatch` and `doFinally` only under a `doTry`), the languages of the
+rules (the schema keeps them in `ExpressionDefinition`'s `anyOf`/`oneOf`
+branches, not its properties) and every type they reach, each with its
+keys and their descriptions, types, choices and defaults; a type that
+takes an expression is marked `expression` and its language keys left
+out, a key the guard refuses (a split's aggregation strategy, executor
+and onPrepare, a log's logger) is left out too, and `convertBodyTo`'s
+type is cut to `CONVERT_TYPES`. A `to` or `toD` marks its `uri` and its
+`parameters`. The guard's own shapes are written out: `document` (a
+`route:` entry, and `beans:` when the rules have `bean_types`), `route`,
+`from` and `bean`. Each component of the rules, and `direct`, comes from
+its JSON schema (`RuntimeCamelCatalog.componentJSonSchema`): its path
+parameters and the options a producer reads, deprecated ones left out.
+Beside them go the rules' `beans` and `calls`, each of `bean_types` with
+the properties a step may set (`WrittenBeans.settableProperties`, the
+same rule a define applies), and the `${…}` tokens `WrittenGuard.SIMPLE`
+allows. For a host with `sql` and one bean type it is about 50 KB of
+JSON.
+
 A route still runs with the credentials of what it calls: with `sql` and
 a listed data source it runs any statement that login allows.
 

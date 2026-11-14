@@ -245,6 +245,17 @@ jobs:
         runuser -u ci -- sh -c "cd packages/alternera_plugin_camel && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_command && mix deps.get && mix test --warnings-as-errors"
 
+  # The browser code's own tests (`*.test.mjs` beside what they test: the
+  # editor's completion dialects, the hooks' state): plain Node, no
+  # dependencies, so the runner's own Node and no container.
+  js:
+    name: JavaScript unit tests
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Run the JavaScript unit tests
+      run: node --test $(find assets/js -name '*.test.mjs' -not -path '*/node_modules/*' | sort)
+
   # No other job has a plugins file, and everything it drives (the optional
   # import in config.exs, plugin_deps in mix.exs, plugins.lock, the override on
   # the SDK) does nothing without one. My Script 2.0 is built in the way a

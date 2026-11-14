@@ -210,6 +210,31 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
     )
   end
 
+  @doc """
+  The names of the tenant's variables, `%{plain: names, secret: names}`,
+  each sorted, an environment's kind winning over the global one's: read
+  from the records' keys and secret flags, so no value is decrypted, and a
+  variable whose value cannot be produced is still named. A read that
+  fails is logged and names none.
+  """
+  @spec variable_names(String.t() | nil, String.t() | nil) ::
+          %{plain: [String.t()], secret: [String.t()]}
+  def variable_names(nil, _environment_id), do: %{plain: [], secret: []}
+
+  def variable_names(tenant_id, environment_id) do
+    with {:ok, global_vars} <- load_global_variables(tenant_id),
+         {:ok, env_vars} <- load_environment_variables(tenant_id, environment_id) do
+      kinds = Map.new(global_vars ++ env_vars, &{to_string(&1.key), &1.is_secret == true})
+
+      %{
+        plain: for({name, false} <- kinds, do: name) |> Enum.sort(),
+        secret: for({name, true} <- kinds, do: name) |> Enum.sort()
+      }
+    else
+      :error -> %{plain: [], secret: []}
+    end
+  end
+
   defp load_global_variables(tenant_id) do
     case AlterneraProxy.Testing.Variable
          |> Ash.Query.for_read(:list_global)

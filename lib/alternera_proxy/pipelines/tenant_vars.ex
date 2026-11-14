@@ -102,6 +102,14 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   def with_token(nil, _token), do: nil
   def with_token(scope, token), do: Map.put(scope, :token, token)
 
+  @doc """
+  The names of the variables a step of the tenant resolves against
+  (`Hooks.variable_names/2`, in `environment/1`'s environment): no value
+  is read or decrypted.
+  """
+  @spec names(String.t() | nil) :: %{plain: [String.t()], secret: [String.t()]}
+  def names(tenant_id), do: Hooks.variable_names(tenant_id, environment(nil))
+
   @doc "Whether `text` holds a reference."
   @spec references?(term()) :: boolean()
   def references?(text) when is_binary(text),

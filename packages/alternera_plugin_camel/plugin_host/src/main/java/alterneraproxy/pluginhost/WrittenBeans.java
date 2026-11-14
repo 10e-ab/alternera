@@ -220,6 +220,33 @@ final class WrittenBeans {
         return found;
     }
 
+    /**
+     * The properties a step may set on a {@code type} ({@link #resolve}'s
+     * rules), each with what it takes: {@code text}, {@code integer},
+     * {@code number} or {@code boolean}. For the editor's completion
+     * ({@link WrittenVocabulary}).
+     */
+    static Map<String, String> settableProperties(Class<?> type) {
+        Map<String, String> found = new TreeMap<>();
+        for (Method candidate : type.getMethods()) {
+            String method = candidate.getName();
+            if (!method.startsWith("set") || method.length() < 4 || candidate.getParameterCount() != 1
+                    || Modifier.isStatic(candidate.getModifiers())) {
+                continue;
+            }
+            String name = Character.toLowerCase(method.charAt(3)) + method.substring(4);
+            if (!PROPERTY.matcher(name).matches() || REFUSED_PROPERTY.matcher(name).matches()) continue;
+            Method setter = setter(type, name);
+            if (setter == null) continue;
+            Class<?> parameter = setter.getParameterTypes()[0];
+            found.put(name, parameter == String.class ? "text"
+                    : parameter == boolean.class || parameter == Boolean.class ? "boolean"
+                    : parameter == double.class || parameter == Double.class ? "number"
+                    : "integer");
+        }
+        return found;
+    }
+
     private static boolean settable(Class<?> type) {
         return type == int.class || type == Integer.class || type == long.class || type == Long.class
                 || type == boolean.class || type == Boolean.class || type == double.class || type == Double.class;

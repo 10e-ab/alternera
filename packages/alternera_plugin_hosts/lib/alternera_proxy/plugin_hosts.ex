@@ -415,6 +415,61 @@ defmodule AlterneraProxy.PluginHosts do
     end
   end
 
+  @doc """
+  What the editor completes in a document written for `kind`'s host `name`
+  (`Host.vocabulary/2`): `{:ok, map}`, or `{:error, reason}` as `check/6`
+  gives it, and `:not_allowed` for a tenant the host does not list (it
+  names the host's beans and routes). The tenant picks the nodes a forward
+  may go to, as a check's does. Options: `:deadline_ms` (default 5000).
+  """
+  @spec vocabulary(module(), String.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
+  def vocabulary(kind, name, tenant_id, opts \\ []) do
+    if here?(kind, name) do
+      vocabulary_here(kind, name, tenant_id, opts)
+    else
+      forwarded(
+        kind,
+        name,
+        tenant_id,
+        :vocabulary_here,
+        [kind, name, tenant_id, Keyword.put(opts, :forwarded, true)],
+        Keyword.get(opts, :deadline_ms, 5_000),
+        :not_found
+      )
+    end
+  end
+
+  @doc false
+  def vocabulary_here(kind, name, tenant_id, opts) do
+    codec = if protocol(kind, name) == :msgpack, do: :msgpack, else: :json
+
+    # The vocabulary names the host's disk beans and callable routes: only
+    # for a tenant the host lists, here as on a node a request came from.
+    allowed? =
+      if Keyword.get(opts, :forwarded) == true,
+        do: allowed_here?(kind, name, tenant_id),
+        else: allowed?(kind, name, tenant_id)
+
+    with {:allowed, true} <- {:allowed, allowed?},
+         {:written, true} <- {:written, written_routes?(kind, name)},
+         [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
+         {:ok, member} <- ready_member(pool) do
+      case Host.vocabulary(member,
+             deadline_ms: Keyword.get(opts, :deadline_ms, 5_000),
+             codec: codec
+           ) do
+        {:ok, %{"body" => %{"types" => _} = vocabulary}} -> {:ok, vocabulary}
+        {:ok, other} -> {:error, {:bad_vocabulary_reply, other}}
+        {:error, _reason} = error -> error
+      end
+    else
+      {:allowed, false} -> {:error, :not_allowed}
+      {:written, false} -> {:error, :not_accepted}
+      [] -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
   defp ready_member(pool) do
     case Enum.find(Pool.members(pool), &match?(%{status: :ready}, Host.status(&1))) do
       nil -> {:error, :not_ready}

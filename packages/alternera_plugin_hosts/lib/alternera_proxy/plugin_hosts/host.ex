@@ -224,7 +224,38 @@ defmodule AlterneraProxy.PluginHosts.Host do
   @spec check(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
   def check(host, document, opts \\ []), do: request(host, :check, document, opts)
 
-  # A define or check: a frame on the channel whose reply has its id.
+  @doc """
+  Asks the host what the editor completes in a written document (a
+  `vocabulary` frame, an empty object): `{:ok, map}` (the Camel host's
+  `WrittenVocabulary`), or `{:error, t:error/0}`. Options as `define/3`.
+
+  The host's rules and components do not change while its process runs,
+  so the first answer with a body is kept for the process's generation
+  and given again without a frame; a new process asks anew.
+  """
+  @spec vocabulary(GenServer.server(), keyword()) :: {:ok, map()} | {:error, error()}
+  def vocabulary(host, opts \\ []) do
+    case GenServer.call(host, :vocabulary_cached) do
+      {:ok, reply} ->
+        {:ok, reply}
+
+      {:miss, gen} ->
+        case request(host, :vocabulary, %{}, opts) do
+          {:ok, %{"body" => %{}} = reply} ->
+            GenServer.cast(host, {:vocabulary_cached, gen, reply})
+            {:ok, reply}
+
+          other ->
+            other
+        end
+    end
+  catch
+    :exit, reason ->
+      Logger.warning("Plugin host vocabulary lost its host: #{inspect(reason)}")
+      {:error, :host_down}
+  end
+
+  # A define, check or vocabulary: a frame on the channel whose reply has its id.
   defp request(host, type, payload_map, opts) do
     deadline = Keyword.get(opts, :deadline_ms, 5_000)
     codec = Keyword.get(opts, :codec, :json)
@@ -333,6 +364,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
         gen: 0,
         buffer: "",
         catalogue: [],
+        vocabulary: nil,
         pending: %{},
         reloads: %{},
         callers: %{},
@@ -364,8 +396,14 @@ defmodule AlterneraProxy.PluginHosts.Host do
     do: send_request(:call, payload, deadline, from, state)
 
   # Answered as a call is: a reply of its id.
-  def handle_call({type, payload, deadline}, from, state) when type in [:define, :check],
-    do: send_request(type, payload, deadline, from, state)
+  def handle_call({type, payload, deadline}, from, state)
+      when type in [:define, :check, :vocabulary],
+      do: send_request(type, payload, deadline, from, state)
+
+  def handle_call(:vocabulary_cached, _from, %{vocabulary: {gen, reply}, gen: gen} = state),
+    do: {:reply, {:ok, reply}, state}
+
+  def handle_call(:vocabulary_cached, _from, state), do: {:reply, {:miss, state.gen}, state}
 
   def handle_call(:begin_http, {pid, _tag}, %{status: :ready} = state) do
     mref = Process.monitor(pid)
@@ -448,6 +486,11 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   @impl true
   def handle_cast({:end_http, mref}, state), do: {:noreply, end_http_call(state, mref)}
+
+  def handle_cast({:vocabulary_cached, gen, reply}, %{gen: gen} = state),
+    do: {:noreply, %{state | vocabulary: {gen, reply}}}
+
+  def handle_cast({:vocabulary_cached, _old_gen, _reply}, state), do: {:noreply, state}
 
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do
@@ -582,6 +625,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
         status: :starting,
         buffer: "",
         catalogue: [],
+        vocabulary: nil,
         http: nil,
         token: token,
         tls: tls

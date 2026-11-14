@@ -98,6 +98,11 @@ defmodule AlterneraProxy.Plugins.PluginHost do
     end)
   end
 
+  # The names of the variables a step of the tenant resolves against, from
+  # the records' keys: no value is read or decrypted.
+  @impl true
+  def tenant_var_names(tenant_id), do: TenantVars.names(tenant_id)
+
   @impl true
   def read_timeout_ms(nil), do: Defaults.pool_defaults()[:read_timeout_ms]
   def read_timeout_ms(tenant_id), do: Settings.get_pool_setting(tenant_id, :read_timeout_ms)

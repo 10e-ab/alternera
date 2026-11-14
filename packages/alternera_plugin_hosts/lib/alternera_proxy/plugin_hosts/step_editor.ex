@@ -71,6 +71,17 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   written entry, and an error the host places in the document shows its
   line and column (`<prefix>-try-result-where`).
 
+  **Completion** (written here): once the editor has opened, and when the
+  host changes, the host's vocabulary (`PluginHosts.vocabulary/4`, off the
+  LiveView) goes to the editor as `"written_routes:schema"`, with the
+  tenant's variable and secret names (`variables`, names only) and the
+  input rows (`inputs`, `{name, as}`); a change of the rows alone goes as
+  `"written_routes:schema"` with `merge: true` and only `inputs`, and each
+  check's routes go the same way as `routes`. A fetch
+  first empties the schema (`%{}`), so a host that takes no written routes
+  or cannot answer (logged) leaves the editor without completion rather
+  than with the last host's.
+
   **Reload** (`<prefix>-reload`), beside the operation's label when the
   host is running and its entry allows it (`PluginHosts.reloadable?/2`)
   but does not reload on its own; one that does (`PluginHosts.auto_reload?/2`)
@@ -156,6 +167,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Secret
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.Step
 
@@ -214,6 +226,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       |> assign_new(:checking?, fn -> false end)
       |> assign_new(:checked_for, fn -> nil end)
       |> assign_new(:sent_definitions, fn -> [] end)
+      |> assign_new(:vocabulary_for, fn -> nil end)
+      |> assign_new(:vocabulary_open?, fn -> false end)
+      |> assign_new(:schema_inputs, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
       |> assign(:editor, editor)
       |> assign_new(:editor_src, fn ->
@@ -228,7 +243,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
      |> assign(:configured?, PluginHosts.hosts(kind) != [])
      |> assign_catalogue()
      |> push_replaced_definition(previous)
-     |> start_check()}
+     |> start_check()
+     |> start_vocabulary()
+     |> push_schema_inputs()}
   end
 
   # A document the pipeline editor replaced (an undo, another member of
@@ -302,6 +319,91 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         else
           socket
         end
+    end
+  end
+
+  # What the YAML editor completes (`PluginHosts.vocabulary/4`, with the
+  # tenant's variable and secret names, `Plugin.Secret.names/1`), read off
+  # the LiveView once the editor has opened (`force`: a hook that mounted
+  # again has none; before it mounts nothing hears the push) and again when
+  # the host changes, and pushed as its schema by `handle_async/4`. A
+  # host with no written routes, or none, empties the schema, so the last
+  # host's components and beans are not offered for another; so does a
+  # host that cannot answer, and the next open asks again.
+  defp start_vocabulary(socket, force? \\ false) do
+    step = socket.assigns.editor.step
+    settings = settings(socket.assigns.settings)
+    host = host(settings)
+
+    cond do
+      not socket.assigns.vocabulary_open? or not Phoenix.LiveView.connected?(socket) ->
+        socket
+
+      not written?(step, settings) or not is_binary(host) or
+          not PluginHosts.written_routes?(step.plugin, host) ->
+        if socket.assigns.vocabulary_for == nil,
+          do: socket,
+          else: socket |> assign(:vocabulary_for, nil) |> push_schema(%{})
+
+      force? or host != socket.assigns.vocabulary_for ->
+        tenant = socket.assigns.tenant_id
+
+        socket
+        |> assign(:vocabulary_for, host)
+        |> push_schema(%{})
+        |> Phoenix.LiveView.start_async(:vocabulary, fn ->
+          {host, PluginHosts.vocabulary(step.plugin, host, tenant), Secret.names(tenant)}
+        end)
+
+      true ->
+        socket
+    end
+  end
+
+  defp push_schema(socket, schema),
+    do:
+      Phoenix.LiveView.push_event(socket, "written_routes:schema", %{
+        id: "#{socket.assigns.prefix}-definition",
+        schema: schema
+      })
+
+  # The routes the last check read in the document, merged into the
+  # editor's schema as `routes`: `direct:` completes them, as the entry
+  # field does, beside what the editor reads from the text itself.
+  defp push_check_routes(socket, {:ok, %{routes: routes}}) when is_list(routes),
+    do:
+      Phoenix.LiveView.push_event(socket, "written_routes:schema", %{
+        id: "#{socket.assigns.prefix}-definition",
+        schema: %{"routes" => routes},
+        merge: true
+      })
+
+  defp push_check_routes(socket, _check), do: socket
+
+  # The input rows, as the schema's `inputs` (`${header.<name>}` and the
+  # like complete them): sent with the vocabulary, and on their own,
+  # merged into the schema the editor holds, when they change.
+  defp schema_inputs(settings) do
+    source? = Map.has_key?(settings, "source")
+
+    for row <- inputs(settings), name = Map.get(row, "name"), is_binary(name), name != "" do
+      %{"name" => name, "as" => row_as(Map.get(row, "as"), source?)}
+    end
+  end
+
+  defp push_schema_inputs(socket) do
+    inputs = schema_inputs(settings(socket.assigns.settings))
+
+    if socket.assigns.schema_inputs in [nil, inputs] do
+      socket
+    else
+      socket
+      |> assign(:schema_inputs, inputs)
+      |> Phoenix.LiveView.push_event("written_routes:schema", %{
+        id: "#{socket.assigns.prefix}-definition",
+        schema: %{"inputs" => inputs},
+        merge: true
+      })
     end
   end
 
@@ -386,6 +488,38 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     end
   end
 
+  def handle_async(%__MODULE__{} = editor, :vocabulary, result, socket) do
+    case result do
+      {:ok, {host, {:ok, vocabulary}, names}} when host == socket.assigns.vocabulary_for ->
+        inputs = schema_inputs(settings(socket.assigns.settings))
+
+        schema =
+          vocabulary
+          |> Map.put("variables", names)
+          |> Map.put("inputs", inputs)
+          |> Map.put("routes", entry_routes(socket.assigns.check))
+
+        {:noreply, socket |> assign(:schema_inputs, inputs) |> push_schema(schema)}
+
+      {:ok, {host, {:error, reason}, _names}} ->
+        Logger.warning(
+          "#{editor.step.name} editor: no completion for host #{host}: #{inspect(reason)}"
+        )
+
+        # The schema was emptied when the fetch began. The host stays
+        # `vocabulary_for`, so an edit does not ask a host that is down
+        # again; the next open does.
+        {:noreply, socket}
+
+      {:ok, _stale} ->
+        {:noreply, socket}
+
+      {:exit, reason} ->
+        Logger.error("#{editor.step.name} editor: the vocabulary crashed: #{inspect(reason)}")
+        {:noreply, socket}
+    end
+  end
+
   def handle_async(%__MODULE__{} = editor, :check, result, socket) do
     case result do
       {:ok, {key, outcome}} when key == socket.assigns.checked_for ->
@@ -424,6 +558,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       id: "#{socket.assigns.prefix}-definition",
       diagnostics: diagnostics
     })
+    |> push_check_routes(check)
   end
 
   defp reload_message({:reload_failed, message}, _noun), do: message
@@ -452,7 +587,12 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   defp event("written_routes_open", _params, socket) do
     case Map.get(settings(socket.assigns.settings), "definition") do
       text when is_binary(text) ->
-        {:noreply, socket |> push_definition(text) |> start_check(true)}
+        {:noreply,
+         socket
+         |> push_definition(text)
+         |> start_check(true)
+         |> assign(schema_inputs: nil, vocabulary_open?: true)
+         |> start_vocabulary(true)}
 
       _other ->
         Logger.warning("#{name(socket)} editor ignored written_routes_open: no document")
@@ -887,7 +1027,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
        |> forget_outcomes(settings)
        |> assign(:settings, settings)
        |> assign_catalogue()
-       |> start_check()}
+       |> start_check()
+       |> start_vocabulary()
+       |> push_schema_inputs()}
     end
   end
 

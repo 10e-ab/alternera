@@ -285,6 +285,24 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     end)
   end
 
+  # The names of what `Plugin.Test.stub_tenant_vars/1` set in the calling
+  # process (`Plugin.Secret.names/1`), whatever the tenant.
+  @impl true
+  def tenant_var_names(_tenant_id) do
+    keys = Process.get({__MODULE__, :tenant_vars}, %{}) |> Map.keys()
+
+    %{
+      plain: keys |> Enum.reject(&String.starts_with?(&1, "secret.")) |> Enum.sort(),
+      secret:
+        keys
+        |> Enum.flat_map(fn
+          "secret." <> name -> [name]
+          _plain -> []
+        end)
+        |> Enum.sort()
+    }
+  end
+
   @doc false
   def put_outbound_stub(stub) when is_function(stub, 3),
     do: Process.put({__MODULE__, :outbound}, stub)
