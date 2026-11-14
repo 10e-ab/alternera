@@ -217,8 +217,8 @@ flow's step editor (`FlowStepEditor`) and container editor
 (`FlowContainerEditor`) read theirs when a step or container is
 picked. The editors are LiveComponents, so their hosts hand the
 events on (`PipelinesLive.OtherPipelines`): the Pipelines page to its
-open editor, the flow page to its Parallel or Text layout's editor or,
-while a node is picked, to its step and container editors, and the
+open editor, the flow page to its Parallel or Text layout's editor or
+to the step or container editor of the node picked, and the
 Workbench's pipeline and flow tabs to theirs while drawn (the Workbench
 offers `pipeline_changed` and `pipelines_deleted` to every tab). A
 `pipeline_changed` or `pipelines_deleted` of the host's tenant reaches

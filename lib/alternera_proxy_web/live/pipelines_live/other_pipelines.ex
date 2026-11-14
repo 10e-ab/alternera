@@ -32,6 +32,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelines do
 
   @refresh_ms 300
 
+  # The node kinds `FlowContainerEditor` is drawn for (`FlowComponents`).
+  @container_kinds [:choice, :try, :cache, :throttle, :circuit_breaker]
+
   @doc "How long after a change the lists are read again, in milliseconds."
   @spec refresh_ms() :: pos_integer()
   def refresh_ms, do: @refresh_ms
@@ -64,9 +67,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelines do
   end
 
   @doc """
-  Tells a flow's open editors (`flow_id`: its DOM id), as `tell/3`: the
-  Parallel and Text layouts' pipeline editor, else the details' step and
-  container editors while a node is picked.
+  Tells a flow's open editor (`flow_id`: its DOM id), as `tell/3`: the
+  Parallel and Text layouts' pipeline editor, else the details' step
+  editor while a step is picked or its container editor while a container
+  is.
   """
   @spec tell_flow(map(), String.t(), [String.t()]) :: :ok
   def tell_flow(flow, flow_id, ids) do
@@ -74,8 +78,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelines do
       FlowParallel.parallel?(flow) ->
         tell(Editor, FlowParallel.editor_id(flow), ids)
 
-      Map.get(flow, :selected) ->
+      match?(%{selected: %{kind: :step}}, flow) ->
         tell(FlowStepEditor, flow_id <> "-step-editor", ids)
+
+      match?(%{selected: %{kind: kind}} when kind in @container_kinds, flow) ->
         tell(FlowContainerEditor, flow_id <> "-container-editor", ids)
 
       true ->
