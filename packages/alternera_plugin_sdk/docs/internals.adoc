@@ -98,14 +98,23 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   with `Plugins.Script.Editor`.
 * `settings_schema/0` describes the settings `init/1` takes as plain
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
-  `:map` or `:list`), `required`, `description`, and by type `values` and
+  `:boolean`, `:map` or `:list`), `required`, `description`, and by type `values` and
   `aliases` (older spellings an enum still reads, each to today's value),
   `range` (`{min, max}`, inclusive) or `item`, which is `:string`, the
   objects of a list told apart by one key: `%{tag: "type", variants:
   [...]}`, each variant with its `value`, `description`, `fields` and an
   optional `only` (`%{"direction" => ["request"]}`) limiting it to
   settings whose other keys hold those values, or objects all of one
-  shape, `%{fields: [...]}` (a Map step's `fields`). The `reference-plugins`
+  shape, `%{fields: [...]}` (a Map step's `fields`). Four optional keys
+  say more: `role` (<<plugin-sdk-adapters>>), `configurable` and `reveal`
+  (<<plugin-sdk-settings-by-match>>), and `feature`, a licence feature
+  that gates that field alone, as `feature: :configuration_plugin` gates
+  each of Configuration's proxy keys. A step being written may not set a
+  gated field without the feature (a stored step's value may stay), the
+  editor shows it read-only, and the plugin's `call/3` leaves its value
+  unapplied. The contract kit's `Test.schema_field_problems/1` checks
+  the three: `configurable` absent, `false` or `:only`, `reveal` a
+  boolean, `feature` an atom. The `reference-plugins`
   page of the user guide is generated from it
   (`AlterneraProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
   build it from the constants their `init/1` checks against
@@ -724,7 +733,8 @@ The contract kit holds a plugin to all this with three tests:
   configurable field removed;
 * each configuration-only key is refused on the step;
 * filling each configurable field with `Test.sample_values/1` (every enum
-  value, both booleans, a range's ends, a plain text) leaves
+  value, both booleans, a range's ends, `1` for an integer without one,
+  `"sample"` for a string; none for a list or a map) leaves
   `Test.prepared_facts/3` unchanged: the signature's direction, reads,
   writes and `reads_any`, `calls/1` and `raises/1`.
 
@@ -800,7 +810,10 @@ named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 removed by its key, `store_invalidate/4`, `Provisional.Store`), the node's cache (`cache_get/2`,
 `cache_put/4`), an outbound call and a recorded body (`outbound_call/3`,
 `recorded_body/2`, a stamped secret reference made readable,
-`unstamp/1`, <<plugin-sdk-outbound>>), the key a saved output's
+`unstamp/1`, <<plugin-sdk-outbound>>), a secret's value for
+`Plugin.Secret.reveal/3` (`reveal_secret/2`, which `Plugins.PluginHost`
+reads with `TenantVars.secret_value/2` in the tenant's scope,
+`WireSecrets.scope/1`, an undefined name an error), the key a saved output's
 fingerprint is made with (`fingerprint_key/0`), the tenant's cap on a
 body read for inspection (`body_inspect_max_bytes/1`), a step's rate
 (`rate_check/4`, `Provisional.Rate`), a request's credentials and a
