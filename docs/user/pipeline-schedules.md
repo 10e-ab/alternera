@@ -108,7 +108,8 @@ refused.
 
 With more than one proxy instance, a schedule set to one instance never
 runs on two at once. If that instance stops normally, another takes over
-at once; if it is lost, the next waits the schedule's timeout first, so a
+as soon as its runs in flight have ended; if it is lost, the next waits
+the schedule's timeout first, so a
 run still in flight on the lost one has ended. A run that falls due while
 no instance runs the schedule is not made up later.
 
