@@ -308,4 +308,82 @@ defmodule AlterneraProxy.ExportImport.ProxyUserNameTest do
       refute Map.has_key?(settings, "proxy_user_name")
     end
   end
+
+  describe "an Amazon SQS step, which calls as a proxy user and names a secret" do
+    defp sqs_step(user_id, more) do
+      %{
+        "id" => "send-order",
+        "plugin" => "sqs",
+        "settings" =>
+          Map.merge(
+            %{
+              "operation" => "send",
+              "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
+              "access_key_id" => "AKIDEXAMPLE",
+              "secret_access_key" => "{{secret.SQS_SECRET}}",
+              "proxy_user_id" => user_id
+            },
+            more
+          )
+      }
+    end
+
+    defp sqs_pipeline(tenant, user_id, more \\ %{}) do
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "Orders to SQS",
+        host_pattern: "orders.sqs.invalid",
+        before: [],
+        implementation: [sqs_step(user_id, more)],
+        after: []
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+    end
+
+    test "is refused on save when its proxy user is not granted, or a plain field holds a secret",
+         %{source: s} do
+      AlterneraProxy.TenantVarFixtures.create_variable(s.id, "SQS_SECRET", "k", secret: true)
+      revoked = TestHelpers.create_proxy_user(s, %{display_name: "not granted"})
+
+      assert {:error, error} = sqs_pipeline(s, revoked.id)
+      assert Exception.message(error) =~ "is not one of this tenant's active users"
+
+      # The access key id is plain; only the secret access key takes a secret.
+      user = granted(s, "sqs")
+
+      assert {:error, error} =
+               sqs_pipeline(s, user.id, %{"access_key_id" => "{{secret.SQS_SECRET}}"})
+
+      assert Exception.message(error) =~ "SQS_SECRET"
+
+      assert {:ok, _pipeline} = sqs_pipeline(s, user.id)
+    end
+
+    test "exports its user's name and imports as the target's user of that name",
+         %{source: s, target: t} do
+      AlterneraProxy.TenantVarFixtures.create_variable(s.id, "SQS_SECRET", "k", secret: true)
+      AlterneraProxy.TenantVarFixtures.create_variable(t.id, "SQS_SECRET", "k", secret: true)
+      {:ok, pipeline} = sqs_pipeline(s, granted(s, "sqs sender").id)
+      exported = Exporter.export_pipeline(pipeline)
+
+      assert [
+               %{
+                 "configuration" => %{
+                   "proxy_user_name" => "sqs sender",
+                   "secret_access_key" => "{{secret.SQS_SECRET}}"
+                 }
+               }
+             ] = exported["implementation"]
+
+      local = granted(t, "sqs sender")
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(Exporter.to_yaml(exported), t.id, :create_only)
+
+      assert [%{implementation: [%{"settings" => settings}]}] = read_all(t)
+      assert settings["proxy_user_id"] == local.id
+      refute Map.has_key?(settings, "proxy_user_name")
+    end
+  end
 end

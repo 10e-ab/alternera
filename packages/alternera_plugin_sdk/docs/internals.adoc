@@ -5,19 +5,21 @@ The SDK is two path dependencies under `packages/`, each a Mix project of
 its own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
 contract and the modules a step builds on, and `alternera_plugin_editor`, the
 contract of a step's editor, apart so that the runtime SDK does not depend on
-LiveView. Six plugin packages are built on those two alone, and none on
+LiveView. Seven plugin packages are built on those two alone, and none on
 another: `alternera_plugin_map`, the Map plugin
 (xref:plugins.adoc#map-plugin[Map]), `alternera_plugin_throttle` and
 `alternera_plugin_circuit_breaker`, each a step and the gate the proxy's
 containers of its kind share with it (xref:plugins.adoc#throttle-plugin[Throttle],
 xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]),
 `alternera_plugin_response_cache`, the Response cache step
-(xref:plugins.adoc#response-cache-plugin[Response cache]), and
+(xref:plugins.adoc#response-cache-plugin[Response cache]),
 `alternera_plugin_validate`, the Validate JSON step
-(xref:plugins.adoc#validate-plugin[Validate JSON]), and
+(xref:plugins.adoc#validate-plugin[Validate JSON]),
 `alternera_plugin_anypoint_mq`, the Anypoint MQ step
-(xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]). How the proxy registers the plugins and
-runs their steps is in xref:index.adoc#interception[Interception].
+(xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]), and
+`alternera_plugin_sqs`, the Amazon SQS step
+(xref:plugins.adoc#sqs-plugin[Amazon SQS]). How the proxy registers the
+plugins and runs their steps is in xref:index.adoc#interception[Interception].
 
 [[plugin-contract]]
 === The contract

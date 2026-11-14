@@ -1,0 +1,225 @@
+---
+title: Amazon SQS
+section: Pipeline plugins
+order: 27
+summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, with receiving run by a pipeline schedule.
+verified: "0.1.0"
+---
+
+An **Amazon SQS** step talks to an SQS queue, or to any service that
+speaks SQS's JSON protocol, such as a local emulator for development. One
+step does one **Operation**:
+
+| Operation | What it does |
+|-----------|--------------|
+| **Send** (`send`) | Sends one message to the queue. |
+| **Receive** (`receive`) | Waits for messages on the queue (a long poll) and hides them from other consumers. |
+| **Delete** (`delete`) | Deletes a received message from the queue. |
+| **Release** (`release`) | Makes a received message visible again, so the queue delivers it again. |
+
+Sending fits anywhere in a pipeline, on traffic or in a called pipeline.
+Receiving is done by a pipeline that a
+[pipeline schedule](pipeline-schedules.md) runs over and over, as the
+[queue consumer](#consuming-a-queue) below shows. Add a step from
+[**Pipelines**](app:/pipelines).
+
+## The queue and its credentials
+
+Every step names the **Queue URL** (`queue_url`), such as
+`https://sqs.eu-north-1.amazonaws.com/123456789012/orders`, and signs its
+calls with an access key (AWS Signature Version 4):
+
+- **Access key id** (`access_key_id`), the key's id, often a
+  [tenant variable](pipelines.md#tenant-variables-and-secrets),
+  `{{AWS_ACCESS_KEY_ID}}`;
+- **Secret access key** (`secret_access_key`), exactly one tenant secret
+  reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`, never the key itself. The
+  step reads the secret to sign each call and never sends it;
+- **Region** (`region`), such as `eu-north-1`. An AWS queue URL names its
+  region in its host, so it is needed only for a queue at another URL.
+
+The key belongs to an IAM user or role allowed the SQS actions the steps
+use: `sqs:SendMessage`, `sqs:ReceiveMessage`, `sqs:DeleteMessage` and
+`sqs:ChangeMessageVisibility`. These three are usually the same for every
+step, so a [Configuration step](pipelines.md#plugin-settings) sets them
+once (**Add plugin** → Amazon SQS), and a step that leaves them empty
+takes them from it. The queue URL, the receipt handle, the FIFO ids and
+the attributes' values take `${…}` templates, never a secret: they go
+into the message, which the queue keeps and hands to every consumer.
+
+The calls go out as the **Proxy user** (`proxy_user_id`): one of the
+tenant's, active, with **Pipelines may act as this user** granted, as for
+a [Request](plugin-request.md#the-call-goes-through-the-forward-side)
+step. Each call is an exchange of its own, recorded under the step's
+exchange, its `Authorization` header shown as `[REDACTED]`. The signature
+covers the call's `Content-Type`, `Host`, `X-Amz-Date` and
+`X-Amz-Target` headers and its body, so a forward pipeline of that proxy
+user that changes any of them makes SQS refuse the call with `403`, as
+does a message body that holds a secret reference.
+
+## Sending
+
+A send sends **Body** (`source`) as the message: the request's body in
+Before or an Implementation, the response's in After, or any place of the
+exchange. A value that is not text (a variable holding an object) is sent
+as JSON.
+
+| Field | Setting | |
+|-------|---------|-|
+| **Message group id** | `message_group_id` | The group a FIFO queue keeps in order; a FIFO queue needs one. |
+| **Deduplication id** | `deduplication_id` | The id a FIFO queue drops a second message by, within five minutes. Left out, a queue with content-based deduplication uses the body's hash. |
+| **Delay (s)** | `delay_seconds` | How long the queue holds the message before delivering it, up to 900; the queue's own delay when left out. A FIFO queue (its name ends in `.fifo`) takes a delay only as its own setting, so a step that sets one for it fails. |
+| **Attributes** | `attributes` | Name and value pairs sent with the message as String attributes, at most 10; a value is a template, and an attribute whose value resolves to nothing is left out. |
+
+```yaml
+- plugin: sqs
+  configuration:
+    operation: send
+    queue_url: https://sqs.eu-north-1.amazonaws.com/123456789012/orders
+    proxy_user_id: "0192f0c4-…"
+    attributes:
+      - name: source
+        value: ${path.shop}
+    targets:
+      - output: message_id
+        to:
+          in: vars
+          name: order_message
+```
+
+The step's **Message id** output is the id SQS gave the message.
+
+## Consuming a queue
+
+A receive asks the queue for up to **Batch size** (`max_messages`, 1 to
+10, default 1) messages and waits up to **Wait time** (`wait_time_s`, up
+to 20, default 20) for the first one. The queue hides each message it
+hands out for its visibility timeout, or **Visibility timeout**
+(`visibility_timeout_s`, up to 43200) when the step sets one: no other
+consumer gets it until it is deleted, or until the timeout runs out, when
+the queue delivers it again. Pick a timeout that covers the work on a
+batch.
+
+Its outputs:
+
+| Output | What it is |
+|--------|------------|
+| Messages (`messages`, the default) | The list of messages, each `{"message_id", "receipt_handle", "body", "json", "attributes", "system_attributes", "receive_count"}`; `json` is the body read as JSON, present only when the body is a JSON object or array |
+| First message (`message`) | The first of them |
+| Count (`count`) | How many came |
+| Status (`status`) | The status SQS answered with |
+
+`attributes` holds the message attributes by name, each its value, and
+`system_attributes` what SQS keeps of the message, such as
+`SentTimestamp`; `receive_count` is how many times it has been received.
+
+**When no message comes** (`when_empty`) is **End the run** (`return`,
+the default): the pipeline ends with nothing, which a schedule counts as
+an empty run. **Go on** (`continue`) runs the next steps with no messages.
+
+**Delete** (`delete`) is **With a Delete step** (`manual`, the default):
+later steps delete each message once its work is done, and one whose work
+failed is delivered again. **On arrival** (`immediate`) deletes every
+message as it arrives, before any work, so a message whose work fails is
+lost. When SQS refuses some of the deletes, the step goes on with the
+messages it deleted, and the refused ones stay hidden until their
+visibility timeout runs out, when the queue delivers them again. When it
+refuses every one, or the delete call fails, the step fails.
+
+The pipeline that consumes runs from a **Continuous** schedule on the
+[**Schedules**](app:/pipelines?pipelines_tab=schedules) tab, whose next
+run starts as soon as the last one ends:
+
+```yaml
+name: orders consumer
+before:
+  - id: aws
+    plugin: configuration
+    configuration:
+      plugins:
+        sqs:
+          access_key_id: "{{AWS_ACCESS_KEY_ID}}"
+          secret_access_key: "{{secret.AWS_SECRET_ACCESS_KEY}}"
+  - id: poll
+    plugin: sqs
+    configuration:
+      operation: receive
+      queue_url: https://sqs.eu-north-1.amazonaws.com/123456789012/orders
+      proxy_user_id: "0192f0c4-…"
+      max_messages: 5
+  - id: each
+    type: for_each
+    configuration:
+      each:
+        in: steps
+        id: poll
+        output: messages
+      on_item_error: collect
+    steps:
+      - id: deliver
+        plugin: request
+        configuration:
+          method: POST
+          url: https://erp.example.com/orders
+          proxy_user_id: "0192f0c4-…"
+          source:
+            in: input
+            name: item
+            path: json
+      - id: done
+        plugin: sqs
+        configuration:
+          operation: delete
+          queue_url: https://sqs.eu-north-1.amazonaws.com/123456789012/orders
+          proxy_user_id: "0192f0c4-…"
+          receipt_handle: ${input.item.receipt_handle}
+```
+
+Each message goes to the For each's steps, and the Delete step runs only
+when the work before it did not fail. A failed message stays hidden until
+its visibility timeout runs out, then the queue delivers it again, and its
+**receive_count** grows; the queue's own redrive policy decides when it
+goes to a dead-letter queue. **On item error** `collect` keeps one bad
+message from failing the run for the others. To hand a message back at
+once instead, catch the failure with a
+[Try](pipelines.md#choice-and-try) and **Release** it there.
+
+Set the schedule's **Timeout** above the wait time plus the work on a
+batch, and turn **Record runs** off once the consumer works: an idle
+consumer polls thousands of times a day. The wait is shortened to the
+step's own time left, so a short timeout never cuts a poll off.
+
+## Deleting and releasing
+
+A **Delete** or **Release** step names the message by its **Receipt
+handle** (`receipt_handle`), which a For each over a receive's messages
+reads as `${input.item.receipt_handle}`; the editor fills that in. A
+delete removes the message. A release sets its visibility timeout to
+**Visible again after** (`visibility_timeout_s`, default 0), so the queue
+delivers it again that many seconds later. A receipt handle is good only
+until the message's visibility timeout runs out; after that SQS refuses a
+release with `400`, and the step fails with `http_status`.
+
+## Errors
+
+| Type | When |
+|------|------|
+| `auth_failed` | The secret access key's secret could not be read, such as a name the tenant has no secret for. |
+| `http_status` | SQS answered outside 2xx; the message carries SQS's error code and its words, such as `QueueDoesNotExist` or `SignatureDoesNotMatch`, and the error the status. |
+| `sqs_failure` | SQS refused to delete every one of an immediate receive's messages. |
+| `invalid_response` | The answer is not the JSON it should be, or a receive's holds an entry that is not a message with an id and a receipt handle. |
+| `invalid_source` | A send's body has no value or is not text. |
+| `invalid_config` | The queue URL is not one, the region is not set and the URL names none, the access key id or the receipt handle resolves to nothing, or a send sets a delay for a FIFO queue. |
+| `connection`, `timeout`, `tls`, … | The call failed as a [Request](plugin-request.md#statuses-errors-and-retries) step's does. |
+
+A step whose access key id or secret access key is set neither by the
+step nor by a Configuration step does not run, and fails with
+`not_configured`.
+
+## In the preview
+
+The step reaches outside the proxy. In the pipeline editor's preview it
+sends nothing, reads no secret and says which call it would make;
+**Play** runs it for real once and keeps its result for later previews.
+Playing a receive hides the messages it receives, and playing a delete
+deletes one.

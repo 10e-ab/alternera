@@ -67,6 +67,23 @@ defmodule AlterneraProxy.PluginContractTest do
         "batch_size" => 5
       }
     ],
+    "sqs" => [
+      %{
+        "direction" => "request",
+        "operation" => "send",
+        "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
+        "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
+        "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003"
+      },
+      %{
+        "direction" => "request",
+        "operation" => "receive",
+        "queue_url" => "https://sqs.eu-north-1.amazonaws.com/123456789012/orders",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "max_messages" => 5
+      }
+    ],
     "request" => [
       %{
         "url" => "https://service.example/x",

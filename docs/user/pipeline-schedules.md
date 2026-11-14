@@ -134,7 +134,10 @@ message does not slow the consumer down for every other message.
 
 For Anypoint MQ, an [Anypoint MQ](plugin-anypoint_mq.md#consuming-a-queue)
 step does the asking, the acknowledging and the empty return itself: its
-consume operation ends the run with nothing when no message comes.
+consume operation ends the run with nothing when no message comes. An
+[Amazon SQS](plugin-sqs.md#consuming-a-queue) step does the same for an
+SQS queue with its receive operation, and a Delete step in place of the
+acknowledgement.
 
 ## Import, export and releases
 

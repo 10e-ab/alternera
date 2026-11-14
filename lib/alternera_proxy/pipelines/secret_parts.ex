@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   """
 
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.Provisional.Analysis
 
@@ -76,14 +77,42 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # reference stamps none, unless the templates the runner resolves for it
   # name one. One that does not say may reach a secret without a template (a
   # plugin that says `tenant_vars: true` gets the exchange's token whatever its
-  # settings hold).
+  # settings hold). A secret in a field declared `reveal: true` does not
+  # count: the step reads its value to use in-process (a signing key,
+  # `Plugin.Secret.reveal/3`) and writes it nowhere.
   defp plugin_secret(id, settings, refs, writes) do
     cond do
       StepAnalysis.secret_references?(id, settings, true) -> writes
       refs == :unknown -> writes
-      match?(%{secret: [_ | _]}, refs) -> writes
+      match?(%{secret: [_ | _]}, refs) and written_secret?(id, settings) -> writes
       true -> []
     end
+  end
+
+  # Whether the step's secret references reach beyond its `reveal: true`
+  # fields: with none of those set, the references stand as given;
+  # otherwise a template outside them must name a secret. True when the
+  # plugin cannot be asked.
+  defp written_secret?(id, settings) do
+    with {:ok, module} <- StepKinds.fetch(id),
+         true <- function_exported?(module, :templates, 1),
+         [_ | _] = revealed <- revealed_texts(module, settings) do
+      module.templates(settings)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.reject(&(&1 in revealed))
+      |> TenantVars.refs_in()
+      |> Map.fetch!(:secret)
+      |> Kernel.!=([])
+    else
+      _none_revealed -> true
+    end
+  end
+
+  defp revealed_texts(module, settings) do
+    for %{reveal: true, key: key} <- module.settings_schema(),
+        text = Map.get(settings, key),
+        is_binary(text),
+        do: text
   end
 
   @doc """

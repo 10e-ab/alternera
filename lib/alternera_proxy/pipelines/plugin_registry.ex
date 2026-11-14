@@ -67,7 +67,8 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.Validate,
     AlterneraProxy.Plugins.Store,
     AlterneraProxy.Plugins.Request,
-    AlterneraProxy.Plugins.AnypointMq
+    AlterneraProxy.Plugins.AnypointMq,
+    AlterneraProxy.Plugins.Sqs
   ]
 
   # Map (declarative JSON-to-JSON mapping) needs more work before it ships;

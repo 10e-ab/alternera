@@ -1,0 +1,141 @@
+[[sqs-plugin]]
+== Amazon SQS
+
+`packages/alternera_plugin_sqs` holds the SQS step plugin
+(`Plugins.Sqs`), the calls it makes in SQS's JSON protocol
+(`Sqs.Client`), the request signer (`Sqs.SigV4`) and its editor
+(`Sqs.Editor`, a LiveComponent on the editor contract). It depends on the
+SDK, the editor contract and Jason, and calls nothing of the proxy: the
+call goes through `Provisional.Outbound`, the secret through
+`Plugin.Secret.reveal/3`.
+
+An `sqs` step is a `call/3` plugin (<<plugin-sdk>>), `use
+AlterneraProxy.Plugin` with `directional`, `stoppable`, `run_in_task` and
+`exchange`, and `side_effect?/0` true. Its `"operation"` is one of
+`send`, `receive`, `delete` and `release`; `init/1` refuses a key that
+belongs to another operation (`operation_keys/1`), so a step carries only
+what it uses. `region`, `access_key_id` and `secret_access_key` are the
+step's only `configurable` fields: a Configuration step's `plugins.sqs`
+fills them, and `init/1` accepts each empty. A literal `queue_url` is
+checked by `Client.check_queue_url/1` (http or https, a host, a path, no
+query or fragment); one holding a reference is checked when it is
+resolved. `proxy_user_id` is a UUID, the proxy user the call goes out
+as. The numeric fields are checked against `range/1`: `max_messages` 1
+to 10, `wait_time_s` 0 to 20, `visibility_timeout_s` 0 to 43200,
+`delay_seconds` 0 to 900, SQS's own limits. A send without `source` reads
+its side's own body (`Location.own_body(Location.phase_side(dir))`),
+which `signature/2` adds as a read so that the step runs in the body
+phase.
+
+`secret_access_key` is the first `reveal: true` field of a shipped plugin
+(xref:plugins.adoc#plugin-sdk-settings-by-match[Settings by match]). Its
+schema role is `:template` with `secrecy: :secret`, so the save and a
+Configuration step's `PluginSettings.templates/1` take its
+`{{secret.NAME}}` as a secret reference, where they refuse one in a
+plain field such as `access_key_id`; it has no `template_label`, so
+`exchange_templates/1` leaves it out, and the step never resolves it as
+a template. `init/1` accepts only
+one reference, stamped or not. When the call is signed,
+`Client.signer/4` reveals it (`Plugin.Secret.reveal/3`) and keeps the
+`%Plugin.Secret{}` until `SigV4.authorization/2` takes its value; a
+secret that cannot be read is `auth_failed` and nothing is sent. A dry
+run builds the call without signing it, so a preview reveals nothing.
+
+`call/3` defers while the step is provisional, returns
+`Client.would_call/3` on a dry run (`would_call` as `"<Action>
+<queue URL>"`, `as_proxy_user_id`, `fingerprint`, `call`; nothing is
+sent), and otherwise `Client.run/3`: build the call, sign it, send it,
+settle the answer. Every call is `POST /` to the queue URL's origin with
+`Content-Type: application/x-amz-json-1.0`, `X-Amz-Target:
+AmazonSQS.<Action>`, and a JSON body that carries `QueueUrl`:
+
+* send: `SendMessage` with `MessageBody` (the source's text, or the JSON
+  of a value that is not a binary), `MessageAttributes` (each attribute
+  a `String`; one whose value resolves to `""` is left out, since SQS
+  refuses an empty value, and the field with it when none is left),
+  `MessageGroupId`, `MessageDeduplicationId` and `DelaySeconds`, each left
+  out when the step has none. A FIFO queue (`Client.fifo?/1`: its name
+  ends in `.fifo`) refuses a per-message `DelaySeconds`, so `init/1`
+  refuses a delay with a literal FIFO queue URL, and a send whose resolved
+  URL is one fails with `invalid_config` before any call.
+* receive: `ReceiveMessage` with `MaxNumberOfMessages`, `WaitTimeSeconds`
+  (cut to the step's time left less 1500 ms, in whole seconds, so the
+  poll ends before the step's timeout does), `VisibilityTimeout` when
+  set, and `MessageAttributeNames` and `MessageSystemAttributeNames`
+  `["All"]`.
+* delete: `DeleteMessage` with `ReceiptHandle`.
+* release: `ChangeMessageVisibility` with `ReceiptHandle` and
+  `VisibilityTimeout` (default 0).
+
+The region is the step's, else a Configuration step's, else the one the
+queue URL's host names: `sqs.<region>.amazonaws.com`,
+`<region>.queue.amazonaws.com` or a VPC endpoint
+`….sqs.<region>.vpce.amazonaws.com` (each also under `.com.cn`); with
+none, the call is `invalid_config`. `SigV4.authorization/2` signs the
+`content-type`, `host` (the URL's host, in brackets when it is an IPv6
+address, as in the endpoint, its port only when it is not the scheme's
+own), `x-amz-date` and `x-amz-target` headers and the body for
+the service `sqs`, as the AWS SigV4 test suite's vectors check
+(`sig_v4_test.exs`). The `host` header is signed but not set: the call's
+URL gives it. A forward pipeline of the proxy user that changes a signed
+header or the body, or a stamped secret reference that
+`Provisional.Outbound` replaces in the body on the wire, breaks the
+signature, and SQS answers `403`.
+
+The call goes through `Provisional.Outbound.call/3` as `{:proxy_user,
+proxy_user_id}`, with `redact_credentials?: true` so the recorded call
+shows `[REDACTED]` in place of the `Authorization` header, and the time
+the step has left less `call_reserve_ms/1` (500 ms, or a tenth of what is
+left when that is less). The answer's body is read whole (`Body.wrap/1`,
+`Body.read/1`) and released. The call's `references`
+(`SecretParts.of_call/4`) are the queue URL's template, and as the body's
+source the send's `source`, or, when the queue URL, a FIFO id, the
+receipt handle or an attribute's value holds a `${…}`, a location kind of
+no exchange part (`%{in: :templates}`), which `of_call/4` counts as able
+to carry a stamped reference into the body. Every template but the
+secret is `secrecy: :plain`: each goes into the message, which SQS keeps
+and hands to its consumers.
+
+A status outside 2xx is `http_status`, its message SQS's error code (the
+part of `__type` after its `#`) and `message`, or the start of the
+answer. A send's answer must carry a `MessageId`. A receive makes each
+message `%{"message_id", "receipt_handle", "body", "attributes",
+"system_attributes", "receive_count"}`, plus `"json"` when the body
+decodes to a map or a list; `{"Messages": []}`, `{}` and no
+`Messages` key are no message, and an entry without a `MessageId` or a
+`ReceiptHandle` is `invalid_response`. It outputs `messages`, `message`
+(the first), `count` and `status`. With none it returns `{:return, nil,
+summary}` when `when_empty` is `return` (the default), so the execution
+still shows the poll's call: the pipeline ends with no answer body, which
+a pipeline schedule counts as an empty run
+(xref:index.adoc#pipeline-schedules[Pipeline schedules]). With `delete:
+immediate` the step deletes the batch at once with `DeleteMessageBatch`,
+one entry per message, its `Id` the message's place in the batch.
+`Client.settle_deletes/4` reads the answer: when every entry is
+`Successful` the step outputs the batch; when some are `Failed` it logs a
+warning and outputs only the deleted messages, the summary carrying
+`deleted` and `delete_refused` (the refused ones come again after their
+visibility timeout); when every one is `Failed` the step is
+`sqs_failure`, and a non-2xx answer `http_status`.
+
+The summary carries `operation`, `action`, `queue_url`, `status`,
+`calls`, `outbound_us` and `fingerprint`; `record` is built only when the
+step is played from the preview, and leaves out `Authorization` and
+`X-Amz-Date`. The fingerprint is the operation, action, endpoint, body
+without `WaitTimeSeconds` and proxy user, so a played receive matches the
+step whatever time it had left, and the date and signature, which change
+on every call, are not part of it. The step has no consumer loop of its
+own: a continuous schedule runs its pipeline again as soon as a run ends,
+and the long poll is what keeps an idle consumer from spinning.
+
+`PluginRegistry.proxy_user_plugin_ids/0` lists every plugin whose schema
+has a `proxy_user_id` field, so `ValidateSections`, `Exporter` and
+`Importer` check, name and re-point this step's proxy user as they do a
+Request step's.
+
+The package's tests check the signer against the vectors, the contract
+with the SDK's kit, and the calls against stubs (`mix test`). Tagged
+`elasticmq` and left out by default, `sqs_elasticmq_test.exs` runs send,
+receive, delete and release against a real ElasticMQ, which speaks the
+JSON protocol and does not check signatures: `docker run -d -p 9324:9324
+softwaremill/elasticmq-native`, then `mix test --only elasticmq`.
