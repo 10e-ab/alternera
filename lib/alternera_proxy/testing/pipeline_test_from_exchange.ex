@@ -303,7 +303,8 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   # pipeline's own answer, a refusal or a failed dial leaves no stub.
   defp upstream_stub(exchange) do
     if reached_upstream?(exchange) do
-      with {:ok, stub} <- stub_of(exchange, "the upstream's answer") do
+      with {:ok, stub} <-
+             stub_of(exchange, {"the request body sent upstream", "the upstream's answer"}) do
         {:ok, Map.merge(stub, %{kind: :upstream, ordinal: 0})}
       end
     else
@@ -384,16 +385,16 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
   defp call_stub(call_id, actor, tenant_id) do
     case Preview.load_exchange(call_id, actor, tenant_id) do
-      {:ok, call} -> stub_of(call, "the call's answer")
+      {:ok, call} -> stub_of(call, {"the call's request body", "the call's answer"})
       :gone -> {:error, "the recorded call (exchange #{call_id}) is no longer stored"}
       :error -> {:error, "the recorded call (exchange #{call_id}) could not be read"}
     end
   end
 
   # A stub of `exchange`: the request as it was sent, the answer as the
-  # upstream sent it.
-  defp stub_of(exchange, what) do
-    with {:ok, request_body, request_cut} <- body(exchange, :request, "the request body"),
+  # upstream sent it. `what` names the two bodies for the log and an error.
+  defp stub_of(exchange, {request_what, what}) do
+    with {:ok, request_body, request_cut} <- body(exchange, :request, request_what),
          {:ok, response_body, response_cut} <- body(exchange, :response, what) do
       headers = Map.new(Map.get(exchange, :request_headers) || %{})
 
