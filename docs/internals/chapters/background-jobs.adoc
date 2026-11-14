@@ -291,7 +291,11 @@ broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
 `Schedules.Run` calls the pipeline the way a Call step does: the harness
 `CallHarness.scheduled_caller/3` holds a Call step with the schedule's
 `inputs` as its stored inputs and a Respond step that answers with the
-call's result. The pipeline is the one `CallTargets.fetch/2` serves (its
+call's result. The schedule's `timeout_ms` is that Call step's
+`timeout_ms` and the harness's `deadline_ms`, as well as the wall clock
+`Schedules.Run` gives the forward call, so a run has the schedule's
+timeout as its budget: the called pipeline runs on its caller's budget,
+and its own `deadline_ms` does not apply. The pipeline is the one `CallTargets.fetch/2` serves (its
 released revision under release control, enabled, prepared), private or
 not; its pivot is skipped, so no upstream is dialed. The harness travels
 to `Proxy.ForwardCall` as `:candidates` and reaches the engine as

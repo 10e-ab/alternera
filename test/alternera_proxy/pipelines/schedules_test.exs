@@ -132,6 +132,43 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
                Run.run(schedule)
     end
 
+    # A Lua step that keeps its call process busy for `ms` (a bounded loop:
+    # the sandbox has no sleep).
+    defp busy_step(ms) do
+      %{
+        "id" => "busy",
+        "plugin" => "script",
+        "timeout_ms" => 30_000,
+        "settings" => %{
+          "language" => "lua",
+          "source" =>
+            "local t = os.clock() while os.clock() - t < #{ms / 1000} do end return 'ok'",
+          # To a variable: a head step, which a call with no body runs.
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "busy"}}]
+        }
+      }
+    end
+
+    test "is bounded by the schedule's timeout, not the pipeline's deadline", ctx do
+      schedule =
+        schedule!(
+          ctx,
+          callee(ctx, [busy_step(300), return_step("${var.busy}")], %{deadline_ms: 50})
+        )
+
+      assert %{outcome: :done, error: nil} = Run.run(schedule)
+    end
+
+    test "fails when it outlasts the schedule's timeout", ctx do
+      schedule =
+        schedule!(ctx, callee(ctx, [busy_step(1_300), return_step("${var.busy}")]), %{
+          timeout_ms: 1_000
+        })
+
+      assert %{outcome: :failed, error: error} = Run.run(schedule)
+      assert error =~ "deadline"
+    end
+
     test "records nothing with record_runs off", ctx do
       schedule = schedule!(ctx, callee(ctx, [return_step("x")]), %{record_runs: false})
 

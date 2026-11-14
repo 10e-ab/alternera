@@ -14,6 +14,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Run do
   pipelines its host matches. The pipeline's Request steps are exchanges
   of their own, children of the run's, in its trace.
 
+  The schedule's `timeout_ms` bounds the run three ways: the forward
+  call's wall clock, and the harness's Call step's timeout and deadline,
+  so the steps of a run longer than the runner's 10 s defaults are not
+  booked as overrun. The pipeline's own `deadline_ms` does not apply.
+
   With `record_runs` off the exchange carries `record_exchange: false`, so
   neither it nor any call its steps make is recorded or shown live.
 
@@ -88,7 +93,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Run do
     case CallTargets.fetch(schedule.tenant_id, schedule.pipeline_id) do
       {:ok, prepared} ->
         {:ok,
-         CallHarness.scheduled_caller(prepared, schedule.inputs, tenant_id: schedule.tenant_id)}
+         CallHarness.scheduled_caller(prepared, schedule.inputs,
+           tenant_id: schedule.tenant_id,
+           timeout_ms: schedule.timeout_ms
+         )}
 
       :error ->
         {:error, "the pipeline is disabled, not served, or no longer exists"}

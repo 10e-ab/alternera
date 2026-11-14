@@ -86,7 +86,8 @@ schedules are licensed, or where the pipeline has some.
 - **Placement** (continuous): keep every loop on one instance, or spread
   the loops over the instances.
 - **Timeout**: how long a run may take. A consumer's timeout must cover
-  its long poll and the work on what it brought.
+  its long poll and the work on what it brought. A scheduled run is held
+  to this timeout, not to the pipeline's own deadline.
 - **Record runs**: whether runs and the calls they make are recorded.
   Turn it off for a busy schedule once it works: an idle consumer polls
   thousands of times a day.
