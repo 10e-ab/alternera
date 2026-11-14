@@ -1546,6 +1546,17 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :update_tenant_async,
+         AlterneraProxy.Mcp.SettingsTools,
+         :update_tenant_async do
+      description """
+      Update the async runs limit: the most runs the tenant's Async steps
+      may have in flight at once on one node (max_async_runs). A step that
+      finds none free fails with async_full, or is skipped with when_full
+      skip.
+      """
+    end
+
     tool :update_tenant_store, AlterneraProxy.Mcp.SettingsTools, :update_tenant_store do
       description """
       Update the pipeline Store and response cache limits: default time to

@@ -70,7 +70,8 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
       description """
       Pipelines ranked by cost over a window from the pipeline metrics:
       matched, failed, step time avg/p95 (µs) per side, reductions avg/p95
-      and total, step timeouts. With pipeline, also its steps ranked from
+      and total, step timeouts, Async runs started and Async steps refused
+      or skipped at their cap. With pipeline, also its steps ranked from
       its newest executions.
       """
 
@@ -479,6 +480,9 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
       }
       |> put_if(:timeouts, positive(Map.get(row, :timeouts, 0)))
       |> put_if(:step_timeouts, step_timeouts(Map.get(row, :step_timeouts, [])))
+      |> put_if(:async_started, positive(row.async_started))
+      |> put_if(:async_refused, positive(row.async_refused))
+      |> put_if(:async_skipped, positive(row.async_skipped))
     end
   end
 

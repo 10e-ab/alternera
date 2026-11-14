@@ -103,7 +103,9 @@ defmodule AlterneraProxy.Pipelines.Refs.Walk do
   defp children(node, inline?) do
     case Node.type(node) do
       :step ->
-        if inline? and Node.inline_loop?(node), do: [own_list(node, :steps, "each")], else: []
+        if inline? and Node.inline_scope?(node),
+          do: [own_list(node, :steps, Node.inline_segment(node))],
+          else: []
 
       :choice ->
         branches =

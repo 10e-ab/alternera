@@ -61,11 +61,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   import AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store schedules testing)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store schedules async testing)a
 
   # Every section, as `?group=` names it.
   @sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning
-               storage_tuning monitor store schedules tree_views testing)
+               storage_tuning monitor store schedules async tree_views testing)
 
   # The settings pages and the sections each one edits, in the order they
   # stack and save. The page ids are the tenant page's `?tenants_tab=`.
@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     {"privacy", ~w(masking redaction)},
     {"rate_limits", ~w(rate_limits)},
     {"automock", ~w(testing)},
-    {"performance", ~w(pool_tuning store schedules)},
+    {"performance", ~w(pool_tuning store schedules async)},
     {"storage", ~w(file_storage storage_tuning)},
     {"display", ~w(monitor tree_views)}
   ]
@@ -93,6 +93,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     "monitor" => "Monitor and search",
     "store" => "Store and cache",
     "schedules" => "Pipeline schedules",
+    "async" => "Async runs",
     "tree_views" => "Tree views",
     "testing" => "Auto-mock and staleness"
   }
@@ -154,6 +155,10 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   # attribute's default.
   @schedule_fields [:max_scheduled_runs]
 
+  # Async steps: the cap on the tenant's async runs in flight on one node
+  # (`Pipelines.AsyncRuns`). Never nil, as the schedules cap.
+  @async_fields [:max_async_runs]
+
   # Licensed settings this tab can move back to their free-tier defaults after
   # licensing stopped covering them: event param => {feature, settings section}.
   # The FIELDS come from `Tenant.licensed_settings_gates/0`, never from here.
@@ -186,6 +191,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       |> Map.merge(monitor_defaults)
       |> Map.merge(store_defaults)
       |> Map.merge(schedule_defaults())
+      |> Map.merge(async_defaults())
 
     socket =
       socket
@@ -979,11 +985,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
-  defp build_section_form_data("schedules", tenant, _defaults) do
-    Map.new(@schedule_fields, fn field ->
-      {to_string(field), format_pool_setting(Map.get(tenant, field))}
-    end)
-  end
+  defp build_section_form_data("schedules", tenant, _defaults),
+    do: whole_number_form_data(@schedule_fields, tenant)
+
+  defp build_section_form_data("async", tenant, _defaults),
+    do: whole_number_form_data(@async_fields, tenant)
 
   defp build_section_form_data("tree_views", tenant, _defaults) do
     Map.new(
@@ -1291,19 +1297,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
   # An empty field saves the default; text that is not a number goes to the
   # resource as typed, which refuses it.
-  defp build_section_update_params("schedules", params) do
-    defaults = schedule_defaults()
+  defp build_section_update_params("schedules", params),
+    do: whole_number_params(@schedule_fields, schedule_defaults(), params)
 
-    Map.new(@schedule_fields, fn field ->
-      value =
-        case params[to_string(field)] do
-          blank when blank in [nil, ""] -> Map.fetch!(defaults, field)
-          text -> parse_integer_field(text) || text
-        end
-
-      {field, value}
-    end)
-  end
+  defp build_section_update_params("async", params),
+    do: whole_number_params(@async_fields, async_defaults(), params)
 
   # The Tests default belongs to the testing field group but is edited here,
   # beside the other lists' defaults; the testing card no longer submits it.
@@ -1727,8 +1725,33 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp pro_only_section?(_), do: false
 
   # The schedule fields' defaults, the resource's own.
-  defp schedule_defaults,
-    do: Map.new(@schedule_fields, &{&1, ResourceInfo.attribute(Tenant, &1).default})
+  defp schedule_defaults, do: resource_defaults(@schedule_fields)
+
+  defp async_defaults, do: resource_defaults(@async_fields)
+
+  defp resource_defaults(fields),
+    do: Map.new(fields, &{&1, ResourceInfo.attribute(Tenant, &1).default})
+
+  # A card of whole numbers that are never nil (schedules, async).
+  defp whole_number_form_data(fields, tenant) do
+    Map.new(fields, fn field ->
+      {to_string(field), format_pool_setting(Map.get(tenant, field))}
+    end)
+  end
+
+  # An empty field saves the default; text that is not a number goes to the
+  # resource as typed, which refuses it.
+  defp whole_number_params(fields, defaults, params) do
+    Map.new(fields, fn field ->
+      value =
+        case params[to_string(field)] do
+          blank when blank in [nil, ""] -> Map.fetch!(defaults, field)
+          text -> parse_integer_field(text) || text
+        end
+
+      {field, value}
+    end)
+  end
 
   defp section_feature_enabled?("rate_limits"),
     do: AlterneraProxy.Licensing.feature_enabled?(:rate_limiting)

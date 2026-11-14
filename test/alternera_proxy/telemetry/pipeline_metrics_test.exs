@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricsTest do
   @exchange [:alternera_proxy, :pipelines, :exchange]
   @written [:alternera_proxy, :pipelines, :execution, :written]
   @killed [:alternera_proxy, :pipelines, :step, :killed]
+  @async [:alternera_proxy, :pipelines, :async]
 
   setup do
     PerformanceMetrics.enable()
@@ -283,6 +284,44 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricsTest do
 
       assert PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range() ++ [node: "x@y"]) ==
                []
+    end
+  end
+
+  describe "async counts" do
+    defp async(tenant_id, pipeline_id, outcome),
+      do:
+        :telemetry.execute(@async, %{count: 1}, %{
+          tenant_id: tenant_id,
+          pipeline_id: pipeline_id,
+          outcome: outcome
+        })
+
+    test "a flush writes each pipeline's runs started, refused and skipped", ctx do
+      async(ctx.tenant.id, ctx.a, :started)
+      async(ctx.tenant.id, ctx.a, :started)
+      async(ctx.tenant.id, ctx.a, :refused)
+      async(ctx.tenant.id, ctx.b, :skipped)
+      # No pipeline, no tenant or an outcome it does not know: not counted.
+      async(ctx.tenant.id, nil, :started)
+      async(nil, ctx.a, :started)
+      async(ctx.tenant.id, ctx.a, :other)
+
+      flush!()
+
+      rows = pipeline_rows(ctx.tenant.id)
+
+      assert %{async_started: 2, async_refused: 1, async_skipped: 0} = rows[ctx.a]
+      assert %{async_started: 0, async_refused: 0, async_skipped: 1, matched: 0} = rows[ctx.b]
+    end
+
+    test "a range read sums them with the live minute, and their sum as async_full", ctx do
+      async(ctx.tenant.id, ctx.a, :started)
+      async(ctx.tenant.id, ctx.a, :skipped)
+      flush!()
+      async(ctx.tenant.id, ctx.a, :refused)
+
+      assert [%{async_started: 1, async_refused: 1, async_skipped: 1, async_full: 2}] =
+               PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range())
     end
   end
 

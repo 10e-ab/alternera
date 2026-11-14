@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Editing.RenamePlan do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Refs.Ref
@@ -293,7 +294,7 @@ defmodule AlterneraProxy.Editing.RenamePlan do
     index = Walk.index(lists)
 
     for {path, step} <- Walk.steps(lists),
-        Walk.field(step, "plugin") in ["call", "for_each"],
+        Walk.field(step, "plugin") in Node.pipeline_steps(),
         Callers.calls_step?(stringify(step), targets),
         settings = Walk.fetch_settings(step),
         inputs_key = Walk.key_in(settings, "inputs"),
@@ -624,7 +625,7 @@ defmodule AlterneraProxy.Editing.RenamePlan do
       |> Enum.reject(&is_nil/1)
       |> Enum.flat_map(fn lists ->
         for {_path, step} <- Walk.steps(lists),
-            Walk.field(step, "plugin") not in ["call", "for_each"],
+            Walk.field(step, "plugin") not in Node.pipeline_steps(),
             Enum.any?(StepAnalysis.pipelines_called(stringify(step)) || [], &(&1 in targets)),
             do: Walk.step_id(step) || "a step"
       end)

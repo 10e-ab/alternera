@@ -37,8 +37,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
       typed and `on` a list, nil when not set;
       `set_guard` sets each (`AlterneraProxy.Editing.Document`).
 
-  A For each that runs its own steps stays a step (`inline_loop?/1`, its
-  settings hold `"inline" => true`) and has a list of nodes under `steps`.
+  A For each or an Async that runs its own steps stays a step
+  (`inline_loop?/1`, its settings hold `"inline" => true`) and has a list
+  of nodes under `steps`, the list `scope_key/1` names.
   Set back to a pipeline it keeps that list, parked: nothing walks it and
   `to_stored/2` leaves it out, while `to_document/2` keeps it, so the draft
   loses nothing until a save.
@@ -48,7 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   unique across the editor, so an event names a condition by its key alone.
 
   A list of nodes is named by a list key: a top-level list's name
-  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache`, `<throttle key>/throttle`, `<breaker key>/circuit_breaker`, `<for each key>/each` or a
+  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache`, `<throttle key>/throttle`, `<breaker key>/circuit_breaker`, `<for each key>/each`, `<async key>/async` or a
   catch's key. `drop` and `insert` take one.
 
   `info/2` gives every node the step id it has or will get on save
@@ -59,8 +60,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   ## Sides
 
-  The steps inside an inline For each run as a called pipeline's do, on
-  `inline_side/1` of the loop's side. Every other node's side is its
+  The steps inside an inline For each or Async run as a called
+  pipeline's do, on `Pipelines.Node.inline_side/2` of the step's kind and
+  side (`path_side/2`): a loop's on its own side, an Async's on the
+  request. Every other node's side is its
   section's (`section_side/2`): Before
   `"request"`, After `"response"`, On error `"on_error"`, and
   Implementation `"answer"` for its own steps (the request side that may
@@ -401,10 +404,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   @spec loop_mode(map(), map()) :: map()
   def loop_mode(settings, node) do
     cond do
-      Node.step_kind(node) != "for_each" ->
+      not Node.inline_scope_kind?(Node.step_kind(node)) ->
         settings
 
-      Node.inline_loop?(node) ->
+      Node.inline_scope?(node) ->
         Map.put(settings, "inline", true)
 
       is_list(Map.get(node, "parked_steps", Map.get(node, :parked_steps))) ->
@@ -416,11 +419,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   end
 
   defp with_inline_steps(step, %{"steps" => steps}, section, skipped) when is_list(steps),
-    do: Map.put(step, :steps, editor_nodes(steps, inline_side(section), skipped))
+    do: Map.put(step, :steps, editor_nodes(steps, scope_side(step, section), skipped))
 
   defp with_inline_steps(step, %{"parked_steps" => steps}, section, skipped)
        when is_list(steps),
-       do: Map.put(step, :steps, editor_nodes(steps, inline_side(section), skipped))
+       do: Map.put(step, :steps, editor_nodes(steps, scope_side(step, section), skipped))
 
   defp with_inline_steps(step, _normalized, _section, _skipped), do: step
 
@@ -1092,23 +1095,57 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     do: [{node.key <> "/" <> Atom.to_string(kind), node.steps}]
 
   def child_lists(node) do
-    if inline_loop?(node), do: [{node.key <> "/each", Map.get(node, :steps, [])}], else: []
+    if inline_loop?(node), do: [{scope_key(node), Map.get(node, :steps, [])}], else: []
   end
 
-  @doc "Whether an editor node is a For each that runs its own steps."
+  @doc """
+  The list key of the steps an inline scope holds: `<key>/each` for a
+  For each, `<key>/async` for an Async (`Pipelines.Node.inline_segment/1`).
+  """
+  @spec scope_key(node_map()) :: String.t()
+  def scope_key(%{key: key} = node), do: key <> "/" <> scope_segment(node)
+
+  @doc "The path segment of an inline scope's steps: `each` or `async`."
+  @spec scope_segment(node_map()) :: String.t()
+  def scope_segment(%{plugin: plugin}), do: Node.inline_segment(%{"type" => plugin})
+
+  @doc """
+  Whether a path or list key lies inside an inline For each or Async:
+  it has an `/each/` or `/async/` segment.
+  """
+  @spec in_scope?(String.t()) :: boolean()
+  def in_scope?(path), do: String.contains?(path, ["/each/", "/async/"])
+
+  @doc "Whether an editor node is a For each or an Async that runs its own steps."
   @spec inline_loop?(node_map()) :: boolean()
-  def inline_loop?(%{kind: :step, plugin: "for_each", settings: %{"inline" => true}}), do: true
+  def inline_loop?(%{kind: :step, plugin: plugin, settings: %{"inline" => true}}),
+    do: Node.inline_scope_kind?(plugin)
+
   def inline_loop?(_node), do: false
 
   @doc """
-  The side of the steps inside an inline For each that stands on `side`:
-  they run as a called pipeline's, on the request or the response
-  (`Pipelines.FlowCheck`), so `answer` is the request and `on_error` the
-  response.
+  The side of the steps an inline scope `node` holds, standing in a
+  section on `side` (`Pipelines.Node.inline_side/2`).
   """
-  @spec inline_side(String.t()) :: String.t()
-  def inline_side(side) when side in ["response", "on_error"], do: "response"
-  def inline_side(_side), do: "request"
+  @spec scope_side(node_map(), String.t()) :: String.t()
+  def scope_side(%{plugin: plugin}, side), do: Node.inline_side(plugin, side)
+
+  @doc """
+  The side of a node at `path` (a stored path or a list key) in a section
+  on `side`: each inline scope on the way picks the side of the steps it
+  holds (`Pipelines.Node.inline_side/2`, as `Pipelines.FlowCheck` checks
+  them). A For each's run on its own side, an Async's on the request.
+  """
+  @spec path_side(String.t(), String.t()) :: String.t()
+  def path_side(path, side) do
+    path
+    |> String.split("/")
+    |> Enum.reduce(side, fn
+      "each", side -> Node.inline_side("for_each", side)
+      "async", side -> Node.inline_side("async", side)
+      _segment, side -> side
+    end)
+  end
 
   @doc "Every list key of `sections`."
   @spec list_keys(sections()) :: [String.t()]
@@ -1253,7 +1290,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   defp only_steps(nodes), do: Enum.filter(nodes, &(&1.kind == :step))
 
-  defp loop_walk(loop), do: walk_list(Map.get(loop, :steps, []), loop.key <> "/each")
+  defp loop_walk(loop), do: walk_list(Map.get(loop, :steps, []), scope_key(loop))
 
   # The inline loops `key` lies in, outermost first.
   defp loops_around(sections, key) do
@@ -1313,7 +1350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   defp map_node_lists(node, fun) do
     if inline_loop?(node),
-      do: Map.put(node, :steps, map_list(node.key <> "/each", Map.get(node, :steps, []), fun)),
+      do: Map.put(node, :steps, map_list(scope_key(node), Map.get(node, :steps, []), fun)),
       else: node
   end
 
@@ -1725,15 +1762,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
         nil
 
       section ->
-        side = section_side(sections, section)
-        if loop_list?(sections, list_key), do: inline_side(side), else: side
+        path_side(list_key, section_side(sections, section))
     end
-  end
-
-  defp loop_list?(sections, list_key) do
-    Enum.any?(walk(sections), fn {node, _list, _index} ->
-      inline_loop?(node) and list_key in inner_list_keys(node)
-    end)
   end
 
   # ── ids and paths ───────────────────────────────────────────────────────

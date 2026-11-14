@@ -72,6 +72,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   `LoopPipeline`) asks the pipeline editor to turn the steps into a
   private pipeline.
 
+  An Async step (`AlterneraProxy.Pipelines.Constructs.Async`, `plugin` is
+  `"async"`) has the same Pipeline or Inline steps control (labelled
+  "What the step starts"), the same inputs and Make it a pipeline, no
+  `item` or `index` and no To rows: the run is detached and gives nothing
+  back. Its own fields (`<prefix>-run`), each left out of the settings at
+  its default: **Run as** (`proxy_user_id`, the granted proxy users, the
+  exchange's own when none), **Run timeout (ms)** (`run_timeout_ms`), **If
+  no run slot is free** (`when_full`: fail or skip), **At most at once**
+  (`max_parallel`) and **Record runs** (`record_runs`, a switch:
+  `toggle_record_runs`).
+
   A save error about an input (`Call: input N: …` or `For each: input N:
   …`, `Plugin.RowError`) shows at that input: in an inline row, under
   its name (`<prefix>-row-<n>-name-error`) when the name is the trouble
@@ -100,10 +111,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   require Logger
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
   alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.Constructs.Async
   alias AlterneraProxy.Pipelines.Constructs.Call
   alias AlterneraProxy.Pipelines.Constructs.ForEach
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.RowErrors
@@ -115,6 +129,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
   @input_class "alternera-input-sm w-full"
+  # An Async's own fields, by the DOM id suffix that names them.
+  @async_fields ~w(proxy-user run-timeout when-full max-parallel)
   @select_class "alternera-input-sm"
 
   @impl true
@@ -133,6 +149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
      |> assign_new(:exchange_id, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:granted_proxy_users, fn -> [] end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -153,6 +170,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     socket
     |> assign(:left_pipeline, callee_of(settings, socket))
     |> put_settings(switched(settings, mode, socket.assigns[:left_pipeline]))
+  end
+
+  # Async's Record runs, a switch: on is the default, stored as nothing.
+  def handle_event("toggle_record_runs", _params, socket) do
+    settings = settings(socket.assigns.settings)
+
+    settings =
+      if Map.get(settings, "record_runs", true),
+        do: Map.put(settings, "record_runs", false),
+        else: Map.delete(settings, "record_runs")
+
+    put_settings(socket, settings)
   end
 
   def handle_event("make_pipeline", _params, socket) do
@@ -204,11 +233,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
     on_error = "#{prefix}-on-item-error"
     max_items = "#{prefix}-max-items"
+    async_fields = Map.new(@async_fields, &{"#{prefix}-#{&1}", &1})
 
     case {Map.get(params, "_target"), Map.get(params, pipeline)} do
       # The select; a change event without `_target` is the select's too.
       {target, id} when is_binary(id) and target in [nil, [pipeline]] ->
         put_settings(socket, put_pipeline(settings, String.trim(id)))
+
+      {[name], _id} when is_map_key(async_fields, name) ->
+        field = Map.fetch!(async_fields, name)
+        put_settings(socket, put_async(settings, field, Map.get(params, name)))
 
       {[^on_error], _id} ->
         put_settings(socket, put_on_item_error(settings, Map.get(params, on_error)))
@@ -718,6 +752,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     end
   end
 
+  # An Async's own fields, each left out at its default.
+  defp put_async(settings, "proxy-user", value) do
+    case String.trim(to_string(value)) do
+      "" -> Map.delete(settings, "proxy_user_id")
+      id -> Map.put(settings, "proxy_user_id", id)
+    end
+  end
+
+  defp put_async(settings, "when-full", "skip"), do: Map.put(settings, "when_full", "skip")
+  defp put_async(settings, "when-full", _fail), do: Map.delete(settings, "when_full")
+
+  defp put_async(settings, "run-timeout", text),
+    do: put_number(settings, "run_timeout_ms", text, Async.default_run_timeout_ms())
+
+  defp put_async(settings, "max-parallel", text),
+    do: put_number(settings, "max_parallel", text, nil)
+
+  # A whole number as typed; an empty field or the default stores nothing.
+  # A number out of range, or text that is no whole number ("1.5"), is
+  # kept as typed, for the save to refuse where it shows, rather than
+  # quietly falling back to the default.
+  defp put_number(settings, key, text, default) do
+    trimmed = String.trim(to_string(text))
+
+    case Integer.parse(trimmed) do
+      _empty when trimmed == "" -> Map.delete(settings, key)
+      {^default, ""} -> Map.delete(settings, key)
+      {number, ""} -> Map.put(settings, key, number)
+      _not_whole -> Map.put(settings, key, trimmed)
+    end
+  end
+
   defp put_rows(settings, []), do: Map.delete(settings, "targets")
   defp put_rows(settings, rows), do: Map.put(settings, "targets", rows)
 
@@ -794,7 +860,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
       is_binary(selected) and
         (selected == assigns.pipeline_id or MapSet.member?(assigns.calls_back, selected))
 
-    inline? = assigns.plugin == "for_each" and inline?(settings)
+    scope? = Node.inline_scope_kind?(assigns.plugin)
+    for_each? = assigns.plugin == "for_each"
+    inline? = scope? and inline?(settings)
     hints = LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{})
 
     assigns =
@@ -808,7 +876,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         rows: rows(settings),
         side: side(settings),
         outputs: outputs(assigns),
-        for_each?: assigns.plugin == "for_each",
+        for_each?: for_each?,
+        async?: assigns.plugin == "async",
+        scope?: scope?,
         inline?: inline?,
         input_rows: inputs(settings),
         input_errors:
@@ -821,7 +891,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         source_kinds: [
           {"value", "Text or a template"} | LocationPicker.kinds("source", side(settings))
         ],
-        reserved: CallInputs.reserved_for_each(),
+        reserved: if(for_each?, do: CallInputs.reserved_for_each(), else: []),
+        proxy_users:
+          proxy_user_options(assigns.granted_proxy_users, Map.get(settings, "proxy_user_id")),
+        selected_user: Map.get(settings, "proxy_user_id"),
+        run_timeout_ms: Map.get(settings, "run_timeout_ms"),
+        default_run_timeout_ms: Async.default_run_timeout_ms(),
+        max_run_timeout_ms: Async.max_run_timeout_ms(),
+        when_full: Map.get(settings, "when_full", "fail"),
+        max_parallel: Map.get(settings, "max_parallel"),
+        record_runs?: Map.get(settings, "record_runs", true) != false,
         picker_settings: %{"source" => each(settings)},
         on_item_error: Map.get(settings, "on_item_error", "stop"),
         max_items: Map.get(settings, "max_items"),
@@ -846,15 +925,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         Configuration
       </StepFields.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
-        <p :if={!@for_each?} class="text-xs text-gray-500 dark:text-gray-300">
+        <p :if={!@scope?} class="text-xs text-gray-500 dark:text-gray-300">
           Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline may hold a Continue or Upstream step; the call skips it. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
         </p>
         <div
-          :if={@for_each?}
+          :if={@scope?}
           id={"#{@prefix}-mode"}
           class="alternera-segmented"
           role="radiogroup"
-          aria-label="What the loop runs"
+          aria-label={if(@async?, do: "What the step starts", else: "What the loop runs")}
         >
           <button
             type="button"
@@ -881,7 +960,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             Inline steps
           </button>
         </div>
-        <p :if={@inline?} class="text-xs text-gray-500 dark:text-gray-300">
+        <p :if={@async? and @inline?} class="text-xs text-gray-500 dark:text-gray-300">
+          Starts the steps below as a run of their own and goes on at once, without waiting for it. The run reads nothing from around the step but the Inputs, as <code class="font-mono">{input_example()}</code>, and has a request of its own: what it does never reaches this exchange.
+        </p>
+        <p :if={@async? and not @inline?} class="text-xs text-gray-500 dark:text-gray-300">
+          Starts the chosen pipeline as a run of its own and goes on at once, without waiting for it. The run reads the Inputs as
+          <code class="font-mono">{input_example()}</code>
+          and has a request of its own: what it does never reaches this exchange.
+        </p>
+        <p :if={@for_each? and @inline?} class="text-xs text-gray-500 dark:text-gray-300">
           Runs the steps below once for every element of an array, one after the other, and collects what each run returns. They read the element as
           <code class="font-mono">{item_example()}</code>
           and its position, from 0, as <code class="font-mono">{index_example()}</code>, and nothing else from around the loop but the Inputs. What a run changes on the message is dropped; only its result comes back.
@@ -1290,7 +1377,105 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
           </p>
         </div>
 
+        <div :if={@async?} id={"#{@prefix}-run"} class="space-y-2">
+          <div>
+            <label
+              for={"#{@prefix}-proxy-user"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              Run as
+            </label>
+            <select
+              id={"#{@prefix}-proxy-user"}
+              name={"#{@prefix}-proxy-user"}
+              phx-change="change"
+              phx-target={@myself}
+              class={[@select_class, "w-full"]}
+            >
+              <option value="">The proxy user this exchange signed in as</option>
+              {Phoenix.HTML.Form.options_for_select(@proxy_users, @selected_user)}
+            </select>
+            <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
+              An exchange no one signed in to fails the step with no_proxy_user unless a user is chosen here; the list holds the proxy users pipelines may act as.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-end gap-4">
+            <div>
+              <label
+                for={"#{@prefix}-run-timeout"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Run timeout (ms)
+              </label>
+              <input
+                id={"#{@prefix}-run-timeout"}
+                name={"#{@prefix}-run-timeout"}
+                type="number"
+                min="1"
+                max={@max_run_timeout_ms}
+                value={@run_timeout_ms}
+                placeholder={@default_run_timeout_ms}
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class="alternera-input-sm w-28"
+              />
+            </div>
+            <div>
+              <label
+                for={"#{@prefix}-when-full"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                If no run slot is free
+              </label>
+              <select
+                id={"#{@prefix}-when-full"}
+                name={"#{@prefix}-when-full"}
+                phx-change="change"
+                phx-target={@myself}
+                class={@select_class}
+              >
+                <option value="fail" selected={@when_full != "skip"}>Fail the step</option>
+                <option value="skip" selected={@when_full == "skip"}>Skip the step</option>
+              </select>
+            </div>
+            <div>
+              <label
+                for={"#{@prefix}-max-parallel"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                At most at once
+              </label>
+              <input
+                id={"#{@prefix}-max-parallel"}
+                name={"#{@prefix}-max-parallel"}
+                type="number"
+                min="1"
+                value={@max_parallel}
+                placeholder="Tenant's limit"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class="alternera-input-sm w-32"
+              />
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <.switch_button
+              id={"#{@prefix}-record-runs"}
+              checked={@record_runs?}
+              aria-label="Record runs"
+              phx-click="toggle_record_runs"
+              phx-target={@myself}
+            />
+            <span class="text-xs text-gray-700 dark:text-gray-300">
+              Record runs, as exchanges under this one
+            </span>
+          </div>
+        </div>
+
         <TargetList.list
+          :if={!@async?}
           prefix={@prefix}
           rows={@rows}
           outputs={@outputs}
@@ -1330,6 +1515,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   end
 
   defp blank_to_nil(_other), do: nil
+
+  # The granted proxy users as select options, and a stored one that is
+  # no longer granted, named so.
+  defp proxy_user_options(granted, selected) do
+    options = Enum.map(granted, &{&1.display_name || &1.id, &1.id})
+
+    if is_binary(selected) and not Enum.any?(granted, &(&1.id == selected)),
+      do: options ++ [{"Not granted: #{selected}", selected}],
+      else: options
+  end
 
   defp template_example, do: "${path}"
   defp input_example, do: "${input.<name>}"

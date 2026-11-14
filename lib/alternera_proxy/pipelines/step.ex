@@ -148,12 +148,14 @@ defmodule AlterneraProxy.Pipelines.Step do
 
   defp head(key, kind, settings), do: %{key => kind, "settings" => settings}
 
-  # What an inline For each holds; `FlowCheck` checks it as nodes.
-  defp inline_steps(step, "for_each"), do: Map.get(step, "steps", Map.get(step, :steps))
-  defp inline_steps(_step, _plugin), do: nil
+  # What an inline For each or Async holds; `FlowCheck` checks it as nodes.
+  defp inline_steps(step, kind) do
+    if Node.inline_scope_kind?(kind), do: Map.get(step, "steps", Map.get(step, :steps))
+  end
 
-  defp parked_steps(step, "for_each"), do: Map.get(step, "parked_steps")
-  defp parked_steps(_step, _plugin), do: nil
+  defp parked_steps(step, kind) do
+    if Node.inline_scope_kind?(kind), do: Map.get(step, "parked_steps")
+  end
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)

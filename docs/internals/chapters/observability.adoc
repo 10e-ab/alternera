@@ -176,6 +176,17 @@ per step across rows (`PerformanceMetrics.get_pipeline_metrics/2`, with
 the total and its split). A test run or a preview the watchdog stops is
 not proxy traffic and is not counted.
 
+Async steps (<<interception>>) add three counters to the pipeline row:
+`async_started`, the runs they started, and `async_refused` and
+`async_skipped`, the steps that found no slot free in
+`Pipelines.AsyncRuns` and failed with `async_full` or were skipped under
+`when_full: skip`. The runner emits
+`[:alternera_proxy, :pipelines, :async]` with the tenant, the pipeline
+and the outcome where each happens, so a pipeline at its cap shows on the
+Metrics tab without reading executions. The range read adds
+`async_full`, the sum of the two refusals. A dry run starts no run and
+emits nothing.
+
 A pipeline's expanded row on /pipelines (`PipelinesLive.PipelineHealth`)
 reads one pipeline's day through
 `PerformanceMetrics.get_pipeline_activity/3`: the `for_tenant_in_range`

@@ -497,7 +497,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
 
     # A node's keys, a container's, and the plugins with their settings.
     assert Enum.find(schema.node, &(&1.key == "type")).values ==
-             ~w(choice try around for_each continue upstream)
+             ~w(choice try around for_each async continue upstream)
 
     assert Enum.any?(schema.containers["choice"], &(&1.key == "branches"))
 

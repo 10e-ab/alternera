@@ -2114,6 +2114,19 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             <span class="hero-rectangle-group w-3.5 h-3.5" /> Pipeline
           </.link>
+          <%!-- The run an Async step started, an exchange of its own.
+               A literal span rather than <.icon>: a stream row. --%>
+          <.link
+            :if={row.run_exchange_id}
+            id={"#{@id}-#{row.position}-run"}
+            navigate={"/search?exchange_id=#{row.run_exchange_id}"}
+            data-no-expand
+            title={"The run this step started, exchange #{row.run_exchange_id}"}
+            aria-label="The run this step started"
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          >
+            <span class="hero-arrow-top-right-on-square w-3.5 h-3.5" /> Run
+          </.link>
           <span class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
             outcome_class(row.outcome)
@@ -2407,7 +2420,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
   # The pipeline a Call step called, as its summary records it.
   defp called_pipeline(plugin, %{} = summary)
-       when plugin in [:call, "call", :for_each, "for_each"] do
+       when plugin in [:call, "call", :for_each, "for_each", :async, "async"] do
     case detail(summary, :pipeline_id) do
       id when is_binary(id) ->
         %{
@@ -2423,6 +2436,21 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   defp called_pipeline(_plugin, _summary), do: nil
+
+  # The exchange an Async step's run is recorded under: none in a dry run,
+  # which ran in place, nor for a run not recorded or a skipped step.
+  defp run_exchange_id(plugin, %{} = summary) when plugin in [:async, "async"] do
+    if detail(summary, :dry_run) == true or detail(summary, :recorded) == false do
+      nil
+    else
+      case detail(summary, :exchange_id) do
+        id when is_binary(id) and id != "" -> id
+        _none -> nil
+      end
+    end
+  end
+
+  defp run_exchange_id(_plugin, _summary), do: nil
 
   # The row names the called pipeline in its header, so the summary does not.
   defp without_called(summary, nil), do: summary
@@ -2487,6 +2515,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     %{
       position: position,
       called: called,
+      run_exchange_id: run_exchange_id(plugin, summary),
       name: step_row_name(type, plugin),
       depth: depth(detail(step, :path)),
       section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),

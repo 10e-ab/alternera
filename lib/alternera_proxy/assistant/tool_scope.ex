@@ -110,6 +110,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # The cap on a tenant's scheduled runs: a person's call, on the
     # Settings tab, and one tool fewer in every list.
     :update_tenant_schedules,
+    # The cap on a tenant's async runs: likewise.
+    :update_tenant_async,
     # Pipeline schedules: not offered until the tool budget
     # (`Assistant.ContextBudget`) is raised for them. External MCP clients
     # have them.

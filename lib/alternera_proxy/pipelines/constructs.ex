@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Pipelines.Constructs do
     do: [
       Constructs.Call,
       Constructs.ForEach,
+      Constructs.Async,
       Constructs.Close,
       Constructs.Continue,
       Constructs.Upstream
@@ -32,12 +33,13 @@ defmodule AlterneraProxy.Pipelines.Constructs do
 
   @doc "Every construct's id."
   @spec ids() :: [String.t()]
-  def ids, do: ["call", "for_each", "close", "continue", "upstream"]
+  def ids, do: ["call", "for_each", "async", "close", "continue", "upstream"]
 
   @doc "The construct with this id, or `:error`."
   @spec fetch(term()) :: {:ok, module()} | :error
   def fetch("call"), do: {:ok, Constructs.Call}
   def fetch("for_each"), do: {:ok, Constructs.ForEach}
+  def fetch("async"), do: {:ok, Constructs.Async}
   def fetch("close"), do: {:ok, Constructs.Close}
   def fetch("continue"), do: {:ok, Constructs.Continue}
   def fetch("upstream"), do: {:ok, Constructs.Upstream}
@@ -57,6 +59,7 @@ defmodule AlterneraProxy.Pipelines.Constructs do
   @spec kind(term()) :: atom() | nil
   def kind("call"), do: :call
   def kind("for_each"), do: :for_each
+  def kind("async"), do: :async
   def kind("close"), do: :close
   def kind("continue"), do: :continue
   def kind("upstream"), do: :upstream
@@ -66,6 +69,7 @@ defmodule AlterneraProxy.Pipelines.Constructs do
   @spec kind_of(term()) :: atom() | nil
   def kind_of(Constructs.Call), do: :call
   def kind_of(Constructs.ForEach), do: :for_each
+  def kind_of(Constructs.Async), do: :async
   def kind_of(Constructs.Close), do: :close
   def kind_of(Constructs.Continue), do: :continue
   def kind_of(Constructs.Upstream), do: :upstream

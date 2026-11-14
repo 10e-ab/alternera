@@ -1030,7 +1030,8 @@ defmodule AlterneraProxy.SettingsCache do
       store_tenant_max_entries: tenant.store_tenant_max_entries,
       cache_max_body_bytes: tenant.cache_max_body_bytes,
       cache_spill_threshold_bytes: tenant.cache_spill_threshold_bytes,
-      cache_wait_ms: tenant.cache_wait_ms
+      cache_wait_ms: tenant.cache_wait_ms,
+      max_async_runs: tenant.max_async_runs
     }
   end
 

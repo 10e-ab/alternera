@@ -486,9 +486,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       |> Enum.flat_map(fn {name, nodes} ->
         nodes
         |> Node.steps_in()
-        |> Enum.filter(
-          &(Node.step_kind(&1) in ["call", "for_each"] and not Node.inline_loop?(&1))
-        )
+        |> Enum.filter(&(Node.pipeline_step?(&1) and not Node.inline_scope?(&1)))
         |> Enum.map(&{name, &1})
       end)
 
@@ -649,7 +647,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   defp text_call_values(nodes) when is_list(nodes) do
     Node.map_tree(nodes, "", fn node, _path ->
       with true <- Node.type(node) == :step,
-           true <- Node.step_kind(node) in ["call", "for_each"],
+           true <- Node.pipeline_step?(node),
            inputs when is_list(inputs) <- get_in(node, ["settings", "inputs"]) do
         put_in(node, ["settings", "inputs"], Enum.map(inputs, &text_call_value/1))
       else
@@ -671,7 +669,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
   # Every step that calls as a proxy user (Request, Anypoint MQ:
   # `PluginRegistry.proxy_user_plugin_ids/0`) names a granted proxy user
-  # of the tenant. An import
+  # of the tenant, and so does an Async step that names one (without, its
+  # run is made as the exchange's own user, `Constructs.Async`). An import
   # comes from another installation or tenant, whose users are not these:
   # its steps are kept, and fail `not_found` until edited, unless the export
   # named a user this tenant has one of (`Importer`, `proxy_user_name`).
@@ -683,7 +682,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     steps =
       for {name, nodes} <- normalized,
           step <- Node.steps_in(nodes),
-          step["plugin"] in plugins,
+          names_user?(step, plugins),
           do: {name, step}
 
     if steps == [] do
@@ -710,6 +709,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
           )
         end
       end)
+    end
+  end
+
+  defp names_user?(step, plugins) do
+    case Node.step_kind(step) do
+      # Empty is none, as `Constructs.Async` reads it.
+      "async" -> Node.settings(step)["proxy_user_id"] not in [nil, ""]
+      kind -> kind in plugins
     end
   end
 

@@ -525,9 +525,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     end
   end
 
-  defp called_pipeline(plugin, %{"pipeline_id" => id})
-       when plugin in ["call", "for_each"] and is_binary(id),
-       do: id
+  defp called_pipeline(plugin, %{"pipeline_id" => id}) when is_binary(id),
+    do: if(plugin in Node.pipeline_steps(), do: id)
 
   defp called_pipeline(_plugin, _settings), do: nil
 
@@ -605,9 +604,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   # A list the editor parked (`parked_steps`) goes at the save: no lane for it.
   defp inline_lanes(node, path) do
-    if Node.inline_loop?(node),
-      do: [lane("Each element", nil, field(node, :steps), "#{path}/each")],
+    if Node.inline_scope?(node),
+      do: [
+        lane(inline_label(node), nil, field(node, :steps), "#{path}/#{Node.inline_segment(node)}")
+      ],
       else: []
+  end
+
+  defp inline_label(node) do
+    if Node.step_kind(node) == "async", do: "Started", else: "Each element"
   end
 
   defp pivot_lane(true), do: :pivot_lane

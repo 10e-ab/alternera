@@ -12,9 +12,16 @@ defmodule AlterneraProxy.Pipelines.Node do
 
     * `for_each` — `"settings"` (`Constructs.ForEach`), and `"steps"` when
       it runs steps of its own (an inline pipeline, under the path segment
-      `each`) instead of calling a pipeline; `without_inline/1` and
-      `inline_loops/1` are how a check keeps that pipeline's scope apart;
+      `each`) instead of calling a pipeline;
+    * `async` — `"settings"` (`Constructs.Async`): a pipeline started
+      in an exchange of its own that the exchange does not wait for, or
+      `"steps"` of its own (under the path segment `async`);
     * `continue` and `upstream` — the pivots, with no settings.
+
+  A For each or an Async that holds its steps is an inline scope
+  (`inline_scope?/1`): its steps are a pipeline of their own, inside the
+  pipeline. `without_inline/1` and `inline_scopes/1` are how a check keeps
+  that pipeline apart.
 
   `step_kind/1` is a step's kind whichever way it is stored: the id
   `Pipelines.StepKinds` looks up. `settings/1` is its settings.
@@ -56,7 +63,8 @@ defmodule AlterneraProxy.Pipelines.Node do
   each list down to it, with the list named where a container has more
   than one: `branch:<i>` and `otherwise` in a choice, `try` (the body) and
   `catch:<i>` in a try, `cache` in a Response cache, `throttle` and
-  `circuit_breaker` in theirs, `each` in an inline For each. `"flow/2/branch:0/1"` is the second node of
+  `circuit_breaker` in theirs, `each` in an inline For each, `async` in an inline
+  Async. `"flow/2/branch:0/1"` is the second node of
   the first branch of the choice at position 2 of the flow.
   """
 
@@ -72,7 +80,7 @@ defmodule AlterneraProxy.Pipelines.Node do
   }
 
   # The steps stored under `"type"`: the language's own.
-  @typed_steps ~w(for_each continue upstream)
+  @typed_steps ~w(for_each async continue upstream)
 
   @doc """
   `:step`, `:choice`, `:try`, `:cache`, `:throttle`, `:circuit_breaker`, or
@@ -102,14 +110,29 @@ defmodule AlterneraProxy.Pipelines.Node do
     Enum.find_value(@around_kinds, fn {plugin, of} -> if of == kind, do: plugin end)
   end
 
+  # The steps that run the pipeline their settings name in `"pipeline_id"`.
+  @pipeline_steps ~w(call for_each async)
+
   @doc ~s(The kinds of step stored under `"type"` rather than `"plugin"`.)
   @spec typed_steps() :: [String.t()]
   def typed_steps, do: @typed_steps
 
   @doc """
+  The kinds of step that run the pipeline their settings name
+  (`"pipeline_id"`): Call, For each and Async. The call graph, the delete
+  check, export, import and renames read that setting on them.
+  """
+  @spec pipeline_steps() :: [String.t()]
+  def pipeline_steps, do: @pipeline_steps
+
+  @doc "Whether `node` is a step of a kind that runs the pipeline it names (`pipeline_steps/0`)."
+  @spec pipeline_step?(t()) :: boolean()
+  def pipeline_step?(node), do: step_kind(node) in @pipeline_steps
+
+  @doc """
   A step's kind, the id `Pipelines.StepKinds` looks up: its `"plugin"`, or
-  its `"type"` for a step of the language's own (`for_each`, `continue`,
-  `upstream`). Nil for a container or anything else.
+  its `"type"` for a step of the language's own (`for_each`, `async`,
+  `continue`, `upstream`). Nil for a container or anything else.
   """
   @spec step_kind(t()) :: String.t() | nil
   def step_kind(node) when is_map(node) do
@@ -167,8 +190,8 @@ defmodule AlterneraProxy.Pipelines.Node do
   def new_step(kind, _settings, attrs) when kind in ["continue", "upstream"],
     do: Map.merge(%{"type" => kind}, attrs)
 
-  def new_step("for_each", settings, attrs),
-    do: Map.merge(%{"type" => "for_each", "settings" => settings}, attrs)
+  def new_step(kind, settings, attrs) when kind in ["for_each", "async"],
+    do: Map.merge(%{"type" => kind, "settings" => settings}, attrs)
 
   def new_step(kind, settings, attrs),
     do: Map.merge(%{"plugin" => kind, "settings" => settings}, attrs)
@@ -204,13 +227,14 @@ defmodule AlterneraProxy.Pipelines.Node do
   @doc """
   The lists a container holds, each with the path segment that names it,
   in walk order: a choice's branches then `otherwise`, a try's body then
-  its catches, a cache's steps. A step holds none.
+  its catches, a cache's steps. A step holds none, but for an inline scope's
+  steps.
   """
   @spec children(t()) :: [{String.t(), [t()]}]
   def children(node) do
     case type(node) do
       :step ->
-        if inline_loop?(node), do: [{"each", steps(node)}], else: []
+        if inline_scope?(node), do: [{inline_segment(node), steps(node)}], else: []
 
       :choice ->
         branches =
@@ -241,22 +265,63 @@ defmodule AlterneraProxy.Pipelines.Node do
     end
   end
 
-  @doc "Whether the node is a For each that holds its own steps."
-  @spec inline_loop?(t()) :: boolean()
-  def inline_loop?(node) when is_map(node),
-    do: step_kind(node) == "for_each" and is_list(get(node, :steps))
+  # The steps that may hold steps of their own, with the path segment
+  # those steps sit under.
+  @inline_segments %{"for_each" => "each", "async" => "async"}
 
-  def inline_loop?(_node), do: false
+  @doc "Whether the node is a For each or an Async that holds its own steps."
+  @spec inline_scope?(t()) :: boolean()
+  def inline_scope?(node) when is_map(node),
+    do: Map.has_key?(@inline_segments, step_kind(node)) and is_list(get(node, :steps))
+
+  def inline_scope?(_node), do: false
 
   @doc """
-  `nodes` without what their inline loops hold: the pipeline itself, as
+  The path segment an inline scope's steps sit under: `each` in a For
+  each, `async` in an Async.
+  """
+  @spec inline_segment(t()) :: String.t()
+  def inline_segment(node), do: Map.fetch!(@inline_segments, step_kind(node))
+
+  @doc """
+  The kinds of step that may hold steps of their own: For each and Async.
+  The editor, the save check, export and the runner ask this, not a list
+  of their own.
+  """
+  @spec inline_scope_kinds() :: [String.t()]
+  def inline_scope_kinds, do: ~w(for_each async)
+
+  @doc "Whether `kind` is a kind of step that may hold steps of its own."
+  @spec inline_scope_kind?(term()) :: boolean()
+  def inline_scope_kind?(kind), do: Map.has_key?(@inline_segments, kind)
+
+  @doc """
+  The side the steps of an inline scope of `kind` run on, for a scope
+  standing on `side`: an Async's on its run's own request wherever it
+  stands; a For each's as a called pipeline's on the loop's side, the
+  request for `answer` and the response for `on_error`. `side` is an atom
+  or a string, and the answer the same.
+  """
+  @spec inline_side(String.t() | nil, atom() | String.t()) :: atom() | String.t()
+  def inline_side("async", side), do: as_given(:request, side)
+
+  def inline_side(_loop, side) when side in [:response, :on_error, "response", "on_error"],
+    do: as_given(:response, side)
+
+  def inline_side(_loop, side), do: as_given(:request, side)
+
+  defp as_given(side, given) when is_binary(given), do: Atom.to_string(side)
+  defp as_given(side, _given), do: side
+
+  @doc """
+  `nodes` without what their inline scopes hold: the pipeline itself, as
   against the inline pipelines in it.
   """
   @spec without_inline([t()]) :: [t()]
   def without_inline(nodes) when is_list(nodes) do
     map_tree(nodes, "", fn
       node, _path when is_map(node) ->
-        if inline_loop?(node), do: Map.drop(node, ["steps", :steps]), else: node
+        if inline_scope?(node), do: Map.drop(node, ["steps", :steps]), else: node
 
       node, _path ->
         node
@@ -266,11 +331,11 @@ defmodule AlterneraProxy.Pipelines.Node do
   def without_inline(other), do: other
 
   @doc """
-  The For each steps of `nodes` that hold their own steps, at any depth,
-  an inline loop in another's included.
+  The inline scopes of `nodes` (`inline_scope?/1`), at any depth, one in
+  another's included.
   """
-  @spec inline_loops([t()]) :: [t()]
-  def inline_loops(nodes), do: nodes |> steps_in() |> Enum.filter(&inline_loop?/1)
+  @spec inline_scopes([t()]) :: [t()]
+  def inline_scopes(nodes), do: nodes |> steps_in() |> Enum.filter(&inline_scope?/1)
 
   @doc ~s{A path from its list and segments: `path("flow", [2, "branch:0", 1])`.}
   @spec path(String.t() | atom(), [String.t() | non_neg_integer()]) :: path()
@@ -367,8 +432,8 @@ defmodule AlterneraProxy.Pipelines.Node do
   defp map_children(node, path, fun) when is_map(node) do
     case type(node) do
       :step ->
-        if inline_loop?(node),
-          do: update(node, :steps, &map_list(&1, path, "each", fun)),
+        if inline_scope?(node),
+          do: update(node, :steps, &map_list(&1, path, inline_segment(node), fun)),
           else: node
 
       :choice ->
@@ -425,7 +490,7 @@ defmodule AlterneraProxy.Pipelines.Node do
   defp map_reduce_children(node, acc, fun) when is_map(node) do
     case type(node) do
       :step ->
-        if inline_loop?(node),
+        if inline_scope?(node),
           do: reduce_key(node, :steps, acc, &map_reduce_tree(&1, &2, fun)),
           else: {node, acc}
 

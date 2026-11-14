@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
   @moduledoc """
-  **Make it a pipeline** on a For each that holds its own steps, for the
+  **Make it a pipeline** on a For each or an Async that holds its own steps, for the
   pipeline editor (`Editor`) and the flow (`FlowStepEditor`).
 
   `create/3` saves those steps as a private pipeline of the tenant at once:
@@ -84,7 +84,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
 
   defp base_name(loop, source) do
     case String.trim(source[:name] || "") do
-      "" -> "For each #{loop["id"]}"
+      "" -> "#{if loop["type"] == "async", do: "Async", else: "For each"} #{loop["id"]}"
       name -> "#{name} #{loop["id"]}"
     end
   end

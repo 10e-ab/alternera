@@ -142,6 +142,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.Access
+  alias AlterneraProxy.Pipelines.AsyncRun
+  alias AlterneraProxy.Pipelines.AsyncRuns
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Constructs
@@ -151,6 +153,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Fill
@@ -198,6 +201,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @max_call_depth 8
   # The iterations of a For each step its record keeps, beside the failed ones.
   @for_each_recorded_items 20
+
+  # The `call_seq` of an Async step's callee run in place in a dry run.
+  @async_seq "#async"
   # How much of a spooled body a preview's step trace keeps (`traced/1`).
   @trace_body_bytes 262_144
 
@@ -222,7 +228,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
             | :responded
             | :branched
             | :caught
-            | :called,
+            | :called
+            | :started,
           required(:summary) => map(),
           required(:error) => String.t() | nil,
           optional(:id) => String.t(),
@@ -4944,6 +4951,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp call_step(%{construct: :for_each} = step, context, frame),
     do: for_each(step, context, frame)
 
+  defp call_step(%{construct: :async} = step, context, frame),
+    do: async_start(step, context, frame)
+
   defp call_step(%{construct: :close} = step, _context, frame), do: close(step, frame)
 
   defp call_step(%{construct: pivot} = step, _context, frame)
@@ -6885,6 +6895,295 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # An Async step (`Constructs.Async`): its inputs resolved here, as a For
+  # each's are, the pipeline found (an inline scope's steps, prepared as
+  # one, are on the step), a slot claimed and the run started in a
+  # task of its own (`AsyncRuns`, `AsyncRun`); the exchange goes on at
+  # once. Its outcome is `:started`, its output the run's exchange id. The
+  # step's own time is charged as any step's; the run is charged nothing.
+  # A dry run (a test run, the preview) runs the callee in place instead
+  # (`async_in_place/3`).
+  defp async_start(step, context, frame) do
+    if Map.get(context, :dry_run?) == true do
+      async_in_place(step, context, frame)
+    else
+      case async_spec(step, context, frame) do
+        {:ok, spec} -> async_started(step, frame, spec)
+        {:error, type, message} -> {:failed, step_error(step, frame, type, message), frame}
+      end
+    end
+  end
+
+  defp async_spec(step, context, frame) do
+    with {:ok, user, own?} <- async_user(step, frame),
+         {:callee, {:ok, callee}} <- {:callee, callee(step, frame, call_target(step))},
+         {:ok, values} <- async_inputs(step, context, frame) do
+      {:ok,
+       %{
+         callee: callee,
+         values: values,
+         fields: OutboundCall.context_fields(Map.put(context, :tenant_id, tenant_of(frame))),
+         proxy_user_id: user,
+         own_user?: own?,
+         timeout_ms: step.opts.run_timeout_ms,
+         record?: step.opts.record_runs?,
+         exchange_id: Uniq.UUID.uuid7(),
+         started_by: %{
+           pipeline: Map.get(frame.pipeline, :name) || pipeline_id(frame.pipeline),
+           step: Map.get(step, :id)
+         }
+       }}
+    else
+      {:callee, :error} ->
+        {:error, "not_found", "pipeline #{call_target(step)} is not enabled or does not exist"}
+
+      {:error, type, message} ->
+        {:error, type, message}
+    end
+  end
+
+  # The proxy user the step names (granted, checked on save and by the
+  # forward side), else the one the exchange signed in as, read from the
+  # request as the door gave it (`exchange/1`), which no step writes.
+  defp async_user(%{opts: %{proxy_user_id: id}}, _frame) when is_binary(id), do: {:ok, id, false}
+
+  defp async_user(_step, frame) do
+    case get_in(frame.ex, [:request, :auth_info]) do
+      %{proxy_user_id: id} when is_binary(id) and id != "" ->
+        {:ok, id, true}
+
+      _none ->
+        {:error, "no_proxy_user",
+         "the request signed in as no proxy user: name the one the run is made as (proxy_user_id)"}
+    end
+  end
+
+  # Values only: the run outlives this exchange, so a body an input read
+  # from a spooled file is read into memory, within the variable cap.
+  defp async_inputs(step, context, frame) do
+    with {:ok, values} <- callee_inputs(step, frame, context),
+         :ok <- CallInputs.check_size(values, var_bytes(tenant_of(frame))),
+         {:ok, values} <- CallInputs.read_bodies(values) do
+      {:ok, values}
+    else
+      {:error, message} -> {:error, "input_error", message}
+    end
+  end
+
+  defp async_started(step, frame, spec) do
+    key = {pipeline_id(frame.pipeline), Map.get(step, :id)}
+
+    case AsyncRuns.start(tenant_of(frame), key, step.opts.max_parallel, fn ->
+           AsyncRun.run(spec)
+         end) do
+      {:ok, _pid} ->
+        async_counted(frame, :started)
+
+        {:applied, frame, outcome(step, frame, :started, async_summary(spec), nil)}
+        |> keep_values(step, %{values: %{"exchange_id" => spec.exchange_id}})
+
+      {:full, which} ->
+        async_full(step, frame, which)
+
+      {:error, message} ->
+        {:failed, step_error(step, frame, "unavailable", message), frame}
+    end
+  end
+
+  # A dry run (a pipeline test, the preview) has no exchange to start a run
+  # in, and a test that raced its own background work would test nothing:
+  # the callee runs here, at the step, as a For each's iteration runs it
+  # (`call_pipeline/3` under a `call_seq` of its own, `iteration?`), and the
+  # exchange goes on after it. The callee sees what the live run sees: the
+  # inputs as values, no variables, and a request of its own, a GET of
+  # `AsyncRun.url/2` with no headers, in its head phase. Its steps of that
+  # phase run, an inline scope's all of them; a called pipeline's After and
+  # body steps do not. What it does to the message is dropped, and its
+  # failure is recorded under the step (`run_error` in the summary) without
+  # failing it. Its outcomes are the step's `calls`. Neither a proxy user
+  # nor a slot is needed: no call is made as anyone.
+  defp async_in_place(step, context, frame) do
+    with {:callee, {:ok, callee}} <- {:callee, callee(step, frame, call_target(step))},
+         {:ok, values} <- async_inputs(step, context, frame) do
+      calling =
+        step
+        |> Map.put(:opts, %{
+          pipeline_id: call_target(step),
+          callee: callee,
+          input_values: values,
+          targets: []
+        })
+        |> Map.put(:call_seq, @async_seq)
+
+      run_frame =
+        %{frame | outcomes: [], phase: :request, msg: async_request(step, frame), body: nil}
+        |> Map.put(:iteration?, true)
+
+      calling
+      |> call_pipeline(nil, run_frame)
+      |> async_ran(step, callee, values, frame)
+    else
+      {:callee, :error} ->
+        message = "pipeline #{call_target(step)} is not enabled or does not exist"
+        {:failed, step_error(step, frame, "not_found", message), frame}
+
+      {:error, type, message} ->
+        {:failed, step_error(step, frame, type, message), frame}
+    end
+  end
+
+  # The request a live run is made with (`AsyncRun.run/1`), as its steps
+  # would see it: a GET of the run's URL with no headers and no body, from
+  # the forward side's loopback address, signed in as the run's proxy user
+  # by the pipeline method (`ForwardCall`'s `auth_info`). Nothing of the
+  # starting request's client, sign-in or body comes along.
+  defp async_request(step, frame) do
+    url =
+      AsyncRun.url(
+        Map.get(frame.pipeline, :name) || pipeline_id(frame.pipeline),
+        Map.get(step, :id)
+      )
+
+    uri = URI.parse(url)
+    request = get_in(frame, [:ex, :request]) || frame.msg
+
+    Map.merge(request, %{
+      method: "GET",
+      url: url,
+      scheme: "http",
+      host: uri.host,
+      port: 80,
+      path: uri.path,
+      query: nil,
+      headers: %{},
+      has_body: false,
+      client_ip: AsyncRun.client_ip(),
+      auth_info: async_auth_info(step, frame)
+    })
+  end
+
+  defp async_auth_info(step, frame) do
+    signed_in = get_in(frame.ex, [:request, :auth_info]) || %{}
+
+    {user_id, name} =
+      case step.opts do
+        %{proxy_user_id: id} when is_binary(id) -> {id, nil}
+        _own -> {Map.get(signed_in, :proxy_user_id), Map.get(signed_in, :display_name)}
+      end
+
+    %{
+      method: "pipeline",
+      ip: AsyncRun.client_ip(),
+      tenant_id: tenant_of(frame),
+      proxy_user_id: user_id,
+      display_name: name
+    }
+  end
+
+  defp async_ran(result, step, callee, values, frame) do
+    {run_error, calls, sub} =
+      case result do
+        {:applied, sub, out} -> {nil, Map.get(out, :calls, []), sub}
+        {:respond, _answer, sub, out} -> {nil, Map.get(out, :calls, []), sub}
+        {:failed, error, sub} -> {error, failed_calls(sub), sub}
+      end
+
+    frame = async_done(frame, sub, step)
+    exchange_id = Uniq.UUID.uuid7()
+
+    summary =
+      %{callee: callee, exchange_id: exchange_id}
+      |> async_summary()
+      |> Map.put(:dry_run, true)
+      |> with_run_error(run_error)
+
+    out =
+      step
+      |> outcome(frame, :started, summary, nil)
+      |> Map.put(:calls, calls)
+      |> then(&if(values == %{}, do: &1, else: Map.put(&1, :inputs, values)))
+
+    keep_values({:applied, frame, out}, step, %{values: %{"exchange_id" => exchange_id}})
+  end
+
+  defp with_run_error(summary, nil), do: summary
+
+  defp with_run_error(summary, error),
+    do: Map.put(summary, :run_error, %{type: error.type, message: error.message})
+
+  # A failed call recorded its calling outcome, with what ran, in the frame.
+  defp failed_calls(sub) do
+    Enum.find_value(sub.outcomes, [], fn
+      %{calls: calls} when is_list(calls) -> calls
+      _other -> nil
+    end)
+  end
+
+  # The exchange as the run left it, without what it kept under its scope,
+  # and the step's own message, phase and last value back.
+  defp async_done(frame, sub, step) do
+    scope = "#{frame.scope}>#{Map.get(step, :path)}#{@async_seq}"
+    ex = fresh_scope(%{frame | ex: sub.ex, scope: scope}, true).ex
+
+    var_scopes =
+      Map.reject(Map.get(ex, :var_scopes) || %{}, fn {key, _vars} ->
+        key == scope or String.starts_with?(key, scope <> ">")
+      end)
+
+    %{frame | ex: Map.put(ex, :var_scopes, var_scopes)}
+  end
+
+  # An inline scope's callee carries the holding pipeline's id and name
+  # (`Runner.Prepare`): the run is of its own steps, not of a pipeline.
+  # A run not recorded (`record_runs: false`) says so: its exchange id
+  # names no row to open.
+  defp async_summary(%{callee: %{inline?: true}} = spec),
+    do: unrecorded(%{inline: true, exchange_id: spec.exchange_id}, spec)
+
+  defp async_summary(spec) do
+    unrecorded(
+      %{
+        pipeline_id: pipeline_id(spec.callee),
+        pipeline_name: Map.get(spec.callee, :name),
+        exchange_id: spec.exchange_id
+      },
+      spec
+    )
+  end
+
+  defp unrecorded(summary, %{record?: false}), do: Map.put(summary, :recorded, false)
+  defp unrecorded(summary, _spec), do: summary
+
+  defp async_full(step, frame, which) do
+    message =
+      case which do
+        :tenant -> "the tenant has #{AsyncRuns.tenant_cap(tenant_of(frame))} async runs in flight"
+        :step -> "the step has #{step.opts.max_parallel} runs in flight (max_parallel)"
+      end
+
+    case step.opts.when_full do
+      :skip ->
+        async_counted(frame, :skipped)
+
+        {:skip, frame,
+         outcome(step, frame, :skipped, %{reason: "async_full", detail: message}, nil)}
+
+      :fail ->
+        async_counted(frame, :refused)
+        {:failed, step_error(step, frame, "async_full", message), frame}
+    end
+  end
+
+  # The pipeline metrics' Async counts (`Telemetry.PerformanceMetrics`): a
+  # run started, or a step that found no slot and failed or was skipped.
+  defp async_counted(frame, outcome) do
+    :telemetry.execute([:alternera_proxy, :pipelines, :async], %{count: 1}, %{
+      tenant_id: tenant_of(frame),
+      pipeline_id: pipeline_id(frame.pipeline),
+      outcome: outcome
+    })
+  end
+
   # A For each step (`Constructs.ForEach`): the callee once per element, each
   # a call of its own (`call_seq`) as a script's `pipeline.call` is, under
   # a budget capped at the step's time. Only the exchange comes back from
@@ -7355,8 +7654,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp call_handler(step, frame) when not is_map_key(step, :construct),
     do: call_handler(with_construct(step), frame)
 
-  defp call_handler(%{construct: construct}, _frame) when construct in [:call, :for_each],
-    do: nil
+  defp call_handler(%{construct: construct}, _frame)
+       when construct in [:call, :for_each, :async],
+       do: nil
 
   defp call_handler(step, frame) do
     %{

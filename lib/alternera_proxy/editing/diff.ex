@@ -221,7 +221,7 @@ defmodule AlterneraProxy.Editing.Diff do
   defp loops(acc, wanted) do
     wanted
     |> all_nodes()
-    |> Enum.filter(&Node.inline_loop?/1)
+    |> Enum.filter(&Node.inline_scope?/1)
     |> Enum.reduce(acc, fn node, acc ->
       case Document.find(acc.doc, node["id"]) do
         %{"steps" => steps} when is_list(steps) ->
@@ -245,11 +245,11 @@ defmodule AlterneraProxy.Editing.Diff do
   defp unloops(acc, wanted) do
     wanted
     |> all_nodes()
-    |> Enum.reject(&Node.inline_loop?/1)
+    |> Enum.reject(&Node.inline_scope?/1)
     |> Enum.reduce(acc, fn node, acc ->
       current = Document.find(acc.doc, node["id"])
 
-      if current && Node.inline_loop?(current),
+      if current && Node.inline_scope?(current),
         do: step(acc, %{"type" => "drop_steps", "id" => node["id"]}),
         else: acc
     end)
@@ -559,7 +559,7 @@ defmodule AlterneraProxy.Editing.Diff do
   end
 
   defp drop_known(node, known) do
-    if Node.container?(node) or Node.inline_loop?(node) do
+    if Node.container?(node) or Node.inline_scope?(node) do
       unknown = fn
         list when is_list(list) -> Enum.reject(list, &MapSet.member?(known, Node.id(&1)))
         other -> other

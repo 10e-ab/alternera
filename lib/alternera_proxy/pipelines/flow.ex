@@ -442,9 +442,11 @@ defmodule AlterneraProxy.Pipelines.Flow do
     nodes
     |> Node.steps_in()
     |> Enum.flat_map(fn step ->
-      case {Node.step_kind(step), Node.settings(step)} do
-        {kind, %{"pipeline_id" => id}} when kind in ["call", "for_each"] and is_binary(id) ->
-          [String.trim(id)]
+      case Node.settings(step) do
+        %{"pipeline_id" => id} when is_binary(id) ->
+          if Node.pipeline_step?(step),
+            do: [String.trim(id)],
+            else: StepAnalysis.pipelines_called(step) || []
 
         _other ->
           StepAnalysis.pipelines_called(step) || []

@@ -96,6 +96,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
       "for_each" ->
         iterated(found, step, steps, prefix, calls)
 
+      "async" ->
+        started(found, step, steps, prefix, calls)
+
       "call" ->
         framed(found, step, steps, prefix, calls)
 
@@ -114,6 +117,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
     |> Enum.reduce(scripted(found, steps, path), fn {scope, run}, found ->
       walk(run, scope <> ":", calls, found)
     end)
+  end
+
+  # An Async run in place (a dry run) keeps what ran as its calls: the
+  # steps it holds at their stored paths, or a callee's in the frame.
+  defp started(found, step, steps, prefix, calls) do
+    inside = "#{Map.get(step, :path)}/async/"
+
+    {held, callee} =
+      Enum.split_with(steps, &String.starts_with?(to_string(Map.get(&1, :path)), inside))
+
+    framed(walk(held, prefix, calls, found), step, callee, prefix, calls)
   end
 
   # An iteration's own outcome stands at the For each's path: what ran in

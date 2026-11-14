@@ -76,7 +76,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
 
       passed =
         for step <- steps,
-            Node.step_kind(step) in ["call", "for_each"],
+            Node.pipeline_step?(step),
             %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
             is_binary(name),
             into: MapSet.new(),
@@ -137,6 +137,10 @@ defmodule AlterneraProxy.Pipelines.Callers do
     %{step_id: step["id"], passes: passes(step) ++ CallInputs.reserved_for_each()}
   end
 
+  defp call_site(%{"type" => "async"} = step) do
+    %{step_id: step["id"], passes: passes(step)}
+  end
+
   defp call_site(%{"plugin" => "call"} = step) do
     %{step_id: step["id"], passes: passes(step)}
   end
@@ -166,7 +170,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   end
 
   defp step_targets(step) do
-    if Node.step_kind(step) in ["call", "for_each"] do
+    if Node.pipeline_step?(step) do
       case get_in(step, ["settings", "pipeline_id"]) do
         stored when is_binary(stored) -> [String.trim(stored)]
         _other -> []
@@ -217,7 +221,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   """
   @spec calls_step?(map(), [String.t()]) :: boolean()
   def calls_step?(step, targets) do
-    if Node.step_kind(step) in ["call", "for_each"] do
+    if Node.pipeline_step?(step) do
       case get_in(step, ["settings", "pipeline_id"]) do
         stored when is_binary(stored) -> String.trim(stored) in targets
         _other -> false

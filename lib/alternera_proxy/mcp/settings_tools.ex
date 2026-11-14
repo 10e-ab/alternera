@@ -555,6 +555,24 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       end
     end
 
+    action :update_tenant_async, :map do
+      description """
+      Update the async runs limit: max_async_runs (integer, 0 to 10000,
+      default 50), the most runs the tenant's Async steps may have in
+      flight at once on one node. An Async step that finds none free fails
+      with async_full, or is skipped when its when_full is skip; 0 starts
+      none. Each node counts its own runs.
+      """
+
+      argument :max_async_runs, :integer do
+        description "Most Async step runs in flight at once on one node (0-10000)"
+      end
+
+      run fn input, context ->
+        do_update(context, input.arguments, :update_async)
+      end
+    end
+
     action :update_tenant_testing, :map do
       description """
       Update testing and auto-mock settings: test-list organization, auto-mock
@@ -702,6 +720,7 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
              :update_tenant_monitor,
              :update_tenant_store,
              :update_tenant_schedules,
+             :update_tenant_async,
              :update_tenant_connection_quota,
              :update_tenant_testing,
              :update_tenant_tree_views,

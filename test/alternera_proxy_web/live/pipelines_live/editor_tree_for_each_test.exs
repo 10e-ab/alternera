@@ -148,9 +148,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
   end
 
   test "the loop's side: a request-side body inside Before, a response one after" do
-    assert EditorTree.inline_side("request") == "request"
-    assert EditorTree.inline_side("response") == "response"
-    assert EditorTree.inline_side("on_error") == "response"
+    loop = %{plugin: "for_each"}
+    assert EditorTree.scope_side(loop, "request") == "request"
+    assert EditorTree.scope_side(loop, "response") == "response"
+    assert EditorTree.scope_side(loop, "on_error") == "response"
+  end
+
+  test "an Async's steps run on the request wherever it stands, and a scope inside keeps that" do
+    for side <- ~w(request response on_error answer) do
+      assert EditorTree.scope_side(%{plugin: "async"}, side) == "request"
+    end
+
+    assert EditorTree.path_side("after/0/async/1", "response") == "request"
+    assert EditorTree.path_side("after/0/each/1", "response") == "response"
+    assert EditorTree.path_side("after/0/async/1/each/0", "response") == "request"
+    assert EditorTree.path_side("after/0/each/1/async/0/branch:0/0", "response") == "request"
+    assert EditorTree.path_side("after/0", "response") == "response"
   end
 
   describe "Pipeline Text" do

@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   # Where each construct stands in the Add step picker: after the plugin
   # with this id, as it stood when it was a plugin.
   @placed_after %{
-    "fail" => [Constructs.Call, Constructs.ForEach],
+    "fail" => [Constructs.Call, Constructs.ForEach, Constructs.Async],
     "response_cache" => [Constructs.Close],
     "request" => [Constructs.Continue, Constructs.Upstream]
   }

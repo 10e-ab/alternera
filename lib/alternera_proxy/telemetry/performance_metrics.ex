@@ -152,11 +152,13 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   # Pipeline cost — per served exchange a pipeline
   # applied to (`Streaming.Recording`), per execution row written
   # (`Pipelines.Engine.execution_written/1`), and per step of a served
-  # exchange the watchdog killed (`Pipelines.ProxyHook`).
+  # exchange the watchdog killed (`Pipelines.ProxyHook`), and per Async
+  # step that started a run or found no slot (`Pipelines.Runner`).
   @pipeline_cost_events [
     [:alternera_proxy, :pipelines, :exchange],
     [:alternera_proxy, :pipelines, :execution, :written],
-    [:alternera_proxy, :pipelines, :step, :killed]
+    [:alternera_proxy, :pipelines, :step, :killed],
+    [:alternera_proxy, :pipelines, :async]
   ]
 
   @subscribed_events @group_a_events ++
@@ -396,6 +398,11 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   `timeouts_stopped` its split. A killed step's exchange is not in
   `matched`: its pipeline's outcomes went with the killed process.
 
+  `async_started` counts the runs its Async steps started;
+  `async_refused` and `async_skipped` the Async steps that found no slot
+  free (`Pipelines.AsyncRuns`) and failed with `async_full` or were
+  skipped (`when_full`), and `async_full` their sum.
+
   Options as `get_metrics_for_tenant/2`: `:from` (required), `:to`,
   `:include_current` (this node's live window, default true) and `:node`.
   Returns `[]` when metrics are off.
@@ -529,8 +536,12 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       response_avg: weighted_avg(rows, :response_avg, :matched),
       response_p95: max_field(rows, :response_p95),
       reductions_avg: weighted_avg(rows, :reductions_avg, :matched),
-      reductions_p95: max_field(rows, :reductions_p95)
+      reductions_p95: max_field(rows, :reductions_p95),
+      async_started: sum_field(rows, :async_started),
+      async_refused: sum_field(rows, :async_refused),
+      async_skipped: sum_field(rows, :async_skipped)
     }
+    |> then(&Map.put(&1, :async_full, &1.async_refused + &1.async_skipped))
     |> put_step_timeouts(rows)
   end
 
@@ -1487,12 +1498,16 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   # One pipeline's minute (`PipelineMetricSnapshot`): exchanges it applied
   # to and how many of its executions failed and were written, with its
   # steps' own time per side, their reductions, and its steps that ran
-  # past their timeouts (`{step_id, plugin, phase, stopped_by} => count`).
+  # past their timeouts (`{step_id, plugin, phase, stopped_by} => count`),
+  # and its Async steps' runs started, refused and skipped.
   defp new_pipeline_window do
     %{
       matched: 0,
       failed: 0,
       executions_written: 0,
+      async_started: 0,
+      async_refused: 0,
+      async_skipped: 0,
       request: %{},
       response: %{},
       reductions: %{},
@@ -2168,7 +2183,10 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       response_p95: response.p95,
       reductions_avg: reductions.avg,
       reductions_p95: reductions.p95,
-      step_timeouts: step_timeout_rows(window.step_timeouts)
+      step_timeouts: step_timeout_rows(window.step_timeouts),
+      async_started: window.async_started,
+      async_refused: window.async_refused,
+      async_skipped: window.async_skipped
     }
   end
 
@@ -3638,6 +3656,27 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
             {tenant_id, pipeline_id},
             step_timeout(meta[:step_id], meta[:plugin], meta[:phase], :killed)
           )
+
+        _none ->
+          :ok
+      end
+    end)
+  end
+
+  # An Async step that started a run, or found no slot free.
+  defp accumulate([:alternera_proxy, :pipelines, :async], m, meta) do
+    key =
+      case meta[:outcome] do
+        :started -> :async_started
+        :refused -> :async_refused
+        :skipped -> :async_skipped
+        _other -> nil
+      end
+
+    with_tenant(meta, fn tenant_id ->
+      case {meta[:pipeline_id], key} do
+        {pipeline_id, key} when is_binary(pipeline_id) and is_atom(key) and not is_nil(key) ->
+          MetricsAccumulator.count({tenant_id, pipeline_id}, key, Map.get(m, :count, 1))
 
         _none ->
           :ok

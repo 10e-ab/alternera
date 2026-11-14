@@ -1301,7 +1301,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     for pipeline <- pipelines,
         %{"settings" => %{"pipeline_id" => id} = settings} = step <- document_steps(pipeline),
-        Node.step_kind(step) in ["call", "for_each"],
+        Node.pipeline_step?(step),
         not MapSet.member?(in_file, id) do
       {pipeline["name"], id, settings["pipeline_name"]}
     end
@@ -1334,17 +1334,16 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   # A step that calls as a proxy user (Request, Anypoint MQ:
-  # `PluginRegistry.proxy_user_plugin_ids/0`) still holding a proxy user id
-  # that is not this tenant's: `remap_proxy_users/2` found no single user
-  # by the file's name.
+  # `PluginRegistry.proxy_user_plugin_ids/0`, or an Async step) still
+  # holding a proxy user id that is not this tenant's: `remap_proxy_users/2`
+  # found no single user by the file's name.
   defp unresolved_proxy_user_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
     plugins = PluginRegistry.proxy_user_plugin_ids()
 
     steps =
       for pipeline <- pipelines,
-          %{"plugin" => plugin, "settings" => %{"proxy_user_id" => id} = settings} <-
-            document_steps(pipeline),
-          plugin in plugins,
+          %{"settings" => %{"proxy_user_id" => id} = settings} = step <- document_steps(pipeline),
+          user_step?(step, plugins),
           trimmed(id) not in [nil, ""],
           do: {pipeline["name"], trimmed(id), settings["proxy_user_name"]}
 
@@ -1397,8 +1396,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp names_proxy_user?(_other), do: false
 
-  # A Request (or other proxy-user plugin's) step's `proxy_user_id` that
-  # is none of this tenant's proxy users re-pointed at its one user that pipelines may act as with the
+  # A Request (or other proxy-user plugin's) or Async step's `proxy_user_id`
+  # that is none of this tenant's proxy users re-pointed at its one user that
+  # pipelines may act as with the
   # name the export gave (`proxy_user_name`), so a pipeline moved between
   # tenants acts as the user of the same name. An id the tenant has, granted
   # or not, is kept, as is one no single user's name finds: the step fails
@@ -1410,8 +1410,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
     pipeline
     |> remap_access_users(users)
     |> each_flow(fn
-      %{"plugin" => plugin, "settings" => %{"proxy_user_name" => name} = settings} = step ->
-        case {plugin in plugins, MapSet.member?(ids, trimmed(settings["proxy_user_id"])),
+      %{"settings" => %{"proxy_user_name" => name} = settings} = step ->
+        case {user_step?(step, plugins), MapSet.member?(ids, trimmed(settings["proxy_user_id"])),
               Map.get(granted, name)} do
           {true, false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
           _ -> step
@@ -1423,6 +1423,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp remap_proxy_users(pipeline, nil), do: pipeline
+
+  # The steps that name the proxy user they act as: a proxy-user plugin's
+  # (`PluginRegistry.proxy_user_plugin_ids/0`) and an Async step.
+  defp user_step?(step, plugins) do
+    kind = Node.step_kind(step)
+    kind == "async" or kind in plugins
+  end
 
   # An access block's proxy user id that is none of this tenant's re-pointed
   # at the one proxy user with the name the export gave it, so a block moved
@@ -2932,7 +2939,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   def remap_calls(data, targets), do: each_flow(data, &remap_call(&1, targets))
 
   defp remap_call(%{"settings" => %{"pipeline_id" => id} = settings} = step, targets) do
-    if Node.step_kind(step) in ["call", "for_each"],
+    if Node.pipeline_step?(step),
       do: remap_call_to(step, id, settings, targets),
       else: step
   end
@@ -3019,7 +3026,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     |> Enum.flat_map(&Node.steps_in(List.wrap(&1)))
     |> Enum.flat_map(fn
       %{"settings" => %{"pipeline_id" => id}} = step ->
-        if Node.step_kind(step) in ["call", "for_each"], do: [id], else: []
+        if Node.pipeline_step?(step), do: [id], else: []
 
       _ ->
         []
@@ -3098,6 +3105,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:update_monitor, settings["monitor"]},
       {:update_store, settings["store"]},
       {:update_schedules, settings["schedules"]},
+      {:update_async, settings["async"]},
       {:update_testing, settings["testing"]},
       {:update_tree_views, settings["tree_views"]},
       {:update_reverse_proxy, settings["reverse_proxy"]}

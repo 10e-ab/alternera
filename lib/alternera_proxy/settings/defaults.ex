@@ -568,6 +568,9 @@ defmodule AlterneraProxy.Settings.Defaults do
   @doc "Default time a request waits for another filling the same cache entry, in ms"
   def cache_wait_ms, do: 5_000
 
+  @doc "Default most runs a tenant's Async steps have in flight at once on one node"
+  def max_async_runs, do: 50
+
   # Body storage defaults
 
   @doc "Body size threshold for inline DB storage vs file storage (bytes)"

@@ -727,6 +727,24 @@ from their next save or switch. 0 lets no schedule be switched on. An
 empty field saves the default.
 Fields: [Pipeline schedules](reference-settings.md#pipeline-schedules).
 
+## Async runs
+
+The [**Async runs**](app:/tenants/{tenant}?tenants_tab=performance) card
+on the **Performance** page caps the runs the tenant's
+[Async steps](plugin-async.md) start.
+
+| Field | Range | Default | What it bounds |
+|-------|-------|---------|----------------|
+| **Async runs in flight per node** | 0 to 10,000 | 50 | The runs of all the tenant's Async steps in flight at once on one node. |
+
+A run holds its slot until it ends or its run timeout passes. An Async
+step that finds no slot free fails with `async_full`, or is skipped when
+its **If no run slot is free** is **Skip the step**; nothing waits for a
+slot. Each node counts its own runs, so a tenant on three nodes can have
+three times as many in flight. 0 starts none. An empty field saves the
+default.
+Fields: [Async runs](reference-settings.md#async-runs).
+
 ## Connection quota
 
 `max_concurrent_connections` caps the tenant's open proxy connections;

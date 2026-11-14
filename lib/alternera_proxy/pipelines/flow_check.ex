@@ -642,7 +642,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     errors ++ on_error_errors ++ inline_step_ref_errors(lists) ++ inline_input_errors(lists)
   end
 
-  # The steps inside an inline For each read each other's outputs, as a
+  # The steps inside an inline scope read each other's outputs, as a
   # pipeline's do, and no others: what they need comes in as an input.
   defp inline_step_ref_errors(lists) do
     for {list, _loop, steps} <- inline_bodies(sections_of(lists)),
@@ -665,19 +665,33 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     errors
   end
 
-  # Inside a loop an input is one it passes, or `item` and `index`.
+  # Inside a scope an input is one it passes, or in a loop `item` and
+  # `index`.
   defp inline_input_errors(lists) do
-    for {list, loop, steps} <- inline_bodies(sections_of(lists)),
-        passed = CallInputs.reserved_for_each() ++ input_names(loop),
+    for {list, scope, steps} <- inline_bodies(sections_of(lists)),
+        passed = scope_inputs(scope) ++ input_names(scope),
         {id, names} <- CallInputs.node_refs(steps, list),
         name <- names,
         name not in passed do
       section = list |> to_string() |> String.to_existing_atom()
 
       {section,
-       "#{section_label(section)} step #{id}: reads input #{name}, which For each " <>
-         "#{Node.id(loop)} does not pass: add it to the loop's inputs"}
+       "#{section_label(section)} step #{id}: reads input #{name}, which " <>
+         "#{scope_name(scope)} does not pass: add it to #{scope_noun(scope)}'s inputs"}
     end
+  end
+
+  defp scope_inputs(scope) do
+    if Node.step_kind(scope) == "for_each", do: CallInputs.reserved_for_each(), else: []
+  end
+
+  defp scope_noun(scope),
+    do: if(Node.step_kind(scope) == "async", do: "the async step", else: "the loop")
+
+  # `For each audit` or `Async audit`, as a message names a scope.
+  defp scope_name(scope) do
+    kind = if Node.step_kind(scope) == "async", do: "Async", else: "For each"
+    "#{kind} #{Node.id(scope)}"
   end
 
   defp input_names(loop) do
@@ -850,7 +864,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       type when type in ["around", :around] ->
         check_around(stringify(node), path, ctx)
 
-      type when type in ["for_each", "continue", "upstream"] ->
+      type when type in ["for_each", "async", "continue", "upstream"] ->
         check_step(node, path, ctx)
 
       other ->
@@ -858,7 +872,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
          [
            {ctx.section,
             "#{label(node, path, ctx)}: unknown node type #{inspect(other)} " <>
-              "(choice, try, around, for_each, continue or upstream)"}
+              "(choice, try, around, for_each, async, continue or upstream)"}
          ]}
     end
   end
@@ -1500,17 +1514,17 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
            "parameter of the pipeline's path template (#{has})"}
       end
 
-    # A loop's steps run as a called pipeline's: no path values reach them.
+    # A scope's steps run as a called pipeline's: no path values reach them.
     inline =
-      for {list, loop, steps} <- inline_bodies(lists),
+      for {list, scope, steps} <- inline_bodies(lists),
           step <- Node.steps_in(steps),
           name <- PathParams.references(Map.get(step, "settings")) do
         section = list |> to_string() |> String.to_existing_atom()
 
         {section,
          "#{section_label(section)} step #{Map.get(step, "id")}: reads path.#{name}, which " <>
-           "does not reach the steps inside For each #{Node.id(loop)}: pass it to the loop " <>
-           "as an input"}
+           "does not reach the steps inside #{scope_name(scope)}: pass it to " <>
+           "#{scope_noun(scope)} as an input"}
       end
 
     outer ++ inline
@@ -1545,10 +1559,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     outer_errors ++ inline_var_errors(lists)
   end
 
-  # An inline For each's steps are a pipeline of their own: they read what
-  # they write, and what the loop's inputs pass in.
+  # An inline scope's steps are a pipeline of their own: they read what
+  # they write, and what the scope's inputs pass in.
   defp inline_var_errors(lists) do
-    for {list, loop, steps} <- inline_bodies(lists),
+    for {list, scope, steps} <- inline_bodies(lists),
         written = VarRefs.writes([Node.without_inline(steps)]),
         {id, read} <- Node.walk(Node.without_inline(steps), list, &node_var_reads/2),
         {name, row} <- read,
@@ -1557,12 +1571,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
       {section,
        "#{section_label(section)} step #{id}: #{row}reads variable #{name}, which no step inside " <>
-         "For each #{Node.id(loop)} writes: pass it to the loop as an input and read " <>
+         "#{scope_name(scope)} writes: pass it to #{scope_noun(scope)} as an input and read " <>
          "input.<name>"}
     end
   end
 
-  # Every section with what its inline loops hold taken out.
+  # Every section with what its inline scopes hold taken out.
   defp strip_inline(lists) do
     Map.new(lists, fn
       {list, nodes} when is_list(nodes) -> {list, Node.without_inline(nodes)}
@@ -1570,12 +1584,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     end)
   end
 
-  # Every inline loop of `lists` with its section and its steps.
+  # Every inline scope of `lists` with its section and its steps.
   defp inline_bodies(lists) do
     for {list, nodes} <- lists,
         is_list(nodes),
-        loop <- Node.inline_loops(nodes) do
-      {list, loop, Map.get(loop, "steps", Map.get(loop, :steps))}
+        scope <- Node.inline_scopes(nodes) do
+      {list, scope, Map.get(scope, "steps", Map.get(scope, :steps))}
     end
   end
 
@@ -1898,7 +1912,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
              ctx,
              raw,
              path,
-             ~s{must be an object with a "plugin", optional "settings", "id", "description", "enabled", "on_error" and "timeout_ms", or a "type" (for_each, continue, upstream)}
+             ~s{must be an object with a "plugin", optional "settings", "id", "description", "enabled", "on_error" and "timeout_ms", or a "type" (for_each, async, continue, upstream)}
            )
          ]}
     end
@@ -1938,30 +1952,48 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp step_keys(%{"type" => "for_each"}), do: ["steps" | @typed_step_keys]
+  defp step_keys(%{"type" => "async"}), do: ["steps" | @typed_step_keys]
   defp step_keys(%{"type" => _pivot}), do: @typed_step_keys -- ["settings"]
   defp step_keys(_step), do: @step_keys
 
+  defp step_word(%{"type" => "async"}), do: "an async"
   defp step_word(%{"type" => kind}), do: "a #{kind}"
   defp step_word(_step), do: "a step"
 
-  # A For each runs a pipeline or its own steps: having `"steps"` says it
-  # runs its own, and they are checked where they stand, in a loop of the
-  # step's side. They run as a called pipeline's do, so a pivot stands
+  # A For each or an Async runs a pipeline or its own steps: having
+  # `"steps"` says it runs its own, and they are checked where they stand,
+  # a loop's on the step's side, an Async's on the request side of the run
+  # it starts. They run as a called pipeline's do, so a pivot stands
   # nowhere in them (`pivot_errors/3`, by `slot`).
-  defp check_inline(%{"type" => "for_each"} = step, path, ctx) do
+  defp check_inline(%{"type" => type} = step, path, ctx) do
+    if Node.inline_scope_kind?(type),
+      do: check_scope(type, step, path, ctx),
+      else: {step, []}
+  end
+
+  defp check_inline(step, _path, _ctx), do: {step, []}
+
+  defp check_scope(type, step, path, ctx) do
     settings = Node.settings(step)
+    word = scope_word(type)
 
     case {Map.get(step, "steps"), Map.has_key?(settings, "pipeline_id")} do
       {[_ | _] = list, false} ->
-        inner = Map.merge(ctx, %{slot: :nested, side: inline_side(ctx.side), loop?: true})
-        {steps, errors} = check_list(list, path, "each", inner)
+        inner =
+          Map.merge(ctx, %{
+            slot: :nested,
+            side: Node.inline_side(type, ctx.side),
+            inline_scope: word
+          })
+
+        {steps, errors} = check_list(list, path, Node.inline_segment(step), inner)
         {Map.put(step, "steps", steps), errors}
 
       {[_ | _], true} ->
-        {step, [err(ctx, step, path, "a for each runs its own steps or a pipeline, not both")]}
+        {step, [err(ctx, step, path, "#{word} runs its own steps or a pipeline, not both")]}
 
       {[], _pipeline?} ->
-        {step, [err(ctx, step, path, "a for each with its own steps needs at least one step")]}
+        {step, [err(ctx, step, path, "#{word} with its own steps needs at least one step")]}
 
       {nil, true} ->
         {step, []}
@@ -1973,19 +2005,20 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
              ctx,
              step,
              path,
-             "a for each names the pipeline it runs (pipeline_id) or holds steps"
+             "#{word} names the pipeline it #{scope_verb(type)} (pipeline_id) or holds steps"
            )
          ]}
 
       {_other, _pipeline?} ->
-        {Map.delete(step, "steps"), [err(ctx, step, path, "a for each's steps must be a list")]}
+        {Map.delete(step, "steps"), [err(ctx, step, path, "#{word}'s steps must be a list")]}
     end
   end
 
-  defp check_inline(step, _path, _ctx), do: {step, []}
+  defp scope_word("for_each"), do: "a for each"
+  defp scope_word("async"), do: "an async"
 
-  defp inline_side(side) when side in [:response, :on_error], do: :response
-  defp inline_side(_side), do: :request
+  defp scope_verb("for_each"), do: "runs"
+  defp scope_verb("async"), do: "starts"
 
   defp policy_errors(step, path, ctx) do
     [
@@ -2113,13 +2146,13 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           )
         ]
 
-      Map.get(ctx, :loop?, false) ->
+      is_binary(Map.get(ctx, :inline_scope)) ->
         [
           err(
             ctx,
             step,
             path,
-            "a #{name} step cannot stand in a for each: the rest of the exchange runs once"
+            "a #{name} step cannot stand in #{ctx.inline_scope}: the rest of the exchange runs once"
           )
         ]
 

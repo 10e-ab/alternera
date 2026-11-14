@@ -395,22 +395,28 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   defp unknown_keys(node, allowed),
     do: node |> Map.keys() |> Enum.reject(&(&1 in allowed)) |> Enum.sort()
 
-  defp step_keys(%{"type" => "for_each"}, _kind), do: @typed_step_keys ++ ["steps"]
-
-  defp step_keys(%{"type" => _pivot}, _kind),
-    do: @typed_step_keys -- ["configuration", "settings"]
+  defp step_keys(%{"type" => type}, _kind) do
+    if Node.inline_scope_kind?(type),
+      do: @typed_step_keys ++ ["steps"],
+      else: @typed_step_keys -- ["configuration", "settings"]
+  end
 
   defp step_keys(_node, _plugin), do: @step_keys
 
-  # What an inline For each holds is read as any list of nodes.
-  defp read_inline(%{"type" => "for_each", "steps" => steps} = node, path, text, names)
-       when is_list(steps) do
-    {steps, found} = read_nodes(steps, path, text, names)
-    {Map.put(node, "steps", steps), found}
-  end
+  # What an inline For each or Async holds is read as any list of nodes.
+  defp read_inline(%{"type" => type, "steps" => steps} = node, path, text, names) do
+    cond do
+      not Node.inline_scope_kind?(type) ->
+        {node, []}
 
-  defp read_inline(%{"type" => "for_each", "steps" => _other} = node, path, text, _names),
-    do: {node, [error(node_line(text, node, path), "#{path}: steps must be a list.")]}
+      is_list(steps) ->
+        {steps, found} = read_nodes(steps, path, text, names)
+        {Map.put(node, "steps", steps), found}
+
+      true ->
+        {node, [error(node_line(text, node, path), "#{path}: steps must be a list.")]}
+    end
+  end
 
   defp read_inline(node, _path, _text, _names), do: {node, []}
 
@@ -470,11 +476,16 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   defp steps_of(%{} = part), do: Map.get(part, "steps")
   defp steps_of(_part), do: nil
 
-  # A Call step that names the pipeline it calls: the id of that name,
-  # when the step's id is missing or is another pipeline's. The name is
-  # the export's, not stored.
-  defp resolve_names(plugin, %{"pipeline_name" => name} = settings, names)
-       when plugin in ["call", "for_each"] do
+  # A step that names the pipeline it runs: the id of that name, when the
+  # step's id is missing or is another pipeline's. The names (and a
+  # Request's or an Async's proxy user name) are the export's, not stored.
+  defp resolve_names(plugin, settings, names) do
+    settings
+    |> resolve_pipeline_name(plugin in Node.pipeline_steps(), names)
+    |> then(&if(plugin in ["request", "async"], do: Map.delete(&1, "proxy_user_name"), else: &1))
+  end
+
+  defp resolve_pipeline_name(%{"pipeline_name" => name} = settings, true, names) do
     settings = Map.delete(settings, "pipeline_name")
 
     case Map.fetch(names, name) do
@@ -483,8 +494,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
     end
   end
 
-  defp resolve_names("request", settings, _names), do: Map.delete(settings, "proxy_user_name")
-  defp resolve_names(_plugin, settings, _names), do: settings
+  defp resolve_pipeline_name(settings, _pipeline_step?, _names), do: settings
 
   defp label(%{"id" => id}, _path) when is_binary(id), do: "Step #{id}"
   defp label(_node, path), do: path

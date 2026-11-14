@@ -1000,15 +1000,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   def inline_steps(assigns) do
     ~H"""
     <div
-      id={"#{@dom}-each"}
+      id={"#{@dom}-#{EditorTree.scope_segment(@node)}"}
       class="mt-3 pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
     >
       <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Steps</span>
       <Sections.node_list
         nodes={Map.get(@node, :steps, [])}
-        list_key={@node.key <> "/each"}
-        list_path={"#{@path}/each"}
-        section={EditorTree.inline_side(@section)}
+        list_key={EditorTree.scope_key(@node)}
+        list_path={"#{@path}/#{EditorTree.scope_segment(@node)}"}
+        section={EditorTree.scope_side(@node, @section)}
         ctx={@ctx}
         dom_prefix={@dom_prefix}
       />

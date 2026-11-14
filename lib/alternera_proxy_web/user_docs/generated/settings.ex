@@ -27,6 +27,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Settings do
     connection_quota: "Connection quota",
     store: "Pipeline store and cache",
     schedules: "Pipeline schedules",
+    async: "Async runs",
     testing: "Testing",
     tree_views: "Tree views",
     reverse_proxy: "Reverse proxy"

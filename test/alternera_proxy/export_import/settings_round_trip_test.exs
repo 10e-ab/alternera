@@ -121,6 +121,8 @@ defmodule AlterneraProxy.ExportImport.SettingsRoundTripTest do
     cache_wait_ms: 2_500,
     # schedules
     max_scheduled_runs: 7,
+    # async
+    max_async_runs: 12,
     # connection quota
     max_concurrent_connections: 321,
     # testing

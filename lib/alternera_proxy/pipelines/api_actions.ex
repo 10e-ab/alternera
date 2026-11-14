@@ -1010,6 +1010,18 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   # with no place, are refused for ("there is no response yet"). A step
   # prepared more than once (On error, for each direction) takes the first
   # preparation its plugin accepts.
+  # The prepared steps of a pipeline and of its inline scopes (a For each's
+  # or an Async's own steps, prepared as a callee on the step's opts), at
+  # any depth: a stub may answer a step inside one.
+  defp with_inline_steps(prepared) do
+    prepared
+    |> Runner.steps()
+    |> Enum.flat_map(fn
+      %{opts: %{callee: %{inline?: true} = callee}} = step -> [step | with_inline_steps(callee)]
+      step -> [step]
+    end)
+  end
+
   defp step_opts(module, pipeline, step_id) do
     prepared =
       pipeline
@@ -1018,7 +1030,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         pipeline_id: Map.get(pipeline, :id),
         tenant_id: Map.get(pipeline, :tenant_id)
       })
-      |> Runner.steps()
+      |> with_inline_steps()
       |> Enum.filter(&(&1.id == step_id and &1.module == module))
 
     case Enum.find(prepared, &is_nil(&1.error)) || List.first(prepared) do

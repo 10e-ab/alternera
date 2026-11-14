@@ -803,6 +803,53 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
 
   def fetch_granted_proxy_user(_tenant_id, _proxy_user_id), do: {:error, :not_found}
 
+  @doc """
+  The proxy user `proxy_user_id` when it belongs to `tenant_id` and is
+  active, in an enabled tenant, granted to pipelines or not: `{:ok, user}`.
+  Only for a call made as the user an exchange itself signed in as (an
+  Async step's run, `Proxy.ForwardCall`'s `:as_own_user`), whose id comes
+  from that exchange and never from a setting; a pipeline that chooses a
+  user to act as uses `fetch_granted_proxy_user/2`. Anything else, a failed
+  read included (logged), is `{:error, :not_found}`.
+  """
+  @spec fetch_active_proxy_user(binary() | nil, binary() | nil) ::
+          {:ok, t()} | {:error, :not_found}
+  def fetch_active_proxy_user(tenant_id, proxy_user_id)
+      when is_binary(tenant_id) and is_binary(proxy_user_id) do
+    __MODULE__
+    |> Ash.Query.filter(
+      id == ^proxy_user_id and tenant_id == ^tenant_id and active == true and
+        tenant.disabled == false
+    )
+    |> Ash.Query.limit(1)
+    |> Ash.read(actor: AlterneraProxy.SystemActor.new())
+    |> case do
+      {:ok, [user | _]} ->
+        {:ok, user}
+
+      {:ok, []} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read proxy user #{proxy_user_id} (tenant #{tenant_id}), " <>
+            "refusing: #{inspect(error)}"
+        )
+
+        {:error, :not_found}
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Could not read proxy user #{inspect(proxy_user_id)} " <>
+          "(tenant #{inspect(tenant_id)}), refusing: #{Exception.message(error)}"
+      )
+
+      {:error, :not_found}
+  end
+
+  def fetch_active_proxy_user(_tenant_id, _proxy_user_id), do: {:error, :not_found}
+
   @usage_window_hours 24
 
   # Per-user usage over the last @usage_window_hours, in record order. Both

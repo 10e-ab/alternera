@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
       end
 
     case String.split(local, "/") do
-      ["before" | rest] -> not Enum.any?(rest, &(&1 in ["each", "cache"]))
+      ["before" | rest] -> not Enum.any?(rest, &(&1 in ["each", "async", "cache"]))
       _elsewhere -> false
     end
   end

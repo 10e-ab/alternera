@@ -80,14 +80,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     {"plugin", "The plugin the step runs, or the plugin an around container runs its steps in.",
      nil},
     {"type", "A container, or a step of the language itself, instead of a plugin's step.",
-     ~w(choice try around for_each continue upstream)},
+     ~w(choice try around for_each async continue upstream)},
     {"description", "What the step does, in words.", nil},
     {"enabled", "A disabled step, or container, is skipped.", ~w(true false)},
     {"on_error", "What a failure of the step does: fail the pipeline, or continue.",
      ~w(fail continue)},
     {"timeout_ms", "How long the step may run, in milliseconds.", nil},
     {"configuration", "The step's settings, as its plugin takes them.", nil},
-    {"steps", "A For each's own steps, instead of a pipeline_id in its configuration.", nil}
+    {"steps",
+     "A For each's or an Async's own steps, instead of a pipeline_id in its configuration.", nil}
   ]
   @containers %{
     "choice" => [

@@ -742,13 +742,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp branch_name(_branch), do: nil
 
-  # The steps an inline For each holds, prepared as a pipeline of their own
-  # that the step's `callee/3` finds: the loop's iterations cannot tell it
-  # from a saved one, and the marks of a called pipeline's lists are made
-  # here as `prepare/2` makes them.
+  # The steps an inline scope holds, prepared as a pipeline of their own
+  # that the step's `callee/3` finds: the loop's iterations, or the async
+  # run, cannot tell it from a saved one, and the marks of a called
+  # pipeline's lists are made here as `prepare/2` makes them. A loop's
+  # steps run in the caller's phase, on the side the loop stands on; an
+  # Async's run on its own exchange's request, wherever the step stands.
   defp with_inline_callee(%{opts: %{} = opts, error: nil} = step, node, path, ctx) do
-    if Node.inline_loop?(node) do
-      side = if ctx.direction == "response", do: :response, else: :request
+    if Node.inline_scope?(node) do
+      side = inline_side(node, ctx)
       steps = node_get(node, "steps")
       identity = quiet(ctx.identity)
 
@@ -760,7 +762,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           identity: identity
       }
 
-      {nodes, _passed} = prepare_list(steps, path, "each", inner, nothing_passed())
+      {nodes, _passed} =
+        prepare_list(steps, path, Node.inline_segment(node), inner, nothing_passed())
 
       callee =
         %{
@@ -783,6 +786,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   end
 
   defp with_inline_callee(step, _node, _path, _ctx), do: step
+
+  defp inline_side(node, ctx),
+    do:
+      Node.inline_side(
+        Node.step_kind(node),
+        if(ctx.direction == "response", do: :response, else: :request)
+      )
 
   defp prepare_try(node, path, ctx, passed) do
     {steps, passed} = prepare_list(node_get(node, "steps"), path, "try", ctx, passed)
