@@ -98,6 +98,30 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       assert SecretParts.of("validate", settings, "request", :unknown).secret == writes
     end
 
+    test "an Amazon SQS step's revealed key lands nowhere; its To rows are what it writes" do
+      settings = %{
+        "operation" => "receive",
+        "queue_url" => "https://sqs.eu-north-1.amazonaws.com/1/orders",
+        "access_key_id" => "AKIDEXAMPLE",
+        "secret_access_key" => "{{secret.TOKEN}}",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "targets" => [%{"output" => "messages", "to" => %{"in" => "vars", "name" => "m"}}]
+      }
+
+      refs = Runner.var_refs(AlterneraProxy.Plugins.Sqs, settings)
+      assert refs.secret == ["TOKEN"]
+
+      # The key is read to sign the call, a `reveal: true` field, and is
+      # written into no part of this exchange.
+      assert SecretParts.of("sqs", settings, "request", refs) == %{
+               secret: [],
+               writes: [:variables]
+             }
+
+      # A Configuration step may fill a field (`:unknown`): its To rows.
+      assert SecretParts.of("sqs", settings, "request", :unknown).secret == [:variables]
+    end
+
     test "settings whose references cannot be read count as writing a secret" do
       settings = %{"actions" => []}
       assert SecretParts.of("transform", settings, "request", :unknown).secret != []
@@ -190,6 +214,17 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
         "destination" => "orders",
         "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
         "properties" => [%{"name" => "p", "value" => "${header.x-id}"}]
+      },
+      # Its secret access key is revealed to sign the call, a child
+      # exchange, and is never sent; its other templates are plain.
+      "sqs" => %{
+        "operation" => "send",
+        "queue_url" => "https://sqs.eu-north-1.amazonaws.com/1/orders",
+        "access_key_id" => "AKIDEXAMPLE",
+        "secret_access_key" => "{{secret.TOKEN}}",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "attributes" => [%{"name" => "p", "value" => "${header.x-id}"}],
+        "targets" => [%{"output" => "message_id", "to" => %{"in" => "vars", "name" => "m"}}]
       }
     }
 
@@ -199,10 +234,15 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
           id = module.__plugin__().id
           settings = Map.fetch!(@secret_settings, id) |> Map.put("direction", direction)
 
+          # A `reveal: true` field's secret is read in-process (a signing
+          # key) and never written anywhere: it lands in no part, which
+          # `SecretParts` knows (the Amazon SQS test above).
+          revealed = for %{reveal: true, key: key} <- module.settings_schema(), do: settings[key]
+
           takes_secret? =
             function_exported?(module, :templates, 1) and
               Enum.any?(module.templates(settings), fn {text, kind} ->
-                kind == :secret and text =~ "{{secret."
+                kind == :secret and text =~ "{{secret." and text not in revealed
               end)
 
           refs = Runner.var_refs(module, settings)

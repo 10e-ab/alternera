@@ -552,6 +552,20 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     schedule: consume, then a for_each over its messages output ending in an
     ack. The token comes from the tenant's auth profile for the broker host.
     """,
+    "sqs" => """
+    settings: {"operation": "send|receive|delete|release",
+               "queue_url": "https://sqs.<region>.amazonaws.com/<account>/<queue>",
+               "proxy_user_id": "<id>", "access_key_id": "{{VAR}}",
+               "secret_access_key": "{{secret.NAME}}" (exactly one reference),
+               "region" (from an AWS queue URL when left out)}; the key pair
+    usually from a configuration step's plugins key. send takes source,
+    message_group_id, deduplication_id, delay_seconds, attributes [{name,
+    value}]; receive max_messages, wait_time_s, visibility_timeout_s,
+    when_empty (return|continue), delete (manual|immediate); delete and
+    release receipt_handle, release also visibility_timeout_s. A queue
+    consumer runs from a continuous schedule: receive, then a for_each over
+    its messages output ending in a delete of ${input.item.receipt_handle}.
+    """,
     "request" => """
     settings: {"method": "GET", "url": "https://host/path?q=${var.q}",
                "headers": [{"name": ..., "value": "<template>"}],

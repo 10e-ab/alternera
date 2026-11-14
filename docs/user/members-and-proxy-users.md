@@ -319,8 +319,9 @@ Three further switches, all off by default:
   box is offered where licensing covers the companion relay; a user that
   holds the permission shows a **Relay client address** badge in the
   list.
-- **Pipelines may act as this user** lets a pipeline's Request or
-  [Anypoint MQ](plugin-anypoint_mq.md) step call
+- **Pipelines may act as this user** lets a pipeline's Request,
+  [Anypoint MQ](plugin-anypoint_mq.md) or [Amazon SQS](plugin-sqs.md)
+  step call
   the forward side as this user: the call is authenticated, matched and
   recorded as the user's own traffic, and the user's forward-side
   pipelines and allowed hosts apply to it, so a forward-side pipeline

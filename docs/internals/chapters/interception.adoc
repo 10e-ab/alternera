@@ -4229,7 +4229,10 @@ another project) says what it writes with `writes/2`
 (`Plugin.Provisional.Analysis`, read by `StepAnalysis.writes/2`, an answer
 naming anything but a part logged and read as no answer): the second list,
 and the first too unless its `secret_references?/1` answers false and the
-references its settings hold, `Runner.var_refs/2`, name no secret. A plugin
+references its settings hold, `Runner.var_refs/2`, name no secret. A secret
+named only in a field the plugin declares `reveal: true` does not count
+(`written_secret?/2`): the step reads its value in-process, an Amazon SQS
+step's signing key, and writes it nowhere. A plugin
 that answers no `writes/2` counts every part of its direction and the
 variables in both lists. When the step runs, `Runner`'s
 `note_secret_parts/3` adds the first list when the step's scope carries

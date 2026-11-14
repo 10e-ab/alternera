@@ -126,6 +126,7 @@ group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 | Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) | none |
 | Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store | none |
 | Anypoint MQ   | `anypoint_mq`   | [Publishes](plugin-anypoint_mq.md) a message to an Anypoint MQ queue or exchange, or consumes, acknowledges or releases messages | none; its broker token needs `auth_profiles` |
+| Amazon SQS    | `sqs`           | [Sends](plugin-sqs.md) a message to an Amazon SQS queue, or receives, deletes or releases messages | none |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back | none |
 | Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines | none |
 
@@ -1215,6 +1216,7 @@ The settings that take references:
 | Respond | status, header values, body | yes | no |
 | Fail | message | yes | no |
 | Script | `tenant.var("NAME")`, `tenant.secret("NAME")` | yes | yes |
+| Amazon SQS | the queue URL, region, access key id, receipt handle, FIFO ids and attribute values; the secret access key | yes, except the secret access key | the secret access key only |
 | Conditions | match, branch and catch condition values | yes | no |
 
 A secret never goes to the client. A setting whose result certainly
@@ -1225,6 +1227,11 @@ response-side step can build the body or variable a Request step then
 sends; a step that writes the reference into the response, or copies
 text holding it toward the client, sends the reference text, which is
 all it ever had.
+
+One step reads a secret's value: an
+[Amazon SQS](plugin-sqs.md#the-queue-and-its-credentials) step's secret
+access key, exactly one `{{secret.NAME}}`, which it uses to sign its
+calls and never sends, records or outputs.
 
 **Where the value goes in.** Only the bytes the proxy writes to the
 upstream carry the value: the request head and body it forwards for the
