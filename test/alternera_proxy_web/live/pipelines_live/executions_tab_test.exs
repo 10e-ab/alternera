@@ -228,6 +228,64 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     refute has_element?(view, row.(traffic))
   end
 
+  test "Async runs have a sub-tab of their own, kept out of Traffic, a scope's run marked", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Holder", host_pattern: "q.test"})
+    starting = Ecto.UUID.generate()
+
+    traffic =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "https://q.test/orders"
+      })
+
+    run =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: Ecto.UUID.generate(),
+        original_url: "http://async.alternera/Holder/audit",
+        summary: %{
+          "async_by" => %{
+            "pipeline_id" => pipeline.id,
+            "step_id" => "audit",
+            "path" => "before/0",
+            "exchange_id" => starting
+          },
+          "steps" => []
+        }
+      })
+
+    row = &"#pipeline-executions-stream [data-row-id='#{&1.id}']"
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    assert has_element?(view, row.(traffic))
+    refute has_element?(view, row.(run))
+
+    view
+    |> element("#pipeline-executions-source button[phx-value-tab='async']")
+    |> render_click()
+
+    assert assert_patch(view) =~ "pipelines_source=async"
+    assert has_element?(view, row.(run))
+    refute has_element?(view, row.(traffic))
+    assert has_element?(view, "#pipeline-execution-async-#{run.id}", "async run")
+    refute has_element?(view, "#pipeline-execution-async-#{traffic.id}")
+
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=async")
+    assert has_element?(view, row.(run))
+
+    # Expanded, the row links to the exchange that started the run.
+    view |> element(row.(run) <> " [phx-value-id]") |> render_click()
+
+    assert view
+           |> element("#pipeline-execution-started-by-#{run.id}")
+           |> render() =~ "/search?exchange_id=#{starting}"
+  end
+
   test "an exchange ID lists that exchange's executions on either sub-tab", %{
     conn: conn,
     tenant: tenant

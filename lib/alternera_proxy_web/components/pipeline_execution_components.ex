@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Plugin.Location
@@ -368,6 +369,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               class="alternera-pill alternera-pill-gray font-mono flex-shrink-0"
             >
               rev {execution_revision(execution)}
+            </span>
+            <span
+              :if={PipelineExecution.async_run?(execution)}
+              id={"pipeline-execution-async-#{execution.id}"}
+              title={async_run_title(execution)}
+              class="alternera-pill alternera-pill-indigo flex-shrink-0"
+            >
+              async run
             </span>
           </div>
         </:col>
@@ -1017,6 +1026,16 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
+  # An inline Async scope's run (`PipelineExecution.async_by/1`): the step
+  # whose run it is and the exchange that started it.
+  defp async_run_title(execution) do
+    if PipelineExecution.async_run?(execution),
+      do: "The run of Async step #{PipelineExecution.async_field(execution, :step_id) || "?"}"
+  end
+
+  defp starting_exchange_id(execution),
+    do: PipelineExecution.async_field(execution, :exchange_id)
+
   # View Exchange / View pipeline. Rendered inside the Executions tab's
   # stream rows, so the icons are literal spans rather than <.icon> (see
   # CLAUDE.md's stream carve-out).
@@ -1038,6 +1057,18 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         class="alternera-btn alternera-btn-outline"
       >
         <span class="hero-arrow-top-right-on-square w-4 h-4 mr-2" /> View Exchange
+      </.link>
+      <%!-- An inline Async scope's run: the exchange whose step started it. --%>
+      <.link
+        :if={starting_exchange_id(@execution)}
+        id={"pipeline-execution-started-by-#{@execution.id}"}
+        navigate={"/search?exchange_id=#{starting_exchange_id(@execution)}"}
+        data-workbench-open={"exchange:#{starting_exchange_id(@execution)}"}
+        data-no-expand
+        title={async_run_title(@execution)}
+        class="alternera-btn alternera-btn-outline"
+      >
+        <span class="hero-arrow-uturn-left w-4 h-4 mr-2" /> Starting exchange
       </.link>
       <.link
         :if={loaded?(@execution.pipeline)}

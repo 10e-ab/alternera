@@ -132,13 +132,29 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   (`Pipelines.AsyncRun`): as `scheduled_caller/3`'s, it always answers,
   with what the pipeline returned, but its Call step passes `values`, the
   inputs the Async step resolved in its own exchange, as a script's call
-  passes them. `opts`: `:tenant_id`.
+  passes them. `opts`: `:tenant_id`, and `:async_by`, which an inline
+  scope's run passes: the caller carries it, so the run's execution is
+  written as one row marked as the scope's run, not as the harness's row
+  and its call's (`Engine.build_execution_records/4`,
+  `CalledExecutions`).
   """
   @spec async_caller(map(), map(), keyword()) :: map()
   def async_caller(prepared, values, opts) when is_map(values) do
     prepared
     |> scheduled_caller(%{}, opts)
     |> with_callee(prepared, values)
+    |> with_async_by(Keyword.get(opts, :async_by), prepared)
+  end
+
+  # The marked run is a row of the holding pipeline, so it carries that
+  # pipeline's revision, as the run's steps do (a failed run's row is the
+  # harness's own, `CalledExecutions`).
+  defp with_async_by(caller, nil, _prepared), do: caller
+
+  defp with_async_by(caller, %{} = async_by, prepared) do
+    caller
+    |> Map.put(:async_by, async_by)
+    |> Map.put(:revision, Map.get(prepared, :revision))
   end
 
   defp with_callee_only(%{id: @step_id, opts: %{} = opts} = step, callee),

@@ -222,6 +222,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     assert has_element?(view, "#pipeline-flow-execution-pick-#{lost.id}[disabled][title]")
   end
 
+  test "an inline Async scope's run is marked, and names the step and the exchange that started it",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    starting = exchange(tenant, "/orders", 200)
+    starter = record(tenant, pipeline, starting)
+
+    run =
+      record(tenant, pipeline, exchange(tenant, "/run", 200), %{
+        summary: %{
+          "steps" => [@step],
+          "async_by" => %{
+            "pipeline_id" => pipeline.id,
+            "step_id" => "audit",
+            "path" => "before/0",
+            "exchange_id" => starting.id
+          }
+        }
+      })
+
+    view = executions(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-execution-#{run.id}", "async run")
+    refute has_element?(view, "#pipeline-flow-execution-#{starter.id}", "async run")
+
+    pick(view, run)
+    assert has_element?(view, "#pipeline-flow-execution-async-run", "Async step")
+    assert has_element?(view, "#pipeline-flow-execution-async-run", "audit")
+
+    # The starting exchange is in the list, so its link picks it.
+    view |> element("#pipeline-flow-execution-async-run button") |> render_click()
+    assert flow(view).executions.picked == starting.id
+  end
+
   test "a click previews the exchange, which stays the preview in Configuration",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     first = exchange(tenant, "/first")

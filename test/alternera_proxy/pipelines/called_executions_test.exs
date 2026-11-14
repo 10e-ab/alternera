@@ -8,6 +8,9 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.CalledExecutions
+  alias AlterneraProxy.Pipelines.CallHarness
+  alias AlterneraProxy.Pipelines.Engine
+  alias AlterneraProxy.Pipelines.PipelineExecution
 
   @caller "11111111-1111-1111-1111-111111111111"
   @callee "22222222-2222-2222-2222-222222222222"
@@ -208,5 +211,145 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
 
     assert [%{id: @callee, execution_data: %{pipeline_revision: 3}}] =
              CalledExecutions.rows([row([entry])])
+  end
+
+  describe "an inline Async scope's run" do
+    @async_by %{pipeline_id: @caller, step_id: "audit", path: "before/0", exchange_id: "parent"}
+
+    # The run's harness: a caller of one Call step (`CallHarness`) whose
+    # callee is the holding pipeline, carrying `async_by`.
+    defp harness(scope_steps) do
+      harness_call =
+        call("implementation/0", @caller, scope_steps, %{id: CallHarness.step_id()})
+
+      [harness_call]
+      |> row()
+      |> put_in([:execution_data, :async_by], @async_by)
+      |> put_in([:execution_data, :summary, :answered_by], %{
+        pipeline_id: @caller,
+        step_id: CallHarness.step_id() <> "-answer"
+      })
+    end
+
+    test "is one row of the holding pipeline, marked async_by, holding the scope's steps" do
+      harness = harness([step("before/0/async/0")])
+
+      assert CalledExecutions.async_harness?(harness)
+      refute CalledExecutions.async_harness?(row([step("a")]))
+
+      assert [%{id: @caller, execution_data: data}] = CalledExecutions.rows([harness])
+      assert data.summary.async_by == @async_by
+      refute Map.has_key?(data.summary, :called_by)
+      refute Map.has_key?(data.summary, :answered_by)
+      refute Map.has_key?(data, :async_by)
+      assert [%{id: "before/0/async/0"}] = data.summary.steps
+    end
+
+    test "a pipeline the scope's steps call keeps its called_by row" do
+      harness = harness([call("before/0/async/0", @callee, [step("answer")])])
+
+      assert [%{execution_data: run}, %{id: @callee, execution_data: called}] =
+               CalledExecutions.rows([harness])
+
+      assert run.summary.async_by == @async_by
+      assert called.summary.called_by.step_id == "call-before/0/async/0"
+      refute Map.has_key?(called.summary, :async_by)
+    end
+
+    # A failed harness: its error, as `Runner.Error.summary/1` records it,
+    # names the harness's Call step, with the step that failed under `step`.
+    defp failed_harness(calls, failed_step) do
+      calls
+      |> row()
+      |> put_in([:execution_data, :async_by], @async_by)
+      |> put_in([:execution_data, :success], false)
+      |> put_in([:execution_data, :error_message], "step call-harness (connection): refused")
+      |> put_in([:execution_data, :summary, :error], %{
+        type: "connection",
+        message: "refused",
+        step_id: CallHarness.step_id(),
+        step: failed_step
+      })
+    end
+
+    test "a failed run holds the steps that ran and names the scope's step that failed" do
+      failed = step("before/0/async/1", "failed") |> Map.put(:error, "refused")
+
+      harness_call =
+        call("implementation/0", @caller, [step("before/0/async/0"), failed], %{
+          id: CallHarness.step_id(),
+          outcome: :failed,
+          error: "refused"
+        })
+
+      harness =
+        failed_harness([harness_call], %{"id" => "fails", "pipeline_id" => @caller})
+
+      assert [%{id: @caller, execution_data: data}] = CalledExecutions.rows([harness])
+      assert data.summary.async_by == @async_by
+      assert [%{id: "before/0/async/0"}, %{id: "before/0/async/1"}] = data.summary.steps
+      assert data.summary.error.step_id == "fails"
+      assert data.error_message == "step fails (connection): refused"
+      refute data.success
+      refute Map.has_key?(data.summary, :called_by)
+    end
+
+    test "a run whose call failed before the steps ran is the harness's row, marked" do
+      # The harness's Call step failed before calling (no callee recorded).
+      failed_call = %{
+        id: CallHarness.step_id(),
+        path: "implementation/0",
+        plugin: "call",
+        outcome: :failed,
+        error: "refused"
+      }
+
+      harness = failed_harness([failed_call], %{"id" => "fails", "pipeline_id" => @caller})
+
+      assert [%{id: @caller, execution_data: data}] = CalledExecutions.rows([harness])
+      assert data.summary.async_by == @async_by
+      assert data.summary.steps == []
+      assert data.summary.error.step_id == "fails"
+      assert data.error_message == "step fails (connection): refused"
+      refute Map.has_key?(data.summary, :answered_by)
+      refute data.success
+      refute Map.has_key?(data, :async_by)
+
+      assert [%{summary: summary, success: false}] =
+               Engine.build_execution_records(
+                 [harness],
+                 Ecto.UUID.generate(),
+                 Ecto.UUID.generate()
+               )
+
+      assert PipelineExecution.async_run?(%{summary: summary})
+    end
+
+    test "a step of a pipeline the scope called is not named as the scope's" do
+      failed_call = %{
+        id: CallHarness.step_id(),
+        path: "implementation/0",
+        plugin: "call",
+        outcome: :failed
+      }
+
+      harness = failed_harness([failed_call], %{"id" => "deep", "pipeline_id" => @callee})
+
+      assert [%{execution_data: data}] = CalledExecutions.rows([harness])
+      assert data.summary.error.step_id == CallHarness.step_id()
+      assert data.error_message == "step call-harness (connection): refused"
+    end
+
+    test "the records written for it are the marked row alone" do
+      tenant_id = Ecto.UUID.generate()
+      harness = harness([step("before/0/async/0")])
+
+      assert [%{summary: summary}] =
+               Engine.build_execution_records([harness], Ecto.UUID.generate(), tenant_id)
+
+      assert summary.async_by == @async_by
+      assert PipelineExecution.async_run?(%{summary: summary})
+      refute PipelineExecution.called?(%{summary: summary})
+    end
   end
 end

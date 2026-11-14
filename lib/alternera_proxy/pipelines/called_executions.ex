@@ -31,9 +31,23 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   starts from), and the `request` (method, URL, headers) and `context` the
   call found, which the test starts from too. Read the entries with atom
   or string keys.
+
+  An inline Async scope's run (`Pipelines.AsyncRun`) is a caller of one
+  Call step (`CallHarness`) carrying the holding pipeline's id, whose
+  execution data has `async_by`. Its harness's own call is the run: that
+  row is marked `async_by` (the holding pipeline's id, the scope step's id
+  and path, and the starting exchange's id) in place of `called_by`, and
+  the harness's row is not written (`async_harness?/1`), so the run is one
+  row of the holding pipeline holding the scope's steps, its error naming
+  the scope's step that failed. A run whose call failed before the scope's
+  steps ran has no such call entry: then the harness's row itself is
+  marked and written, with its error. The calls those steps make get
+  `called_by` rows as any do.
   """
 
+  alias AlterneraProxy.Pipelines.CallHarness
   alias AlterneraProxy.Pipelines.RecordedCalls
+  alias AlterneraProxy.Pipelines.Runner.Error
 
   @typedoc "A recorder row: a pipeline's id and its execution data."
   @type row :: %{id: term(), execution_data: map()}
@@ -46,16 +60,87 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   def rows(rows) when is_list(rows), do: Enum.flat_map(rows, &called_rows/1)
   def rows(_other), do: []
 
-  defp called_rows(%{execution_data: %{pipeline_id: caller_id} = data}) when caller_id != nil do
+  @doc """
+  Whether `row` is an inline Async scope's harness, whose run is written as
+  its call's row (`rows/1`) and not as a row of its own.
+  """
+  @spec async_harness?(row()) :: boolean()
+  def async_harness?(%{execution_data: %{async_by: %{}}}), do: true
+  def async_harness?(_row), do: false
+
+  defp called_rows(%{execution_data: %{pipeline_id: caller_id} = data} = harness)
+       when caller_id != nil do
     data
     |> Map.get(:summary, %{})
     |> field(:steps)
     |> entries()
     |> groups(to_string(caller_id))
     |> Enum.map(&row(&1, data))
+    |> with_failed_run(harness)
   end
 
   defp called_rows(_row), do: []
+
+  # A run whose call failed before the scope's steps ran (no callee
+  # found, its inputs refused) leaves no call entry to mark: the harness
+  # row itself is the run then, so a failed run is never left without a
+  # row.
+  defp with_failed_run(rows, harness) do
+    if async_harness?(harness) and not Enum.any?(rows, &async_run_row?/1),
+      do: [failed_run(harness) | rows],
+      else: rows
+  end
+
+  defp async_run_row?(%{execution_data: %{summary: %{async_by: _}}}), do: true
+  defp async_run_row?(_row), do: false
+
+  defp failed_run(%{execution_data: %{async_by: async_by} = data} = harness) do
+    summary = data |> Map.get(:summary, %{}) |> Map.put(:steps, [])
+
+    execution_data =
+      data
+      |> Map.delete(:async_by)
+      |> Map.put(:summary, summary)
+      |> as_run(async_by)
+
+    %{harness | execution_data: execution_data}
+  end
+
+  # The run's row, from the harness's call or the harness's own row: marked
+  # `async_by`, without the harness's `answered_by` (its Respond answered
+  # the run's request, not the scope's steps), and with its error naming
+  # the scope's step that failed rather than the harness's Call step.
+  defp as_run(execution_data, async_by) do
+    summary =
+      execution_data
+      |> Map.get(:summary, %{})
+      |> Map.delete(:answered_by)
+      |> Map.put(:async_by, async_by)
+      |> scope_error(async_by)
+
+    execution_data
+    |> Map.put(:summary, summary)
+    |> run_error_message()
+  end
+
+  # The harness's error names its own Call step; the step that failed is
+  # under `error.step` (`Runner.Error`). It is the scope's only when it is
+  # the holding pipeline's: a pipeline a scope step called keeps the call's.
+  defp scope_error(%{error: %{} = error} = summary, async_by) do
+    step = field(error, :step)
+
+    if is_binary(field(step, :id)) and
+         to_string(field(step, :pipeline_id)) == to_string(field(async_by, :pipeline_id)),
+       do: %{summary | error: Map.put(error, :step_id, field(step, :id))},
+       else: summary
+  end
+
+  defp scope_error(summary, _async_by), do: summary
+
+  defp run_error_message(%{summary: %{error: %{} = error}} = execution_data),
+    do: Map.put(execution_data, :error_message, Error.row_message(error))
+
+  defp run_error_message(execution_data), do: execution_data
 
   # The calls under `steps`, grouped by the calling step of the pipeline
   # that made them, in the order the steps ran, the
@@ -113,18 +198,28 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
       |> put_present(:request, field(calling, :call_request))
       |> put_present(:context, field(calling, :call_context))
 
-    %{
-      id: callee,
-      execution_data: %{
-        data
-        | pipeline_id: callee,
-          pipeline_revision: revision(held),
-          summary: summary |> Map.put(:steps, steps) |> Map.put(:called_by, called_by),
-          success: not failed?(held),
-          error_message: error_message(held)
-      }
+    execution_data = %{
+      Map.delete(data, :async_by)
+      | pipeline_id: callee,
+        pipeline_revision: revision(held),
+        summary: Map.put(summary, :steps, steps),
+        success: not failed?(held),
+        error_message: error_message(held)
     }
+
+    %{id: callee, execution_data: marked(execution_data, data, step_id, called_by)}
   end
+
+  # The harness's own call of an inline Async scope's run is the run
+  # (moduledoc); every other call is a called pipeline's.
+  defp marked(execution_data, %{async_by: %{} = async_by}, step_id, called_by) do
+    if step_id == CallHarness.step_id(),
+      do: as_run(execution_data, async_by),
+      else: put_in(execution_data, [:summary, :called_by], called_by)
+  end
+
+  defp marked(execution_data, _data, _step_id, called_by),
+    do: put_in(execution_data, [:summary, :called_by], called_by)
 
   defp failed?(entry) do
     to_string(field(entry, :outcome)) == "failed" or field(entry, :error) not in [nil, ""] or

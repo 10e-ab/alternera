@@ -195,6 +195,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
                 connected
               </.alternera_badge>
               <.alternera_badge :if={row.replay_of} color="purple">replay</.alternera_badge>
+              <.alternera_badge :if={row.async_run} color="indigo">async run</.alternera_badge>
             </span>
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
               {details_text(row)}
@@ -283,6 +284,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
             <div class="flex flex-wrap items-center gap-1.5">
               <.outcome_badge row={@row} />
               <.alternera_badge :if={@row.replay_of} color="purple">replay</.alternera_badge>
+              <.alternera_badge :if={@row.async_run} color="indigo">async run</.alternera_badge>
               <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
                 {details_text(@row)}
               </span>
@@ -304,6 +306,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
                 </button>
               <% else %>
                 Replay of {source_text(@row.replay_of, @current_user)}
+              <% end %>
+            </p>
+            <p
+              :if={@row.async_run}
+              id={"#{@id}-execution-async-run"}
+              class="text-xs text-gray-600 dark:text-gray-300"
+            >
+              The run of Async step <span class="font-mono">{@row.async_run.step_id}</span>, started by
+              <%= cond do %>
+                <% is_nil(@row.async_run.started_by) -> %>
+                  an exchange not recorded
+                <% FlowExecutions.offered?(@flow, @row.async_run.started_by) -> %>
+                  <button
+                    type="button"
+                    phx-click="flow_execution_pick"
+                    phx-value-exchange={@row.async_run.started_by}
+                    phx-target={@target}
+                    class="text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    {source_text(@row.async_run.started_by, @current_user)}
+                  </button>
+                <% true -> %>
+                  {source_text(@row.async_run.started_by, @current_user)}
               <% end %>
             </p>
             <p :if={@row.error} class="break-words text-xs text-gray-700 dark:text-gray-200">

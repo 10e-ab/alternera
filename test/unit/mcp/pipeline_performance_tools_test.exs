@@ -326,6 +326,38 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
                run(ctx, :get_pipeline_performance, %{sort: "time"})
     end
 
+    test "from the pipeline metrics, an Async scope's failed runs apart from failed", ctx do
+      front = AssistantEval.pipeline(ctx, "front")
+      at = DateTime.add(DateTime.utc_now(), -60, :second)
+
+      AlterneraProxy.Telemetry.PipelineMetricSnapshot
+      |> Ash.Changeset.for_create(:create, %{
+        pipeline_id: front.id,
+        node: to_string(Node.self()),
+        snapshot_at: at,
+        interval_seconds: 60,
+        matched: 10,
+        failed: 1,
+        executions_written: 10,
+        request_avg: 100.0,
+        request_p95: 200.0,
+        response_avg: 0.0,
+        response_p95: 0.0,
+        async_failed: 4
+      })
+      |> Ash.Changeset.force_change_attribute(
+        :id,
+        AlterneraProxy.UUIDv7TestHelper.uuid7_from_datetime(at)
+      )
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      assert {:ok, %{source: "metrics", pipelines: pipelines}} =
+               run(ctx, :get_pipeline_performance, %{})
+
+      assert %{matched: 10, failed: 1, async_failed: 4} =
+               Enum.find(pipelines, &(&1.pipeline == "front"))
+    end
+
     test "a sort it does not know is refused", ctx do
       assert {:error, error} = run(ctx, :get_pipeline_performance, %{sort: "size"})
       assert Exception.message(error) =~ "sort must be one of"

@@ -401,7 +401,10 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   `async_started` counts the runs its Async steps started;
   `async_refused` and `async_skipped` the Async steps that found no slot
   free (`Pipelines.AsyncRuns`) and failed with `async_full` or were
-  skipped (`when_full`), and `async_full` their sum.
+  skipped (`when_full`), and `async_full` their sum. `async_failed` counts
+  the runs of its inline Async scopes that failed: such a run is an
+  exchange of its own recorded as the pipeline's (`summary.async_by`), and
+  is counted apart, in neither `matched` nor `failed`.
 
   Options as `get_metrics_for_tenant/2`: `:from` (required), `:to`,
   `:include_current` (this node's live window, default true) and `:node`.
@@ -539,7 +542,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       reductions_p95: max_field(rows, :reductions_p95),
       async_started: sum_field(rows, :async_started),
       async_refused: sum_field(rows, :async_refused),
-      async_skipped: sum_field(rows, :async_skipped)
+      async_skipped: sum_field(rows, :async_skipped),
+      async_failed: sum_field(rows, :async_failed)
     }
     |> then(&Map.put(&1, :async_full, &1.async_refused + &1.async_skipped))
     |> put_step_timeouts(rows)
@@ -1499,7 +1503,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   # to and how many of its executions failed and were written, with its
   # steps' own time per side, their reductions, and its steps that ran
   # past their timeouts (`{step_id, plugin, phase, stopped_by} => count`),
-  # and its Async steps' runs started, refused and skipped.
+  # and its Async steps' runs started, refused and skipped, and its inline
+  # Async scopes' runs that failed.
   defp new_pipeline_window do
     %{
       matched: 0,
@@ -1508,6 +1513,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       async_started: 0,
       async_refused: 0,
       async_skipped: 0,
+      async_failed: 0,
       request: %{},
       response: %{},
       reductions: %{},
@@ -2186,7 +2192,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       step_timeouts: step_timeout_rows(window.step_timeouts),
       async_started: window.async_started,
       async_refused: window.async_refused,
-      async_skipped: window.async_skipped
+      async_skipped: window.async_skipped,
+      async_failed: window.async_failed
     }
   end
 
@@ -3599,14 +3606,22 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
             Map.get(meta, :pipelines, []),
           is_binary(pipeline_id) do
         scope = {tenant_id, pipeline_id}
-        MetricsAccumulator.count(scope, :matched, 1, shard)
 
-        if Map.get(cost, :failed?) == true,
-          do: MetricsAccumulator.count(scope, :failed, 1, shard)
+        # An inline Async scope's run is counted apart: a failed one as
+        # `async_failed`, and neither as a match nor in the request costs.
+        if Map.get(cost, :async?) == true do
+          if Map.get(cost, :failed?) == true,
+            do: MetricsAccumulator.count(scope, :async_failed, 1, shard)
+        else
+          MetricsAccumulator.count(scope, :matched, 1, shard)
 
-        MetricsAccumulator.histogram(scope, :request, request_us, shard)
-        MetricsAccumulator.histogram(scope, :response, response_us, shard)
-        MetricsAccumulator.histogram(scope, :reductions, Map.get(cost, :reductions, 0), shard)
+          if Map.get(cost, :failed?) == true,
+            do: MetricsAccumulator.count(scope, :failed, 1, shard)
+
+          MetricsAccumulator.histogram(scope, :request, request_us, shard)
+          MetricsAccumulator.histogram(scope, :response, response_us, shard)
+          MetricsAccumulator.histogram(scope, :reductions, Map.get(cost, :reductions, 0), shard)
+        end
 
         for %{step_id: step_id, plugin: plugin, phase: phase} <- Map.get(cost, :timeouts, []) do
           MetricsAccumulator.count(

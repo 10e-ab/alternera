@@ -2979,7 +2979,8 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
         response_avg: 800.0,
         response_p95: 950.0,
         reductions_avg: 9_400.0,
-        reductions_p95: 21_000.0
+        reductions_p95: 21_000.0,
+        async_failed: 3
       })
 
       seed_pipeline_snapshot(tenant.id, gone_id, %{matched: 5})
@@ -3005,7 +3006,10 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
             {"response-avg", "800 µs"},
             {"response-p95", "950 µs"},
             {"reductions-avg", "9.4k"},
-            {"reductions-p95", "21.0k"}
+            {"reductions-p95", "21.0k"},
+            # Its Async scopes' failed runs, apart from its 2 failed.
+            {"async-failed", "3"},
+            {"failed", "2"}
           ] do
         assert view
                |> element(

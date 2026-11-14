@@ -2762,7 +2762,8 @@ you point at it. Then:
 - **Last 24 hours**: tiles with how many exchanges the pipeline applied
   to and how many of them failed (with the share), its steps' p95 time
   on the request and the response side, and the steps that ran past
-  their timeouts, from the same figures as the
+  their timeouts, and how many runs of its Async steps' own steps failed
+  (only when some did), from the same figures as the
   [**Metrics**](app:/monitor?monitor_tab=metrics) tab, beside a bar per
   hour showing the matches, the failed part in orange on top; hover a
   bar for its hour and counts. A day without a match says "No matches
@@ -2773,7 +2774,8 @@ you point at it. Then:
   last day, with when, the method and path, **OK** or **Failed** (with
   the error), how long the pipeline took and **Open**, which opens the
   flow on its **Executions** tab previewing that exchange. **All
-  executions** opens that tab.
+  executions** opens that tab. The runs of its Async steps' own steps
+  are not listed here (a tile counts the failed ones), nor timed below.
 - **Slowest steps**: the five steps with the slowest median own time
   per execution across the newest fifty recorded executions in the day
   (a step in a **For each** adds up its passes), with their slowest time
@@ -3313,7 +3315,8 @@ heading, show two lines:
   stored · preview uses the copy from <time>** (just the first part
   without a copy). No line without a connected exchange.
 - **Last matched 12 min ago · View exchange**: the newest recorded
-  execution of this pipeline in the last day; hover the time for it in
+  execution of this pipeline in the last day, not counting a run of an
+  Async step's own steps; hover the time for it in
   full. The line ends in **exchange no longer stored** when that exchange
   is gone, and reads **No match in the last day** when there is none. It
   is based on recorded
@@ -4429,10 +4432,14 @@ with **Record pipeline executions**.
 
 **Traffic** lists the executions of requests and calls; **Scheduled**
 lists those of [schedule](pipeline-schedules.md) runs, which are
-recorded under `http://schedules.alternera/<schedule name>`. The
-filters apply to the sub-tab shown, and **Clear** leaves the sub-tab
-as it is. An exchange ID filter is the exception: it lists that
-exchange's executions on either sub-tab.
+recorded under `http://schedules.alternera/<schedule name>`; **Async
+runs** lists those of [Async](plugin-async.md) steps' runs, recorded
+under `http://async.alternera/<pipeline>/<step>`. A run of an Async
+step's own steps is one row of the pipeline that holds the step,
+marked **async run**; expanded, its **Starting exchange** opens the
+exchange whose step started it. The filters apply to the sub-tab shown,
+and **Clear** leaves the sub-tab as it is. An exchange ID filter is the
+exception: it lists that exchange's executions on any sub-tab.
 
 ### Checking that a pipeline fired
 

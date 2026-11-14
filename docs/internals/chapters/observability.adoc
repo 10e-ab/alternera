@@ -187,6 +187,14 @@ Metrics tab without reading executions. The range read adds
 `async_full`, the sum of the two refusals. A dry run starts no run and
 emits nothing.
 
+An inline scope's run is counted apart from the requests the pipeline
+matched: `ExchangeMetadata.pipeline_costs/1` flags a cost `async?` when
+the execution is marked `async_by`, and `PerformanceMetrics` counts such
+a cost only as `async_failed` when it failed, leaving it out of
+`matched`, `failed` and the time histograms, so a failing background
+run never reads as a failing request. A run of another pipeline is that
+pipeline's matched request, as before.
+
 A pipeline's expanded row on /pipelines (`PipelinesLive.PipelineHealth`)
 reads one pipeline's day through
 `PerformanceMetrics.get_pipeline_activity/3`: the `for_tenant_in_range`
@@ -199,7 +207,8 @@ totals). It answers `:disabled` when metrics are not licensed or
 collection is off, and the panel says so rather than showing stale
 counts. Beside it the panel reads the pipeline's newest 50 recorded
 executions in the day (`LastMatch.recent/4`, the same bounded read as
-the last match): the newest five are listed, and the step times in all
+the last match, both leaving out an Async scope's runs, the `async_run`
+calculation): the newest five are listed, and the step times in all
 of their `summary.steps` (an entry's `time_us` plus each later phase's,
 summed per execution, so a For each's passes count once) give each
 step's median and slowest own time. The component keeps only those rows

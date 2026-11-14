@@ -91,16 +91,24 @@ Only what differs from the default is stored.
 In a pipeline's executions, the step's row has a **Run** link to the
 exchange the run is recorded under, in [**Search**](app:/search). There
 is none when the run was not recorded, or in a test or a preview, which
-start no run. A run of the step's own steps is recorded as an execution
-of this pipeline too, so the flow's **As recorded** view of the exchange
-that started it shows what each of those steps did, read from the run,
-once it has finished. The run's execution is also listed among the
-pipeline's executions, beside the one of the exchange that started it.
+start no run. A run of the step's own steps is recorded as one execution
+of this pipeline, holding those steps, so the flow's **As recorded**
+view of the exchange that started it shows what each of them did, read
+from the run, once it has finished. That execution is marked **async
+run** in the pipeline's executions and in the
+[**Async runs**](app:/pipelines?pipelines_tab=executions&pipelines_source=async)
+sub-tab of **Executions**, which lists every Async step's runs apart
+from traffic; it names the step and links to the exchange that started
+it.
 
 The [**Metrics**](app:/monitor?monitor_tab=metrics) tab counts, per
-pipeline, the runs its Async steps started (**Async runs**) and the
-steps that found no free slot (**Async full**), so a step at its limit
-shows without reading executions.
+pipeline, the runs its Async steps started (**Async runs**), the steps
+that found no free slot (**Async full**), and the runs of its own steps
+that failed (**Async failed**), so a step at its limit or failing shows
+without reading executions. Such a run is counted apart from the
+requests the pipeline matched: a failed one never raises its
+**Failed**. The pipeline's health on
+[**Pipelines**](app:/pipelines) says how many of them failed.
 
 ## Who the run is made as
 

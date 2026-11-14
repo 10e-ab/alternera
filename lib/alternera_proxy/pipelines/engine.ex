@@ -1200,7 +1200,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
       ended = ended_error(pipeline)
 
       Map.put(pipeline, :execution_data, %{
-        execution_data
+        with_async_by(execution_data, pipeline)
         | pipeline_id: pipeline.id,
           # The saved state it ran at: the interpreted cache's entry is the
           # record, a compiled one carries the revision it was compiled at
@@ -1217,6 +1217,14 @@ defmodule AlterneraProxy.Pipelines.Engine do
     end)
   end
 
+  # An inline Async scope's run (`CallHarness.async_caller/3`): its
+  # harness says which step's run it is. Not a column: it marks the row
+  # `build_execution_records/4` writes for the run (`CalledExecutions`).
+  defp with_async_by(execution_data, %{async_by: %{} = async_by}),
+    do: Map.put(execution_data, :async_by, async_by)
+
+  defp with_async_by(execution_data, _pipeline), do: execution_data
+
   defp answered_by(%{status: :respond} = stop),
     do: %{pipeline_id: stop.handled_by || stop.pipeline_id, step_id: stop.step_id}
 
@@ -1229,8 +1237,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   defp ended_error(%{result: %{status: :error, error: %Error{} = error}}), do: error
   defp ended_error(_pipeline), do: nil
 
-  defp error_message(%Error{} = error, _failure),
-    do: "step #{error.step_id || "?"} (#{error.type}): #{error.message}"
+  defp error_message(%Error{} = error, _failure), do: Error.row_message(error)
 
   defp error_message(nil, nil), do: nil
   defp error_message(nil, failure), do: "step #{failed_step(failure)}: #{failure.error}"
@@ -1346,7 +1353,10 @@ defmodule AlterneraProxy.Pipelines.Engine do
   response header is redacted as that header in every execution that shows
   it (`StepVars.header_marks/1`), so the records of one exchange are built
   together. A pipeline without execution data is left out. Each pipeline
-  they called gets a record too, after theirs (`CalledExecutions.rows/1`).
+  they called gets a record too, after theirs (`CalledExecutions.rows/1`);
+  an inline Async scope's run is one record, its harness's call marked as
+  the scope's run (`summary.async_by`), not the harness's row and its
+  call's.
   """
   @spec build_execution_records(
           [map()],
@@ -1359,7 +1369,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
     redaction = redaction || tenant_id
     now = DateTime.utc_now()
     # The pipelines they called get rows of their own (`CalledExecutions`).
-    rows = rows ++ CalledExecutions.rows(rows)
+    # An inline Async scope's run gets one: its harness's call, marked as
+    # the scope's run, in place of the harness's row.
+    rows = Enum.reject(rows, &CalledExecutions.async_harness?/1) ++ CalledExecutions.rows(rows)
 
     marks =
       rows

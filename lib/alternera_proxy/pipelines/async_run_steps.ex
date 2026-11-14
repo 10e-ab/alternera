@@ -7,9 +7,10 @@ defmodule AlterneraProxy.Pipelines.AsyncRunSteps do
   An Async with steps of its own (`Constructs.Async`) runs them in an
   exchange of their own, so the exchange that started it records only the
   start: `outcome: started`, and in the summary `inline: true` and the
-  run's `exchange_id`. The run's exchange records an execution of the same
-  pipeline, a caller of one Call step (`CallHarness.step_id/0`) whose
-  calls are those steps at their stored paths, `<async path>/async/…`.
+  run's `exchange_id`. The run's exchange records one execution of the
+  same pipeline marked as the scope's run (`summary.async_by`,
+  `PipelineExecution.async_run?/1`), whose steps are those steps at their
+  stored paths, `<async path>/async/…`.
   `attach/3` puts them on the Async step's entry as its `calls`, as a dry
   run records them (`Runner`'s `async_in_place`), so the flow reads both
   the same way.
@@ -28,7 +29,6 @@ defmodule AlterneraProxy.Pipelines.AsyncRunSteps do
   require Ash.Query
   require Logger
 
-  alias AlterneraProxy.Pipelines.CallHarness
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.TrafficQuery
 
@@ -111,38 +111,24 @@ defmodule AlterneraProxy.Pipelines.AsyncRunSteps do
     end
   end
 
-  # The steps each run's harness Call recorded, what its Async held, by
-  # run id: one read of every run's rows, from the oldest run's id floor.
+  # The steps each run's marked row holds, what its Async held, by run
+  # id: one read of every run's rows, from the oldest run's id floor.
   defp run_steps(run_ids, actor, tenant_id) do
     floor = run_ids |> Enum.map(&TrafficQuery.id_floor_for/1) |> Enum.min()
 
     query =
       PipelineExecution
       |> Ash.Query.filter(id >= ^floor)
-      |> Ash.Query.filter(exchange_id in ^run_ids)
+      |> Ash.Query.filter(exchange_id in ^run_ids and async_run)
 
     case Ash.read(query, actor: actor, tenant: tenant_id) do
       {:ok, rows} ->
-        rows
-        |> Enum.flat_map(fn row ->
-          case harness_calls(row) do
-            nil -> []
-            held -> [{to_string(row.exchange_id), held}]
-          end
-        end)
-        |> Map.new()
+        Map.new(rows, &{to_string(&1.exchange_id), steps(&1)})
 
       {:error, error} ->
         Logger.error("Async run steps: the runs #{inspect(run_ids)} not read: #{inspect(error)}")
 
         %{}
-    end
-  end
-
-  defp harness_calls(row) do
-    case Enum.find(steps(row), &(to_string(field(&1, :id)) == CallHarness.step_id())) do
-      nil -> nil
-      harness -> calls(harness)
     end
   end
 

@@ -387,6 +387,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
   end
 
   @doc """
+  How an execution row words the failure that ended a pipeline's steps
+  (`error_message`): `step <id> (<type>): <message>`. Reads an error, or
+  its recorded summary with atom or string keys (`summary/1`).
+  """
+  @spec row_message(t() | map()) :: String.t()
+  def row_message(error) do
+    "step #{get(error, :step_id) || "?"} (#{get(error, :type)}): #{get(error, :message)}"
+  end
+
+  defp get(%{} = error, key), do: Map.get(error, key, Map.get(error, Atom.to_string(key)))
+
+  @doc """
   The error as recorded on an execution summary (atom keys, nils dropped,
   `answer` left out), with its `cause` nested one level: the cause's own
   cause is left out.

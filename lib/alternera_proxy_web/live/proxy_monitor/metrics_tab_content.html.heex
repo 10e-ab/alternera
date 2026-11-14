@@ -641,7 +641,7 @@
             <.alternera_simple_table
               id="pipelines-metrics-table"
               rows={@pipelines_view.rows}
-              min_width="min-w-[118rem]"
+              min_width="min-w-[127rem]"
               row_id={& &1.pipeline_id}
               empty_message="No pipelines match your search"
               sort_field={@pipelines_sort_field}
@@ -710,6 +710,20 @@
               >
                 <span class="tabular-nums" title={__MODULE__.pipeline_async_full_title(row)}>
                   {format_number(row.async_full)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Async failed"
+                field={:async_failed}
+                sortable={true}
+                class="w-36 flex justify-end"
+              >
+                <span
+                  class="tabular-nums"
+                  title="Runs of the pipeline's inline Async steps that failed, counted apart from Matched and Failed"
+                >
+                  {format_number(row.async_failed)}
                 </span>
               </:col>
               <:col
