@@ -51,10 +51,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   A For each step (`AlterneraProxy.Pipelines.Constructs.ForEach`, `plugin` is
   `"for_each"`) is edited here too, with the same pipeline, inputs and To
-  rows and three fields more: **Each** (`each`, a `LocationPicker` source,
+  rows and four fields more: **Each** (`each`, a `LocationPicker` source,
   which reports through `location`), **If an element fails**
-  (`on_item_error`) and **At most** (`max_items`), both left out of the
-  settings at their defaults. Its To rows have a second output, `errors`.
+  (`on_item_error`), **If there are no elements** (`on_empty`) and **At
+  most** (`max_items`), the last three left out of the settings at their
+  defaults. Its To rows have a second output, `errors`.
 
   Above the pipeline a For each has a segmented control
   (`<prefix>-mode`, `set_mode`): **Pipeline** or **Inline steps**. Inline
@@ -232,6 +233,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     settings = settings(raw)
 
     on_error = "#{prefix}-on-item-error"
+    on_empty = "#{prefix}-on-empty"
     max_items = "#{prefix}-max-items"
     async_fields = Map.new(@async_fields, &{"#{prefix}-#{&1}", &1})
 
@@ -246,6 +248,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
       {[^on_error], _id} ->
         put_settings(socket, put_on_item_error(settings, Map.get(params, on_error)))
+
+      {[^on_empty], _id} ->
+        put_settings(socket, put_on_empty(settings, Map.get(params, on_empty)))
 
       {[^max_items], _id} ->
         put_settings(socket, put_max_items(settings, Map.get(params, max_items)))
@@ -743,6 +748,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   defp put_on_item_error(settings, "collect"), do: Map.put(settings, "on_item_error", "collect")
   defp put_on_item_error(settings, _stop), do: Map.delete(settings, "on_item_error")
 
+  defp put_on_empty(settings, value) when value in ["skip", "fail"],
+    do: Map.put(settings, "on_empty", value)
+
+  defp put_on_empty(settings, _run), do: Map.delete(settings, "on_empty")
+
   # A number the plugin takes, or else nothing: the default applies and
   # save has nothing to refuse.
   defp put_max_items(settings, text) do
@@ -903,6 +913,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         record_runs?: Map.get(settings, "record_runs", true) != false,
         picker_settings: %{"source" => each(settings)},
         on_item_error: Map.get(settings, "on_item_error", "stop"),
+        on_empty: Map.get(settings, "on_empty", "run"),
         max_items: Map.get(settings, "max_items"),
         default_max_items: ForEach.default_max_items(),
         most_items: ForEach.max_items(),
@@ -1114,6 +1125,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               <option value="collect" selected={@on_item_error == "collect"}>
                 Go on and collect the errors
               </option>
+            </select>
+          </div>
+          <div>
+            <label
+              for={"#{@prefix}-on-empty"}
+              class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+            >
+              If there are no elements
+            </label>
+            <select
+              id={"#{@prefix}-on-empty"}
+              name={"#{@prefix}-on-empty"}
+              phx-change="change"
+              phx-target={@myself}
+              class={@select_class}
+            >
+              <option value="run" selected={@on_empty == "run"}>Return an empty list</option>
+              <option value="skip" selected={@on_empty == "skip"}>Skip the step</option>
+              <option value="fail" selected={@on_empty == "fail"}>Fail the step</option>
             </select>
           </div>
           <div>

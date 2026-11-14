@@ -24,6 +24,7 @@ the step. Add one to a pipeline from [**Pipelines**](app:/pipelines).
       - name: customer
         value: ${path.id}
     on_item_error: collect
+    on_empty: skip
     max_items: 200
     targets:
       - output: body
@@ -43,6 +44,17 @@ the step. Add one to a pipeline from [**Pipelines**](app:/pipelines).
   names the element; **Go on and collect the errors** (`collect`) leaves
   null in that place and adds the failure to the **Errors** output (an
   index, a type and a message).
+- **If there are no elements** (`on_empty`), for an empty array or an
+  **Each** that reads nothing (blank text and a JSON `null` count as
+  nothing), say when a queue poll brought no messages: **Return an empty list** (`run`, the default) runs nothing
+  and gives `[]` as the results; **Skip the step** (`skip`) skips it, so
+  its To rows write nothing; **Fail the step** (`fail`) fails it with
+  `no_items`. In a preview, a step that calls outside, such as a queue
+  poll, only says what it would call and gives no output, so an **Each**
+  that reads it reads nothing; the step is then skipped rather than
+  failed. Saving warns when **Each** reads a variable no step before
+  it writes, unless the step fails on no elements, so a mistyped name
+  does not pass unnoticed.
 - **At most** (`max_items`): 1 to 1000 elements, 100 when left empty; a
   longer array fails with `too_many_items` before anything runs.
 

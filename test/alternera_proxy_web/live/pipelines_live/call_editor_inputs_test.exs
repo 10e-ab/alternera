@@ -360,6 +360,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     view |> element("##{card}-pipeline") |> render_change(%{"#{card}-pipeline" => part.id})
     type_into(view, "#{card}-loc-source-address", "orders")
     type_into(view, "#{card}-on-item-error", "collect")
+    type_into(view, "#{card}-on-empty", "skip")
     type_into(view, "#{card}-max-items", "50")
     save(view, main)
 
@@ -369,7 +370,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     assert settings["pipeline_id"] == part.id
     assert settings["each"] == %{"in" => "vars", "name" => "orders"}
     assert settings["on_item_error"] == "collect"
+    assert settings["on_empty"] == "skip"
     assert settings["max_items"] == 50
+
+    # Fail is stored as itself; Return an empty list, the default, removes it.
+    type_into(view, "#{card}-on-empty", "fail")
+    save(view, main)
+    assert [_orders, %{"settings" => %{"on_empty" => "fail"}}] = request_steps(main, tenant)
+
+    type_into(view, "#{card}-on-empty", "run")
+    save(view, main)
+    assert [_orders, %{"settings" => settings}] = request_steps(main, tenant)
+    refute Map.has_key?(settings, "on_empty")
   end
 
   test "a For each's array can be the request body, whole or by a path",

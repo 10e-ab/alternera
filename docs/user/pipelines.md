@@ -583,7 +583,7 @@ its time. Each failure has a **type**:
 | `not_found`, `depth_exceeded` | a [Call pipeline](plugin-call.md) step (a pipeline that does not exist or is disabled, calls nested too deep), or a [Request](plugin-request.md) step |
 | `input_error` | a Call step's input that could not be read or converted, or a wrapper's [inner parameter](#inner-parameters) an endpoint left missing or of the wrong type |
 | `missing_value`, `unreadable_value` | a [Set](plugin-set.md) step whose From row, without **If missing**, has nothing to read, or reads a body that is not JSON or a path through a value that is not an object |
-| `invalid_items`, `too_many_items` | a [For each](plugin-for_each.md) step |
+| `invalid_items`, `too_many_items`, `no_items` | a [For each](plugin-for_each.md) step |
 | `async_full`, `no_proxy_user` | an [Async](plugin-async.md) step (no free slot for the run, no proxy user to make it as) |
 | `validation` | a [Validate JSON](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `store_…` | a [Store](plugin-store.md) step (`store_key_not_found`, `store_key_exists`, `store_unavailable` and others) |

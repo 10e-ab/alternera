@@ -2784,7 +2784,14 @@ A `for_each` step (`Constructs.ForEach`, prepared with `construct: :for_each`) i
 run by the runner as well (`Runner.for_each`). It resolves `each` and the
 step's inputs once, refuses more than `max_items` elements (default 100,
 ceiling 1000) with `too_many_items` and anything but an array with
-`invalid_items`, and then calls the callee once per element, one at a time,
+`invalid_items`. No elements, an empty array or an `each` that read `nil`,
+blank text or JSON `null`, is `on_empty`'s (`for_each_empty`): `run` (the
+default) goes on with none and gives `[]`, `skip` skips the step, `fail`
+fails it with `no_items`; in a dry run a `nil` skips unless `on_empty` is
+`run`, because a step that reaches outside gives no output there. Because
+the default runs nothing, `FlowCheck` warns on save about a loop over a
+variable that no step before it writes, unless `on_empty` is `fail`. It
+then calls the callee once per element, one at a time,
 the way a script's `pipeline.call` does: a `call_seq` of `#item-N` gives each
 iteration a scope of its own, and the inputs are given as values. Only
 `sub.ex` comes back from an iteration; the message, the body and the last

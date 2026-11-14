@@ -12,13 +12,23 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
         "each" => %{"in" => "vars", "name" => "orders"},
         "inputs" => [%{"name" => "customer", "value" => "${path.id}"}],
         "on_item_error" => "stop",
+        "on_empty" => "run",
         "max_items" => 100,
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "parts"}}]}
 
   `each` is a location (`Plugin.Location`) that reads a list, or text that
   holds a JSON array; anything else fails with `invalid_items`, and more
   than `max_items` elements (default 100, at most 1000) fails with
-  `too_many_items`, before the first iteration. The runner runs the loop
+  `too_many_items`, before the first iteration. `on_empty` says what an
+  empty array, or a location that reads nothing (blank text and a JSON
+  `null` count as nothing), does: `run` (the default)
+  runs no iteration and gives an empty list as the results; `skip` skips
+  the step, so its To rows write nothing; `fail` fails it with `no_items`.
+  In a preview, where a step that reaches outside only says what it would
+  call and gives no output, a location that reads nothing skips the step
+  instead of failing it. Saving warns about a loop over a variable no
+  step before it writes, unless it fails on no elements
+  (`Pipelines.FlowCheck`). The runner runs the loop
   itself (`Pipelines.Runner`'s `for_each`; this module is a construct,
   `Pipelines.Construct`), one element after the other, in the one
   phase the step runs in: the phase of the step's side, or its body phase
@@ -73,10 +83,11 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
 
-  @keys ~w(pipeline_id pipeline_name each inputs targets target direction on_item_error max_items)
+  @keys ~w(pipeline_id pipeline_name each inputs targets target direction on_item_error on_empty max_items)
   @default_max_items 100
   @max_items 1000
   @on_item_error ~w(stop collect)
+  @on_empty ~w(run skip fail)
 
   @doc "The most elements a step may take."
   @spec max_items() :: pos_integer()
@@ -139,6 +150,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
          {:ok, each} <- each(Map.get(settings, "each"), access),
          {:ok, inputs} <- inputs(Map.get(settings, "inputs"), access),
          {:ok, on_item_error} <- on_item_error(Map.get(settings, "on_item_error", "stop")),
+         {:ok, on_empty} <- on_empty(Map.get(settings, "on_empty", "run")),
          {:ok, max_items} <- max_items(Map.get(settings, "max_items", @default_max_items)),
          {:ok, targets} <- targets(settings, access) do
       {:ok,
@@ -148,6 +160,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
          inputs: inputs,
          targets: targets,
          on_item_error: on_item_error,
+         on_empty: on_empty,
          max_items: max_items,
          direction: direction,
          answer?: access == :answer
@@ -206,6 +219,11 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
 
   defp on_item_error(value),
     do: {:error, "For each: on_item_error is stop or collect, not #{inspect(value)}"}
+
+  defp on_empty(value) when value in @on_empty, do: {:ok, String.to_existing_atom(value)}
+
+  defp on_empty(value),
+    do: {:error, "For each: on_empty is run, skip or fail, not #{inspect(value)}"}
 
   defp max_items(value) when is_integer(value) and value in 1..@max_items, do: {:ok, value}
 
@@ -346,6 +364,14 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
           "What a failed iteration does: `stop` fails the step (the default); `collect` goes on, with null in the results and an entry in the `errors` output."
       },
       %{
+        key: "on_empty",
+        type: :enum,
+        required: false,
+        values: @on_empty,
+        description:
+          "What an empty array, or an `each` that reads nothing, does: `run` runs no iteration and gives an empty list (the default); `skip` skips the step, so its To rows write nothing; `fail` fails it with `no_items`."
+      },
+      %{
         key: "max_items",
         type: :integer,
         range: {1, @max_items},
@@ -365,6 +391,11 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
   # A called pipeline's errors, which the settings do not show; an inline
   # loop's steps are walked as steps of their own.
   @impl true
-  def raises(%{"pipeline_id" => _id}), do: ["not_found", "depth_exceeded", "input_error", :others]
-  def raises(_settings), do: ["input_error"]
+  def raises(%{"pipeline_id" => _id} = settings),
+    do: ["not_found", "depth_exceeded", "input_error"] ++ no_items(settings) ++ [:others]
+
+  def raises(settings), do: ["input_error" | no_items(settings)]
+
+  defp no_items(%{"on_empty" => "fail"}), do: ["no_items"]
+  defp no_items(_settings), do: []
 end

@@ -7322,6 +7322,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
         |> for_each_done(step, run)
         |> restore_budget(budget, cap)
 
+      {:skip, reason} ->
+        {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
+
       {:error, type, message} ->
         {:failed, step_error(step, frame, type, message), frame}
     end
@@ -7337,11 +7340,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
          {:ok, resolved} <- CallInputs.read_bodies(resolved),
          {each_value, inputs} = Map.pop(resolved, each_input),
          {:ok, items} <- for_each_items(each_value),
+         {:ok, items} <- for_each_empty(items, step.opts.on_empty, context),
          :ok <- for_each_count(items, step.opts.max_items) do
       {:ok, callee, items, inputs}
     else
       {:callee, :error} ->
         {:error, "not_found", "pipeline #{call_target(step)} is not enabled or does not exist"}
+
+      {:skip, reason} ->
+        {:skip, reason}
 
       {:error, type, message} ->
         {:error, type, message}
@@ -7351,18 +7358,48 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # A list, or text holding a JSON array. Nothing read, blank text and a
+  # JSON null are all nothing (`nil`), which `for_each_empty/3` decides.
   defp for_each_items(items) when is_list(items), do: {:ok, items}
+  defp for_each_items(nil), do: {:ok, nil}
 
   defp for_each_items(text) when is_binary(text) do
-    case Jason.decode(text) do
-      {:ok, items} when is_list(items) -> {:ok, items}
-      {:ok, _other} -> {:error, "invalid_items", "each holds JSON that is not an array"}
-      {:error, _reason} -> {:error, "invalid_items", "each holds text that is not JSON"}
+    if String.trim(text) == "" do
+      {:ok, nil}
+    else
+      case Jason.decode(text) do
+        {:ok, items} when is_list(items) or is_nil(items) -> {:ok, items}
+        {:ok, _other} -> {:error, "invalid_items", "each holds JSON that is not an array"}
+        {:error, _reason} -> {:error, "invalid_items", "each holds text that is not JSON"}
+      end
     end
   end
 
-  defp for_each_items(nil), do: {:error, "invalid_items", "each read nothing"}
   defp for_each_items(_other), do: {:error, "invalid_items", "each did not read an array"}
+
+  # No elements, an empty array or nothing, is `on_empty`'s. In a preview
+  # nothing read skips rather than fails: a step before that reaches
+  # outside only says what it would call there and gives no output.
+  defp for_each_empty([_ | _] = items, _on_empty, _context), do: {:ok, items}
+  defp for_each_empty(_none, :run, _context), do: {:ok, []}
+
+  defp for_each_empty(none, on_empty, context) do
+    reason = if none == nil, do: "each read nothing", else: "each holds no elements"
+
+    cond do
+      none == nil and Map.get(context, :dry_run?) == true ->
+        {:skip,
+         reason <>
+           " in this preview: a step before it that reaches outside gives no output here, " <>
+           "or nothing writes what each reads"}
+
+      on_empty == :skip ->
+        {:skip, reason}
+
+      true ->
+        {:error, "no_items", reason}
+    end
+  end
 
   defp for_each_count(items, max) do
     count = length(items)

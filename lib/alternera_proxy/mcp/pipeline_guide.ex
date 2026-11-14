@@ -379,6 +379,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                "each": <location of a list, or of text holding a JSON array>,
                "inputs": [<as Call's; not named item or index>],
                "on_item_error": "stop" | "collect" (default stop),
+               "on_empty": "run" | "skip" | "fail" (default run),
                "max_items": <1 to 1000, default 100>,
                "targets": [<To rows of outputs body, errors>]}. Runs the
     called pipeline once per element, in order, one phase only: the side's,
@@ -388,6 +389,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     for a failed element and lists it in errors; a spent deadline or
     timeout always stops. A callee that answers fails with invalid_result.
     invalid_items and too_many_items fail before the first iteration.
+    An empty array, or an each that reads nothing (blank text and JSON
+    null count as nothing), is on_empty's: run
+    gives an empty list as body, skip skips the step (its targets write
+    nothing), fail fails it with no_items. In a preview, nothing read
+    skips (a step that reaches outside gives no output there).
     Instead of pipeline_id, "steps": [<nodes>] beside "settings" on the
     node holds the steps in the loop. They run as a
     called pipeline's and see only ${input.item}, ${input.index}, the

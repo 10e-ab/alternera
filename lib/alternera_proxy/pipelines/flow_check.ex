@@ -230,6 +230,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         {:ok, assigned,
          response_warnings ++
            cache_key_warnings(assigned) ++
+           for_each_unwritten_warnings(assigned) ++
            exchange_guard_warnings(assigned) ++
            step_warnings(assigned) ++ empty_set_warnings(assigned)}
 
@@ -482,6 +483,37 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
       _other ->
         []
+    end)
+  end
+
+  # A For each over a variable no step before it writes: set by another
+  # pipeline it may be, but when it is not, `on_empty` decides, and its
+  # default runs nothing, so a mistyped name would pass unnoticed. A loop
+  # that fails on no elements says so itself.
+  defp for_each_unwritten_warnings(normalized) do
+    flat =
+      ~w(before implementation after)
+      |> Enum.flat_map(fn section -> Node.flatten(Map.get(normalized, section, []), section) end)
+
+    flat
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {{node, path}, index} ->
+      settings = Node.settings(node)
+
+      with "for_each" <- Node.step_kind(node),
+           true <- Map.get(node, "enabled", true) != false,
+           true <- Map.get(settings, "on_empty") != "fail",
+           %{"in" => "vars", "name" => name} when is_binary(name) <- Map.get(settings, "each"),
+           written = flat |> Enum.take(index) |> Enum.map(&elem(&1, 0)) |> VarRefs.writes(),
+           false <- name in written do
+        [
+          "for each #{Node.id(node) || path}: each reads var.#{name}, which no step before it " <>
+            "writes; when no other pipeline sets it, the loop finds no elements and, as " <>
+            "If there are no elements says, runs nothing or is skipped"
+        ]
+      else
+        _other -> []
+      end
     end)
   end
 

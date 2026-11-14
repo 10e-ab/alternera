@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Constructs.ForEach
+  alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Runner
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
@@ -119,6 +120,14 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
       assert {:error, ["For each: max_items is a whole number" <> _]} =
                ForEach.init(%{"pipeline_id" => "p", "each" => each, "max_items" => 1001})
 
+      assert {:ok, %{on_empty: :run}} = ForEach.init(%{"pipeline_id" => "p", "each" => each})
+
+      assert {:ok, %{on_empty: :skip}} =
+               ForEach.init(%{"pipeline_id" => "p", "each" => each, "on_empty" => "skip"})
+
+      assert {:error, ["For each: on_empty is run, skip or fail" <> _]} =
+               ForEach.init(%{"pipeline_id" => "p", "each" => each, "on_empty" => "stop"})
+
       assert {:error, ["For each: on_item_error is stop or collect" <> _]} =
                ForEach.init(%{"pipeline_id" => "p", "each" => each, "on_item_error" => "skip"})
 
@@ -166,6 +175,28 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
     end
   end
 
+  describe "the save warning" do
+    defp warnings(before) do
+      {:ok, _normalized, warnings} =
+        FlowCheck.check_with_warnings(
+          %{"before" => before, "implementation" => [%{"id" => "up", "type" => "upstream"}]},
+          %{}
+        )
+
+      Enum.filter(warnings, &String.starts_with?(&1, "for each"))
+    end
+
+    test "names a variable no step before the loop writes" do
+      assert [warning] = warnings([for_each(%{"each" => %{"in" => "vars", "name" => "orderz"}})])
+      assert warning =~ "for each loop: each reads var.orderz, which no step before it writes"
+    end
+
+    test "is quiet when a step before writes it, or the loop fails on no elements" do
+      assert warnings([var("list", "[]"), for_each(%{})]) == []
+      assert warnings([for_each(%{"on_empty" => "fail"})]) == []
+    end
+  end
+
   describe "a run" do
     test "gives each element to the callee and keeps the results in order", %{tenant: t} do
       cache(t, [
@@ -207,6 +238,99 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEachTest do
 
       assert result.status == :cont
       assert loop_entry(result).summary.items == 0
+    end
+
+    test "on_empty run gives an empty list for nothing read too", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      missing = %{"each" => %{"in" => "vars", "name" => "missing"}}
+      result = run(t, "[]", for_each(missing))
+
+      assert result.status == :cont
+      assert result.message.headers["X-Out"] == "[]"
+      assert %{outcome: :called, summary: %{items: 0}} = loop_entry(result)
+    end
+
+    test "blank text and a JSON null count as nothing", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      for text <- ["", "  ", "null"] do
+        text_var = %{
+          "id" => "set-list",
+          "plugin" => "script",
+          "settings" => %{
+            "language" => "lua",
+            "source" => "return #{inspect(text)}",
+            "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "list"}}]
+          }
+        }
+
+        p = caller(t, %{on_receive: [text_var, for_each(%{"on_empty" => "fail"})]})
+
+        capture_log(fn ->
+          assert %{status: :error, error: %{type: "no_items", message: "each read nothing"}} =
+                   Runner.run_request(p, @request),
+                 "text #{inspect(text)}"
+        end)
+      end
+    end
+
+    test "on_empty skip skips the step and writes nothing", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      for {list, settings, reason} <- [
+            {"[]", %{}, "each holds no elements"},
+            {"[]", %{"each" => %{"in" => "vars", "name" => "missing"}}, "each read nothing"}
+          ] do
+        result = run(t, list, for_each(Map.put(settings, "on_empty", "skip")))
+
+        assert result.status == :cont
+        assert result.message.headers["X-Out"] in [nil, ""]
+        assert %{outcome: :skipped, summary: %{reason: ^reason}} = loop_entry(result)
+      end
+    end
+
+    test "on_empty fail fails with no_items", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      capture_log(fn ->
+        assert %{status: :error, error: %{type: "no_items", message: "each holds no elements"}} =
+                 run(t, "[]", for_each(%{"on_empty" => "fail"}))
+
+        missing = %{"each" => %{"in" => "vars", "name" => "missing"}, "on_empty" => "fail"}
+
+        assert %{status: :error, error: %{type: "no_items", message: "each read nothing"}} =
+                 run(t, "[]", for_each(missing))
+      end)
+    end
+
+    test "in a preview, nothing read skips rather than fails", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      p =
+        caller(t, %{
+          on_receive: [
+            for_each(%{"each" => %{"in" => "vars", "name" => "missing"}, "on_empty" => "fail"})
+          ]
+        })
+
+      result = Runner.run_request(p, Map.put(@request, :pipeline_dry_run, true))
+
+      assert result.status == :cont
+
+      assert %{outcome: :skipped, summary: %{reason: "each read nothing in this preview" <> _}} =
+               loop_entry(result)
+    end
+
+    test "in a preview, an empty array still fails with on_empty fail", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      p = caller(t, %{on_receive: [var("list", "[]"), for_each(%{"on_empty" => "fail"})]})
+
+      capture_log(fn ->
+        assert %{status: :error, error: %{type: "no_items", message: "each holds no elements"}} =
+                 Runner.run_request(p, Map.put(@request, :pipeline_dry_run, true))
+      end)
     end
 
     test "drops what an iteration does to the message", %{tenant: t} do
