@@ -23,8 +23,9 @@ with their credentials, and each is a pool of members
 (<<plugin-hosts-supervision>>), as many as the entry's `pool` says:
 `min` (default 1, at least 1), `max` (default 4, at most 64) and
 `idle_minutes` (default 10), read by `PluginHosts.pool/1`. The pool runs
-`min` members and goes past them only for a lone member's rolling restart;
-`idle_minutes` is checked but not yet used. A host without `tenants` is
+`min` members and goes past them only for a lone member's rolling restart,
+and stops a member beyond `min` that has been idle for `idle_minutes`
+(<<plugin-hosts-supervision>>). A host without `tenants` is
 open to no tenant.
 
 [[plugin-hosts-supervision]]
@@ -57,7 +58,27 @@ member holds a slot from 1 to `max`, the lowest free one when it starts:
 its place in the pool's `:counters` of calls in flight (set to 0 when the
 slot is taken), its name `<host>/<slot>` and its log file
 (`host-<slot>.log`). Only the manager knows the slots, so should it stop,
-`:one_for_all` restarts the members with it. A Host
+`:one_for_all` restarts the members with it.
+
+A member also writes the time of its last activity (a call starting or
+ending, and the moment it became ready) into the pool's `:atomics` at its
+slot; a slot's time is set when a member takes it. The manager sweeps
+every quarter of the idle time, at most every 30 s
+(`PluginHosts.pool_child/2` passes `idle_minutes` as `:idle_ms`). Of the
+members beyond `min` with no call in flight and no activity for the idle
+time, it retires the longest idle (`Host.retire/1`: the member leaves the
+registry and `:pg` first, finishes the calls it took meanwhile, and
+stops), one at a time, looking again as soon as one is gone. A ready
+member is retired only while `min` other members are ready, so an idle
+member does not stop while the ones that would replace it still start; a
+member that is not ready is retired only when `Host.status/1` says it is
+down or unavailable, never while it starts. A member whose OS process
+dies while it is retired stops rather than start another process, and
+one whose Host crashes then counts as a crash (logged, with backoff).
+The sweep does not wait for a rolling restart, which passes over a member
+that stopped meanwhile.
+`PluginHosts.pool_status/2` (`Pool.summary/1`) answers `running`, `min`,
+`max`, `idle_ms` and each member's status with its `slot` and `idle_ms`. A Host
 restarts its own OS process with a backoff and never exits because of it,
 so a host that crashes, hangs or sends bytes that are not a frame restarts
 nothing outside its Host. Each start hands the OS process a new random

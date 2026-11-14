@@ -4,6 +4,7 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.PluginHosts.{Host, Pool}
+  alias AlterneraProxy.PluginHosts.Pool.Manager
   alias AlterneraProxy.Plugins.Camel.HostSpec
 
   @root Path.expand("../plugin_host", __DIR__)
@@ -242,5 +243,149 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     after_restart = pool |> all_ready(3)
     assert Enum.all?(after_restart, &(&1.failures == 0))
     assert MapSet.disjoint?(MapSet.new(before), MapSet.new(Enum.map(after_restart, & &1.os_pid)))
+  end
+
+  # Members beyond `min` come only from `Manager.add/1` until the pool grows
+  # on load (pool step 4).
+  defp add_members(pool, n) do
+    {_id, manager, _type, _modules} =
+      pool |> Supervisor.which_children() |> List.keyfind(:manager, 0)
+
+    for _ <- 1..n do
+      assert {:ok, pid} = Manager.add(manager)
+      pid
+    end
+  end
+
+  test "members beyond min stop once idle, one at a time, and min stays",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 3, idle_ms: 1_000)
+    all_ready(pool, 1)
+    add_members(pool, 2)
+    all_ready(pool, 3)
+
+    assert %{running: 3, min: 1, max: 3, idle_ms: 1_000, members: members} = Pool.summary(pool)
+    assert Enum.map(members, & &1.slot) == [1, 2, 3]
+    assert Enum.all?(members, &(is_integer(&1.idle_ms) and &1.idle_ms >= 0))
+
+    # Never two retired at once: the count goes 3, 2, 1.
+    counts =
+      Stream.repeatedly(fn ->
+        Process.sleep(25)
+        length(Pool.members(pool))
+      end)
+      |> Enum.take_while(&(&1 > 1))
+
+    # The first sweep may come before the first look, so 3 may be missed;
+    # 2 never is, as one retirement waits for the other.
+    assert Enum.dedup(counts) in [[3, 2], [2]], inspect(counts)
+    assert [%{status: :ready}] = all_ready(pool, 1)
+
+    # It stays at min.
+    Process.sleep(1_500)
+    assert %{running: 1} = Pool.summary(pool)
+    assert {:ok, %{"body" => _pid}} = call("debug.pid", %{})
+  end
+
+  test "a member in use is not stopped; once the load ends the pool shrinks to min",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 3, idle_ms: 1_000)
+    all_ready(pool, 1)
+    add_members(pool, 2)
+    all_ready(pool, 3)
+
+    tasks = load(6, "debug.sleep", %{"ms" => 10})
+    Process.sleep(2_500)
+    assert length(Pool.members(pool)) == 3
+    results = stop_load(tasks)
+
+    assert Enum.all?(results, &match?({:ok, _}, &1)),
+           inspect(Enum.reject(results, &match?({:ok, _}, &1)))
+
+    assert wait_until(fn -> length(Pool.members(pool)) == 1 end, 10_000)
+    assert %{running: 1, members: [%{status: :ready}]} = Pool.summary(pool)
+  end
+
+  test "an idle member is not stopped while the one to serve instead still starts",
+       %{tmp_dir: tmp_dir} do
+    # A start (~0.6 s) is shorter than the idle time, so only the first
+    # member is idle by then; it must wait for the new one to be ready.
+    pool = start_pool(tmp_dir, min: 1, max: 2, idle_ms: 1_500)
+    all_ready(pool, 1)
+    [first] = Pool.members(pool)
+    Process.sleep(1_700)
+    add_members(pool, 1)
+
+    # Until the pool is back to one member, one is always ready.
+    ready_counts =
+      Stream.repeatedly(fn ->
+        Process.sleep(10)
+        {length(Registry.lookup(@registry, {:pool, "p"})), length(Pool.members(pool))}
+      end)
+      |> Enum.take_while(fn {_ready, running} -> running > 1 end)
+
+    assert Enum.all?(ready_counts, fn {ready, _running} -> ready >= 1 end), inspect(ready_counts)
+    # The longest idle went, once the new one was ready.
+    assert [other] = Pool.members(pool)
+    assert other != first
+    assert [%{status: :ready}] = all_ready(pool, 1)
+  end
+
+  test "a member is not stopped as idle while it starts", %{tmp_dir: tmp_dir} do
+    # A start (~0.6 s) takes longer than the idle time.
+    pool = start_pool(tmp_dir, min: 1, max: 2, idle_ms: 300)
+    all_ready(pool, 1)
+    [first] = Pool.members(pool)
+    [extra] = add_members(pool, 1)
+
+    # The new member gets ready and stays; the older, idle one goes.
+    assert wait_until(fn -> Pool.members(pool) == [extra] end, 10_000),
+           inspect(Pool.members(pool))
+
+    refute Process.alive?(first)
+    assert [%{status: :ready}] = all_ready(pool, 1)
+  end
+
+  test "a member whose process dies while it is retired stops", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 2)
+    all_ready(pool, 1)
+    [first] = Pool.members(pool)
+    [extra] = add_members(pool, 1)
+    all_ready(pool, 2)
+    %{os_pid: os_pid} = Host.status(extra)
+    ref = Process.monitor(extra)
+
+    # A call in flight keeps it draining; then its process dies.
+    call =
+      Task.async(fn ->
+        Host.call(extra, "debug.sleep", %{"ms" => 10_000}, deadline_ms: 20_000)
+      end)
+
+    assert wait_until(fn -> Host.status(extra).in_flight == 1 end, 5_000)
+    assert :ok = Host.retire(extra)
+    {_, 0} = System.cmd("kill", ["-KILL", "#{os_pid}"])
+
+    assert_receive {:DOWN, ^ref, :process, ^extra, :normal}, 10_000
+    assert {:error, :host_down} = Task.await(call, 20_000)
+    # Stopped, not started again: the manager's :DOWN ends a retirement.
+    assert Pool.members(pool) == [first]
+  end
+
+  test "a rolling restart passes over a member the sweep stopped meanwhile",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 3)
+    all_ready(pool, 1)
+    [_two, three] = add_members(pool, 2)
+    all_ready(pool, 3)
+
+    # Stopped while the restart works on the first two (~0.6 s each).
+    Task.start(fn ->
+      Process.sleep(200)
+      Host.retire(three)
+    end)
+
+    assert :ok = Pool.rolling_restart(pool, timeout_ms: 60_000)
+    refute Process.alive?(three)
+    assert length(all_ready(pool, 2)) == 2
   end
 end

@@ -7,7 +7,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   The pool is a supervisor of a `DynamicSupervisor`, which runs the
   members, and a `Pool.Manager`, which decides how many run: `:min` at
-  boot, never more than `:max`, each in a slot (`Pool.Manager`). Should
+  boot, never more than `:max`, each in a slot (`Pool.Manager`), and
+  stops a member beyond `:min` that has been idle for `:idle_ms`. Should
   the manager stop, the pool restarts everything (`:one_for_all`), since
   only the manager knows the slots.
 
@@ -55,7 +56,9 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   slot, `host.log` → `host-1.log`), `:registry` (a registry
   with duplicate keys, default `#{inspect(@registry)}`), `:supervisor_name`,
   `:scope` (the `:pg` scope each ready member joins, `PluginHosts.Cluster`;
-  none by default), and the `Host` tunables, passed to every member.
+  none by default), `:idle_ms` (how long a member beyond `:min` may go
+  without a call before it is stopped, default 600000) and the `Host`
+  tunables, passed to every member.
   """
   def start_link(opts) do
     case Keyword.fetch(opts, :supervisor_name) do
@@ -87,10 +90,17 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     spec = Keyword.fetch!(opts, :spec)
     registry = Keyword.get(opts, :registry, @registry)
     counters = :counters.new(max, [:write_concurrency])
+    last_use = :atomics.new(max, signed: true)
     scope = Keyword.get(opts, :scope)
+    idle_ms = Keyword.get(opts, :idle_ms, 600_000)
+
+    unless is_integer(idle_ms) and idle_ms > 0 do
+      raise ArgumentError,
+            "plugin host pool #{inspect(name)}: idle_ms #{inspect(idle_ms)} must be a positive integer"
+    end
 
     host_opts =
-      Keyword.drop(opts, [:name, :min, :max, :spec, :registry, :supervisor_name, :scope])
+      Keyword.drop(opts, [:name, :min, :max, :spec, :registry, :supervisor_name, :scope, :idle_ms])
 
     member = fn slot ->
       pool = %{
@@ -98,6 +108,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         key: {:pool, name},
         index: slot,
         counters: counters,
+        last_use: last_use,
         scope: scope
       }
 
@@ -111,7 +122,15 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         type: :supervisor
       },
       {Manager,
-       pool_sup: self(), name: name, min: min, max: max, member: member, counters: counters}
+       pool_sup: self(),
+       name: name,
+       min: min,
+       max: max,
+       idle_ms: idle_ms,
+       member: member,
+       counters: counters,
+       registry: registry,
+       last_use: last_use}
     ]
 
     Supervisor.init(children, strategy: :one_for_all)
@@ -297,6 +316,29 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   def status(pool), do: Enum.map(members(pool), &Host.status/1)
 
   @doc """
+  The pool as a whole: `%{running, min, max, idle_ms, members}`, each
+  member its `Host.status/1` with its `slot` and `idle_ms`, the time since
+  its last call started or ended.
+  """
+  def summary(pool) do
+    summary = Manager.summary(manager(pool))
+
+    members =
+      for %{pid: pid, slot: slot, idle_ms: idle_ms} <- summary.members,
+          %{} = status <- [member_status(pid)],
+          do: Map.merge(status, %{slot: slot, idle_ms: idle_ms})
+
+    %{summary | members: members}
+  end
+
+  # A member that stopped since the manager answered is left out.
+  defp member_status(pid) do
+    Host.status(pid)
+  catch
+    :exit, _reason -> nil
+  end
+
+  @doc """
   Restarts the members one at a time, each drained first, waiting for each
   to be ready again (with a new OS process) before the next. The others
   serve meanwhile. A lone member would leave none to serve, so when `max`
@@ -309,8 +351,18 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     members = members(pool)
     extra = surge(pool, members, timeout)
     result = restart_each(members, timeout)
-    if extra, do: Host.retire(extra)
+    if extra, do: retire_extra(extra)
     result
+  end
+
+  # The idle sweep may have stopped it already.
+  defp retire_extra(extra) do
+    Host.retire(extra)
+  catch
+    :exit, reason ->
+      Logger.info(
+        "Plugin host pool: the member started for a restart is gone: #{inspect(reason)}"
+      )
   end
 
   defp surge(pool, [_lone], timeout) do
@@ -326,7 +378,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
                 "never got ready (#{inspect(error)}); restarting without it"
             )
 
-            Host.retire(extra)
+            retire_extra(extra)
             nil
         end
 
@@ -345,20 +397,41 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   defp surge(_pool, _members, _timeout), do: nil
 
+  # A member the idle sweep stopped meanwhile (`Pool.Manager`) has nothing
+  # left to restart and is passed over.
   defp restart_each(members, timeout) do
     Enum.reduce_while(members, :ok, fn member, :ok ->
-      %{name: name, os_pid: old_pid} = Host.status(member)
+      case restart_one(member, timeout) do
+        :ok ->
+          {:cont, :ok}
 
-      with :ok <- Host.restart(member),
-           :ok <- await_replaced(member, old_pid, now() + timeout) do
-        {:cont, :ok}
-      else
-        error ->
+        {:gone, reason} ->
+          Logger.info(
+            "Plugin host pool: rolling restart passed over a member that stopped: " <>
+              inspect(reason)
+          )
+
+          {:cont, :ok}
+
+        {:error, {name, error}} = halted ->
           Logger.error("Plugin host pool: rolling restart stopped at #{name}: #{inspect(error)}")
-
-          {:halt, {:error, {name, error}}}
+          {:halt, halted}
       end
     end)
+  end
+
+  defp restart_one(member, timeout) do
+    %{name: name, os_pid: old_pid} = Host.status(member)
+
+    with :ok <- Host.restart(member),
+         :ok <- await_replaced(member, old_pid, now() + timeout) do
+      :ok
+    else
+      error -> {:error, {name, error}}
+    end
+  catch
+    :exit, {reason, _call} = exit when reason in [:noproc, :normal, :shutdown] -> {:gone, exit}
+    :exit, reason -> {:error, {member, {:exit, reason}}}
   end
 
   @doc """

@@ -72,10 +72,13 @@ defmodule AlterneraProxy.PluginHosts.Host do
   channel and starts a new process. A planned restart is not a failure.
 
   A Host in an `PluginHosts.Pool` gets `:pool`, `%{registry, key,
-  index, counters}`: while ready it is registered under `key` in the
+  index, counters, last_use}`: while ready it is registered under `key` in the
   pool's registry, and it keeps its number of calls in flight in
   `counters` at `index`, so the pool picks a member with two ETS and
-  counter reads and no message to any Host.
+  counter reads and no message to any Host. With `last_use` (an
+  `:atomics`) it also writes the time of its last activity, a call
+  starting or ending, and the moment it became ready, at `index`: the
+  pool stops a member idle too long.
 
   ## The HTTP call channel
 
@@ -882,7 +885,20 @@ defmodule AlterneraProxy.PluginHosts.Host do
     if state.boot_timer, do: Process.cancel_timer(state.boot_timer)
     if state.ping, do: Process.cancel_timer(elem(state.ping, 1))
     if state.drain_timer, do: Process.cancel_timer(state.drain_timer)
+    state = %{state | port: nil, os_pid: nil, ping: nil, boot_timer: nil, drain_timer: nil}
 
+    if state.retiring, do: died_retiring(state), else: respawn_later(state)
+  end
+
+  # Retiring (`retire/1`): the process it was draining is gone, so the Host
+  # stops now rather than start another.
+  defp died_retiring(state) do
+    Logger.info("Plugin host #{state.name}: retiring, so not started again")
+    send(self(), :retired)
+    %{state | status: :down, buffer: ""}
+  end
+
+  defp respawn_later(state) do
     failures = state.failures + 1
 
     {status, delay} =
@@ -993,6 +1009,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
     {:pool, name} = pool.key
     :ok = Cluster.join(Map.get(pool, :scope), name, self())
+    # Becoming ready counts as activity: the idle time runs from here.
+    touch(pool)
     state
   end
 
@@ -1010,8 +1028,16 @@ defmodule AlterneraProxy.PluginHosts.Host do
   defp track(%{pool: pool} = state) do
     in_flight = in_flight(state)
     :counters.add(pool.counters, pool.index, in_flight - state.tracked)
+    touch(pool)
     %{state | tracked: in_flight}
   end
+
+  # The member's last activity (a call starting or ending, becoming ready), for the pool's
+  # idle sweep (`Pool.Manager`). A pool started without `:last_use` has none.
+  defp touch(%{last_use: last_use, index: index}),
+    do: :atomics.put(last_use, index, System.monotonic_time(:millisecond))
+
+  defp touch(_pool), do: :ok
 
   defp unready_error(:starting), do: :host_starting
   defp unready_error(:down), do: :host_restarting

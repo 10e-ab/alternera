@@ -100,6 +100,25 @@ defmodule AlterneraProxy.PluginHostsTest do
     assert opts[:registry] == PluginHosts.pool_registry(KindB)
   end
 
+  test "a pool is handed its idle time in milliseconds" do
+    entry = Map.put(hd(PluginHosts.hosts(KindB)), :pool, %{min: 1, max: 3, idle_minutes: 2})
+    {_pool, opts} = PluginHosts.pool_child(KindB, entry)
+    assert {opts[:min], opts[:max], opts[:idle_ms]} == {1, 3, 120_000}
+
+    {_pool, opts} = PluginHosts.pool_child(KindB, Map.delete(entry, :pool))
+    assert opts[:idle_ms] == 600_000
+  end
+
+  test "a pool refuses an idle time that is not a positive integer" do
+    assert {:error, {{%ArgumentError{message: message}, _stack}, _child}} =
+             start_supervised(
+               {AlterneraProxy.PluginHosts.Pool,
+                name: "p", idle_ms: 0, spec: %{log_path: "p.log"}}
+             )
+
+    assert message =~ "idle_ms 0"
+  end
+
   test "each kind has its own supervisor and registries" do
     Application.put_env(:plugin_hosts_test_a, :hosts, [])
     Application.put_env(:plugin_hosts_test_b, :hosts, [])

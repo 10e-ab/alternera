@@ -28,8 +28,9 @@ defmodule AlterneraProxy.PluginHosts do
   many, `min` (default 1, at least 1), `max` (default 4, from `min` to
   64) and `idle_minutes` (default 10). For now the pool runs `min`
   members: it grows past them only for a rolling restart of a lone member
-  (`Pool.rolling_restart/2`), and `idle_minutes` is checked but not yet
-  used. An entry that says `size`, or a `pool` outside those bounds, is
+  (`Pool.rolling_restart/2`). A member beyond `min` with no call for
+  `idle_minutes` is drained and stopped (`Pool.Manager`); `pool_status/2`
+  shows how many run and how long each has been idle. An entry that says `size`, or a `pool` outside those bounds, is
   logged at boot and is no host at all, like an unknown `protocol`. The kind builds the
   command from the rest of the entry (`c:PluginHosts.Kind.host_spec/1`).
   `protocol` says how calls reach the host, and so whether they are
@@ -609,9 +610,18 @@ defmodule AlterneraProxy.PluginHosts do
     do: for(name <- names_for(kind, tenant_id), written_routes?(kind, name), do: name)
 
   @doc "Every member's status of `kind`'s host `name` on this node, or `{:error, :not_found}`."
-  def status(kind, name) do
+  def status(kind, name), do: with_pool(kind, name, &Pool.status/1)
+
+  @doc """
+  `kind`'s host `name` on this node as a pool (`Pool.summary/1`): `{:ok,
+  %{running, min, max, idle_ms, members}}`, each member its status with
+  its `slot` and `idle_ms`; or `{:error, :not_found}`.
+  """
+  def pool_status(kind, name), do: with_pool(kind, name, &Pool.summary/1)
+
+  defp with_pool(kind, name, fun) do
     case Registry.lookup(registry(kind), {:pool_sup, name}) do
-      [{pool, _}] -> {:ok, Pool.status(pool)}
+      [{pool, _}] -> {:ok, fun.(pool)}
       [] -> {:error, :not_found}
     end
   end
@@ -718,6 +728,7 @@ defmodule AlterneraProxy.PluginHosts do
        scope: Cluster.scope(kind),
        min: pool.min,
        max: pool.max,
+       idle_ms: :timer.minutes(pool.idle_minutes),
        spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry)),
        registry: pool_registry(kind),
        supervisor_name: {:via, Registry, {registry(kind), {:pool_sup, name}}}
