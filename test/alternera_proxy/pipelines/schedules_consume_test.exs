@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Monitoring.SystemNotifications
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
@@ -618,6 +619,23 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert copy.source == "memory_queue"
       assert copy.source_settings == doc["source_settings"]
       assert {copy.retry_base_ms, copy.retry_max_ms, copy.enabled} == {1_000, 60_000, false}
+    end
+
+    test "names the variables of the source's settings in the file's requires", ctx do
+      work = pipeline(ctx)
+      {:ok, _schedule} = consumer(ctx, work, %{source_settings: %{"queue" => "{{QUEUE_NAME}}"}})
+
+      exported = Exporter.export_pipeline(work, nil, nil, schedules: :read)
+
+      assert %{"requires" => %{"variables" => [variable]}} =
+               Exporter.with_requires(
+                 exported,
+                 Exporter.with_schedules([work], [exported]),
+                 ctx.tenant.id
+               )
+
+      assert %{"name" => "QUEUE_NAME", "kind" => "plain", "used_in" => [%{"schedule" => _}]} =
+               variable
     end
   end
 

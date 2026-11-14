@@ -6195,7 +6195,13 @@ of pipelines needs of the tenant's variables: each `{{NAME}}` and
 (`TenantVars.placed_templates/2`: every text a step's plugin names in
 `templates/1`, branch, catch and cache conditions, then the match
 conditions), by name and kind, with the pipeline and node id where each is
-used; a disabled pipeline adds nothing. A step whose plugin answers
+used; a disabled pipeline adds nothing. A pipeline that carries its
+schedules' documents under `schedules` adds every text of their `inputs` and
+`source_settings`, placed by schedule name: `Exporter.with_schedules/2` puts
+an export's documents on the stored pipelines (an export writes steps in
+its own shape, which the manifest does not read), the export page reads
+them with `Schedules.Transfer.documents/3`, a release's check takes its
+`pinned_schedules`, and an import reads them from the file. A step whose plugin answers
 `tenant_vars_unseen?/1` (`Plugin.Provisional.Analysis`, through
 `StepAnalysis`; Script for a `tenant.var` or `tenant.secret` call whose name
 is no literal, or `tenant` named where its calls cannot be read) is listed

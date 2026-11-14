@@ -25,6 +25,7 @@ defmodule AlterneraProxyWeb.ExportLive do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
+  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxyWeb.Components.PickTree
@@ -88,6 +89,13 @@ defmodule AlterneraProxyWeb.ExportLive do
     with {:ok, pipelines} <- read(Pipeline, user, tenant.id),
          {:ok, tests} <- read_tests(user, tenant.id),
          {:ok, recipes} <- Recipes.list(tenant.id) do
+      # Each pipeline with its schedules' documents, whose variables the
+      # selection's manifest lists as the download's does.
+      schedules = Transfer.documents(Enum.map(pipelines, & &1.id), tenant.id)
+
+      pipelines =
+        Enum.map(pipelines, &Map.put(&1, :schedules, Map.get(schedules, to_string(&1.id), [])))
+
       selection =
         %{
           pipelines: Enum.sort_by(pipelines, &{&1.priority, &1.name}),

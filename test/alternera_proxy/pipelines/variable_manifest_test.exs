@@ -49,6 +49,33 @@ defmodule AlterneraProxy.Pipelines.VariableManifestTest do
       assert manifest.unseen == []
     end
 
+    test "reads the variables of the schedules a pipeline carries" do
+      schedule = %{
+        "name" => "orders",
+        "inputs" => %{"region" => "{{REGION}}"},
+        "source_settings" => %{
+          "queue_url" => "{{QUEUE_URL}}",
+          "secret_access_key" => "{{secret.AWS_SECRET}}"
+        }
+      }
+
+      manifest = VariableManifest.of([pipeline("a", [], %{"schedules" => [schedule]})])
+      place = %{pipeline: "a", step: nil, schedule: "orders"}
+
+      assert [
+               %{name: "AWS_SECRET", kind: :secret, used_in: [^place]},
+               %{name: "QUEUE_URL", kind: :plain, used_in: [^place]},
+               %{name: "REGION", kind: :plain, used_in: [^place]}
+             ] = manifest.variables
+
+      assert VariableManifest.place_text(place) == ~s("a", schedule orders)
+
+      assert %{
+               "variables" => [%{"used_in" => [%{"pipeline" => "a", "schedule" => "orders"}]} | _]
+             } =
+               VariableManifest.to_file(manifest, nil)
+    end
+
     test "a disabled pipeline needs nothing" do
       manifest =
         VariableManifest.of([pipeline("off", [header("{{X}}")], %{"enabled" => false})])
