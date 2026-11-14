@@ -325,7 +325,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   end
 
   # The save check of the document, as the update (or, for a pipeline not
-  # stored yet, the create) would run it.
+  # stored yet, the create) would run it, but for the plugins' own checks.
   defp check(socket, doc) do
     pipeline =
       case socket.assigns.given_pipeline do
@@ -338,7 +338,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     |> Validation.validate(
       tenant_id: socket.assigns.tenant_id,
       pipeline: pipeline,
-      actor: socket.assigns.current_user
+      actor: socket.assigns.current_user,
+      # Checked on every change of the text: a plugin host's round trip
+      # would hold each one up, so the save itself makes those checks.
+      plugin_checks: false
     )
   end
 

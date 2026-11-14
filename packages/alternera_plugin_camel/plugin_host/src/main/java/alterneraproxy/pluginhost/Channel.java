@@ -37,6 +37,11 @@ final class Channel {
      * host answers with a {@link #REPLY} of the same id.
      */
     static final byte DEFINE = 9;
+    /**
+     * Proxy to host: check a written document without defining it, {@code
+     * {"tenant","text","values","entry"}}, answered with a {@link #REPLY}.
+     */
+    static final byte CHECK = 10;
 
     record Frame(byte type, long id, byte[] payload) {}
 

@@ -150,6 +150,14 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   in place (`EditorTree.cache_pivot_upstream/1`), and the response
   cache's "Remove the cache" takes it out again
   (`EditorTree.uncache_pivot_upstream/2`).
+* `save_warnings(settings, %{tenant_id: …})` (optional) gives warnings
+  only the plugin's outside world can: a plugin host's check of the
+  routes a Camel step holds. `Plugin.save_warnings/3` calls it, or gives
+  `[]` for a plugin without one or one that raises (logged). The proxy
+  asks it for every enabled step whose settings `init/1` takes when a
+  pipeline is saved (`Pipelines.PluginSaveWarnings`, all at once, each
+  with 6 s before it gives a "could not be checked" warning instead), and
+  never on an import or a draft checked on every edit. A warning never refuses the save.
 
 A WebSocket-message phase is reserved.
 

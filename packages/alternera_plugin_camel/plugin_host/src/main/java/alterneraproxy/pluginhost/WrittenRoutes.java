@@ -1,11 +1,16 @@
 package alterneraproxy.pluginhost;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.apache.camel.CamelContext;
 import org.apache.camel.RoutesBuilder;
@@ -81,6 +86,10 @@ final class WrittenRoutes {
     private final CamelContext context;
     private final WrittenGuard.Rules rules;
     private final Map<String, Definition> definitions = new HashMap<>();
+    // Held while routes are added to or removed from the context. The
+    // monitor of this object guards the definitions alone, so a check,
+    // which holds no definition, never makes a call's acquire wait.
+    private final Object contextLock = new Object();
 
     WrittenRoutes(CamelContext context, WrittenGuard.Rules rules) {
         this.context = context;
@@ -111,37 +120,9 @@ final class WrittenRoutes {
         List<String> names = WrittenGuard.model(routes, rules);
         WrittenGuard.componentDefaults(context, routes, rules);
 
-        Map<String, RouteDefinition> byId = new LinkedHashMap<>();
-        List<String> routeIds = new ArrayList<>();
-        for (RouteDefinition route : routes) {
-            String name = RouteInputs.direct(route.getInput().getEndpointUri());
-            String id = hash + "." + name;
-            route.setId(id);
-            route.setGroup(GROUP);
-            route.getInput().setUri("direct:" + id);
-            prefix(hash, route.getOutputs(), names);
-            if (!values.isEmpty()) {
-                DefaultRouteTemplateContext parameters = new DefaultRouteTemplateContext(context);
-                values.forEach(parameters::setParameter);
-                route.setTemplate(true);
-                route.setTemplateParameters(new HashMap<>(values));
-                route.setRouteTemplateContext(parameters);
-            }
-            byId.put(id, route);
-            routeIds.add(id);
-        }
-
         evict(rules.maxDefinitions() - 1);
-        ModelCamelContext model = (ModelCamelContext) context;
-        try {
-            model.addRouteDefinitions(routes);
-            CamelRuntime.requireUniqueIds(model);
-        } catch (Exception e) {
-            remove(routeIds);
-            Throwable cause = CamelRuntime.rootCause(e);
-            throw new WrittenGuard.Refused("the routes did not start: " + shown(cause.getClass().getSimpleName()
-                    + ": " + cause.getMessage()));
-        }
+        Map<String, RouteDefinition> byId = install(hash, routes, names, values);
+        List<String> routeIds = List.copyOf(byId.keySet());
 
         Map<String, List<RouteInputs.Input>> read = RouteInputs.of(byId);
         Map<String, Object> inputs = new LinkedHashMap<>();
@@ -158,6 +139,174 @@ final class WrittenRoutes {
         definitions.put(hash, definition);
         System.err.printf("plugin host: defined %s for tenant %s, route(s) %s%n", hash, tenant, names);
         return answer;
+    }
+
+    /**
+     * Puts the loaded routes under {@code hash} (ids, group, inputs and the
+     * document's own direct: calls, the template values) and adds them to
+     * the context: the routes by id. Routes that do not start are removed
+     * again and refused. Changes {@code routes} in place.
+     */
+    private Map<String, RouteDefinition> install(String hash, List<RouteDefinition> routes, List<String> names,
+            Map<String, String> values) throws WrittenGuard.Refused {
+        Map<String, RouteDefinition> byId = new LinkedHashMap<>();
+        for (RouteDefinition route : routes) {
+            String name = RouteInputs.direct(route.getInput().getEndpointUri());
+            String id = hash + "." + name;
+            route.setId(id);
+            route.setGroup(GROUP);
+            route.getInput().setUri("direct:" + id);
+            prefix(hash, route.getOutputs(), names);
+            if (!values.isEmpty()) {
+                DefaultRouteTemplateContext parameters = new DefaultRouteTemplateContext(context);
+                values.forEach(parameters::setParameter);
+                route.setTemplate(true);
+                route.setTemplateParameters(new HashMap<>(values));
+                route.setRouteTemplateContext(parameters);
+            }
+            byId.put(id, route);
+        }
+
+        ModelCamelContext model = (ModelCamelContext) context;
+        synchronized (contextLock) {
+            try {
+                model.addRouteDefinitions(routes);
+                CamelRuntime.requireUniqueIds(model);
+            } catch (Exception e) {
+                remove(List.copyOf(byId.keySet()));
+                Throwable cause = CamelRuntime.rootCause(e);
+                throw new WrittenGuard.Refused("the routes did not start: " + shown(cause.getClass().getSimpleName()
+                        + ": " + cause.getMessage()));
+            }
+        }
+        return byId;
+    }
+
+    /**
+     * Checks a document without defining it: every problem the guard finds,
+     * each with its line, and what the proxy warns about. {@code {"routes",
+     * "inputs", "diagnostics": [{"severity","message","line","column"}]}};
+     * a severity is {@code error} (a define refuses it) or {@code warning}.
+     * {@code entry} is the route the step names, or null.
+     *
+     * <p>A document the guard passes is then started under a hash of its
+     * own and removed again, so what a define would refuse when its routes
+     * do not start (an option an endpoint does not have, say) is an error
+     * here too. It takes no lock of the definitions: a call's acquire never
+     * waits for a check.
+     */
+    Map<String, Object> check(String text, Map<String, String> values, String entry) {
+        List<Map<String, Object>> diagnostics = new ArrayList<>();
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("routes", List.of());
+        answer.put("inputs", Map.of());
+        answer.put("diagnostics", diagnostics);
+
+        // A text the guard refuses (a {{placeholder}}, say) is still read
+        // when Camel can read it, so its routes and inputs show beside the
+        // error; a load error then says the same thing again and is left out.
+        // One over the size limit is not read at all.
+        boolean textRefused = false;
+        try {
+            WrittenGuard.text(text, values, rules);
+        } catch (WrittenGuard.Refused e) {
+            diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            textRefused = true;
+            if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > rules.maxBytes()) return answer;
+        }
+        List<RouteDefinition> routes;
+        try {
+            routes = load("check", text);
+        } catch (WrittenGuard.Refused e) {
+            if (!textRefused) diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            return answer;
+        }
+
+        List<WrittenGuard.Refused> found = new ArrayList<>();
+        List<String> names = WrittenGuard.modelFindings(routes, rules, found);
+        WrittenGuard.componentFindings(context, routes, rules, found);
+        found.sort(Comparator.comparing(r -> r.line == null ? Integer.MAX_VALUE : r.line));
+        for (WrittenGuard.Refused r : found) diagnostics.add(diagnostic("error", r.getMessage(), r.line, r.column));
+
+        Map<String, RouteDefinition> byName = new LinkedHashMap<>();
+        for (RouteDefinition route : routes) {
+            String name = route.getInput() == null ? null : RouteInputs.direct(route.getInput().getEndpointUri());
+            if (name != null && names.contains(name) && !byName.containsKey(name)) byName.put(name, route);
+        }
+        if (entry != null && !entry.isBlank()) {
+            if (!byName.containsKey(entry)) {
+                diagnostics.add(diagnostic("warning", "the entry route " + entry
+                        + " is no route of this document: none starts at direct:" + entry, null, null));
+            } else {
+                for (String name : unreached(routes, byName, entry)) {
+                    diagnostics.add(diagnostic("warning", "route " + name
+                            + " is not reached: neither the entry route " + entry + " nor a route it calls calls it",
+                            WrittenGuard.lineOf(byName.get(name)), null));
+                }
+            }
+        }
+
+        try {
+            // The host routes the document may call, so what they read counts
+            // as read; the document's own routes come after them, so its
+            // names win where both have one.
+            Map<String, RouteDefinition> readable = new LinkedHashMap<>();
+            for (RouteDefinition route : ((ModelCamelContext) context).getRouteDefinitions()) {
+                String name = route.getInput() == null ? null : RouteInputs.direct(route.getInput().getEndpointUri());
+                if (!GROUP.equals(route.getGroup()) && name != null && rules.calls().contains(name)) {
+                    readable.put("host:" + name, route);
+                }
+            }
+            readable.putAll(byName);
+            Map<String, List<RouteInputs.Input>> read = RouteInputs.of(readable);
+            Map<String, Object> inputs = new LinkedHashMap<>();
+            for (String name : byName.keySet()) {
+                inputs.put(name, read.getOrDefault(name, List.of()).stream().map(RouteInputs.Input::toMap).toList());
+            }
+            answer.put("inputs", inputs);
+        } catch (RuntimeException e) {
+            System.err.println("plugin host: could not read a checked document's inputs: " + e);
+        }
+        answer.put("routes", List.copyOf(byName.keySet()));
+
+        // Last, as it puts the routes under the trial's hash.
+        if (!textRefused && found.isEmpty()) {
+            String trial = java.util.UUID.randomUUID().toString().replace("-", "");
+            try {
+                remove(List.copyOf(install(trial, routes, names, values).keySet()));
+            } catch (WrittenGuard.Refused e) {
+                diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            }
+        }
+        return answer;
+    }
+
+    // The document's routes neither `entry` nor a route it calls reaches.
+    private static List<String> unreached(List<RouteDefinition> routes, Map<String, RouteDefinition> byName,
+            String entry) {
+        Map<String, List<String>> calls = new LinkedHashMap<>();
+        for (WrittenGuard.Endpoint e : WrittenGuard.endpoints(routes)) {
+            String target = RouteInputs.direct(e.uri());
+            if (e.route() != null && target != null && byName.containsKey(target)) {
+                calls.computeIfAbsent(e.route(), k -> new ArrayList<>()).add(target);
+            }
+        }
+        Set<String> reached = new LinkedHashSet<>();
+        Deque<String> next = new ArrayDeque<>(List.of(entry));
+        while (!next.isEmpty()) {
+            String name = next.pop();
+            if (reached.add(name)) next.addAll(calls.getOrDefault(name, List.of()));
+        }
+        return byName.keySet().stream().filter(name -> !reached.contains(name)).toList();
+    }
+
+    private static Map<String, Object> diagnostic(String severity, String message, Integer line, Integer column) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("severity", severity);
+        map.put("message", shown(message));
+        if (line != null) map.put("line", line);
+        if (column != null) map.put("column", column);
+        return map;
     }
 
     private List<RouteDefinition> load(String hash, String text) throws WrittenGuard.Refused {
@@ -267,6 +416,12 @@ final class WrittenRoutes {
     }
 
     private void remove(List<String> routeIds) {
+        synchronized (contextLock) {
+            removeLocked(routeIds);
+        }
+    }
+
+    private void removeLocked(List<String> routeIds) {
         for (String id : routeIds) {
             try {
                 if (context.getRoute(id) != null) {

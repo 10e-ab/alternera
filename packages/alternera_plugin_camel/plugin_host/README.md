@@ -49,6 +49,8 @@ JSON payload.
 | ping / pong | 5 / 6 | none |
 | reload | 7 | proxy to host, none: read the routes again |
 | catalogue | 8 | host to proxy, of the reload's id (0 after a watched change): `{"ops":[…]}` or `{"error":{"type","message"}}` |
+| define | 9 | proxy to host: `{"definition","tenant","text","values"}`, a written document; answered with a reply |
+| check | 10 | proxy to host: `{"tenant","text","values","entry"}`, check a written document without defining it; answered with a reply of `{"routes","inputs","diagnostics"}` |
 
 Rules every host follows:
 

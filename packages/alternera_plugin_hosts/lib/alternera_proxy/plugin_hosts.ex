@@ -60,7 +60,7 @@ defmodule AlterneraProxy.PluginHosts do
 
   require Logger
 
-  alias AlterneraProxy.PluginHosts.{Endpoint, Pool}
+  alias AlterneraProxy.PluginHosts.{Endpoint, Host, Pool}
 
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   @http_protocols [:http1, :http2, :https1, :https2]
@@ -237,6 +237,53 @@ defmodule AlterneraProxy.PluginHosts do
   def written_routes?(kind, name) do
     function_exported?(kind, :definitions?, 0) and kind.definitions?() and
       match?(%{written_routes: %{}}, host(kind, name))
+  end
+
+  @doc """
+  Has a ready member of `kind`'s host `name` check a document a step
+  writes without defining it (`Host.check/3`): `{:ok, %{"routes",
+  "inputs", "diagnostics"}}`, or `{:error, reason}`: `:not_accepted` (the
+  host takes no written documents), `:not_found`, `:not_ready` or the
+  member's error. `entry` is the route the step names, or nil. Options:
+  `:deadline_ms` (default 5000).
+  """
+  @spec check(module(), String.t(), term(), String.t(), String.t() | nil, keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def check(kind, name, tenant_id, text, entry, opts \\ []) do
+    codec = if protocol(kind, name) == :msgpack, do: :msgpack, else: :json
+    # No entry is left out, not sent as nil: `:json` writes the atom as
+    # the string "nil".
+    document =
+      %{"tenant" => to_string(tenant_id), "text" => text, "values" => %{}}
+      |> then(&if(is_binary(entry), do: Map.put(&1, "entry", entry), else: &1))
+
+    with {:written, true} <- {:written, written_routes?(kind, name)},
+         [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
+         {:ok, member} <- ready_member(pool) do
+      case Host.check(member, document,
+             deadline_ms: Keyword.get(opts, :deadline_ms, 5_000),
+             codec: codec
+           ) do
+        {:ok, %{"body" => %{"diagnostics" => _} = checked}} -> {:ok, checked}
+        {:ok, other} -> {:error, {:bad_check_reply, other}}
+        {:error, _reason} = error -> error
+      end
+    else
+      {:written, false} -> {:error, :not_accepted}
+      [] -> {:error, :not_found}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp ready_member(pool) do
+    case Enum.find(Pool.members(pool), &match?(%{status: :ready}, Host.status(&1))) do
+      nil -> {:error, :not_ready}
+      member -> {:ok, member}
+    end
+  catch
+    :exit, reason ->
+      Logger.warning("Plugin host pool: no member answered its status: #{inspect(reason)}")
+      {:error, :not_ready}
   end
 
   @doc "`kind`'s hosts the tenant may call that take written documents, by name."

@@ -2,7 +2,8 @@
 // for the Script step's Lua source, for a template that builds a JSON
 // body (a Respond step's Body: `language: "json_template"`), and for a
 // whole pipeline or test as YAML (the Text layouts: `language:
-// "pipeline_yaml"` or `"test_yaml"`, hooks/yaml_text.js). CodeMirror is
+// "pipeline_yaml"` or `"test_yaml"`, hooks/yaml_text.js), and for a Camel
+// step's routes written here (`"camel_yaml"`, on the same hook). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
 // mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
@@ -46,6 +47,7 @@ import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
+import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
 import { pipelineYaml, testYaml } from "./lua_editor/pipeline_yaml";
 import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
@@ -444,10 +446,14 @@ const textHoverDocs = (hover, getSchema, scriptContext) =>
   });
 
 // The Text layouts: a document's colouring, completion, hover and the
-// script context of its Lua block.
+// script context of its Lua block. `complete`, `hover` and `script` are
+// optional: "camel_yaml" (a Camel step's routes written here,
+// PluginHosts.StepEditor) is plain YAML with neither yet, in a shorter box
+// (`height`) that fits a step card.
 const TEXT_LANGUAGES = {
   pipeline_yaml: { mode: pipelineYaml, complete: pipelineCompletions, hover: pipelineHover, script: "step" },
   test_yaml: { mode: testYaml, complete: testCompletions, hover: testHover, script: "mock" },
+  camel_yaml: { mode: yaml, height: { minHeight: "12rem", maxHeight: "28rem" } },
 };
 
 // The Text layout's suggestion (Assistant.Completion): the text the
@@ -805,12 +811,16 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
       ghostText,
       ghostTheme,
       ghostKeymap(onSuggest),
-      autocompletion({
-        override: [textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script))],
-      }),
-      textHoverDocs(text.hover, getSchema, text.script),
+      ...(text.complete
+        ? [
+            autocompletion({
+              override: [textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script))],
+            }),
+          ]
+        : []),
+      ...(text.hover ? [textHoverDocs(text.hover, getSchema, text.script)] : []),
       EditorView.theme({
-        ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
+        ".cm-scroller": text.height || { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
       }),
     ];
   }
@@ -861,7 +871,7 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
 // the focus, only when they change, and is not told when the focus goes:
 // the assistant's place (assets/js/assistant_place.js) keeps the last
 // lines. `language` is "lua" (the default), "lua_mock", "json_template",
-// "json_schema", "pipeline_yaml" or "test_yaml".
+// "json_schema", "pipeline_yaml", "test_yaml" or "camel_yaml".
 function create({
   parent,
   doc,

@@ -92,6 +92,10 @@ defmodule AlterneraProxy.Plugins.Camel do
   def replay_recorded(opts, exchange), do: Step.replay_recorded(@step, opts, exchange)
 
   @impl true
+  def save_warnings(settings, %{tenant_id: tenant_id}),
+    do: Step.save_warnings(@step, settings, tenant_id)
+
+  @impl true
   def editor, do: AlterneraProxy.Plugins.Camel.Editor
 
   @impl true

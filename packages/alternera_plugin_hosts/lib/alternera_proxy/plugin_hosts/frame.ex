@@ -7,7 +7,8 @@ defmodule AlterneraProxy.PluginHosts.Frame do
   to host) and the `catalogue` that answers it, or that a host sends of id
   0 after reloading on its own, are JSON. A `define` (proxy to host) carries
   a written document (`PluginHosts.Definition`) in the host's codec, and the
-  host answers it with a `reply` of the same id.
+  host answers it with a `reply` of the same id; so does a `check`, which
+  asks the host to check a document without defining it.
 
   The id sits outside the payload so `PluginHosts.Host` can route a
   reply to its caller without decoding it; the caller decodes. The port runs
@@ -27,12 +28,22 @@ defmodule AlterneraProxy.PluginHosts.Frame do
     pong: 6,
     reload: 7,
     catalogue: 8,
-    define: 9
+    define: 9,
+    check: 10
   }
   @names Map.new(@types, fn {name, code} -> {code, name} end)
 
   @type type ::
-          :hello | :call | :reply | :cancel | :ping | :pong | :reload | :catalogue | :define
+          :hello
+          | :call
+          | :reply
+          | :cancel
+          | :ping
+          | :pong
+          | :reload
+          | :catalogue
+          | :define
+          | :check
 
   @doc "The frame as iodata."
   @spec encode(type(), non_neg_integer(), iodata()) :: iodata()

@@ -185,6 +185,29 @@ and column:
   `${env:…}`, which read the host's properties and environment, `${bean:…}`
   and `${type:…}`, and every method call and getter chain, which run code.
 
+A define refuses at the first problem. A `check`
+(`WrittenRoutes.check`, <<plugin-hosts-definitions>>) runs the same
+checks on a document it neither keeps nor runs, under the read lock,
+and lists every problem. The text and structure checks still stop at
+their first; a text they refuse (a `{{…}}` placeholder, say) is still
+read when Camel can read it, so its routes and inputs are answered with
+the error, and a load error that then repeats it is left out (one over
+`max_bytes` is not read). The model's checks are collected (`WrittenGuard.modelFindings` and `componentFindings`), one
+per step, the steps under a refused step left out, each with the line
+Camel read the step from (its `LineNumberAware` line, which the YAML
+loader sets whether or not source locations are on). It warns, too,
+of an entry route no route of the document starts at, and of a route
+neither the entry nor a route it calls reaches, on the route's line. It
+answers the inputs each route reads, `RouteInputs` over the document's
+routes and the host routes in `calls`, so an input a called host route
+reads counts as read. A document with no error is then started under a
+random hash of its own (`WrittenRoutes.install`, which a define uses
+too) and removed again, so what a define refuses when its routes do not
+start, an option an endpoint does not have, is an error of the check
+too. Routes are added to and removed from the context under a lock of
+their own; the monitor of `WrittenRoutes` guards the definitions alone
+and a check never takes it, so a call's `acquire` does not wait for one.
+
 A route still runs with the credentials of what it calls: with `sql` and
 a listed data source it runs any statement that login allows.
 

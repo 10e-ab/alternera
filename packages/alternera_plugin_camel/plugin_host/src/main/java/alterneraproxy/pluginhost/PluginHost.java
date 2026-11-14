@@ -128,6 +128,11 @@ public final class PluginHost {
                         byte[] payload = frame.payload();
                         workers.execute(() -> define(id, payload));
                     }
+                    case Channel.CHECK -> {
+                        long id = frame.id();
+                        byte[] payload = frame.payload();
+                        workers.execute(() -> check(id, payload));
+                    }
                     case Channel.RELOAD -> {
                         long id = frame.id();
                         workers.execute(() -> reload(id));
@@ -271,16 +276,7 @@ public final class PluginHost {
             String hash = request.path("definition").asText("");
             String tenant = request.path("tenant").asText("");
             String text = request.path("text").asText("");
-            Map<String, String> values = new LinkedHashMap<>();
-            JsonNode given = request.path("values");
-            if (given.isObject()) {
-                for (var field : given.properties()) {
-                    if (!field.getValue().isTextual()) {
-                        throw new WrittenGuard.Refused("the value of " + field.getKey() + " is not text");
-                    }
-                    values.put(field.getKey(), field.getValue().asText());
-                }
-            }
+            Map<String, String> values = values(request);
             Map<String, Object> defined = camel.define(hash, tenant, text, values);
             reply = ok(defined, Map.of(), RouteOutcome.Trace.NONE);
         } catch (WrittenGuard.Refused e) {
@@ -297,6 +293,50 @@ public final class PluginHost {
             channel.write(Channel.REPLY, id, reply);
         } catch (IOException e) {
             System.err.println("plugin host: could not write the reply to define " + id + ": " + e);
+        }
+    }
+
+    // A define or check frame's values: an object of text.
+    private static Map<String, String> values(JsonNode request) throws WrittenGuard.Refused {
+        Map<String, String> values = new LinkedHashMap<>();
+        JsonNode given = request.path("values");
+        if (given.isObject()) {
+            for (var field : given.properties()) {
+                if (!field.getValue().isTextual()) {
+                    throw new WrittenGuard.Refused("the value of " + field.getKey() + " is not text");
+                }
+                values.put(field.getKey(), field.getValue().asText());
+            }
+        }
+        return values;
+    }
+
+    /**
+     * Checks a written document without defining it ({@link
+     * CamelRuntime#check}) and replies with its diagnostics.
+     */
+    private void check(long id, byte[] payload) {
+        byte[] reply;
+        try {
+            JsonNode request = payloads.readTree(payload);
+            String text = request.path("text").asText("");
+            JsonNode entry = request.path("entry");
+            Map<String, Object> checked =
+                    camel.check(text, values(request), entry.isTextual() ? entry.asText() : null);
+            reply = ok(checked, Map.of(), RouteOutcome.Trace.NONE);
+        } catch (WrittenGuard.Refused e) {
+            reply = error(e.toMap());
+        } catch (CamelRuntime.NotAccepted e) {
+            reply = error("not_accepted", e.getMessage());
+        } catch (Throwable e) {
+            Throwable cause = CamelRuntime.rootCause(e);
+            System.err.println("plugin host: a check failed: " + cause);
+            reply = error("check_failed", cause.getClass().getSimpleName() + ": " + cause.getMessage());
+        }
+        try {
+            channel.write(Channel.REPLY, id, reply);
+        } catch (IOException e) {
+            System.err.println("plugin host: could not write the reply to check " + id + ": " + e);
         }
     }
 

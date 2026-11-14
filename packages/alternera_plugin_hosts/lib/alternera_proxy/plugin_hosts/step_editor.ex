@@ -38,12 +38,35 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   buttons `<prefix>-route-source-host` and `<prefix>-route-source-written`)
   says where the operation is. Written here puts a starter document in
   `definition` (and `main` as the operation when none is named) and shows
-  it in a textarea (`<prefix>-definition`, its save error
-  `<prefix>-definition-error`); the operation is then a text field, the
-  entry (`<prefix>-operation`, noted by `<prefix>-operation-entry-note`),
-  and nothing of the host's catalogue shows: no select, description,
-  unknown or offline note, or listed inputs. On the host drops `definition`
-  and keeps the operation. A document on a host that takes none is kept,
+  it in a YAML editor: the proxy's `YamlText` hook (CodeMirror in the
+  `lua_editor.js` bundle, language `camel_yaml`), written out here as the
+  proxy's `yaml_text_editor` writes it, since a package cannot call that
+  component. Its element is `<prefix>-definition` (`phx-update="ignore"`,
+  the stand-in textarea `<prefix>-definition-source`), its events
+  `"written_routes_open"` (answered with `"written_routes:set"`, the
+  stored text) and `"written_routes_change"` {text}, stored as typed; a
+  document the pipeline editor replaces goes to it as `"written_routes:set"`.
+  The save error is `<prefix>-definition-error`, which the hook puts on
+  the editor as `aria-invalid` and `aria-describedby`. The operation is
+  then a text field, the entry (`<prefix>-operation`, a `suggest_input`
+  offering the document's routes as the last check read them, noted by
+  `<prefix>-operation-entry-note`), and nothing of the host's catalogue
+  shows: no select, description, unknown or offline note. On the host
+  drops `definition` and keeps the operation.
+
+  **Check** (written here): the host checks the document without running
+  it (`PluginHosts.Step.check/3`, off the LiveView with `start_async`)
+  when the editor opens, and again whenever the document, the host, the
+  entry, the input rows' names and destinations or Send a body change;
+  read-only editors check too, as they only show. The findings the host
+  places on a line go to the editor as `"written_routes:diagnostics"`;
+  `<prefix>-definition-check` (`data-outcome` `checking`, `ok`,
+  `problems` or `unavailable`) says how it went, errors and warnings
+  counted in words, and `<prefix>-definition-findings` lists the host's
+  findings, each with its word and line. What the entry route reads feeds
+  the listed inputs below, as a host route's catalogue entry does, so
+  those findings are not repeated in the list. A host that takes no
+  written routes or is not the tenant's shows no status. A document on a host that takes none is kept,
   with a warning (`<prefix>-definition-unavailable`). Try calls the
   written entry, and an error the host places in the document shows its
   line and column (`<prefix>-try-result-where`).
@@ -169,6 +192,8 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
   @doc "The LiveComponent's `update/2`."
   def update(%__MODULE__{} = editor, assigns, socket) do
+    previous = Map.has_key?(assigns, :settings) && socket.assigns[:settings]
+
     socket =
       socket
       |> assign(assigns)
@@ -185,8 +210,15 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       |> assign_new(:try_samples, fn -> %{} end)
       |> assign_new(:try_body, fn -> "" end)
       |> assign_new(:try_result, fn -> nil end)
+      |> assign_new(:check, fn -> nil end)
+      |> assign_new(:checking?, fn -> false end)
+      |> assign_new(:checked_for, fn -> nil end)
+      |> assign_new(:sent_definitions, fn -> [] end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
       |> assign(:editor, editor)
+      |> assign_new(:editor_src, fn ->
+        Phoenix.VerifiedRoutes.static_path(socket, "/assets/js/lua_editor.js")
+      end)
 
     kind = editor.step.plugin
 
@@ -194,8 +226,94 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
      socket
      |> assign(:hosts, PluginHosts.names_for(kind, socket.assigns.tenant_id))
      |> assign(:configured?, PluginHosts.hosts(kind) != [])
-     |> assign_catalogue()}
+     |> assign_catalogue()
+     |> push_replaced_definition(previous)
+     |> start_check()}
   end
+
+  # A document the pipeline editor replaced (an undo, another member of
+  # the draft) goes to the YAML editor, whose element the page does not
+  # patch. The editor's own change comes back as the text it holds.
+  defp push_replaced_definition(socket, previous) when previous in [nil, false], do: socket
+
+  #
+  # The texts the editor sent and the page has not yet given back wait in
+  # `sent_definitions`, oldest first: settings that bring one back are the
+  # page catching up (the editor may already hold newer text), so nothing
+  # is pushed and the queue drops it and what came before it.
+  defp push_replaced_definition(socket, previous) do
+    sent = socket.assigns.sent_definitions
+
+    case Map.get(settings(socket.assigns.settings), "definition") do
+      text when is_binary(text) ->
+        cond do
+          text in sent ->
+            assign(
+              socket,
+              :sent_definitions,
+              Enum.drop(sent, Enum.find_index(sent, &(&1 == text)) + 1)
+            )
+
+          text != Map.get(settings(previous), "definition") ->
+            socket |> assign(:sent_definitions, []) |> push_definition(text)
+
+          true ->
+            socket
+        end
+
+      _other ->
+        socket
+    end
+  end
+
+  defp push_definition(socket, text),
+    do:
+      Phoenix.LiveView.push_event(socket, "written_routes:set", %{
+        id: "#{socket.assigns.prefix}-definition",
+        text: text
+      })
+
+  # Has the host check the written document (`Step.check/3`) when what
+  # the check reads changed since the last one, or with `force`; a step
+  # not written here forgets the last check. A result is kept only when it
+  # is for what was asked last (`handle_async/4`).
+  defp start_check(socket, force? \\ false) do
+    step = socket.assigns.editor.step
+    settings = settings(socket.assigns.settings)
+
+    cond do
+      not written?(step, settings) ->
+        assign(socket, check: nil, checking?: false, checked_for: nil)
+
+      not Phoenix.LiveView.connected?(socket) ->
+        socket
+
+      true ->
+        key = check_key(step, settings)
+
+        if force? or key != socket.assigns.checked_for do
+          tenant = socket.assigns.tenant_id
+
+          socket
+          |> assign(checking?: true, checked_for: key)
+          |> Phoenix.LiveView.start_async(:check, fn ->
+            {key, Step.check(step, settings, tenant)}
+          end)
+        else
+          socket
+        end
+    end
+  end
+
+  # What a check reads: the host, the document, the entry and, for the
+  # entry's inputs against the rows, each row's name and destination.
+  defp check_key(step, settings) do
+    source? = Map.has_key?(settings, "source")
+    rows = Enum.map(inputs(settings), &{Map.get(&1, "name"), row_as(Map.get(&1, "as"), source?)})
+    {host(settings), Map.get(settings, "definition"), text(settings, step.op_key), rows}
+  end
+
+  defp written?(step, settings), do: step.definitions? and Map.has_key?(settings, "definition")
 
   # The chosen host's catalogue, `{host, result}`: read again only when
   # the host changed, or every time for a host that reloads on its own
@@ -231,7 +349,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     end
   end
 
-  @doc "The LiveComponent's `handle_async/3`: a Reload's or a Try's result."
+  @doc "The LiveComponent's `handle_async/3`: a Reload's, a Try's or a check's result."
   def handle_async(%__MODULE__{} = editor, :reload, result, socket) do
     host = host(settings(socket.assigns.settings))
 
@@ -268,6 +386,46 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     end
   end
 
+  def handle_async(%__MODULE__{} = editor, :check, result, socket) do
+    case result do
+      {:ok, {key, outcome}} when key == socket.assigns.checked_for ->
+        {:noreply, socket |> assign(checking?: false) |> put_check(outcome)}
+
+      {:ok, {_key, _outcome}} ->
+        {:noreply, socket}
+
+      {:exit, reason} ->
+        Logger.error("#{editor.step.name} editor: the check crashed: #{inspect(reason)}")
+
+        {:noreply,
+         socket |> assign(checking?: false) |> put_check({:error, "The check stopped."})}
+    end
+  end
+
+  # A check's outcome, and the marks of the findings the host placed on a
+  # line in the YAML editor.
+  defp put_check(socket, outcome) do
+    check = if outcome == :none, do: nil, else: outcome
+
+    diagnostics =
+      case check do
+        {:ok, %{diagnostics: diagnostics}} ->
+          for %{kind: :routes, line: line} = d <- diagnostics, is_integer(line) do
+            %{line: line, severity: to_string(d.severity), message: d.message}
+          end
+
+        _other ->
+          []
+      end
+
+    socket
+    |> assign(:check, check)
+    |> Phoenix.LiveView.push_event("written_routes:diagnostics", %{
+      id: "#{socket.assigns.prefix}-definition",
+      diagnostics: diagnostics
+    })
+  end
+
   defp reload_message({:reload_failed, message}, _noun), do: message
 
   defp reload_message(:not_reloadable, _noun),
@@ -287,6 +445,20 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   # catalogue of a host that reloads on its own again, so the select opens
   # on the current list. Read-only editors too: it changes nothing.
   defp event("refresh_catalogue", _params, socket), do: {:noreply, socket}
+
+  # The YAML editor has mounted: it gets the stored text (the page may
+  # have rendered an older one) and the findings of a fresh check.
+  # Read-only editors too: it changes nothing.
+  defp event("written_routes_open", _params, socket) do
+    case Map.get(settings(socket.assigns.settings), "definition") do
+      text when is_binary(text) ->
+        {:noreply, socket |> push_definition(text) |> start_check(true)}
+
+      _other ->
+        Logger.warning("#{name(socket)} editor ignored written_routes_open: no document")
+        {:noreply, socket}
+    end
+  end
 
   defp event(event, params, %{assigns: %{read_only: true}} = socket) do
     Logger.warning(
@@ -378,7 +550,6 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     operation = "#{prefix}-operation"
     send_body = "#{prefix}-send-body"
     content_type = "#{prefix}-content-type"
-    definition = "#{prefix}-definition"
 
     case {Map.get(params, "_target"), Map.get(params, host), Map.get(params, operation)} do
       # The select; a change event without `_target` is the select's too.
@@ -387,12 +558,6 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
       {[^operation], _name, op} when is_binary(op) ->
         put_settings(socket, put_text(settings, op_key, op))
-
-      # The written document, stored as typed (an empty one stays written
-      # here, and save says it is empty).
-      {[^definition], _name, _op}
-      when is_binary(:erlang.map_get(definition, params)) and is_map_key(settings, "definition") ->
-        put_settings(socket, Map.put(settings, "definition", Map.fetch!(params, definition)))
 
       {[^send_body], _name, _op} ->
         put_settings(socket, put_send_body(settings, Map.get(params, send_body) == "true"))
@@ -406,6 +571,27 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       _other ->
         Logger.warning("#{name(socket)} editor ignored a change: #{inspect(Map.keys(params))}")
         {:noreply, socket}
+    end
+  end
+
+  # The written document from the YAML editor, stored as typed (an empty
+  # one stays written here, and save says it is empty).
+  defp event("written_routes_change", %{"text" => text}, socket) when is_binary(text) do
+    settings = settings(socket.assigns.settings)
+
+    if Map.has_key?(settings, "definition") do
+      # At most the last 20, should the page give none back.
+      socket =
+        assign(
+          socket,
+          :sent_definitions,
+          Enum.take(socket.assigns.sent_definitions ++ [text], -20)
+        )
+
+      put_settings(socket, Map.put(settings, "definition", text))
+    else
+      Logger.warning("#{name(socket)} editor ignored written_routes_change: no document")
+      {:noreply, socket}
     end
   end
 
@@ -700,7 +886,8 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
        socket
        |> forget_outcomes(settings)
        |> assign(:settings, settings)
-       |> assign_catalogue()}
+       |> assign_catalogue()
+       |> start_check()}
     end
   end
 
@@ -815,12 +1002,33 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   defp listed_as(_as), do: "field"
 
   # The chosen operation's catalogue entry, when the host's catalogue is
-  # read and lists it.
+  # read and lists it. Written here, the entry route as the last check
+  # read it: what its expressions read, as a Camel host lists a route's.
   defp chosen_op(assigns, settings) do
     host = host(settings)
     operation = text(settings, assigns.editor.step.op_key)
 
-    case assigns.catalogue do
+    case {written?(assigns.editor.step, settings), assigns.catalogue} do
+      {true, _catalogue} ->
+        written_op(assigns[:check], operation)
+
+      {false, catalogue} ->
+        catalogue_op(catalogue, host, operation)
+    end
+  end
+
+  defp written_op({:ok, %{inputs: inputs}}, entry) when is_binary(entry) do
+    %{
+      "name" => entry,
+      "inputs" => Enum.map(inputs, &%{"name" => &1.name, "as" => &1.as}),
+      "inputs_from" => "expressions"
+    }
+  end
+
+  defp written_op(_check, _entry), do: nil
+
+  defp catalogue_op(catalogue, host, operation) do
+    case catalogue do
       {^host, {:ok, ops}} when is_binary(host) and is_binary(operation) ->
         Enum.find(ops, &(&1["name"] == operation))
 
@@ -944,9 +1152,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
   # Where a row goes as the step reads it (`PluginHosts.Step`): a stored
   # `as`, else a field, or a header with a body.
-  defp row_as(as, _source?) when as in ["field", "header", "property"], do: as
-  defp row_as(_as, true), do: "header"
-  defp row_as(_as, false), do: "field"
+  defp row_as(as, source?), do: Step.sent_as(as, source?)
 
   defp as_label("field"), do: "Field"
   defp as_label("header"), do: "Header"
@@ -998,6 +1204,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     written? = step.definitions? and Map.has_key?(settings, "definition")
     takes_written? = is_binary(host) and PluginHosts.written_routes?(kind, host)
     chosen_op = if not written? and ops, do: Enum.find(ops, &(&1["name"] == operation))
+    # What the listed inputs read: the host's entry, or the written entry
+    # as the last check read it.
+    listed_op = if written?, do: chosen_op(assigns, settings), else: chosen_op
     known_host? = host in assigns.hosts
 
     assigns =
@@ -1009,6 +1218,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         route_source?: step.definitions? and (takes_written? or written?),
         definition: written? && definition_text(Map.get(settings, "definition")),
         definition_error: written? && field_error(assigns.errors, step.name, "definition"),
+        check_status: written? && check_status(assigns.check, assigns.checking?),
+        findings: if(written?, do: findings(assigns.check), else: []),
+        entry_routes: entry_routes(written? && assigns.check),
         editor: editor,
         hosts_app: inspect(kind.hosts_app()),
         protocol: known_host? && PluginHosts.describe(kind, host),
@@ -1031,7 +1243,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         input_class: @input_class,
         select_class: @select_class
       )
-      |> assign(input_assigns(assigns, step, chosen_op, settings))
+      |> assign(input_assigns(assigns, step, listed_op, settings))
       |> assign(
         tool_assigns(
           assigns,
@@ -1128,28 +1340,38 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         </div>
         <div :if={@written?}>
           <label
-            for={"#{@prefix}-definition"}
+            for={"#{@prefix}-definition-source"}
             class="block text-xs font-medium text-gray-700 dark:text-gray-300"
           >
             {capitalize(@editor.step.op_noun)}s written here
           </label>
-          <textarea
+          <%!-- The proxy's `<.yaml_text_editor>` (`YamlTextEditor`), which a
+               package cannot call, written out with language `camel_yaml`
+               and no Suggest. --%>
+          <div
             id={"#{@prefix}-definition"}
-            name={"#{@prefix}-definition"}
-            rows="14"
-            spellcheck="false"
-            autocomplete="off"
-            disabled={@read_only}
-            phx-change="change"
-            phx-debounce="300"
+            phx-hook="YamlText"
+            phx-update="ignore"
             phx-target={@myself}
-            aria-invalid={@definition_error && "true"}
-            aria-describedby={@definition_error && "#{@prefix}-definition-error"}
-            class={[
-              "alternera-input-sm mt-1 w-full font-mono",
-              @definition_error && "alternera-input-error"
-            ]}
-          >{@definition}</textarea>
+            data-events="written_routes"
+            data-language="camel_yaml"
+            data-editor-src={@editor_src}
+            data-read-only={to_string(@read_only)}
+            data-ai="false"
+            data-editor-parent={"#{@prefix}-definition-editor"}
+            data-aria-invalid={@definition_error && "true"}
+            data-aria-describedby={@definition_error && "#{@prefix}-definition-error"}
+            class={["mt-1 rounded", @definition_error && "ring-1 ring-red-500"]}
+          >
+            <textarea
+              id={"#{@prefix}-definition-source"}
+              aria-label={"#{capitalize(@editor.step.op_noun)}s written here"}
+              spellcheck="false"
+              readonly={@read_only}
+              class="alternera-input font-mono text-xs w-full min-h-[12rem]"
+            >{@definition}</textarea>
+            <div id={"#{@prefix}-definition-editor"}></div>
+          </div>
           <p
             :if={@definition_error}
             id={"#{@prefix}-definition-error"}
@@ -1157,6 +1379,50 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
           >
             {@definition_error}
           </p>
+          <p
+            :if={@check_status}
+            id={"#{@prefix}-definition-check"}
+            role="status"
+            data-outcome={elem(@check_status, 0)}
+            class={[
+              "mt-0.5 inline-flex items-center gap-1 text-xs",
+              if(elem(@check_status, 0) in [:problems, :unavailable],
+                do: "text-amber-700 dark:text-amber-300",
+                else: "text-gray-600 dark:text-gray-300"
+              )
+            ]}
+          >
+            <.icon
+              :if={elem(@check_status, 0) == :checking}
+              name="hero-arrow-path"
+              class="w-3 h-3 animate-spin"
+            />
+            <.icon :if={elem(@check_status, 0) == :ok} name="hero-check" class="w-3 h-3" />
+            {elem(@check_status, 1)}
+          </p>
+          <ul
+            :if={@findings != []}
+            id={"#{@prefix}-definition-findings"}
+            class="mt-0.5 space-y-0.5 text-xs"
+          >
+            <li
+              :for={{finding, i} <- Enum.with_index(@findings)}
+              id={"#{@prefix}-definition-finding-#{i}"}
+              data-severity={finding.severity}
+              class="text-gray-700 dark:text-gray-200"
+            >
+              <span class={[
+                "font-medium",
+                if(finding.severity == :error,
+                  do: "text-red-700 dark:text-red-300",
+                  else: "text-amber-700 dark:text-amber-300"
+                )
+              ]}>
+                {if(finding.severity == :error, do: "Error", else: "Warning")}
+              </span>
+              {if(finding.line, do: "line #{finding.line}: ")}{finding.message}
+            </li>
+          </ul>
           <p id={"#{@prefix}-definition-note"} class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
             A YAML document of <code class="font-mono">route:</code>
             entries. The host's rules say which components, languages, beans and host {@editor.step.op_noun}s it may use.
@@ -1233,18 +1499,34 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
             <option :if={not @known_op?} value={@operation} selected>{@operation}</option>
           </select>
           <input
-            :if={is_nil(@ops) or @written?}
+            :if={is_nil(@ops) and not @written?}
             type="text"
             id={"#{@prefix}-operation"}
             name={"#{@prefix}-operation"}
             value={@operation || ""}
-            placeholder={if(@written?, do: "main", else: @editor.op_placeholder)}
+            placeholder={@editor.op_placeholder}
             autocomplete="off"
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
             class="alternera-input-sm mt-1 w-full font-mono"
+          />
+          <%!-- Written here: the document's routes, as the last check read
+               them, are suggested. --%>
+          <.suggest_input
+            :if={@written?}
+            id={"#{@prefix}-operation"}
+            name={"#{@prefix}-operation"}
+            value={@operation || ""}
+            suggestions={@entry_routes}
+            placeholder="main"
+            spellcheck="false"
+            phx-change="change"
+            phx-debounce="300"
+            phx-target={@myself}
+            wrapper_class="mt-1"
+            class="alternera-input-sm w-full font-mono"
           />
           <p
             :if={@op_description}
@@ -1275,7 +1557,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
           >
             The host is not running, so the list of its {@editor.step.op_noun}s is not available: type the {@editor.step.op_noun}'s name.
           </p>
-          <div :if={@listed && not @written?} id={"#{@prefix}-listed"} class="mt-1.5 space-y-1">
+          <div :if={@listed} id={"#{@prefix}-listed"} class="mt-1.5 space-y-1">
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs text-gray-600 dark:text-gray-300">
                 {listed_heading(@inferred?, @listed, @editor.step.op_noun)}
@@ -1832,6 +2114,41 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       try_rows: try_rows(settings, assigns.try_samples)
     ]
   end
+
+  # The check's status line: `{outcome, text}`, or nil when there is no
+  # check to speak of. Errors and warnings are counted in words.
+  defp check_status(_check, true), do: {:checking, "Checking…"}
+  defp check_status(nil, false), do: nil
+  defp check_status({:error, message}, false), do: {:unavailable, "Could not check: #{message}"}
+
+  defp check_status({:ok, _result} = check, false) do
+    case findings(check) do
+      [] ->
+        {:ok, "No problems found"}
+
+      findings ->
+        errors = Enum.count(findings, &(&1.severity == :error))
+        warnings = length(findings) - errors
+
+        text =
+          [{errors, "error"}, {warnings, "warning"}]
+          |> Enum.reject(fn {n, _word} -> n == 0 end)
+          |> Enum.map_join(", ", fn {n, word} -> "#{n} #{word}#{if n == 1, do: "", else: "s"}" end)
+
+        {:problems, text}
+    end
+  end
+
+  # The document's routes as the last check read them, for the entry.
+  defp entry_routes({:ok, %{routes: routes}}), do: routes
+  defp entry_routes(_check), do: []
+
+  # The host's findings of the last check; what the entry reads against
+  # the rows (`:inputs`) is the listed inputs' to say.
+  defp findings({:ok, %{diagnostics: diagnostics}}),
+    do: Enum.filter(diagnostics, &(&1.kind == :routes))
+
+  defp findings(_check), do: []
 
   defp reload_status({:ok, count}, noun),
     do: "Reloaded: the host serves #{count} #{noun}#{if count == 1, do: "", else: "s"}."

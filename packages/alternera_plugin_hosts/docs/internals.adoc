@@ -326,3 +326,20 @@ step's failure, `operation_failed`, its message the host's. So a member
 that restarted, one added by a rolling restart, and one that dropped a
 document (a reload, an eviction) learn it on the next call that needs it.
 The dry run's fingerprint adds the hash of the text alone.
+
+A `check` frame (type 10, `Host.check/3`, `PluginHosts.check/6` on a
+ready member) asks the host to check a document without defining it:
+`{"tenant", "text", "values", "entry"}` (`entry` left out when the step
+names none: `:json` would write `nil` as a string), answered with a `reply` whose
+body is `{"routes", "inputs", "diagnostics"}`, each diagnostic a
+`severity` (`error`, what a define would refuse, or `warning`), a
+`message` and, when known, a `line` and `column`. A host that takes no
+documents answers `not_accepted`. `PluginHosts.Step.check/3` adds the
+entry route's inputs against the step's rows (`input_warnings/3`), and
+`Step.save_warnings/3` turns the lot into the step's save warnings
+(<<plugin-contract>>): a document that does not check still saves, with
+a warning on each finding, and a host that is down or past the 5 s
+deadline gives one warning that it could not be checked. The step
+editor checks off the LiveView as the document, host, entry or rows
+change, marks the findings on their lines, and suggests the document's
+`routes` in the entry field.

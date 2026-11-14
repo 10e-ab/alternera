@@ -1749,6 +1749,12 @@ step per request.
    pipeline, in a pipeline that can wrap it (`Nesting.wrappers/2`) or in
    one that calls it (`Callers.callers_in/2`), anywhere in it and under
    any conditions. Only when nothing could fill the key does it warn.
+   Beside it, `Pipelines.PluginSaveWarnings` asks each enabled step's
+   plugin for warnings of its own (`Plugin.save_warnings/3`,
+   <<plugin-contract>>), as `"Step <id>: …"`, also not on an import,
+   nor on a draft checked on every edit (`Pipelines.Validation` with
+   `plugin_checks: false`, as the editing session and the Text layout
+   call it), where a plugin host's round trip would hold each edit up.
 +
 A fill whose signature reads or writes differently from the prepared
 one fails the step `invalid_config`. So does settings that `init/1`

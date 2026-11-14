@@ -28,7 +28,13 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
 
   attr :id, :string, required: true, doc: "the hook element's DOM id"
   attr :events, :string, required: true, doc: "the prefix of the hook's events"
-  attr :language, :string, required: true, doc: ~s("pipeline_yaml" or "test_yaml")
+
+  attr :language, :string,
+    required: true,
+    doc:
+      ~s("pipeline_yaml" or "test_yaml"; the hook also takes "camel_yaml", plain YAML with no ) <>
+        ~s(completion or hover, which `PluginHosts.StepEditor` writes out by hand)
+
   attr :text, :string, required: true, doc: "the text the textarea starts with"
   attr :label, :string, required: true, doc: "the textarea's accessible name"
   attr :read_only, :boolean, required: true

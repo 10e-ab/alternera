@@ -211,23 +211,36 @@ defmodule AlterneraProxy.PluginHosts.Host do
   `:deadline_ms` (default 5000) and `:codec`.
   """
   @spec define(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
-  def define(host, definition, opts \\ []) do
+  def define(host, definition, opts \\ []), do: request(host, :define, definition, opts)
+
+  @doc """
+  Has the host check a written document without defining it (a `check`
+  frame, `%{"tenant", "text", "values", "entry"}`): `{:ok, %{"routes",
+  "inputs", "diagnostics"}}`, each diagnostic `%{"severity", "message"}`
+  with `"line"` and `"column"` when known, or `{:error, t:error/0}`.
+  Options as `define/3`.
+  """
+  @spec check(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
+  def check(host, document, opts \\ []), do: request(host, :check, document, opts)
+
+  # A define or check: a frame on the channel whose reply has its id.
+  defp request(host, type, payload_map, opts) do
     deadline = Keyword.get(opts, :deadline_ms, 5_000)
     codec = Keyword.get(opts, :codec, :json)
 
-    with {:ok, payload} <- encode(definition, codec) do
-      case GenServer.call(host, {:define, payload, deadline}, deadline + 1_000) do
+    with {:ok, payload} <- encode(payload_map, codec) do
+      case GenServer.call(host, {type, payload, deadline}, deadline + 1_000) do
         {:ok, raw} -> decode_reply(raw, codec)
         {:error, _reason} = error -> error
       end
     end
   catch
     :exit, {:noproc, _} = reason ->
-      Logger.warning("Plugin host define found no host: #{inspect(reason)}")
+      Logger.warning("Plugin host #{type} found no host: #{inspect(reason)}")
       {:error, :host_gone}
 
     :exit, reason ->
-      Logger.warning("Plugin host define lost its host: #{inspect(reason)}")
+      Logger.warning("Plugin host #{type} lost its host: #{inspect(reason)}")
       {:error, :host_down}
   end
 
@@ -350,8 +363,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
     do: send_request(:call, payload, deadline, from, state)
 
   # Answered as a call is: a reply of its id.
-  def handle_call({:define, payload, deadline}, from, state),
-    do: send_request(:define, payload, deadline, from, state)
+  def handle_call({type, payload, deadline}, from, state) when type in [:define, :check],
+    do: send_request(type, payload, deadline, from, state)
 
   def handle_call(:begin_http, {pid, _tag}, %{status: :ready} = state) do
     mref = Process.monitor(pid)
@@ -400,7 +413,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
     {:reply, reply, state}
   end
 
-  # A call or a define: a frame whose reply comes back by its id.
+  # A call, define or check: a frame whose reply comes back by its id.
   defp send_request(type, payload, deadline, {pid, _tag} = from, %{status: :ready} = state) do
     cond do
       map_size(state.pending) >= state.max_in_flight ->

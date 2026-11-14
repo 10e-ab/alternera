@@ -284,37 +284,77 @@ final class WrittenGuard {
 
     /**
      * The checks on the model Camel built: every route's input, steps,
-     * endpoints and expressions. Returns the routes' direct names in order.
+     * endpoints and expressions. Returns the routes' direct names in order;
+     * refuses with the first problem ({@link #modelFindings} lists them all).
      */
     static List<String> model(List<RouteDefinition> routes, Rules rules) throws Refused {
-        List<String> names = new ArrayList<>();
-        for (RouteDefinition route : routes) {
-            String uri = route.getInput() == null ? null : route.getInput().getEndpointUri();
-            String name = RouteInputs.direct(uri);
-            if (name == null || name.startsWith("/")) {
-                throw new Refused("a written route starts at direct:<name>, not " + uri);
-            }
-            if (!NAME.matcher(name).matches()) {
-                throw new Refused("direct:" + name + " is not a route name (letters, digits, _ . -)");
-            }
-            if (names.contains(name)) throw new Refused("two routes start at direct:" + name);
-            names.add(name);
-        }
-        for (RouteDefinition route : routes) {
-            String name = RouteInputs.direct(route.getInput().getEndpointUri());
-            walk(name, route.getOutputs(), names, rules);
-        }
+        List<Refused> found = new ArrayList<>();
+        List<String> names = modelFindings(routes, rules, found);
+        if (!found.isEmpty()) throw found.get(0);
         return names;
     }
 
-    private static void walk(String route, List<ProcessorDefinition<?>> nodes, List<String> names, Rules rules)
-            throws Refused {
-        if (nodes == null) return;
-        for (ProcessorDefinition<?> node : nodes) step(route, node, names, rules);
+    /**
+     * Every problem of the model, each with the line of its route or step,
+     * added to {@code found}, the steps under a refused step left out.
+     * Returns the direct names of the routes that start at one.
+     */
+    static List<String> modelFindings(List<RouteDefinition> routes, Rules rules, List<Refused> found) {
+        List<String> names = new ArrayList<>();
+        for (RouteDefinition route : routes) {
+            String uri = route.getInput() == null ? null : route.getInput().getEndpointUri();
+            Integer line = route.getInput() == null ? lineOf(route) : lineOf(route.getInput());
+            String name = RouteInputs.direct(uri);
+            if (name == null || name.startsWith("/")) {
+                found.add(new Refused("a written route starts at direct:<name>, not " + uri, line, null));
+            } else if (!NAME.matcher(name).matches()) {
+                found.add(new Refused("direct:" + name + " is not a route name (letters, digits, _ . -)", line, null));
+            } else if (names.contains(name)) {
+                found.add(new Refused("two routes start at direct:" + name, line, null));
+            } else {
+                names.add(name);
+            }
+        }
+        for (RouteDefinition route : routes) walk(label(route), route.getOutputs(), names, rules, found);
+        return names;
     }
 
-    private static void step(String route, ProcessorDefinition<?> node, List<String> names, Rules rules)
-            throws Refused {
+    /**
+     * How a finding names a route: its direct name, or for one that does
+     * not start at direct:<name> where it starts ({@code from timer:x}).
+     */
+    static String label(RouteDefinition route) {
+        String uri = route.getInput() == null ? null : route.getInput().getEndpointUri();
+        String name = RouteInputs.direct(uri);
+        return name != null ? name : "from " + uri;
+    }
+
+    /** The 1-based line Camel read a model node from, if it knows it. */
+    static Integer lineOf(Object node) {
+        if (node instanceof org.apache.camel.LineNumberAware aware && aware.getLineNumber() > 0) {
+            return aware.getLineNumber();
+        }
+        return null;
+    }
+
+    private static Refused at(Refused refused, Integer line) {
+        return refused.line != null || line == null ? refused : new Refused(refused.getMessage(), line, null);
+    }
+
+    private static void walk(String route, List<ProcessorDefinition<?>> nodes, List<String> names, Rules rules,
+            List<Refused> found) {
+        if (nodes == null) return;
+        for (ProcessorDefinition<?> node : nodes) {
+            try {
+                step(route, node, names, rules, found);
+            } catch (Refused refused) {
+                found.add(at(refused, lineOf(node)));
+            }
+        }
+    }
+
+    private static void step(String route, ProcessorDefinition<?> node, List<String> names, Rules rules,
+            List<Refused> found) throws Refused {
         String where = "route " + route + ", " + node.getShortName();
         if (!STEPS.contains(node.getClass())) {
             throw new Refused(where + ": the step " + node.getShortName()
@@ -342,12 +382,16 @@ final class WrittenGuard {
 
         if (node instanceof ChoiceDefinition choice) {
             for (WhenDefinition when : choice.getWhenClauses()) {
-                expression(where + " when", when.getExpression(), rules);
-                walk(route, when.getOutputs(), names, rules);
+                try {
+                    expression(where + " when", when.getExpression(), rules);
+                    walk(route, when.getOutputs(), names, rules, found);
+                } catch (Refused refused) {
+                    found.add(at(refused, lineOf(when)));
+                }
             }
-            if (choice.getOtherwise() != null) walk(route, choice.getOtherwise().getOutputs(), names, rules);
+            if (choice.getOtherwise() != null) walk(route, choice.getOtherwise().getOutputs(), names, rules, found);
         } else {
-            walk(route, node.getOutputs(), names, rules);
+            walk(route, node.getOutputs(), names, rules, found);
         }
     }
 
@@ -409,51 +453,74 @@ final class WrittenGuard {
      */
     static void componentDefaults(CamelContext context, List<RouteDefinition> routes, Rules rules)
             throws Refused {
+        List<Refused> found = new ArrayList<>();
+        componentFindings(context, routes, rules, found);
+        if (!found.isEmpty()) throw found.get(0);
+    }
+
+    /** {@link #componentDefaults}, every problem added to {@code found} with its step's line. */
+    static void componentFindings(CamelContext context, List<RouteDefinition> routes, Rules rules,
+            List<Refused> found) {
         Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
         for (String bean : rules.beans()) {
-            Object found = context.getRegistry().lookupByName(bean);
-            if (found != null) listed.add(found);
+            Object value = context.getRegistry().lookupByName(bean);
+            if (value != null) listed.add(value);
         }
-        List<String[]> endpoints = new ArrayList<>();
-        for (RouteDefinition route : routes) {
-            endpoints(RouteInputs.direct(route.getInput().getEndpointUri()), route.getOutputs(), endpoints);
-        }
-        for (String[] endpoint : endpoints) {
-            String where = endpoint[0];
-            String uri = endpoint[1];
-            Matcher scheme = SCHEME.matcher(uri);
+        for (Endpoint endpoint : endpoints(routes)) {
+            Matcher scheme = SCHEME.matcher(endpoint.uri());
             if (!scheme.matches() || scheme.group(1).equals("direct")) continue;
             String name = scheme.group(1);
+            if (!rules.components().contains(name)) continue;
             Component component = context.getComponent(name, true);
-            if (component == null) throw new Refused(where + ": this host has no component " + name);
+            if (component == null) {
+                found.add(new Refused(endpoint.where() + ": this host has no component " + name, endpoint.line(), null));
+                continue;
+            }
             if (!(component.getComponentPropertyConfigurer() instanceof PropertyConfigurerGetter getter)) continue;
             String[] autowired = getter.getAutowiredNames();
             if (autowired == null) continue;
             for (String option : autowired) {
                 if (Pattern.compile("[?&]" + Pattern.quote(option) + "=", Pattern.CASE_INSENSITIVE)
-                        .matcher(uri).find()) continue;
+                        .matcher(endpoint.uri()).find()) continue;
                 Object value = getter.getOptionValue(component, option, true);
                 if (value != null && !listed.contains(value)) {
-                    throw new Refused(where + ": the " + name + " component's " + option
+                    found.add(new Refused(endpoint.where() + ": the " + name + " component's " + option
                             + " is a bean of this host's that a written route may not use; name one in the uri, "
                             + option + "=#<bean> (allowed: "
-                            + String.join(", ", rules.beans().stream().sorted().toList()) + ")");
+                            + String.join(", ", rules.beans().stream().sorted().toList()) + ")",
+                            endpoint.line(), null));
                 }
             }
         }
     }
 
-    private static void endpoints(String route, List<ProcessorDefinition<?>> nodes, List<String[]> out) {
+    /** A {@code to} or {@code toD} of a route: where it is, its uri and its line. */
+    record Endpoint(String route, String where, String uri, Integer line) {}
+
+    /** Every {@code to} and {@code toD} of the routes, in order. */
+    static List<Endpoint> endpoints(List<RouteDefinition> routes) {
+        List<Endpoint> out = new ArrayList<>();
+        for (RouteDefinition route : routes) {
+            String name = route.getInput() == null ? null : RouteInputs.direct(route.getInput().getEndpointUri());
+            endpoints(name, label(route), route.getOutputs(), out);
+        }
+        return out;
+    }
+
+    private static void endpoints(String route, String label, List<ProcessorDefinition<?>> nodes,
+            List<Endpoint> out) {
         if (nodes == null) return;
         for (ProcessorDefinition<?> node : nodes) {
-            String where = "route " + route + ", " + node.getShortName();
-            if (node instanceof ToDefinition to) out.add(new String[] {where, to.getUri()});
-            if (node instanceof ToDynamicDefinition to) out.add(new String[] {where, to.getUri()});
+            String where = "route " + label + ", " + node.getShortName();
+            if (node instanceof ToDefinition to) out.add(new Endpoint(route, where, to.getUri(), lineOf(node)));
+            if (node instanceof ToDynamicDefinition to) {
+                out.add(new Endpoint(route, where, to.getUri(), lineOf(node)));
+            }
             if (node instanceof ChoiceDefinition choice) {
-                for (WhenDefinition when : choice.getWhenClauses()) endpoints(route, when.getOutputs(), out);
-                if (choice.getOtherwise() != null) endpoints(route, choice.getOtherwise().getOutputs(), out);
+                for (WhenDefinition when : choice.getWhenClauses()) endpoints(route, label, when.getOutputs(), out);
+                if (choice.getOtherwise() != null) endpoints(route, label, choice.getOtherwise().getOutputs(), out);
             } else {
-                endpoints(route, node.getOutputs(), out);
+                endpoints(route, label, node.getOutputs(), out);
             }
         }
     }

@@ -470,6 +470,13 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     defp route_source(view, source),
       do: view |> element("##{@card}-route-source-#{source}") |> render_click()
 
+    # What the YAML editor's hook sends 400 ms after the last edit.
+    defp write_routes(view, text),
+      do:
+        view
+        |> element("##{@card}-definition")
+        |> render_hook("written_routes_change", %{"text" => text})
+
     test "the control shows only for a host that takes written routes", %{
       conn: conn,
       tenant: tenant
@@ -505,7 +512,15 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       route_source(view, "written")
 
       assert has_element?(view, "##{@card}-route-source-written[aria-checked=true]")
-      assert view |> element("textarea##{@card}-definition") |> render() =~ "uri: direct:main"
+
+      assert has_element?(
+               view,
+               "##{@card}-definition[phx-hook=YamlText][data-language=camel_yaml]"
+             )
+
+      assert view |> element("textarea##{@card}-definition-source") |> render() =~
+               "uri: direct:main"
+
       assert has_element?(view, "input##{@card}-operation[type=text][value=main]")
       assert has_element?(view, "##{@card}-operation-entry-note")
       refute has_element?(view, "##{@card}-operation-offline")
@@ -525,7 +540,9 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
               - log: "hi"
       """
 
-      type_into(view, "#{@card}-definition", written)
+      write_routes(view, written)
+      # The page giving the editor's own text back sends it no :set.
+      refute_push_event(view, "written_routes:set", %{text: ^written})
       type_into(view, "#{@card}-operation", "greet")
       save(view, pipeline)
 
@@ -573,12 +590,12 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
       assert has_element?(view, "##{@card}-definition-unavailable")
-      assert view |> element("textarea##{@card}-definition") |> render() =~ "direct:main"
+      assert view |> element("textarea##{@card}-definition-source") |> render() =~ "direct:main"
       assert has_element?(view, "##{@card}-route-source-written[aria-checked=true]")
 
       view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "scratch"})
       refute has_element?(view, "##{@card}-definition-unavailable")
-      assert has_element?(view, "textarea##{@card}-definition")
+      assert has_element?(view, "textarea##{@card}-definition-source")
     end
 
     test "an empty document is shown under the textarea at save", %{conn: conn, tenant: tenant} do
@@ -587,11 +604,65 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
 
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
       route_source(view, "written")
-      type_into(view, "#{@card}-definition", "  ")
+      write_routes(view, "  ")
       save(view, pipeline)
 
       assert view |> element("##{@card}-definition-error") |> render() =~ "Definition is empty"
-      assert has_element?(view, "##{@card}-definition.alternera-input-error")
+
+      # The hook puts these on what a screen reader focuses.
+      assert has_element?(
+               view,
+               "##{@card}-definition[data-aria-invalid='true'][data-aria-describedby='#{@card}-definition-error']"
+             )
+    end
+
+    test "the editor's open gets the stored text, and a host shows no check while it answers none",
+         %{conn: conn, tenant: tenant} do
+      configure_hosts([host("erp")])
+      definition = "- route:\n    from:\n      uri: direct:main\n"
+
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{"host" => "erp", "route" => "main", "definition" => definition})
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      view |> element("##{@card}-definition") |> render_hook("written_routes_open", %{})
+
+      assert_push_event(view, "written_routes:set", %{id: id, text: ^definition})
+      assert id == "#{@card}-definition"
+
+      # erp takes no written routes: there is nothing to check.
+      render_async(view, 5_000)
+      refute has_element?(view, "##{@card}-definition-check")
+    end
+
+    test "a host that takes written routes but is not running cannot check", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      configure_hosts([Map.put(host("scratch"), :written_routes, %{})])
+
+      pipeline =
+        create_pipeline(tenant, [
+          external_step(%{
+            "host" => "scratch",
+            "route" => "main",
+            "definition" => "- route:\n    from:\n      uri: direct:main\n"
+          })
+        ])
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      render_async(view, 10_000)
+
+      assert has_element?(
+               view,
+               "##{@card}-definition-check[data-outcome='unavailable']",
+               "Could not check"
+             )
+
+      refute has_element?(view, "##{@card}-definition-findings")
+      refute has_element?(view, "##{@card}-listed")
     end
 
     test "a Command step shows no control", %{conn: conn, tenant: tenant} do
@@ -923,6 +994,102 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       assert has_element?(view, "##{@card}-listed-0[data-status='body']", "In the body")
       refute has_element?(view, "##{@card}-listed-0-add")
       assert has_element?(view, "##{@card}-listed-1-add")
+    end
+
+    defp written_step(document, extra \\ %{}) do
+      external_step(
+        Map.merge(%{"host" => "erp", "route" => "main", "definition" => document}, extra)
+      )
+    end
+
+    test "a written step the host refuses is marked on its line, and counted in words", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - to: "file:/tmp/x"
+      """
+
+      pipeline = create_pipeline(tenant, [written_step(document)])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      render_async(view, 30_000)
+
+      id = "#{@card}-definition"
+
+      assert_push_event(view, "written_routes:diagnostics", %{
+        id: ^id,
+        diagnostics: [%{line: line, severity: "error", message: message} | _]
+      })
+
+      assert is_integer(line) and line >= 1
+      assert is_binary(message)
+
+      assert has_element?(view, "##{@card}-definition-check[data-outcome='problems']", "error")
+
+      assert has_element?(
+               view,
+               "##{@card}-definition-findings li[data-severity='error']",
+               "Error"
+             )
+
+      assert has_element?(view, "##{@card}-definition-findings li", "line #{line}: ")
+
+      # The step written again with only what the host takes.
+      write_routes(view, """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - log: "hi"
+      """)
+
+      render_async(view, 30_000)
+
+      assert has_element?(
+               view,
+               "##{@card}-definition-check[data-outcome='ok']",
+               "No problems found"
+             )
+
+      refute has_element?(view, "##{@card}-definition-findings")
+    end
+
+    test "what the written entry reads is listed, and Add puts it in", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - setBody:
+                  simple: "Hello ${body[name]}"
+      """
+
+      pipeline = create_pipeline(tenant, [written_step(document)])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-definition-check[data-outcome='ok']")
+      # The entry suggests the document's routes.
+      assert has_element?(view, "input##{@card}-operation[data-suggestions*='main']")
+      assert has_element?(view, "##{@card}-listed", "The route's expressions read:")
+      assert has_element?(view, "##{@card}-listed-0[data-status='missing']", "name")
+
+      view |> element("##{@card}-listed-0-add") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-listed-0[data-status='sent']")
+      assert has_element?(view, "##{@card}-input-0-as-field[aria-checked='true']")
+      save(view, pipeline)
+
+      assert [%{"settings" => settings}] = request_steps(pipeline, tenant)
+      assert settings["inputs"] == [%{"name" => "name", "value" => "", "as" => "field"}]
     end
 
     defp ready?(deadline) do

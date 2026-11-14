@@ -92,6 +92,17 @@ final class CamelRuntime {
         }
     }
 
+    /** Checks a written document without defining it ({@link WrittenRoutes#check}). */
+    Map<String, Object> check(String text, Map<String, String> values, String entry) throws NotAccepted {
+        if (written == null) throw new NotAccepted();
+        lock.readLock().lock();
+        try {
+            return written.check(text, values, entry);
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
     // Every route that starts at direct:<name>, with the inputs its
     // expressions read (RouteInputs), from the context as it stands. The
     // written routes are not operations of the host: a call names their

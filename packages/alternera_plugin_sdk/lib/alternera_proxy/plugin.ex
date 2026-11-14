@@ -748,6 +748,16 @@ defmodule AlterneraProxy.Plugin do
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
   @callback on_error() :: :fail | :continue
   @doc """
+  Warnings about a step's settings that only the plugin's outside world
+  can give, shown when the pipeline is saved and never refusing it: a
+  plugin host's check of a document the step holds, say. `context` has
+  the pipeline's `:tenant_id`. Called on an enabled step whose settings
+  `init/1` takes, not on an import, with a deadline (`save_warnings/3`
+  below): a plugin that cannot answer in time says so in a warning of its
+  own rather than block the save.
+  """
+  @callback save_warnings(settings(), %{tenant_id: term()}) :: [String.t()]
+  @doc """
   The step's work, inputs in and writes out (`Plugin.CallAdapter`): it reads
   through `Plugin.Inputs` and returns the `{location, value}` pairs the
   runner writes, an answer, a hold (a plugin with `leave/3`) or a refusal
@@ -814,7 +824,10 @@ defmodule AlterneraProxy.Plugin do
                       exchange_templates: 1,
                       raises: 1,
                       output_keys: 1,
-                      on_error: 0
+                      on_error: 0,
+                      save_warnings: 2
+
+  require Logger
 
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.MigrationGuides
@@ -978,6 +991,21 @@ defmodule AlterneraProxy.Plugin do
         Map.get(field, :role) not in @signature_roles and
         not (directional? and field.key == "direction")
     end)
+  end
+
+  @doc """
+  `module`'s `c:save_warnings/2` for a step's settings, or `[]` when it has
+  none. A plugin that raises is logged and gives none.
+  """
+  @spec save_warnings(module(), settings(), %{tenant_id: term()}) :: [String.t()]
+  def save_warnings(module, settings, context) do
+    if function_exported?(module, :save_warnings, 2),
+      do: module.save_warnings(settings, context),
+      else: []
+  rescue
+    error ->
+      Logger.error("#{inspect(module)}.save_warnings/2 raised: #{Exception.message(error)}")
+      []
   end
 
   @doc "Whether a Configuration step may set `key` of `module`'s settings."

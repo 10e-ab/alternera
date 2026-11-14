@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Pipelines.PluginSaveWarnings
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.{Error, Result}
   alias AlterneraProxy.PluginHosts
@@ -296,6 +297,185 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       assert ds.(route(~s(- setBody:\n    constant: "ok"\n- to: "log:x"))).exchange.vars[
                "answer"
              ] == "ok"
+    end
+  end
+
+  describe "check" do
+    defp check(text, entry \\ "main"),
+      do: PluginHosts.check(Camel, "camel-written", "tenant-1", text, entry)
+
+    test "a good document: no diagnostics, its routes and what each reads" do
+      assert {:ok, %{"diagnostics" => [], "routes" => ["main", "shape"], "inputs" => inputs}} =
+               check(@lookup)
+
+      assert [%{"name" => "name", "as" => "field"}] = inputs["main"]
+    end
+
+    test "every problem, each on its line, and nothing defined" do
+      text =
+        route("""
+        - to: "file:/tmp/out"
+        - setBody:
+            simple: "${env:HOME}"
+        - process:
+            ref: anything
+        """)
+
+      assert {:ok, %{"diagnostics" => diagnostics}} = check(text)
+
+      assert [
+               %{"severity" => "error", "line" => 5, "message" => file},
+               %{"severity" => "error", "line" => 6, "message" => env},
+               %{"severity" => "error", "line" => 8, "message" => process}
+             ] = diagnostics
+
+      assert file =~ "the component file"
+      assert env =~ "${env:HOME}"
+      assert process =~ "the step process"
+    end
+
+    test "what a define refuses when the routes do not start is an error too" do
+      text = route(~s(- to: "log:x?notAnOption=1"\n))
+
+      assert {:ok, %{"diagnostics" => [%{"severity" => "error", "message" => message}]}} =
+               check(text)
+
+      assert message =~ "the routes did not start"
+      assert message =~ "notAnOption"
+      refute message =~ ~r/[0-9a-f]{32}/
+
+      # The trial left nothing behind: the same check again says the same.
+      assert {:ok, %{"diagnostics" => [%{"message" => ^message}]}} = check(text)
+    end
+
+    test "a placeholder the guard refuses still leaves the routes and what they read" do
+      text =
+        route("""
+        - setProperty:
+            name: customerId
+            simple: "${body[id]}"
+        - setHeader:
+            name: password
+            constant: "{{mssql.password}}"
+        """)
+
+      assert {:ok, %{"diagnostics" => [%{"line" => line, "message" => message}]} = checked} =
+               check(text)
+
+      assert message =~ "{{mssql.password}} is not a variable"
+      assert line == 10
+      assert checked["routes"] == ["main"]
+      assert [%{"name" => "id", "as" => "field"}] = checked["inputs"]["main"]
+
+      assert {:ok, %{routes: ["main"], inputs: [%{name: "id", as: "field"}]}} =
+               Step.check(Camel.step(), settings(text), "tenant-1")
+    end
+
+    test "a route that does not start at direct: is named by where it starts" do
+      text =
+        "- route:\n    from:\n      uri: timer:x\n      steps:\n        - process:\n            ref: a\n"
+
+      assert {:ok, %{"diagnostics" => [start, step]}} = check(text, nil)
+      assert start["message"] =~ "starts at direct:<name>, not timer:x"
+      assert step["message"] =~ "route from timer:x, process"
+    end
+
+    test "a text the guard refuses before Camel reads it is one error with its place" do
+      assert {:ok, %{"diagnostics" => [%{"severity" => "error", "line" => 2, "column" => 1}]}} =
+               check("- route:\n\tfrom:\n    uri: direct:main\n")
+    end
+
+    test "warns of an entry the document lacks, and of a route the entry never reaches" do
+      assert {:ok, %{"diagnostics" => [%{"severity" => "warning", "message" => missing}]}} =
+               check(@lookup, "other")
+
+      assert missing =~ "the entry route other is no route of this document"
+
+      unreached =
+        @lookup <>
+          "- route:\n    from:\n      uri: direct:spare\n      steps:\n        - log: x\n"
+
+      assert {:ok, %{"diagnostics" => [%{"severity" => "warning", "line" => 18} = spare]}} =
+               check(unreached)
+
+      assert spare["message"] =~ "route spare is not reached"
+    end
+
+    test "the step's check adds what the entry reads against what the rows send" do
+      document =
+        route("""
+        - setBody:
+            simple: "${body[name]} ${header.who}"
+        """)
+
+      assert {:ok, %{diagnostics: diagnostics, inputs: inputs}} =
+               Step.check(
+                 Camel.step(),
+                 settings(document, %{
+                   "inputs" => [
+                     %{"name" => "name", "value" => "Ada"},
+                     %{"name" => "who", "value" => "x", "as" => "property"},
+                     %{"name" => "extra", "value" => "x"}
+                   ]
+                 }),
+                 "tenant-1"
+               )
+
+      assert Enum.sort(inputs) == [%{name: "name", as: "field"}, %{name: "who", as: "header"}]
+
+      assert Enum.map(diagnostics, & &1.message) == [
+               "input who goes as a property, but the route reads it as a header",
+               "the route does not read input extra"
+             ]
+
+      assert Enum.all?(diagnostics, &(&1.severity == :warning))
+
+      # What a called host route reads counts as read.
+      assert {:ok, %{diagnostics: []}} = Step.check(Camel.step(), settings(@lookup), "tenant-1")
+    end
+
+    test "nothing to check: no document, or a host that takes none" do
+      assert :none =
+               Step.check(Camel.step(), %{"host" => "camel-written", "route" => "greet"}, "t")
+
+      assert :none =
+               Step.check(Camel.step(), settings(@lookup, %{"host" => "camel-plain"}), "tenant-1")
+    end
+
+    test "at save, each finding is a warning on its step, and a host that is down says so" do
+      broken = route(~s(- to: "file:/tmp/out"))
+      step = %{"id" => "ext", "plugin" => "camel", "settings" => settings(broken)}
+
+      assert [refused, unread] = PluginSaveWarnings.warnings(%{before: [step]}, "tenant-1")
+
+      assert refused =~
+               "Step ext: the routes written here, line 5: route main, to: the component file"
+
+      assert unread == "Step ext: the routes written here: the route does not read input name"
+
+      assert [] =
+               PluginSaveWarnings.warnings(
+                 %{before: [put_in(step, ["settings", "definition"], @lookup)]},
+                 "tenant-1"
+               )
+
+      stopped = %{name: "camel-stopped", root: @root, tenants: :all, written_routes: %{}}
+
+      Application.put_env(
+        :alternera_plugin_camel,
+        :hosts,
+        Application.get_env(:alternera_plugin_camel, :hosts) ++ [stopped]
+      )
+
+      down = put_in(step, ["settings", "host"], "camel-stopped")
+
+      assert ["Step ext: the routes written here could not be checked: the host is not running"] =
+               PluginSaveWarnings.warnings(%{before: [down]}, "tenant-1")
+    end
+
+    test "a host whose entry has no written_routes takes no check" do
+      assert {:error, :not_accepted} =
+               PluginHosts.check(Camel, "camel-plain", "tenant-1", @lookup, "main")
     end
   end
 

@@ -3,7 +3,9 @@
 // pipeline's (PipelinesLive.Editor.TextMode, `data-language="pipeline_yaml"`,
 // `data-events="pipeline_text"`) and a test's (TestsLive.Editor.TextMode,
 // `"test_yaml"`, `"test_text"`), and a pipeline test's on the flow
-// (Workbench.PipelineTestEditor, `"test_yaml"`, `"pipeline_test_text"`).
+// (Workbench.PipelineTestEditor, `"test_yaml"`, `"pipeline_test_text"`),
+// and a Camel step's routes written here (PluginHosts.StepEditor,
+// `"camel_yaml"`, `"written_routes"`).
 // `<events>` below is the element's
 // data-events, which names every event both ways.
 //
@@ -24,7 +26,9 @@
 //     while a change of ours waits to go out is dropped: ours goes out and
 //     wins, as a change on the cards does.
 // data-read-only on the element (patched: only its children are ignored)
-// makes the editor read only.
+// makes the editor read only, and data-aria-invalid and
+// data-aria-describedby go to the editing element (and the textarea) as
+// aria-invalid and aria-describedby: a save error on the text.
 //
 // The lines the selection covers go out as the DOM event
 // "alternera:code-lines" {from, to} on the element (bubbling), for the
@@ -59,6 +63,7 @@ export default {
     this.events = this.el.dataset.events || "pipeline_text";
     this.textarea = this.el.querySelector("textarea");
     this.timer = null;
+    this.syncAria();
 
     this.handleEvent(`${this.events}:diagnostics`, ({ id, diagnostics }) => {
       if (id !== this.el.id || !this.editor) return;
@@ -133,6 +138,7 @@ export default {
     });
 
     this.textarea.hidden = true;
+    this.syncAria();
     this.drawMarks();
 
     this.themeObserver = new MutationObserver(() => this.editor.setDark(isDark()));
@@ -197,6 +203,19 @@ export default {
 
   updated() {
     if (this.editor) this.editor.setReadOnly(this.readOnly());
+    this.syncAria();
+  },
+
+  // The element's data-aria-* on what a screen reader focuses.
+  syncAria() {
+    const targets = [this.textarea, this.el.querySelector(".cm-content")].filter(Boolean);
+    for (const name of ["invalid", "describedby"]) {
+      const value = this.el.dataset[`aria${name[0].toUpperCase()}${name.slice(1)}`];
+      for (const target of targets) {
+        if (value) target.setAttribute(`aria-${name}`, value);
+        else target.removeAttribute(`aria-${name}`);
+      }
+    }
   },
 
   destroyed() {

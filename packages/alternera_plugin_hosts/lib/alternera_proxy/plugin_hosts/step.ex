@@ -599,6 +599,169 @@ defmodule AlterneraProxy.PluginHosts.Step do
     end
   end
 
+  @doc """
+  Has the host check the document the step holds, without defining it:
+  `{:ok, %{diagnostics: [diagnostic], inputs: [%{name, as}]}}`, `:none`
+  when there is nothing to check (no document, or a host that takes none
+  or is not the tenant's), or `{:error, message}` when the host could not
+  check it. A diagnostic is `%{severity: :error | :warning, kind, message,
+  line, column}` (line and column nil when unknown). Kind `:routes` is
+  the host's: what it refuses, an entry route the document lacks, a route
+  the entry never reaches. Kind `:inputs` compares the entry route's
+  inputs with the rows (`input_warnings/3`). `inputs` is what the entry
+  route reads.
+  """
+  @spec check(t(), map(), term()) ::
+          {:ok, %{diagnostics: [map()], inputs: [map()], routes: [String.t()]}}
+          | :none
+          | {:error, String.t()}
+  def check(%__MODULE__{definitions?: true} = step, settings, tenant_id) when is_map(settings) do
+    host = Map.get(settings, "host")
+    text = Map.get(settings, "definition")
+    entry = Map.get(settings, step.op_key)
+    entry = if is_binary(entry) and entry != "", do: entry
+
+    if is_binary(host) and is_binary(text) and String.trim(text) != "" and
+         PluginHosts.written_routes?(step.plugin, host) and
+         PluginHosts.allowed?(step.plugin, host, tenant_id) do
+      case PluginHosts.check(step.plugin, host, tenant_id, text, entry) do
+        {:ok, checked} ->
+          listed = Enum.map(Map.get(checked["inputs"], entry) || [], &listed_input/1)
+
+          diagnostics =
+            Enum.map(checked["diagnostics"], &diagnostic/1) ++
+              if(entry && Map.has_key?(checked["inputs"], entry),
+                do: input_warnings(step, settings, listed),
+                else: []
+              )
+
+          {:ok, %{diagnostics: diagnostics, inputs: listed, routes: checked["routes"] || []}}
+
+        {:error, reason} ->
+          Logger.warning("#{step.name} check on host #{host} failed: #{inspect(reason)}")
+          {:error, check_error(reason)}
+      end
+    else
+      :none
+    end
+  end
+
+  def check(%__MODULE__{}, _settings, _tenant_id), do: :none
+
+  @doc """
+  The step's save warnings (`c:AlterneraProxy.Plugin.save_warnings/2`):
+  each diagnostic of `check/3` as text, with `, line N` when it has a line,
+  and a host that could not check as one warning.
+  """
+  @spec save_warnings(t(), map(), term()) :: [String.t()]
+  def save_warnings(%__MODULE__{} = step, settings, tenant_id) do
+    case check(step, settings, tenant_id) do
+      {:ok, %{diagnostics: diagnostics}} ->
+        Enum.map(diagnostics, fn d ->
+          where = if d.line, do: ", line #{d.line}", else: ""
+          "the routes written here#{where}: #{d.message}"
+        end)
+
+      :none ->
+        []
+
+      {:error, message} ->
+        ["the routes written here could not be checked: #{message}"]
+    end
+  end
+
+  @doc """
+  What a route reads against what the step's rows send: a warning for
+  each input in `listed` (`%{name, as}`) that no row sends there, and for
+  each row whose name the route never reads. With a body, a field the
+  route reads is the body's. Without input destinations only names count.
+  """
+  @spec input_warnings(t(), map(), [map()]) :: [map()]
+  def input_warnings(%__MODULE__{} = step, settings, listed) do
+    source? = Map.has_key?(settings, "source")
+
+    sent =
+      for row <- List.wrap(Map.get(settings, "inputs")),
+          is_map(row),
+          name = row |> Map.get("name") |> to_string() |> String.trim(),
+          name != "",
+          do: {name, sent_as(Map.get(row, "as"), source?)}
+
+    names = Enum.map(sent, &elem(&1, 0))
+    read = Enum.map(listed, & &1.name)
+
+    missing =
+      for %{name: name, as: as} <- listed,
+          not sent_there?(step, sent, name, as, source?),
+          do: missing_warning(step, sent, name, as)
+
+    unread =
+      for name <- Enum.uniq(names),
+          name not in read,
+          do: warning("the route does not read input #{name}")
+
+    missing ++ unread
+  end
+
+  defp sent_there?(%{input_destinations?: false}, sent, name, _as, _source?),
+    do: Enum.any?(sent, &(elem(&1, 0) == name))
+
+  defp sent_there?(_step, sent, name, as, source?),
+    do: {name, as} in sent or (source? and as == "field")
+
+  defp missing_warning(%{input_destinations?: true}, sent, name, as) do
+    case Enum.find(sent, &(elem(&1, 0) == name)) do
+      {_name, other} ->
+        warning("input #{name} goes as a #{other}, but the route reads it as a #{as}")
+
+      nil ->
+        warning("the route reads the #{as} #{name}, which no input sends")
+    end
+  end
+
+  defp missing_warning(_step, _sent, name, _as),
+    do: warning("the route reads #{name}, which no input sends")
+
+  defp warning(message),
+    do: %{severity: :warning, kind: :inputs, message: message, line: nil, column: nil}
+
+  @doc """
+  Where a row sends its input: its `as`, or without one a header when the
+  step sends a body (`source?`) and a field when it does not.
+  """
+  @spec sent_as(term(), boolean()) :: String.t()
+  def sent_as(as, _source?) when as in ["field", "header", "property"], do: as
+  def sent_as(_as, true), do: "header"
+  def sent_as(_as, false), do: "field"
+
+  defp listed_input(%{"name" => name} = input),
+    do: %{name: name, as: Map.get(input, "as", "field")}
+
+  defp diagnostic(d) do
+    %{
+      severity: if(d["severity"] == "warning", do: :warning, else: :error),
+      kind: :routes,
+      message: d["message"],
+      line: d["line"],
+      column: d["column"]
+    }
+  end
+
+  defp check_error(reason) when reason in [:not_ready, :host_starting, :host_restarting],
+    do: "the host is not ready"
+
+  defp check_error(:not_found), do: "the host is not running"
+  defp check_error(:not_accepted), do: "the host takes no written routes"
+  defp check_error(:timeout), do: "the host did not answer in time"
+  defp check_error(:host_busy), do: "the host is busy"
+  defp check_error(:too_large), do: "the routes are too large to send to the host"
+
+  defp check_error(reason) when reason in [:host_down, :host_gone, :host_unavailable],
+    do: "the host stopped"
+
+  defp check_error({:op_failed, type, message, _details}), do: "#{type}: #{message}"
+  defp check_error(_reason), do: "the host's answer could not be read"
+
   defp try_init(step, settings) do
     case init(step, settings) do
       {:ok, opts} ->
