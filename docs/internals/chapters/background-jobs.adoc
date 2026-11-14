@@ -244,8 +244,17 @@ every 5 000 ms. `acquire` answers `:renewed` (held by this node), `:free`
 `:expired` (another node held it and was lost) or `:held`. On `:expired`
 the runner waits the schedule's `timeout_ms` before its first run, so a run
 the lost node may still have in flight has ended: `ForwardCall.request/2`
-gives every run that deadline. A stopping runner stops renewing, so the
-same wait covers the runs it is still ending. A runner that finds the
+gives every run that deadline. A runner ending its last runs keeps
+renewing the lease it holds (`keep_lease/1`), both when the coordinator
+stopped it and when its node shuts down, where `terminate/2` waits for
+the runs (`await_runs/2`, at most 25 000 ms) and renews there; it then
+releases the lease. So after a planned handover (a ring change, a rolling
+restart) the next node finds it `:held`, asks again at its next renewal,
+then takes it `:free` and starts at once; only a lost node's lease lapses
+into the wait. While ending its runs a runner keeps only a lease it still
+holds (`:renewed`): one answered `:free` was released or reset under it,
+so it gives it up again at once, and one `:held` by another node or a
+failed read ends the renewals, each with a warning. A runner that finds the
 lease `:held`, or cannot read it, stops starting runs until a later renewal
 takes it. A spread schedule takes no lease: the queue's
 own locks keep two loops off one message. A schedule switched to spread

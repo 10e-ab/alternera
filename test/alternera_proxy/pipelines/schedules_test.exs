@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.TestHelpers
+  import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules.Coordinator
@@ -429,6 +430,160 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
 
       assert Ash.get!(ScheduleState, schedule.id, authorize?: false).started == 1
       refute Runner.stopping?(schedule.id)
+    end
+
+    # A planned handover by the coordinator (a ring change): the stopping
+    # runner keeps its lease while its last run ends, so the next node finds
+    # it held, then free, and never waits out `timeout_ms` as it does after
+    # a lost node's lease expired. The lease's 15 s are skipped by expiring
+    # it in the row; a renewal is sent by hand.
+    test "keeps its lease while a stopping run ends, then frees it", ctx do
+      {pid, ref, open, schedule} = holding_with_open_run(ctx)
+      Runner.stop(pid)
+
+      expire_lease(schedule.id)
+      send(pid, :renew)
+      _sync = :sys.get_state(pid)
+
+      assert :held = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+
+      end_run(pid, open)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+
+      assert {:ok, :free} = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+    end
+
+    # A node that shuts down (a rolling restart) ends its runs in the
+    # runner's `terminate/2`, which keeps the lease the same way.
+    test "keeps its lease while its node shuts down, then frees it", ctx do
+      {pid, ref, open, schedule} = holding_with_open_run(ctx)
+      Process.unlink(pid)
+      stopper = Task.async(fn -> GenServer.stop(pid, :shutdown, 30_000) end)
+
+      # `terminate/2` is waiting on the open run once the stop is under way.
+      wait_until(fn ->
+        {:current_stacktrace, frames} = Process.info(pid, :current_stacktrace)
+        Enum.any?(frames, &match?({Runner, :terminate, _arity, _location}, &1))
+      end)
+
+      expire_lease(schedule.id)
+      send(pid, :renew)
+      wait_until(fn -> lease_valid?(schedule.id) end)
+
+      assert :held = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+
+      end_run(pid, open)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :shutdown}, 10_000
+      Task.await(stopper)
+
+      assert {:ok, :free} = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+    end
+
+    # Another node took the lease (this runner was cut off): the stopping
+    # runner gives it up, says so, and does not take it back.
+    test "gives up its lease while stopping once another node holds it", ctx do
+      # The test log level is `:none`: let the runner's warnings through.
+      Logger.put_module_level(Runner, :warning)
+      on_exit(fn -> Logger.delete_module_level(Runner) end)
+
+      {pid, ref, open, schedule} = holding_with_open_run(ctx)
+      Runner.stop(pid)
+
+      expire_lease(schedule.id)
+      assert {:ok, :expired} = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+
+      log =
+        capture_log([level: :warning], fn ->
+          send(pid, :renew)
+          assert %{renew: nil, holding?: false} = :sys.get_state(pid)
+        end)
+
+      assert log =~ "could not keep its lease (:held)"
+      assert {:ok, :renewed} = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+
+      end_run(pid, open)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+      assert {:ok, :renewed} = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+    end
+
+    # A lease released or reset under a stopping runner is not taken back,
+    # so the next node may take it at once.
+    test "does not take back a lease released while stopping", ctx do
+      {pid, ref, open, schedule} = holding_with_open_run(ctx)
+      Runner.stop(pid)
+
+      Repo.query!(
+        "UPDATE pipeline_schedule_states SET lease_node = NULL, lease_expires_at = NULL " <>
+          "WHERE schedule_id = $1",
+        [Ecto.UUID.dump!(schedule.id)]
+      )
+
+      capture_log(fn ->
+        send(pid, :renew)
+        assert %{holding?: false} = :sys.get_state(pid)
+      end)
+
+      assert {:ok, :free} = Lease.acquire(schedule.id, ctx.tenant.id, :next@host)
+
+      end_run(pid, open)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+    end
+  end
+
+  # A runner of a new interval schedule, holding its lease, its first run
+  # ended, and a run held open by a ref the test answers (`end_run/2`).
+  defp holding_with_open_run(ctx) do
+    schedule =
+      schedule!(ctx, callee(ctx, [return_step("")]), %{interval_ms: 60_000, record_runs: false})
+
+    {:ok, pid} = Runner.start_link({schedule, 1})
+    ref = Process.monitor(pid)
+
+    wait_until(fn ->
+      state = :sys.get_state(pid)
+      state.holding? and state.in_flight == %{}
+    end)
+
+    open = make_ref()
+    :sys.replace_state(pid, &%{&1 | in_flight: Map.put(&1.in_flight, open, DateTime.utc_now())})
+    {pid, ref, open, schedule}
+  end
+
+  defp lease_valid?(schedule_id) do
+    %{rows: [[valid?]]} =
+      Repo.query!(
+        "SELECT lease_expires_at > now() FROM pipeline_schedule_states WHERE schedule_id = $1",
+        [Ecto.UUID.dump!(schedule_id)]
+      )
+
+    valid?
+  end
+
+  defp end_run(pid, open) do
+    result = %{
+      outcome: :empty,
+      at: DateTime.utc_now(),
+      duration_ms: 0,
+      error: nil,
+      exchange_id: nil
+    }
+
+    send(pid, {open, result})
+  end
+
+  defp expire_lease(schedule_id),
+    do:
+      Repo.query!(
+        "UPDATE pipeline_schedule_states SET lease_expires_at = now() - interval '1 second' " <>
+          "WHERE schedule_id = $1",
+        [Ecto.UUID.dump!(schedule_id)]
+      )
+
+  defp wait_until(check, attempts \\ 200) do
+    cond do
+      check.() -> :ok
+      attempts == 0 -> flunk("the runner never got there")
+      true -> Process.sleep(20) && wait_until(check, attempts - 1)
     end
   end
 end

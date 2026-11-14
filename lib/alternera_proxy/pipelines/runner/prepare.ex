@@ -691,9 +691,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # steps before it wrote, as a Respond or Fail after a body step runs in
   # the body phase. Its branches are prepared knowing it (`ctx.waiting`),
   # so a step that only runs on the head is marked `stranded`. On error
-  # runs in the one phase of the error: its choices never wait.
+  # runs in the one phase of the error, and an inline For each in the one
+  # of its loop: their choices never wait (`one_phase?/1`).
   defp prepare_choice(node, path, ctx, passed) do
-    waits? = passed.body_seen? and ctx.section != :on_error
+    waits? = passed.body_seen? and not one_phase?(ctx)
     ctx = if waits?, do: Map.put(ctx, :waiting, true), else: ctx
 
     {branches, passed} =
@@ -754,13 +755,20 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       steps = node_get(node, "steps")
       identity = quiet(ctx.identity)
 
-      inner = %{
-        ctx
-        | section: :flow,
-          side: side,
-          direction: Atom.to_string(side),
-          identity: identity
-      }
+      # A For each runs its steps in one phase (`Runner`'s
+      # `for_each_item/5`), so nothing in them waits for the body. An
+      # Async's run is an exchange of its own, walked phase by phase.
+      inner =
+        %{
+          ctx
+          | section: :flow,
+            side: side,
+            direction: Atom.to_string(side),
+            identity: identity
+        }
+        |> Map.put(:one_phase?, Node.step_kind(node) == "for_each")
+        |> Map.delete(:waiting)
+        |> Map.delete(:waiting_in)
 
       {nodes, _passed} =
         prepare_list(steps, path, Node.inline_segment(node), inner, nothing_passed())
@@ -837,7 +845,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # (`waits?`): decided in the body phase, its head-only steps stranded.
   defp prepare_cache(node, path, ctx, passed) do
     key = node_get(node, "key") || CacheKey.default()
-    waits? = CacheKey.reads_body?(key) and ctx.section != :on_error
+    waits? = CacheKey.reads_body?(key) and not one_phase?(ctx)
     inner = if waits?, do: Map.merge(ctx, %{waiting: true, waiting_in: :cache}), else: ctx
     {steps, passed} = prepare_list(node_get(node, "steps"), path, "cache", inner, passed)
     {_head, body} = direction_phases(ctx.direction)
@@ -1028,6 +1036,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   end
 
   defp stranded(step, _ctx), do: step
+
+  # Whether the steps `ctx` prepares run in one phase only, where nothing
+  # waits for the body: On error's, in the error's phase, and an inline For
+  # each's, in its loop's.
+  defp one_phase?(ctx), do: ctx.section == :on_error or Map.get(ctx, :one_phase?) == true
 
   # What a section's walk has passed so far: whether a step of the body phase
   # is among it, and the variables written where a head step cannot see them,

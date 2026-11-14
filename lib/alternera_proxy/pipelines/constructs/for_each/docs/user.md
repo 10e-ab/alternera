@@ -104,7 +104,9 @@ when **Each** or an input reads the body. Only the pipeline's steps of
 that phase run, plus Return, Fail, Respond and those that read no body
 and write only variables. So a loop over a variable does not run a
 Transform of the body, and a loop over the body does not run a Rewrite
-of a header. Saving the pipeline that holds the loop warns about the
+of a header. A Choice in the loop is decided in that phase too, also one
+that follows a Call or a step of the body, which outside a loop waits
+for the body. Saving the pipeline that holds the loop warns about the
 steps that will not run, by name. Saving the called pipeline does not,
 so save the loop again after changing what it calls.
 

@@ -23,6 +23,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   (`Schedules.Lease`), renewed every `Lease.renew_every_ms/0`. After taking
   a lease another node let expire, the first run waits the schedule's
   `timeout_ms`, so a run that node may still have in flight has ended. A
+  runner ending its last runs, stopped or with its node shutting down,
+  keeps renewing while they end and releases the lease once they have, so
+  after a planned handover the next node takes it free and does not wait. A
   `spread` schedule takes no lease: the coordinator gives each node its
   share of the loops.
 
@@ -177,10 +180,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   end
 
   @impl true
-  # A stopping runner lets its lease lapse while its last runs end. A node
-  # that takes it as `:expired` waits `timeout_ms` first, which bounds
-  # those runs: `ForwardCall.request/2` gives each run that deadline.
-  def handle_info(:renew, %{stopping?: true} = state), do: {:noreply, %{state | renew: nil}}
+  # A stopping runner that holds the lease keeps renewing it while its last
+  # runs end, and `terminate/2` releases it once they have: the next node
+  # finds it held, then free, and starts at once. Only a lease that lapses
+  # (its node lost) makes the next holder wait `timeout_ms`. A node that
+  # shuts down renews the same way in `await_runs/2` (`keep_lease/1`).
+  def handle_info(:renew, %{stopping?: true} = state), do: {:noreply, keep_lease(state)}
 
   # A schedule that takes no lease any more (switched to spread) stops
   # renewing.
@@ -284,6 +289,41 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       held_or_error when held_or_error in [:held, :error] ->
         {:noreply, %{state | holding?: false} |> cancel_tick()}
     end
+  end
+
+  # A renewal while the runner ends its last runs, stopped by the
+  # coordinator (`handle_info(:renew, _)`) or shutting down with its node
+  # (`await_runs/2`): it starts no run whatever the answer, so only whether
+  # to go on renewing changes. It keeps a lease it holds (`:renewed`) and
+  # takes none: one answered `:free` was released or reset under it, and
+  # taking it again would keep the next node out until these runs end.
+  defp keep_lease(state) do
+    state = %{state | renew: nil}
+    if state.holding? and leased?(state.schedule), do: renew_held(state), else: state
+  end
+
+  defp renew_held(%{schedule: schedule} = state) do
+    case Lease.acquire(schedule.id, schedule.tenant_id) do
+      {:ok, :renewed} ->
+        %{state | renew: Process.send_after(self(), :renew, Lease.renew_every_ms())}
+
+      {:ok, :free} ->
+        # Taken back by `acquire/3`; given up again at once.
+        Lease.release(schedule.id)
+        lost_lease(state, :released)
+
+      other ->
+        lost_lease(state, other)
+    end
+  end
+
+  defp lost_lease(state, answer) do
+    Logger.warning(
+      "[Schedules.Runner] Schedule #{state.schedule.id}'s stopping runner could not keep its " <>
+        "lease (#{inspect(answer)}) while #{map_size(state.in_flight)} run(s) end"
+    )
+
+    %{state | holding?: false}
   end
 
   # A renewal now, unless one is already armed.
@@ -491,6 +531,13 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
           {:DOWN, ref, :process, _pid, _reason} when is_map_key(acc.in_flight, ref) ->
             {:cont, %{acc | in_flight: Map.delete(acc.in_flight, ref)}}
+
+          # A node shutting down ends its runs here, in `terminate/2`, not
+          # as a stopped runner does: the lease is kept here too, or it
+          # would lapse under a long poll and the next node would wait out
+          # `timeout_ms` (`keep_lease/1`).
+          :renew ->
+            {:cont, keep_lease(acc)}
         after
           left -> {:halt, acc}
         end

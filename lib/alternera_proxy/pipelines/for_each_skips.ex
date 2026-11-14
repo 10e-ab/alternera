@@ -4,7 +4,12 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   callee in one phase (`Pipelines.Runner`'s `for_each_item/5`): a callee
   step runs when that phase is one of its `needs`, or when it is phase-free
   (any-phase or neutral). Every other step is passed over without a word
-  at run time, so `Changes.ValidateSections` says so on the write.
+  at run time, so `Changes.ValidateSections` says so on the write. A
+  choice or cache container that waits for the body is decided in the
+  loop's phase (`Runner`'s `visit_choice/2` and `visit_cache/2`; an inline
+  loop's never waits, `Runner.Prepare`), so the steps in it follow the
+  same rule. A cache keyed on the body, in a loop of a head phase, never
+  caches: there is no body, so every element bypasses it. That warns too.
 
   Both sides are read from `Runner.prepare/2`, the form the run walks: the
   loop's phase is the prepared step's `needs`, which already holds where a
@@ -30,6 +35,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Store.CacheKey
 
   @quiet %{quiet_prepare: true}
   @phase_names %{
@@ -93,18 +99,51 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   end
 
   defp warning(%{step: step, side: side, phase: phase}, callees) do
-    with %{} = callee <- callee(step, callees),
-         [_ | _] = skipped <- skipped(callee, side, phase) do
-      section = step.path |> String.split("/") |> hd()
+    case callee(step, callees) do
+      %{} = callee ->
+        section = step.path |> String.split("/") |> hd()
+        call = callee_call(callee)
 
-      [
-        "#{section} step #{step.id}: a For each runs #{callee.name} in the " <>
-          "#{@phase_names[phase]} phase alone, so its steps #{Enum.join(skipped, ", ")} do not run"
-      ]
-    else
-      _none -> []
+        skip_warning(section, step, callee, call, side, phase) ++
+          cache_warning(section, step, callee, call, side, phase)
+
+      _none ->
+        []
     end
   end
+
+  defp skip_warning(section, step, callee, call, side, phase) do
+    case skipped(call, side, phase) do
+      [] ->
+        []
+
+      skipped ->
+        [
+          "#{section} step #{step.id}: a For each runs #{callee.name} in the " <>
+            "#{@phase_names[phase]} phase alone, so its steps #{Enum.join(skipped, ", ")} do not run"
+        ]
+    end
+  end
+
+  # A cache keyed on the body, in a loop of a head phase: the iteration has
+  # no body, so the key never resolves and every element bypasses it
+  # (`Runner`'s `visit_cache/2`, `key_unresolved`). Its steps still run.
+  defp cache_warning(section, step, callee, call, side, phase)
+       when phase in [:request, :response] do
+    case body_caches(Map.fetch!(call, side)) do
+      [] ->
+        []
+
+      caches ->
+        [
+          "#{section} step #{step.id}: a For each runs #{callee.name} in the " <>
+            "#{@phase_names[phase]} phase, which has no body, so its caches " <>
+            "#{Enum.join(caches, ", ")} key on the body and never cache"
+        ]
+    end
+  end
+
+  defp cache_warning(_section, _step, _callee, _call, _side, _phase), do: []
 
   # An inline loop's steps are prepared with it, in its own side.
   defp callee(%{opts: %{callee: %{flow: flow}}}, _callees),
@@ -112,10 +151,12 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
 
   defp callee(step, callees), do: Map.get(callees, step.opts.pipeline_id)
 
-  defp skipped(callee, side, phase) do
-    %{call: call} =
-      Map.get(callee, :flow) || Runner.prepare(callee.lists, @quiet).flow
+  defp callee_call(callee) do
+    %{call: call} = Map.get(callee, :flow) || Runner.prepare(callee.lists, @quiet).flow
+    call
+  end
 
+  defp skipped(call, side, phase) do
     for step <- steps(Map.fetch!(call, side)), runnable?(step), not runs_in?(step, phase) do
       step.id || step.plugin
     end
@@ -143,6 +184,31 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
     do: steps(node.steps)
 
   defp node_steps(%{} = step), do: [step]
+
+  # The enabled cache containers of `nodes`, at any depth, whose key reads
+  # the body: their ids, or paths when they have none.
+  defp body_caches(nodes) do
+    nodes
+    |> Enum.flat_map(&containers/1)
+    |> Enum.filter(&(&1.type == :cache and CacheKey.reads_body?(Map.get(&1, :key))))
+    |> Enum.map(&(&1.id || &1.path))
+    |> Enum.uniq()
+  end
+
+  defp containers(%{disabled: true, type: _container}), do: []
+
+  defp containers(%{type: :choice} = node),
+    do: [node | Enum.flat_map(node.branches ++ [%{steps: node.otherwise}], &children/1)]
+
+  defp containers(%{type: :try} = node),
+    do: [node | children(node) ++ Enum.flat_map(node.catches, &children/1)]
+
+  defp containers(%{type: type} = node) when type in [:cache, :throttle, :circuit_breaker],
+    do: [node | children(node)]
+
+  defp containers(_step), do: []
+
+  defp children(%{steps: steps}), do: Enum.flat_map(steps, &containers/1)
 
   defp callees(loops, lists, pipeline) do
     own = to_string(pipeline.id)

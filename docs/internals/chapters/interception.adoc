@@ -1854,11 +1854,16 @@ Otherwise and for no branch).
 A choice after a body step waits for the body, as a Respond or Fail
 does: `prepare_choice/4` sets `waits?` when `body_seen?` holds at its
 place (any body step before it in the section, at any depth, taken
-branch or not), except in On error, whose walk runs in the error's one
-phase. The head walk passes a waiting choice without deciding it or
-entering a branch (`visit_choice/2`, unless `handler?`: a catch decides
-at once), so the body walk decides it on the variables the body steps
-wrote (`subject/1` reads the body phase's). Its branches are prepared
+branch or not; a Call step counts as one, `passed_step/4`), except in
+On error, whose walk runs in the error's one phase, and in an inline For
+each's steps, which run in their loop's one phase (`one_phase?/1`). The
+head walk passes a waiting choice without deciding it or entering a
+branch (`visit_choice/2`), so the body walk decides it on the variables
+the body steps wrote (`subject/1` reads the body phase's). Two walks
+decide it at once instead, in their one phase: a catch's (`handler?`),
+and an iteration's (the `iteration?/1` guard: a For each's iteration of
+a called pipeline, or an Async step's run in place), which would
+otherwise never decide it. Its branches are prepared
 with `ctx.waiting`: a phase-neutral step there (its `neutral?` flag
 true: a Script that names no body and writes only variables, a
 Transform into a variable, a Request whose rows all write variables)
@@ -2639,9 +2644,20 @@ its caller's caller. The callee's scope is `"<caller scope>><Call step
 path>"` (plus `"#call-<n>"` for the n-th `pipeline.call` of one script
 step). In the call's entry phase (`call_entry/3`) `fresh_scope/2` drops
 what an earlier run of the same step left under that scope and the scopes
-below it (step outputs, choice decisions, call entries), so each call
-starts with no step outputs; a later phase of the same call keeps them,
-so the callee's body steps read what its head steps made.
+below it (step outputs, choice decisions, call entries, returns), so each
+call starts with no step outputs; a later phase of the same call keeps
+them, so the callee's body steps read what its head steps made.
+
+A callee whose walk ends in a Return has ended on its side:
+`call_returned/2` keeps `"call-return:<side>:<scope>"` in the exchange's
+`decisions` beside the call's entry, and in a later phase of the same call
+(`call_entry?` false) `run_callee_flow/5` does not walk the callee again.
+That phase answers as one with no step to run does: status `:cont` and no
+result, so the To rows write nothing and the caller keeps the value the
+Return gave. Without it the body phase would run the callee's body steps
+after its Return, as a consumer's delete with no message after an empty
+receive returned. A For each iteration's return is dropped with the rest
+of its scope when the iteration ends (`item_done/4`).
 
 The callee is walked with `walk_nodes/2`, which passes on a status
 `walk/2` turns into the end of the section: `{:return, value, frame}`,
@@ -2779,12 +2795,18 @@ rather than after the fact; `on_item_error: collect` does not go on past a
 does. It runs in one phase, `requirements/1` picks the head or the body one,
 and unlike a Call step it is not re-entered in later phases: the frame's
 `:iteration?` lets the callee's phase-free steps (Return, Fail, Respond and
-the variable-only ones) run in that phase, as a handler's do, and the rest
-of another phase do not run. `Pipelines.ForEachSkips` warns about those on a
+the variable-only ones) run in that phase, as a handler's do, and decides a
+choice or cache container that waits for the body there, as a handler
+does (an inline loop's steps are prepared so that none waits); the rest of
+another phase do not run. `Pipelines.ForEachSkips` warns about those on a
 write of the calling pipeline, not on an import, reading the loop's phase and
-the callee's steps from `Runner.prepare/2`. It also warns about a loop over the
-request body beside a Respond that answers in the head phase: the exchange ends
-before the body phase, so the loop is recorded `skipped`. Its `calls`
+the callee's steps from `Runner.prepare/2`. It also warns about a cache keyed
+on the body in a loop of a head phase, which never caches, and about a loop
+over the request body beside a Respond that answers in the head phase: the
+exchange ends before the body phase, so the loop is recorded `skipped`. An
+Async step's run in place decides a waiting choice in its head phase, where
+the live run decides it in the body phase, so a body step inside one runs
+live and not in a dry run. A loop's `calls`
 keep the first 20 iterations and every failed one, each with the element's
 position as `item` in its summary; a step that failed records only its
 error, because `settle/5` goes on from the frame from before the step.
@@ -4797,7 +4819,11 @@ record show the key without the prefix. `prepare_cache/4` also records
 phase of its side when a step in it runs there, and `waits?`, set when
 the key reads `${body}`: such a container is decided in the body phase,
 as a choice after a body step is, and its head-only steps are
-`stranded`.
+`stranded`; as for a choice, not in On error or an inline For each
+(`one_phase?/1`). An iteration decides it in its one phase, as it does a
+choice; in a head phase it has no body, so the key does not resolve and
+the container bypasses with `key_unresolved` while its steps run, and
+`Pipelines.ForEachSkips` warns on save that it never caches.
 
 *The key.* A container that sets none uses `CacheKey.default/0`,
 `${method} ${scheme} ${host} ${port} ${path}?${query}`: one pipeline may

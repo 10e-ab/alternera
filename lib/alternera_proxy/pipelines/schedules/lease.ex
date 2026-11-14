@@ -14,8 +14,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Lease do
   - `:free`: nobody held it (a new schedule, or the last holder released
     it at shutdown), so runs may start at once;
   - `:expired`: another node held it and let it expire (it crashed or was
-    cut off). That node may still have runs in flight, so the caller waits
-    the schedule's `timeout_ms` before its first run.
+    cut off: a node that stops normally keeps renewing until its runs
+    end, then releases it). That node may still have runs in flight, so
+    the caller waits the schedule's `timeout_ms` before its first run.
 
   `release/2` gives the lease up at shutdown, once the node's runs ended,
   so the next node takes it as `:free`.
