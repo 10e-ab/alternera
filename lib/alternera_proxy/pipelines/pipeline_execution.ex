@@ -9,7 +9,11 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
   caller's `reductions` and `step_time_us` include its own: what reads an
   exchange's executions as the pipelines its request went through, or adds
   up their costs, leaves called rows out (`called?/1`, the `called`
-  calculation). `summary` holds the
+  calculation). An inline Async scope's run is one row of the holding
+  pipeline, on the run's own exchange, marked by `summary.async_by` (the
+  scope step's id and path and the starting exchange's id) and holding
+  the scope's steps (`async_run?/1`, the `async_run` calculation); it is
+  that exchange's matched row, not a called one. `summary` holds the
   pipeline-level timings and mode plus, under `steps`, each step's plugin,
   outcome, own time and reductions and the plugin's own summary;
   `reductions` is the steps' reductions in all; `success` is false and
@@ -315,6 +319,11 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
 
     # A called pipeline's row (`called?/1`), for a query to leave out.
     calculate :called, :boolean, expr(fragment("(? -> 'called_by') IS NOT NULL", summary))
+
+    # An inline Async scope's run (`async_run?/1`), and its mark alone, for
+    # a list that does not read whole summaries (`async_by/1`).
+    calculate :async_run, :boolean, expr(fragment("(? -> 'async_by') IS NOT NULL", summary))
+    calculate :async_by, :map, expr(fragment("(? -> 'async_by')", summary))
   end
 
   @doc """
@@ -328,6 +337,43 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
 
   def called?(%{"summary" => %{} = summary}), do: called?(%{summary: summary})
   def called?(_execution), do: false
+
+  @doc """
+  Whether `execution` is an inline Async scope's run (`summary.async_by`),
+  read as `called?/1` reads.
+  """
+  @spec async_run?(map()) :: boolean()
+  def async_run?(execution), do: is_map(async_by(execution))
+
+  @doc """
+  The `summary.async_by` of an inline Async scope's run, else nil: from
+  the loaded `async_by` calculation, else from the summary.
+  """
+  @spec async_by(map()) :: map() | nil
+  def async_by(%{async_by: %{} = async_by}) when not is_struct(async_by), do: async_by
+
+  def async_by(%{summary: %{} = summary}) do
+    case Map.get(summary, "async_by") || Map.get(summary, :async_by) do
+      %{} = async_by -> async_by
+      _none -> nil
+    end
+  end
+
+  def async_by(%{"summary" => %{} = summary}), do: async_by(%{summary: summary})
+  def async_by(_execution), do: nil
+
+  @doc """
+  A field of an inline Async scope's run's mark (`async_by/1`), with atom
+  or string keys: `:step_id` (the Async step), `:path`, `:pipeline_id` or
+  `:exchange_id` (the exchange that started it). Nil for another row.
+  """
+  @spec async_field(map(), :step_id | :path | :pipeline_id | :exchange_id) :: term()
+  def async_field(execution, key) do
+    case async_by(execution) do
+      nil -> nil
+      async_by -> Map.get(async_by, Atom.to_string(key), Map.get(async_by, key))
+    end
+  end
 
   @doc "`executions` without the called pipelines' rows (`called?/1`)."
   @spec matched([map()]) :: [map()]

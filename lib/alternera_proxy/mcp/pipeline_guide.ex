@@ -414,6 +414,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     Instead of pipeline_id, "steps": [<nodes>] beside "settings" holds the
     steps the run runs, on its own request wherever the step stands: they
     see only the inputs and what they write. No continue or upstream inside.
+    Such a run is one execution of this pipeline on the run's exchange,
+    marked summary.async_by (step_id, path, the starting exchange_id); its
+    failures count as async_failed in the metrics, not as matched or failed.
     """,
     "call" => """
     settings: {"pipeline_id": "<id>",

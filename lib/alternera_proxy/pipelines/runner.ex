@@ -4858,26 +4858,54 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp settle({:return, value, frame, out}, _step, _frame0, _budget_bound?, _us),
     do: {:return, value, record(frame, out)}
 
-  defp settle({:failed, %Error{type: "timeout"} = error, _frame}, step, frame, true, spent),
-    do: fail_step(step, frame, %{error | type: "deadline"}, spent)
+  defp settle({:failed, %Error{type: "timeout"} = error, failed}, step, frame, true, spent),
+    do: fail_step(step, frame, %{error | type: "deadline"}, spent, nested_call(failed, step))
 
-  defp settle({:failed, error, _frame}, step, frame, _budget_bound?, spent),
-    do: fail_step(step, frame, error, spent)
+  defp settle({:failed, error, failed}, step, frame, _budget_bound?, spent),
+    do: fail_step(step, frame, error, spent, nested_call(failed, step))
+
+  # A Call step whose callee failed recorded its calling outcome, with the
+  # callee's outcomes, on the frame it failed with (FR-072, the `:error`
+  # of `run_callee_flow/5`). The failed outcome `fail_step/5` records in its place
+  # keeps them: what ran, the inputs and the request the call found, and
+  # which pipeline it called, so the callee's row is written
+  # (`CalledExecutions`) and the flow shows the step that failed.
+  @nested_call_keys [:calls, :inputs, :call_request, :call_context]
+  @callee_summary_keys [:pipeline_id, :pipeline_name, :pipeline_revision]
+
+  defp nested_call(%{outcomes: outcomes}, step) when is_list(outcomes) do
+    id = Map.get(step, :id)
+
+    outcomes
+    |> Enum.find(&(is_map(&1) and Map.get(&1, :id) == id and is_list(Map.get(&1, :calls))))
+    |> case do
+      nil ->
+        %{}
+
+      called ->
+        called
+        |> Map.take(@nested_call_keys)
+        |> Map.put(:callee, Map.take(Map.get(called, :summary) || %{}, @callee_summary_keys))
+    end
+  end
+
+  defp nested_call(_failed, _step), do: %{}
 
   # A failed step is logged, emitted and recorded; under `continue` the walk
   # goes on with the frame as it was before the step. `spent` is the time it
   # ran and its reductions, nil for a step that never started (the deadline
   # was spent).
-  defp fail_step(step, frame, %Error{} = error, spent \\ nil) do
+  defp fail_step(step, frame, %Error{} = error, spent \\ nil, nested \\ %{}) do
     error = with_error_detail(error, frame)
     log_failure(step, frame, error)
+    {callee, nested} = Map.pop(nested, :callee, %{})
 
     # The time a failed step waited on its calls stays outbound time
     # (`StepOutcomes.outbound_time/1`), and the calls stay on the step,
     # each with the exchange the forward side recorded it under, when it
     # took the call.
     summary =
-      %{}
+      callee
       |> then(&if(error.outbound_us, do: Map.put(&1, :outbound_us, error.outbound_us), else: &1))
       |> then(&if(error.calls, do: Map.put(&1, :calls, error.calls), else: &1))
 
@@ -4885,6 +4913,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       step
       |> outcome(frame, :failed, summary, error.message)
       |> Map.put(:error_type, error.type)
+      |> Map.merge(nested)
       |> then(&if(spent, do: put_spent(&1, spent), else: &1))
 
     frame = record(frame, out)
@@ -6918,11 +6947,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
     with {:ok, user, own?} <- async_user(step, frame),
          {:callee, {:ok, callee}} <- {:callee, callee(step, frame, call_target(step))},
          {:ok, values} <- async_inputs(step, context, frame) do
+      fields = OutboundCall.context_fields(Map.put(context, :tenant_id, tenant_of(frame)))
+      callee = with_holding_revision(callee, frame)
+
       {:ok,
        %{
          callee: callee,
          values: values,
-         fields: OutboundCall.context_fields(Map.put(context, :tenant_id, tenant_of(frame))),
+         fields: fields,
          proxy_user_id: user,
          own_user?: own?,
          timeout_ms: step.opts.run_timeout_ms,
@@ -6931,7 +6963,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
          started_by: %{
            pipeline: Map.get(frame.pipeline, :name) || pipeline_id(frame.pipeline),
            step: Map.get(step, :id)
-         }
+         },
+         async_by: async_by(callee, step, frame, fields)
        }}
     else
       {:callee, :error} ->
@@ -6941,6 +6974,28 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:error, type, message}
     end
   end
+
+  # An inline scope's steps are the holding pipeline's, prepared without
+  # its revision, so its run is recorded at the revision it is running.
+  defp with_holding_revision(%{inline?: true} = callee, frame),
+    do: Map.put(callee, :revision, Map.get(frame.pipeline, :revision))
+
+  defp with_holding_revision(callee, _frame), do: callee
+
+  # What an inline scope's run is marked with (`AsyncRun`): its execution
+  # is the holding pipeline's, so the row says which step's run it is and
+  # which exchange started it. A called pipeline's run is that pipeline's
+  # own and carries none.
+  defp async_by(%{inline?: true}, step, frame, fields) do
+    %{
+      pipeline_id: frame.pipeline |> pipeline_id() |> then(&(&1 && to_string(&1))),
+      step_id: Map.get(step, :id),
+      path: Map.get(step, :path),
+      exchange_id: Map.get(fields, :parent_exchange_id)
+    }
+  end
+
+  defp async_by(_callee, _step, _frame, _fields), do: nil
 
   # The proxy user the step names (granted, checked on save and by the
   # forward side), else the one the exchange signed in as, read from the

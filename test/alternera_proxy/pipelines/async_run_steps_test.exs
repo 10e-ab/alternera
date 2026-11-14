@@ -10,7 +10,6 @@ defmodule AlterneraProxy.Pipelines.AsyncRunStepsTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1, insert_pipeline_execution: 1]
 
   alias AlterneraProxy.Pipelines.AsyncRunSteps
-  alias AlterneraProxy.Pipelines.CallHarness
 
   setup do
     tenant = create_tenant(%{})
@@ -40,21 +39,26 @@ defmodule AlterneraProxy.Pipelines.AsyncRunStepsTest do
   defp held(path),
     do: %{"id" => path, "plugin" => "return", "path" => path, "outcome" => "applied"}
 
-  # The run's execution: the harness's Call step holding what the Async held.
+  # The run's execution: one row of the holding pipeline marked as the
+  # scope's run, holding what the Async held, and a called row beside it
+  # (a pipeline the scope's steps called) that must not be taken for it.
   defp record_run(ctx, run_id, calls, pipeline_id \\ nil) do
+    pipeline_id = pipeline_id || ctx.pipeline.id
+
     insert_pipeline_execution(%{
       tenant_id: ctx.tenant.id,
-      pipeline_id: pipeline_id || ctx.pipeline.id,
+      pipeline_id: pipeline_id,
+      exchange_id: run_id,
+      summary: %{"called_by" => %{"pipeline_id" => pipeline_id}, "steps" => [held("other/0")]}
+    })
+
+    insert_pipeline_execution(%{
+      tenant_id: ctx.tenant.id,
+      pipeline_id: pipeline_id,
       exchange_id: run_id,
       summary: %{
-        "steps" => [
-          %{
-            "id" => CallHarness.step_id(),
-            "plugin" => "call",
-            "path" => "implementation/0",
-            "calls" => calls
-          }
-        ]
+        "async_by" => %{"pipeline_id" => pipeline_id, "step_id" => "audit"},
+        "steps" => calls
       }
     })
   end

@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.AsyncTest do
   end
 
   defp caller(tenant, steps) do
-    %{id: "caller", name: "caller", tenant_id: tenant}
+    %{id: "caller", name: "caller", tenant_id: tenant, revision: 5}
     |> Map.merge(
       Runner.prepare(%{on_receive: steps}, %{tenant_id: tenant, pipeline_id: "caller"})
     )
@@ -230,6 +230,8 @@ defmodule AlterneraProxy.Pipelines.Constructs.AsyncTest do
 
       refute Map.has_key?(call, :as_own_user)
       refute Map.has_key?(call, :record_exchange)
+      # A called pipeline's run is that pipeline's own, not a marked row.
+      refute Map.has_key?(harness, :async_by)
 
       # The harness runs the pipeline with the values and answers with
       # what it returned, as the run's exchange runs it.
@@ -536,6 +538,16 @@ defmodule AlterneraProxy.Pipelines.Constructs.AsyncTest do
 
       assert_receive {:async_call, call, _opts, _task}
       assert %{url: "http://async.alternera/caller/audit-step", candidates: [harness]} = call
+
+      # The harness says which step's run it is, so the run is written as
+      # one row of the holding pipeline marked as the scope's run.
+      assert %{pipeline_id: "caller", step_id: "audit-step", exchange_id: "parent", path: path} =
+               harness.async_by
+
+      assert is_binary(path)
+      # Recorded at the holding pipeline's revision, the run's and a failed
+      # run's row alike.
+      assert harness.revision == 5
 
       {answered, _applied} =
         Evaluator.run_cascade(Map.merge(@request, %{url: call.url, tenant_id: t}), t, [harness])

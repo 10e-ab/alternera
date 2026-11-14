@@ -135,8 +135,8 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
       TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
       PipelinesLive.Index => [
         {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
-        # The Executions tab's Traffic | Scheduled sub-tab.
-        {"pipelines_source", {:ids, ~w(traffic scheduled)}}
+        # The Executions tab's Traffic | Scheduled | Async runs sub-tab.
+        {"pipelines_source", {:ids, ~w(traffic scheduled async)}}
       ],
       SettingsLive => {"settings_tab", {:template, "settings_live.html.heex"}},
       SearchLive => [

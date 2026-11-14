@@ -109,7 +109,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
           success?: boolean() | nil,
           error: String.t() | nil,
           status: pos_integer() | :gone | nil,
-          replay_of: String.t() | nil
+          replay_of: String.t() | nil,
+          async_run: %{step_id: String.t() | nil, started_by: String.t() | nil} | nil
         }
 
   @type t :: %{
@@ -806,7 +807,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       success?: nil,
       error: nil,
       status: nil,
-      replay_of: nil
+      replay_of: nil,
+      async_run: nil
     }
   end
 
@@ -862,6 +864,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
         :success,
         :error_message
       ])
+      |> Ash.Query.load(:async_by)
       |> Ash.Query.offset((window.page - 1) * @per_page)
       |> Ash.Query.limit(@per_page + 1)
 
@@ -954,8 +957,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       success?: execution.success,
       error: execution.error_message,
       status: status,
-      replay_of: replay_of
+      replay_of: replay_of,
+      async_run: async_run(execution)
     }
+  end
+
+  # An inline Async scope's run (`PipelineExecution.async_by/1`): its step
+  # and the exchange that started it.
+  defp async_run(execution) do
+    if PipelineExecution.async_run?(execution) do
+      %{
+        step_id: PipelineExecution.async_field(execution, :step_id),
+        started_by: PipelineExecution.async_field(execution, :exchange_id)
+      }
+    end
   end
 
   @no_facts %{status: nil, replay_of: nil}

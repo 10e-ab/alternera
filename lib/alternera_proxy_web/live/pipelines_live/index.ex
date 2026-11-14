@@ -584,7 +584,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       "status" => Map.get(params, "pipelines_status", "all"),
       "path" => Map.get(params, "pipelines_path", ""),
       "source" =>
-        if(Map.get(params, "pipelines_source") == "scheduled", do: "scheduled", else: "traffic")
+        case Map.get(params, "pipelines_source") do
+          source when source in ["scheduled", "async"] -> source
+          _traffic -> "traffic"
+        end
     }
   end
 

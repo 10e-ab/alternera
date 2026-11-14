@@ -323,6 +323,30 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricsTest do
       assert [%{async_started: 1, async_refused: 1, async_skipped: 1, async_full: 2}] =
                PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range())
     end
+
+    test "an inline scope's run counts apart: a failed one as async_failed, never as matched",
+         ctx do
+      run = &Map.put(cost(ctx.a, 50, 0, &1), :async?, true)
+
+      exchange(ctx.tenant.id, {1, 50, 0}, [run.(true)])
+      exchange(ctx.tenant.id, {1, 50, 0}, [run.(false)])
+      exchange(ctx.tenant.id, {1, 10, 0}, [cost(ctx.a, 10, 0, true)])
+      flush!()
+
+      assert %{async_failed: 1, matched: 1, failed: 1} = pipeline_rows(ctx.tenant.id)[ctx.a]
+
+      assert [%{async_failed: 1, matched: 1, failed: 1, request_p95: p95}] =
+               PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range())
+
+      # The runs' step time is not the requests'.
+      assert p95 < 50
+
+      # The pipeline's expanded row reads the same count for its day.
+      assert %{async_failed: 1, matched: 1} =
+               PerformanceMetrics.get_pipeline_activity(ctx.tenant.id, ctx.a,
+                 from: DateTime.add(DateTime.utc_now(), -3_600)
+               )
+    end
   end
 
   describe "step timeouts" do

@@ -2532,7 +2532,13 @@ body and exchange, in a frame one level deeper (`call_depth`, capped at
 key and a decision scope of its own. Its writes stay; its outcomes nest
 under the call's outcome (`:called`, `calls`); its failure is the calling
 step's, re-attributed to the calling step and pipeline with its type,
-message and `step` kept. A callee's phase-neutral step runs in the first
+message and `step` kept. The failed outcome `settle` records for the
+step keeps what the callee did: `nested_call/2` takes the `calls`,
+`inputs`, `call_request` and `call_context` and the callee's
+`pipeline_id`, `pipeline_name` and `pipeline_revision` from the outcome
+the call recorded on the frame it failed with, so a failing callee still
+gets its called row (`CalledExecutions`) and the flow shows the step
+that failed. A callee's phase-neutral step runs in the first
 phase the Call step runs in on its side of the exchange
 (`call_entry/3`: the phase is kept in the exchange's `decisions` under
 `"call-entry:<side>:<scope>"`, and the callee frame gets
@@ -2922,14 +2928,41 @@ differs from the defaults.
 
 A live run's steps are not in the exchange that started it: that one
 records the step `:started` with `inline: true` and the run's
-`exchange_id`, and the run's exchange records an execution of the
-pipeline that holds the step whose `CallHarness.step_id/0` step holds
-them as its `calls`, at their stored paths (`<async path>/async/…`). The
+`exchange_id`, and the run's exchange records one execution of the
+pipeline that holds the step, marked `summary.async_by` and holding the
+scope's steps at their stored paths (`<async path>/async/…`).
+`Runner`'s `async_spec` puts `async_by` (the holding pipeline's id, the
+step's id and path, and the starting exchange's id) on the run's spec
+for an inline callee only; `CallHarness.async_caller/3` carries it on
+the caller, and `Engine` copies it into the harness's `execution_data`.
+`Engine.build_execution_records/4` then drops the harness's own row
+(`CalledExecutions.async_harness?/1`), and `CalledExecutions.row/2`
+marks the row of the harness's call (its `CallHarness.step_id/0` step)
+`async_by` instead of `called_by`, without the harness's `answered_by`
+(its Respond step answered the run's request, not the scope's steps), so
+the run is the run exchange's matched row and the scope's steps are not
+doubled. A failed run is marked the same way: a Call step whose callee
+failed keeps the callee's outcomes, inputs and request and the callee's
+id on its failed outcome (`Runner`'s `nested_call/2`, read by `settle`
+from the frame the call failed with), so its call entry holds the
+scope's steps up to the one that failed. The marked row's error names
+that step (`error.step`) rather than the harness's Call step, only when
+`error.step` is the holding pipeline's, and is worded by
+`Runner.Error.row_message/1` as `Engine` words every row's. A run whose
+call failed before the scope's steps ran (no callee, refused inputs)
+has no call entry: `CalledExecutions` then marks the harness's own row,
+with no steps, so a failed run is never left without a row. `Runner`'s `async_spec` gives an inline
+callee the holding pipeline's `revision` (the scope's nodes are prepared
+without one) and `CallHarness` carries it, so either row is recorded at
+the revision that ran. A call the scope's
+steps make stays a called row. A run of another pipeline carries no
+mark and keeps both rows, the harness's under the holding pipeline and
+the callee's called one. The
 flow's As recorded reads them back onto the step's entry
 (`Pipelines.AsyncRunSteps.attach/3`, called from `FlowState`'s
 `read_exchange`), so a live and a dry run read the same. It reads at most
 `AsyncRunSteps.max_runs/0` (20) runs per exchange in one query, by their
-exchange ids from the oldest run's id floor
+exchange ids and the `async_run` calculation, from the oldest run's id floor
 (`TrafficQuery.id_floor_for/1`). A run's exchange id is minted for it, so
 no pipeline filter is needed, and an Async inside a pipeline another step
 called, recorded under that pipeline, is found the same way. It leaves
@@ -2940,8 +2973,12 @@ skipped step and a step that started another pipeline; a run not found
 leaves the step as recorded, and a failed read is logged. In a
 pipeline's executions the step's row links to the run's exchange
 (`PipelineExecutionComponents`' `run_exchange_id/2`), except a dry run's
-or an unrecorded one. The run's execution is not a called row, so it is
-listed among the pipeline's executions beside the starting one.
+or an unrecorded one. The marked row carries an **async run** pill and
+a **Starting exchange** link (`PipelineExecutionComponents`,
+`PipelineExecution.async_by/1`), and the flow's executions list loads
+the `async_by` calculation to badge it. The Executions tab's
+`pipelines_source=async` sub-tab lists the exchanges under
+`AsyncRun.url_prefix/0`; **Traffic** leaves out both run prefixes.
 
 Each start, and each step that finds no slot, emits
 `[:alternera_proxy, :pipelines, :async]` (`Runner`'s `async_counted/2`)

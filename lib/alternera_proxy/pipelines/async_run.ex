@@ -45,7 +45,10 @@ defmodule AlterneraProxy.Pipelines.AsyncRun do
   What the step hands the run: the prepared pipeline, the resolved input
   values, the exchange's call fields, who the run is made as, its limit,
   whether it is recorded, the id its exchange gets, and the pipeline and
-  step that started it.
+  step that started it. An inline scope's run also has `async_by`
+  (`CallHarness.async_caller/3`): the holding pipeline's id, the step's
+  id and path and the starting exchange's id, which its execution row is
+  marked with.
   """
   @type spec :: %{
           required(:callee) => map(),
@@ -56,7 +59,8 @@ defmodule AlterneraProxy.Pipelines.AsyncRun do
           required(:timeout_ms) => pos_integer(),
           required(:record?) => boolean(),
           required(:exchange_id) => String.t(),
-          required(:started_by) => %{pipeline: String.t() | nil, step: String.t() | nil}
+          required(:started_by) => %{pipeline: String.t() | nil, step: String.t() | nil},
+          optional(:async_by) => map() | nil
         }
 
   @doc """
@@ -89,7 +93,8 @@ defmodule AlterneraProxy.Pipelines.AsyncRun do
   def run(spec) do
     harness =
       CallHarness.async_caller(spec.callee, spec.values,
-        tenant_id: Map.get(spec.fields, :tenant_id)
+        tenant_id: Map.get(spec.fields, :tenant_id),
+        async_by: Map.get(spec, :async_by)
       )
 
     call =

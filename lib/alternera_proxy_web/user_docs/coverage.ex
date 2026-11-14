@@ -298,7 +298,8 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),
-    # The Executions tab's Traffic | Scheduled sub-tab, both in its section.
+    # The Executions tab's Traffic | Scheduled | Async runs sub-tab, all in
+    # its section.
     tab.(
       :pipelines_executions_traffic,
       @pipelines_executions_bar,
@@ -312,6 +313,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       @pipelines_executions_bar,
       "scheduled",
       "/pipelines?pipelines_tab=executions&pipelines_source=scheduled",
+      :pipelines_executions,
+      "pipelines_live/executions_tab.html.heex"
+    ),
+    tab.(
+      :pipelines_executions_async,
+      @pipelines_executions_bar,
+      "async",
+      "/pipelines?pipelines_tab=executions&pipelines_source=async",
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),

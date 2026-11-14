@@ -170,6 +170,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealthTest do
     assert has_element?(view, row, "3.5 ms")
   end
 
+  test "an Async scope's runs are neither recent executions nor timed steps", ctx do
+    request = execution(ctx.tenant, ctx.pipeline, 60, %{})
+
+    run =
+      execution(ctx.tenant, ctx.pipeline, 30, %{
+        original_url: "http://async.alternera/health/audit",
+        success: false,
+        error_message: "step fails (connection): refused",
+        summary: %{
+          "async_by" => %{"step_id" => "audit", "exchange_id" => Ecto.UUID.generate()},
+          "steps" => [%{"id" => "fails", "time_us" => 9_000}]
+        }
+      })
+
+    view = open(ctx.conn, ctx.pipeline)
+    prefix = "#pipeline-health-#{ctx.pipeline.id}-execution-"
+
+    assert has_element?(view, prefix <> request)
+    refute has_element?(view, prefix <> run)
+    refute has_element?(view, "#pipeline-health-#{ctx.pipeline.id}-step-fails")
+  end
+
+  describe "the day's tiles" do
+    defp tiles(activity),
+      do:
+        render_component(&PipelineHealth.day_figures/1,
+          id: "health",
+          activity:
+            Map.merge(
+              %{matched: 3, failed: 0, request_p95: 0, response_p95: 0, timeouts: 0},
+              activity
+            )
+        )
+
+    test "say how many Async runs failed, apart from the failed requests" do
+      html = tiles(%{async_failed: 2})
+
+      assert html =~ ~s(id="health-async-failed")
+      assert html =~ "async runs failed"
+
+      assert tiles(%{async_failed: 1}) =~ "async run failed"
+    end
+
+    test "show no Async tile when none failed" do
+      refute tiles(%{async_failed: 0}) =~ "health-async-failed"
+      refute tiles(%{}) =~ "health-async-failed"
+    end
+  end
+
   describe "slowest_steps/2" do
     test "orders by median, reads atom and string keys, drops steps with no time" do
       executions = [

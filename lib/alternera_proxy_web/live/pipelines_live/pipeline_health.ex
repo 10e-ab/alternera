@@ -11,7 +11,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
       past their timeouts. Every exchange counts, recorded or not. With
       metrics off (licensing, or the server's setting) it says so instead.
     * **Recent executions** — the newest five recorded executions in the
-      last day (`LastMatch.recent/4`): when, the request, OK or Failed in
+      last day (`LastMatch.recent/4`), its Async scopes' runs left out, as
+      the tiles count them apart: when, the request, OK or Failed in
       words (with the error), how long, and a link to the pipeline's flow on
       its Executions tab previewing that exchange.
     * **Slowest steps** — each step's median and slowest own time across
@@ -292,10 +293,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
     """
   end
 
+  # The day's tiles, `activity` as `PerformanceMetrics.get_pipeline_activity/3`
+  # gives it. Public for its test, which renders it without metrics on.
+  @doc false
   attr :id, :string, required: true
   attr :activity, :map, required: true
 
-  defp day_figures(assigns) do
+  def day_figures(assigns) do
     ~H"""
     <div id={"#{@id}-figures"} class="flex flex-wrap gap-2">
       <.stat_tile id={"#{@id}-matched"} value={count(@activity.matched)} label="matched" />
@@ -319,6 +323,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.PipelineHealth do
         value={format_us(@activity.response_p95, "–")}
         label="response steps p95"
         mono
+      />
+      <%!-- Failed runs of its inline Async scopes, counted apart from the
+           requests it matched (`PerformanceMetrics`' `async_failed`). --%>
+      <.stat_tile
+        :if={Map.get(@activity, :async_failed, 0) > 0}
+        id={"#{@id}-async-failed"}
+        value={count(@activity.async_failed)}
+        label={if @activity.async_failed == 1, do: "async run failed", else: "async runs failed"}
+        tone={:fail}
       />
       <.stat_tile
         :if={@activity.timeouts > 0}

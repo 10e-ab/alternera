@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   @pipelines_sort_param "pipelines_sort"
   @pipelines_sort_dir_param "pipelines_sort_dir"
   @pipelines_page_param "pipelines_page"
-  @pipelines_sort_fields ~w(name matched failed timeouts async_started async_full request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
+  @pipelines_sort_fields ~w(name matched failed timeouts async_started async_full async_failed request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
   @pipelines_default_sort_field :matched
   @pipelines_default_sort_direction :desc
 

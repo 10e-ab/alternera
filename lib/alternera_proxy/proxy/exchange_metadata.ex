@@ -344,6 +344,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
         response_us: steps.response + steps.response_body,
         reductions: costs.reductions,
         failed?: match?(%{execution_data: %{success: false}}, pipeline),
+        # An inline Async scope's run (`CallHarness.async_caller/3`),
+        # which metrics count apart from the pipeline's matches.
+        async?: match?(%{async_by: %{}}, pipeline),
         timeouts: PipelineHook.step_timeouts([pipeline])
       }
     end

@@ -46,9 +46,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
     floor = UUIDv7.from_datetime(DateTime.add(UUIDv7.now(), -@window_seconds, :second))
 
     # A match: a run inside a caller's step is not (`fetch_call/4` finds
-    # those, `PipelineExecution.called?/1`).
+    # those, `PipelineExecution.called?/1`), nor an Async scope's run on an
+    # exchange of its own (`PipelineExecution.async_run?/1`).
     PipelineExecution
-    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor and not called)
+    |> Ash.Query.filter(
+      pipeline_id == ^pipeline_id and id >= ^floor and not called and not async_run
+    )
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.limit(1)
     |> Ash.Query.select([:id, :exchange_id, :inserted_at])
@@ -74,14 +77,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   first, as `user` in `tenant_id`, by the same bounded read as `fetch/3`:
   `{:ok, executions}` (each with its `summary`, for the steps' times), or
   `:error` (logged). The pipeline's expanded row reads them
-  (`PipelinesLive.PipelineHealth`).
+  (`PipelinesLive.PipelineHealth`). Its Async scopes' runs are left out:
+  they are counted apart from its requests (`async_failed`), and their
+  steps are the scope's alone.
   """
   @spec recent(String.t(), term(), String.t(), pos_integer()) :: {:ok, [struct()]} | :error
   def recent(pipeline_id, user, tenant_id, limit) do
     floor = UUIDv7.from_datetime(DateTime.add(UUIDv7.now(), -@window_seconds, :second))
 
     PipelineExecution
-    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor)
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id and id >= ^floor and not async_run)
     |> Ash.Query.sort(id: :desc)
     |> Ash.Query.limit(limit)
     |> Ash.Query.select([

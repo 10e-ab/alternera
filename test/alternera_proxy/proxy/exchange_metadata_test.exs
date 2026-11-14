@@ -276,6 +276,14 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadataTest do
       assert [%{id: "p", reductions: 1_544}] = ExchangeMetadata.pipeline_costs(meta)
     end
 
+    test "an inline Async scope's run is flagged so metrics count it apart" do
+      meta = applied([%{phase: :request, time_us: 1}], 10)
+      assert [%{async?: false}] = ExchangeMetadata.pipeline_costs(meta)
+
+      run = put_in(meta.pipelines, [Map.put(hd(meta.pipelines), :async_by, %{step_id: "a"})])
+      assert [%{async?: true}] = ExchangeMetadata.pipeline_costs(run)
+    end
+
     test "each pipeline's costs list the steps its timeouts ended" do
       meta =
         applied(
