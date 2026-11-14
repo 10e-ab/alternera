@@ -19,8 +19,11 @@ receive long-polls ("wait_time_s" 0 to 20, default 20, "max_messages" 1 to
 10, optional "visibility_timeout_s") and outputs "messages" (each
 {message_id, receipt_handle, body, json when the body is JSON, attributes,
 system_attributes, receive_count}), "message" (the first) and "count". A
-queue consumer is a pipeline run by a continuous pipeline schedule: a
-receive step, a for_each over {in: steps, id: <receive id>, output:
+queue consumer is best a consume schedule ("source": "sqs",
+"source_settings" {queue_url, region, access_key_id, secret_access_key}):
+it runs the pipeline once per message (json input "message") and deletes
+it on a 2xx; that pipeline has no sqs step. Done by hand, a consumer is a
+pipeline run by a continuous pipeline schedule: a receive step, a for_each over {in: steps, id: <receive id>, output:
 messages} whose inline steps do the work and end with an sqs delete step
 (receipt_handle "${input.item.receipt_handle}"). An empty poll ends the
 pipeline with nothing ("when_empty": "return", the default), which the

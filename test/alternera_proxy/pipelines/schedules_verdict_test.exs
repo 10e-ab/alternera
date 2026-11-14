@@ -38,11 +38,23 @@ defmodule AlterneraProxy.Pipelines.SchedulesVerdictTest do
 
     assert Verdict.delay(run(500, %{receive_count: 1}), %{@schedule | retry_base_ms: 5_000}, %{
              @capabilities
-             | max_hold_ms: 3_000
+             | max_hold_ms: 8_000
            }) == 3_000
 
     # A huge count does not overflow into a huge wait.
     assert Verdict.delay(run(500, %{receive_count: 10_000}), @schedule, @capabilities) == 60_000
+  end
+
+  test "the delay ends within the source's longest hold from the receipt, less 5 000 ms" do
+    hold = @capabilities.max_hold_ms
+    held = fn ms, after_ms -> run(503, %{retry_after_ms: after_ms, held_ms: ms}) end
+    schedule = %{@schedule | retry_max_ms: hold}
+
+    assert Verdict.delay(held.(0, hold), schedule, @capabilities) == hold - 5_000
+    assert Verdict.delay(held.(hold - 65_000, hold), schedule, @capabilities) == 60_000
+    assert Verdict.delay(held.(hold - 65_000, 1_000), schedule, @capabilities) == 1_000
+    # Held past the hold: back at once.
+    assert Verdict.delay(held.(hold, hold), schedule, @capabilities) == 0
   end
 
   test "a Retry-After wins over the backoff, within the caps" do

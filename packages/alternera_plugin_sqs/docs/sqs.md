@@ -2,7 +2,7 @@
 title: Amazon SQS
 section: Pipeline plugins
 order: 27
-summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, and reads a queue's message counts, with receiving run by a pipeline schedule.
+summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, and reads a queue's message counts; also the message source of a consume schedule.
 verified: "0.1.0"
 ---
 
@@ -19,8 +19,10 @@ step does one **Operation**:
 | **Counts** (`counts`) | Reads the queue's attributes and how many messages it holds. |
 
 Sending fits anywhere in a pipeline, on traffic or in a called pipeline.
-Receiving is done by a pipeline that a
-[pipeline schedule](pipeline-schedules.md) runs over and over, as the
+To consume a queue, a [consume schedule](#as-a-schedules-source) reads
+it and runs a pipeline once per message, with no SQS step in it; a
+receive step in a pipeline that a [pipeline schedule](pipeline-schedules.md)
+runs over and over does the same by hand, as the
 [queue consumer](#consuming-a-queue) below shows. Add a step from
 [**Pipelines**](app:/pipelines).
 
@@ -193,6 +195,28 @@ Set the schedule's **Timeout** above the wait time plus the work on a
 batch, and turn **Record runs** off once the consumer works: an idle
 consumer polls thousands of times a day. The wait is shortened to the
 step's own time left, so a short timeout never cuts a poll off.
+
+## As a schedule's source
+
+A [consume schedule](pipeline-schedules.md#consume-mode) can read an SQS
+queue itself: its source is `sqs`, and its source settings are the
+queue's and the credentials':
+
+| Setting | |
+|---|---|
+| `queue_url` | The queue's URL, or a tenant variable that holds it. |
+| `region` | Needed unless an AWS queue URL's host names it. |
+| `access_key_id` | Often `{{AWS_ACCESS_KEY_ID}}`. |
+| `secret_access_key` | One tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`. |
+
+No Configuration step runs for a source, so each is set here. The calls
+go out as the schedule's proxy user. The schedule polls for as many
+messages as it has room for, at most ten, waits up to 20 seconds for the
+first, and hides each for its **Timeout** and 30 seconds more. It runs the
+pipeline once per message, then deletes a message the pipeline answered
+with a 2xx, and makes any other visible again after its retry time,
+where the queue's own redrive policy moves one that keeps coming back to
+a dead-letter queue.
 
 ## Deleting and releasing
 

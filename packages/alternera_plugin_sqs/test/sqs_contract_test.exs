@@ -122,6 +122,7 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
                Sqs.init(settings("send", %{"secret_access_key" => "{{secret.A}}{{secret.B}}"}))
 
       stamped = "{{secret.AWS_SECRET.abcdefghijklmnopqrstuv}}"
+
       assert {:ok, %{secret_access_key: ^stamped}} =
                Sqs.init(settings("send", %{"secret_access_key" => stamped}))
 
@@ -259,9 +260,8 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
       assert Client.region_of(@queue) == "eu-north-1"
       assert Client.region_of("https://us-east-2.queue.amazonaws.com/1/q") == "us-east-2"
 
-      assert Client.region_of(
-               "https://vpce-1a2b-c3d4.sqs.ap-south-1.vpce.amazonaws.com/1/q"
-             ) == "ap-south-1"
+      assert Client.region_of("https://vpce-1a2b-c3d4.sqs.ap-south-1.vpce.amazonaws.com/1/q") ==
+               "ap-south-1"
 
       assert Client.region_of("https://sqs.cn-north-1.amazonaws.com.cn/1/q") == "cn-north-1"
       assert Client.region_of("http://localhost:9324/1/q") == nil
@@ -340,7 +340,10 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
       stub(fn _call -> answer(200, @messages) end)
 
       step =
-        PluginTest.step!(Sqs, settings("receive", %{"max_messages" => 5, "visibility_timeout_s" => 60}))
+        PluginTest.step!(
+          Sqs,
+          settings("receive", %{"max_messages" => 5, "visibility_timeout_s" => 60})
+        )
 
       assert {:cont, _request, %{values: outputs}} =
                PluginTest.run_step(step, :request, @request, context())
@@ -373,7 +376,10 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
     test "an answer with an entry that is not a message fails, and nothing is deleted" do
       for stray <- [~s("stray"), ~s({"MessageId":"m-2","Body":"y"})] do
         stub(fn _call ->
-          answer(200, ~s({"Messages":[{"MessageId":"m-1","ReceiptHandle":"h","Body":"x"},#{stray}]}))
+          answer(
+            200,
+            ~s({"Messages":[{"MessageId":"m-1","ReceiptHandle":"h","Body":"x"},#{stray}]})
+          )
         end)
 
         step = PluginTest.step!(Sqs, settings("receive", %{"delete" => "immediate"}))
@@ -458,6 +464,12 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
                PluginTest.run_step(step, :request, @request, context())
 
       assert message =~ "refused all 2 deletes: InternalError: x"
+
+      # A refusal that names no entry is still counted as one.
+      stub.(~s({"Successful":[{"Id":"0"}, {"Id":"1"}],"Failed":[{"Code":"InternalError"}]}))
+
+      assert {:cont, _request, %{summary: %{deleted: 2, delete_refused: 1}}} =
+               PluginTest.run_step(step, :request, @request, context())
     end
   end
 
@@ -640,7 +652,10 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
 
       assert {:error, ["Amazon SQS: a release takes visibility_timeout_s or delay, not both"]} =
                Sqs.init(
-                 settings("release", Map.merge(handle, %{"delay" => "${var.d}", "visibility_timeout_s" => 5}))
+                 settings(
+                   "release",
+                   Map.merge(handle, %{"delay" => "${var.d}", "visibility_timeout_s" => 5})
+                 )
                )
 
       assert {:error, ["Amazon SQS: delay (Visible again after) is not a whole number" <> _]} =
@@ -684,6 +699,7 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
 
       assert_received {:called, call, _}
       assert header(call, "x-amz-target") == "AmazonSQS.GetQueueAttributes"
+
       assert Jason.decode!(call.body) == %{
                "QueueUrl" => @queue,
                "AttributeNames" => [
@@ -714,10 +730,14 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
       to = %{"in" => "vars", "name" => "backlog"}
 
       assert {:ok, %{targets: [%{output: "waiting"}]}} =
-               Sqs.init(settings("counts", %{"targets" => [%{"output" => "waiting", "to" => to}]}))
+               Sqs.init(
+                 settings("counts", %{"targets" => [%{"output" => "waiting", "to" => to}]})
+               )
 
       assert {:error, [message]} =
-               Sqs.init(settings("counts", %{"targets" => [%{"output" => "messages", "to" => to}]}))
+               Sqs.init(
+                 settings("counts", %{"targets" => [%{"output" => "messages", "to" => to}]})
+               )
 
       assert message =~ ~s(no output "messages")
       assert message =~ "waiting, in_flight, delayed, status"
@@ -741,7 +761,9 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
       end
 
       assert Enum.map(Sqs.operation_outputs("release"), & &1.name) == ["status"]
-      assert Enum.map(Sqs.operation_outputs("bogus"), & &1.name) == Enum.map(Sqs.outputs(), & &1.name)
+
+      assert Enum.map(Sqs.operation_outputs("bogus"), & &1.name) ==
+               Enum.map(Sqs.outputs(), & &1.name)
     end
 
     test "describes the step and names what it raises" do
@@ -757,7 +779,12 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
 
     # No test secrets: a preview that read the secret would fail.
     assert {:cont, _request,
-            %{summary: %{would_call: "ReceiveMessage " <> @queue, fingerprint: "hmac-sha256:" <> _}}} =
+            %{
+              summary: %{
+                would_call: "ReceiveMessage " <> @queue,
+                fingerprint: "hmac-sha256:" <> _
+              }
+            }} =
              PluginTest.run_step(step, :request, @request, PluginTest.context(%{dry_run?: true}))
   end
 end

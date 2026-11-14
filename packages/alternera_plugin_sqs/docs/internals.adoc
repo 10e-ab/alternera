@@ -132,8 +132,9 @@ one entry per message, its `Id` the message's place in the batch.
 `Successful` the step outputs the batch; when some are `Failed` it logs a
 warning and outputs only the deleted messages, the summary carrying
 `deleted` and `delete_refused` (the refused ones come again after their
-visibility timeout); when every one is `Failed` the step is
-`sqs_failure`, and a non-2xx answer `http_status`.
+visibility timeout; a `Failed` entry without an `Id` is still counted
+as refused); when every one is `Failed` the step is `sqs_failure`, and a
+non-2xx answer `http_status`.
 
 The summary carries `operation`, `action`, `queue_url`, `status`,
 `calls`, `outbound_us` and `fingerprint`; `record` is built only when the
@@ -145,6 +146,44 @@ on every call, are not part of it. The step has no consumer loop of its
 own: a continuous schedule runs its pipeline again as soon as a run ends,
 and the long poll is what keeps an idle consumer from spinning.
 
+The queue is also a message source (`Provisional.Source`), which a consume
+schedule reads (xref:index.adoc#schedule-consume[Consume mode]):
+`Sqs.source/0` names `Sqs.Source`. Its settings are `queue_url`,
+`region`, `access_key_id` and `secret_access_key` (`reveal: true`), all
+but the region required, since no Configuration step runs for a source;
+as stored, `source_init/1` lets a `{{NAME}}` through in the URL and
+leaves the region's check for `open/2`. Its capabilities are SQS's own:
+a batch of 10, a wait of 20 000 ms, a hold of 43 200 000 ms, a native
+delay. `open/2` checks the filled URL, settles the region
+(`Client.settle_region/2`) and reveals the secret
+(`Client.reveal_secret/2`), the step's own helpers, and keeps them with the context as the session; it opens no
+connection, so `close/2` has nothing to do. Its calls go through the
+same `Outbound.call/3` as the step's, as the context's proxy user with
+`redact_credentials?: true`, built and read by `Client.signed_request/3`
+and `Client.answer/2`:
+
+* `receive/4` is `ReceiveMessage` with `MaxNumberOfMessages` at most 10,
+  `WaitTimeSeconds` the wait in whole seconds, at most 20,
+  `VisibilityTimeout` the hold in seconds rounded up, and every message
+  and system attribute, the call given the wait and 5 000 ms more. A
+  message's `id` is its `MessageId`, its `handle` its `ReceiptHandle`,
+  `receive_count` its `ApproximateReceiveCount`, `sent_at` its
+  `SentTimestamp`, and its attributes the message attributes with a
+  `StringValue` (String and Number ones); a Binary one is left out.
+  `Client.raw_messages/1` is the step's receive's check of the answer.
+* `settle/2` groups the verdicts: acks are `DeleteMessageBatch`, retries
+  and rejects `ChangeMessageVisibilityBatch` with `VisibilityTimeout`
+  the delay in seconds rounded up (a reject 0, though the runner settles
+  a reject as a retry), ten entries a call, each entry's `Id` its place
+  in the call. A handle the answer's `Failed` names (`Client.batch_failures/1`)
+  answers `sqs_failure` with SQS's code and message, as one whose hold
+  lapsed does; one its `Successful` names (`Client.batch_successes/1`)
+  answers `:ok`; one it names neither way (an empty answer, a `Failed`
+  entry with no `Id`) answers `invalid_response`, since nothing vouches
+  that it was settled, and the message comes back after its hold. A call
+  that fails answers its failure for each of its handles. Each call has
+  10 000 ms.
+
 `PluginRegistry.proxy_user_plugin_ids/0` lists every plugin whose schema
 has a `proxy_user_id` field, so `ValidateSections`, `Exporter` and
 `Importer` check, name and re-point this step's proxy user as they do a
@@ -152,8 +191,13 @@ Request step's.
 
 The package's tests check the signer against the vectors, the contract
 with the SDK's kit, the calls against stubs, and the editor's storing of
-what is typed (`mix test`). Tagged
+what is typed, and the source with the SDK's source contract and its
+calls against a stub (`mix test`). Tagged
 `elasticmq` and left out by default, `sqs_elasticmq_test.exs` runs send,
-receive, delete, release and counts against a real ElasticMQ, which speaks the
+receive, delete, release and counts, and the source's receive, ack,
+retry with a delay and a lapsed hold, against a real ElasticMQ, which speaks the
 JSON protocol and does not check signatures: `docker run -d -p 9324:9324
-softwaremill/elasticmq-native`, then `mix test --only elasticmq`.
+softwaremill/elasticmq-native`, then `mix test --only elasticmq`. The
+proxy's own `schedules_sqs_consume_test.exs`, tagged the same way and
+left out by the root suite, runs a consume schedule over the source
+through the proxy's forward call against the same ElasticMQ.

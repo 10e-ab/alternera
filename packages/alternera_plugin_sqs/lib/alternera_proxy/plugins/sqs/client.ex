@@ -309,12 +309,30 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   # The step's region, else a Configuration step's, else the one an AWS
   # queue URL names.
   defp region(inputs, opts, queue_url) do
-    resolved = if opts.region, do: String.trim(Inputs.resolve(inputs, ["region"])), else: ""
+    given = if opts.region, do: Inputs.resolve(inputs, ["region"])
 
-    case {resolved, region_of(queue_url)} do
+    case settle_region(given, queue_url) do
+      {:ok, region} ->
+        {:ok, region}
+
+      {:error, type, message} ->
+        {:error, type, message <> ": the step or a Configuration step sets it"}
+    end
+  end
+
+  @doc """
+  The region a call to `queue_url` is signed for: `given` when it is set,
+  else the one an AWS queue URL's host names; `invalid_config` when
+  neither names one.
+  """
+  @spec settle_region(String.t() | nil, String.t()) ::
+          {:ok, String.t()} | {:error, String.t(), String.t()}
+  def settle_region(given, queue_url) do
+    given = if is_binary(given), do: String.trim(given), else: ""
+
+    case {given, region_of(queue_url)} do
       {"", nil} ->
-        {:error, "invalid_config",
-         "region is not set and #{host_of(queue_url)} names none: the step or a Configuration step sets it"}
+        {:error, "invalid_config", "region is not set and #{host_of(queue_url)} names none"}
 
       {"", region} ->
         {:ok, region}
@@ -561,8 +579,16 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
       {:error, "invalid_config",
        "secret_access_key is not set: the step or a Configuration step sets it"}
 
-  defp secret(context, opts) do
-    case Secret.reveal(context, "secret_access_key", opts.secret_access_key) do
+  defp secret(context, opts), do: reveal_secret(context, opts.secret_access_key)
+
+  @doc """
+  The secret access key `reference` names, revealed for `context` (whose
+  `reveal_keys` hold `secret_access_key`), or `auth_failed`.
+  """
+  @spec reveal_secret(map(), String.t()) ::
+          {:ok, Secret.t()} | {:error, String.t(), String.t()}
+  def reveal_secret(context, reference) do
+    case Secret.reveal(context, "secret_access_key", reference) do
       {:ok, secret} ->
         {:ok, secret}
 
@@ -641,13 +667,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   end
 
   defp received({:ok, %{status: status, body: body, exchange_id: id} = response}, entry) do
-    text =
-      try do
-        body |> Body.wrap() |> Body.read()
-      after
-        Body.release(body)
-      end
-
+    text = read_body(body)
     {:ok, %{response | body: text}, Map.merge(entry, %{status: status, exchange_id: id})}
   end
 
@@ -681,6 +701,113 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
     %{url: opts.queue_url, header_values: [], source: source}
   end
 
+  ## Calls of a message source
+
+  @doc """
+  The request for `action` with the JSON `fields` on `target`'s queue
+  (`%{queue_url:, region:, access_key_id:, secret:}`, the secret revealed),
+  signed now, as `Plugin.Provisional.Outbound.call/3` takes it. The queue
+  URL goes into the body as every call's does. `Sqs.Source` calls it; a
+  step builds its calls from its inputs (`run/3`).
+  """
+  @spec signed_request(String.t(), map(), map()) :: map()
+  def signed_request(action, fields, %{queue_url: queue_url} = target) do
+    endpoint = endpoint(queue_url)
+    body = Jason.encode!(Map.put(fields, "QueueUrl", queue_url))
+
+    signer = %{
+      access_key_id: target.access_key_id,
+      secret: target.secret,
+      region: target.region,
+      service: @service
+    }
+
+    %{
+      method: "POST",
+      url: endpoint.url,
+      headers: signed_headers(%{host: endpoint.host, action: action, body: body}, signer),
+      body: body
+    }
+  end
+
+  @doc """
+  An outbound call's result for `action`, read: `{:ok, answer}`, the
+  answer's decoded JSON (nil when empty), or the call's failure, a status
+  outside 2xx (`http_status`, with SQS's error) or an answer that is not
+  JSON (`invalid_response`).
+  """
+  @spec answer(tuple(), String.t()) :: {:ok, term()} | {:error, String.t(), String.t()}
+  def answer({:ok, %{status: status, body: body}}, action) do
+    text = read_body(body)
+
+    if status in 200..299 do
+      case decode(text) do
+        {:ok, answer} -> {:ok, answer}
+        {:error, message} -> {:error, "invalid_response", "SQS's answer to #{action} #{message}"}
+      end
+    else
+      {:error, "http_status", "SQS answered #{action} #{status}#{error_text(text)}"}
+    end
+  end
+
+  def answer({:error, type, message, _details}, _action), do: {:error, type, message}
+  def answer({:error, type, message}, _action), do: {:error, type, message}
+
+  @doc """
+  The messages of a `ReceiveMessage` answer (its decoded JSON, nil when
+  empty), as SQS sent them: none when it carries none, `{:error, message}`
+  (a fragment after "SQS's answer to a receive") when it is not a list of
+  messages each with an id and a receipt handle.
+  """
+  @spec raw_messages(term()) :: {:ok, [map()]} | {:error, String.t()}
+  def raw_messages(nil), do: {:ok, []}
+
+  def raw_messages(%{"Messages" => list}) when is_list(list) do
+    if Enum.all?(list, &settleable?/1),
+      do: {:ok, list},
+      else: {:error, "holds an entry that is not a message with an id and a receipt handle"}
+  end
+
+  def raw_messages(%{} = answer) when not is_map_key(answer, "Messages"), do: {:ok, []}
+  def raw_messages(_other), do: {:error, "is not a list of messages"}
+
+  @doc """
+  The entries a batch call's answer (its decoded JSON) says SQS refused, by
+  their `Id`, each as `"<code>: <message>"`; none when it names none.
+  """
+  @spec batch_failures(term()) :: %{String.t() => String.t()}
+  def batch_failures(%{} = answer) do
+    for %{"Id" => id} = entry <- failed_entries(answer), into: %{} do
+      {to_string(id), "#{entry["Code"]}: #{entry["Message"]}"}
+    end
+  end
+
+  def batch_failures(_answer), do: %{}
+
+  @doc """
+  The `Id`s of the entries a batch call's answer (its decoded JSON) says
+  SQS settled; none when it names none.
+  """
+  @spec batch_successes(term()) :: MapSet.t(String.t())
+  def batch_successes(%{} = answer) do
+    for %{"Id" => id} <- List.wrap(Map.get(answer, "Successful")), into: MapSet.new() do
+      to_string(id)
+    end
+  end
+
+  def batch_successes(_answer), do: MapSet.new()
+
+  # The `Failed` entries of a batch answer: each one SQS refused, with an
+  # `Id` or, from a broken answer, without one.
+  defp failed_entries(answer),
+    do: answer |> Map.get("Failed") |> List.wrap() |> Enum.filter(&is_map/1)
+
+  defp read_body(body) do
+    body |> Body.wrap() |> Body.read()
+  after
+    Body.release(body)
+  end
+
   ## What came back
 
   defp outcome(_operation, %{status: status, body: body}) when status not in 200..299,
@@ -700,25 +827,11 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   end
 
   defp outcome("receive", %{status: status, body: body}) do
-    case decode(body) do
-      {:ok, nil} ->
-        {:ok, received_messages([], status)}
-
-      {:ok, %{"Messages" => list}} when is_list(list) ->
-        if Enum.all?(list, &settleable?/1),
-          do: {:ok, received_messages(Enum.map(list, &message/1), status)},
-          else:
-            {:error, "invalid_response",
-             "SQS's answer to a receive holds an entry that is not a message with an id and a receipt handle"}
-
-      {:ok, %{} = answer} when not is_map_key(answer, "Messages") ->
-        {:ok, received_messages([], status)}
-
-      {:ok, _other} ->
-        {:error, "invalid_response", "SQS's answer to a receive is not a list of messages"}
-
-      {:error, message} ->
-        {:error, "invalid_response", "SQS's answer to a receive #{message}"}
+    with {:ok, answer} <- decode(body),
+         {:ok, list} <- raw_messages(answer) do
+      {:ok, received_messages(Enum.map(list, &message/1), status)}
+    else
+      {:error, message} -> {:error, "invalid_response", "SQS's answer to a receive #{message}"}
     end
   end
 
@@ -765,8 +878,8 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   defp batch_outcome(%{body: body}, messages) do
     case decode(body) do
       {:ok, %{} = answer} ->
-        refused = List.wrap(Map.get(answer, "Failed"))
-        refused_ids = MapSet.new(refused, &(is_map(&1) && &1["Id"]))
+        refused = failed_entries(answer)
+        refused_ids = MapSet.new(refused, & &1["Id"])
 
         deleted =
           messages
@@ -774,7 +887,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
           |> Enum.reject(fn {_message, index} -> Integer.to_string(index) in refused_ids end)
           |> Enum.map(&elem(&1, 0))
 
-        {:ok, deleted, Enum.filter(refused, &is_map/1)}
+        {:ok, deleted, refused}
 
       {:ok, _other} ->
         {:error, "invalid_response", "SQS's answer to the delete is not an object"}
@@ -844,16 +957,18 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   defp stringy(%{} = map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
   defp stringy(_other), do: %{}
 
-  defp integer(value) when is_integer(value), do: value
+  @doc "`value`, a whole number SQS sent as a number or as digits, or nil."
+  @spec integer(term()) :: integer() | nil
+  def integer(value) when is_integer(value), do: value
 
-  defp integer(value) when is_binary(value) do
+  def integer(value) when is_binary(value) do
     case Integer.parse(value) do
       {number, ""} -> number
       _other -> nil
     end
   end
 
-  defp integer(_value), do: nil
+  def integer(_value), do: nil
 
   defp decode(""), do: {:ok, nil}
 

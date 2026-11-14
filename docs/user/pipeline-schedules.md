@@ -158,7 +158,8 @@ A consume schedule reads a queue for you. It names a message source, a
 queue plugin that offers one, with that source's settings, and runs the
 pipeline once for each message that arrives, up to its parallel runs at
 once. The pipeline holds only the work: no receive, no For each, no
-acknowledgement.
+acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-schedules-source)
+queue is such a source.
 
 The pipeline gets the message as its call input `message`: its `id`, its
 `body`, the body parsed as `json` when it is a JSON object or array, its

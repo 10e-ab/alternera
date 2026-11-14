@@ -117,11 +117,26 @@ defmodule AlterneraProxy.Pipelines.SchedulesSourceTest do
       assert {:error, message} = Source.fetch("no-such-plugin")
       assert message =~ "no plugin"
 
-      assert {:error, message} = Source.fetch("sqs")
+      assert {:error, message} = Source.fetch("anypoint_mq")
       assert message =~ "cannot be a schedule's source"
 
-      assert {:error, [message]} = Source.check("sqs", %{})
+      assert {:error, [message]} = Source.check("anypoint_mq", %{})
       assert message =~ "cannot be a schedule's source"
+    end
+
+    test "SQS offers one: its settings are checked, and answer its capabilities" do
+      assert {:ok, Sqs, AlterneraProxy.Plugins.Sqs.Source} = Source.fetch("sqs")
+
+      settings = %{
+        "queue_url" => "{{ORDERS_QUEUE_URL}}",
+        "access_key_id" => "{{AWS_ACCESS_KEY_ID}}",
+        "secret_access_key" => "{{secret.AWS_SECRET_ACCESS_KEY}}"
+      }
+
+      assert {:ok, %{max_batch: 10, max_hold_ms: 43_200_000}} = Source.check("sqs", settings)
+
+      assert {:error, [message]} = Source.check("sqs", Map.delete(settings, "access_key_id"))
+      assert message =~ "Amazon SQS: access_key_id is required"
     end
 
     test "opening a source that does not exist fails invalid_config, logged", %{tenant: tenant} do

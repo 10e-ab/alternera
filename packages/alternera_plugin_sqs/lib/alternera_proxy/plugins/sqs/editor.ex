@@ -17,8 +17,8 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
       default), **Message group id**, **Deduplication id**, **Delay** and
       **Attributes** rows.
     * Receive: **Batch size**, **Wait time**, **Visibility timeout**,
-      **When no message comes** and **Delete**, with a note that a
-      continuous pipeline schedule runs a consumer.
+      **When no message comes** and **Delete**, with a note that a consume
+      schedule reads a queue without a receive step.
     * Delete and Release: **Receipt handle**; Release also **Visible
       again after**.
     * **To** (`targets`), the `TargetList` of the plugin's outputs.
@@ -417,7 +417,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
           id={"#{@prefix}-sqs-schedule-note"}
         >
           <:title>Run it from a schedule</:title>
-          A consumer is a pipeline that a continuous pipeline schedule runs (Pipelines → Schedules): this step polls, a For each over its messages does the work and deletes each one, and a poll that brings nothing ends the run as empty. Give the schedule a timeout longer than the wait time plus the work.
+          A consume schedule (Pipelines → Schedules, set up through the API or the MCP tools) reads this queue itself: it runs a pipeline once per message and deletes each one the pipeline answers with a 2xx, so the pipeline needs no receive step. A receive step suits a pipeline a continuous schedule runs, with a For each over its messages that does the work and deletes each one; give that schedule a timeout longer than the wait time plus the work.
         </.callout>
 
         <.text_field

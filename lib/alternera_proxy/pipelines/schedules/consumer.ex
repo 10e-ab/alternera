@@ -64,7 +64,14 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   @doc "Runs `schedule`'s pipeline for `message`, then settles it with `opened`."
   @spec message(Schedule.t(), Source.opened(), map()) :: message_result()
   def message(schedule, opened, message) do
-    run = MessageRun.run(schedule, message)
+    started = System.monotonic_time(:millisecond)
+    # How long the message has been held when it is settled: the hold runs
+    # from the receipt, just before this task started (`Verdict.delay/3`).
+    run =
+      schedule
+      |> MessageRun.run(message)
+      |> Map.put(:held_ms, System.monotonic_time(:millisecond) - started)
+
     {verdict, _reason} = Verdict.of(run, schedule, opened.capabilities)
     asked = Verdict.settle_as(verdict, run, schedule, opened.capabilities)
 

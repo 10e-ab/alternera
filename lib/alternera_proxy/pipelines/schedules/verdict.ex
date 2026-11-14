@@ -16,8 +16,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
 
   The delay is the answer's `Retry-After`, else `retry_base_ms` times 2 to
   the number of earlier deliveries (`receive_count - 1`, none when the
-  source does not count), capped at `retry_max_ms` and at the source's
-  `max_hold_ms`.
+  source does not count), capped at `retry_max_ms` and at what is left of
+  the source's `max_hold_ms` once the message has been held `held_ms`
+  (the run's `held_ms`, from its receipt), less 5 000 ms for the gap
+  between the receipt and the run's start and the source's rounding: a
+  broker counts its longest hold from the receipt, SQS's 12 hours among
+  them, and refuses a delay past it.
 
   A reject is settled as a retry with the same delay
   (`settle_as/2`): the queue's own redrive policy moves a message that keeps
@@ -28,6 +32,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
   alias AlterneraProxy.Plugin.Provisional.Source
 
   @type t :: :ack | {:retry, non_neg_integer()} | :reject
+
+  # What the receipt-to-run gap and a source's rounding to its own unit
+  # may add to a message's hold.
+  @hold_slack_ms 5_000
 
   @doc """
   The verdict on `run` (`MessageRun.result/0`) for a schedule with
@@ -53,7 +61,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
   @doc """
   The delay before a message `run` ran comes back, in ms: the answer's
   `Retry-After`, else the schedule's backoff on its deliveries, at most
-  `retry_max_ms` and the source's `max_hold_ms`.
+  `retry_max_ms` and what is left of the source's `max_hold_ms` after the
+  run's `held_ms`.
   """
   @spec delay(map(), map(), Source.capabilities()) :: non_neg_integer()
   def delay(run, schedule, capabilities) do
@@ -67,7 +76,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
           schedule.retry_base_ms * Integer.pow(2, min(earlier, 32))
       end
 
-    wanted |> min(schedule.retry_max_ms) |> min(capabilities.max_hold_ms)
+    held = Map.get(run, :held_ms) || 0
+    left = max(capabilities.max_hold_ms - held - @hold_slack_ms, 0)
+
+    wanted |> min(schedule.retry_max_ms) |> min(left)
   end
 
   @doc """
