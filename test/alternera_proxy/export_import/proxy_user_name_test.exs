@@ -251,4 +251,61 @@ defmodule AlterneraProxy.ExportImport.ProxyUserNameTest do
     assert [%{implementation: [%{"settings" => %{"proxy_user_id" => id}}]}] = read_all(s)
     assert id == user.id
   end
+
+  describe "an Anypoint MQ step, which calls as a proxy user too" do
+    defp mq_step(user_id) do
+      %{
+        "id" => "publish-order",
+        "plugin" => "anypoint_mq",
+        "settings" => %{
+          "operation" => "publish",
+          "broker_url" => "https://mq-us-east-1.anypoint.mulesoft.com/api/v1",
+          "organization_id" => "org",
+          "environment_id" => "env",
+          "destination" => "orders",
+          "proxy_user_id" => user_id
+        }
+      }
+    end
+
+    defp mq_pipeline(tenant, user_id) do
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        name: "Orders to MQ",
+        host_pattern: "orders.callee.invalid",
+        before: [],
+        implementation: [mq_step(user_id)],
+        after: []
+      })
+      |> Ash.create(authorize?: false, tenant: tenant.id)
+    end
+
+    test "is refused on save when its proxy user is not granted", %{source: s} do
+      revoked = TestHelpers.create_proxy_user(s, %{display_name: "not granted"})
+
+      assert {:error, error} = mq_pipeline(s, revoked.id)
+      assert Exception.message(error) =~ "is not one of this tenant's active users"
+
+      assert {:ok, _pipeline} = mq_pipeline(s, granted(s, "mq").id)
+    end
+
+    test "exports its user's name and imports as the target's user of that name",
+         %{source: s, target: t} do
+      {:ok, pipeline} = mq_pipeline(s, granted(s, "mq publisher").id)
+      exported = Exporter.export_pipeline(pipeline)
+
+      assert [%{"configuration" => %{"proxy_user_name" => "mq publisher"}}] =
+               exported["implementation"]
+
+      local = granted(t, "mq publisher")
+
+      assert {:ok, %{pipelines: %{created: 1}}} =
+               Importer.apply_import(Exporter.to_yaml(exported), t.id, :create_only)
+
+      assert [%{implementation: [%{"settings" => settings}]}] = read_all(t)
+      assert settings["proxy_user_id"] == local.id
+      refute Map.has_key?(settings, "proxy_user_name")
+    end
+  end
 end

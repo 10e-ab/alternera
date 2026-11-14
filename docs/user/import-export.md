@@ -109,7 +109,8 @@ in one environment is what goes live in the next.
 3. Upload the file under **Import**. There is no mode to pick: a
    pipeline the target has by id or name is updated, and a new one is
    created. The preview warns about a Call whose pipeline is neither in
-   the file nor on the target, a Request step whose proxy user the
+   the file nor on the target, a Request or Anypoint MQ step whose proxy
+   user the
    target does not have, and an access block that names a proxy user the
    target does not have. Those steps fail when they run, and the block
    refuses that caller, so import or create what they need first.
@@ -184,7 +185,8 @@ it with every pipeline or every test ticked; the tenant page's
   it is on the target; with none ticked the ZIP holds no
   `settings.yaml`.
 
-Proxy users travel by name only (a Request step's proxy user, an access
+Proxy users travel by name only (a Request or Anypoint MQ step's proxy
+user, an access
 block's users): the import matches them by name on the target. Auth
 profiles are not exported.
 
@@ -384,8 +386,8 @@ The preview also warns about what the target cannot satisfy:
   `{{secret.NAME}}`); what they need of the target is the [Variables
   step](#the-variables-step)'s, below.
 - A Call step whose pipeline the target has under another id is pointed
-  at the target's pipeline of that name. A Request step whose proxy user
-  the target lacks by id takes the target's one proxy user of that name
+  at the target's pipeline of that name. A Request or Anypoint MQ step
+  whose proxy user the target lacks by id takes the target's one proxy user of that name
   that pipelines may act as; with none or several, the step keeps the
   exported id and fails until you pick its proxy user in the editor. An
   id the tenant has is kept, even when that user may not act for

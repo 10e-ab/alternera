@@ -132,6 +132,10 @@ again once its lock runs out, and the queue's own dead-letter settings
 decide when to give up on it. Let the run end well anyway, so one bad
 message does not slow the consumer down for every other message.
 
+For Anypoint MQ, an [Anypoint MQ](plugin-anypoint_mq.md#consuming-a-queue)
+step does the asking, the acknowledging and the empty return itself: its
+consume operation ends the run with nothing when no message comes.
+
 ## Import, export and releases
 
 Schedules are exported with the pipelines and proxy users they name, by

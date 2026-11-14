@@ -145,7 +145,7 @@ replaced, and duplicate copies are dropped. When no token can be
 obtained the request is not sent at all (the replay shows the detail),
 never sent without the header.
 
-Pipelines use profiles in two places, with the same matching rule and
+Pipelines use profiles in three places, with the same matching rule and
 the same cached tokens:
 
 - A [Request](plugin-request.md#authorizing-the-call-with-an-auth-profile)
@@ -157,6 +157,9 @@ the same cached tokens:
   and sends the request once more with a new token when the service
   answers `401`
   ([when the service answers 401](plugin-authorize.md#when-the-service-answers-401)).
+- An [Anypoint MQ](plugin-anypoint_mq.md#the-broker-and-its-credentials)
+  step sends every call to its broker with the token of the profile for
+  the broker's host, and calls once more with a new token on a `401`.
 
 Both fail the step with `auth_failed` when no profile applies or no
 token can be had. Other proxied traffic is not touched, and neither are

@@ -52,6 +52,21 @@ defmodule AlterneraProxy.PluginContractTest do
       %{"direction" => "request", "schema" => %{"type" => "object"}},
       %{"direction" => "response", "schema" => %{"type" => "object"}}
     ],
+    "anypoint_mq" => [
+      %{
+        "direction" => "request",
+        "operation" => "publish",
+        "destination" => "orders",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003"
+      },
+      %{
+        "direction" => "request",
+        "operation" => "consume",
+        "destination" => "orders",
+        "proxy_user_id" => "00000000-0000-0000-0000-000000000003",
+        "batch_size" => 5
+      }
+    ],
     "request" => [
       %{
         "url" => "https://service.example/x",

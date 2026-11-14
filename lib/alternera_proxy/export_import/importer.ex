@@ -24,6 +24,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Releases
@@ -1332,13 +1333,18 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
-  # A Request step still holding a proxy user id that is not this tenant's:
-  # `remap_proxy_users/2` found no single user by the file's name.
+  # A step that calls as a proxy user (Request, Anypoint MQ:
+  # `PluginRegistry.proxy_user_plugin_ids/0`) still holding a proxy user id
+  # that is not this tenant's: `remap_proxy_users/2` found no single user
+  # by the file's name.
   defp unresolved_proxy_user_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
+    plugins = PluginRegistry.proxy_user_plugin_ids()
+
     steps =
       for pipeline <- pipelines,
-          %{"plugin" => "request", "settings" => %{"proxy_user_id" => id} = settings} <-
+          %{"plugin" => plugin, "settings" => %{"proxy_user_id" => id} = settings} <-
             document_steps(pipeline),
+          plugin in plugins,
           trimmed(id) not in [nil, ""],
           do: {pipeline["name"], trimmed(id), settings["proxy_user_name"]}
 
@@ -1391,20 +1397,23 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp names_proxy_user?(_other), do: false
 
-  # A Request step's `proxy_user_id` that is none of this tenant's proxy
-  # users re-pointed at its one user that pipelines may act as with the
+  # A Request (or other proxy-user plugin's) step's `proxy_user_id` that
+  # is none of this tenant's proxy users re-pointed at its one user that pipelines may act as with the
   # name the export gave (`proxy_user_name`), so a pipeline moved between
   # tenants acts as the user of the same name. An id the tenant has, granted
   # or not, is kept, as is one no single user's name finds: the step fails
   # `not_found` until it is edited (`ValidateSections` lets an import's
   # users through).
   defp remap_proxy_users(%{} = pipeline, %{ids: ids, granted: granted} = users) do
+    plugins = PluginRegistry.proxy_user_plugin_ids()
+
     pipeline
     |> remap_access_users(users)
     |> each_flow(fn
-      %{"plugin" => "request", "settings" => %{"proxy_user_name" => name} = settings} = step ->
-        case {MapSet.member?(ids, trimmed(settings["proxy_user_id"])), Map.get(granted, name)} do
-          {false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
+      %{"plugin" => plugin, "settings" => %{"proxy_user_name" => name} = settings} = step ->
+        case {plugin in plugins, MapSet.member?(ids, trimmed(settings["proxy_user_id"])),
+              Map.get(granted, name)} do
+          {true, false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
           _ -> step
         end
 

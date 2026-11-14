@@ -124,6 +124,7 @@ group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 | Response cache | `response_cache` | [Caches](plugin-response_cache.md) the response of the rest of the exchange from its place in Before; its Close in After keeps it | none |
 | Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) | none |
 | Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store | none |
+| Anypoint MQ   | `anypoint_mq`   | [Publishes](plugin-anypoint_mq.md) a message to an Anypoint MQ queue or exchange, or consumes, acknowledges or releases messages | none; its broker token needs `auth_profiles` |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back | none |
 | Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines | none |
 

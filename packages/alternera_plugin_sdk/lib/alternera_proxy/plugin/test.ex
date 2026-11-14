@@ -339,6 +339,7 @@ defmodule AlterneraProxy.Plugin.Test do
   @spec stop?(term()) :: boolean()
   def stop?({:respond, %{status: status}, %{}}) when status in 100..599, do: true
   def stop?({:return, _value}), do: true
+  def stop?({:return, _value, %{}}), do: true
 
   def stop?({:error, type, message})
       when (is_atom(type) or is_binary(type)) and is_binary(message),

@@ -77,7 +77,7 @@ defmodule AlterneraProxy.Plugin do
       outside did, for a played preview to save), each optional,
       `{:respond, answer, writes[, summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
       type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
-      `{:return, value}` and a failure (`t:call_failure/0`), whose map
+      `{:return, value[, summary]}` and a failure (`t:call_failure/0`), whose map
       takes only the keys listed there. Any other result fails the step
       `invalid_result`, and so does a write of a kind the step's signature
       does not write, checked on every result in every mode;
@@ -213,7 +213,9 @@ defmodule AlterneraProxy.Plugin do
   `retry_after_ms` is when a refused call may try again (a throttle's or
   a circuit breaker's): the error answer's `Retry-After`. A step may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
-  call the pipeline runs in, or the end of its side outside one.
+  call the pipeline runs in, or the end of its side outside one;
+  `{:return, value, summary}` keeps the step's summary (the calls it made)
+  on its outcome, as `{:ok, writes, summary}` does.
 
   `AlterneraProxy.Pipelines.Runner` is the only caller of `call/3`. It
   catches around each call, so a plugin may raise, throw or exit: that is
@@ -759,6 +761,7 @@ defmodule AlterneraProxy.Plugin do
               | {:refuse, String.t(), String.t(), pos_integer() | nil}
               | {:skip, atom() | String.t()}
               | {:return, term()}
+              | {:return, term(), map()}
               | call_failure()
 
   @doc """

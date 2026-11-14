@@ -15,6 +15,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
@@ -103,7 +104,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   Export a Pipeline resource to a YAML-ready map: its flow and On error,
   deadline and match. A step's settings are written `configuration`, the
   editor's word for them (format version 6). A call step carries the called
-  pipeline's name (`pipeline_name`) next to its id, and a Request step its
+  pipeline's name (`pipeline_name`) next to its id, a Request or Anypoint MQ step its
   proxy user's display name (`proxy_user_name`) next to `proxy_user_id`, and
   an access block the names of its proxy users (`access_proxy_user_names`, id
   to name) next to `access_proxy_users`, so an import into another tenant can
@@ -342,15 +343,22 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   end
 
   defp export_names(rule, names, users) do
-    %{pipelines: names || call_names(rule), users: users || step_user_names(rule)}
+    %{
+      pipelines: names || call_names(rule),
+      users: users || step_user_names(rule),
+      user_plugins: PluginRegistry.proxy_user_plugin_ids()
+    }
   end
 
   defp with_names(plugin, %{"pipeline_id" => id} = settings, names)
        when plugin in ["call", "for_each"],
        do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
 
-  defp with_names("request", %{"proxy_user_id" => id} = settings, names),
-    do: put_name(settings, "proxy_user_name", Map.get(names.users, id))
+  defp with_names(plugin, %{"proxy_user_id" => id} = settings, names) do
+    if plugin in names.user_plugins,
+      do: put_name(settings, "proxy_user_name", Map.get(names.users, id)),
+      else: settings
+  end
 
   defp with_names(_plugin, settings, _names), do: settings
 
@@ -372,16 +380,19 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     |> read_user_names("the proxy users of tenant #{tenant_id}")
   end
 
-  # The display names of the proxy users a pipeline's Request steps act as
+  # The display names of the proxy users a pipeline's Request (and other
+  # proxy-user plugins') steps act as
   # and its access block names, read from its tenant; none for a pipeline
   # without one.
   defp step_user_names(rule) do
+    plugins = PluginRegistry.proxy_user_plugin_ids()
+
     step_ids =
       rule
       |> flow_steps()
       |> Enum.flat_map(fn
-        %{"plugin" => "request", "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
-          [id]
+        %{"plugin" => plugin, "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
+          if plugin in plugins, do: [id], else: []
 
         _ ->
           []

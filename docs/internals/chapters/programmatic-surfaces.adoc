@@ -906,8 +906,9 @@ session must stick to one node.
   is written through `OrderedMap`, which ranks its keys in
   the editor's order instead of the sorted order Ymlr gives a small map,
   leaving what a step's `configuration` and the labels hold alphabetical;
-  version 6 writes a step's `settings` as `configuration` and a Request
-  step's `proxy_user_name` beside `proxy_user_id` (an archive reads the
+  version 6 writes a step's `settings` as `configuration` and, for a
+  step of a plugin in `PluginRegistry.proxy_user_plugin_ids/0` (Request,
+  Anypoint MQ), `proxy_user_name` beside `proxy_user_id` (an archive reads the
   tenant's proxy users once, `Exporter.proxy_user_names/1`). The importer
   reads either key, preferring `configuration` with a preview warning when
   a step has both, and re-points a `proxy_user_id` the tenant does not have

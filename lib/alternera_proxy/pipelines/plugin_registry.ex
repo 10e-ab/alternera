@@ -66,7 +66,8 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.ResponseCache,
     AlterneraProxy.Plugins.Validate,
     AlterneraProxy.Plugins.Store,
-    AlterneraProxy.Plugins.Request
+    AlterneraProxy.Plugins.Request,
+    AlterneraProxy.Plugins.AnypointMq
   ]
 
   # Map (declarative JSON-to-JSON mapping) needs more work before it ships;
@@ -141,6 +142,21 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   end
 
   def fetch(_id), do: :error
+
+  @doc """
+  The ids of the installed plugins whose steps make their calls as a proxy
+  user of the tenant: those whose `settings_schema/0` has a
+  `proxy_user_id` field (Request, Anypoint MQ). The save checks that the
+  user is granted to pipelines (`Changes.ValidateSections`), and an export
+  names the user beside its id for an import to find it again
+  (`ExportImport`), for every one of them alike.
+  """
+  @spec proxy_user_plugin_ids() :: [String.t()]
+  def proxy_user_plugin_ids do
+    for plugin <- all(),
+        Enum.any?(plugin.settings_schema(), &(&1.key == "proxy_user_id")),
+        do: plugin.__plugin__().id
+  end
 
   @doc "The installed plugins this installation may use (the Add Step picker)."
   @spec available() :: [module()]
