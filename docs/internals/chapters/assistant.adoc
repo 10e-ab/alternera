@@ -391,7 +391,9 @@ names and `ContextWindow.known_models/0`), into the form only. It asks with
 the form as it stands: the base URL, and a key typed in and not yet
 saved, which the page keeps out of the form behind a function in
 `@typed_api_keys` until **Save** or **Discard**; a ticked **Remove the
-stored key** means no key, and a key from the environment still wins. The
+stored key** means no key, and a key from the environment still wins. A
+non-blank typed key counts as an unsaved change of its own (`typed_key_fields/1`),
+so a new key on a backend already on can be saved alone. The
 tenant's card does the same, its base URL checked as its saved one is.
 
 A conversation's reasoning level works the same way: `Conversation.effort`,

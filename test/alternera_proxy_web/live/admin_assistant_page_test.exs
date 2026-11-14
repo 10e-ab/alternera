@@ -663,6 +663,28 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
              )
     end
 
+    test "a key typed alone on a backend that is on is a change Save can save", %{conn: conn} do
+      put_env_keys([])
+      {:ok, view, _html} = live(conn, @path)
+      submit(view, %{"openai_api_enabled" => "true", "openai_api_model" => "m"})
+      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+
+      view
+      |> form(@form, %{"assistant" => %{"openai_api_key" => "sk-new"}})
+      |> render_change()
+
+      assert has_element?(view, "#system-assistant-unsaved", "1 unsaved change")
+      assert has_element?(view, "#system-assistant-openai-key-row[data-changed]")
+      refute has_element?(view, "#system-assistant-save[disabled]")
+
+      view
+      |> form(@form, %{"assistant" => %{"openai_api_key" => "sk-new"}})
+      |> render_submit()
+
+      assert SystemSettings.assistant_api_key("openai_api") == "sk-new"
+      assert has_element?(view, "#system-assistant-unsaved", "No unsaved changes")
+    end
+
     test "an OpenAI-compatible backend without a model says so", %{conn: conn} do
       {:ok, view, _html} = live(conn, @path)
       submit(view, %{"openai_api_enabled" => "true", "openai_api_key" => "sk-test"})

@@ -28,8 +28,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       set or refused. The save bar
       (`AlterneraProxyWeb.Components.SaveBar`) counts, saves and discards,
       and `AdminLive` is told the count (`{:admin_page_dirty, count}`) so its
-      side navigation asks before leaving. A typed key is not counted: it
-      is kept out of the form (see "The API keys").
+      side navigation asks before leaving. A typed key counts as a change,
+      though it is kept out of the form (see "The API keys").
     * The tenant page's Assistant card, its Assistant group's Settings
       entry (`AlterneraProxyWeb.TenantShow.AssistantSection`), on an
       installation without `:multi_user` (the Free edition), where that
@@ -407,8 +407,13 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     |> assign(:assistant_saved_params, saved)
     |> assign(:assistant_form, to_form(params, as: :assistant))
     |> assign(:assistant_errors, errors)
-    |> assign(:assistant_changed, changed_fields(params, saved))
+    |> assign(:assistant_changed, changed_fields(params, saved) ++ typed_key_fields(socket))
   end
+
+  # A key typed in is a change of its own: without it a new key on a
+  # backend that is already on would leave Save disabled.
+  defp typed_key_fields(socket),
+    do: for(id <- Backends.typed_keys(socket.assigns.typed_api_keys.()), do: id <> "_key")
 
   # The form fields that differ from the stored settings. A backend's switch
   # is a checkbox without a hidden "false", so its absence means off; any

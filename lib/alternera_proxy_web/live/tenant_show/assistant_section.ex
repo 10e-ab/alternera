@@ -31,7 +31,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   fields hidden but posted, and **Advanced** folded. The save bar (`AlterneraProxyWeb.Components.SaveBar`)
   counts, saves and discards, and the page is told the count
   (`{:dirty, count}`) so its side navigation asks before leaving. A typed
-  key is not counted: it is kept out of the form (see "The API keys").
+  key counts as a change, though it is kept out of the form (see "The API
+  keys").
 
   A save stores the data access level (when it changed) and then one
   `TenantConfig.put/3` call, both acting as the current user, whose
@@ -352,8 +353,16 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     socket
     |> assign(:form, to_form(params, as: :tenant_assistant, errors: form_errors))
     |> assign(:errors, errors)
-    |> assign(:changed, changed_fields(params, socket.assigns.saved_params))
+    |> assign(
+      :changed,
+      changed_fields(params, socket.assigns.saved_params) ++ typed_key_fields(socket)
+    )
   end
+
+  # A key typed in is a change of its own: without it a new key on a
+  # backend that is already on would leave Save disabled.
+  defp typed_key_fields(socket),
+    do: for(id <- Backends.typed_keys(socket.assigns.typed_api_keys.()), do: id <> "_key")
 
   # The form fields that differ from the stored settings. A field the form
   # does not post (the users rule and the backends without `:multi_user`) is

@@ -263,7 +263,7 @@
               <% "anthropic_api" -> %>
                 <.setting_row
                   id="system-assistant-anthropic-key-row"
-                  field="clear_anthropic_api_key"
+                  field={["anthropic_api_key", "clear_anthropic_api_key"]}
                   changed={@assistant_changed}
                 >
                   <.assistant_key_field
@@ -329,7 +329,7 @@
                 </.setting_row>
                 <.setting_row
                   id="system-assistant-openai-key-row"
-                  field="clear_openai_api_key"
+                  field={["openai_api_key", "clear_openai_api_key"]}
                   changed={@assistant_changed}
                 >
                   <.assistant_key_field
