@@ -39,6 +39,17 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   The member is the pool's choice (`Pool.checkout/2`); the member counts the
   call as in flight until `Pool.checkin/1`, or until the caller dies.
 
+  ## Another node
+
+  When this node runs no pool of the host, the call goes whole to a node
+  with a ready member serving HTTP whose entry lets the tenant call it
+  (`PluginHosts.Cluster`); that node checks its own entry again and makes
+  the call, so the exchange is recorded there. The step's context goes
+  without the bodies its requests and responses hold (the call reads none
+  of them). A body spooled to a file here travels as its bytes, up to
+  8 MiB; a larger one is refused as `invalid_input`. A forwarded call is
+  not forwarded again, and a node that runs the host never forwards.
+
   ## The answer
 
   A 2xx answer is `{:ok, body, content_type}`: a JSON body decoded, text
@@ -76,8 +87,10 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.{Definition, Endpoint, Host, Pool}
+  alias AlterneraProxy.PluginHosts.{Cluster, Definition, Endpoint, Host, Pool}
 
+  @forward_body_bytes 8 * 1024 * 1024
+  @http_protocols [:http1, :http2, :https1, :https2]
   @inputs_header "alternera-inputs"
   @definition_header "alternera-definition"
   @trace_header "alternera-trace"
@@ -107,9 +120,123 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
            | {:error, String.t(), String.t()}
            | {:error, {:op_failed, String.t(), String.t(), map()}}, [map()], map() | nil}
   def call(kind, name, op, input, body, context, deadline_ms, opts \\ []) do
+    forwarded? = is_map_key(context, :forwarded_from)
+    tenant_id = Map.get(context, :tenant_id)
+
+    cond do
+      PluginHosts.local?(kind, name) and forwarded? and
+          not PluginHosts.allowed_here?(kind, name, tenant_id) ->
+        {{:error, "unavailable",
+          "plugin host #{name} is not available to this tenant on the node that runs it"}, [],
+         nil}
+
+      PluginHosts.here?(kind, name) or forwarded? ->
+        name
+        |> Pool.checkout(registry: PluginHosts.pool_registry(kind))
+        |> call_member({kind, name, op}, input, body, context, deadline_ms, opts)
+
+      true ->
+        forward({kind, name, op}, input, body, context, deadline_ms, opts)
+    end
+  end
+
+  # The call goes to a node with a ready member serving HTTP that lets the
+  # tenant call the host; that node makes it, so it is recorded there. A
+  # spooled body is a file on this node: it travels as its bytes, up to
+  # 8 MiB.
+  defp forward({kind, name, op}, input, body, context, deadline_ms, opts) do
+    tenant_id = Map.get(context, :tenant_id)
+    nodes = Cluster.nodes(kind, name, tenant_id, &(&1.protocol in @http_protocols))
+
+    with {:ok, nodes} <- forward_nodes(nodes, kind, name),
+         {:ok, body} <- carried(body, name) do
+      args = [kind, name, op, input, body, sent_context(context), deadline_ms, opts]
+
+      case Cluster.forward(nodes, name, {__MODULE__, :call}, args, deadline_ms) do
+        {:ok, answered} ->
+          answered
+
+        {:error, :timeout} ->
+          {{:error, "timeout", "plugin host #{name} did not answer #{op} in time"}, [], nil}
+
+        {:error, :remote_failed} ->
+          {{:error, "unavailable",
+            "the node that runs plugin host #{name} failed the call; its log says why"}, [], nil}
+
+        {:error, :no_ready_host} ->
+          unavailable(name)
+      end
+    end
+  end
+
+  defp forward_nodes([], kind, name) do
+    if Cluster.nodes(kind, name) == [] do
+      unavailable(name)
+    else
+      Logger.warning(
+        "Plugin host #{name}: no node that runs it serves HTTP and lets the tenant call it"
+      )
+
+      {{:error, "unavailable",
+        "plugin host #{name} is not available to this tenant over HTTP on any node"}, [], nil}
+    end
+  end
+
+  defp forward_nodes(nodes, _kind, _name), do: {:ok, nodes}
+
+  defp unavailable(name),
+    do: {{:error, "unavailable", "plugin host #{name} has no ready member serving HTTP"}, [], nil}
+
+  @doc false
+  # What the other node needs of the step's context to make the call
+  # (`Plugin.Provisional.Outbound`): the context without the bodies its
+  # requests and responses hold, two levels down, which the call does not
+  # read and which could be any size. Marked, so it is never forwarded again.
+  def sent_context(context) do
+    context
+    |> Map.new(fn {key, value} -> {key, without_bodies(value, 2)} end)
+    |> Map.put(:forwarded_from, node())
+  end
+
+  @large_bytes 65_536
+
+  defp without_bodies(%{} = map, depth) when not is_struct(map) and depth > 0 do
+    for {key, value} <- map,
+        not body?(key, value),
+        into: %{},
+        do: {key, without_bodies(value, depth - 1)}
+  end
+
+  defp without_bodies(value, _depth), do: value
+
+  defp body?(key, _value) when key in [:body, :response, :response_body, :raw_body], do: true
+  defp body?(_key, value) when is_binary(value), do: byte_size(value) > @large_bytes
+  defp body?(_key, value), do: Body.handle?(value)
+
+  defp carried(nil, _name), do: {:ok, nil}
+
+  defp carried({content, content_type}, _name) when is_binary(content),
+    do: {:ok, {content, content_type}}
+
+  defp carried({content, content_type}, name) do
+    if Body.size(content) <= @forward_body_bytes do
+      {:ok, {Body.read(content), content_type}}
+    else
+      Logger.warning(
+        "Plugin host #{name}: a body of #{Body.size(content)} bytes is past the " <>
+          "#{@forward_body_bytes} bytes a call to another node carries"
+      )
+
+      {{:error, "invalid_input",
+        "plugin host #{name} runs on another node, and a call there carries at most " <>
+          "#{@forward_body_bytes} bytes of body; this one is #{Body.size(content)}"}, [], nil}
+    end
+  end
+
+  defp call_member(checkout, {kind, name, op}, input, body, context, deadline_ms, opts) do
     definition = Keyword.get(opts, :definition)
 
-    case Pool.checkout(name, registry: PluginHosts.pool_registry(kind)) do
+    case checkout do
       {:ok, member} ->
         try do
           started = now()

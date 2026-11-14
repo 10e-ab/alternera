@@ -46,7 +46,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   `:size` (default 2), `:spec` (`t:Host.spec/0`; each member's log file
   gets its number, `host.log` → `host-1.log`), `:registry` (a registry
   with duplicate keys, default `#{inspect(@registry)}`), `:supervisor_name`,
-  and the `Host` tunables, passed to every member.
+  `:scope` (the `:pg` scope each ready member joins, `PluginHosts.Cluster`;
+  none by default), and the `Host` tunables, passed to every member.
   """
   def start_link(opts) do
     case Keyword.fetch(opts, :supervisor_name) do
@@ -70,11 +71,18 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     spec = Keyword.fetch!(opts, :spec)
     registry = Keyword.get(opts, :registry, @registry)
     counters = :counters.new(size, [:write_concurrency])
-    host_opts = Keyword.drop(opts, [:name, :size, :spec, :registry, :supervisor_name])
+    scope = Keyword.get(opts, :scope)
+    host_opts = Keyword.drop(opts, [:name, :size, :spec, :registry, :supervisor_name, :scope])
 
     members =
       for index <- 1..size do
-        pool = %{registry: registry, key: {:pool, name}, index: index, counters: counters}
+        pool = %{
+          registry: registry,
+          key: {:pool, name},
+          index: index,
+          counters: counters,
+          scope: scope
+        }
 
         {Host,
          host_opts ++

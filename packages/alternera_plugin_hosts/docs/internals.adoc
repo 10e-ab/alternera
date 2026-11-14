@@ -30,8 +30,9 @@ Each kind's package has an application (`Plugins.Camel.Application`,
 `Plugins.Command.Application`) that starts a `PluginHosts.Supervisor` for
 its kind, `:rest_for_one`: the unique `<Kind>.HostRegistry` (pools by
 name), the duplicate-key `<Kind>.HostPoolRegistry` (each pool's ready
-members), then one `PluginHosts.Pool` per host the kind's application env
-lists (`:alternera_plugin_camel, :hosts`, `:alternera_plugin_command,
+members), the `:pg` scope `<Kind>.HostScope` and `PluginHosts.Cluster`
+(<<plugin-hosts-cluster>>), then one `PluginHosts.Pool` per host the
+kind's application env lists (`:alternera_plugin_camel, :hosts`, `:alternera_plugin_command,
 :hosts`). Only the dev config's example lists any
 (`EXTERNAL_PLUGINS_EXAMPLE=1`), so by default only the registries start. A
 pool is a `:one_for_one` supervisor of `PluginHosts.Host` processes, each
@@ -42,7 +43,7 @@ nothing outside its Host. Each start hands the OS process a new random
 token (`ALTERNERA_HOST_TOKEN`) and the entry's `protocol`
 (`ALTERNERA_HOST_PROTOCOL`); an entry naming any other value than the six
 protocols of `PluginHosts` is logged at boot and left out of
-`PluginHosts.hosts/1`, and one without `tenants` is logged and open to no
+`PluginHosts.configured/1`, and one without `tenants` is logged and open to no
 tenant. A host that serves calls over HTTP or HTTPS names its loopback port
 in its hello, and the Host registers that endpoint in the pool registry
 beside its in-flight counter while it is ready. The packages are
@@ -51,6 +52,66 @@ dependencies of the proxy, so their applications start before the proxy's
 call the pools from pipelines, and the forward side's dial of a name a kind
 claims asks that plugin, which reads its pool registry, whether a member
 listens on a port and, over HTTPS, which certificates to trust.
+
+[[plugin-hosts-cluster]]
+=== A cluster
+
+A node starts the hosts its own application env lists
+(`PluginHosts.configured/1`); no config names a node, so a host runs on
+the nodes whose env lists it. While a member is ready it joins the `:pg`
+group `{:pool, name}` of its kind's scope, `<Kind>.HostScope`, beside its
+pool registry entry, and leaves both when it stops being ready; a member
+that dies leaves with its process. The group is the cluster's ready
+members of that host.
+
+A host only another node runs is a host on this one too.
+`PluginHosts.Cluster` monitors the scope (`:pg.monitor_scope/1`): when a
+member on another node joins a group it asks that node, with an `:erpc`
+call of 1 second, what the host is (`PluginHosts.shared_entry/2`: its
+`name`, `protocol`, `tenants`, `written_routes` and `reload`, defaults
+filled in, marked `remote?`; never its command, paths or credentials),
+and keeps the answer in an ETS table by host and node, asking again 2
+seconds later when the node does not answer. When a node's last member of
+a host leaves, its row goes. Reading it is an ETS lookup in the caller,
+never a call. `PluginHosts.hosts/1` and `host/2` add the hosts only other
+nodes run, merged: the tenants of every node's entry (`:all` when one says
+so), the rest from the first node by name. So the step editor lists the
+host, and `allowed?/3`, `http?/2`, `written_routes?/2` and
+`reloadable?/2` answer as on its own node.
+
+A node answers for a host itself when its env configures it or it runs a
+pool of it (`PluginHosts.here?/2`): its calls, checks and catalogue go to
+its own pool, and fail as before when no member is ready, so a host
+another node runs under the same name is never taken for it. Any other
+node forwards with one `:erpc` call (`Cluster.forward/5`), within the
+call's deadline plus 1 second, to a node picked at random among those
+with a ready member whose own entry lets the step's tenant call the host
+(`Cluster.nodes/4`): `PluginHosts.call/5` (and Try), which take the
+tenant as `:tenant_id`, `check/6` and `catalogue/2` run their `_here`
+variant there. That node checks its own entry again (`allowed_here?/3`)
+and refuses a tenant it does not list, `:not_allowed`. A node that cannot
+be reached, or that fails the call, is logged and passed over for the
+next; one that does not answer in time ends it `:timeout`, since the
+call may have run. With no node that runs the host the caller gets
+`:no_ready_host` (a check or catalogue `:not_found`), with none that lets
+the tenant `:not_allowed`, and when every node tried failed it
+`:remote_failed`; a step fails `unavailable` with that reason.
+`reload/2` reloads the host on every node with a ready member, this one
+too, and answers with the first error or else this node's catalogue.
+`status/2` is this node's members only.
+
+Over HTTP (`HttpCall.call/8`) a node without the host forwards the whole
+call to such a node whose host serves HTTP, which makes the outbound call,
+so the exchange is recorded there, with the step's exchange as its parent;
+the guards around the step are entered there too. The step's context goes
+without the bodies it holds (`HttpCall.sent_context/1`: the keys `body`,
+`response`, `response_body` and `raw_body`, body handles, and text past
+64 KiB, two levels down), which the call does not read. The step's body is
+a file on this node when it was spooled: it travels as its bytes, up to
+8 MiB, and a larger one fails `invalid_input` before anything is sent. A
+call that arrives forwarded is not forwarded again. A written document
+travels in the call; the member that runs it defines it as on its own
+node, and the definition's values cross the distribution channel with it.
 
 === Settings and a run
 

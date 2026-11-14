@@ -551,7 +551,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
             |> PluginHosts.call(opts.host, opts.operation, fields,
               deadline_ms: deadline,
               extras: extras,
-              definition: definition
+              definition: definition,
+              tenant_id: Map.get(context, :tenant_id)
             )
             |> scrubbed(definition)
 
@@ -594,7 +595,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
         |> PluginHosts.call(opts.host, opts.operation, input,
           deadline_ms: @try_deadline_ms,
           extras: extras,
-          definition: definition
+          definition: definition,
+          tenant_id: tenant_id
         )
         |> scrubbed(definition)
 
@@ -803,6 +805,11 @@ defmodule AlterneraProxy.PluginHosts.Step do
 
   defp check_error(:not_found), do: "the host is not running"
   defp check_error(:not_accepted), do: "the host takes no written routes"
+
+  defp check_error(:not_allowed),
+    do: "the host is not available to this tenant on any node that runs it"
+
+  defp check_error(:remote_failed), do: "the node that runs the host failed the check"
   defp check_error(:timeout), do: "the host did not answer in time"
   defp check_error(:host_busy), do: "the host is busy"
   defp check_error(:too_large), do: "the routes are too large to send to the host"
@@ -1215,6 +1222,17 @@ defmodule AlterneraProxy.PluginHosts.Step do
 
   defp failure(reason, opts) when reason in [:too_large, :invalid_input],
     do: {"invalid_input", "the input of #{call_label(opts)} cannot be sent (#{reason})", %{}}
+
+  defp failure(:not_allowed, opts),
+    do:
+      {"unavailable",
+       "plugin host #{opts.host} is not available to this tenant on any node that runs it", %{}}
+
+  defp failure(:remote_failed, opts),
+    do:
+      {"unavailable",
+       "the node that runs plugin host #{opts.host} failed #{call_label(opts)}; its log says why",
+       %{}}
 
   defp failure(:invalid_reply, opts),
     do: {"operation_failed", "#{call_label(opts)} answered outside the protocol", %{}}

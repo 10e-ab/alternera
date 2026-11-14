@@ -100,6 +100,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   require Logger
 
+  alias AlterneraProxy.PluginHosts.Cluster
   alias AlterneraProxy.PluginHosts.Frame
   alias X509.Certificate.Extension
 
@@ -903,6 +904,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
     {:ok, _owner} =
       Registry.register(pool.registry, pool.key, {pool.index, pool.counters, state.http})
 
+    {:pool, name} = pool.key
+    :ok = Cluster.join(Map.get(pool, :scope), name, self())
     state
   end
 
@@ -910,6 +913,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   defp leave_pool(%{pool: pool} = state) do
     :ok = Registry.unregister(pool.registry, pool.key)
+    {:pool, name} = pool.key
+    :ok = Cluster.leave(Map.get(pool, :scope), name, self())
     state
   end
 

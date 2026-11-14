@@ -39,7 +39,7 @@ defmodule AlterneraProxy.PluginHosts do
   | `:https2` | HTTP/2 over TLS on a loopback port | yes |
 
   An entry with another value is logged at boot and is no host at all:
-  `hosts/1` leaves it out. `tenants` is `:all` or a list of tenant ids
+  `configured/1` leaves it out. `tenants` is `:all` or a list of tenant ids
   allowed to call it; a call from any other tenant is refused before it
   leaves the proxy, and an entry that does not say is logged at boot and
   open to no tenant. `host_opts` passes `Host` tunables.
@@ -56,11 +56,24 @@ defmodule AlterneraProxy.PluginHosts do
   (`PluginHosts.Definition`) on a host of a kind that takes them
   (`c:PluginHosts.Kind.definitions?/0`, Camel): its value is the kind's
   rules for what a document may hold (`written_routes?/2`).
+
+  ## A cluster
+
+  Each node starts the hosts its own environment lists (`configured/1`).
+  A host another node runs is a host here too (`hosts/1`, `host/2`), as
+  that node describes it (`shared_entry/2`), and a call, a check, a
+  catalogue or a reload of it goes to a node with a ready member
+  (`PluginHosts.Cluster`) that lets the tenant call it. A node that
+  configures a host calls only its own pool, so a host another node runs
+  under the same name is never taken for it; and the node that runs a
+  forwarded call or check refuses it, `:not_allowed`, when its own entry
+  does not let the tenant call the host. `status/2` is this node's members
+  only.
   """
 
   require Logger
 
-  alias AlterneraProxy.PluginHosts.{Endpoint, Host, Pool}
+  alias AlterneraProxy.PluginHosts.{Cluster, Endpoint, Host, Pool}
 
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   @http_protocols [:http1, :http2, :https1, :https2]
@@ -82,18 +95,80 @@ defmodule AlterneraProxy.PluginHosts do
   @spec pool_registry(module()) :: module()
   def pool_registry(kind), do: Module.concat(kind, HostPoolRegistry)
 
-  @doc "`kind`'s configured hosts, as given in the application environment, that can start."
-  @spec hosts(module()) :: [map()]
-  def hosts(kind), do: Enum.filter(entries(kind), &valid_protocol?/1)
+  @doc "`kind`'s hosts this node's application environment configures, that can start."
+  @spec configured(module()) :: [map()]
+  def configured(kind), do: Enum.filter(entries(kind), &valid_protocol?/1)
 
-  @doc "`kind`'s configured entries `hosts/1` leaves out."
+  @doc """
+  `kind`'s hosts a step on this node can call: those it configures, and
+  those only another node runs, as that node describes them
+  (`shared_entry/2`).
+  """
+  @spec hosts(module()) :: [map()]
+  def hosts(kind) do
+    here = configured(kind)
+    names = MapSet.new(here, & &1.name)
+
+    there =
+      for name <- Cluster.names(kind),
+          not MapSet.member?(names, name),
+          entry = Cluster.entry(kind, name),
+          entry != nil,
+          do: entry
+
+    here ++ there
+  end
+
+  @doc "`kind`'s configured entries `configured/1` leaves out."
   @spec invalid_hosts(module()) :: [map()]
   def invalid_hosts(kind), do: Enum.reject(entries(kind), &valid_protocol?/1)
 
   defp entries(kind), do: Application.get_env(kind.hosts_app(), :hosts, [])
 
-  @doc "`kind`'s configured host `name`, or nil."
-  def host(kind, name), do: Enum.find(hosts(kind), &(&1.name == name))
+  @doc "`kind`'s host `name`: this node's entry, else another node's (`shared_entry/2`), or nil."
+  def host(kind, name) do
+    case Enum.find(configured(kind), &(&1.name == name)) do
+      nil -> Cluster.entry(kind, name)
+      entry -> entry
+    end
+  end
+
+  @doc """
+  What this node tells another of `kind`'s host `name` when it runs it:
+  the `name`, `protocol`, `tenants`, `written_routes` and `reload` of its
+  entry, defaults filled in, never its command, paths or credentials. Nil
+  when this node has no such pool.
+  """
+  @spec shared_entry(module(), String.t()) :: map() | nil
+  def shared_entry(kind, name) do
+    with true <- local?(kind, name),
+         %{} = entry <- Enum.find(configured(kind), &(&1.name == name)) do
+      # Every key, defaults filled in, so the other node reads them as here.
+      %{
+        name: name,
+        protocol: Map.get(entry, :protocol, :frames),
+        tenants: Map.get(entry, :tenants),
+        written_routes: Map.get(entry, :written_routes),
+        reload: Map.get(entry, :reload, false),
+        remote?: true
+      }
+    else
+      _none -> nil
+    end
+  end
+
+  @doc "Whether this node runs a pool of `kind`'s host `name`."
+  @spec local?(module(), String.t()) :: boolean()
+  def local?(kind, name), do: Registry.lookup(registry(kind), {:pool_sup, name}) != []
+
+  @doc """
+  Whether this node answers for `kind`'s host `name` itself: its own
+  environment configures it, or it runs a pool of it. Such a node never
+  forwards a call of it to another node.
+  """
+  @spec here?(module(), String.t()) :: boolean()
+  def here?(kind, name),
+    do: local?(kind, name) or Enum.any?(configured(kind), &(&1.name == name))
 
   @doc "Whether `name` can be a host's name (what a step's `host` setting holds)."
   def name?(name), do: is_binary(name) and Regex.match?(@name, name)
@@ -148,6 +223,13 @@ defmodule AlterneraProxy.PluginHosts do
   such host is running) or `{:error, :not_ready}`.
   """
   def catalogue(kind, name) do
+    if here?(kind, name),
+      do: catalogue_here(kind, name),
+      else: forwarded(kind, name, nil, :catalogue_here, [kind, name], 5_000, :not_found)
+  end
+
+  @doc false
+  def catalogue_here(kind, name) do
     case Registry.lookup(registry(kind), {:pool_sup, name}) do
       [{pool, _}] ->
         case Enum.find(Pool.status(pool), &(&1.status == :ready)) do
@@ -187,14 +269,43 @@ defmodule AlterneraProxy.PluginHosts do
   end
 
   @doc """
-  Reloads `kind`'s host `name` (see the moduledoc): in place on every
-  member, or by a rolling restart. `{:ok, catalogue}`, or `{:error,
+  Reloads `kind`'s host `name` (see the moduledoc) on every node that
+  runs it: in place on every member, or by a rolling restart. `{:ok, catalogue}`, or `{:error,
   reason}`: `:not_found`, `:not_reloadable` (its `reload` is off),
   `{:reload_failed, message}` (the host kept its old operations) or a
   member's error.
   """
+  @reload_timeout_ms 120_000
+
   @spec reload(module(), String.t()) :: {:ok, [map()]} | {:error, term()}
   def reload(kind, name) do
+    here = if local?(kind, name), do: [reload_here(kind, name)], else: []
+
+    there =
+      kind
+      |> Cluster.nodes(name)
+      |> :erpc.multicall(__MODULE__, :reload_here, [kind, name], @reload_timeout_ms)
+      |> Enum.map(fn
+        {:ok, result} ->
+          result
+
+        {_class, reason} ->
+          Logger.error(
+            "#{kind.host_label()} plugin host #{name}: a reload on another node failed: " <>
+              inspect(reason)
+          )
+
+          {:error, {:reload_failed, "another node did not reload: #{inspect(reason)}"}}
+      end)
+
+    case here ++ there do
+      [] -> reload_here(kind, name)
+      results -> Enum.find(results, &match?({:error, _}, &1)) || hd(results)
+    end
+  end
+
+  @doc false
+  def reload_here(kind, name) do
     with {:reloadable, true} <- {:reloadable, reloadable?(kind, name)},
          [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
          {:ok, _ops} = ok <- reload_pool(kind, name, pool) do
@@ -252,6 +363,29 @@ defmodule AlterneraProxy.PluginHosts do
   @spec check(module(), String.t(), term(), String.t(), String.t() | nil, keyword()) ::
           {:ok, map()} | {:error, term()}
   def check(kind, name, tenant_id, text, entry, opts \\ []) do
+    if here?(kind, name) do
+      check_here(kind, name, tenant_id, text, entry, opts)
+    else
+      forwarded(
+        kind,
+        name,
+        tenant_id,
+        :check_here,
+        [kind, name, tenant_id, text, entry, Keyword.put(opts, :forwarded, true)],
+        Keyword.get(opts, :deadline_ms, 5_000),
+        :not_found
+      )
+    end
+  end
+
+  @doc false
+  def check_here(kind, name, tenant_id, text, entry, opts) do
+    if Keyword.get(opts, :forwarded) == true and not allowed_here?(kind, name, tenant_id),
+      do: {:error, :not_allowed},
+      else: check_pool(kind, name, tenant_id, text, entry, opts)
+  end
+
+  defp check_pool(kind, name, tenant_id, text, entry, opts) do
     codec = if protocol(kind, name) == :msgpack, do: :msgpack, else: :json
     # No entry is left out, not sent as nil: `:json` writes the atom as
     # the string "nil".
@@ -296,7 +430,7 @@ defmodule AlterneraProxy.PluginHosts do
   def written_names_for(kind, tenant_id),
     do: for(name <- names_for(kind, tenant_id), written_routes?(kind, name), do: name)
 
-  @doc "Every member's status of `kind`'s host `name`, or `{:error, :not_found}`."
+  @doc "Every member's status of `kind`'s host `name` on this node, or `{:error, :not_found}`."
   def status(kind, name) do
     case Registry.lookup(registry(kind), {:pool_sup, name}) do
       [{pool, _}] -> {:ok, Pool.status(pool)}
@@ -304,12 +438,94 @@ defmodule AlterneraProxy.PluginHosts do
     end
   end
 
-  @doc "Calls `op` on `kind`'s host `name` (`Pool.call/4`)."
+  @doc """
+  Calls `op` on `kind`'s host `name` (`Pool.call/4`): on this node's pool
+  when it has one, else on another node's that lets `:tenant_id` (an
+  option) call it. `{:error, :not_allowed}` when no node with the host
+  lets it; `{:error, :remote_failed}` when the nodes tried failed the call.
+  """
   def call(kind, name, op, input, opts \\ []) do
+    if here?(kind, name) do
+      pool_call(kind, name, op, input, opts)
+    else
+      forwarded(
+        kind,
+        name,
+        Keyword.get(opts, :tenant_id),
+        :call_here,
+        [kind, name, op, input, Keyword.put(opts, :forwarded, true)],
+        Keyword.get(opts, :deadline_ms, 5_000),
+        :no_ready_host
+      )
+    end
+  end
+
+  @doc false
+  def call_here(kind, name, op, input, opts) do
+    cond do
+      not local?(kind, name) -> {:error, :no_ready_host}
+      not allowed_here?(kind, name, Keyword.get(opts, :tenant_id)) -> {:error, :not_allowed}
+      true -> pool_call(kind, name, op, input, opts)
+    end
+  end
+
+  @doc """
+  Whether this node's own entry of `kind`'s host `name` lets the tenant
+  call it: what a node checks of a call another node forwarded.
+  """
+  @spec allowed_here?(module(), String.t(), String.t() | nil) :: boolean()
+  def allowed_here?(kind, name, tenant_id) do
+    case Enum.find(configured(kind), &(&1.name == name)) do
+      nil ->
+        false
+
+      entry ->
+        allowed = Cluster.allows?(entry, tenant_id)
+
+        if not allowed,
+          do:
+            Logger.warning(
+              "#{kind.host_label()} plugin host #{name}: refused a call forwarded for a " <>
+                "tenant this node's entry does not list"
+            )
+
+        allowed
+    end
+  end
+
+  # Forwards to a node with a ready member that lets `tenant_id` (nil: any)
+  # call the host. `none` when no node runs it, `:not_allowed` when none
+  # that runs it lets the tenant.
+  defp forwarded(kind, name, tenant_id, fun, args, timeout_ms, none) do
+    nodes = Cluster.nodes(kind, name, tenant_id)
+
+    cond do
+      nodes != [] ->
+        case Cluster.forward(nodes, name, fun, args, timeout_ms) do
+          {:ok, result} -> result
+          {:error, reason} -> {:error, reason}
+        end
+
+      Cluster.nodes(kind, name) != [] ->
+        Logger.warning(
+          "#{kind.host_label()} plugin host #{name}: no node that runs it lets the tenant call it"
+        )
+
+        {:error, :not_allowed}
+
+      true ->
+        {:error, none}
+    end
+  end
+
+  defp pool_call(kind, name, op, input, opts) do
     codec = if protocol(kind, name) == :msgpack, do: :msgpack, else: :json
 
     opts =
-      opts |> Keyword.put_new(:registry, pool_registry(kind)) |> Keyword.put_new(:codec, codec)
+      opts
+      |> Keyword.drop([:tenant_id, :forwarded])
+      |> Keyword.put_new(:registry, pool_registry(kind))
+      |> Keyword.put_new(:codec, codec)
 
     Pool.call(name, op, input, opts)
   end
@@ -319,6 +535,7 @@ defmodule AlterneraProxy.PluginHosts do
     {Pool,
      [
        name: name,
+       scope: Cluster.scope(kind),
        size: Map.get(entry, :size, 2),
        spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry)),
        registry: pool_registry(kind),
