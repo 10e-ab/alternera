@@ -63,6 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.NameHints
+  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
 
   @impl true
   def mount(socket) do
@@ -181,6 +182,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   def update(%{step_input_requested: {_key, step_editor, _mode, _source}}, socket) do
     send_update(step_editor, %{generate_note: "Change the script on Configuration."})
     {:ok, socket}
+  end
+
+  # Another pipeline of the tenant saved or deleted, handed on by the flow's
+  # host (`OtherPipelines`): what the editor read from the other pipelines
+  # (a Call step's pipelines, the shared names, the Configuration steps
+  # that set the plugin's settings) is read again a moment later.
+  def update(%{other_pipelines_changed: ids}, socket),
+    do: {:ok, OtherPipelines.note(socket, ids, socket.assigns.node.pipeline_id)}
+
+  def update(%{refresh_other_pipelines: true}, socket) do
+    {:ok,
+     socket
+     |> OtherPipelines.refreshed()
+     |> assign(call_targets: nil, shared_names: nil, configured_by: nil)
+     |> load_editor_context()}
   end
 
   # Another step picked, or another step now where it was (a step put in

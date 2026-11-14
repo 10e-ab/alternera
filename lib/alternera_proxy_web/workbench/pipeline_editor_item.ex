@@ -93,6 +93,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
   alias AlterneraProxyWeb.Live.Shared.ModalEditorNav
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.Editor
+  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
 
@@ -374,6 +375,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
     do: {:ok, %{state | host: PipelineEditorHost.stay(state.host)}, []}
 
   def handle_info({:pipeline_editor_stay, _other_key}, _tab, _ctx), do: :unhandled
+
+  # Another pipeline of the tab's tenant saved or deleted (the Workbench's
+  # tenant topic, offered to every tab): the drawn editor reads its lists
+  # of the other pipelines again (`OtherPipelines`).
+  def handle_info({event, _tenant_id, _id_or_ids, _meta} = message, %{state: state} = tab, ctx)
+      when event in [:pipeline_changed, :pipelines_deleted] do
+    case OtherPipelines.changed_ids(message, tab.tenant_id) do
+      nil ->
+        :unhandled
+
+      ids ->
+        if ctx.shown?, do: OtherPipelines.tell(Editor, editor_id(state), ids)
+        {:ok, state, []}
+    end
+  end
 
   # The version history names the pipeline it restored: another editor's.
   def handle_info({tag, resource_id}, %{state: state}, _ctx)

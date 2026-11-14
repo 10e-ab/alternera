@@ -84,6 +84,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ReplayItem
 
@@ -358,12 +359,20 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # A pipeline saved, by anyone (the Workbench's tenant topic): a shown
   # tab drawing it, as itself, a wrapper or a callee, reads it again
   # (`FlowState.follow_saved/4`). Not drawn, it is read again when shown.
-  def handle_info({:pipeline_changed, _tenant_id, id, meta}, %{state: state}, ctx) do
+  # Its open editors read their lists of the other pipelines again
+  # (`OtherPipelines`).
+  def handle_info({:pipeline_changed, _tenant_id, id, meta} = message, %{state: state}, ctx) do
+    tell_editors(state, message, ctx)
+
     cond do
       to_string(id) not in FlowState.pipeline_ids(state) -> :unhandled
       ctx.shown? -> {:ok, FlowState.follow_saved(state, id, meta, ctx.current_user), []}
       true -> {:ok, state, []}
     end
+  end
+
+  def handle_info({:pipelines_deleted, _tenant_id, _ids, _meta} = message, %{state: state}, ctx) do
+    if tell_editors(state, message, ctx), do: {:ok, state, []}, else: :unhandled
   end
 
   # The tenant's schedules changed: the Schedules sheet reads its own again
@@ -432,6 +441,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     case FlowParallel.message(state, message, ctx.current_user) do
       :unhandled -> :unhandled
       {state, actions} -> parallel_actions(state, actions, ctx.current_user)
+    end
+  end
+
+  # Whether the message was about the tab's tenant; its editors are told
+  # while it is shown.
+  defp tell_editors(state, message, ctx) do
+    case OtherPipelines.changed_ids(message, state.tenant_id) do
+      nil ->
+        false
+
+      ids ->
+        if ctx.shown?,
+          do: OtherPipelines.tell_flow(state, Workbench.item_dom_id(key(state)) <> "-flow", ids)
+
+        true
     end
   end
 
