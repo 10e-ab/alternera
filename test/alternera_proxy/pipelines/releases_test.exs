@@ -548,6 +548,33 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert seen.headers == %{}
     end
 
+    test "a row is prepared again only when it changed; a cache clear drops them all", ctx do
+      headers = %{"Alternera-Release-Preview" => ctx.token}
+      key = {ctx.tenant.id, :candidates_prepared}
+
+      assert {:ok, _seen, [_]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
+      assert [{^key, prepared}] = :ets.lookup(:pipelines_cache, key)
+      assert [{{id, _stamp, _hash} = row, _pipeline}] = Map.to_list(prepared)
+      assert id == ctx.pipeline.id
+
+      # The next request takes the prepared form as it is kept.
+      :ets.insert(:pipelines_cache, {key, Map.update!(prepared, row, &Map.put(&1, :probe, true))})
+      assert {:ok, _seen, [again]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
+      assert Map.get(again, :probe) == true
+
+      # A save is a new row: prepared afresh, and the old one is not kept.
+      saved = update!(ctx.candidate, %{priority: 8}, ctx)
+      assert {:ok, _seen, [fresh]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
+      assert fresh.revision == saved.revision
+      refute Map.has_key?(fresh, :probe)
+      assert [{^key, after_save}] = :ets.lookup(:pipelines_cache, key)
+      assert map_size(after_save) == 1
+      refute Map.has_key?(after_save, row)
+
+      AlterneraProxy.Pipelines.Cache.clear(ctx.tenant.id, :test)
+      assert :ets.lookup(:pipelines_cache, key) == []
+    end
+
     test "a wrong token gets the release and is removed all the same", ctx do
       headers = %{Releases.header() => "wrong"}
       assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)

@@ -209,14 +209,21 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     with :ok <- seed(scoped, Map.get(test, :seed) || []),
          {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
       enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
+      targets = CallTargets.by_id_and_name(enabled, tenant_id)
 
       request =
         test.input
-        |> request(tenant_id, scoped, outputs, enabled)
+        |> request(tenant_id, scoped, outputs, targets)
         |> with_call_context(test)
 
-      {request, applied} =
-        Evaluator.run_cascade(request, tenant_id, cascade(test, tenant_id, enabled))
+      # The phase checks get no request: the pipelines carry the ones their
+      # Call steps find (`CallTargets.with_callees/2`).
+      cascade =
+        test
+        |> cascade(tenant_id, enabled)
+        |> CallTargets.with_callees(%{targets: targets})
+
+      {request, applied} = Evaluator.run_cascade(request, tenant_id, cascade)
 
       test
       |> through(request, applied, body_options(tenant_id, opts))
@@ -431,7 +438,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # The request as a door hands it to the cascade, with the run's own
   # token, as a dry run on the run's private store whose outside steps the
   # stubs answer. The pipelines it may call are the ones given.
-  defp request(input, tenant_id, scoped, outputs, enabled) do
+  defp request(input, tenant_id, scoped, outputs, call_targets) do
     url = input.url || ""
     parts = url_parts(url)
     body = Map.get(input, :body) || ""
@@ -456,7 +463,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       pipeline_trace_steps: true,
       pipeline_store_scope: scoped,
       pipeline_recorded_outputs: outputs,
-      pipeline_call_targets: call_targets(enabled, tenant_id)
+      pipeline_call_targets: call_targets
     }
   end
 
@@ -469,8 +476,6 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       Logger.debug("Pipeline test run: malformed query #{inspect(query)}: #{inspect(error)}")
       %{}
   end
-
-  defp call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)
 
   # -- the run -------------------------------------------------------------
 
