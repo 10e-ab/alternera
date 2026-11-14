@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.SettingsPasswordErrorsTest do
   and only a lone `AuthenticationFailed` was matched), and the catch-all
   logged `inspect(error)`, which held the typed confirmation.
   """
-  # The log line is the point, and the level is global (`:none` in test).
+  # async: false — the log line is the point, and the Logger level it raises is global.
   use AlterneraProxyWeb.ConnCase, async: false
 
   import ExUnit.CaptureLog
