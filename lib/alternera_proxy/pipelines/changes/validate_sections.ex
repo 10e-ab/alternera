@@ -71,6 +71,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StoreRefs
+  alias AlterneraProxy.Pipelines.UnfilledSettings
 
   @import_key :pipeline_import
   @warnings_key :flow_warnings
@@ -279,7 +280,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
           warnings ++
             call_warnings(changeset, lists, import?) ++
             store_warnings(changeset, lists, import?) ++
-            for_each_warnings(changeset, lists, import?)
+            for_each_warnings(changeset, lists, import?) ++
+            unfilled_warnings(changeset, lists, import?)
 
         Enum.each(
           warnings,
@@ -423,6 +425,21 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       id: Ash.Changeset.get_attribute(changeset, :id),
       name: Ash.Changeset.get_attribute(changeset, :name)
     })
+  end
+
+  # A required setting a step leaves empty that no Configuration step could
+  # fill (`Pipelines.UnfilledSettings`). An import is not checked: the
+  # pipelines around it may land after it.
+  defp unfilled_warnings(_changeset, _lists, true), do: []
+
+  defp unfilled_warnings(changeset, lists, _import?) do
+    UnfilledSettings.warnings(
+      lists,
+      Map.new(
+        ~w(id tenant_id name priority host_pattern conditions enabled)a,
+        &{&1, Ash.Changeset.get_attribute(changeset, &1)}
+      )
+    )
   end
 
   defp private?(changeset), do: Ash.Changeset.get_attribute(changeset, :private) == true

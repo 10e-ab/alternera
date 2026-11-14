@@ -2257,7 +2257,9 @@ to the Configuration step; picking the default itself (**GET**, **Off**)
 stores it, so the step keeps it whatever a Configuration step sets. A
 required setting left empty, such as a Request's URL, says that a
 Configuration step must set it: without one the step fails with
-`not_configured`. For a value every request of the tenant
+`not_configured`. Saving the pipeline warns about such a step when no
+Configuration step in the pipeline, in a pipeline around it or in one
+that calls it sets that setting. For a value every request of the tenant
 gets, put the Configuration step in a pipeline that matches everything
 and runs outermost (the lowest priority number, Implementation
 **Continue**); a pipeline inside it can set its own.
