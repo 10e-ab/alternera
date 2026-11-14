@@ -680,6 +680,77 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
       refute text =~ @secret
     end
 
+    test "a masked header read at a path or through a step output stays masked",
+         %{tenant: tenant} do
+      all_headers = %{
+        "id" => "keep-all",
+        "plugin" => "set",
+        "settings" => %{
+          "values" => [
+            %{"to" => %{"in" => "vars", "name" => "h"}, "from" => %{"in" => "request_headers"}}
+          ]
+        }
+      }
+
+      copy = %{
+        "id" => "copy",
+        "plugin" => "transform",
+        "settings" => %{
+          "source" => %{"in" => "request_headers", "name" => "X-Secret"},
+          "target" => %{"in" => "request_headers", "name" => "X-Seen"}
+        }
+      }
+
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Template paths #{System.unique_integer([:positive])}",
+            host_pattern: "template-paths-#{tenant.id}.example.com",
+            priority: 100,
+            before: [
+              all_headers,
+              copy,
+              rewrite("say", %{
+                "X-Path" => "h=${var.h.x-secret}",
+                "X-Output" => "o=${steps.copy.body}",
+                "X-Whole" => "${var.h}"
+              })
+            ],
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      exchange =
+        create_http_exchange(tenant, %{
+          url: "https://template-paths-#{tenant.id}.example.com/a",
+          request_headers: %{"x-secret" => @secret, "x-other" => "plain-1"},
+          status_code: 200,
+          response_headers: %{"content-type" => "text/plain"}
+        })
+
+      raw = pipeline |> Preview.run(exchange, trace_steps: true) |> Preview.mask(:unmasked)
+      assert templates_of(raw, "say")["h=${var.h.x-secret}"] == {:ok, "h=#{@secret}"}
+      assert templates_of(raw, "say")["o=${steps.copy.body}"] == {:ok, "o=#{@secret}"}
+
+      masked = pipeline |> Preview.run(exchange, trace_steps: true) |> Preview.mask(tenant.id)
+      templates = templates_of(masked, "say")
+
+      for template <- ["h=${var.h.x-secret}", "o=${steps.copy.body}", "${var.h}"] do
+        assert {:ok, text} = templates[template]
+        refute text =~ @secret, "#{template} showed #{text}"
+      end
+
+      assert {:ok, "h=" <> _masked} = templates["h=${var.h.x-secret}"]
+      assert {:ok, whole} = templates["${var.h}"]
+      assert whole =~ "plain-1"
+    end
+
     test "a preview not asked for the steps' changes resolves none", ctx do
       result = ctx.templated |> Preview.run(ctx.exchange) |> Preview.mask(:unmasked)
       refute Enum.any?(result.request_outcomes, &Map.has_key?(&1, :templates))

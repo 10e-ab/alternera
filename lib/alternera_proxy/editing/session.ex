@@ -839,7 +839,7 @@ defmodule AlterneraProxy.Editing.Session do
         history_from: draft.rev,
         diverged:
           draft.diverged_at &&
-            %{by: draft.diverged_by, at: draft.diverged_at, version_id: nil}
+            %{by: draft.diverged_by, at: draft.diverged_at, version_id: nil, by_user_id: nil}
     }
   end
 
@@ -2121,7 +2121,8 @@ defmodule AlterneraProxy.Editing.Session do
         %{
           version_id: version.id,
           at: version.version_inserted_at,
-          by: saved_by(version)
+          by: saved_by(version),
+          by_user_id: saved_by_user(version)
         }
 
       {:ok, []} ->
@@ -2141,6 +2142,13 @@ defmodule AlterneraProxy.Editing.Session do
   defp saved_by(%{api_key_name: name}) when is_binary(name) and name != "", do: name
   defp saved_by(%{user: %{} = user}), do: display_name(user)
   defp saved_by(_version), do: "someone"
+
+  # The user who saved, so that each viewer can tell their own save made
+  # on another page ("You saved…"); none for a save made with an API key,
+  # which is the key's, not its owner's own hand.
+  defp saved_by_user(%{api_key_name: name}) when is_binary(name) and name != "", do: nil
+  defp saved_by_user(%{user_id: id}) when is_binary(id), do: id
+  defp saved_by_user(_version), do: nil
 
   defp assistant_of(actor) do
     case ApiKey.from_actor(actor) do

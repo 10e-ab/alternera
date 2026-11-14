@@ -2786,12 +2786,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     fresh = refresh(state, user)
 
     if saved_elsewhere?(state, fresh, id, meta),
-      do: %{
-        fresh
-        | edit_notice: {:info, "#{saver(meta)} saved this pipeline: this is the saved version."}
-      },
+      do: %{fresh | edit_notice: {:info, saved_notice(meta, user)}},
       else: fresh
   end
+
+  # The user's own save on another page (another tab, the Workbench) says
+  # so rather than naming them.
+  defp saved_notice(%Meta{via: :user, actor_id: id}, %{id: id}) when is_binary(id),
+    do: "You saved this pipeline on another page: this is the saved version."
+
+  defp saved_notice(meta, _user),
+    do: "#{saver(meta)} saved this pipeline: this is the saved version."
 
   defp saved_elsewhere?(state, fresh, id, meta) do
     to_string(id) == to_string(state.pipeline.id) and meta.origin != self() and
@@ -2805,10 +2810,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   defp saver(%Meta{via: :assistant}), do: "The assistant"
 
-  defp saver(%Meta{actor_name: name}) when is_binary(name) and name != "" do
-    {first, rest} = String.split_at(name, 1)
-    String.upcase(first) <> rest
-  end
+  defp saver(%Meta{actor_name: name}) when is_binary(name) and name != "",
+    do: EditingFeedback.sentence_name(name)
 
   defp saver(_meta), do: "Someone"
 

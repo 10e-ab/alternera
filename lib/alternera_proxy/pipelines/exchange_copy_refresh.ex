@@ -8,10 +8,12 @@ defmodule AlterneraProxy.Pipelines.ExchangeCopyRefresh do
   A boot task (`AlterneraProxy.Application`, off in test where a boot task
   would write outside the sandbox) runs it once per start. It finds the
   pipelines whose copy has an older `"recording_version"` and runs
-  `Pipeline`'s `:refresh_exchange_copy` on each as the system actor: the
-  copy is built again while the exchange and its calls are stored, and a
-  copy whose exchange is gone stays as it is. A copy taken today is
-  skipped, so a second run reads one query and writes nothing.
+  `Pipeline`'s `:refresh_exchange_copy` on each as the system actor, which
+  builds the copy again from the exchange and its calls. Only a copy whose
+  exchange is still stored is selected: one whose exchange retention
+  deleted keeps its old version and stays as it is, and selecting it would
+  read and log it again on every start. A copy taken today is skipped too,
+  so a second run reads one query and writes nothing.
   """
 
   require Logger
@@ -35,12 +37,20 @@ defmodule AlterneraProxy.Pipelines.ExchangeCopyRefresh do
 
     stale =
       from(p in "pipelines",
+        as: :pipeline,
         where:
           not is_nil(p.source_exchange_id) and not is_nil(p.linked_exchange_snapshot) and
             fragment(
               "coalesce((?->>'recording_version')::integer, 0) < ?",
               p.linked_exchange_snapshot,
               ^version
+            ) and
+            exists(
+              from(e in "http_exchanges",
+                where: e.id == parent_as(:pipeline).source_exchange_id,
+                where: e.tenant_id == parent_as(:pipeline).tenant_id,
+                select: 1
+              )
             ),
         select: {type(p.id, :binary_id), type(p.tenant_id, :binary_id)}
       )

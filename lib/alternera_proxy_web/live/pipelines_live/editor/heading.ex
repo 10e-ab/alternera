@@ -283,7 +283,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
     >
       <:title>Saved outside this editor</:title>
       <p>
-        {@editing_diverged[:by] || "Someone"} saved this pipeline
+        {EditingFeedback.diverged_saver(@editing_diverged, @current_user)} saved this pipeline
+        <span :if={EditingFeedback.own_save?(@editing_diverged, @current_user)}>
+          on another page
+        </span>
         <span :if={EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}>
           at {EditingFeedback.saved_at(@editing_diverged[:at], @current_user)}
         </span>

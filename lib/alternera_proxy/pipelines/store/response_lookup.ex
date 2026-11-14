@@ -20,7 +20,8 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseLookup do
     * `environment`, the tenant variables' environment
       (`TenantVars.environment/1`);
     * `dry_run?`, a lookup that may not write (a preview without a store of
-      its own), and `ignore_cache?`, a preview that reads no entry.
+      its own): it reads with `Store.peek/3` and counts no hit, miss or
+      bypass; and `ignore_cache?`, a preview that reads no entry.
 
   It answers `{decision, info}`. `decision` is `{:hit, entry}` (the entry's
   file body pinned for this hit, `ResponseFill.pin/2`), `{:response_fill,
@@ -154,7 +155,8 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseLookup do
 
     cond do
       skip_lookup?(cache, request, facts.vars) ->
-        Store.count_bypass(target.tenant, target.ref)
+        # A dry run counts nothing: looking changes no counter.
+        if limit != :dry_run, do: Store.count_bypass(target.tenant, target.ref)
         no_lookup(limit, cache, target)
 
       # A preview that ignores cached entries reads none: every lookup
@@ -168,14 +170,20 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseLookup do
   end
 
   defp look_up_entry(limit, cache, request, target) do
-    with {:ok, %{kind: :response} = entry} <-
-           Store.lookup(target.tenant, target.ref, target.entry_key),
+    with {:ok, %{kind: :response} = entry} <- read_entry(limit, target),
          {:ok, entry} <- ResponseFill.pin(entry, target.tenant) do
       {{:hit, entry}, target}
     else
       _miss_or_gone -> miss(limit, cache, request, target)
     end
   end
+
+  # A dry run (a preview, the flow's hover on a recorded execution) reads
+  # the entry as a viewer does (`Store.peek/3`): no hit or miss is counted
+  # and the entry is not marked read, so it changes neither the store's
+  # counters nor what eviction picks.
+  defp read_entry(:dry_run, target), do: Store.peek(target.tenant, target.ref, target.entry_key)
+  defp read_entry(_limit, target), do: Store.lookup(target.tenant, target.ref, target.entry_key)
 
   defp skip_lookup?(%{skip_lookup_when: []}, _request, _vars), do: false
 

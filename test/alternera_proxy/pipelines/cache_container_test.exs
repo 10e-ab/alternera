@@ -411,6 +411,20 @@ defmodule AlterneraProxy.Pipelines.CacheContainerTest do
     assert cache_outcome(run(p, Map.put(@request, :pipeline_dry_run, true))).outcome == :hit
   end
 
+  test "a dry run's lookup counts no hit or miss", %{tenant: tenant} do
+    p = pipeline(tenant, [cache([set_header("X-Rate", "1")], %{"key" => "fixed"})])
+    assert cache_outcome(run(p)).outcome == :miss
+
+    [%{ref: ref}] =
+      tenant |> Store.list_stores() |> Enum.filter(&match?(%{ref: {:private, _, _, _}}, &1))
+
+    counters = Map.take(Store.stats(tenant, ref), [:hits, :misses])
+    assert counters.misses == 1
+
+    assert cache_outcome(run(p, Map.put(@request, :pipeline_dry_run, true))).outcome == :hit
+    assert Map.take(Store.stats(tenant, ref), [:hits, :misses]) == counters
+  end
+
   test "a pipeline prepared for a preview never writes, from its first node on",
        %{tenant: tenant} do
     sections = %{

@@ -213,8 +213,12 @@ The request checks (method, URL, headers, body) read the request as the
 call left it. Saving takes the outcome, the result and only what the
 call changed in the request: its method, URL, body, the headers it set
 and the headers it removed (checked absent). **Last run** says how the call ended and shows
-what it returned. The test list marks a call test **call**, with the
-parameters it passes.
+what it returned ("The call returned nothing." when it returned no value).
+In a call, a step of the pipeline's Implementation that would write the
+response, such as a Script returning a value, writes the request body
+instead, so it does not run when the request has no body: give the test a
+POST with a body to test it, or end the pipeline with a **Return**. The
+test list marks a call test **call**, with the parameters it passes.
 
 ## Reviewing failures
 

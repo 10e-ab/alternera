@@ -463,6 +463,183 @@ defmodule AlterneraProxy.Pipelines.StepVars do
     |> DataMasker.shown_headers(tenant_id, scope)
   end
 
+  @doc """
+  What a template read (`text`) from a value marked `mark`, at `segments`
+  inside it, shown as that part of the value is when the whole is shown
+  (`shown/4`): a secret one as the placeholder; under `"*"` (all the
+  headers) an object key by key and a single value as the header its last
+  segment names; under a header's name, as that header. `name`, the
+  variable, context name or input it was read from, masks it by that name
+  too; a step's output passes `nil`, since its name is no header.
+  """
+  @spec shown_read(
+          String.t(),
+          String.t() | nil,
+          [String.t()],
+          String.t() | nil,
+          String.t() | nil,
+          :unmasked | String.t()
+        ) :: String.t()
+  def shown_read("", _mark, _segments, _name, _tenant_id, _scope), do: ""
+
+  def shown_read(text, mark, segments, name, tenant_id, scope) do
+    text
+    |> shown_read_marked(mark, segments, tenant_id, scope)
+    |> shown_as_header(name, tenant_id, scope)
+  end
+
+  defp shown_read_marked(_text, @secret_mark, _segments, _tenant_id, _scope), do: @secret_value
+
+  defp shown_read_marked(text, "*", segments, tenant_id, scope) do
+    case Jason.decode(text) do
+      {:ok, %{} = value} ->
+        value |> shown_all(tenant_id, scope) |> text()
+
+      # All the headers read whole, yet not an object: nothing names the
+      # header, so nothing tells whether it is safe to show.
+      _single when segments == [] ->
+        @secret_value
+
+      _single ->
+        shown_as_header(text, List.last(segments), tenant_id, scope)
+    end
+  end
+
+  defp shown_read_marked(text, header, _segments, tenant_id, scope),
+    do: shown_as_header(text, header, tenant_id, scope)
+
+  defp shown_as_header(text, nil, _tenant_id, _scope), do: text
+
+  defp shown_as_header(text, header, tenant_id, scope),
+    do: Map.fetch!(DataMasker.shown_headers(%{header => text}, tenant_id, scope), header)
+
+  @doc """
+  What a template read (`text`) from a failed step's call or answer
+  (`${error.request…}`, `${error.response…}`, `${error.answer…}`, at
+  `segments` inside it) as a viewer is shown it: its headers as headers,
+  its URL and query parameters as the exchange's are. A body is left to
+  the body masking of the whole text.
+  """
+  @spec shown_error_read(String.t(), [String.t()], String.t() | nil, :unmasked | String.t()) ::
+          String.t()
+  def shown_error_read(text, segments, tenant_id, scope),
+    do: shown_error_part(text, segments, tenant_id, scope)
+
+  defp shown_error_part("", _segments, _tenant_id, _scope), do: ""
+
+  defp shown_error_part(text, ["headers" | rest], tenant_id, scope),
+    do: shown_read(text, "*", ["headers" | rest], nil, tenant_id, scope)
+
+  defp shown_error_part(text, ["url"], tenant_id, scope),
+    do: DataMasker.shown_url(text, tenant_id, scope)
+
+  defp shown_error_part(text, ["query" | rest], tenant_id, scope) do
+    case {Jason.decode(text), rest} do
+      {{:ok, %{} = query}, []} ->
+        query |> DataMasker.shown_query_params(tenant_id, scope) |> Jason.encode!()
+
+      {_value, [name | _]} ->
+        Map.fetch!(DataMasker.shown_query_params(%{name => text}, tenant_id, scope), name)
+
+      {_not_an_object, []} ->
+        text
+    end
+  end
+
+  defp shown_error_part(text, [], tenant_id, scope) do
+    case Jason.decode(text) do
+      {:ok, %{} = message} ->
+        message
+        |> Map.new(fn
+          {"headers", %{} = headers} ->
+            shown =
+              headers
+              |> Jason.encode!()
+              |> shown_read("*", ["headers"], nil, tenant_id, scope)
+              |> Jason.decode!()
+
+            {"headers", shown}
+
+          {"url", url} when is_binary(url) ->
+            {"url", DataMasker.shown_url(url, tenant_id, scope)}
+
+          {"query", %{} = query} ->
+            {"query", DataMasker.shown_query_params(query, tenant_id, scope)}
+
+          other ->
+            other
+        end)
+        |> Jason.encode!()
+
+      _not_an_object ->
+        text
+    end
+  end
+
+  defp shown_error_part(text, _segments, _tenant_id, _scope), do: text
+
+  @doc """
+  The marks on the outputs of every step in `term` (outcomes, summaries,
+  lists of them; a step's entry is a map with a `summary` and its id under
+  `id` or `step_id`), keyed `steps.<id>.<output>`: a step's `headers`
+  output is all the headers (`"*"`), its `header_outputs` mark theirs
+  (`output_marks/1`), and a `secret_outputs` step's `value` is a secret.
+  A step of the same id in another pipeline marks the same keys; a later
+  one's mark takes the place of an earlier one's.
+  """
+  @spec step_output_marks(term()) :: %{String.t() => String.t()}
+  def step_output_marks(term), do: collect_output_marks(term, %{})
+
+  defp collect_output_marks(%_{} = _struct, acc), do: acc
+
+  defp collect_output_marks(%{} = map, acc) do
+    acc =
+      case entry_id(map) do
+        id when is_binary(id) and id != "" ->
+          Map.merge(acc, own_output_marks(id, map), fn _key, kept, new -> stricter(kept, new) end)
+
+        _none ->
+          acc
+      end
+
+    Enum.reduce(map, acc, fn {_key, value}, acc -> collect_output_marks(value, acc) end)
+  end
+
+  defp collect_output_marks(list, acc) when is_list(list),
+    do: Enum.reduce(list, acc, &collect_output_marks/2)
+
+  defp collect_output_marks(_other, acc), do: acc
+
+  # Two steps with the same id (in two pipelines) mark the same read: the
+  # secret mark wins, so a later step never unmasks an earlier secret.
+  defp stricter(@secret_mark, _new), do: @secret_mark
+  defp stricter(_kept, new), do: new
+
+  defp entry_id(map) do
+    if Map.has_key?(map, :summary) or Map.has_key?(map, "summary"),
+      do:
+        Map.get(map, :id) || Map.get(map, "id") || Map.get(map, :step_id) ||
+          Map.get(map, "step_id")
+  end
+
+  defp own_output_marks(id, entry) do
+    summary =
+      case Map.get(entry, :summary) || Map.get(entry, "summary") do
+        %{} = summary -> summary
+        _none -> %{}
+      end
+
+    secret =
+      if Map.get(summary, :secret_outputs) == true or Map.get(summary, "secret_outputs") == true,
+        do: %{"value" => @secret_mark},
+        else: %{}
+
+    %{"headers" => "*"}
+    |> Map.merge(output_marks(entry))
+    |> Map.merge(secret)
+    |> Map.new(fn {output, mark} -> {"steps.#{id}.#{output}", mark} end)
+  end
+
   defp shown_marked(value, nil, _tenant_id, _scope), do: text(value)
   defp shown_marked(_value, @secret_mark, _tenant_id, _scope), do: @secret_value
 

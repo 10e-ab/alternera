@@ -338,7 +338,7 @@ as on the HTTP type), **Method**,
 error message), **Caller** (the caller's name or key, `|` for
 alternatives), **Pipeline ID**, **Exchange ID** and **Execution ID**
 (one full id each) and **Time Range**. **Open in Search** on the
-Executions tab fills them in from its own filters.
+Executions tab fills them in from its own filters and runs the search.
 
 Advanced search offers **URL** and **Transformed URL** (contains and
 does not contain read the path; equals and not equals the whole URL

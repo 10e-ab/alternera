@@ -2539,6 +2539,24 @@ phase the Call step runs in on its side of the exchange
 in the body phase (inside a choice that waits) runs it there. The
 callee's match, pivot, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
 
+A Call step asks for the phases its callee's steps ask for, looked up
+when asked (`asks_for?/2`'s `callee_needs?/3`, as deep as calls go): the
+callee the step carries (`opts.callee`, set by `CallHarness` for a call
+test or a preview, whose pipeline need not be stored), else
+`CallTargets.fetch/2`. It reads the nodes a call runs
+(`callee_nodes/2`, the callee's `flow.call`), not the callee's own flow:
+in a call the Implementation is on the caller's request side, so a step
+that would write the response there writes the request body here and
+asks for that phase. That is what makes a caller whose request side ends
+in such a Call run the request body phase (`request_body_side?/1`)
+before it decides its answer, instead of failing `no_response` on the
+head. On a message that has no body (a GET), a body-phase step of the
+callee is skipped as any is (`call_unheld/4`: "request has no body"),
+and the call returns nothing. A callee that only a preview request's
+`:pipeline_call_targets` holds (a release candidate,
+<<release-preview>>) is not found by `fetch/2`, so its body-phase steps
+do not run on that request.
+
 A preview may be given drafts to run in place of the saved callees
 (`Preview.run/3`'s `:called_drafts`, pipeline id => the pipeline as its
 editor holds it). The preview prepares each as it prepares the previewed
@@ -3285,7 +3303,10 @@ already prepared pipeline through.
 The run then observes `call` (`with_call/3`): `:failed` with the error's
 type and message when the harness step failed (a missing required input
 is `input_error`), `:answered` when the run stopped on a Respond that is
-not the harness's own answer (`own` is not true), else `:returned` with
+not the harness's own answer (`own` is not true), `:returned` with a
+nil result when the run failed `no_response` (the call returned
+nothing, so the harness's To row wrote no response; the callee's own
+steps never fail so, a call skipping the pivot), else `:returned` with
 the response body, JSON decoded when it is JSON. `given` keeps the
 request the test gave. No request goes upstream from a call, so the run's
 forwarded request is the request as the call left it, and the
@@ -4182,7 +4203,9 @@ tables outlive the processes that write them:
 *Reads* run in the caller's process: one ETS lookup, with the expiry
 checked inline, so an entry is absent from the moment it expires. A read
 refreshes the row's `last_read` only when the row was not read since it
-was indexed, or more than a second ago, and counts a hit or a miss.
+was indexed, or more than a second ago, and counts a hit or a miss. A
+viewer's read (`Store.peek/3`: the flow's In the cache now, a dry run's
+cache lookup) does neither.
 
 *Writes* go to `Store.Writer`, one of the GenServers under the
 `PartitionSupervisor` `Pipelines.Store.Writers`, chosen by tenant id. One
@@ -4594,6 +4617,8 @@ pipeline id (`unavailable`), the key, `skip_lookup_when` (a fill without
 lookup, recorded as a bypass, refreshing the entry), the lookup
 (`Store.lookup/3`, a `:cache` entry is a hit), a dry run (a miss is
 `dry_run`: it never writes and never leads a flight), then the flight.
+A dry run looks with `Store.peek/3` instead and counts no hit, miss or
+bypass.
 The decision is `{:hit, entry}`, `{:fill, fill}`, `{:bypass, reason}`,
 or `{:done, status}` once a fill ended. Each records a container outcome
 (`hit`, `miss` or `bypass`, with `cache: %{status, key, age_s, reason,
@@ -4952,7 +4977,10 @@ do. The key reads the view (the request, the variables and the step's
 scope outputs). A pipeline test without a store of its own bypasses
 (`test_run`), a test with one reads and writes it (`store_tenant`), and a
 dry run without one, and a preview with `ignore_cache?` in its context
-(`with_ignore_cache/2`), only looks. The step:
+(`with_ignore_cache/2`), only looks. A dry run looks with `Store.peek/3`
+and counts no hit, miss or bypass, so a preview, or the hover of a
+recorded execution, leaves the store's counters and its eviction order as
+the traffic left them. The step:
 
 * answers a hit (`ResponseLookup.hit_answer/2`) with `{:respond, answer,
   [], summary}`, which the adapter turns into `{:answer_below_close, …}`:
@@ -7029,12 +7057,14 @@ call is an exchange of its own that retention deletes too, and
 Script's `pipeline.call` and repeated calls are read). A copy taken
 before these keys existed has neither. `Pipelines.ExchangeCopyRefresh`,
 a boot task (`refresh_exchange_copies_on_boot`, off in test), selects
-the pipelines whose copy has an older or no `recording_version` and runs
-`:refresh_exchange_copy` on each as `SystemActor`: the same change with
-`refresh: true` takes the copy again although the link stays, and keeps
-the copy there is when the exchange can no longer be read (no revision,
-no version). Such a copy keeps its old version, so the next start reads
-it again and logs the missing exchange again. Text bodies, and inline text
+the pipelines whose copy has an older or no `recording_version` and
+whose exchange is still in `http_exchanges` (same id and tenant), and
+runs `:refresh_exchange_copy` on each as `SystemActor`: the same change
+with `refresh: true` takes the copy again although the link stays (no
+revision, no version). A copy whose exchange is gone keeps its old
+version and is not selected, so a start does not read it or log it
+again; should the exchange be deleted between the query and the update,
+the change keeps the copy there is. Text bodies, and inline text
 rewritten bodies, are cut at 64 KB on a UTF-8 character boundary, without
 the `[truncated]` marker a test's copy gets; a cut sets the side's
 `is_truncated` (a rewritten entry's `truncated`, which a rewritten

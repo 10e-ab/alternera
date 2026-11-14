@@ -3,7 +3,7 @@
 // Node's own, `node --test assets/js/assistant_place.test.mjs`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { placeLabel, placeTitle } from "./assistant_place.js";
+import { keptCrumbs, placeLabel, placeTitle } from "./assistant_place.js";
 import { clipRect } from "./assistant_place_highlight.js";
 
 const crumb = (t, p = false) => ({ t, p });
@@ -71,4 +71,16 @@ test("nothing shows of an element scrolled out of view or under the panel", () =
   assert.equal(clipRect(rect(100, 800, 140, 1000), { right: 752, viewport }), null);
   // Less than four pixels is not a box.
   assert.equal(clipRect(rect(100, 0, 140, 300), { top: 140, viewport }), null);
+});
+
+test("a name is kept once, where it first stands, after the page's title", () => {
+  const crumbs = [crumb("Pipelines"), crumb("Executions"), crumb("Pipelines"), crumb("Filters"), crumb("Filters")];
+  assert.deepEqual(
+    keptCrumbs(crumbs, "Pipelines").map((c) => c.t),
+    ["Pipelines", "Executions", "Filters"],
+  );
+  assert.deepEqual(
+    keptCrumbs([crumb("A"), crumb("B"), crumb("A")], null).map((c) => c.t),
+    ["A", "B"],
+  );
 });

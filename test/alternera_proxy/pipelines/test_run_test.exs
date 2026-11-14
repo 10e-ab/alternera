@@ -538,6 +538,86 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       assert [%{id: "return"} | _] = result.observed.pipeline_steps["helper"]
     end
 
+    test "a call that returns nothing returned nil, not the harness's error answer", %{
+      tenant: t
+    } do
+      # A Set that writes a variable produces no output, so the call returns
+      # nothing and the harness's To row has nothing to write.
+      set = %{
+        "id" => "keep",
+        "plugin" => "set",
+        "settings" => %{
+          "rows" => [%{"value" => "x", "to" => %{"in" => "vars", "name" => "kept"}}]
+        }
+      }
+
+      result = run(call_test(%{"item_number" => "1"}), [helper([set])], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert %{outcome: :returned, result: nil, error: nil} = result.observed.call
+    end
+
+    # A callee's Implementation is on the caller's request side in a call, so
+    # a Script there writes the request body and runs in its body phase.
+    defp script_returning(value),
+      do: %{
+        "id" => "greet",
+        "plugin" => "script",
+        "settings" => %{"language" => "lua", "source" => ~s(return "#{value}")}
+      }
+
+    defp posted(test),
+      do:
+        update_in(test.input, fn input ->
+          %{input | method: "POST", headers: %{"content-type" => "text/plain"}, body: "x=1"}
+        end)
+
+    test "a body-phase Script of the pipeline runs in the call and is its result", %{tenant: t} do
+      # The harness carries the pipeline (a draft or a test's own need not
+      # be stored): the phases it asks for are read from that one.
+      result =
+        run(posted(call_test(%{"item_number" => "1"})), [helper([script_returning("hi")])], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert %{outcome: :returned, result: "hi"} = result.observed.call
+    end
+
+    test "a Call step to a stored pipeline runs its body-phase steps", %{tenant: t} do
+      # The callee as the tenant's cache holds it: the caller's request side
+      # asks for the body phase because the call's own steps do, read from
+      # the nodes a call runs, not from the callee's own flow.
+      callee = helper([script_returning("hi")]) |> Map.put(:tenant_id, t)
+      :ets.insert(:pipelines_cache, {{t, :pipelines}, [callee]})
+      on_exit(fn -> :ets.delete(:pipelines_cache, {t, :pipelines}) end)
+
+      caller =
+        pipeline("caller", %{
+          implementation: [
+            %{
+              "id" => "callit",
+              "plugin" => "call",
+              "settings" => %{
+                "pipeline_id" => "helper",
+                "inputs" => [%{"name" => "item_number", "value" => "1"}],
+                "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
+              }
+            }
+          ]
+        })
+
+      test =
+        test_case()
+        |> Map.put(:owner_id, "caller")
+        |> update_in([:input], fn input ->
+          %{input | method: "POST", headers: %{"content-type" => "text/plain"}, body: "x=1"}
+        end)
+
+      result = run(test, [caller, callee], t)
+
+      assert result.observed.response.status == 200, inspect(result.observed.response)
+      assert result.observed.response.body == "hi"
+    end
+
     test "a missing required input is the call's failure, observed", %{tenant: t} do
       result = run(call_test(%{}), [helper([returning("x")])], t)
 

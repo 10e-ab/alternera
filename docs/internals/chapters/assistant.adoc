@@ -1480,7 +1480,8 @@ it among its siblings; a side nav or a section of its own does not count),
 a panel's `aria-label`, and the item selected in a tab bar, side nav or
 segmented control before it (`.alternera-tab-active`, `aria-current`,
 `aria-selected`, `aria-checked`, `aria-pressed`), under the page's title or
-the Workbench tab's: those are the crumbs. The field is the label of the
+the Workbench tab's: those are the crumbs, each name once, where it first
+stands (`keptCrumbs/2`), the title always first. The field is the label of the
 control the user is in (its `<label>`, `aria-labelledby`, `aria-label`),
 never its value. The records a screen shows are named by a generic
 `data-place` attribute of `kind:id` tokens: the flow's root names the
