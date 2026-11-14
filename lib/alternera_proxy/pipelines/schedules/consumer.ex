@@ -88,7 +88,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
     # How long the message has been held when it is settled, from its
     # receipt (`poll/3` stamps it), where the source's hold starts
     # (`Verdict.delay/3`).
-    received_at = Map.get(message, :received_at) || System.monotonic_time(:millisecond)
+    # A message reaches here only from `poll/3`: a missing stamp is a bug.
+    %{received_at: received_at} = message
 
     run =
       schedule
