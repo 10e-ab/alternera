@@ -724,7 +724,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   # The flow's open editors read their lists of the other pipelines again
-  # (`OtherPipelines`).
+  # (`OtherPipelines`). Another tenant's change is dropped here:
+  # `changed_ids/2` compares the tenant.
   defp tell_editors(socket, message) do
     flow = socket.assigns.flow
 
