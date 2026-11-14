@@ -2257,6 +2257,14 @@ defmodule AlterneraProxy.Mcp do
       may call it.
       """
     end
+
+    # The tools plugins add (`Plugin.Provisional.Tools`), one per action of
+    # `Mcp.PluginTools`, described by the plugin.
+    for plugin_tool <- AlterneraProxy.Pipelines.PluginTools.all() do
+      tool plugin_tool.name, AlterneraProxy.Mcp.PluginTools, plugin_tool.name do
+        description plugin_tool.description
+      end
+    end
   end
 
   resources do
@@ -2287,5 +2295,6 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.VersionTools
     resource AlterneraProxy.Mcp.AssistantTools
     resource AlterneraProxy.Mcp.UserGuideTools
+    resource AlterneraProxy.Mcp.PluginTools
   end
 end

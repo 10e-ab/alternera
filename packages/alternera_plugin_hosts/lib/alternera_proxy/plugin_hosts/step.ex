@@ -692,7 +692,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
       {:error, reason} ->
         reason = Secret.scrub(reason, values)
         Logger.warning("#{step.name} check on host #{host} failed: #{inspect(reason)}")
-        {:error, check_error(reason)}
+        {:error, error_text(reason)}
     end
   end
 
@@ -800,25 +800,30 @@ defmodule AlterneraProxy.PluginHosts.Step do
     }
   end
 
-  defp check_error(reason) when reason in [:not_ready, :host_starting, :host_restarting],
+  @doc """
+  What a person reads for a host request's failure (a check, a vocabulary,
+  a describe): `{:error, reason}` as `PluginHosts` gives it.
+  """
+  @spec error_text(term()) :: String.t()
+  def error_text(reason) when reason in [:not_ready, :host_starting, :host_restarting],
     do: "the host is not ready"
 
-  defp check_error(:not_found), do: "the host is not running"
-  defp check_error(:not_accepted), do: "the host takes no written routes"
+  def error_text(:not_found), do: "the host is not running"
+  def error_text(:not_accepted), do: "the host takes no written routes"
 
-  defp check_error(:not_allowed),
+  def error_text(:not_allowed),
     do: "the host is not available to this tenant on any node that runs it"
 
-  defp check_error(:remote_failed), do: "the node that runs the host failed the check"
-  defp check_error(:timeout), do: "the host did not answer in time"
-  defp check_error(:host_busy), do: "the host is busy"
-  defp check_error(:too_large), do: "the routes are too large to send to the host"
+  def error_text(:remote_failed), do: "the node that runs the host failed the request"
+  def error_text(:timeout), do: "the host did not answer in time"
+  def error_text(:host_busy), do: "the host is busy"
+  def error_text(:too_large), do: "the routes are too large to send to the host"
 
-  defp check_error(reason) when reason in [:host_down, :host_gone, :host_unavailable],
+  def error_text(reason) when reason in [:host_down, :host_gone, :host_unavailable],
     do: "the host stopped"
 
-  defp check_error({:op_failed, type, message, _details}), do: "#{type}: #{message}"
-  defp check_error(_reason), do: "the host's answer could not be read"
+  def error_text({:op_failed, type, message, _details}), do: "#{type}: #{message}"
+  def error_text(_reason), do: "the host's answer could not be read"
 
   defp try_init(step, settings) do
     case init(step, settings) do

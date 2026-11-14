@@ -38,18 +38,22 @@ defmodule AlterneraProxy.Plugins.Camel do
     run_in_task: true,
     body_handles: true,
     name: "Camel",
+    docs: "../../../docs/camel.md",
+    guide: "../../../docs/guide.md",
     description:
       "Calls an Apache Camel route on a Camel plugin host the proxy runs, with named inputs, and writes its JSON answer where its To rows say. It reaches outside the proxy: in the editor's preview it sends nothing until you play it.",
     feature: nil
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
+  @behaviour AlterneraProxy.Plugin.Provisional.Tools
   @behaviour AlterneraProxy.Plugin.Provisional.Upstream
   @behaviour AlterneraProxy.PluginHosts.Kind
 
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.Endpoint
   alias AlterneraProxy.PluginHosts.Step
+  alias AlterneraProxy.PluginHosts.StepTools
   alias AlterneraProxy.Plugins.Camel.HostSpec
 
   @step %Step{
@@ -97,6 +101,14 @@ defmodule AlterneraProxy.Plugins.Camel do
 
   @impl true
   def editor, do: AlterneraProxy.Plugins.Camel.Editor
+
+  ## MCP tools: camel_check_route and camel_describe_host (`PluginHosts.StepTools`)
+
+  @impl AlterneraProxy.Plugin.Provisional.Tools
+  def tools, do: StepTools.tools(@step)
+
+  @impl AlterneraProxy.Plugin.Provisional.Tools
+  def run_tool(name, arguments, context), do: StepTools.run(@step, name, arguments, context)
 
   @impl true
   def describe(settings), do: Step.describe(@step, settings)

@@ -1,0 +1,161 @@
+---
+title: Camel
+section: Pipeline plugins
+order: 30
+summary: Call a Camel route on a plugin host the proxy runs, one of the host's or one written in the step.
+verified: "0.1.0"
+---
+
+A **Camel** step on the [**Pipelines**](app:/pipelines) page calls an
+Apache Camel route and writes its answer where its **To** rows say. The
+route runs on a Camel plugin host: a process the proxy starts and keeps
+running, loaded with routes and connections the installation configures.
+The step reaches outside the proxy, so the editor's preview sends nothing
+until you play it.
+
+## Hosts
+
+Whoever runs the proxy configures the hosts: which routes each loads from
+disk, which connections (data sources and the like) it holds, which
+tenants may call it, and whether steps may write routes of their own for
+it. Pick one under **Host**. A host listed for other tenants only is not
+offered; a step that names a host the tenant may not call fails
+`unavailable` when it runs. In a cluster a host may run on some nodes
+only: a step on another node calls it there.
+
+The label beside the host says whether its calls are **Recorded**. A host
+that serves calls over HTTP has each call recorded as an exchange of its
+own on the monitor; one that serves them over its port does not.
+
+## A route on the host
+
+With **On the host**, the step calls one of the host's routes by name:
+the route whose `from` is `direct:<name>`. The list shows each route with
+its description. When the host reads its route files again (**Reload**,
+or **Auto reload is on** when it follows the files), the list follows.
+
+## Routes written here
+
+With **Written here**, the step holds its routes, in the **Routes written
+here** editor, for a host whose configuration allows it; any other host
+leaves the text in place and the step fails until a host that takes
+written routes is chosen. The document is YAML: a list of `route:`
+entries, each starting at `direct:<name>`, and at most one `beans:` entry.
+The step's **Route** field names the entry route, the one the step calls;
+it suggests the document's routes.
+
+```yaml
+- route:
+    from:
+      uri: direct:main
+      steps:
+        - to: "sql:select id, name, tier from customer where id = :#id?dataSource=#erp"
+        - setBody:
+            simple: "${body[0]}"
+```
+
+The host's rules decide what a document may use: which components (`sql`,
+`log`, …), which expression languages, which of the host's connections
+(as `#name` in an endpoint's options), which of the host's own routes it
+may call with `to: direct:<name>`, and which kinds of connection it may
+define itself. Steps that run code (a processor, a bean call, a script)
+are refused, and so is a simple expression that reads the host's
+properties or environment or calls a method. A routes document holds at
+most 64 KB.
+
+### Variables and secrets
+
+`{{NAME}}` reads the tenant's variable `NAME`, and `{{secret.NAME}}` its
+secret, when the step runs; the host never reads its own properties for a
+written route. A secret's value is taken out of what comes back: the
+trace, an error message, the answer's headers and the host's log show the
+reference instead. The answer's body is left as the route made it.
+
+### Connections a document defines
+
+A `beans:` entry defines connections the document's routes name as
+`#name`: each a `name`, a `type` the host allows, and `properties`, each
+one value, which may read `{{NAME}}` and `{{secret.NAME}}`.
+
+```yaml
+- beans:
+    - name: crm
+      type: com.example.pool.PooledDataSource
+      properties:
+        jdbcUrl: "jdbc:example://db.example.com:5000/crm"
+        username: "{{CRM_USER}}"
+        password: "{{secret.CRM_PASSWORD}}"
+```
+
+A database address must match one the host allows, and a pool gets no
+more connections than the host's cap. Two steps that define the same
+connection, with the same type and values, share one pool, so an edit to
+a route opens no new one; a pool no step uses is closed after a while.
+
+### The check
+
+The host checks the document as you type and when the editor opens,
+without running or keeping it, and marks each problem on its line. Under
+the editor the status says **No problems found**, or how many errors and
+warnings there are, each listed with its line. An error is what the host
+refuses, and the step fails `operation_failed` with it when it runs. A
+warning never stops a run: an entry route the document does not have, a
+route the entry never reaches, an input the route reads that no row
+sends, a row the route never reads, a query a database refuses. Saving
+the pipeline runs the same check and shows its findings as warnings on
+the step; the pipeline saves anyway.
+
+### Completion
+
+The editor completes from the host itself: the steps and their keys, the
+expression languages, the components and their options, the connections
+and routes the document may name, the kinds of connection it may define
+and their properties, the tenant's variable and secret names after `{{`,
+and the inputs the step sends. In a `sql:` query on one of the host's
+databases it completes table and view names and, after a table's alias,
+its columns, and a stored procedure's parameters, read from the database
+when you first ask.
+
+## Inputs
+
+Each input row is a name and a value, and says where the route reads it:
+**Field** (`${body[name]}`, in the object the route gets as its body),
+**Header** (`${header.name}`) or **Property**
+(`${exchangeProperty.name}`). With **Send a body** ticked, the step sends
+a body from the exchange instead of the object, and a row goes as a
+header unless it says property. A name that starts with `camel` or
+`alternera` is refused: Camel's components read such headers as their own
+settings.
+
+The editor lists the inputs the route reads, read from its expressions
+and those of the routes it calls, and offers to add the missing ones. What
+a connection or a query file reads is not seen there.
+
+## The answer
+
+The route's body is the step's answer; **To** says where it goes. The
+headers the route leaves on the exchange come back as the step's
+`headers` output. A route that ends with an exception fails the step with
+the exception's class, where it was thrown, and the message. A route fails
+on purpose, as a Fail step does, by setting the exchange property
+`AlterneraErrorType` (and optionally `AlterneraErrorMessage` and
+`AlterneraErrorStatus`).
+
+## Try
+
+**Try** calls the route once with a sample for each input row, and a
+sample body when the step sends one, and shows the answer, its headers and
+the trace of the steps the route ran, or the error and where it happened.
+For a document written here it calls the entry route, and an error the
+host places in the document shows its line and column.
+
+## For agents
+
+An agent connected over [MCP](mcp.md) has two tools for this step:
+`camel_check_route`, which runs the check above on a document and answers
+its problems with their lines (it takes a tenant admin's key, since it
+puts the tenant's secrets into the text it is given), and
+`camel_describe_host`, which lists the
+tenant's hosts, says what a document written for one may use, gives a
+component's options, and reads a database's tables, columns and
+procedures.

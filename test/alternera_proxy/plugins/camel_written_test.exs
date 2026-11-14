@@ -712,4 +712,115 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       assert error["message"] =~ "not YAML"
     end
   end
+
+  describe "MCP tools" do
+    defp tool(name, arguments, tenant \\ "tenant-1"),
+      do: Camel.run_tool(name, arguments, %{tenant_id: tenant})
+
+    test "the plugin's tools are the check and the describe" do
+      assert Enum.map(Camel.tools(), & &1.name) == ["camel_check_route", "camel_describe_host"]
+      assert Enum.map(Camel.tools(), & &1.access) == [:editing, :config]
+    end
+
+    test "camel_check_route: a good document, then one with a problem on its line" do
+      assert {:ok, %{ok: true, problems: [], routes: ["main", "shape"], inputs: inputs}} =
+               tool("camel_check_route", %{
+                 "host" => "camel-written",
+                 "definition" => @lookup,
+                 "route" => "main",
+                 "inputs" => [%{"name" => "name"}]
+               })
+
+      assert inputs == [%{name: "name", as: "field"}]
+
+      assert {:ok, %{ok: false, problems: [problem | _]}} =
+               tool("camel_check_route", %{
+                 "host" => "camel-written",
+                 "definition" => route(~s(- to: "file:/tmp/out")),
+                 "route" => "main"
+               })
+
+      assert %{severity: :error, line: 5} = problem
+      assert problem.message =~ "the component file"
+    end
+
+    test "camel_check_route compares the rows with what the entry reads" do
+      assert {:ok, %{ok: true, problems: problems}} =
+               tool("camel_check_route", %{
+                 "host" => "camel-written",
+                 "definition" => @lookup,
+                 "route" => "main",
+                 "inputs" => [%{"name" => "other"}]
+               })
+
+      messages = Enum.map(problems, & &1.message)
+      assert "the route reads the field name, which no input sends" in messages
+      assert "the route does not read input other" in messages
+    end
+
+    test "camel_check_route refuses a host that takes no written routes, or not the tenant's" do
+      assert {:error, message} =
+               tool("camel_check_route", %{"host" => "camel-plain", "definition" => @lookup})
+
+      assert message =~ "takes no written routes"
+
+      assert {:error, message} =
+               tool("camel_check_route", %{"host" => "nosuch", "definition" => @lookup})
+
+      assert message =~ "no Camel host nosuch"
+      assert message =~ "camel-written"
+
+      assert {:error, _} =
+               tool(
+                 "camel_check_route",
+                 %{"host" => "camel-plain", "definition" => @lookup},
+                 "tenant-2"
+               )
+    end
+
+    test "camel_describe_host: the tenant's hosts, then what one offers" do
+      assert {:ok, %{hosts: hosts}} = tool("camel_describe_host", %{})
+
+      assert Enum.sort_by(hosts, & &1.name) == [
+               %{name: "camel-plain", written_routes: false},
+               %{name: "camel-written", written_routes: true}
+             ]
+
+      assert {:ok, %{hosts: [%{name: "camel-written"}]}} =
+               tool("camel_describe_host", %{}, "tenant-2")
+
+      assert {:ok, described} = tool("camel_describe_host", %{"host" => "camel-written"})
+      assert described.written_routes
+      assert described.direct_calls == ["greet"]
+      assert "log" in Enum.map(described.components, & &1.scheme)
+      assert "setBody" in described.steps
+      assert "simple" in described.languages
+      assert "greet" in Enum.map(described.on_host, & &1["name"])
+    end
+
+    test "camel_describe_host: a component's options, and one the host does not allow" do
+      assert {:ok, %{"scheme" => "log", "options" => options}} =
+               tool("camel_describe_host", %{"host" => "camel-written", "component" => "log"})
+
+      assert Map.has_key?(options, "showBody")
+
+      assert {:error, message} =
+               tool("camel_describe_host", %{"host" => "camel-written", "component" => "sql"})
+
+      assert message =~ "may not use the component sql"
+    end
+
+    test "camel_describe_host: a host whose routes cannot be read says so" do
+      # camel-plain is configured but never started here.
+      assert {:error, message} = tool("camel_describe_host", %{"host" => "camel-plain"})
+      assert message == "camel-plain's routes could not be read: the host is not running"
+    end
+
+    test "camel_describe_host: a bean the host does not list" do
+      assert {:error, message} =
+               tool("camel_describe_host", %{"host" => "camel-written", "bean" => "erp"})
+
+      assert message =~ "erp on camel-written could not be described"
+    end
+  end
 end

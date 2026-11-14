@@ -104,6 +104,14 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   def documented, do: @shipped ++ @configured
 
   @doc """
+  Every plugin this build knows, installed or not: the shipped, the
+  experimental and the configured ones. What is compiled from the plugins
+  (`Pipelines.PluginTools`) reads this; what runs reads `all/0`.
+  """
+  @spec known() :: [module()]
+  def known, do: @shipped ++ @experimental ++ @configured
+
+  @doc """
   The OTP applications, other than the proxy's, that the plugins this build
   knows come from: the experimental and configured packages. `mix
   alternera.plugin_assets` brings their colocated hooks and their Tailwind

@@ -371,6 +371,34 @@ so it never lands in `target/lib`, which every host loads.
 A route still runs with the credentials of what it calls: with `sql` and
 a listed data source it runs any statement that login allows.
 
+[[camel-written-tools]]
+The plugin adds two MCP tools (`Plugin.Provisional.Tools`,
+xref:index.adoc#mcp[MCP]), built for any plugin-host step that takes
+written documents by `PluginHosts.StepTools` and named from the step's id
+and operation noun. `camel_check_route` is of access `:editing`, a tenant
+admin's: it defines nothing, but it puts the tenant's secrets into a
+document the caller writes and has the host start it. It takes
+`host`, `definition`, `route` (the entry), `inputs` (rows `{name, as}`)
+and `body` (the step sends one) and runs the step's own check
+(`PluginHosts.Step.check/3`), the one the editor and a save run, after
+refusing a host the tenant may not call or one that takes no written
+routes; it answers `ok` (no error), `problems` (`severity`, `message`,
+`line`, `column`), what the entry reads and the document's routes.
+`camel_describe_host` with no `host` lists the tenant's hosts and whether
+each takes written routes; with one, `on_host`, the host's own routes
+from its catalogue (a catalogue that cannot be read is an error, not an
+empty list) and, for a host that takes written routes, the names its
+vocabulary holds (steps, languages, components with their title and
+syntax, beans, `direct_calls`, the host routes a written route may call,
+bean types with their properties); with
+`component`, that component's entry of the vocabulary; with `bean`, the
+host's `describe` of that database, and with `table` or `procedure`
+(`schema.name` or `name`) one table's columns or one procedure's
+parameters; it is of access `:config`. A host failure is logged and answered as text
+(`PluginHosts.Step.error_text/1`). The plugin's `guide:`, which
+`get_pipeline_guide` serves under `camel`, tells an agent to describe and
+check before it saves.
+
 Besides `direct`, `bean`, `sql` and `jackson`, the build bundles `http`,
 `file`, `ftp` (with SFTP and FTPS), `jsonpath`, `log` and `xslt`. A JVM
 host takes more on its classpath: the entry's `classpath` adds entries

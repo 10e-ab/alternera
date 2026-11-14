@@ -11,6 +11,8 @@ defmodule AlterneraProxyWeb.McpToolAllowlistTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Pipelines.PluginTools
+
   # `tool => reason` for a tool declared on purpose but not exposed over MCP.
   @unrouted %{}
 
@@ -23,6 +25,19 @@ defmodule AlterneraProxyWeb.McpToolAllowlistTest do
     |> Enum.find(&(&1.plug == AlterneraProxyWeb.Plugs.McpNormalizeInput))
     |> Map.fetch!(:plug_opts)
     |> Keyword.fetch!(:tools)
+    # A plugin's tools are not in the router's list: McpNormalizeInput adds
+    # those of the installed plugins on each request.
+    |> Kernel.++(PluginTools.names())
+  end
+
+  test "the router lists none of the plugins' tools: the plug adds them" do
+    listed =
+      AlterneraProxyWeb.Router.__routes__()
+      |> Enum.find(&(&1.plug == AlterneraProxyWeb.Plugs.McpNormalizeInput))
+      |> Map.fetch!(:plug_opts)
+      |> Keyword.fetch!(:tools)
+
+    assert Enum.filter(PluginTools.names(), &(&1 in listed)) == []
   end
 
   test "every declared tool is routed, or listed as unrouted with a reason" do

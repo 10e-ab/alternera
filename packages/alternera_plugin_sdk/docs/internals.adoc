@@ -967,6 +967,15 @@ callback `Plugin.Host` declares.
   (`Test.ResponseCacheFill`).
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
+* `Provisional.Tools` is the MCP tools a plugin adds for agents writing its
+  steps: `tools/0` lists each one's name (the plugin's id and `_` first),
+  description, arguments (`:string`, `:integer`, `:boolean`, `:map`, or a
+  list of strings or maps) and `access` (`:config`, `:data`, `:editing` or
+  `:card`, who may call it and whether the assistant may), and `run_tool/3` runs one with
+  string-keyed arguments for the context's `:tenant_id`, answering a map or
+  `{:error, message}`. The proxy reads `tools/0` at compile time and offers
+  a plugin's tools only while it is installed
+  (xref:index.adoc#mcp[MCP]).
 * `Provisional.Hold` is a step that holds something for the rest of the
   exchange (`{:hold, held}` or `{:hold, held, summary}` from its
   `call/3`) and gets it back through its `leave/3` exactly once, with how the

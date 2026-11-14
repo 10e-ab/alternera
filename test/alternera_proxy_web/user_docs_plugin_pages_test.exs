@@ -205,6 +205,17 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
              UserDocs.fetch("plugin-script")
   end
 
+  # Experimental, so the guide does not serve it until it ships; built here
+  # so it stays valid meanwhile.
+  test "the Camel plugin's page builds" do
+    page = PluginPages.page(AlterneraProxy.Plugins.Camel)
+
+    assert page.slug == "plugin-camel"
+    assert page.section == "Pipeline plugins"
+    assert page.title == "Camel"
+    refute match?({:ok, _}, UserDocs.fetch("plugin-camel"))
+  end
+
   test "every documented plugin has a page or is listed as a core plugin" do
     missing =
       for kind <- StepKinds.documented(),

@@ -1170,7 +1170,12 @@ recorded value (the `tests` the draft tools return keep only the
 assertion type at `:config_only`, `PipelineTestApi.draft_summary/3`), and the user-guide tools, which read no tenant data), `traffic_tools/0` (offered at `:masked` and
 `:unmasked`, `preview_editing_draft` and `get_review_item` among them) and `never_for_assistant/0`, and a
 tool in none is not offered at all; `tool_scope_test.exs` fails until a
-new tool is classified, and a source scan fails for a tool that puts a
+new tool is classified. A plugin's tools (`Pipelines.PluginTools`) are
+placed by the `access` each declares, read when the functions are called
+rather than into the module's lists: `:config` and `:editing` in
+`offered/0`, `:data` in `traffic_tools/0`, `:card` in `offered/0` and the
+`writes` card group; `camel_describe_host` is `:config` and
+`camel_check_route` `:editing`. A source scan fails for a tool that puts a
 minted secret into its result without being in the never list. Never
 offered: the JSON form of a pipeline (`get_pipeline`, `create_pipeline`,
 `update_pipeline`, `validate_pipeline`), since the assistant reads and
