@@ -118,6 +118,7 @@ group's [Recipes](assistant.md#recipes) page lists with the plugin's id.
 | Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs | `client_auth` |
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result | none |
 | For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array | none |
+| Async         | `async`         | [Starts another pipeline or steps of its own](plugin-async.md) in a request of its own and goes on without waiting for it | none |
 | Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets | none |
 | Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([Throttle](plugin-throttle.md)) | none |
 | Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([Circuit breaker](plugin-circuit_breaker.md)) | none |
@@ -581,6 +582,7 @@ its time. Each failure has a **type**:
 | `input_error` | a Call step's input that could not be read or converted, or a wrapper's [inner parameter](#inner-parameters) an endpoint left missing or of the wrong type |
 | `missing_value`, `unreadable_value` | a [Set](plugin-set.md) step whose From row, without **If missing**, has nothing to read, or reads a body that is not JSON or a path through a value that is not an object |
 | `invalid_items`, `too_many_items` | a [For each](plugin-for_each.md) step |
+| `async_full`, `no_proxy_user` | an [Async](plugin-async.md) step (no free slot for the run, no proxy user to make it as) |
 | `validation` | a [Validate JSON](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `store_…` | a [Store](plugin-store.md) step (`store_key_not_found`, `store_key_exists`, `store_unavailable` and others) |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |

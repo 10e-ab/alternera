@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   @pipelines_sort_param "pipelines_sort"
   @pipelines_sort_dir_param "pipelines_sort_dir"
   @pipelines_page_param "pipelines_page"
-  @pipelines_sort_fields ~w(name matched failed timeouts request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
+  @pipelines_sort_fields ~w(name matched failed timeouts async_started async_full request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
   @pipelines_default_sort_field :matched
   @pipelines_default_sort_direction :desc
 
@@ -1800,6 +1800,15 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   def pipeline_timeouts_title(row) do
     "Killed by the watchdog: #{Map.get(row, :timeouts_killed) || 0} · " <>
       "stopped at its timeout: #{Map.get(row, :timeouts_stopped) || 0}"
+  end
+
+  @doc """
+  The title of a per-pipeline row's Async full value: its split between
+  steps that failed with `async_full` and steps skipped (`when_full`).
+  """
+  def pipeline_async_full_title(row) do
+    "Async steps that found no slot free. Failed: #{row.async_refused} · " <>
+      "skipped: #{row.async_skipped}"
   end
 
   # As `sync_pools_page/1`, for the Hosts table: the rows change on every

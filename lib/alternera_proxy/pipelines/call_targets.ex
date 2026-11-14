@@ -23,16 +23,16 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
 
-  @doc "The ids of the pipelines `pipeline`'s Call and For each steps run, at any depth."
+  @doc "The ids of the pipelines `pipeline`'s Call, For each and Async steps run, at any depth."
   @spec called_ids(map()) :: [String.t()]
   def called_ids(pipeline) do
     Flow.keys()
     |> Enum.flat_map(&Flow.get(pipeline, &1))
     |> Node.steps_in()
     |> Enum.flat_map(fn node ->
-      case {Node.step_kind(node), Node.settings(node)} do
-        {kind, %{"pipeline_id" => id}} when kind in ["call", "for_each"] and is_binary(id) ->
-          [id]
+      case Node.settings(node) do
+        %{"pipeline_id" => id} when is_binary(id) ->
+          if Node.pipeline_step?(node), do: [id], else: []
 
         _other ->
           []

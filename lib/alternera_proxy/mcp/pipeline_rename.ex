@@ -398,7 +398,7 @@ defmodule AlterneraProxy.Mcp.PipelineRename do
   end
 
   defp call_rename(step, old, new) do
-    if Walk.field(step, "plugin") in ["call", "for_each"],
+    if Walk.field(step, "plugin") in Node.pipeline_steps(),
       do: call_rename_settings(step, old, new),
       else: script_rename(step, old, new)
   end

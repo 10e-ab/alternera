@@ -25,6 +25,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Pipelines.AsyncRunSteps
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Pipelines.Flow
@@ -1612,11 +1613,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         executions: read.executions
       )
 
-    # Executions no longer stored are the copy's, as the exchange is.
+    # Executions no longer stored are the copy's, as the exchange is. An
+    # Async step's own steps ran in an exchange of their own: they are
+    # read from it onto the step (`AsyncRunSteps`).
     read =
       if setup.copied_executions == [],
         do: read,
         else: %{read | executions: setup.copied_executions}
+
+    read = %{read | executions: AsyncRunSteps.attach(read.executions, user, tenant_id)}
 
     dry_run(
       %{
@@ -2159,9 +2164,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         :no_run
 
       {execution, recorded} ->
-        # A step inside an inline For each is recorded under the loop.
+        # A step inside an inline For each or Async is recorded under it.
         recorded =
-          if String.contains?(local, "/each/"), do: with_inline_steps(recorded), else: recorded
+          if EditorTree.in_scope?(local), do: with_inline_steps(recorded), else: recorded
 
         steps =
           Enum.filter(recorded, fn step ->
@@ -2559,18 +2564,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   @spec with_inline_steps([map()]) :: [map()]
   def with_inline_steps(steps), do: Enum.flat_map(steps, &[&1 | inline_steps(&1)])
 
+  # A For each keeps them under its iterations; an Async run in place (a
+  # dry run) keeps them as its calls. A live Async's run is an exchange of
+  # its own, so it keeps none.
   defp inline_steps(step) do
-    if to_string(step_field(step, :plugin)) == "for_each" do
-      inside = to_string(step_field(step, :path)) <> "/each/"
+    case to_string(step_field(step, :plugin)) do
+      "for_each" ->
+        step
+        |> recorded_calls()
+        |> Enum.flat_map(&recorded_calls/1)
+        |> held_under(step, "/each/")
 
-      step
-      |> recorded_calls()
-      |> Enum.flat_map(&recorded_calls/1)
-      |> Enum.filter(&String.starts_with?(to_string(step_field(&1, :path)), inside))
-      |> with_inline_steps()
-    else
-      []
+      "async" ->
+        step |> recorded_calls() |> held_under(step, "/async/")
+
+      _other ->
+        []
     end
+  end
+
+  defp held_under(calls, step, segment) do
+    inside = to_string(step_field(step, :path)) <> segment
+
+    calls
+    |> Enum.filter(&String.starts_with?(to_string(step_field(&1, :path)), inside))
+    |> with_inline_steps()
   end
 
   defp recorded_calls(step),
@@ -3063,8 +3081,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       pipeline_id: to_string(pipeline.id),
       pipeline_name: pipeline.name,
       section: section,
-      side:
-        if(String.contains?(local_path, "/each/"), do: EditorTree.inline_side(side), else: side)
+      side: EditorTree.path_side(local_path, side)
     }
   end
 

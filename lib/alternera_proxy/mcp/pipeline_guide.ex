@@ -395,6 +395,26 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     {"name": "x", "from": {"in": "vars", "name": "x"}}. No continue or
     upstream inside; steps and a pipeline_id together are refused.
     """,
+    "async" => """
+    {"type": "async", "id", "settings": {...}}, a node of its own type.
+    settings: {"pipeline_id": "<id>",
+               "inputs": [<as Call's>],
+               "proxy_user_id": "<id>" (optional: the run is made as the
+               proxy user the request signed in as; without one, needed),
+               "run_timeout_ms": <1 to 600000, default 10000>,
+               "when_full": "fail" | "skip" (default fail),
+               "max_parallel": <1 to 1000, optional>,
+               "record_runs": true | false (default true)}. Starts the
+    pipeline in an exchange of its own and goes on at once; nothing it does
+    comes back, its one output is exchange_id. The run sees only the inputs.
+    No free slot (the tenant's max_async_runs per node, default 50, or
+    max_parallel) fails with async_full, or skips under skip; the
+    pipeline metrics count both. Tests and the preview run it in place
+    instead (its failure under the step, not failing it).
+    Instead of pipeline_id, "steps": [<nodes>] beside "settings" holds the
+    steps the run runs, on its own request wherever the step stands: they
+    see only the inputs and what they write. No continue or upstream inside.
+    """,
     "call" => """
     settings: {"pipeline_id": "<id>",
                "inputs": [{"name": "item_number", "value": "<template>"} |
@@ -1104,20 +1124,20 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     the next matched pipeline, then the upstream; the proxy's 404 on a site
     with no upstream) or {"type": "upstream"} (call the site's upstream
     now, skipping inner pipelines; refused on a site with no upstream),
-    optionally as the only step of a try whose catches handle what fails
+    optionally alone in a try whose catches handle what fails
     behind it; or the pipeline's own nodes, which make the response: what
     they write to response_status, response_headers and response_body,
     else a script's own result; a request or call step makes the response
     only through To rows to it; nothing written fails with
     no_response. A pivot stands nowhere else. A pipeline whose
     implementation is upstream or its own nodes ends the matched set.
-    After runs on the response, whichever made it, inner pipelines' after
+    After runs on the response, whatever made it, inner pipelines' after
     before outer ones'. Response targets are allowed in implementation's
-    own nodes and in after, never in before. A step's side is its section:
+    own nodes and in after, not in before. A step's side is its section:
     settings carry no "direction". A node is a step:
     {"plugin": "<plugin id>", "settings": {...}, "id": "<step id>",
     "description": "<text>", "enabled": false, "on_error": "continue",
-    "timeout_ms": 2000}, a typed step, {"type": "for_each" | "continue" |
+    "timeout_ms": 2000}, a typed step, {"type": "for_each" | "async" | "continue" |
     "upstream", ...}, or a container:
     {"type": "choice", "branches": [{"when": [<condition>...], "steps": [<node>...]}],
      "otherwise": [<node>...]} runs the first branch whose conditions hold

@@ -45,7 +45,7 @@ defmodule AlterneraProxy.Editing.Document do
   `"<choice id>/otherwise"`, `"<try id>/steps"`,
   `"<try id>/catches/<eid>"`, `"<cache id>/steps"`, `"<for each id>/steps"`.
 
-  A For each runs its own steps when it holds a `"steps"` list
+  A For each or an Async runs its own steps when it holds a `"steps"` list
   (`Pipelines.Node`). `set_settings` with `"inline": true` in the settings,
   the editor's mark (never stored), gives it that list, and `drop_steps`
   removes it (`id`; a step made to call a saved pipeline instead). Settings
@@ -370,7 +370,7 @@ defmodule AlterneraProxy.Editing.Document do
       doc,
       id,
       fn node ->
-        if Node.inline_loop?(node) or Map.has_key?(node, "parked_steps"),
+        if Node.inline_scope?(node) or Map.has_key?(node, "parked_steps"),
           do: {:ok, Map.drop(node, ["steps", "parked_steps"])},
           else: {:error, {:invalid, "#{id} holds no steps of its own"}}
       end,
@@ -621,13 +621,14 @@ defmodule AlterneraProxy.Editing.Document do
 
     if holds_pivot?(nodes) or
          (pivot? and Enum.any?(Flow.names(), &in_loop?(doc[&1], container))),
-       do: {:error, {:invalid, "Continue and Upstream cannot stand inside a For each"}},
+       do:
+         {:error, {:invalid, "Continue and Upstream cannot stand inside a For each or an Async"}},
        else: :ok
   end
 
   defp holds_pivot?(nodes) do
     nodes
-    |> Node.inline_loops()
+    |> Node.inline_scopes()
     |> Enum.any?(fn loop -> loop["steps"] |> Node.steps_in() |> Enum.any?(&Flow.pivot?/1) end)
   end
 
@@ -867,9 +868,16 @@ defmodule AlterneraProxy.Editing.Document do
   defp guard_value([]), do: nil
   defp guard_value(value), do: value
 
-  # A For each's settings, and where its steps go (see the moduledoc):
-  # `"inline"` is the editor's mark, read here and never kept.
-  defp put_step_settings(%{"type" => "for_each"} = node, settings) do
+  # A For each's or an Async's settings, and where its steps go (see the
+  # moduledoc): `"inline"` is the editor's mark, read here and never kept.
+  # Any other node's settings are put as they are.
+  defp put_step_settings(node, settings) do
+    if Node.inline_scope_kind?(node["type"]),
+      do: put_scope_settings(node, settings),
+      else: Map.put(node, "settings", settings)
+  end
+
+  defp put_scope_settings(node, settings) do
     {inline, settings} = Map.pop(settings, "inline")
     held = node["steps"] || node["parked_steps"]
 
@@ -889,14 +897,13 @@ defmodule AlterneraProxy.Editing.Document do
     end
   end
 
-  defp put_step_settings(node, settings), do: Map.put(node, "settings", settings)
-
-  # A node a client inserts: a For each with the editor's mark in its
-  # settings takes its list as `set_settings` gives it one.
-  defp hold_steps(%{"type" => "for_each"} = node),
-    do: put_step_settings(node, Node.settings(node))
-
-  defp hold_steps(node), do: node
+  # A node a client inserts: a For each or an Async with the editor's mark
+  # in its settings takes its list as `set_settings` gives it one.
+  defp hold_steps(node) do
+    if Node.inline_scope_kind?(node["type"]),
+      do: put_scope_settings(node, Node.settings(node)),
+      else: node
+  end
 
   # An around container keeps its plugin's settings under `"settings"`.
   defp update_settings(node, fun), do: Map.put(node, "settings", fun.(Node.settings(node)))
@@ -1030,7 +1037,7 @@ defmodule AlterneraProxy.Editing.Document do
   defp map_child_lists(node, acc, fun) when is_map(node) do
     case Node.type(node) do
       :step ->
-        if Node.inline_loop?(node) do
+        if Node.inline_scope?(node) do
           {steps, acc} = fun.(List.wrap(node["steps"]), "steps", acc)
           {Map.put(node, "steps", steps), acc}
         else
@@ -1120,7 +1127,7 @@ defmodule AlterneraProxy.Editing.Document do
   defp in_loop?(nodes, id) do
     nodes
     |> List.wrap()
-    |> Node.inline_loops()
+    |> Node.inline_scopes()
     |> Enum.any?(&(Node.id(&1) == id or id in Node.ids(&1["steps"])))
   end
 
@@ -1335,16 +1342,16 @@ defmodule AlterneraProxy.Editing.Document do
   # A loop typed with its own steps keeps them; one typed with a pipeline
   # keeps the list parked; one typed with neither can only be inline, so
   # the parked list comes back as its steps.
-  defp repark(%{"type" => "for_each"} = node, parked) do
-    case Map.fetch(parked, Node.id(node)) do
+  defp repark(%{"type" => type} = node, parked) do
+    case Node.inline_scope_kind?(type) and Map.fetch(parked, Node.id(node)) do
       {:ok, steps} ->
         cond do
-          Node.inline_loop?(node) -> node
+          Node.inline_scope?(node) -> node
           Map.has_key?(Node.settings(node), "pipeline_id") -> Map.put(node, "parked_steps", steps)
           true -> Map.put(node, "steps", steps)
         end
 
-      :error ->
+      _not_parked ->
         node
     end
   end
@@ -1359,7 +1366,7 @@ defmodule AlterneraProxy.Editing.Document do
   def stored_node(node), do: [node] |> strip_nodes() |> hd()
 
   @doc """
-  Refuses an agent's `insert_node` of a For each that carries steps and
+  Refuses an agent's `insert_node` of a For each or an Async that carries steps and
   names a pipeline too, or carries `parked_steps`: the save would refuse
   the first and drop the second unseen, as it does a list the editor
   parked (`without_parked/1`), which is why `run/3` takes such a node.
@@ -1369,9 +1376,9 @@ defmodule AlterneraProxy.Editing.Document do
     loose =
       for %{"type" => "insert_node", "node" => %{} = node} <- List.wrap(ops),
           step <- Node.steps_in([stringify(node)]),
-          Node.step_kind(step) == "for_each",
+          Node.inline_scope_kind?(Node.step_kind(step)),
           Map.has_key?(step, "parked_steps") or
-            (Node.inline_loop?(step) and Map.has_key?(Node.settings(step), "pipeline_id")),
+            (Node.inline_scope?(step) and Map.has_key?(Node.settings(step), "pipeline_id")),
           do: Node.id(step)
 
     case loose do
@@ -1379,8 +1386,7 @@ defmodule AlterneraProxy.Editing.Document do
         :ok
 
       [id | _] ->
-        {:error,
-         {:invalid, ~s(For each #{inspect(id)} runs its own steps or a pipeline, not both)}}
+        {:error, {:invalid, ~s(#{inspect(id)} runs its own steps or a pipeline, not both)}}
     end
   end
 

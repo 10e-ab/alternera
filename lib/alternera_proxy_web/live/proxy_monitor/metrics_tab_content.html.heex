@@ -636,12 +636,12 @@
           </div>
 
           <div :if={@pipeline_rows != []}>
-            <%!-- The fixed columns take about 92rem; the minimum keeps about 10rem for
+            <%!-- The fixed columns take about 108rem; the minimum keeps about 10rem for
                  the pipeline's name, and the table scrolls inside its card below that. --%>
             <.alternera_simple_table
               id="pipelines-metrics-table"
               rows={@pipelines_view.rows}
-              min_width="min-w-[102rem]"
+              min_width="min-w-[118rem]"
               row_id={& &1.pipeline_id}
               empty_message="No pipelines match your search"
               sort_field={@pipelines_sort_field}
@@ -688,6 +688,28 @@
               >
                 <span class="tabular-nums" title={__MODULE__.pipeline_timeouts_title(row)}>
                   {format_number(Map.get(row, :timeouts) || 0)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Async runs"
+                field={:async_started}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title="Runs the pipeline's Async steps started">
+                  {format_number(row.async_started)}
+                </span>
+              </:col>
+              <:col
+                :let={row}
+                label="Async full"
+                field={:async_full}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title={__MODULE__.pipeline_async_full_title(row)}>
+                  {format_number(row.async_full)}
                 </span>
               </:col>
               <:col

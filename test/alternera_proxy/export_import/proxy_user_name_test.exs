@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.ExportImport.ProxyUserNameTest do
   @moduledoc """
-  A Request step exports its proxy user's display name
+  A Request or Async step exports its proxy user's display name
   (`proxy_user_name`) next to `proxy_user_id`, in the step's
   `configuration`. An import into another tenant acts as that tenant's
   granted user of the same name, and stores no name; a name it has none
@@ -75,6 +75,38 @@ defmodule AlterneraProxy.ExportImport.ProxyUserNameTest do
              "url" => "https://parts.example/PartCatalogSet",
              "proxy_user_id" => local.id
            }
+  end
+
+  test "an Async step's proxy user is found by name too", %{source: s, target: t} do
+    user = granted(s, "auditor")
+
+    async = %{
+      "id" => "start-audit",
+      "type" => "async",
+      "settings" => %{"proxy_user_id" => user.id},
+      "steps" => [%{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "x"}}]
+    }
+
+    yaml =
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: s.id,
+        name: "Audited",
+        host_pattern: "audited.invalid",
+        before: [async],
+        implementation: [%{"id" => "next", "type" => "continue"}],
+        after: []
+      })
+      |> Ash.create!(authorize?: false, tenant: s.id)
+      |> Exporter.export_pipeline()
+      |> Exporter.to_yaml()
+
+    local = granted(t, "auditor")
+
+    assert {:ok, %{pipelines: %{created: 1}}} = Importer.apply_import(yaml, t.id, :create_only)
+    assert [%{before: [step]}] = read_all(t)
+    assert step["settings"] == %{"proxy_user_id" => local.id}
+    assert [%{"id" => "ret"}] = step["steps"]
   end
 
   test "a pipeline imported over itself reads as unchanged, the name stored nowhere",

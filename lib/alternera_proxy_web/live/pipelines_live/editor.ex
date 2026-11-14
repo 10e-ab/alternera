@@ -46,11 +46,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
-  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.PreviewInputs
@@ -856,20 +856,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   end
 
   # The pipeline ids a stored pipeline's Call steps name.
-  defp stored_calls(pipeline) do
-    Flow.keys()
-    |> Enum.flat_map(&Flow.get(pipeline, &1))
-    |> Node.steps_in()
-    |> Enum.flat_map(fn step ->
-      case {Node.step_kind(step), Node.settings(step)} do
-        {kind, %{"pipeline_id" => id}} when kind in ["call", "for_each"] and is_binary(id) ->
-          [id]
-
-        _ ->
-          []
-      end
-    end)
-  end
+  defp stored_calls(pipeline), do: CallTargets.called_ids(pipeline)
 
   # Where the pipeline's requests come in, for the mode control
   # (`SiteUpstream.site/3`): read when the editor opens and when the host

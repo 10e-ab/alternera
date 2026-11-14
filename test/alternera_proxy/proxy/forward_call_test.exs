@@ -1498,6 +1498,28 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     refute_received {:upstream_request, _}
   end
 
+  test "a call as the exchange's own user (an Async step's run) needs no grant", ctx do
+    ctx.user
+    |> Ash.Changeset.for_update(:update, %{pipelines_may_act_as: false})
+    |> Ash.update!(authorize?: false)
+
+    assert {{:error, "not_found", _}, _} = via_call(ctx, "/granted-only")
+    assert {{:ok, %{status: _, exchange_id: _}}, _} = via_call(ctx, "/own", %{as_own_user: true})
+    assert_receive {:upstream_request, _}, 2_000
+  end
+
+  test "a call as an own user that is inactive or another tenant's fails not_found", ctx do
+    inactive = create_proxy_user(ctx.tenant, %{active: false})
+    stranger = create_proxy_user(create_tenant())
+
+    for user <- [inactive, stranger] do
+      assert {{:error, "not_found", _}, _} =
+               via_call(ctx, "/own", %{as_own_user: true, proxy_user_id: user.id})
+    end
+
+    refute_received {:upstream_request, _}
+  end
+
   test "another tenant's user fails not_found", ctx do
     other = create_tenant()
 

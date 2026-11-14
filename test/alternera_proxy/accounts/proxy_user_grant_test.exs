@@ -142,4 +142,29 @@ defmodule AlterneraProxy.Accounts.ProxyUserGrantTest do
       assert {:error, :not_found} = ProxyUser.fetch_granted_proxy_user(nil, granted.id)
     end
   end
+
+  # The read for a call made as the user an exchange signed in as (an Async
+  # step's run): no grant needed, the rest as `fetch_granted_proxy_user/2`.
+  describe "fetch_active_proxy_user/2" do
+    test "returns an active user of the tenant, granted or not", ctx do
+      granted = create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+
+      for user <- [ctx.user, granted] do
+        assert {:ok, %{id: id}} = ProxyUser.fetch_active_proxy_user(ctx.tenant.id, user.id)
+        assert id == user.id
+      end
+    end
+
+    test "is not_found for an inactive user, another tenant's user, an unknown id and nils",
+         ctx do
+      inactive = create_proxy_user(ctx.tenant, %{active: false})
+      foreign = create_proxy_user(create_tenant())
+
+      for id <- [inactive.id, foreign.id, Ecto.UUID.generate(), nil] do
+        assert {:error, :not_found} = ProxyUser.fetch_active_proxy_user(ctx.tenant.id, id)
+      end
+
+      assert {:error, :not_found} = ProxyUser.fetch_active_proxy_user(nil, ctx.user.id)
+    end
+  end
 end

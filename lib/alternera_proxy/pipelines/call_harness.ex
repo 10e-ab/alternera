@@ -111,6 +111,20 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     |> with_callee_only(prepared)
   end
 
+  @doc """
+  The caller of `prepared` that an Async step's run uses
+  (`Pipelines.AsyncRun`): as `scheduled_caller/3`'s, it always answers,
+  with what the pipeline returned, but its Call step passes `values`, the
+  inputs the Async step resolved in its own exchange, as a script's call
+  passes them. `opts`: `:tenant_id`.
+  """
+  @spec async_caller(map(), map(), keyword()) :: map()
+  def async_caller(prepared, values, opts) when is_map(values) do
+    prepared
+    |> scheduled_caller(%{}, opts)
+    |> with_callee(prepared, values)
+  end
+
   defp with_callee_only(%{id: @step_id, opts: %{} = opts} = step, callee),
     do: %{step | opts: Map.put(opts, :callee, callee)}
 

@@ -771,6 +771,13 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "tenant_show/settings_tab.html.heex"
     ),
     group.(
+      :group_async,
+      :async,
+      "tenant.settings.async",
+      :settings_async,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    group.(
       :group_connection_quota,
       :connection_quota,
       "tenant.settings.connection_quota (API only)",

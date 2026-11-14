@@ -1722,6 +1722,48 @@
       </div>
     </.settings_section>
 
+    <.settings_section
+      :if={"async" in @sections}
+      id={card_id("async")}
+      title="Async runs"
+      error={@errors["async"]}
+      error_id="settings-error-async"
+      data-section="async"
+    >
+      <:help_links><.help_link topic={:settings_async} /></:help_links>
+      <:description>
+        The cap on the runs the tenant's Async steps start. An empty field saves the default.
+      </:description>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2">
+        <.setting_row
+          field="max_async_runs"
+          changed={@changed}
+          label="Async runs in flight per node"
+          for="tenant-settings-max-async-runs"
+          default={format_integer(@defaults.max_async_runs)}
+        >
+          <input
+            type="number"
+            id="tenant-settings-max-async-runs"
+            name="form[max_async_runs]"
+            value={@form_data["max_async_runs"]}
+            placeholder={format_integer(@defaults.max_async_runs)}
+            min="0"
+            max="10000"
+            class="alternera-input w-full"
+          />
+          <:help>
+            The most runs the tenant's Async steps may have in flight at once on one node; 0 starts none.
+          </:help>
+          <:more>
+            <p>
+              A step that finds none free fails with async_full, or is skipped when its If no run slot is free is Skip. A run holds its slot until it ends or its run timeout passes, so a target that hangs fills the slots. Each node counts its own runs: a tenant on three nodes can have three times as many in flight.
+            </p>
+          </:more>
+        </.setting_row>
+      </div>
+    </.settings_section>
+
     <%!-- ───────────────────────── Storage ───────────────────────── --%>
     <.settings_section
       :if={"file_storage" in @sections}

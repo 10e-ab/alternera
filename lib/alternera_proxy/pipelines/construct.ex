@@ -3,17 +3,19 @@ defmodule AlterneraProxy.Pipelines.Construct do
   A pipeline construct: a node of the pipeline language that runs as a
   step but is no plugin. The runner runs it itself (`Pipelines.Runner`), so
   it has no `call/3`, and `Plugin.CallAdapter` is never
-  asked about it. The five are in `Pipelines.Constructs`:
+  asked about it. The six are in `Pipelines.Constructs`:
 
     * Call and For each, which run another pipeline (`call_pipeline`,
       `for_each` in the runner);
+    * Async, which starts another pipeline in an exchange of its own
+      (`async_start` in the runner, `Pipelines.AsyncRun`);
     * Close, which gives back what a holding step in Before holds
       (`released/3` in the runner);
     * Continue and Upstream, the pivots, which `Runner.Prepare` takes out
       of the Implementation before anything is prepared (`Pipelines.Flow`).
 
   Call and Close are stored as `%{"plugin" => id, "settings" => …}`, as a
-  plugin step is; For each, Continue and Upstream as nodes of their own
+  plugin step is; For each, Async, Continue and Upstream as nodes of their own
   type, `%{"type" => id, …}` (`Pipelines.Node.typed_steps/0`; the pivots
   with no settings), which `Node.step_kind/1` reads alike. A construct's id
   is never a plugin's (`Pipelines.StepKinds`). What the

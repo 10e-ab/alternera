@@ -1287,10 +1287,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  defp list_side(list) do
-    side = section_side(list)
-    if String.contains?(list <> "/", "/each/"), do: EditorTree.inline_side(side), else: side
-  end
+  defp list_side(list), do: EditorTree.path_side(list, section_side(list))
 
   defp section_side("before" <> _rest), do: "request"
   defp section_side("implementation" <> _rest), do: "answer"
@@ -1399,8 +1396,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   defp lane(node, id, "catch:" <> n), do: part(node["catches"], n, id, "catches")
   defp lane(node, id, "otherwise"), do: {:ok, List.wrap(node["otherwise"]), "#{id}/otherwise"}
 
-  defp lane(node, id, lane) when lane in ["try", "cache", "throttle", "circuit_breaker", "each"],
-    do: {:ok, List.wrap(node["steps"]), "#{id}/steps"}
+  defp lane(node, id, lane)
+       when lane in ["try", "cache", "throttle", "circuit_breaker", "each", "async"],
+       do: {:ok, List.wrap(node["steps"]), "#{id}/steps"}
 
   defp lane(_node, _id, _lane), do: :error
 

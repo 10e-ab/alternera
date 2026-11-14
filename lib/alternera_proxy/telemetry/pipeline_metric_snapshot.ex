@@ -5,7 +5,9 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
   steps' own time on the request and the response side, their
   reductions per exchange (`Plugin.Provisional.Reductions`), and its steps
   that ran past their timeouts (`step_timeouts`: killed by
-  `Pipelines.StepWatchdog`, or stopped at the timeout by the step itself).
+  `Pipelines.StepWatchdog`, or stopped at the timeout by the step itself),
+  and the runs its Async steps started, or did not for want of a free slot
+  (`async_started`, `async_refused`, `async_skipped`).
   Written by
   `Telemetry.PerformanceMetrics` at each flush, one row per pipeline that
   applied or had an execution written in the interval, beside the tenant's
@@ -69,7 +71,10 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
         :response_p95,
         :reductions_avg,
         :reductions_p95,
-        :step_timeouts
+        :step_timeouts,
+        :async_started,
+        :async_refused,
+        :async_skipped
       ]
     end
 
@@ -252,6 +257,30 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
       public? true
 
       description "Steps past their timeouts: step_id, plugin, phase, stopped_by, count"
+    end
+
+    attribute :async_started, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Runs its Async steps started"
+    end
+
+    attribute :async_refused, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Async steps that found no slot free and failed (async_full)"
+    end
+
+    attribute :async_skipped, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+      description "Async steps that found no slot free and were skipped (when_full: skip)"
     end
 
     timestamps()

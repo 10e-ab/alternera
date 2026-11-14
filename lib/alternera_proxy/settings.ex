@@ -585,6 +585,17 @@ defmodule AlterneraProxy.Settings do
   end
 
   @doc """
+  The most runs `tenant_id`'s Async steps may have in flight at once on
+  this node (`Pipelines.AsyncRuns`): the tenant's `max_async_runs`, else
+  the default. A nil `tenant_id` yields the default.
+  """
+  @spec max_async_runs(binary() | nil) :: non_neg_integer()
+  def max_async_runs(nil), do: Defaults.max_async_runs()
+
+  def max_async_runs(tenant_id),
+    do: Map.get(get_settings(tenant_id), :max_async_runs) || Defaults.max_async_runs()
+
+  @doc """
   Get search_sort_row_threshold for a tenant: the largest result set the
   Search page sorts by a column other than Timestamp. Falls back to the
   global `sort_row_threshold` (default 100,000).

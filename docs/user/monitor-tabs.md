@@ -477,7 +477,10 @@ The cards, top to bottom:
   **Per pipeline** lists each pipeline that applied in the range: how
   many exchanges it **Matched**, how many of its executions **Failed**,
   how many times its steps ran past their timeout as **Timeouts** (its
-  tooltip splits them as below), its own steps' time as **Request avg**,
+  tooltip splits them as below), the runs its Async steps started as
+  **Async runs** and the Async steps that found no free slot as
+  **Async full** (its tooltip splits them into failed and skipped; see
+  [Async runs](tenant-settings.md#async-runs)), its own steps' time as **Request avg**,
   **Request p95**, **Response avg** and **Response p95**, its steps'
   **Reductions avg** and **Reductions p95** per exchange, and the
   **Executions** written for it.

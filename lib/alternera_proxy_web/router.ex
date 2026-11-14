@@ -458,6 +458,7 @@ defmodule AlterneraProxyWeb.Router do
         :update_tenant_monitor,
         :update_tenant_store,
         :update_tenant_schedules,
+        :update_tenant_async,
         # Certificate tools
         :list_tenant_certificates,
         :get_tenant_certificate,

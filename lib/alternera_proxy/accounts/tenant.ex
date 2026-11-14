@@ -211,6 +211,10 @@ defmodule AlterneraProxy.Accounts.Tenant do
   # (`Pipelines.Schedules.Validate`).
   @schedule_fields [:max_scheduled_runs]
 
+  # Async steps: the cap on a tenant's async runs in flight on one node
+  # (`Pipelines.AsyncRuns`).
+  @async_fields [:max_async_runs]
+
   # Feature 026: reverse-proxy gating layer 3 (tenant-level enable switch) +
   # per-tenant site cap. `reverse_proxy_enabled` additionally requires the
   # `:reverse_proxy` licensed feature to be flipped true->true — enforced in
@@ -263,6 +267,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
                             @connection_quota_fields ++
                             @store_fields ++
                             @schedule_fields ++
+                            @async_fields ++
                             @testing_fields ++
                             @tree_view_fields ++
                             @reverse_proxy_fields
@@ -515,6 +520,12 @@ defmodule AlterneraProxy.Accounts.Tenant do
       accept @schedule_fields
       require_atomic? false
       description "Update the pipeline schedules limit"
+    end
+
+    update :update_async do
+      accept @async_fields
+      require_atomic? false
+      description "Update the async runs limit"
     end
 
     update :update_testing do
@@ -1617,6 +1628,15 @@ defmodule AlterneraProxy.Accounts.Tenant do
       description "Most scheduled pipeline runs this tenant may have in flight at once: the sum of max_parallel over its enabled schedules. Checked when a schedule is saved or enabled, so lowering it leaves running schedules running. Default 20."
     end
 
+    attribute :max_async_runs, :integer do
+      allow_nil? false
+      default 50
+      public? true
+      constraints min: 0, max: 10_000
+
+      description "Most runs the tenant's Async steps may have in flight at once on one node; a step that finds none free fails with async_full, or is skipped when its when_full is skip. 0 starts none. Default 50."
+    end
+
     # Connection quota settings
     attribute :max_concurrent_connections, :integer do
       description "Maximum concurrent proxy connections for this tenant (empty = unlimited, minimum 1)"
@@ -2143,6 +2163,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       {:connection_quota, :update_connection_quota, @connection_quota_fields},
       {:store, :update_store, @store_fields},
       {:schedules, :update_schedules, @schedule_fields},
+      {:async, :update_async, @async_fields},
       {:testing, :update_testing, @testing_fields},
       {:tree_views, :update_tree_views, @tree_view_fields},
       {:reverse_proxy, :update_reverse_proxy, @reverse_proxy_fields}

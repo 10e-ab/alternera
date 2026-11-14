@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepAnalysis
@@ -627,17 +628,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     SharedNames.for_plugin(elsewhere, node.plugin, here)
   end
 
+  # What the step's form lists, read once: the pipelines a Call, For each
+  # or Async may run, and the proxy users a Request or Async may act as.
   defp load_plugin_lists(socket) do
-    case socket.assigns.node.plugin do
-      plugin when plugin in ["call", "for_each"] and is_nil(socket.assigns.call_targets) ->
-        assign(socket, :call_targets, call_targets(socket.assigns))
+    plugin = socket.assigns.node.plugin
 
-      "request" when is_nil(socket.assigns.proxy_users) ->
-        assign(socket, :proxy_users, ProxyUser.granted_proxy_users(socket.assigns.flow.tenant_id))
-
-      _other ->
-        socket
-    end
+    socket
+    |> then(fn socket ->
+      if plugin in Node.pipeline_steps() and is_nil(socket.assigns.call_targets),
+        do: assign(socket, :call_targets, call_targets(socket.assigns)),
+        else: socket
+    end)
+    |> then(fn socket ->
+      if plugin in ["request", "async"] and is_nil(socket.assigns.proxy_users),
+        do:
+          assign(
+            socket,
+            :proxy_users,
+            ProxyUser.granted_proxy_users(socket.assigns.flow.tenant_id)
+          ),
+        else: socket
+    end)
   end
 
   defp call_targets(%{flow: flow, current_user: user, node: node}) do

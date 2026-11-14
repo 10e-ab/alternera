@@ -126,6 +126,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     settings_monitor: {"tenant-settings", "monitor-and-search"},
     settings_store: {"tenant-settings", "store-and-cache"},
     settings_schedules: {"tenant-settings", "pipeline-schedules"},
+    settings_async: {"tenant-settings", "async-runs"},
     settings_connection_quota: {"tenant-settings", "connection-quota"},
     settings_testing: {"tenant-settings", "testing"},
     settings_tree_views: {"tenant-settings", "tree-views"},

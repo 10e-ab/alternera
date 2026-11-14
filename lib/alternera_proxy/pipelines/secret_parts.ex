@@ -148,6 +148,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
               "rate_limit",
               "circuit_breaker",
               "close",
+              "async",
               "continue",
               "upstream",
               "store"
@@ -194,6 +195,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
               "rate_limit",
               "circuit_breaker",
               "close",
+              "async",
               "continue",
               "upstream"
             ],

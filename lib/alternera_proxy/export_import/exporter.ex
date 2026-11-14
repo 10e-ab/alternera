@@ -354,6 +354,14 @@ defmodule AlterneraProxy.ExportImport.Exporter do
        when plugin in ["call", "for_each"],
        do: put_name(settings, "pipeline_name", Map.get(names.pipelines, id))
 
+  # An Async step names the pipeline it starts and may name the proxy user
+  # its run is made as.
+  defp with_names("async", settings, names) do
+    settings
+    |> put_name("pipeline_name", Map.get(names.pipelines, settings["pipeline_id"]))
+    |> put_name("proxy_user_name", Map.get(names.users, settings["proxy_user_id"]))
+  end
+
   defp with_names(plugin, %{"proxy_user_id" => id} = settings, names) do
     if plugin in names.user_plugins,
       do: put_name(settings, "proxy_user_name", Map.get(names.users, id)),
@@ -393,6 +401,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       |> Enum.flat_map(fn
         %{"plugin" => plugin, "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
           if plugin in plugins, do: [id], else: []
+
+        %{"type" => "async", "settings" => %{"proxy_user_id" => id}} when is_binary(id) ->
+          [id]
 
         _ ->
           []
@@ -594,6 +605,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         "cache_wait_ms" => tenant.cache_wait_ms
       },
       "schedules" => %{"max_scheduled_runs" => tenant.max_scheduled_runs},
+      "async" => %{"max_async_runs" => tenant.max_async_runs},
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections
       },

@@ -1042,13 +1042,13 @@ generated `reference-plugins` page lists `shipped/0`, so it never
 documents one.
 
 [[pipeline-constructs]]
-The pipeline constructs are not in the registry. Call, For each, Close,
-Continue and Upstream are stored as steps (Call and Close as
-`"plugin" => "call"` with `settings`, For each, Continue and Upstream
+The pipeline constructs are not in the registry. Call, For each, Async,
+Close, Continue and Upstream are stored as steps (Call and Close as
+`"plugin" => "call"` with `settings`, For each, Async, Continue and Upstream
 under their `"type"`, `Node.step_kind/1` reading either), but they are nodes of the pipeline language that
 the runner runs itself: `Pipelines.Constructs` lists them
-(`Constructs.Call`, `Constructs.ForEach`, `Constructs.Close`,
-`Constructs.Continue`, `Constructs.Upstream`), and each is a
+(`Constructs.Call`, `Constructs.ForEach`, `Constructs.Async`,
+`Constructs.Close`, `Constructs.Continue`, `Constructs.Upstream`), and each is a
 `Pipelines.Construct`, a behaviour of its own with no `call/3`. A construct answers the descriptive callbacks under the
 plugin contract's names (`init/1`, `describe/1`, `raises/1`, `editor/0`,
 `sides/0`, `outputs/0`, `settings_schema/0`, `exchange_templates/1`,
@@ -1059,7 +1059,7 @@ plugin contract's names (`init/1`, `describe/1`, `raises/1`, `editor/0`,
 what a surface that describes any step reads: `fetch/1` finds a
 construct, then a plugin; `all/0`, `available/0`, `shipped/0` and
 `documented/0` are the registry's lists with each construct placed where
-it stood when it was a plugin (Call and For each after Fail, Close after
+it stood when it was a plugin (Call, For each and Async after Fail, Close after
 Response cache, Continue and Upstream after Request); `meta/1`,
 `licensed?/1` (a construct always is), `source/1`, `init/2`, `phases/1`,
 `extras/2`, `requirements/3`, `flag/4` and `streams/2` answer for either,
@@ -2775,7 +2775,7 @@ sees them: ids stay unique across the pipeline, and store, secret, export and
 import walks work unchanged. `Runner.with_inline_callee/4` prepares them as a
 pipeline at `opts.callee`, on the step's side, which `callee/3` finds first, so
 an iteration runs them as any callee. Scope is kept by the checks, not the
-walks: `Node.without_inline/1` and `Node.inline_loops/1` split the tree, and
+walks: `Node.without_inline/1` and `Node.inline_scopes/1` split the tree, and
 `FlowCheck` checks variables, step outputs and path values of the pipeline and
 of each loop apart, with the inputs a loop's steps read held to `item`, `index`
 and its own rows. `CallInputs.refs/1` leaves the steps inside out, as their
@@ -2795,6 +2795,158 @@ box inside shows the first 20 iterations and any failure among them.
 a discard deletes it through `LoopOrphans.clear/2` (`Session.discard/2`, or
 `Sessions.discard/2` for a draft with no session) while it is unchanged and
 nothing stored calls it.
+
+[[async-steps]]
+===== Async steps
+
+An `async` step (`Constructs.Async`, a typed node with `"settings"` and,
+when it runs steps of its own, `"steps"`) starts the pipeline it names, or
+those steps, in an exchange of its own and goes on without waiting for it
+(`docs/ASYNC_SCOPE_DESIGN.md`).
+`Runner.async_start/3` runs in the step's one phase, picked as a For
+each's is (`requirements/1`: the head phase of its side, or its body
+phase when an input reads that body). It resolves the inputs
+(`callee_inputs/3`, `CallInputs.check_size/2`) and reads a spooled body
+input into memory (`CallInputs.read_bodies/1`), since the run outlives
+the exchange; finds the callee as a Call step does (`callee/3`, else
+`not_found`); and takes the exchange's call fields
+(`OutboundCall.context_fields/1`: tenant, parent exchange, trace, secret
+token, the signed-in caller, the call depth plus one). It then asks
+`Pipelines.AsyncRuns` to start the run. The step's outcome is
+`:started`, its summary the callee (`inline: true` for its own steps)
+and the run's `exchange_id`, which is
+also its one output; its own time is charged as any step's and the run
+is charged to no budget of the exchange.
+
+In a dry run (a pipeline test, the preview) nothing starts:
+`async_in_place/3` runs the callee at the step, as a For each runs an
+iteration (`call_pipeline/3` with the call's `call_seq` `#async` and
+`iteration?`, so the phase-free steps run in its one phase). The frame it
+runs in is in the `:request` head phase whatever the step's side, with a
+request of its own (`async_request/2`: a GET of `AsyncRun.url/2` with no
+headers and no body, from `AsyncRun.client_ip/0`, signed in by the
+`pipeline` method as the run's proxy user, as `ForwardCall` signs in a
+live run; nothing of the starting request's client or sign-in comes
+along), so the callee's request-side head steps run, an inline scope's
+all of them, and a called pipeline's After and body steps do not.
+Afterwards the step's own message, phase and last value come back and the
+call's scope is cleared from the exchange (`async_done/3`), so what the
+callee did to the message is dropped. The step is `:started` with
+`dry_run: true` in its summary, the callee's outcomes as its `calls` and
+a minted `exchange_id`; a failure inside goes into the summary as
+`run_error` and does not fail the step. Neither a proxy user nor a slot
+is needed. A test's call stub reaches a Request step inside an inline
+scope because `ApiActions.output_from_call/5` looks for the step's
+prepared settings among the inline callees' steps too
+(`with_inline_steps/1`).
+
+The run is made as the step's `proxy_user_id`, a user granted to
+pipelines (`ValidateSections` refuses another on save, as for a Request
+step, and `ForwardCall` checks the grant when the run is made), or, when
+the step names none, as the proxy user the exchange signed in as. The
+runner reads that one from `ex.request.auth_info`, the request as the
+door gave it to `exchange/1`, never from the message a step returned; an
+exchange with none fails the step with `no_proxy_user`. That run carries
+`as_own_user: true`, and `ForwardCall.granted_user/1` then takes the user
+with `ProxyUser.fetch_active_proxy_user/2`: active, of the tenant, the
+tenant enabled, no grant. Only `AsyncRun` sets the flag;
+`OutboundCall.request/3`, which every plugin's call goes through, builds
+its call map itself and never carries it.
+
+`AsyncRuns` is one process per node (one of the pipelines' service
+children). `start/4` counts the tenant's runs in flight against
+`tenant_cap/1` (the tenant's `max_async_runs` setting through
+`Settings.max_async_runs/1`, default 50; `config :alternera_proxy,
+:max_async_runs` overrides it for every tenant, which the tests use) and
+the step's (keyed by pipeline and step id) against its `max_parallel`,
+starts the task under `AlterneraProxy.TaskSupervisor` with `$callers` set
+to the exchange's process, and links and monitors it: the slot comes back
+on the task's `:DOWN`, however it ended. `AsyncRuns` traps exits, so a
+run's crash reaches it only as an `:EXIT` it ignores, while its own crash
+kills the runs in flight: a restarted counter starts from no runs because
+there are none, never from counts it lost while the runs went on. Counting
+and starting happen in that one process, so two steps never take the last
+slot together. With no
+slot the step fails `async_full` (`when_full: fail`, the default) or is
+recorded `:skipped` with that reason (`skip`). The counts are per node.
+
+The task runs `AsyncRun.run/1`, which is a schedule's run made from a
+step: `CallHarness.async_caller/3` wraps the callee in a caller of one
+Call step that passes the resolved values (`input_values`, bound to the
+callee's parameters in the run) and a Respond that answers with the
+result, and the forward call module gets it as the call's `:candidates`
+with the URL `http://async.alternera/<pipeline>/<step>` (the pipeline
+and step that started it, `AsyncRun.url/2`), which is never matched or
+dialed. The call's `timeout_ms` is the step's `run_timeout_ms` (default
+10,000, at most 600,000), so `ForwardCall`'s handler deadline applies to
+the run's steps. `record_runs: false`, or a parent that is not recorded,
+sends `record_exchange: false`. The answer is released unread; a status
+of 400 or more or an error is logged as a warning naming the run, the
+step and the pipeline, and is the run's own exchange's failure, never the
+step's.
+
+An `async` that holds its own nodes is an inline scope, as a `for_each`
+is (`Node.inline_scope?/1`): the nodes are in `"steps"` beside the
+settings, with no `pipeline_id`, under the path segment `async`
+(`Node.inline_segment/1`), so the walks, the id check, export and import
+see them, and `FlowCheck` holds their variables, step outputs, path values
+and inputs to the scope with the loop's checks (no `item` or `index`
+here). The preparation that makes a loop's callee
+(`Runner.Prepare`'s `with_inline_callee`) makes the scope's, with one
+difference: the nodes run on the run's own request, so they are prepared
+as request steps (`direction` `request`, `flow.request` and
+`call.request`) wherever the step stands, After and On error included,
+and `FlowCheck` checks them on the request side. The callee carries the
+holding pipeline's id and name, so the harness and the run's exchange are
+that pipeline's, and the URL names it. `Step.normalize/1` keeps an
+`async`'s `"steps"` and the editing draft's `"parked_steps"` as it keeps a
+`for_each`'s.
+
+The editor treats both kinds as one scope. `Editing.Document`'s
+`@scopes` (`for_each`, `async`) parks the steps when the step is pointed
+at a pipeline and brings them back when it holds steps again
+(`put_step_settings`, `hold_steps`), refuses a node that holds steps and
+a `pipeline_id` together (`check_inline_steps/1`), and `to_stored`
+drops parked steps. In the list the scope's steps are the list
+`<key>/async` (`EditorTree.scope_key/1`, `scope_segment/1`); in the flow
+the lane is a lane of its own (`FlowEditing`, `ExchangePairs`). Which
+kinds are scopes, and the side their steps run on, is
+`Node.inline_scope_kinds/0` and `Node.inline_side/2`, which `FlowCheck`,
+`Runner.Prepare`, `Editing.Document`, `PipelineText` and the editor
+(`EditorTree.scope_side/2`, `path_side/2`) all ask: an Async's steps are
+request steps in the editor too, wherever the step stands. `LoopPipeline`
+makes a private pipeline of them for **Make it a
+pipeline**, named `Async <id>`. The form is the Call editor's
+(`Plugins.CallEditor`) with the Async fields; it stores only what
+differs from the defaults.
+
+A live run's steps are not in the exchange that started it: that one
+records the step `:started` with `inline: true` and the run's
+`exchange_id`, and the run's exchange records an execution of the
+pipeline that holds the step whose `CallHarness.step_id/0` step holds
+them as its `calls`, at their stored paths (`<async path>/async/…`). The
+flow's As recorded reads them back onto the step's entry
+(`Pipelines.AsyncRunSteps.attach/3`, called from `FlowState`'s
+`read_exchange`), so a live and a dry run read the same. It reads at most
+`AsyncRunSteps.max_runs/0` (20) runs per exchange in one query, by their
+exchange ids from the oldest run's id floor
+(`TrafficQuery.id_floor_for/1`). A run's exchange id is minted for it, so
+no pipeline filter is needed, and an Async inside a pipeline another step
+called, recorded under that pipeline, is found the same way. It leaves
+alone a step that already
+holds calls, a run not recorded (`recorded: false` in the summary, put
+by `Runner`'s `unrecorded/2` when `record_runs` is false), a dry run, a
+skipped step and a step that started another pipeline; a run not found
+leaves the step as recorded, and a failed read is logged. In a
+pipeline's executions the step's row links to the run's exchange
+(`PipelineExecutionComponents`' `run_exchange_id/2`), except a dry run's
+or an unrecorded one. The run's execution is not a called row, so it is
+listed among the pipeline's executions beside the starting one.
+
+Each start, and each step that finds no slot, emits
+`[:alternera_proxy, :pipelines, :async]` (`Runner`'s `async_counted/2`)
+for the pipeline metrics' `async_started`, `async_refused` and
+`async_skipped` (<<observability>>).
 
 [[request-steps]]
 ==== Request steps and the forward side

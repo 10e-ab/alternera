@@ -118,7 +118,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:release_candidate) => boolean(),
           optional(:depth) => non_neg_integer(),
           optional(:record_exchange) => boolean(),
-          optional(:candidates) => [map()]
+          optional(:candidates) => [map()],
+          optional(:as_own_user) => boolean()
         }
 
   @type response :: %{
@@ -380,6 +381,26 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
   # A plugin's call acts as no proxy user.
   defp granted_user(%{upstream: %{plugin: plugin}}), do: {:ok, {:plugin, plugin}}
+
+  # A run of an Async step made as the user its exchange signed in as
+  # (`Pipelines.AsyncRun`): that user needs no grant, since the pipeline
+  # chooses nobody to act as. Only code sets `:as_own_user`, with the id
+  # read from the exchange; a plugin's call never carries it
+  # (`Pipelines.OutboundCall.request/3` builds its own).
+  defp granted_user(%{as_own_user: true} = call) do
+    case ProxyUser.fetch_active_proxy_user(call.tenant_id, call.proxy_user_id) do
+      {:ok, user} ->
+        {:ok, user}
+
+      {:error, :not_found} ->
+        Logger.warning(
+          "[ForwardCall] proxy user #{inspect(call.proxy_user_id)} of tenant " <>
+            "#{call.tenant_id} is not an active user of the tenant"
+        )
+
+        {:error, "not_found", "the proxy user is not an active user of the tenant"}
+    end
+  end
 
   # A grant removed after the step was saved fails the call (FR-045a).
   defp granted_user(call) do
