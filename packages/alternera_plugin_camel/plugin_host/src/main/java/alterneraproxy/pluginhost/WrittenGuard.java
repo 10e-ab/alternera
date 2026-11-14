@@ -197,15 +197,21 @@ final class WrittenGuard {
 
     /** The checks on the text, before Camel reads it: size, placeholders, structure. */
     static void text(String text, Map<String, String> values, Rules rules) throws Refused {
-        int bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        if (bytes > rules.maxBytes()) {
-            throw new Refused("the routes are " + bytes + " bytes, over this host's " + rules.maxBytes());
-        }
+        size(text, rules);
         placeholders(text, values);
         structure(text);
     }
 
-    private static void placeholders(String text, Map<String, String> values) throws Refused {
+    /** The size limit, {@code max_bytes}. */
+    static void size(String text, Rules rules) throws Refused {
+        int bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes > rules.maxBytes()) {
+            throw new Refused("the routes are " + bytes + " bytes, over this host's " + rules.maxBytes());
+        }
+    }
+
+    /** The {@code {{…}}} placeholders: the step's values only. */
+    static void placeholders(String text, Map<String, String> values) throws Refused {
         if (text.contains("$simple{")) {
             Position at = position(text, text.indexOf("$simple{"));
             throw new Refused("$simple{…} is not allowed in a written route", at.line, at.column);
@@ -239,7 +245,8 @@ final class WrittenGuard {
 
     // snakeyaml-engine builds plain maps and lists, never a class of the
     // document's choosing; aliases are capped by its defaults.
-    private static void structure(String text) throws Refused {
+    /** What the text may hold besides route: entries (no beans, templates, rests …). */
+    static void structure(String text) throws Refused {
         Object document;
         try {
             document = new Load(LoadSettings.builder().setLabel("routes").build()).loadFromString(text);

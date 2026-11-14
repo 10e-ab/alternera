@@ -202,23 +202,37 @@ final class WrittenRoutes {
         answer.put("inputs", Map.of());
         answer.put("diagnostics", diagnostics);
 
-        // A text the guard refuses (a {{placeholder}}, say) is still read
-        // when Camel can read it, so its routes and inputs show beside the
-        // error; a load error then says the same thing again and is left out.
-        // One over the size limit is not read at all.
+        // The size and structure checks stop the check: Camel must not read
+        // a text with beans: or the like, which loading would create. A
+        // refused {{placeholder}} does not: the text is still read, so its
+        // routes and inputs show beside the error.
+        // The placeholders come first, as a define checks them first, and
+        // are listed even when the structure stops the check, so fixing what
+        // the editor shows does not uncover a refusal it left out.
+        try {
+            WrittenGuard.size(text, rules);
+        } catch (WrittenGuard.Refused e) {
+            diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            return answer;
+        }
         boolean textRefused = false;
         try {
-            WrittenGuard.text(text, values, rules);
+            WrittenGuard.placeholders(text, values);
         } catch (WrittenGuard.Refused e) {
             diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
             textRefused = true;
-            if (text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > rules.maxBytes()) return answer;
+        }
+        try {
+            WrittenGuard.structure(text);
+        } catch (WrittenGuard.Refused e) {
+            diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            return answer;
         }
         List<RouteDefinition> routes;
         try {
             routes = load("check", text);
         } catch (WrittenGuard.Refused e) {
-            if (!textRefused) diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
+            diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
             return answer;
         }
 
@@ -346,22 +360,34 @@ final class WrittenRoutes {
         }
     }
 
+    // A step's own id under the hash. Not setId: a choice's setId gives the
+    // id to its last when or otherwise and keeps its own, which then
+    // clashes with the same id in a host route.
+    private static void rename(String hash, org.apache.camel.model.OptionalIdentifiedDefinition<?> node) {
+        if (!node.hasCustomIdAssigned()) return;
+        node.setGeneratedId(hash + "." + node.getId());
+        node.setCustomId(true);
+    }
+
     // Step ids under the hash, and a direct: call of the document's own
     // route to its hashed input.
     private static void prefix(String hash, List<ProcessorDefinition<?>> nodes, List<String> names) {
         if (nodes == null) return;
         for (ProcessorDefinition<?> node : nodes) {
-            if (node.hasCustomIdAssigned()) node.setId(hash + "." + node.getId());
+            rename(hash, node);
             if (node instanceof ToDefinition to) {
                 String target = RouteInputs.direct(to.getUri());
                 if (target != null && names.contains(target)) to.setUri("direct:" + hash + "." + target);
             }
             if (node instanceof org.apache.camel.model.ChoiceDefinition choice) {
                 for (var when : choice.getWhenClauses()) {
-                    if (when.hasCustomIdAssigned()) when.setId(hash + "." + when.getId());
+                    rename(hash, when);
                     prefix(hash, when.getOutputs(), names);
                 }
-                if (choice.getOtherwise() != null) prefix(hash, choice.getOtherwise().getOutputs(), names);
+                if (choice.getOtherwise() != null) {
+                    rename(hash, choice.getOtherwise());
+                    prefix(hash, choice.getOtherwise().getOutputs(), names);
+                }
             } else {
                 prefix(hash, node.getOutputs(), names);
             }

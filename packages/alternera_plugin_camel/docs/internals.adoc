@@ -120,7 +120,9 @@ an image yet.
 `WrittenRoutes.define` checks the document (`WrittenGuard`, below), loads
 it from text (`ResourceHelper.fromString`), and adds its routes under
 names of the hash: route ids `<hash>.<name>`, inputs `direct:<hash>.<name>`,
-a step's own id `<hash>.<id>`, a `to: direct:<name>` of one of the
+a step's own id `<hash>.<id>` (a when's and an otherwise's too; set with
+`setGeneratedId`, since a choice's `setId` passes the id on to its last
+when or otherwise and keeps its own), a `to: direct:<name>` of one of the
 document's routes rewritten to that route's input, a `direct:` call of a
 listed host route left as written. The routes are in the group
 `alternera.written`, which the catalogue leaves out, so written routes are
@@ -188,11 +190,10 @@ and column:
 A define refuses at the first problem. A `check`
 (`WrittenRoutes.check`, <<plugin-hosts-definitions>>) runs the same
 checks on a document it neither keeps nor runs, under the read lock,
-and lists every problem. The text and structure checks still stop at
-their first; a text they refuse (a `{{…}}` placeholder, say) is still
-read when Camel can read it, so its routes and inputs are answered with
-the error, and a load error that then repeats it is left out (one over
-`max_bytes` is not read). The model's checks are collected (`WrittenGuard.modelFindings` and `componentFindings`), one
+and lists every problem. The size and structure checks stop it at their
+first, before Camel reads the text, since loading a `beans:` section
+would create the beans. A refused `{{…}}` placeholder does not: the text
+is still read, so its routes and inputs are answered beside the error. The model's checks are collected (`WrittenGuard.modelFindings` and `componentFindings`), one
 per step, the steps under a refused step left out, each with the line
 Camel read the step from (its `LineNumberAware` line, which the YAML
 loader sets whether or not source locations are on). It warns, too,

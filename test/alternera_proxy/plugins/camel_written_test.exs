@@ -371,6 +371,103 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
                Step.check(Camel.step(), settings(text), "tenant-1")
     end
 
+    test "a document with beans is refused before Camel reads it, its placeholders listed too" do
+      text = """
+      - beans:
+          - name: probe
+            type: java.util.ArrayList
+            properties:
+              initialCapacity: "{{mssql.password}}"
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - log: hi
+      """
+
+      assert {:ok, %{"diagnostics" => diagnostics, "routes" => [], "inputs" => inputs}} =
+               check(text)
+
+      assert [placeholder, beans] = Enum.map(diagnostics, & &1["message"])
+      assert placeholder =~ "{{mssql.password}} is not a variable"
+      assert beans =~ "route: entries only, not beans"
+      assert inputs == %{}
+    end
+
+    # Camel reads a document whose placeholders the guard refused, for its
+    # routes and inputs. It resolves no placeholder while it reads, so the
+    # host's own property values never come back; this keeps it so.
+    test "a refused placeholder's value never comes back from a check", %{tmp_dir: tmp_dir} do
+      properties = Path.join(tmp_dir, "host.properties")
+      File.write!(properties, "host.secret=SECRET-4242\n")
+
+      entry = %{
+        name: "camel-props",
+        size: 1,
+        root: @root,
+        routes: [@routes],
+        properties: "file:" <> properties,
+        log_path: Path.join(tmp_dir, "props.log"),
+        tenants: ["tenant-1"],
+        written_routes: %{components: ["log"]}
+      }
+
+      Application.put_env(
+        :alternera_plugin_camel,
+        :hosts,
+        Application.get_env(:alternera_plugin_camel, :hosts) ++ [entry]
+      )
+
+      start_supervised!(PluginHosts.pool_child(Camel, entry))
+
+      assert wait_until(fn ->
+               match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-props"))
+             end)
+
+      text = """
+      - route:
+          id: "r{{host.secret}}"
+          description: "d{{host.secret}}"
+          from:
+            uri: "direct:x{{host.secret}}"
+            steps:
+              - setBody:
+                  simple: "${body[{{host.secret}}]}"
+              - to: "log:{{host.secret}}"
+      """
+
+      for entry <- ["main", "x{{host.secret}}", nil] do
+        assert {:ok, %{"diagnostics" => [_ | _]} = checked} =
+                 PluginHosts.check(Camel, "camel-props", "tenant-1", text, entry)
+
+        refute JSON.encode!(checked) =~ "SECRET-4242"
+      end
+    end
+
+    test "a choice's own id goes under the hash, so two documents may share it" do
+      document = fn word ->
+        route("""
+        - choice:
+            id: found
+            when:
+              - simple: "${body} == null"
+                steps:
+                  - log: none
+            otherwise:
+              id: other
+              steps:
+                - setBody:
+                    constant: #{word}
+        """)
+      end
+
+      assert {:ok, %{"diagnostics" => []}} = check(document.("one"))
+
+      for word <- ["one", "two"] do
+        assert %Result{status: :cont, error: nil} = run(settings(document.(word)))
+      end
+    end
+
     test "a route that does not start at direct: is named by where it starts" do
       text =
         "- route:\n    from:\n      uri: timer:x\n      steps:\n        - process:\n            ref: a\n"
