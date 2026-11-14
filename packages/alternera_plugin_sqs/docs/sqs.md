@@ -52,7 +52,11 @@ The calls go out as the **Proxy user** (`proxy_user_id`): one of the
 tenant's, active, with **Pipelines may act as this user** granted, as for
 a [Request](plugin-request.md#the-call-goes-through-the-forward-side)
 step. Each call is an exchange of its own, recorded under the step's
-exchange, its `Authorization` header shown as `[REDACTED]`. The signature
+exchange, its `Authorization` header shown as `[REDACTED]`. Its JSON body
+is recorded as sent, the message body of a send or the messages a
+receive brought included; only a credential field (such as `password`
+or `access_token`) is masked, and the tenant's own
+[redaction](recording.md#redaction) applies on top. The signature
 covers the call's `Content-Type`, `Host`, `X-Amz-Date` and
 `X-Amz-Target` headers and its body, so a forward pipeline of that proxy
 user that changes any of them makes SQS refuse the call with `403`, as
