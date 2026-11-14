@@ -2431,10 +2431,15 @@ execution, and `ForwardCall` returns the failure before it would kill the
 handler. The Request step gives its calls less than its own time for
 the same reason: they end `Request.call_reserve_ms/1` (a tenth of the
 step's time left, at most 500 ms) before it, so the runner does not stop
-the step's task, and the handler linked to it, mid-call. The wait for
-the called side's upstream is not bounded this way: a call that runs out
-of time there still ends with the handler killed, its exchange row
-possibly incomplete.
+the step's task, and the handler linked to it, mid-call. The H1
+forwarder's wait for the called side's upstream is bounded by the same
+deadline: `response_recv_timeout/1` takes the least of the read timeout
+and the time left to `call_deadline`, so an upstream slower than the call
+is answered 504 on the called side, recorded with its execution, and
+reported before the caller stops the handler. Without that bound the
+handler was killed while it waited and no exchange row was written,
+leaving the caller's step naming an exchange that did not exist. The
+H1-to-H2 bridge's waits still take the read timeout alone.
 
 The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of

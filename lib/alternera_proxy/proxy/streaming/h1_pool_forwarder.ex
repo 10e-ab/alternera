@@ -9643,7 +9643,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # (which would double-write on the inbound socket).
       failure_body =
         "Gateway timeout - upstream #{parsed.host}:#{parsed.port} did not " <>
-          "produce a response head within the read timeout"
+          "produce a response head #{head_wait_limit(state)}"
 
       case on_error_answer(
              state,
@@ -9662,6 +9662,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           send_error(state, 504, failure_body)
           {:close, {:close, state, 504}, conn}
       end
+    end
+  end
+
+  # Which limit ended the wait for a response head: the read timeout, or
+  # the deadline of the Request step's call this exchange is
+  # (`response_recv_timeout/1`). A wait the deadline cut ends at it, so
+  # nothing is left of it; one the read timeout ended leaves time.
+  defp head_wait_limit(state) do
+    case call_deadline(state) do
+      deadline when is_integer(deadline) ->
+        if deadline - System.monotonic_time(:millisecond) <= 0,
+          do: "before the deadline of the step that made this call",
+          else: "within the read timeout"
+
+      nil ->
+        "within the read timeout"
     end
   end
 
@@ -11028,7 +11044,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # `update_tenant_response_timeout` and waited the full 30s default,
   # so client-visible "504 Gateway Timeout" never fired before
   # upstream finally responded (test 504 expected → got 200).
-  defp response_recv_timeout(state), do: state.effective_read_timeout_ms
+  #
+  # A Request step's call (`Proxy.ForwardCall`) waits no longer than the
+  # time left to its deadline: past it the caller stops this handler, and
+  # an exchange still waiting for its upstream is never recorded (its
+  # caller's step names an exchange that does not exist). Ended here, the
+  # wait answers 504 like any read timeout, recorded with its execution,
+  # and the handler reports it before the caller gives up.
+  defp response_recv_timeout(state) do
+    case call_deadline(state) do
+      nil ->
+        state.effective_read_timeout_ms
+
+      deadline ->
+        left = max(deadline - System.monotonic_time(:millisecond), 0)
+        min(state.effective_read_timeout_ms, left)
+    end
+  end
 
   # Per-tenant H1 pool checkout timeout (`http1_pool_timeout_ms`); 5s default.
   defp tenant_pool_checkout_timeout_ms(nil), do: 5_000
