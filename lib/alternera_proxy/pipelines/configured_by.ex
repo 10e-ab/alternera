@@ -18,8 +18,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   done. So for a step that runs on the request head (`cut/2`: one in
   Before with no step on the request body at or before it) `for_plugin/4`
   leaves out the pipelines after this one, except a private pipeline and
-  one this pipeline calls: a call runs where its step is, and the values
-  its Configuration steps set reach the caller's later steps. The
+  one this pipeline calls, directly or through the pipelines it calls: a
+  call runs where its step is, and the values its Configuration steps set
+  reach the caller's later steps. The
   settings stay in the exchange, so every other step keeps them all.
   """
 
@@ -37,7 +38,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
           conditions: [map()],
           step: String.t() | nil,
           order: order() | nil,
-          private: boolean()
+          private: boolean(),
+          called_by: MapSet.t(String.t())
         }
 
   @typedoc "A pipeline's place in the cascade (`Pipelines.Nesting.order/1`)."
@@ -114,15 +116,20 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   What `pipelines` (stored, each with `id`, `name`, `host_pattern`,
   `enabled`, `conditions` and its sections) set, by plugin and key:
   `%{plugin_id => %{key => [entry]}}`, in the order of `pipelines`. A
-  disabled pipeline sets nothing.
+  disabled pipeline sets nothing. Each entry's `called_by` holds the ids
+  and names of the pipelines in `pipelines` that call its pipeline,
+  directly or through others, so that `for_plugin/4` keeps it for a
+  pipeline that calls any of them.
   """
   @spec by_plugin([map()]) :: %{String.t() => %{String.t() => [entry()]}}
   def by_plugin(pipelines) do
+    called_by = called_by(pipelines)
+
     pipelines
     |> Enum.filter(&(Map.get(&1, :enabled) != false))
     |> Enum.flat_map(fn pipeline ->
       for {plugin, key, step} <- in_lists(Flow.sections(pipeline)) do
-        {plugin, key, entry(pipeline, step)}
+        {plugin, key, entry(pipeline, step, called_by)}
       end
     end)
     |> Enum.reduce(%{}, fn {plugin, key, entry}, acc ->
@@ -180,18 +187,68 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   def for_plugin(_elsewhere, _plugin, _here, _cut), do: []
 
   # Whether an entry's pipeline may have run by then: any without a cut; a
-  # private one or one the pipeline calls, which runs where it is called;
-  # else one before the cut in the cascade.
+  # private one or one the pipeline calls, directly or through a pipeline
+  # it calls, which runs where it is called; else one before the cut in
+  # the cascade.
   defp ran_by?(_entry, nil), do: true
   defp ran_by?(%{order: nil}, _cut), do: true
   defp ran_by?(%{private: true}, _cut), do: true
 
   defp ran_by?(entry, %{order: order, calls: calls}) do
     entry.order < order or MapSet.member?(calls, to_string(entry.pipeline_id)) or
-      MapSet.member?(calls, to_string(entry.pipeline))
+      MapSet.member?(calls, to_string(entry.pipeline)) or
+      not MapSet.disjoint?(calls, entry.called_by)
   end
 
-  defp entry(pipeline, step) do
+  # By pipeline id, the ids and names (`Callers.targets/1`) of the pipelines
+  # that call it, directly or through others.
+  defp called_by(pipelines) do
+    pipelines = Enum.filter(pipelines, &(Map.get(&1, :id) != nil))
+
+    ids_by_target =
+      Enum.reduce(pipelines, %{}, fn pipeline, acc ->
+        id = to_string(pipeline.id)
+
+        Enum.reduce(Callers.targets(pipeline), acc, fn target, acc ->
+          Map.update(acc, target, [id], &[id | &1])
+        end)
+      end)
+
+    direct =
+      Enum.reduce(pipelines, %{}, fn caller, acc ->
+        caller_id = to_string(caller.id)
+
+        caller
+        |> Callers.call_targets()
+        |> Enum.flat_map(&Map.get(ids_by_target, &1, []))
+        |> Enum.reduce(acc, &Map.update(&2, &1, [caller_id], fn ids -> [caller_id | ids] end))
+      end)
+
+    targets = Map.new(pipelines, &{to_string(&1.id), Callers.targets(&1)})
+
+    Map.new(pipelines, fn pipeline ->
+      id = to_string(pipeline.id)
+
+      callers =
+        id
+        |> callers_reaching(direct, MapSet.new())
+        |> Enum.flat_map(&Map.get(targets, &1, []))
+
+      {id, MapSet.new(callers)}
+    end)
+  end
+
+  defp callers_reaching(id, direct, seen) do
+    direct
+    |> Map.get(id, [])
+    |> Enum.reduce(seen, fn caller, seen ->
+      if MapSet.member?(seen, caller),
+        do: seen,
+        else: callers_reaching(caller, direct, MapSet.put(seen, caller))
+    end)
+  end
+
+  defp entry(pipeline, step, called_by) do
     %{
       pipeline_id: pipeline |> Map.get(:id) |> then(&(&1 && to_string(&1))),
       pipeline: Map.get(pipeline, :name),
@@ -199,7 +256,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
       conditions: pipeline |> Map.get(:conditions) |> List.wrap() |> Enum.filter(&is_map/1),
       step: step,
       order: Nesting.order(pipeline),
-      private: Map.get(pipeline, :private) == true
+      private: Map.get(pipeline, :private) == true,
+      called_by: Map.get(called_by, pipeline |> Map.get(:id) |> to_string(), MapSet.new())
     }
   end
 
@@ -211,6 +269,7 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
       conditions: [],
       step: step,
       order: nil,
-      private: false
+      private: false,
+      called_by: MapSet.new()
     }
 end

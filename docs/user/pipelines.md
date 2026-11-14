@@ -2285,8 +2285,9 @@ that runs on the request head (no step before it in Before works on the
 request body), the list also leaves out the pipelines after this one in
 priority order: a pipeline inside this one runs its Before only once
 this one's request head is done, so its values reach only the steps
-that run later. A private pipeline and one this pipeline calls stay in
-the list, since they run where they are called. Priority and Name count
+that run later. A private pipeline and one this pipeline calls, directly
+or through a pipeline it calls, stay in the list, since they run where
+they are called. Priority and Name count
 as you are editing them. Which of them fills the
 setting depends on the request, so the list says where a value may come
 from, not which one applies. The other pipelines are read again every

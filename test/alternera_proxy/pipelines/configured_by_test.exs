@@ -10,6 +10,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
         extra
       )
 
+  defp call_by_id(target),
+    do: %{"id" => "call-" <> target, "plugin" => "call", "settings" => %{"pipeline_id" => target}}
+
   defp pipeline(id, name, steps, extra \\ %{}) do
     Map.merge(
       %{id: id, name: name, host_pattern: "#{name}.example.com", enabled: true, before: steps},
@@ -48,7 +51,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              conditions: [],
              step: "c1",
              order: {100, "api"},
-             private: false
+             private: false,
+             called_by: MapSet.new()
            }
 
     assert partner.pipeline == "partner"
@@ -77,7 +81,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              conditions: [],
              step: "mine",
              order: nil,
-             private: false
+             private: false,
+             called_by: MapSet.new()
            }
 
     assert own.pipeline_id == nil
@@ -141,6 +146,11 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
         }),
         pipeline("named", "by name", [config("named-config", %{"fail" => %{"detail" => "d"}})], %{
           priority: 95
+        }),
+        # Called through "via", which the edited pipeline may call.
+        pipeline("via", "via", [call_by_id("deep")], %{priority: 96}),
+        pipeline("deep", "deep", [config("deep-config", %{"fail" => %{"reason" => "r"}})], %{
+          priority: 97
         })
       ])
 
@@ -170,9 +180,15 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
 
     assert "detail" in keys.(ConfiguredBy.cut(true, Map.update!(edited, :before, &[script | &1])))
 
+    # A pipeline called through one this pipeline calls stays as well.
+    via = %{"id" => "via", "plugin" => "call", "settings" => %{"pipeline_id" => "via"}}
+
+    assert "reason" in keys.(ConfiguredBy.cut(true, Map.update!(edited, :before, &[via | &1])))
+    refute "reason" in keys.(ConfiguredBy.cut(true, edited))
+
     # Off the request head every pipeline may have run.
     assert keys.(ConfiguredBy.cut(false, edited)) ==
-             ["code", "detail", "error_target", "message", "status", "type"]
+             ["code", "detail", "error_target", "message", "reason", "status", "type"]
 
     assert ConfiguredBy.cut(false, edited) == nil
 
