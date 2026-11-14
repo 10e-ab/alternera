@@ -165,7 +165,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   @doc """
   `check/3`, with the warnings a write is accepted with: an
   Implementation of own steps that cannot produce a response
-  (data-model rule 10), unless `opts` says `private?: true`.
+  (data-model rule 10), unless `opts` says `private?: true`;
+  `callee_answers` (`Pipelines.CallAnswers.answering/1`) says which
+  callees answer for a Call step there, none without it.
   """
   @spec check_with_warnings(map(), map(), keyword()) ::
           {:ok, map(), [String.t()]} | {:error, errors()}
@@ -225,7 +227,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         assigned = Step.assign_flow_ids(normalized, stored)
 
         response_warnings =
-          if Keyword.get(opts, :private?, false), do: [], else: warnings(assigned)
+          if Keyword.get(opts, :private?, false),
+            do: [],
+            else: warnings(assigned, Keyword.get(opts, :callee_answers, fn _id -> false end))
 
         {:ok, assigned,
          response_warnings ++
@@ -311,19 +315,20 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     end
   end
 
-  # An Implementation of own steps answers with what they produce;
-  # nothing that can produce one, and it fails `no_response` (data-model
-  # rule 10).
-  defp warnings(%{"implementation" => implementation}) do
-    if Flow.pivot_kind(implementation) == nil and not Runner.produces_response?(implementation),
-      do: [
-        "the implementation has no Continue or Upstream and no step that makes a response: " <>
-          "every request it matches will fail with no_response"
-      ],
-      else: []
+  # An Implementation of own steps answers with what they produce, a
+  # callee's included (`Pipelines.CallAnswers`); nothing that can produce
+  # one, and it fails `no_response` (data-model rule 10).
+  defp warnings(%{"implementation" => implementation}, callee_answers) do
+    if Flow.pivot_kind(implementation) == nil and
+         not Runner.produces_response?(implementation, callee_answers),
+       do: [
+         "the implementation has no Continue or Upstream and no step that makes a response: " <>
+           "every request it matches will fail with no_response"
+       ],
+       else: []
   end
 
-  defp warnings(_normalized), do: []
+  defp warnings(_normalized, _callee_answers), do: []
 
   # What each step's plugin finds questionable in its settings
   # (`StepAnalysis.warnings/1`), named by its section and id.

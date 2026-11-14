@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.ConfiguredBy
@@ -873,7 +874,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   What a Call step's editor (`Plugins.CallEditor`'s `pipelines`) needs of
   a pipeline it may call: its id and name, whether it is private
   (`Pipelines.Private`, listed first), the pipelines it calls, the inputs
-  it reads and its declared parameters.
+  it reads and its declared parameters; and whether a call to it answers
+  (`CallAnswers.summary/1`), for the Implementation's state.
   """
   @spec call_target(map()) :: map()
   def call_target(pipeline) do
@@ -883,7 +885,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       private?: Private.private?(pipeline),
       calls: stored_calls(pipeline),
       inputs: CallInputs.refs(pipeline),
-      parameters: pipeline.parameters || []
+      parameters: pipeline.parameters || [],
+      answer: CallAnswers.summary(pipeline)
     }
   end
 

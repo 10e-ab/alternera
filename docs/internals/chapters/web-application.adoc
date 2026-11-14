@@ -1721,7 +1721,7 @@ pipeline's hears `"pipelines:<tenant_id>"`; a destroy also drops the draft
 save check of a test runs only checks without side effects (building a
 `Test` changeset writes a large body to a file): the host pattern, and
 each response header row's name, which also refuses the save
-(`Kinds.Test.refuse_save/2`). An `editing_session_open` refusal of
+(`Kinds.Test.refuse_save/3`). An `editing_session_open` refusal of
 `update_test` and `update_pipeline` comes from `Mcp.DraftGuard`, and the
 MCP editing tools take `kind: "test"`, cutting a body over 64 KiB from
 their results.

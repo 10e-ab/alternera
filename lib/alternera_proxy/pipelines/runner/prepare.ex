@@ -624,13 +624,43 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   the response; without rows they only keep their outputs. An
   Implementation of own steps and without one fails `no_response`
   (`Pipelines.FlowCheck` warns).
+
+  `callee_answers` says whether the pipeline a Call step names answers: a
+  call runs the callee's own Implementation steps on this message, so a
+  Respond there answers here too (`Pipelines.CallAnswers`). Without it no
+  callee does.
   """
-  @spec produces_response?([map()]) :: boolean()
-  def produces_response?(nodes) do
+  @spec produces_response?([map()], (String.t() -> boolean())) :: boolean()
+  def produces_response?(nodes, callee_answers \\ fn _id -> false end) do
     nodes
     |> Node.without_inline()
     |> Node.steps_in(skip_disabled: true)
-    |> Enum.any?(&(Step.enabled?(&1) and StepAnalysis.produces_response?(&1)))
+    |> Enum.any?(fn step ->
+      Step.enabled?(step) and
+        (StepAnalysis.produces_response?(step) or callee_answers?(step, callee_answers))
+    end)
+  end
+
+  defp callee_answers?(step, callee_answers) do
+    case call_target_id(step) do
+      nil -> false
+      id -> callee_answers.(id) == true
+    end
+  end
+
+  @doc """
+  The pipeline a Call step names, trimmed as `Constructs.Call.init/1` trims
+  it; nil for any other step.
+  """
+  @spec call_target_id(map()) :: String.t() | nil
+  def call_target_id(step) do
+    with "call" <- to_string(Node.step_kind(step)),
+         id when is_binary(id) <- Map.get(Node.settings(step), "pipeline_id"),
+         id when id != "" <- String.trim(id) do
+      id
+    else
+      _other -> nil
+    end
   end
 
   defp prepare_section(nodes, section, direction, identity) do
