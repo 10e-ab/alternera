@@ -796,6 +796,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  # The draft's place in the cascade, as the form holds it now: a Priority
+  # or Name being edited moves where the step lists cut the other
+  # pipelines (`ConfiguredBy.cut/2`). The stored values stand in for a
+  # field left empty or not a number.
+  defp cascade_place(form, pipeline) do
+    priority =
+      case form[:priority].value do
+        value when is_integer(value) ->
+          value
+
+        value when is_binary(value) ->
+          case Integer.parse(String.trim(value)) do
+            {number, ""} -> number
+            _other -> pipeline.priority
+          end
+
+        _other ->
+          pipeline.priority
+      end
+
+    name =
+      case form[:name].value do
+        value when is_binary(value) and value != "" -> value
+        _other -> pipeline.name
+      end
+
+    %{priority: priority, name: name}
+  end
+
   defp assign_other_pipelines(socket) do
     pipelines = read_tenant_pipelines(socket.assigns)
     nesting = Enum.map(pipelines, &nesting_entry/1)
@@ -1372,6 +1401,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       store_names={assigns[:store_names] || []}
                       shared_names={assigns[:shared_names] || %{}}
                       configured_by={assigns[:configured_by] || %{}}
+                      cascade={cascade_place(@form, @pipeline)}
                       pipeline_id={@pipeline.id}
                       over_limit={@form[:over_limit].value}
                       deadline_ms={@form[:deadline_ms].value}

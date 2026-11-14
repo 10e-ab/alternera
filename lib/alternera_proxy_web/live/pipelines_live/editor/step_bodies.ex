@@ -197,7 +197,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
               ConfiguredBy.before(
                 Map.get(@ctx, :configured_here, []),
                 Map.get(@ctx.info, @node.key, %{id: nil}).id
-              )
+              ),
+              head_cut(@ctx, Map.get(@ctx.info, @node.key, %{id: nil}).id)
             )
           }
         />
@@ -296,6 +297,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       </div>
     </StepFields.disclosure>
     """
+  end
+
+  # The cut of the other pipelines' Configuration steps for the step `id`
+  # when it runs on the request head (`ConfiguredBy.cut/2`), else none.
+  defp head_cut(ctx, id) do
+    if id != nil and MapSet.member?(Map.get(ctx, :head_ids, MapSet.new()), id),
+      do: Map.get(ctx, :configured_cut)
   end
 
   @doc """

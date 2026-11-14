@@ -11,9 +11,21 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   step runs with, and an empty value fills nothing (`Pipelines.Runner.Fill`
   skips both), so neither counts. `Pipelines.UnfilledSettings` reads the
   same pairs for its save warning.
+
+  Matched pipelines run their request heads outer to inner, in cascade
+  order (`Pipelines.Nesting.order/1`): a pipeline after another in that
+  order runs its Configuration steps only once the other's request head is
+  done. So for a step that runs on the request head (`cut/2`: one in
+  Before with no step on the request body at or before it) `for_plugin/4`
+  leaves out the pipelines after this one, except a private pipeline and
+  one this pipeline calls: a call runs where its step is, and the values
+  its Configuration steps set reach the caller's later steps. The
+  settings stay in the exchange, so every other step keeps them all.
   """
 
+  alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Plugin
 
@@ -23,8 +35,20 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
           pipeline: String.t() | nil,
           host_pattern: String.t() | nil,
           conditions: [map()],
-          step: String.t() | nil
+          step: String.t() | nil,
+          order: order() | nil,
+          private: boolean()
         }
+
+  @typedoc "A pipeline's place in the cascade (`Pipelines.Nesting.order/1`)."
+  @type order :: {integer(), String.t()}
+
+  @typedoc """
+  Where `for_plugin/4` cuts the other pipelines for a step on the request
+  head (`cut/2`): its pipeline's `order`, and the ids and names that
+  pipeline calls (`Pipelines.Callers.call_targets/1`). Nil: no cut.
+  """
+  @type cut :: %{order: order(), calls: MapSet.t(String.t())} | nil
 
   @typedoc """
   Every enabled step of a pipeline in walk order, its id with the
@@ -107,16 +131,34 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   end
 
   @doc """
+  The `t:cut/0` for a step of `pipeline` (stored or a draft's map, with
+  `priority`, `name` and its sections): when `head?`, the step runs on the
+  request head, before the pipelines after this one have run.
+  """
+  @spec cut(boolean(), map()) :: cut()
+  def cut(true, pipeline) do
+    %{order: Nesting.order(pipeline), calls: MapSet.new(Callers.call_targets(pipeline))}
+  end
+
+  def cut(_head?, _pipeline), do: nil
+
+  @doc """
   The keys of `plugin` a step editor lists, each with its entries, sorted
   by key: those `by_plugin/1` found in the other pipelines, after those
   the pipeline being edited sets before the step (`here`, its `before/2`,
-  each entry with `pipeline_id` nil).
+  each entry with `pipeline_id` nil). With a `t:cut/0`, the other
+  pipelines after the cut in the cascade are left out, but for a private
+  one and one the pipeline calls.
   """
-  @spec for_plugin(map(), String.t() | nil, [{String.t(), String.t(), String.t() | nil}]) ::
-          [{String.t(), [entry()]}]
-  def for_plugin(elsewhere, plugin, here \\ [])
+  @spec for_plugin(
+          map(),
+          String.t() | nil,
+          [{String.t(), String.t(), String.t() | nil}],
+          cut()
+        ) :: [{String.t(), [entry()]}]
+  def for_plugin(elsewhere, plugin, here \\ [], cut \\ nil)
 
-  def for_plugin(elsewhere, plugin, here) when is_binary(plugin) do
+  def for_plugin(elsewhere, plugin, here, cut) when is_binary(plugin) do
     own =
       for {^plugin, key, step} <- here, reduce: %{} do
         acc -> Map.update(acc, key, [own_entry(step)], &(&1 ++ [own_entry(step)]))
@@ -124,11 +166,30 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
 
     elsewhere
     |> Map.get(plugin, %{})
+    |> Enum.flat_map(fn {key, entries} ->
+      case Enum.filter(entries, &ran_by?(&1, cut)) do
+        [] -> []
+        kept -> [{key, kept}]
+      end
+    end)
+    |> Map.new()
     |> Map.merge(own, fn _key, others, mine -> mine ++ others end)
     |> Enum.sort_by(&elem(&1, 0))
   end
 
-  def for_plugin(_elsewhere, _plugin, _here), do: []
+  def for_plugin(_elsewhere, _plugin, _here, _cut), do: []
+
+  # Whether an entry's pipeline may have run by then: any without a cut; a
+  # private one or one the pipeline calls, which runs where it is called;
+  # else one before the cut in the cascade.
+  defp ran_by?(_entry, nil), do: true
+  defp ran_by?(%{order: nil}, _cut), do: true
+  defp ran_by?(%{private: true}, _cut), do: true
+
+  defp ran_by?(entry, %{order: order, calls: calls}) do
+    entry.order < order or MapSet.member?(calls, to_string(entry.pipeline_id)) or
+      MapSet.member?(calls, to_string(entry.pipeline))
+  end
 
   defp entry(pipeline, step) do
     %{
@@ -136,10 +197,20 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
       pipeline: Map.get(pipeline, :name),
       host_pattern: Map.get(pipeline, :host_pattern),
       conditions: pipeline |> Map.get(:conditions) |> List.wrap() |> Enum.filter(&is_map/1),
-      step: step
+      step: step,
+      order: Nesting.order(pipeline),
+      private: Map.get(pipeline, :private) == true
     }
   end
 
   defp own_entry(step),
-    do: %{pipeline_id: nil, pipeline: nil, host_pattern: nil, conditions: [], step: step}
+    do: %{
+      pipeline_id: nil,
+      pipeline: nil,
+      host_pattern: nil,
+      conditions: [],
+      step: step,
+      order: nil,
+      private: false
+    }
 end

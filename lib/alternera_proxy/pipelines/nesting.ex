@@ -365,7 +365,12 @@ defmodule AlterneraProxy.Pipelines.Nesting do
     (id != nil and to_string(id) == to_string(Map.get(b, :id))) or a == b
   end
 
-  defp order(pipeline), do: {Map.get(pipeline, :priority) || 100, Map.get(pipeline, :name) || ""}
+  @doc """
+  A pipeline's place in the cascade: its priority (100 when none is set),
+  then its name. The cascade runs the lowest first, outer to inner.
+  """
+  @spec order(map()) :: {integer(), String.t()}
+  def order(pipeline), do: {Map.get(pipeline, :priority) || 100, Map.get(pipeline, :name) || ""}
 
   # -- parameters written for other pipelines ----------------------------------
 

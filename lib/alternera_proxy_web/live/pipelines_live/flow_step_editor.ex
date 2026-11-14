@@ -687,13 +687,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   # other pipelines' as stored, and those before the step in its own
   # pipeline as the flow draws it.
   defp configured_by({pipeline_id, elsewhere}, flow, node) when pipeline_id == node.pipeline_id do
-    here =
+    {here, cut} =
       case node_pipeline(flow, Map.get(node, :pipeline_id)) do
-        %{} = pipeline -> pipeline |> ConfiguredBy.walk() |> ConfiguredBy.before(node.step_id)
-        _none -> []
+        %{} = pipeline ->
+          head? = MapSet.member?(Draft.head_step_ids(pipeline), node.step_id)
+
+          {pipeline |> ConfiguredBy.walk() |> ConfiguredBy.before(node.step_id),
+           ConfiguredBy.cut(head?, pipeline)}
+
+        _none ->
+          {[], nil}
       end
 
-    ConfiguredBy.for_plugin(elsewhere, node.plugin, here)
+    ConfiguredBy.for_plugin(elsewhere, node.plugin, here, cut)
   end
 
   defp configured_by(_not_read, _flow, _node), do: []

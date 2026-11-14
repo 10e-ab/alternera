@@ -2280,7 +2280,14 @@ every Configuration step of the tenant that sets one of its plugin's
 settings, setting by setting: the pipeline, linked to its editor, the
 host and conditions it matches and the step's id. This pipeline's own
 come first, as you are writing it, and only those before the step: a
-Configuration step after it never fills it. Which of them fills the
+Configuration step after it never fills it. For a step in **Before**
+that runs on the request head (no step before it in Before works on the
+request body), the list also leaves out the pipelines after this one in
+priority order: a pipeline inside this one runs its Before only once
+this one's request head is done, so its values reach only the steps
+that run later. A private pipeline and one this pipeline calls stay in
+the list, since they run where they are called. Priority and Name count
+as you are editing them. Which of them fills the
 setting depends on the request, so the list says where a value may come
 from, not which one applies. The other pipelines are read again every
 half minute while you edit. A setting the step holds a value for says that its own value

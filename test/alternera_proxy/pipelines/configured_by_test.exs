@@ -46,14 +46,16 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              pipeline: "api",
              host_pattern: "api.example.com",
              conditions: [],
-             step: "c1"
+             step: "c1",
+             order: {100, "api"},
+             private: false
            }
 
     assert partner.pipeline == "partner"
     assert partner_message.step == "c2"
   end
 
-  test "for_plugin/3 puts this pipeline's own steps first, sorted by key" do
+  test "for_plugin/4 puts this pipeline's own steps first, sorted by key" do
     elsewhere =
       ConfiguredBy.by_plugin([
         pipeline("p1", "api", [config("c1", %{"fail" => %{"status" => 503}})])
@@ -73,7 +75,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              pipeline: nil,
              host_pattern: nil,
              conditions: [],
-             step: "mine"
+             step: "mine",
+             order: nil,
+             private: false
            }
 
     assert own.pipeline_id == nil
@@ -114,5 +118,72 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
                  conditions: [condition]
                })
              ])
+  end
+
+  test "for_plugin/4 cuts the pipelines after this one, but for private and called ones" do
+    elsewhere =
+      ConfiguredBy.by_plugin([
+        pipeline("outer", "outer", [config("outer-config", %{"fail" => %{"status" => 503}})], %{
+          priority: 10
+        }),
+        pipeline("inner", "inner", [config("inner-config", %{"fail" => %{"message" => "no"}})], %{
+          priority: 30
+        }),
+        # The same priority: the name decides, "alpha" before "edited".
+        pipeline("tie", "alpha", [config("tie-config", %{"fail" => %{"error_target" => "t"}})], %{
+          priority: 20
+        }),
+        pipeline("helper", "helper", [config("helper-config", %{"fail" => %{"type" => "x"}})], %{
+          private: true
+        }),
+        pipeline("callee", "callee", [config("callee-config", %{"fail" => %{"code" => "c"}})], %{
+          priority: 90
+        }),
+        pipeline("named", "by name", [config("named-config", %{"fail" => %{"detail" => "d"}})], %{
+          priority: 95
+        })
+      ])
+
+    edited = %{
+      priority: 20,
+      name: "edited",
+      before: [
+        %{"id" => "call", "plugin" => "call", "settings" => %{"pipeline_id" => "callee"}},
+        %{"id" => "deny", "plugin" => "fail", "settings" => %{}}
+      ]
+    }
+
+    keys = fn cut ->
+      elsewhere |> ConfiguredBy.for_plugin("fail", [], cut) |> Enum.map(&elem(&1, 0))
+    end
+
+    # On the request head: inner and "by name" have not run; the private
+    # helper and the callee run where they are called.
+    assert keys.(ConfiguredBy.cut(true, edited)) == ["code", "error_target", "status", "type"]
+
+    # A Script that calls "by name" keeps it too.
+    script = %{
+      "id" => "script",
+      "plugin" => "script",
+      "settings" => %{"language" => "lua", "source" => ~s|pipeline.call("by name", {})|}
+    }
+
+    assert "detail" in keys.(ConfiguredBy.cut(true, Map.update!(edited, :before, &[script | &1])))
+
+    # Off the request head every pipeline may have run.
+    assert keys.(ConfiguredBy.cut(false, edited)) ==
+             ["code", "detail", "error_target", "message", "status", "type"]
+
+    assert ConfiguredBy.cut(false, edited) == nil
+
+    # The pipeline's own steps before the step stay whatever the cut.
+    assert {"message", [%{step: "own", pipeline_id: nil}]} =
+             elsewhere
+             |> ConfiguredBy.for_plugin(
+               "fail",
+               [{"fail", "message", "own"}],
+               ConfiguredBy.cut(true, edited)
+             )
+             |> List.keyfind("message", 0)
   end
 end
