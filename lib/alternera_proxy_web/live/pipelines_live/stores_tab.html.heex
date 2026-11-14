@@ -667,9 +667,12 @@
             </tr>
           </thead>
           <tbody>
+            <%!-- The version is in the id: each saved version of a pipeline
+                 keeps its own entries, and rows with one id would be
+                 patched as one. --%>
             <tr
               :for={store <- @private_stores}
-              id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.container_id}"}
+              id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.version}-#{store.container_id}"}
               class="text-gray-900 dark:text-gray-100"
             >
               <td data-col="pipeline" title={store.pipeline_id}>
@@ -678,7 +681,7 @@
                     <%!-- `data-workbench-open`: with the Workbench on, the
                          editor opens there as a tab instead. --%>
                     <.link
-                      id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.container_id}-edit"}
+                      id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.version}-#{store.container_id}-edit"}
                       data-workbench-open={"pipeline:#{store.pipeline_id}"}
                       navigate={
                         AlterneraProxyWeb.Components.PipelineExecutionComponents.pipeline_edit_path(
