@@ -1113,7 +1113,9 @@ names the container's path (`FlowEditing.part_owner/2`). The preview's calls
 `use_recorded_call/2` and `forget_step_output/2`, drawn with
 `Editor.NodeCard.step_run/1` in a step's details. On the Configuration
 tab the canvas also draws a Play button over the corner of each step
-that can run (`FlowRuns.canvas/1` and `FlowRuns.play/2`): the same
+that can run (`FlowRuns.canvas/1` and `FlowRuns.play/2`, both through
+`step_kind/1`: the Upstream step while it is the enabled pivot, any
+other step whose plugin reaches outside the proxy): the same
 `run_step`, beside the node's button in a box every step has
 (`.alternera-flow-node-box`), since a button holds no other. The hook
 neither picks the node nor pans on a click there (`data-flow-play`), and a

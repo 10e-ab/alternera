@@ -252,19 +252,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
   (`canvas/1` gave nil). What `play_button/1` draws.
   """
   @spec play(map() | nil, map()) :: map() | nil
-  def play(%{} = runs, %{kind: :step, step_id: step_id, plugin: plugin, path: path})
+  def play(%{} = runs, %{kind: :step, step_id: step_id, path: path} = node)
       when is_binary(step_id) and is_binary(path) do
     # A wrapper's or a callee's steps carry a scope (`FlowState.split_scope/1`):
     # only this pipeline's steps run.
-    cond do
-      elem(FlowState.split_scope(path), 0) != nil -> nil
-      plugin == "upstream" -> upstream_play(runs)
-      side_effect?(plugin) -> step_play(runs, step_id)
-      true -> nil
-    end
+    if elem(FlowState.split_scope(path), 0) == nil,
+      do: play_for(step_kind(node), runs, step_id)
   end
 
   def play(_runs, _node), do: nil
+
+  defp play_for(:upstream, runs, _step_id), do: upstream_play(runs)
+  defp play_for(:outside, runs, step_id), do: step_play(runs, step_id)
+  defp play_for(nil, _runs, _step_id), do: nil
 
   @doc """
   The Play button `play/2` describes: the same `run_step` event as the
@@ -446,13 +446,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
     cond do
       FlowState.recorded_view?(flow) -> nil
       pipeline_id != to_string(flow.pipeline.id) or not is_binary(node.step_id) -> nil
-      node.plugin == "upstream" -> :upstream
-      side_effect?(node.plugin) -> :outside
-      true -> nil
+      true -> step_kind(node)
     end
   end
 
   defp kind(_flow, _node), do: nil
+
+  # The Upstream step calls the upstream (Call upstream now) when it is the
+  # flow's pivot, enabled (`Pipelines.Flow.pivot?/1`); any other step runs
+  # (Run) only when its plugin reaches outside the proxy.
+  defp step_kind(%{plugin: plugin} = node) do
+    cond do
+      plugin == "upstream" -> if Map.get(node, :pivot?) == true, do: :upstream
+      side_effect?(plugin) -> :outside
+      true -> nil
+    end
+  end
+
+  defp step_kind(_node), do: nil
 
   defp side_effect?(plugin_id) when is_binary(plugin_id) do
     case StepKinds.fetch(plugin_id) do

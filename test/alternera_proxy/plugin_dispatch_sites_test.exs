@@ -69,6 +69,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # container around Upstream, known by its kind). A callback saying a
     # step answers from a store it names would replace it.
     "lib/alternera_proxy_web/live/pipelines_live/flow_state.ex" => 1,
+    # The Upstream pivot: its Play button calls the upstream, not a step.
     "lib/alternera_proxy_web/live/pipelines_live/flow_runs.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_test_editing.ex" => 1,
     # Not dispatch: the database query for the pipelines whose flow holds

@@ -220,6 +220,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRunsTest do
       assert view |> element("#pipeline-flow") |> render() |> count_plays() == 2
     end
 
+    # Nor do its step details offer Call upstream now: the Upstream is the
+    # pivot only while it is enabled (`Pipelines.Flow.pivot?/1`).
+    test "a disabled Upstream step has none", %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{implementation: [%{"id" => "upstream", "type" => "upstream", "enabled" => false}]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!(tenant: tenant.id)
+
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin")),
+          ~p"/pipelines/#{pipeline}/flow"
+        )
+
+      assert has_element?(view, "[id='pipeline-flow-node-implementation/0']")
+      refute has_element?(view, "[id='pipeline-flow-node-implementation/0-play']")
+      assert view |> element("#pipeline-flow") |> render() |> count_plays() == 1
+
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+      refute has_element?(view, "#pipeline-flow-upstream-call-now")
+    end
+
     test "only on the Configuration tab, whose step details offer Run", %{
       conn: conn,
       tenant: tenant,
