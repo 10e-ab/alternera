@@ -149,6 +149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Catalogue
+  alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepKinds
@@ -257,6 +258,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     doc:
       "the names the tenant's other pipelines share state under (`SharedNames.by_plugin/1`), for a step editor's `shared_names`"
 
+  attr :configured_by, :map,
+    default: %{},
+    doc:
+      "the Configuration steps of the tenant's other pipelines that set plugins' settings (`ConfiguredBy.by_plugin/1`)"
+
   attr :pipeline_id, :string, default: nil
 
   attr :over_limit, :string,
@@ -323,6 +329,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       store_names: assigns.store_names,
       shared_names: assigns.shared_names,
       shared_names_here: SharedNames.in_lists(Draft.stored_sections(sections)),
+      configured_by: assigns.configured_by,
+      configured_here: ConfiguredBy.walk(Draft.stored_sections(sections)),
       step_input?: assigns.step_input?,
       exchange_id: assigns.exchange_id,
       body_note_key: body_note_key(sections),

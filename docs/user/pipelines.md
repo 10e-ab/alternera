@@ -2265,7 +2265,19 @@ required setting left empty, such as a Request's URL, says that a
 Configuration step must set it: without one the step fails with
 `not_configured`. Saving the pipeline warns about such a step when no
 Configuration step in the pipeline, in a pipeline around it or in one
-that calls it sets that setting. For a value every request of the tenant
+that calls it sets that setting.
+
+Under its own editor a step lists, under **Set by Configuration steps**,
+every Configuration step of the tenant that sets one of its plugin's
+settings, setting by setting: the pipeline, linked to its editor, the
+host and conditions it matches and the step's id. This pipeline's own
+come first, as you are writing it, and only those before the step: a
+Configuration step after it never fills it. Which of them fills the
+setting depends on the request, so the list says where a value may come
+from, not which one applies. The other pipelines are read again every
+half minute while you edit. A setting the step holds a value for says that its own value
+wins. Disabled steps, disabled pipelines and step defaults are left
+out. For a value every request of the tenant
 gets, put the Configuration step in a pipeline that matches everything
 and runs outermost (the lowest priority number, Implementation
 **Continue**); a pipeline inside it can set its own.

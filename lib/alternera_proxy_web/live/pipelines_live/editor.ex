@@ -47,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
@@ -502,6 +503,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:unsaved_outputs, fn -> %{} end)
       |> assign(:step_outputs, PreviewRuntime.read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
+      |> refresh_configured_by()
       |> assign_new(:nesting_pipelines, fn -> [] end)
       |> assign_new(:outer_names, fn -> [] end)
       |> PreviewRuntime.assign_last_match()
@@ -767,6 +769,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:nesting_pipelines, [])
         |> assign(:outer_names, [])
         |> assign(:shared_names, %{})
+        |> assign(:configured_by, %{})
         |> assign(:store_names, [])
 
       true ->
@@ -782,7 +785,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         # and containers share gates under, and the tenant's store names,
         # which the step editors suggest (`shared_names`, `store_names`).
         |> assign(:shared_names, SharedNames.by_plugin(pipelines))
+        # The Configuration steps of the other pipelines that set a
+        # plugin's settings, which a step's editor lists (`ConfiguredBy`).
+        |> assign(:configured_by, ConfiguredBy.by_plugin(pipelines))
+        |> assign(:configured_by_at, System.monotonic_time(:millisecond))
         |> assign(:store_names, StoreRefs.tenant_names(socket.assigns.tenant_id))
+    end
+  end
+
+  # The Configuration steps of the other pipelines, read again while the
+  # editor is in use once `@configured_by_ttl_ms` has passed: another
+  # pipeline saved meanwhile may set or stop setting a plugin's settings,
+  # and nothing tells the editor.
+  @configured_by_ttl_ms 30_000
+
+  defp refresh_configured_by(socket) do
+    now = System.monotonic_time(:millisecond)
+
+    case socket.assigns do
+      %{configured_by_at: at} when now - at >= @configured_by_ttl_ms ->
+        socket
+        |> assign(:configured_by, ConfiguredBy.by_plugin(read_tenant_pipelines(socket.assigns)))
+        |> assign(:configured_by_at, now)
+
+      _fresh_or_not_read ->
+        socket
     end
   end
 
@@ -1344,6 +1371,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       granted_proxy_users={@granted_proxy_users}
                       store_names={assigns[:store_names] || []}
                       shared_names={assigns[:shared_names] || %{}}
+                      configured_by={assigns[:configured_by] || %{}}
                       pipeline_id={@pipeline.id}
                       over_limit={@form[:over_limit].value}
                       deadline_ms={@form[:deadline_ms].value}

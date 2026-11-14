@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
+  alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepKinds
@@ -36,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxy.Plugin.Editor
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxyWeb.Components.ConditionEditor
+  alias AlterneraProxyWeb.PipelinesLive.ConfiguredByList
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.NodeCard
@@ -185,6 +187,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             notify={@ctx.myself}
           />
         </fieldset>
+        <ConfiguredByList.configured_by
+          id={"#{@dom}-configured-by"}
+          settings={@settings}
+          entries={
+            ConfiguredBy.for_plugin(
+              Map.get(@ctx, :configured_by, %{}),
+              @node.plugin,
+              ConfiguredBy.before(
+                Map.get(@ctx, :configured_here, []),
+                Map.get(@ctx.info, @node.key, %{id: nil}).id
+              )
+            )
+          }
+        />
         <StepFields.body_transformations_off_note
           :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
           dom={@dom}

@@ -39,18 +39,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxyWeb.PipelinesLive.ConfiguredByList
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
@@ -74,6 +77,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        proxy_users: nil,
        store_names: nil,
        shared_names: nil,
+       configured_by: nil,
        latest: nil,
        unseen: [],
        auto_generated: nil,
@@ -201,7 +205,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
             call_targets: nil,
             proxy_users: nil,
             store_names: nil,
-            shared_names: nil
+            shared_names: nil,
+            configured_by: nil
           )
 
         socket.assigns.step != step ->
@@ -442,6 +447,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 notify={@myself}
               />
             </fieldset>
+            <ConfiguredByList.configured_by
+              id={"#{@id}-configured-by"}
+              settings={@latest || @node.settings}
+              entries={configured_by(@configured_by, @flow, @node)}
+            />
           </form>
       <% end %>
     </section>
@@ -600,19 +610,70 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         do: assign(socket, :store_names, StoreRefs.tenant_names(assigns.flow.tenant_id)),
         else: socket
 
-    if is_nil(assigns.shared_names) and StepAnalysis.shares_names?(assigns.node.plugin),
-      do:
-        assign(
-          socket,
-          :shared_names,
-          FlowEditing.other_shared_names(
-            assigns.flow.tenant_id,
-            assigns.current_user,
-            assigns.node.pipeline_id
-          )
-        ),
-      else: socket
+    socket =
+      if is_nil(assigns.shared_names) and StepAnalysis.shares_names?(assigns.node.plugin),
+        do:
+          assign(
+            socket,
+            :shared_names,
+            FlowEditing.other_shared_names(
+              assigns.flow.tenant_id,
+              assigns.current_user,
+              assigns.node.pipeline_id
+            )
+          ),
+        else: socket
+
+    load_configured_by(socket)
   end
+
+  # The Configuration steps of the tenant's pipelines other than the
+  # node's that set the node's plugin's settings, read when the plugin has
+  # any to set, and again for a node of another pipeline in the flow
+  # (`{pipeline_id, by_plugin}`).
+  defp load_configured_by(%{assigns: %{node: node} = assigns} = socket) do
+    case assigns.configured_by do
+      {pipeline_id, _by_plugin} when pipeline_id == node.pipeline_id ->
+        socket
+
+      _none_or_other ->
+        if configurable_plugin?(node.plugin),
+          do:
+            assign(
+              socket,
+              :configured_by,
+              {node.pipeline_id,
+               FlowEditing.other_configured_by(
+                 assigns.flow.tenant_id,
+                 assigns.current_user,
+                 node.pipeline_id
+               )}
+            ),
+          else: socket
+    end
+  end
+
+  defp configurable_plugin?(plugin) do
+    case PluginRegistry.fetch(plugin) do
+      {:ok, module} -> AlterneraProxy.Plugin.configurable_fields(module) != []
+      _none -> false
+    end
+  end
+
+  # The Configuration steps that set the node's plugin's settings: the
+  # other pipelines' as stored, and those before the step in its own
+  # pipeline as the flow draws it.
+  defp configured_by({pipeline_id, elsewhere}, flow, node) when pipeline_id == node.pipeline_id do
+    here =
+      case node_pipeline(flow, Map.get(node, :pipeline_id)) do
+        %{} = pipeline -> pipeline |> ConfiguredBy.walk() |> ConfiguredBy.before(node.step_id)
+        _none -> []
+      end
+
+    ConfiguredBy.for_plugin(elsewhere, node.plugin, here)
+  end
+
+  defp configured_by(_not_read, _flow, _node), do: []
 
   # The names steps of the node's plugin share gates under: the tenant's
   # other pipelines' as stored, and its own pipeline's as the flow draws it.
