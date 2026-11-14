@@ -99,8 +99,9 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
 * `settings_schema/0` describes the settings `init/1` takes as plain
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
   `:boolean`, `:map` or `:list`), `required`, `description`, and by type
-  `values` and `aliases` (older spellings an enum still reads, each to today's value),
-  `range` (`{min, max}`, inclusive) or `item`, which is `:string`, the
+  `values` and `aliases` (older spellings an enum still reads, each to
+  today's value), `range` (`{min, max}`, inclusive) or `item`, which is
+  `:string`, the
   objects of a list told apart by one key: `%{tag: "type", variants:
   [...]}`, each variant with its `value`, `description`, `fields` and an
   optional `only` (`%{"direction" => ["request"]}`) limiting it to
