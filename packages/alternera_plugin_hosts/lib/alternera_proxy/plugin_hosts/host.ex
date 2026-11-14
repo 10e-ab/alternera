@@ -255,7 +255,18 @@ defmodule AlterneraProxy.PluginHosts.Host do
       {:error, :host_down}
   end
 
-  # A define, check or vocabulary: a frame on the channel whose reply has its id.
+  @doc """
+  Asks the host about a database a written route may use (a `describe`
+  frame: `%{"bean"}`, with `"table"` or `"procedure"` as `%{"schema",
+  "name"}`): `{:ok, %{"body" => answer}}` (the Camel host's
+  `WrittenDatabases`), or `{:error, t:error/0}`. The host keeps its
+  answers for a while; this keeps none. Options as `define/3`.
+  """
+  @spec describe(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
+  def describe(host, request, opts \\ []), do: request(host, :describe, request, opts)
+
+  # A define, check, vocabulary or describe: a frame on the channel whose
+  # reply has its id.
   defp request(host, type, payload_map, opts) do
     deadline = Keyword.get(opts, :deadline_ms, 5_000)
     codec = Keyword.get(opts, :codec, :json)
@@ -397,7 +408,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   # Answered as a call is: a reply of its id.
   def handle_call({type, payload, deadline}, from, state)
-      when type in [:define, :check, :vocabulary],
+      when type in [:define, :check, :vocabulary, :describe],
       do: send_request(type, payload, deadline, from, state)
 
   def handle_call(:vocabulary_cached, _from, %{vocabulary: {gen, reply}, gen: gen} = state),

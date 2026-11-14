@@ -146,6 +146,41 @@
         </dependency>
       </dependencies>
     </profile>
+    <!-- An in-memory database for the host tests of written routes'
+         databases (WrittenDatabases): `mvn package -Ph2` copies its jar to
+         target/test-lib, which the tests put on their host's classpath.
+         Never a dependency, so it never lands in target/lib, which every
+         host loads, and a later build without the profile leaves no H2
+         behind there. -->
+    <profile>
+      <id>h2</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-dependency-plugin</artifactId>
+            <version>3.8.1</version>
+            <executions>
+              <execution>
+                <id>copy-test-database</id>
+                <phase>package</phase>
+                <goals><goal>copy</goal></goals>
+                <configuration>
+                  <outputDirectory>${project.build.directory}/test-lib</outputDirectory>
+                  <artifactItems>
+                    <artifactItem>
+                      <groupId>com.h2database</groupId>
+                      <artifactId>h2</artifactId>
+                      <version>2.3.232</version>
+                    </artifactItem>
+                  </artifactItems>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
   </profiles>
 
   <build>

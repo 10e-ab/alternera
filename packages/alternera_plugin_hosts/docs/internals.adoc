@@ -87,7 +87,7 @@ node forwards with one `:erpc` call (`Cluster.forward/5`), within the
 call's deadline plus 1 second, to a node picked at random among those
 with a ready member whose own entry lets the step's tenant call the host
 (`Cluster.nodes/4`): `PluginHosts.call/5` (and Try), which take the
-tenant as `:tenant_id`, `check/6`, `vocabulary/4` and `catalogue/2` run
+tenant as `:tenant_id`, `check/6`, `vocabulary/4`, `describe/6` and `catalogue/2` run
 their `_here` variant there. That node checks its own entry again (`allowed_here?/3`)
 and refuses a tenant it does not list, `:not_allowed`. A node that cannot
 be reached, or that fails the call, is logged and passed over for the
@@ -470,3 +470,36 @@ the simple tokens and the input names after `header.`,
 `&`, and after `=` a `#bean` (the host's `beans` and the document's own)
 or the option's values. Hover shows a key's description and a URI's
 component.
+
+A `describe` frame (type 12, `Host.describe/3`, `PluginHosts.describe/6`
+on a ready member, forwarded and gated by tenant as a vocabulary is,
+within 11 s) asks about the database behind one of the host's listed
+data sources: `{"bean"}` for the names of its tables, views and
+procedures, with `"table"` or `"procedure"` as `{"schema", "name"}` for
+one's columns or parameters (the Camel host's `WrittenDatabases`,
+<<camel-written-databases>>); a name the editor leaves out is not sent,
+never as nil. The proxy keeps no copy: the host keeps its answers
+for 5 minutes. The editor asks only what completion needs: the dialect's
+answer carries `needs`, the lua_editor sends each to the hook
+(`onNeed`), which sends it once as `"written_routes_describe"` until a
+full schema replaces the one it holds. The step editor reads each
+request once per vocabulary, off the LiveView (`start_async` named
+after the request), and pushes the answer as `"written_routes:schema"`
+with `at`, the path to put `value` at (`["databases", bean, "names"]`,
+`[…, "columns" | "parameters", "<schema>.<name>"]`), or a failure
+(logged) as `{"error", "retry"}` there; one that may pass (`retry`: a
+host not ready or gone, a timeout, a database busy or unreachable) is
+let through again after 10 s, on both sides, any other is not asked
+again. A request without a name is logged and dropped; an answer for a
+host the step no longer names is dropped. The hook sets the value in
+place and, when it is no error and the cursor is still where completion
+asked, opens the completion list again (`completeAgain`). Inside
+a `sql:` URI whose `dataSource` further along the line is one of the
+host's beans, the dialect offers tables after `from`, `join`, `into`,
+`update` or a comma in a from list (bare in the database's default
+schema, the schema's own after `schema.`), and columns after `alias.`
+or in a word, of the tables the whole query names; inside
+`sql-stored:`, procedures, then after `(` each remaining parameter as
+Camel writes it (`TYPE ${body[name]}`, `OUT TYPE name`), and all of them
+at once first. A data source the document defines (`beans:`) is not
+described.

@@ -280,3 +280,96 @@ test("the document's routes and beans", () => {
   assert.deepEqual(C.documentRoutes(DOC), ["main", "helper"]);
   assert.deepEqual(C.documentBeans(["- beans:", "    - name: a", "      type: t", "    - name: b", "- route:", "    id: c"]), ["a", "b"]);
 });
+
+// ---- SQL in a sql: or sql-stored: URI ---------------------------------
+
+// Completions with the cursor at `mark` (a "|" in `line`, taken out).
+function completeAt(lines, index, line, withSchema = schema) {
+  const cursor = line.indexOf("|");
+  const text = line.slice(0, cursor) + line.slice(cursor + 1);
+  const doc = [...lines];
+  doc[index] = text;
+  return C.camelCompletions(doc, index, text.slice(0, cursor), withSchema);
+}
+
+const names = {
+  product: "H2",
+  default_schema: "PUBLIC",
+  tables: [
+    { schema: "PUBLIC", name: "CUSTOMER", kind: "table" },
+    { schema: "PUBLIC", name: "ORDERS", kind: "table" },
+    { schema: "SALES", name: "REGION", kind: "view" },
+  ],
+  procedures: [{ schema: "PUBLIC", name: "BUMP" }],
+};
+
+const withDb = (db) => ({ ...schema, databases: { erp: db } });
+
+test("sql: asks for the database's names once it knows the data source", () => {
+  const result = completeAt(DOC, 4, "        - to: sql:select * from |?dataSource=#erp");
+  assert.deepEqual(result.needs, [{ bean: "erp" }]);
+  assert.deepEqual(result.options, []);
+  // No data source named, or one the host does not list: nothing to ask.
+  assert.equal(completeAt(DOC, 4, "        - to: sql:select * from |"), null);
+  assert.equal(completeAt(DOC, 4, "        - to: sql:select * from |?dataSource=#crm"), null);
+});
+
+test("sql: offers tables after from and join, bare in the default schema", () => {
+  const s = withDb({ names });
+  const after = completeAt(DOC, 4, "        - to: sql:select * from |?dataSource=#erp", s);
+  assert.deepEqual(labels(after), ["CUSTOMER", "ORDERS", "SALES.REGION"]);
+  assert.equal(after.fresh, true);
+  const joined = completeAt(DOC, 4, "        - to: sql:select * from customer c join SALES.|?dataSource=#erp", s);
+  assert.deepEqual(labels(joined), ["REGION"]);
+});
+
+test("sql: asks for a named table's columns, then offers them", () => {
+  const line = "        - to: sql:select c.| from customer c where c.id = :#${body[id]}?dataSource=#erp";
+  const asking = completeAt(DOC, 4, line, withDb({ names }));
+  assert.deepEqual(asking.needs, [{ bean: "erp", table: { schema: "PUBLIC", name: "CUSTOMER" } }]);
+
+  const columns = { "PUBLIC.CUSTOMER": [{ name: "ID", type: "INTEGER", nullable: false }, { name: "NAME", type: "VARCHAR", nullable: true }] };
+  const got = completeAt(DOC, 4, line, withDb({ names, columns }));
+  assert.deepEqual(labels(got), ["ID", "NAME"]);
+  assert.deepEqual(got.needs, []);
+  // A word in the select list: the columns of every table the query names.
+  const word = completeAt(DOC, 4, "        - to: sql:select N| from customer?dataSource=#erp", withDb({ names, columns }));
+  assert.deepEqual(labels(word), ["ID", "NAME"]);
+});
+
+test("sql: a database the host could not read is not asked again", () => {
+  const s = withDb({ names: { error: "down" } });
+  assert.equal(completeAt(DOC, 4, "        - to: sql:select * from |?dataSource=#erp", s), null);
+});
+
+test("sql-stored: offers procedures, then each parameter as Camel writes it", () => {
+  const s = withDb({
+    names,
+    parameters: {
+      "PUBLIC.BUMP": [
+        { name: "id", mode: "in", type: "INTEGER", jdbc_type: "INTEGER" },
+        { name: "result", mode: "out", type: "INTEGER", jdbc_type: "INTEGER" },
+      ],
+    },
+  });
+  assert.deepEqual(labels(completeAt(DOC, 4, "        - to: sql-stored:|?dataSource=#erp", s)), ["BUMP"]);
+  const all = completeAt(DOC, 4, "        - to: sql-stored:BUMP(|?dataSource=#erp", s);
+  assert.deepEqual(labels(all), ["all parameters", "id", "result"]);
+  assert.equal(all.options[0].apply, "INTEGER ${body[id]}, OUT INTEGER result)");
+  assert.deepEqual(labels(completeAt(DOC, 4, "        - to: sql-stored:BUMP(INTEGER ${body[id]}, |?dataSource=#erp", s)), ["result"]);
+});
+
+test("the tables a query names, with aliases", () => {
+  assert.deepEqual(C.sqlTables("select * from a x join dbo.b on x.id = b.id where 1 = 1"), [
+    { ref: "a", alias: "x" },
+    { ref: "dbo.b", alias: null },
+  ]);
+});
+
+test("sql: a failure that may pass is asked again, its columns too", () => {
+  const retry = withDb({ names: { error: "busy", retry: true } });
+  assert.deepEqual(completeAt(DOC, 4, "        - to: sql:select * from |?dataSource=#erp", retry).needs, [{ bean: "erp" }]);
+  const columns = withDb({ names, columns: { "PUBLIC.CUSTOMER": { error: "slow", retry: true } } });
+  const got = completeAt(DOC, 4, "        - to: sql:select c.| from customer c?dataSource=#erp", columns);
+  assert.deepEqual(got.needs, [{ bean: "erp", table: { schema: "PUBLIC", name: "CUSTOMER" } }]);
+});

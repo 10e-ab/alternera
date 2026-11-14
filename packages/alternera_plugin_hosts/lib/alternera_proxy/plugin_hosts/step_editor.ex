@@ -80,7 +80,18 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   check's routes go the same way as `routes`. A fetch
   first empties the schema (`%{}`), so a host that takes no written routes
   or cannot answer (logged) leaves the editor without completion rather
-  than with the last host's.
+  than with the last host's. The databases behind the host's listed data
+  sources are read when the editor asks, `"written_routes_describe"`
+  `%{"bean"}` (the names of its tables, views and procedures) or with
+  `"table"` / `"procedure"` `%{"schema", "name"}` (one's columns or
+  parameters), each once per vocabulary (`PluginHosts.describe/6`, off the
+  LiveView); the answer goes as `"written_routes:schema"` with `at`, the
+  path in the schema to put `value` at (`["databases", bean, "names"]`,
+  `[…, "columns" | "parameters", "<schema>.<name>"]`), and a failure
+  (logged) as `%{"error" => message, "retry" => boolean}` there: one
+  that may pass (a host not ready, a database busy, slow or unreachable)
+  may be asked again after 10 s, any other never in
+  this vocabulary.
 
   **Reload** (`<prefix>-reload`), beside the operation's label when the
   host is running and its entry allows it (`PluginHosts.reloadable?/2`)
@@ -159,6 +170,10 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
   import AlterneraProxy.Plugin.Editor
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
+  # How long a describe that failed in a way that may pass waits before
+  # the editor may ask again.
+  @describe_retry_ms 10_000
+
   require Logger
   require Phoenix.LiveView
 
@@ -229,6 +244,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       |> assign_new(:vocabulary_for, fn -> nil end)
       |> assign_new(:vocabulary_open?, fn -> false end)
       |> assign_new(:schema_inputs, fn -> nil end)
+      |> assign_new(:described, fn -> %{} end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
       |> assign(:editor, editor)
       |> assign_new(:editor_src, fn ->
@@ -349,7 +365,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         tenant = socket.assigns.tenant_id
 
         socket
-        |> assign(:vocabulary_for, host)
+        |> assign(vocabulary_for: host, described: %{})
         |> push_schema(%{})
         |> Phoenix.LiveView.start_async(:vocabulary, fn ->
           {host, PluginHosts.vocabulary(step.plugin, host, tenant), Secret.names(tenant)}
@@ -366,6 +382,57 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         id: "#{socket.assigns.prefix}-definition",
         schema: schema
       })
+
+  # Whether a describe may be started: never asked, or failed in a way
+  # that may pass and due again (`describe_failed/4`).
+  defp describe_due?(:never), do: true
+  defp describe_due?(retry_at) when is_integer(retry_at), do: now_ms() >= retry_at
+  defp describe_due?(:asked), do: false
+
+  # One answer about a database, put at `at` in the editor's schema.
+  defp push_schema_at(socket, at, value),
+    do:
+      Phoenix.LiveView.push_event(socket, "written_routes:schema", %{
+        id: "#{socket.assigns.prefix}-definition",
+        at: at,
+        value: value
+      })
+
+  # What the editor asks about a database, as `{kind, schema, name}`, or
+  # nil for a request it cannot be.
+  defp describe_request(%{"table" => %{"name" => name} = table}) when is_binary(name),
+    do: {"table", text_or_nil(table["schema"]), name}
+
+  defp describe_request(%{"procedure" => %{"name" => name} = procedure}) when is_binary(name),
+    do: {"procedure", text_or_nil(procedure["schema"]), name}
+
+  defp describe_request(%{} = params)
+       when not is_map_key(params, "table") and
+              not is_map_key(params, "procedure"),
+       do: {"names", nil, nil}
+
+  defp describe_request(_params), do: nil
+
+  defp text_or_nil(value) when is_binary(value) and value != "", do: value
+  defp text_or_nil(_value), do: nil
+
+  defp describe_at(bean, {"names", _schema, _name}), do: ["databases", bean, "names"]
+
+  defp describe_at(bean, {kind, schema, name}) do
+    group = if kind == "table", do: "columns", else: "parameters"
+    ["databases", bean, group, if(schema, do: "#{schema}.#{name}", else: name)]
+  end
+
+  # What goes at the path: the names as the host answers them, a table's
+  # columns and a procedure's parameters as their lists.
+  defp describe_value({"table", _schema, _name}, %{"columns" => columns}), do: columns
+  defp describe_value({"procedure", _schema, _name}, %{"parameters" => list}), do: list
+  defp describe_value(_request, answer), do: answer
+
+  defp describe_object({"names", _schema, _name}), do: %{}
+
+  defp describe_object({kind, schema, name}),
+    do: %{kind => if(schema, do: %{"schema" => schema, "name" => name}, else: %{"name" => name})}
 
   # The routes the last check read in the document, merged into the
   # editor's schema as `routes`: `direct:` completes them, as the entry
@@ -520,6 +587,33 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     end
   end
 
+  def handle_async(%__MODULE__{} = editor, {:describe, host, bean, request}, result, socket) do
+    at = describe_at(bean, request)
+
+    case result do
+      # For a host the step no longer names.
+      _stale when host != socket.assigns.vocabulary_for ->
+        {:noreply, socket}
+
+      {:ok, {:ok, answer}} ->
+        {:noreply, push_schema_at(socket, at, describe_value(request, answer))}
+
+      {:ok, {:error, reason}} ->
+        Logger.warning(
+          "#{editor.step.name} editor: could not describe ##{bean} on host #{host}: #{inspect(reason)}"
+        )
+
+        {:noreply, describe_failed(socket, {host, bean, request}, at, reason)}
+
+      {:exit, reason} ->
+        Logger.error(
+          "#{editor.step.name} editor: describing ##{bean} crashed: #{inspect(reason)}"
+        )
+
+        {:noreply, describe_failed(socket, {host, bean, request}, at, {:exit, reason})}
+    end
+  end
+
   def handle_async(%__MODULE__{} = editor, :check, result, socket) do
     case result do
       {:ok, {key, outcome}} when key == socket.assigns.checked_for ->
@@ -535,6 +629,30 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
          socket |> assign(checking?: false) |> put_check({:error, "The check stopped."})}
     end
   end
+
+  # A failed describe, where its answer would go; one that may pass is
+  # let through again after @describe_retry_ms.
+  defp describe_failed(socket, key, at, reason) do
+    retry? = describe_retry?(reason)
+
+    described =
+      if retry?,
+        do: Map.put(socket.assigns.described, key, now_ms() + @describe_retry_ms),
+        else: socket.assigns.described
+
+    socket
+    |> assign(:described, described)
+    |> push_schema_at(at, %{"error" => describe_message(reason), "retry" => retry?})
+  end
+
+  defp describe_retry?({:op_failed, _type, _message, %{"retry" => retry}}), do: retry == true
+  defp describe_retry?({:op_failed, _type, _message, _details}), do: false
+  defp describe_retry?({:exit, _reason}), do: true
+
+  defp describe_retry?(reason),
+    do: reason in [:not_ready, :not_found, :host_down, :host_gone, :timeout, :unavailable]
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   # A check's outcome, and the marks of the findings the host placed on a
   # line in the YAML editor.
@@ -561,6 +679,12 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     |> push_check_routes(check)
   end
 
+  defp describe_message({:op_failed, _type, message, _details}) when is_binary(message),
+    do: message
+
+  defp describe_message(:not_ready), do: "The host is not ready."
+  defp describe_message(reason), do: "The host could not describe it: #{inspect(reason)}"
+
   defp reload_message({:reload_failed, message}, _noun), do: message
 
   defp reload_message(:not_reloadable, _noun),
@@ -580,6 +704,49 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   # catalogue of a host that reloads on its own again, so the select opens
   # on the current list. Read-only editors too: it changes nothing.
   defp event("refresh_catalogue", _params, socket), do: {:noreply, socket}
+
+  # The YAML editor asks about a database a written route may use: read
+  # once per vocabulary, off the LiveView. Read-only editors too: it
+  # changes nothing.
+  defp event("written_routes_describe", %{"bean" => bean} = params, socket)
+       when is_binary(bean) do
+    host = socket.assigns.vocabulary_for
+    request = describe_request(params)
+    key = {host, bean, request}
+
+    cond do
+      is_nil(request) ->
+        Logger.warning(
+          "#{name(socket)} editor ignored written_routes_describe: no name in #{inspect(params)}"
+        )
+
+        {:noreply, socket}
+
+      # No vocabulary yet, or none for this host: nothing to describe.
+      is_nil(host) ->
+        {:noreply, socket}
+
+      not describe_due?(Map.get(socket.assigns.described, key, :never)) ->
+        {:noreply, socket}
+
+      true ->
+        plugin = socket.assigns.editor.step.plugin
+        tenant = socket.assigns.tenant_id
+        object = describe_object(request)
+
+        {:noreply,
+         socket
+         |> assign(:described, Map.put(socket.assigns.described, key, :asked))
+         |> Phoenix.LiveView.start_async({:describe, host, bean, request}, fn ->
+           PluginHosts.describe(plugin, host, tenant, bean, object)
+         end)}
+    end
+  end
+
+  defp event("written_routes_describe", params, socket) do
+    Logger.warning("#{name(socket)} editor ignored written_routes_describe: #{inspect(params)}")
+    {:noreply, socket}
+  end
 
   # The YAML editor has mounted: it gets the stored text (the page may
   # have rendered an older one) and the findings of a fresh check.

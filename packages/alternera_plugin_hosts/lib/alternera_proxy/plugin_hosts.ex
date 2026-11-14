@@ -441,10 +441,27 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc false
   def vocabulary_here(kind, name, tenant_id, opts) do
+    # The vocabulary names the host's disk beans and callable routes.
+    written_member(kind, name, tenant_id, opts, fn member, codec ->
+      case Host.vocabulary(member,
+             deadline_ms: Keyword.get(opts, :deadline_ms, 5_000),
+             codec: codec
+           ) do
+        {:ok, %{"body" => %{"types" => _} = vocabulary}} -> {:ok, vocabulary}
+        {:ok, other} -> {:error, {:bad_vocabulary_reply, other}}
+        {:error, _reason} = error -> error
+      end
+    end)
+  end
+
+  # `fun.(member, codec)` on a ready member of `kind`'s host `name`, when
+  # the host takes written documents and lists the tenant: here, or, for a
+  # forwarded request, on this node's own entry. For what names the host's
+  # beans, routes or databases. `{:error, :not_allowed | :not_accepted |
+  # :not_found | :not_ready}` otherwise.
+  defp written_member(kind, name, tenant_id, opts, fun) do
     codec = if protocol(kind, name) == :msgpack, do: :msgpack, else: :json
 
-    # The vocabulary names the host's disk beans and callable routes: only
-    # for a tenant the host lists, here as on a node a request came from.
     allowed? =
       if Keyword.get(opts, :forwarded) == true,
         do: allowed_here?(kind, name, tenant_id),
@@ -454,14 +471,7 @@ defmodule AlterneraProxy.PluginHosts do
          {:written, true} <- {:written, written_routes?(kind, name)},
          [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
          {:ok, member} <- ready_member(pool) do
-      case Host.vocabulary(member,
-             deadline_ms: Keyword.get(opts, :deadline_ms, 5_000),
-             codec: codec
-           ) do
-        {:ok, %{"body" => %{"types" => _} = vocabulary}} -> {:ok, vocabulary}
-        {:ok, other} -> {:error, {:bad_vocabulary_reply, other}}
-        {:error, _reason} = error -> error
-      end
+      fun.(member, codec)
     else
       {:allowed, false} -> {:error, :not_allowed}
       {:written, false} -> {:error, :not_accepted}
@@ -469,6 +479,68 @@ defmodule AlterneraProxy.PluginHosts do
       {:error, _reason} = error -> error
     end
   end
+
+  @doc """
+  The tables, views and procedures of a database `kind`'s host `name` lets
+  a written route use (`bean`, one of its `written_routes.beans`), or with
+  `object` (`%{"table" => %{"schema", "name"}}` or `%{"procedure" =>
+  …}`) one table's columns or one procedure's parameters
+  (`Host.describe/3`): `{:ok, map}`, or `{:error, reason}` as
+  `vocabulary/4` gives it, and the host's own (`{:op_failed, type,
+  message, %{"retry" => boolean}}`, `type` one of `unknown_bean`,
+  `describe_failed`, `describe_timeout`, `describe_busy` and
+  `describe_unavailable`; `retry` says whether asking again later may
+  answer).
+  Options: `:deadline_ms` (default 11000: the host gives up after 10 s).
+  """
+  @spec describe(module(), String.t(), term(), String.t(), map(), keyword()) ::
+          {:ok, map()} | {:error, term()}
+  def describe(kind, name, tenant_id, bean, object \\ %{}, opts \\ []) do
+    if here?(kind, name) do
+      describe_here(kind, name, tenant_id, bean, object, opts)
+    else
+      forwarded(
+        kind,
+        name,
+        tenant_id,
+        :describe_here,
+        [kind, name, tenant_id, bean, object, Keyword.put(opts, :forwarded, true)],
+        Keyword.get(opts, :deadline_ms, 11_000),
+        :not_found
+      )
+    end
+  end
+
+  @doc false
+  def describe_here(kind, name, tenant_id, bean, object, opts) do
+    request =
+      object
+      |> Map.take(["table", "procedure"])
+      |> Map.new(fn {key, value} -> {key, names_only(value)} end)
+      |> Map.put("bean", bean)
+
+    # A database's tables are the host's, as its beans are.
+    written_member(kind, name, tenant_id, opts, fn member, codec ->
+      case Host.describe(member, request,
+             deadline_ms: Keyword.get(opts, :deadline_ms, 11_000),
+             codec: codec
+           ) do
+        {:ok, %{"body" => %{} = described}} -> {:ok, described}
+        {:ok, other} -> {:error, {:bad_describe_reply, other}}
+        {:error, _reason} = error -> error
+      end
+    end)
+  end
+
+  # A table or procedure to describe: its schema and name when they are
+  # text, never a nil (`:json` writes it as "nil").
+  defp names_only(%{} = object) do
+    for {key, value} when key in ["schema", "name"] and is_binary(value) <- object,
+        into: %{},
+        do: {key, value}
+  end
+
+  defp names_only(_other), do: %{}
 
   defp ready_member(pool) do
     case Enum.find(Pool.members(pool), &match?(%{status: :ready}, Host.status(&1))) do

@@ -9,7 +9,9 @@ defmodule AlterneraProxy.PluginHosts.Frame do
   a written document (`PluginHosts.Definition`) in the host's codec, and the
   host answers it with a `reply` of the same id; so does a `check`, which
   asks the host to check a document without defining it, and a
-  `vocabulary`, which asks what the editor completes in one.
+  `vocabulary`, which asks what the editor completes in one, and a
+  `describe`, which asks for the tables, columns or procedures of a
+  database a written route may use.
 
   The id sits outside the payload so `PluginHosts.Host` can route a
   reply to its caller without decoding it; the caller decodes. The port runs
@@ -31,7 +33,8 @@ defmodule AlterneraProxy.PluginHosts.Frame do
     catalogue: 8,
     define: 9,
     check: 10,
-    vocabulary: 11
+    vocabulary: 11,
+    describe: 12
   }
   @names Map.new(@types, fn {name, code} -> {code, name} end)
 
@@ -47,6 +50,7 @@ defmodule AlterneraProxy.PluginHosts.Frame do
           | :define
           | :check
           | :vocabulary
+          | :describe
 
   @doc "The frame as iodata."
   @spec encode(type(), non_neg_integer(), iodata()) :: iodata()

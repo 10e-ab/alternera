@@ -48,6 +48,13 @@ final class Channel {
      * #REPLY}.
      */
     static final byte VOCABULARY = 11;
+    /**
+     * Proxy to host: a listed disk data source's tables, columns or
+     * procedures ({@link WrittenDatabases}), {@code {"bean"}} with a {@code
+     * "table"} or {@code "procedure"} of {@code {"schema","name"}}, answered
+     * with a {@link #REPLY}.
+     */
+    static final byte DESCRIBE = 12;
 
     record Frame(byte type, long id, byte[] payload) {}
 

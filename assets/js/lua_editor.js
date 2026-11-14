@@ -42,6 +42,7 @@ import {
   completionKeymap,
   acceptCompletion,
   snippetCompletion,
+  startCompletion,
 } from "@codemirror/autocomplete";
 import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
@@ -415,14 +416,18 @@ function docTooltip(lineFrom, doc) {
 // values a field does, from the server's schema; the Lua editor's own
 // inside the text's Lua block. A key list opens by itself once a letter is
 // typed, after a new list item's dash (with whole entries as snippets), a
-// value list after `key: `, or on Ctrl-Space.
-function textCompletionSource(complete, getSchema, luaSource) {
+// value list after `key: `, or on Ctrl-Space. A result's `needs` are
+// what the schema lacks for a fuller list (a database's tables, say): each
+// goes to `onNeed`, and the list opens again when an answer arrives while
+// the cursor is where it asked (`completeAgain`).
+function textCompletionSource(complete, getSchema, luaSource, onNeed) {
   return (context) => {
     const line = context.state.doc.lineAt(context.pos);
     const textBefore = line.text.slice(0, context.pos - line.from);
     const lines = context.state.doc.toJSON();
     const result = complete(lines, line.number - 1, textBefore, getSchema());
     if (!result) return null;
+    if (result.needs && onNeed) result.needs.forEach(onNeed);
     if (result.lua) return luaSource(context);
     if (result.from === textBefore.length && !context.explicit && !/:\s$/.test(textBefore) && !result.fresh) {
       return null;
@@ -805,7 +810,7 @@ const remoteCaretTheme = EditorView.baseTheme({
 // `TemplateSuggestions` lists, lua_editor/template_completions.js), in a
 // shorter box (a body is usually a few lines). "lua_mock" is Lua for a
 // mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields, fill) {
+function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields, fill, onNeed) {
   // A pipeline or a test as YAML, its Lua block coloured as Lua, in a box
   // as tall as the page leaves; completion and hover from the schema.
   const text = TEXT_LANGUAGES[language];
@@ -820,7 +825,9 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
       ...(text.complete
         ? [
             autocompletion({
-              override: [textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script))],
+              override: [
+                textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script), onNeed),
+              ],
             }),
           ]
         : []),
@@ -892,6 +899,7 @@ function create({
   language,
   schema,
   onSuggest,
+  onNeed,
   formatWorkerSrc,
   fill,
 }) {
@@ -921,7 +929,7 @@ function create({
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields, fill),
+        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields, fill, onNeed),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -1064,6 +1072,16 @@ function create({
     // and hover.
     setSchema(value) {
       pipelineSchema = value || {};
+    },
+    // The cursor's offset.
+    cursor() {
+      return view.state.selection.main.head;
+    },
+    // Opens the completion list again if the editor has the focus and the
+    // cursor is still at `pos`, where completion asked for what has now
+    // arrived (a `need`).
+    completeAgain(pos) {
+      if (view.hasFocus && view.state.selection.main.head === pos) startCompletion(view);
     },
     // The text around the cursor, for a suggestion: {before, after, pos}.
     suggestionContext() {

@@ -20,7 +20,12 @@
 //     (another member of the draft changed it, or the hook just opened);
 //     "<events>:schema" {id, schema} brings what completion and
 //     hover offer (with `merge: true`, keys to put into the schema it
-//     has: a Camel step's input rows changed). Both are asked for once, with "<events>_open",
+//     has: a Camel step's input rows changed; with `at` and `value`, one
+//     value put at that path in it: a database a Camel step's completion
+//     asked for with "<events>_describe" {bean, table | procedure}, sent
+//     once per request, or again after NEED_RETRY_MS, until a full schema
+//     replaces it; the completion list opens again when an answer that is
+//     no error arrives while the cursor is where it asked). Both are asked for once, with "<events>_open",
 //     when the hook mounts: the text the element was rendered with can be
 //     the stored pipeline's, from before the page joined the draft's
 //     editing session. A replacement that arrives
@@ -54,9 +59,21 @@ import { loadEditor } from "./lua_editor";
 const DEBOUNCE_MS = 400;
 const BEFORE_CHARS = 8000;
 const AFTER_CHARS = 3000;
+// How long a need waits before it is sent again (the step editor lets a
+// failed describe through again after the same time).
+const NEED_RETRY_MS = 10000;
 
 function isDark() {
   return document.documentElement.getAttribute("data-theme") === "dark";
+}
+
+// `object` with `value` at `path` (an array of keys), copied along the
+// path and creating the objects it lacks.
+export function setIn(object, path, value) {
+  if (path.length === 0) return value;
+  const [key, ...rest] = path;
+  const inner = object && typeof object === "object" ? object[key] : undefined;
+  return { ...(object || {}), [key]: setIn(inner, rest, value) };
 }
 
 export default {
@@ -71,10 +88,25 @@ export default {
       this.editor.setDiagnosticsList(diagnostics);
     });
 
-    this.handleEvent(`${this.events}:schema`, ({ id, schema, merge }) => {
+    // A need's JSON → when it was last sent.
+    this.needs = new Map();
+    this.askedAt = null;
+
+    this.handleEvent(`${this.events}:schema`, ({ id, schema, merge, at, value }) => {
       if (id !== this.el.id) return;
-      this.schema = merge ? { ...(this.schema || {}), ...schema } : schema;
-      if (this.editor) this.editor.setSchema(this.schema);
+      if (at) {
+        this.schema = setIn(this.schema || {}, at, value);
+      } else if (merge) {
+        this.schema = { ...(this.schema || {}), ...schema };
+      } else {
+        this.schema = schema;
+        this.needs = new Map();
+      }
+      if (this.editor) {
+        this.editor.setSchema(this.schema);
+        const failed = value && typeof value === "object" && "error" in value;
+        if (at && !failed && this.askedAt !== null) this.editor.completeAgain(this.askedAt);
+      }
     });
 
     this.handleEvent(`${this.events}:set`, ({ id, text }) => {
@@ -117,6 +149,18 @@ export default {
       .catch((err) => console.error("YamlText:", err));
   },
 
+  // What completion lacks: asked of the server once, or again after
+  // NEED_RETRY_MS (an answer that failed in a way that may pass), until
+  // the schema is replaced; the server keeps its own count.
+  need(need) {
+    if (this.editor) this.askedAt = this.editor.cursor();
+    const key = JSON.stringify(need);
+    const sent = this.needs.get(key);
+    if (sent !== undefined && Date.now() - sent < NEED_RETRY_MS) return;
+    this.needs.set(key, Date.now());
+    this.pushEventTo(this.el, `${this.events}_describe`, need);
+  },
+
   open(lib) {
     const parent = document.getElementById(this.el.dataset.editorParent);
     if (this.gone || !lib || !parent || this.editor) return;
@@ -133,6 +177,7 @@ export default {
       schema: this.schema,
       onChange: (doc) => this.changed(doc),
       onSuggest: () => this.suggest(),
+      onNeed: (need) => this.need(need),
       onLines: (lines) => {
         this.el.dispatchEvent(new CustomEvent("alternera:code-lines", { bubbles: true, detail: lines }));
       },

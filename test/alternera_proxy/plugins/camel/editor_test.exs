@@ -1055,6 +1055,66 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       assert_push_event(view, "written_routes:schema", %{id: ^id, schema: ^empty})
     end
 
+    test "a database the editor asks about is read once, and a failure goes where the answer would",
+         %{conn: conn, tenant: tenant} do
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - log: hi
+      """
+
+      pipeline = create_pipeline(tenant, [written_step(document, %{})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      id = "#{@card}-definition"
+
+      view |> element("##{id}") |> render_hook("written_routes_open", %{})
+      render_async(view, 30_000)
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, schema: %{"steps" => _}},
+        30_000
+      )
+
+      # The host lists no data source: the answer is the host's refusal,
+      # put where the names would go, so the editor stops asking.
+      view |> element("##{id}") |> render_hook("written_routes_describe", %{"bean" => "erp"})
+      render_async(view, 30_000)
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, at: ["databases", "erp", "names"], value: %{"error" => message}},
+        30_000
+      )
+
+      assert message =~ "not a bean a written route may use"
+
+      view
+      |> element("##{id}")
+      |> render_hook("written_routes_describe", %{
+        "bean" => "erp",
+        "table" => %{"schema" => "dbo", "name" => "customer"}
+      })
+
+      render_async(view, 30_000)
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, at: ["databases", "erp", "columns", "dbo.customer"], value: %{"error" => _}},
+        30_000
+      )
+
+      # Asked again: nothing is read twice.
+      view |> element("##{id}") |> render_hook("written_routes_describe", %{"bean" => "erp"})
+      render_async(view, 5_000)
+      refute_push_event(view, "written_routes:schema", %{at: ["databases", "erp", "names"]})
+    end
+
     test "a written step the host refuses is marked on its line, and counted in words", %{
       conn: conn,
       tenant: tenant
@@ -1157,6 +1217,149 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           Process.sleep(25)
           ready?(deadline)
       end
+    end
+  end
+
+  describe "with a database" do
+    @h2 Path.wildcard(
+          Path.expand(
+            "../../../../packages/alternera_plugin_camel/plugin_host/target/test-lib/h2-*.jar",
+            __DIR__
+          )
+        )
+
+    if not HostSpec.built?(@root) or @h2 == [] do
+      @describetag skip: "the Camel plugin_host is not built with H2 (mvn package -Ph2)"
+    end
+
+    @describetag :tmp_dir
+    @describetag timeout: 120_000
+
+    setup ctx do
+      # Outside tmp_dir, whose name may hold a comma (Camel's routes
+      # pattern) or a quote (H2's RUNSCRIPT path).
+      dir =
+        Path.join(System.tmp_dir!(), "alternera-camel-db-#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+
+      File.write!(Path.join(dir, "init.sql"), """
+      CREATE TABLE IF NOT EXISTS CUSTOMER (ID INT NOT NULL PRIMARY KEY, NAME VARCHAR(80));
+      """)
+
+      File.write!(Path.join(dir, "db.yaml"), """
+      - beans:
+          - name: db
+            type: org.h2.jdbcx.JdbcDataSource
+            properties:
+              url: "jdbc:h2:mem:#{Path.basename(dir)};DB_CLOSE_DELAY=-1;INIT=RUNSCRIPT FROM '#{dir}/init.sql'"
+      """)
+
+      entry = %{
+        name: "erp",
+        size: 1,
+        root: @root,
+        routes: ["file:" <> Path.join(dir, "db.yaml")],
+        classpath: @h2,
+        log_path: Path.join(ctx.tmp_dir, "host.log"),
+        tenants: :all,
+        written_routes: %{components: ["sql", "log"], beans: ["db"]}
+      }
+
+      configure_hosts([entry])
+      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      assert ready?(System.monotonic_time(:millisecond) + 60_000)
+      :ok
+    end
+
+    test "the editor gets a database's names, then a table's columns as a list", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - to: "sql:select id from customer?dataSource=#db"
+      """
+
+      pipeline = create_pipeline(tenant, [written_step(document, %{})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      id = "#{@card}-definition"
+
+      view |> element("##{id}") |> render_hook("written_routes_open", %{})
+      render_async(view, 30_000)
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, schema: %{"steps" => _}},
+        30_000
+      )
+
+      view |> element("##{id}") |> render_hook("written_routes_describe", %{"bean" => "db"})
+      render_async(view, 30_000)
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, at: ["databases", "db", "names"], value: %{"tables" => tables}},
+        30_000
+      )
+
+      assert %{"schema" => "PUBLIC", "name" => "CUSTOMER"} =
+               Enum.find(tables, &(&1["name"] == "CUSTOMER"))
+
+      view
+      |> element("##{id}")
+      |> render_hook("written_routes_describe", %{
+        "bean" => "db",
+        "table" => %{"schema" => "PUBLIC", "name" => "CUSTOMER"}
+      })
+
+      render_async(view, 30_000)
+
+      assert_push_event(
+        view,
+        "written_routes:schema",
+        %{id: ^id, at: ["databases", "db", "columns", "PUBLIC.CUSTOMER"], value: columns},
+        30_000
+      )
+
+      assert [%{"name" => "ID"}, %{"name" => "NAME"}] = columns
+    end
+
+    test "a request without a name is logged and dropped", %{conn: conn, tenant: tenant} do
+      document = """
+      - route:
+          from:
+            uri: direct:main
+            steps:
+              - log: hi
+      """
+
+      pipeline = create_pipeline(tenant, [written_step(document, %{})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      id = "#{@card}-definition"
+
+      # The test log level is `:none`: let the step editor's warnings through.
+      Logger.put_module_level(AlterneraProxy.PluginHosts.StepEditor, :warning)
+      on_exit(fn -> Logger.delete_module_level(AlterneraProxy.PluginHosts.StepEditor) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :warning], fn ->
+          view
+          |> element("##{id}")
+          |> render_hook("written_routes_describe", %{
+            "bean" => "db",
+            "table" => %{"schema" => "PUBLIC"}
+          })
+        end)
+
+      assert log =~ "ignored written_routes_describe: no name"
+      refute_push_event(view, "written_routes:schema", %{at: _})
     end
   end
 end

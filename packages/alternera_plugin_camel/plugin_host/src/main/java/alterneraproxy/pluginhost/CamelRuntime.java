@@ -103,6 +103,13 @@ final class CamelRuntime {
         }
     }
 
+    /** A listed disk data source's database, for the editor ({@link WrittenRoutes#describe}). */
+    Map<String, Object> describe(String bean, String kind, String schema, String name)
+            throws NotAccepted, WrittenDatabases.Failed {
+        if (written == null) throw new NotAccepted();
+        return written.describe(bean, kind, schema, name);
+    }
+
     /** What the editor completes in a written document ({@link WrittenRoutes#vocabulary}). */
     Map<String, Object> vocabulary() throws NotAccepted {
         if (written == null) throw new NotAccepted();

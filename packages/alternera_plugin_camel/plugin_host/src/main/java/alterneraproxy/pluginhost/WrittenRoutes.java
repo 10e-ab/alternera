@@ -94,6 +94,7 @@ final class WrittenRoutes {
     private final CamelContext context;
     private final WrittenGuard.Rules rules;
     private final WrittenBeans beans;
+    private final WrittenDatabases databases;
     private final Map<String, Definition> definitions = new HashMap<>();
     // Held while routes are added to or removed from the context. The
     // monitor of this object guards the definitions alone, so a check,
@@ -104,6 +105,7 @@ final class WrittenRoutes {
         this.context = context;
         this.rules = rules;
         this.beans = new WrittenBeans(context, rules);
+        this.databases = new WrittenDatabases(context, rules);
         // Camel autowires a component's options from the registry's one
         // bean of their type when it creates the component. Created now,
         // before any written bean is bound, none can be autowired one.
@@ -130,6 +132,12 @@ final class WrittenRoutes {
             vocabulary = built;
         }
         return built;
+    }
+
+    /** A listed disk data source's tables, columns or procedures ({@link WrittenDatabases#describe}). */
+    Map<String, Object> describe(String bean, String kind, String schema, String name)
+            throws WrittenDatabases.Failed {
+        return databases.describe(bean, kind, schema, name);
     }
 
     /** {@code text} with the written routes' hashes taken out, for a trace a person reads. */
@@ -260,6 +268,7 @@ final class WrittenRoutes {
      * waits for a check.
      */
     Map<String, Object> check(String text, Map<String, String> values, String entry) {
+        long started = System.nanoTime();
         // A trial start quotes endpoint URIs, which hold the values, in
         // the log and in the diagnostics.
         Scrubber scrubber = Scrubber.of(values);
@@ -267,7 +276,7 @@ final class WrittenRoutes {
         LogScrub.put(checking, scrubber);
         Map<String, Object> answer;
         try {
-            answer = unscrubbedCheck(text, values, entry);
+            answer = unscrubbedCheck(text, values, entry, started);
         } finally {
             LogScrub.remove(checking);
         }
@@ -279,7 +288,8 @@ final class WrittenRoutes {
         return answer;
     }
 
-    private Map<String, Object> unscrubbedCheck(String text, Map<String, String> values, String entry) {
+    private Map<String, Object> unscrubbedCheck(String text, Map<String, String> values, String entry,
+            long started) {
         List<Map<String, Object>> diagnostics = new ArrayList<>();
         Map<String, Object> answer = new LinkedHashMap<>();
         answer.put("routes", List.of());
@@ -373,6 +383,8 @@ final class WrittenRoutes {
 
         // Last, as it puts the routes under the trial's hash.
         if (!textRefused && found.isEmpty()) {
+            // Read before the trial rewrites the URIs in place.
+            List<WrittenGuard.Endpoint> endpoints = WrittenGuard.endpoints(routes);
             String trial = java.util.UUID.randomUUID().toString().replace("-", "");
             // The beans are bound for the trial and let go after it. A pool
             // opens no connection before a call uses one, so a check
@@ -384,6 +396,14 @@ final class WrittenRoutes {
                 diagnostics.add(diagnostic("error", e.getMessage(), e.line, e.column));
             } finally {
                 beans.release(trial);
+            }
+            // The queries on the listed disk data sources, prepared but not
+            // run, when nothing else stopped the document.
+            if (diagnostics.stream().noneMatch(d -> "error".equals(d.get("severity")))) {
+                for (Map<String, Object> warning : databases.prepare(endpoints, values, started)) {
+                    diagnostics.add(diagnostic("warning", (String) warning.get("message"),
+                            (Integer) warning.get("line"), null));
+                }
             }
         }
         return answer;
@@ -535,6 +555,7 @@ final class WrittenRoutes {
         }
         definitions.keySet().forEach(this::forget);
         definitions.clear();
+        databases.clear();
     }
 
     // Removes the least recently used idle definitions until at most `keep`

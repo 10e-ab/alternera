@@ -140,6 +140,11 @@ public final class PluginHost {
                         long id = frame.id();
                         workers.execute(() -> vocabulary(id));
                     }
+                    case Channel.DESCRIBE -> {
+                        long id = frame.id();
+                        byte[] payload = frame.payload();
+                        workers.execute(() -> describe(id, payload));
+                    }
                     case Channel.RELOAD -> {
                         long id = frame.id();
                         workers.execute(() -> reload(id));
@@ -375,6 +380,49 @@ public final class PluginHost {
             channel.write(Channel.REPLY, id, reply);
         } catch (IOException e) {
             System.err.println("plugin host: could not write the reply to vocabulary " + id + ": " + e);
+        }
+    }
+
+    /**
+     * Replies with a listed disk data source's tables, columns or
+     * procedures ({@link CamelRuntime#describe}), or why not: {@code
+     * not_accepted}, {@code unknown_bean}, {@code describe_failed}, {@code
+     * describe_timeout}, {@code describe_busy}, {@code describe_unavailable}
+     * or {@code invalid_describe}; a {@link WrittenDatabases.Failed} says
+     * whether to ask again later ({@code retry}).
+     */
+    private void describe(long id, byte[] payload) {
+        byte[] reply;
+        try {
+            JsonNode request = payloads.readTree(payload);
+            String bean = request.path("bean").asText(null);
+            JsonNode table = request.path("table");
+            JsonNode procedure = request.path("procedure");
+            JsonNode object = table.isObject() ? table : procedure;
+            String kind = table.isObject() ? "table" : procedure.isObject() ? "procedure" : "names";
+            String schema = object.isObject() && object.path("schema").isTextual() ? object.path("schema").asText() : null;
+            String name = object.isObject() && object.path("name").isTextual() ? object.path("name").asText() : null;
+            if (!kind.equals("names") && name == null) {
+                reply = error("invalid_describe", "a " + kind + " to describe has a name");
+            } else {
+                reply = ok(camel.describe(bean, kind, schema, name), Map.of(), RouteOutcome.Trace.NONE);
+            }
+        } catch (CamelRuntime.NotAccepted e) {
+            reply = error("not_accepted", e.getMessage());
+        } catch (WrittenDatabases.Failed e) {
+            // `retry`: the editor may ask again later (a timeout, a busy or
+            // unreachable database), unlike an unlisted bean.
+            reply = error(Map.of("type", e.type, "message", e.getMessage(), "retry", e.retry));
+        } catch (Throwable e) {
+            Throwable cause = CamelRuntime.rootCause(e);
+            String message = LogScrub.scrub(cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            System.err.println("plugin host: a describe failed: " + message);
+            reply = error("describe_failed", message);
+        }
+        try {
+            channel.write(Channel.REPLY, id, reply);
+        } catch (IOException e) {
+            System.err.println("plugin host: could not write the reply to describe " + id + ": " + e);
         }
     }
 

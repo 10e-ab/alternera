@@ -397,15 +397,199 @@ function uriCompletions(lines, index, textBefore, schema) {
   return { from: at(value), options: values.map((v) => option(v)), fresh: true };
 }
 
+// ---- SQL in a sql: or sql-stored: URI -------------------------------
+//
+// The database behind a host data source the URI names (`dataSource=#x`
+// further along the line, one of the host's `beans`) is the schema's
+// `databases[x]`: `names` (tables, views, procedures), `columns` and
+// `parameters` by "<schema>.<name>", each `{error, retry}` when the host
+// could not read it (asked again when `retry`). What is missing goes out as `needs` (`{bean}`, `{bean,
+// table | procedure: {schema, name}}`) and arrives later; a data source
+// the document defines is not described.
+
+const SQL_TABLE_KEYWORDS = new Set(["from", "join", "into", "update", "table"]);
+const NOT_ALIASES = new Set([
+  "where", "on", "join", "inner", "left", "right", "full", "outer", "cross", "set", "values", "order",
+  "group", "having", "union", "with", "as", "and", "or", "limit", "offset", "using", "select",
+]);
+
+const unquote = (name) => name.replace(/[\[\]"`]/g, "");
+
+// The key of a table's columns or a procedure's parameters.
+const objectKey = (o) => (o.schema ? `${o.schema}.${o.name}` : o.name);
+
+const objectRef = (o) => (o.schema ? { schema: o.schema, name: o.name } : { name: o.name });
+
+// The name to write for a table or procedure: bare in the default schema.
+const written = (o, db) => (o.schema && o.schema !== db.default_schema ? `${o.schema}.${o.name}` : o.name);
+
+// The named table or procedure among `list`, as the query writes it.
+function findObject(list, ref, db) {
+  const parts = unquote(ref).toLowerCase().split(".");
+  const name = parts.pop();
+  const schema = parts.pop();
+  const matching = list.filter((o) => o.name.toLowerCase() === name);
+  if (schema) return matching.find((o) => (o.schema || "").toLowerCase() === schema) || null;
+  const own = matching.find((o) => o.schema === db.default_schema);
+  return own || (matching.length === 1 ? matching[0] : null);
+}
+
+// The tables a query names, with their aliases: [{ref, alias}].
+export function sqlTables(query) {
+  const found = [];
+  const re = /\b(?:from|join|update|into)\s+([\w.\[\]"`]+)(?:\s+(?:as\s+)?(\w+))?/gi;
+  let m;
+  while ((m = re.exec(query))) {
+    const alias = m[2] && !NOT_ALIASES.has(m[2].toLowerCase()) ? m[2] : null;
+    found.push({ ref: m[1], alias });
+  }
+  return found;
+}
+
+// The data source a sql: URI names on this line: `dataSource=#x`.
+function dataSourceOf(line) {
+  const m = /[?&]dataSource=\s*#(?:bean:)?([A-Za-z][A-Za-z0-9_]*)/.exec(line);
+  return m ? m[1] : null;
+}
+
+// A table's or procedure's columns or parameters, or a need for them.
+function detailOf(db, group, o, bean, kind, needs) {
+  const got = (db[group] || {})[objectKey(o)];
+  if (got === undefined || (got && got.error && got.retry)) needs.push({ bean, [kind]: objectRef(o) });
+  return Array.isArray(got) ? got : [];
+}
+
+const columnOption = (c, table) =>
+  option(c.name, `A column of ${table}${c.nullable ? "" : ", never null"}.`, { detail: c.type, type: "property" });
+
+function sqlCompletions(lines, index, textBefore, schema) {
+  const line = valueLine(textBefore);
+  if (!line || !["uri", "to", "toD"].includes(line.key)) return null;
+  const role = uriRole(lines, index, line, schema);
+  if (role !== "to" && role !== "toD") return null;
+  const stored = line.value.startsWith("sql-stored:");
+  if (!stored && !line.value.startsWith("sql:")) return null;
+  const query = line.value.slice(stored ? "sql-stored:".length : "sql:".length);
+  if (query.includes("?")) return null;
+
+  const whole = lines[index] || "";
+  const bean = dataSourceOf(whole.slice(textBefore.length)) || dataSourceOf(whole);
+  if (!bean || !(schema.beans || []).includes(bean)) return null;
+
+  const db = ((schema.databases || {})[bean] || {});
+  const names = db.names;
+  // Not read yet, or failed in a way that may pass (`retry`): ask (the
+  // hook asks again only after a while).
+  if (names === undefined || (names && names.error && names.retry)) {
+    return { from: textBefore.length, options: [], needs: [{ bean }] };
+  }
+  if (!names || names.error) return null;
+
+  const word = /[\w.\[\]"`]*$/.exec(textBefore)[0];
+  const at = (typed) => textBefore.length - typed.length;
+  const needs = [];
+
+  if (stored) {
+    const open = query.indexOf("(");
+    if (open < 0) {
+      const options = (names.procedures || []).map((p) =>
+        option(written(p, names), `A procedure of #${bean}.`, { type: "function", apply: `${written(p, names)}(` }),
+      );
+      return options.length ? { from: at(word), options, fresh: true } : null;
+    }
+    const procedure = findObject(names.procedures || [], query.slice(0, open).trim(), names);
+    if (!procedure) return null;
+    const parameters = detailOf(db, "parameters", procedure, bean, "procedure", needs);
+    const position = query.slice(open + 1).split(",").length - 1;
+    const template = (p) =>
+      p.mode === "out"
+        ? `OUT ${p.jdbc_type} ${p.name}`
+        : p.mode === "inout"
+          ? `INOUT ${p.jdbc_type} \${body[${p.name}]} ${p.name}`
+          : `${p.jdbc_type} \${body[${p.name}]}`;
+    const options = parameters.slice(position).map((p, i) =>
+      option(p.name, `Parameter ${position + i + 1} of ${procedure.name}, ${p.mode}.`, {
+        detail: p.type,
+        apply: template(p),
+        type: "variable",
+      }),
+    );
+    if (position === 0 && parameters.length > 1) {
+      options.unshift(
+        option("all parameters", `Every parameter of ${procedure.name}, in order.`, {
+          apply: parameters.map(template).join(", ") + ")",
+          type: "keyword",
+        }),
+      );
+    }
+    const from = at(/[\w]*$/.exec(textBefore)[0]);
+    return { from, options, fresh: true, needs };
+  }
+
+  const tables = names.tables || [];
+  const before = query.slice(0, query.length - word.length);
+  const previous = (/(\w+)\s*$/.exec(before) || [])[1];
+  const afterComma = /,\s*$/.test(before);
+  const lastKeyword = ((before.match(/\b(from|join|into|update|table|where|select|set|on|by|having)\b/gi) || []).pop() || "")
+    .toLowerCase();
+
+  // A table: after from, join, into, update, or a comma in a from list.
+  if ((previous && SQL_TABLE_KEYWORDS.has(previous.toLowerCase())) || (afterComma && lastKeyword === "from")) {
+    const dot = word.lastIndexOf(".");
+    if (dot > 0) {
+      const schemaName = unquote(word.slice(0, dot)).toLowerCase();
+      const options = tables
+        .filter((t) => (t.schema || "").toLowerCase() === schemaName)
+        .map((t) => option(t.name, `A ${t.kind} of #${bean}.`, { type: "class" }));
+      return options.length ? { from: at(word.slice(dot + 1)), options, fresh: true } : null;
+    }
+    const options = tables.map((t) => option(written(t, names), `A ${t.kind} of #${bean}.`, { type: "class" }));
+    return options.length ? { from: at(word), options, fresh: true } : null;
+  }
+
+  // A column: of `alias.` (or `table.`), else of every table the query
+  // names, its text after the cursor included.
+  const rest = whole.slice(textBefore.length);
+  const fullQuery = query + rest.slice(0, rest.indexOf("?") < 0 ? rest.length : rest.indexOf("?"));
+  const named = sqlTables(fullQuery)
+    .map((t) => ({ ...t, table: findObject(tables, t.ref, names) }))
+    .filter((t) => t.table);
+
+  const dot = word.lastIndexOf(".");
+  if (dot > 0) {
+    const qualifier = unquote(word.slice(0, dot)).toLowerCase();
+    const target = named.find(
+      (t) => (t.alias || "").toLowerCase() === qualifier || t.table.name.toLowerCase() === qualifier,
+    );
+    if (!target) return null;
+    const columns = detailOf(db, "columns", target.table, bean, "table", needs);
+    const options = columns.map((c) => columnOption(c, target.table.name));
+    return { from: at(word.slice(dot + 1)), options, fresh: true, needs };
+  }
+
+  if (word === "" || named.length === 0) return needs.length ? { from: at(word), options: [], needs } : null;
+  const seen = new Set();
+  const options = [];
+  for (const t of named) {
+    for (const c of detailOf(db, "columns", t.table, bean, "table", needs)) {
+      if (seen.has(c.name)) continue;
+      seen.add(c.name);
+      options.push(columnOption(c, t.table.name));
+    }
+  }
+  return { from: at(word), options, needs };
+}
+
 export const CAMEL = { luaKey: NO_LUA, mappingAt, fieldsOf, entryTemplates, valueDoc };
 
 // Completions at the end of `textBefore` (line `index`'s text up to the
-// cursor): `{from, options, fresh}` or null.
+// cursor): `{from, options, fresh, needs}` or null.
 export function camelCompletions(lines, index, textBefore, schema) {
   if (!schema || !schema.types) return null;
   return (
     placeholderCompletions(textBefore, schema) ||
     simpleCompletions(textBefore, schema) ||
+    sqlCompletions(lines, index, textBefore, schema) ||
     uriCompletions(lines, index, textBefore, schema) ||
     textCompletions(lines, index, textBefore, schema, CAMEL)
   );

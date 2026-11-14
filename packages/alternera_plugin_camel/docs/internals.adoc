@@ -316,6 +316,58 @@ same rule a define applies), and the `${…}` tokens `WrittenGuard.SIMPLE`
 allows. For a host with `sql` and one bean type it is about 50 KB of
 JSON.
 
+[[camel-written-databases]]
+The databases behind the listed disk data sources are read for the
+editor by `WrittenDatabases`, through each one's `DatabaseMetaData`
+with the data source's own login. A
+`describe` frame names a bean of the rules that is a `DataSource` (any
+other answers `unknown_bean`) and asks for the names of its tables,
+views and procedures in the connection's catalog (the `sys`,
+`INFORMATION_SCHEMA` and `pg_catalog` schemas left out, at most 5000 of
+each, `truncated` when cut, SQL Server's `;1` taken off a procedure's
+name), the default schema with them, or for one table's columns (name,
+type, whether null) or one procedure's parameters (name without SQL
+Server's `@`, mode, type and JDBC type; a return value or result set
+left out). Each answer is kept for 300 s, and a reload forgets them all.
+A failure says whether asking again later may answer (`retry`):
+`describe_timeout` (over 10 s), `describe_busy` and
+`describe_unavailable` (a database that could not be connected to) may,
+`unknown_bean` and `describe_failed` (an error of the database's) do
+not.
+
+These are the connections the routes run on, so the editor takes at
+most one of a data source's connections at a time on each member (a
+semaphore per bean, released when the database answers, not when the
+caller stops waiting), opens it read only and sets its network timeout
+to what is left of the wait (`Connection.setNetworkTimeout`), so a
+database that stops answering frees it; a driver without one is logged
+once. A data source that could not be connected to in time is not asked
+again for 30 s, by a describe or a check.
+
+A check with no error then prepares, without running, each `sql:` query
+whose `dataSource` names a listed disk bean (not one that sets
+`useMessageBodyForSql`): the query is the URI up to its `?`, its
+`{{NAME}}`s filled from the values and Camel's parameters (`:#in:name`,
+`:#${…}`, `:#name`, `#`) turned into `?`, read on one connection per
+bean (`connection.prepareStatement`, then `getMetaData` and, with
+parameters, `getParameterMetaData`, as SQL Server's driver sends nothing
+before). What the database refuses is a warning on the endpoint's line.
+A `sql-stored:` call is a warning when the database's procedure list has
+no procedure of its name, the list read again on that connection when
+it lacks the name and is over 60 s old; a name in another database
+(three parts) or a system schema is not looked for, nor any name when
+the list was cut. A query's answer is kept for 300 s when it prepares
+and for 60 s when it is refused, since the table it lacks may be created
+meanwhile. The statements share at most 3000 ms and end 4000 ms after
+the check began, inside the proxy's 5 s check deadline; the answers
+reached by then stand, and those not reached are one warning on the
+first of them. A driver that only emulates prepared statements checks
+nothing this way. The pom's `h2` profile copies an in-memory database's
+jar to `target/test-lib` for the host tests of this
+(`camel_written_databases_test.exs`, and the step editor's), which put
+it on the host's `classpath` and skip without it; it is no dependency,
+so it never lands in `target/lib`, which every host loads.
+
 A route still runs with the credentials of what it calls: with `sql` and
 a listed data source it runs any statement that login allows.
 
