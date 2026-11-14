@@ -91,4 +91,46 @@ defmodule AlterneraProxy.Pipelines.StoreWarningsTest do
     {:ok, _} = StoreConfig.upsert(t, "c", %{}, authorize?: false, tenant: t)
     assert [] = store_warnings(validate(t, [store("get", "get", "c")]))
   end
+
+  test "a response cache that names a store writes it, container or step", %{tenant_id: t} do
+    rewrite = %{
+      "id" => "hdr",
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-A" => "1"}}]}
+    }
+
+    container = %{
+      "id" => "cached",
+      "type" => "around",
+      "plugin" => "response_cache",
+      "settings" => %{"store" => "kept"},
+      "steps" => [rewrite]
+    }
+
+    assert {_reads, writes} = StoreRefs.refs([container])
+    assert writes == MapSet.new(["kept"])
+
+    # A step reading the container's entries back is not warned about.
+    assert [] = store_warnings(validate(t, [container, store("get", "get", "kept")]))
+
+    # Nor is a pipeline reading what another pipeline's cache keeps.
+    insert_pipeline(%{
+      tenant_id: t,
+      name: "cacher",
+      host_pattern: "c.example.com",
+      before: [%{container | "settings" => %{"store" => "shared"}}],
+      implementation: [@continue]
+    })
+
+    assert [] = store_warnings(validate(t, [store("get", "get", "shared")]))
+
+    # A Response cache step (no container) that names a store writes it too.
+    step = %{"id" => "rc", "plugin" => "response_cache", "settings" => %{"store" => "stepped"}}
+    assert {_reads, writes} = StoreRefs.refs([step])
+    assert writes == MapSet.new(["stepped"])
+
+    # A cache without a store keeps its own and names none.
+    assert {reads, writes} = StoreRefs.refs([%{container | "settings" => %{}}])
+    assert MapSet.size(reads) == 0 and MapSet.size(writes) == 0
+  end
 end

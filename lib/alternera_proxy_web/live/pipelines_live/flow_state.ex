@@ -2410,7 +2410,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   defp called_steps(steps, pipeline_id) do
     Enum.find_value(steps, fn step ->
-      calls = RecordedCalls.nested(step)
+      # A callee's body-phase steps are recorded under the Call step's
+      # phase keys (`RecordedCalls.fold_phases/1`).
+      calls = step |> RecordedCalls.fold_phases() |> RecordedCalls.nested()
 
       called =
         RecordedCalls.call?(step) and

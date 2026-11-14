@@ -242,7 +242,7 @@
 
               <.setting_row
                 id={"tenant-assistant-#{id}-key-row"}
-                field={clear_field(id)}
+                field={["#{id}_key", clear_field(id)]}
                 changed={@changed}
               >
                 <div id={"tenant-assistant-#{id}-key-wrap-#{@form_version}"} phx-update="ignore">

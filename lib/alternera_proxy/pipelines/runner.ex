@@ -774,7 +774,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp side_streaming(pipeline, phase) do
-    case Enum.filter(section_steps(pipeline, phase), &asks_for?(&1, phase)) do
+    needs = needs_context(pipeline)
+
+    case Enum.filter(section_steps(pipeline, phase), &asks_for?(&1, phase, needs)) do
       [] ->
         nil
 
@@ -804,9 +806,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   the response phases), depth first.
   """
   @spec section_steps(map(), phase()) :: [prepared_step()]
-  def section_steps(pipeline, phase) do
-    pipeline |> section_nodes(phase) |> Node.steps_in()
-  end
+  def section_steps(pipeline, phase), do: pipeline |> section_nodes(phase) |> Node.steps_in()
 
   defp section_nodes(pipeline, phase) when phase in [:request, :request_body],
     do: prepared_flow(pipeline).request
@@ -1039,7 +1039,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec needs_phase?([pipeline()], :response | :request_body | :response_body) :: boolean()
   def needs_phase?(pipelines, phase) do
     Enum.any?(pipelines, fn pipeline ->
-      Enum.any?(section_steps(pipeline, phase), &asks_for?(&1, phase)) or
+      needs = needs_context(pipeline)
+
+      Enum.any?(section_steps(pipeline, phase), &asks_for?(&1, phase, needs)) or
         (phase == :response and response_cache?(pipeline))
     end)
   end
@@ -1404,8 +1406,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # Whether a step of the pipeline's request side runs in the request body
   # phase: an Implementation of own steps whose steps read the body makes its
   # response there.
-  defp request_body_side?(pipeline),
-    do: Enum.any?(section_steps(pipeline, :request_body), &asks_for?(&1, :request_body))
+  defp request_body_side?(pipeline) do
+    needs = needs_context(pipeline)
+    Enum.any?(section_steps(pipeline, :request_body), &asks_for?(&1, :request_body, needs))
+  end
 
   @doc """
   The answer an Implementation of own steps made (`t:building/0`): `{:ok, stop}`
@@ -6048,7 +6052,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # or On error decides what the client gets. Every other step, and every
   # other pipeline's, runs as for a body that was not held.
   defp call_body(step, context, %{refused: %{} = refused} = frame) do
-    if refusing?(frame, refused) and holds_body?(step, frame.phase),
+    if refusing?(frame, refused) and holds_body?(step, frame.phase, frame_callees(frame)),
       do:
         {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
       else: call_unheld(step, context, frame, Map.get(frame, :unheld))
@@ -6228,9 +6232,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   before it (`follows?`) do not. A step that streams the body counts: it
   runs only where the body is held or streamed, never on a body not held.
   """
-  @spec holds_body?(map(), :request_body | :response_body) :: boolean()
-  def holds_body?(step, phase) when phase in [:request_body, :response_body] do
-    asks_for?(step, phase) and not phase_free?(step) and Map.get(step, :follows?) != true
+  @spec holds_body?(map(), :request_body | :response_body, CallTargets.callees() | nil) ::
+          boolean()
+  def holds_body?(step, phase, callees \\ nil) when phase in [:request_body, :response_body] do
+    asks_for?(step, phase, %{callees: callees, depth: 0}) and not phase_free?(step) and
+      Map.get(step, :follows?) != true
   end
 
   @doc """
@@ -6243,7 +6249,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def holding_body_steps?(pipelines, phase)
       when is_list(pipelines) and phase in [:request_body, :response_body] do
     Enum.any?(pipelines, fn pipeline ->
-      Enum.any?(section_steps(pipeline, phase), &holds_body?(&1, phase))
+      callees = Map.get(pipeline, :callees)
+      Enum.any?(section_steps(pipeline, phase), &holds_body?(&1, phase, callees))
     end)
   end
 
@@ -6256,7 +6263,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec requires_body?([pipeline()], :request_body | :response_body) :: boolean()
   def requires_body?(pipelines, phase) when is_list(pipelines) do
     Enum.any?(pipelines, fn pipeline ->
-      Enum.any?(section_steps(pipeline, phase), &(asks_for?(&1, phase) and body_required?(&1)))
+      needs = needs_context(pipeline)
+
+      Enum.any?(
+        section_steps(pipeline, phase),
+        &(asks_for?(&1, phase, needs) and body_required?(&1))
+      )
     end)
   end
 
@@ -6280,8 +6292,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
     bodiless? = Keyword.get(opts, :bodiless, false) == true
 
     Enum.any?(pipelines, fn pipeline ->
+      needs = needs_context(pipeline)
+
       Enum.any?(section_steps(pipeline, phase), fn step ->
-        asks_for?(step, phase) and
+        asks_for?(step, phase, needs) and
           (Map.get(step, :any_phase?) == true or Map.get(step, :follows?) == true or
              (not bodiless? and body_required?(step)))
       end) or waiting_choice?(pipeline, phase) or caching_body?(pipeline, phase)
@@ -6701,13 +6715,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # (`:pipeline_call_targets`, prepared): the editor's draft among them, and
   # no dependence on what this instance's engine has loaded.
   defp callee(_step, frame, callee_id) do
-    with nil <- Map.get(Map.get(frame.ex, :call_targets) || %{}, callee_id),
-         :error <- CallTargets.draft(Map.get(frame.ex, :called_drafts), callee_id) do
-      CallTargets.fetch(tenant_of(frame), callee_id)
-    else
-      %{} = callee -> {:ok, callee}
-      {:ok, draft} -> {:ok, draft}
-    end
+    callees = %{
+      targets: Map.get(frame.ex, :call_targets),
+      drafts: Map.get(frame.ex, :called_drafts)
+    }
+
+    CallTargets.find(callees, tenant_of(frame), callee_id)
   end
 
   # Whether this is the first phase the Call step runs in on this side of
@@ -8256,59 +8269,72 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp licensed?(%{feature: feature}), do: AlterneraProxy.Licensing.feature_enabled?(feature)
   defp licensed?(%{module: module}), do: StepKinds.licensed?(module)
 
-  defp asks_for?(%{disabled: true}, _phase), do: false
-  defp asks_for?(%{error: [_ | _]}, _phase), do: false
-  defp asks_for?(%{module: nil}, _phase), do: false
+  # What a phase check knows besides the step (`asks_for?/3`): the callees
+  # the run finds its Call steps among (`CallTargets.find/3`'s `callees`),
+  # and how deep in calls the check is.
+  defp needs_context(pipeline), do: %{callees: Map.get(pipeline, :callees), depth: 0}
 
-  defp asks_for?(step, phase) when not is_map_key(step, :construct),
-    do: asks_for?(with_construct(step), phase)
+  # The callees a running step's run finds: its own, on the request
+  # (`callee/3`).
+  defp frame_callees(frame),
+    do: %{targets: Map.get(frame.ex, :call_targets), drafts: Map.get(frame.ex, :called_drafts)}
+
+  defp asks_for?(%{disabled: true}, _phase, _needs), do: false
+  defp asks_for?(%{error: [_ | _]}, _phase, _needs), do: false
+  defp asks_for?(%{module: nil}, _phase, _needs), do: false
+
+  defp asks_for?(step, phase, needs) when not is_map_key(step, :construct),
+    do: asks_for?(with_construct(step), phase, needs)
 
   # A call asks for a phase when its callee does (looked up now: the callee
   # may change after the caller was prepared), at most as deep as calls go.
-  defp asks_for?(%{construct: :call} = step, phase),
-    do: callee_needs?(step, phase, Process.get(:runner_needs_depth, 0))
+  defp asks_for?(%{construct: :call} = step, phase, needs),
+    do: callee_needs?(step, phase, needs)
 
-  defp asks_for?(%{needs: needs}, phase), do: phase in needs
+  defp asks_for?(%{needs: needs}, phase, _needs), do: phase in needs
 
-  defp asks_for?(step, phase),
+  defp asks_for?(step, phase, _needs),
     do: phase in StepKinds.requirements(step.module, step.opts, Map.get(step, :adapter))
 
-  defp callee_needs?(_step, _phase, depth) when depth >= @max_call_depth, do: false
+  defp callee_needs?(_step, _phase, %{depth: depth}) when depth >= @max_call_depth, do: false
 
-  defp callee_needs?(step, phase, depth) do
-    case needs_callee(step) do
+  defp callee_needs?(step, phase, needs) do
+    case needs_callee(step, needs.callees) do
       {:ok, callee} ->
-        Process.put(:runner_needs_depth, depth + 1)
+        # The callee's own Call steps find their callees as its run would:
+        # among those it carries, else the ones this call was found among.
+        inner = %{callees: Map.get(callee, :callees) || needs.callees, depth: needs.depth + 1}
 
-        try do
-          # The nodes a call runs (`callee_nodes/2`), not the callee's own
-          # flow: in a call its Implementation is on the caller's side, so
-          # a step that writes the response there writes the request body
-          # here and asks for that phase.
-          callee
-          |> callee_nodes(phase_side(phase))
-          |> Node.steps_in()
-          |> Enum.any?(&asks_for?(&1, phase))
-        after
-          Process.put(:runner_needs_depth, depth)
-        end
+        # The nodes a call runs (`callee_nodes/2`), not the callee's own
+        # flow: in a call its Implementation is on the caller's side, so
+        # a step that writes the response there writes the request body
+        # here and asks for that phase.
+        callee
+        |> callee_nodes(phase_side(phase))
+        |> Node.steps_in()
+        |> Enum.any?(&asks_for?(&1, phase, inner))
 
       :error ->
         false
     end
   end
 
-  # The pipeline a call runs, for the phases it asks for: the one the step
-  # carries (`CallHarness`: a call test's or a preview's pipeline, which
-  # need not be stored), else the tenant's.
-  defp needs_callee(%{opts: %{callee: %{} = callee}}), do: {:ok, callee}
+  # The pipeline a call runs, for the phases it asks for, found as the run
+  # finds it (`callee/3`): the one the step carries (`CallHarness`: a call
+  # test's or a preview's pipeline, which need not be stored), else among
+  # `callees` (the ones its pipeline carries, `CallTargets.with_callees/2`:
+  # a release preview's candidates, a test run's pipelines, a preview's
+  # drafts; or the run's own), else the tenant's.
+  defp needs_callee(%{opts: %{callee: %{} = callee}}, _callees), do: {:ok, callee}
 
-  defp needs_callee(step) do
-    step
-    |> Map.get(:contexts, %{})
-    |> Map.values()
-    |> Enum.find_value(&Map.get(&1, :tenant_id))
-    |> CallTargets.fetch(call_target(step))
+  defp needs_callee(step, callees) do
+    tenant_id =
+      step
+      |> Map.get(:contexts, %{})
+      |> Map.values()
+      |> Enum.find_value(&Map.get(&1, :tenant_id))
+
+    CallTargets.find(callees, tenant_id, call_target(step))
   end
 
   defp log_failure(step, frame, %Error{} = error),

@@ -66,13 +66,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
   end
 
   describe "cache containers" do
-    defp put_private!(tenant, pipeline_id, container_id) do
-      ref = {:private, pipeline_id, "V1", container_id}
+    defp put_private!(tenant, pipeline_id, container_id, version \\ "V1") do
+      ref = {:private, pipeline_id, version, container_id}
       assert :ok = Store.put(tenant.id, ref, "k", "v")
     end
 
-    defp private_row(pipeline_id, container_id),
-      do: "#pipelines-stores-private-row-#{pipeline_id}-#{container_id}"
+    defp private_row(pipeline_id, container_id, version \\ "V1"),
+      do: "#pipelines-stores-private-row-#{pipeline_id}-#{version}-#{container_id}"
+
+    test "each version of a container is a row of its own, named by its version", ctx do
+      gone = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Old cache"})
+      Ash.destroy!(gone, authorize?: false, tenant: ctx.tenant.id)
+
+      put_private!(ctx.tenant, gone.id, "responses", "V1")
+      put_private!(ctx.tenant, gone.id, "responses", "V2")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(
+               view,
+               "#{private_row(gone.id, "responses", "V1")} td[data-col=pipeline]",
+               "V1"
+             )
+
+      assert has_element?(
+               view,
+               "#{private_row(gone.id, "responses", "V2")} td[data-col=pipeline]",
+               "V2"
+             )
+
+      ids =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#pipelines-stores-private-table tbody tr")
+        |> LazyHTML.attribute("id")
+
+      assert length(ids) == 2
+      assert ids == Enum.uniq(ids)
+    end
 
     test "name the pipeline, link it to its editor and keep the id as the tooltip", ctx do
       pipeline = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Catalog cache"})

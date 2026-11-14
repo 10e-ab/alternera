@@ -294,6 +294,37 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     assert TenantConfig.get(tenant.id).backends["openai_api"]["base_url"] == "https://8.8.8.8/v1"
   end
 
+  test "a key typed alone is a change Save can save", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant)
+
+    view
+    |> form(@form, %{
+      "tenant_assistant" => %{"anthropic_api_enabled" => "true", "anthropic_api_key" => "sk-1"}
+    })
+    |> render_submit()
+
+    refute unsaved?(view)
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"anthropic_api_key" => "sk-2"}})
+    |> render_change()
+
+    assert has_element?(view, "#tenant-assistant-unsaved", "1 unsaved change")
+    assert has_element?(view, "#tenant-assistant-anthropic_api-key-row[data-changed]")
+    refute has_element?(view, "#tenant-assistant-save[disabled]")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"anthropic_api_key" => "sk-2"}})
+    |> render_submit()
+
+    assert TenantConfig.api_key(tenant.id, "anthropic_api") == "sk-2"
+    refute unsaved?(view)
+  end
+
   test "a change marks its field and the save bar, and Discard puts the stored value back", %{
     conn: conn,
     owner: owner,

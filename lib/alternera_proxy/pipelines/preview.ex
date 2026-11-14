@@ -103,6 +103,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   alias AlterneraProxy.Pipelines.{
     BodySample,
     CallHarness,
+    CallTargets,
     Flow,
     Matcher,
     Nesting,
@@ -298,10 +299,14 @@ defmodule AlterneraProxy.Pipelines.Preview do
     inputs = Keyword.get(opts, :inputs) || %{}
     call = Map.get(inputs, :call)
     exchange = with_given_request(exchange, Map.get(inputs, :request))
+    drafts = prepared_drafts(Keyword.get(opts, :called_drafts), tenant_id)
 
+    # The phase checks get no request: the pipeline carries the drafts its
+    # Call steps run (`CallTargets.with_callees/2`), as the request does.
     prepared =
       pipeline
       |> prepare(tenant_id, Keyword.get(opts, :play))
+      |> CallTargets.with_callees(%{drafts: drafts})
       |> as_call(call, tenant_id)
 
     request_body = stored_body(exchange, :request)
@@ -311,7 +316,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
       |> preview_request(tenant_id, request_body, inputs)
       |> with_path_params(pipeline, call)
       |> with_recorded_outputs(Keyword.get(opts, :recorded_outputs))
-      |> with_called_drafts(Keyword.get(opts, :called_drafts), tenant_id)
+      |> with_called_drafts(drafts)
       |> with_trace_steps(Keyword.get(opts, :trace_steps, false))
       |> with_ignore_cache(Keyword.get(opts, :ignore_cache, false))
 
@@ -444,6 +449,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
         input: response_input,
         shared: response_shared,
         outer_vars: Keyword.get(opts, :outer_vars, %{}),
+        drafts: drafts,
         body_opts: body_opts,
         before: response && response.after,
         before_body: own_body_after(bodies.response, response_input, body_opts)
@@ -550,7 +556,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
         |> prepare(ctx.tenant_id)
         |> Map.put(:outer_fills, Nesting.outer_fills(ctx.pipeline))
 
-      cascade = Enum.map(outer, &prepare(&1, ctx.tenant_id)) ++ [own]
+      cascade =
+        outer
+        |> Enum.map(&prepare(&1, ctx.tenant_id))
+        |> Kernel.++([own])
+        |> CallTargets.with_callees(%{drafts: ctx.drafts})
+
       head_result = Runner.run_response(cascade, Map.put(head, :body, <<>>), ctx.shared)
       {body_result, shared} = way_out_body(cascade, head_result, ctx)
       stop = stop_of(head_result) || (body_result && body_result.stop)
@@ -973,13 +984,15 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # editor holds it), prepared as this one is, a dry run, on the request
   # as the runner takes them (`Runner`'s `callee/3`). They ride the
   # message into the later phases, as the recorded outputs do.
-  defp with_called_drafts(request, drafts, tenant_id)
-       when is_map(drafts) and map_size(drafts) > 0 do
-    prepared = Map.new(drafts, fn {id, draft} -> {id, prepare(draft, tenant_id)} end)
-    Map.put(request, :pipeline_called_drafts, prepared)
-  end
+  defp with_called_drafts(request, drafts) when map_size(drafts) > 0,
+    do: Map.put(request, :pipeline_called_drafts, drafts)
 
-  defp with_called_drafts(request, _none, _tenant_id), do: request
+  defp with_called_drafts(request, _none), do: request
+
+  defp prepared_drafts(drafts, tenant_id) when is_map(drafts),
+    do: Map.new(drafts, fn {id, draft} -> {id, prepare(draft, tenant_id)} end)
+
+  defp prepared_drafts(_none, _tenant_id), do: %{}
 
   # `:trace_steps`: every step's outcome keeps what it was given and what
   # it left (`Runner`'s `trace_steps?`), shown masked as its `changes`

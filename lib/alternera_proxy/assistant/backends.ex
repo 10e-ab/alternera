@@ -255,6 +255,16 @@ defmodule AlterneraProxy.Assistant.Backends do
   end
 
   @doc """
+  The backends with a key typed in on a settings page and not saved yet
+  (`typed`: backend id to what its key input holds): a non-blank key is an
+  unsaved change of its own, on Admin and on a tenant's page.
+  """
+  @spec typed_keys(%{optional(String.t()) => String.t() | nil}) :: [String.t()]
+  def typed_keys(typed) do
+    for {id, key} <- typed, is_binary(key) and String.trim(key) != "", do: id
+  end
+
+  @doc """
   The models the provider of `id` offers, for the Admin Assistant page's **Fetch
   models**, read with the saved settings: an API backend asks its own API;
   the coding agent, which has no list of its own but takes any full model

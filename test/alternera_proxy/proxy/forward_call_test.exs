@@ -1487,6 +1487,41 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     assert System.monotonic_time(:millisecond) - started < 2_000
   end
 
+  test "an upstream slower than the call ends on the forward side, recorded", ctx do
+    # The tenant's read timeout is far longer than the call: the forward
+    # side's wait for its upstream ends at the call's deadline instead, so
+    # it answers and records the exchange the call names before the caller
+    # stops it.
+    started = System.monotonic_time(:millisecond)
+
+    assert {{:error, _type, message, %{exchange_id: exchange_id}}, _} =
+             via_call(ctx, "/slow", %{timeout_ms: 1_500})
+
+    assert message =~ "before the deadline of the step that made this call"
+
+    assert System.monotonic_time(:millisecond) - started < 1_500
+    assert_received {:upstream_request, _}
+
+    assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/slow")
+  end
+
+  test "a read timeout shorter than the call is named as the read timeout", ctx do
+    # 0.8 s of the call are left when the 1 s read timeout ends the wait:
+    # less than a read timeout, but the deadline did not end it.
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update, %{read_timeout_ms: 1_000}, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    assert {{:error, _type, message, %{exchange_id: _}}, _} =
+             via_call(ctx, "/slow", %{timeout_ms: 1_800})
+
+    assert message =~ "within the read timeout"
+    refute message =~ "deadline"
+  end
+
   ## ── the grant ─────────────────────────────────────────────────────────
 
   test "a grant removed after the step was saved fails not_found", ctx do

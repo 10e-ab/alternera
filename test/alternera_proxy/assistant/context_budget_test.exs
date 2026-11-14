@@ -27,6 +27,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
+  alias AlterneraProxy.Assistant.MigrationGuides
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.Turn.ToolProfile
@@ -217,6 +218,24 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     full = first_request(ctx)["tools"]
     assert report.full_tools.count == length(full)
     assert report.full_tools.bytes == byte_size(Jason.encode!(full))
+  end
+
+  test "a migration guide's row measures its text against the limit its editor holds", ctx do
+    report = ContextReport.build(ctx.tenant.id, ctx.admin, data_access: :masked)
+
+    entries =
+      Map.new(MigrationGuides.entries(ctx.tenant.id), &{&1.slug, &1})
+
+    assert [_ | _] = report.migration_guides
+
+    for row <- report.migration_guides do
+      text = entries[row.slug].text
+      assert row.budget == @budgets.migration_guide
+      assert row.bytes == byte_size(text)
+      assert row.bytes <= row.budget
+      # Shown as the model reads it.
+      assert String.starts_with?(row.text, String.trim_trailing(text))
+    end
   end
 
   test "notes at their cap end the system prompt, within the budget for that case", ctx do

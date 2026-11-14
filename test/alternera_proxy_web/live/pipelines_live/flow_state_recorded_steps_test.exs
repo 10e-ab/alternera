@@ -58,4 +58,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStateRecordedStepsTest do
     assert FlowState.recorded_steps(state("line", [caller])) == @line_steps
     assert FlowState.recorded_steps(state("rows", [caller])) == []
   end
+
+  test "a callee's step that ran in a body phase carries that phase's outcome" do
+    # The Call step's request phase visited the callee's Script and skipped
+    # it; the request body phase ran it, recorded under `request_body`.
+    greet = %{"id" => "greet", "path" => "implementation/0", "plugin" => "script"}
+
+    caller =
+      execution("caller", [
+        %{
+          "id" => "callit",
+          "plugin" => "call",
+          "outcome" => "skipped",
+          "summary" => %{"pipeline_id" => "callee"},
+          "calls" => [Map.put(greet, "outcome", "skipped")],
+          "request_body" => %{
+            "outcome" => "applied",
+            "calls" => [Map.put(greet, "outcome", "applied")]
+          }
+        }
+      ])
+
+    assert [step] = FlowState.recorded_steps(state("callee", [caller]))
+    assert step["outcome"] == "skipped"
+    assert step["request_body"]["outcome"] == "applied"
+  end
 end

@@ -109,7 +109,13 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
        * list is built inside the sibling `#<input id>-suggestions` container, which
        * the template renders empty with phx-update="ignore", so LiveView leaves it
        * to this hook. That container is absolutely positioned at the left edge of
-       * the input's `relative` wrapper, right under the input.
+       * the input's `relative` wrapper, right under the input. Where the browser
+       * has popovers, the list is one (`popover="manual"`, in the top layer):
+       * a scrolling step panel or a dialog around the input would clip it
+       * otherwise. It is then placed by hand at the input (`place()`), under it,
+       * or above it when there is more room there, and follows it while the
+       * page or a panel scrolls, hidden while the input is scrolled out of
+       * view (`inView()`).
        *
        * `data-suggest-mode` says which part of the value is completed:
        *
@@ -232,6 +238,15 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
             "hidden max-h-60 overflow-y-auto py-1 rounded border border-gray-200 bg-white shadow-lg " +
             "text-xs font-mono dark:bg-gray-800 dark:border-gray-600";
           this.container.appendChild(this.list);
+          this.popover = typeof this.list.showPopover === "function";
+          if (this.popover) {
+            this.list.setAttribute("popover", "manual");
+            // The popover's own box (`inset: 0`, `margin: auto`, a border and
+            // padding of the UA sheet) gives way to the list's.
+            Object.assign(this.list.style, { inset: "auto", margin: "0", position: "fixed" });
+          }
+          this.reposition = () => this.place();
+          this.clippers = [];
           this.readSuggestions();
           this.matches = [];
           this.selected = -1;
@@ -255,6 +270,7 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
         },
 
         destroyed() {
+          this.unfollow();
           this.list.remove();
         },
 
@@ -400,7 +416,83 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
             })
           );
           this.list.classList.remove("hidden");
+          if (this.popover) {
+            if (!this.list.matches(":popover-open")) this.list.showPopover();
+            this.place();
+            this.follow();
+          }
           this.list.children[this.selected]?.scrollIntoView({ block: "nearest" });
+        },
+
+        // The popover list at the input: as wide as the input at least (24rem
+        // at most, unless the input is wider), under it, or above it when the
+        // room below is short and there is more above, never past the window.
+        place() {
+          const rect = this.el.getBoundingClientRect();
+
+          // Out of the top layer the list would be clipped with the input;
+          // in it, it hides while the input is scrolled out of view.
+          if (!this.inView(rect)) {
+            this.list.style.visibility = "hidden";
+            return;
+          }
+          this.list.style.visibility = "";
+
+          const gap = 4;
+          const margin = 8;
+          const style = this.list.style;
+
+          style.minWidth = `${rect.width}px`;
+          style.width = "max-content";
+          style.maxWidth = `${Math.min(Math.max(rect.width, 384), window.innerWidth - 2 * margin)}px`;
+
+          const below = window.innerHeight - rect.bottom - gap - margin;
+          const above = rect.top - gap - margin;
+          const wanted = Math.min(this.list.scrollHeight, 240);
+          const up = below < wanted && above > below;
+
+          style.maxHeight = `${Math.max(Math.min(240, up ? above : below), 48)}px`;
+          style.top = up ? "auto" : `${rect.bottom + gap}px`;
+          style.bottom = up ? `${window.innerHeight - rect.top + gap}px` : "auto";
+
+          const width = this.list.offsetWidth;
+          style.left = `${Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))}px`;
+        },
+
+        // Whether the input shows: inside the window and inside every
+        // ancestor that clips what overflows it (found when the list opens).
+        inView(rect) {
+          const outside = (box) =>
+            rect.bottom <= box.top || rect.top >= box.bottom ||
+            rect.right <= box.left || rect.left >= box.right;
+
+          if (outside({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth })) {
+            return false;
+          }
+          return !this.clippers.some((el) => outside(el.getBoundingClientRect()));
+        },
+
+        // While the list is open it follows the input through any scroll (a
+        // panel's too: the capture phase sees those) and a resize.
+        follow() {
+          if (this.following) return;
+          this.following = true;
+          this.clippers = [];
+          for (let el = this.el.parentElement; el && el !== document.body; el = el.parentElement) {
+            const style = getComputedStyle(el);
+            if (/(auto|scroll|hidden|clip)/.test(style.overflowX + style.overflowY)) {
+              this.clippers.push(el);
+            }
+          }
+          window.addEventListener("scroll", this.reposition, true);
+          window.addEventListener("resize", this.reposition);
+        },
+
+        unfollow() {
+          if (!this.following) return;
+          this.following = false;
+          window.removeEventListener("scroll", this.reposition, true);
+          window.removeEventListener("resize", this.reposition);
         },
 
         // What separates the items of a list mode.
@@ -415,6 +507,8 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
 
         hide() {
           this.list.classList.add("hidden");
+          if (this.popover && this.list.matches(":popover-open")) this.list.hidePopover();
+          this.unfollow();
           this.selected = -1;
         },
 

@@ -156,19 +156,19 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
     case Pipelines.Releases.preview_pipelines(tenant_id) do
       {:ok, pipelines} ->
-        prepared = Enum.map(pipelines, &compile_pipeline/1)
+        prepared = prepared_candidates(pipelines, tenant_id)
+        targets = Pipelines.Releases.call_targets(prepared, tenant_id)
+        request = Map.put(request, :pipeline_call_targets, targets)
 
-        request =
-          Map.put(
-            request,
-            :pipeline_call_targets,
-            Pipelines.Releases.call_targets(prepared, tenant_id)
-          )
-
+        # The phase checks get no request: the pipelines carry the
+        # candidates their Call steps find (`CallTargets.with_callees/2`).
         opts =
           opts
           |> Keyword.put(:evaluation_mode, :interpreted)
-          |> Keyword.put(:candidate_pipelines, prepared)
+          |> Keyword.put(
+            :candidate_pipelines,
+            Pipelines.CallTargets.with_callees(prepared, %{targets: targets})
+          )
 
         do_apply_pipelines_direct(request, tenant_id, start_time, opts)
 
@@ -177,6 +177,51 @@ defmodule AlterneraProxy.Pipelines.Engine do
         # is not a reason to run what nobody asked this request to test.
         apply_live(Map.delete(request, :release_candidate), tenant_id, opts)
     end
+  end
+
+  # The rows are read for every preview request, so it sees each save and
+  # the release it is aimed at; preparing them is what costs (about 100 ms
+  # for 92 pipelines), so a row is prepared again only when it changed. The
+  # tenant's entry (`{tenant_id, :candidates_prepared}` in
+  # `:pipelines_cache`) holds each row's prepared form under its id, its
+  # `updated_at` and a 32-bit hash of the whole row (a save moves the
+  # first, so two versions of a row share a key only if they were stored
+  # in the same instant and hash alike), and keeps only the rows of the
+  # last read. It is written only when a row was prepared or one left, so
+  # a request that changed nothing copies the prepared rows out of the
+  # table, not back in. `Pipelines.Cache.clear/2` drops it with the live
+  # list, so what a pipeline change or a plugin's install clears there is
+  # prepared again here too.
+  @row_hash_range 4_294_967_296
+
+  defp prepared_candidates(pipelines, tenant_id) do
+    key = {tenant_id, :candidates_prepared}
+
+    known =
+      case :ets.lookup(:pipelines_cache, key) do
+        [{^key, map}] -> map
+        [] -> %{}
+      end
+
+    entries =
+      Enum.map(pipelines, fn pipeline ->
+        row =
+          {pipeline.id, Map.get(pipeline, :updated_at), :erlang.phash2(pipeline, @row_hash_range)}
+
+        case Map.fetch(known, row) do
+          {:ok, prepared} -> {row, prepared, :known}
+          :error -> {row, compile_pipeline(pipeline), :new}
+        end
+      end)
+
+    if Enum.any?(entries, &(elem(&1, 2) == :new)) or length(entries) != map_size(known) do
+      :ets.insert(
+        :pipelines_cache,
+        {key, Map.new(entries, fn {row, prepared, _} -> {row, prepared} end)}
+      )
+    end
+
+    Enum.map(entries, &elem(&1, 1))
   end
 
   defp apply_live(request, tenant_id, opts) do

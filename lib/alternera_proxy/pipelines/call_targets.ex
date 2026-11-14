@@ -87,6 +87,50 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
 
   def draft(_drafts, _target), do: :error
 
+  @typedoc """
+  The callees a run brings: `:targets` (a run's `:pipeline_call_targets`)
+  and `:drafts` (a preview's `:called_drafts`).
+  """
+  @type callees :: %{optional(:targets) => map() | nil, optional(:drafts) => map() | nil}
+
+  @doc """
+  The pipeline `target` names for a run that brings its own callees
+  (`callees`: `:targets`, a run's `:pipeline_call_targets`, and `:drafts`,
+  a preview's `:called_drafts`): among the targets, else the drafts, else
+  the tenant's enabled pipelines (`fetch/2`). The run looks its callees up
+  this way (`Runner`'s `callee/3`), and so do the phase checks, from the
+  callees a pipeline carries (`with_callees/2`).
+  """
+  @spec find(callees() | nil, String.t() | nil, String.t() | nil) :: {:ok, map()} | :error
+  def find(callees, tenant_id, target) do
+    callees = callees || %{}
+
+    with nil <- target && Map.get(Map.get(callees, :targets) || %{}, target),
+         :error <- draft(Map.get(callees, :drafts), target) do
+      fetch(tenant_id, target)
+    else
+      %{} = callee -> {:ok, callee}
+      {:ok, draft} -> {:ok, draft}
+    end
+  end
+
+  @doc """
+  `pipeline` (or each of `pipelines`) carrying the callees its run finds
+  (`find/3`) under `:callees`, so that the phase checks, which get no
+  request, find the same ones (`Runner.needs_phase?/2` and its siblings): a
+  release preview's candidates, a pipeline test run's pipelines, a
+  preview's drafts. Nothing to carry leaves it as it is.
+  """
+  @spec with_callees(map() | [map()], map()) :: map() | [map()]
+  def with_callees(pipelines, callees) when is_list(pipelines),
+    do: Enum.map(pipelines, &with_callees(&1, callees))
+
+  def with_callees(pipeline, callees) when is_map(pipeline) do
+    callees = Map.reject(callees, fn {_kind, found} -> found in [nil, %{}] end)
+
+    if callees == %{}, do: pipeline, else: Map.put(pipeline, :callees, callees)
+  end
+
   @doc """
   `pipelines` prepared as a run's own callees (`:pipeline_call_targets`),
   each under its id and its name.

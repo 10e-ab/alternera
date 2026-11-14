@@ -157,6 +157,53 @@ defmodule AlterneraProxy.Pipelines.PreviewCalledDraftsTest do
              "draft"
   end
 
+  test "a draft whose step runs in the request body phase answers the call", %{tenant: tenant} do
+    # The callee only as a draft: the phase checks find it there too, so
+    # the caller's request side asks for the body phase and its
+    # Implementation answers with what the call returned.
+    :ets.insert(:pipelines_cache, {{tenant, :pipelines}, []})
+
+    script = %{
+      "id" => "greet",
+      "plugin" => "script",
+      "settings" => %{"language" => "lua", "source" => ~s(return "hi")}
+    }
+
+    draft = %{callee(tenant, "b", []) | implementation: [script]}
+
+    a = %{
+      caller(tenant, :request, [])
+      | implementation: [
+          %{
+            "id" => "callit",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => "b",
+              "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
+            }
+          }
+        ]
+    }
+
+    posted = %{
+      exchange(tenant)
+      | method: "POST",
+        request_headers: %{"content-type" => "text/plain"},
+        request_text_body: "x=1",
+        request_body_size: 3
+    }
+
+    result =
+      Preview.run(a, posted,
+        body_cap: 1_000,
+        body_transformations_enabled: true,
+        called_drafts: %{"b" => draft}
+      )
+
+    assert result.response.after.status == 200, inspect(result.response)
+    assert result.bodies.response.after == "hi", inspect(result.bodies)
+  end
+
   describe "a wrapper's draft on the way out" do
     # A wrapper: a Continue, and an After that sets a header.
     defp wrapper(tenant, value) do

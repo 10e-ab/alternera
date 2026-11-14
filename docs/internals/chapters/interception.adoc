@@ -2431,10 +2431,15 @@ execution, and `ForwardCall` returns the failure before it would kill the
 handler. The Request step gives its calls less than its own time for
 the same reason: they end `Request.call_reserve_ms/1` (a tenth of the
 step's time left, at most 500 ms) before it, so the runner does not stop
-the step's task, and the handler linked to it, mid-call. The wait for
-the called side's upstream is not bounded this way: a call that runs out
-of time there still ends with the handler killed, its exchange row
-possibly incomplete.
+the step's task, and the handler linked to it, mid-call. The H1
+forwarder's wait for the called side's upstream is bounded by the same
+deadline: `response_recv_timeout/1` takes the least of the read timeout
+and the time left to `call_deadline`, so an upstream slower than the call
+is answered 504 on the called side, recorded with its execution, and
+reported before the caller stops the handler. Without that bound the
+handler was killed while it waited and no exchange row was written,
+leaving the caller's step naming an exchange that did not exist. The
+H1-to-H2 bridge's waits still take the read timeout alone.
 
 The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
@@ -2547,10 +2552,23 @@ in the body phase (inside a choice that waits) runs it there. The
 callee's match, pivot, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
 
 A Call step asks for the phases its callee's steps ask for, looked up
-when asked (`asks_for?/2`'s `callee_needs?/3`, as deep as calls go): the
+when asked (`asks_for?/3`'s `callee_needs?/3`, as deep as calls go): the
 callee the step carries (`opts.callee`, set by `CallHarness` for a call
 test or a preview, whose pipeline need not be stored), else
-`CallTargets.fetch/2`. It reads the nodes a call runs
+`CallTargets.find/3`, the lookup the run's `callee/3` makes too: the
+run's own targets, then its drafts, then `CallTargets.fetch/2`. The
+phase checks get no request, so a run that brings its own callees puts
+them on its pipelines as `:callees` (`CallTargets.with_callees/2`: a
+release preview's candidates in `Engine`'s `apply_candidates/3`, a
+pipeline test run's pipelines, a preview's drafts on the previewed
+pipeline and its way-out cascade). Each pipeline-level check starts a
+context from them (`needs_context/1`: the callees and a call depth of 0)
+and hands it down explicitly: `callee_needs?/3` checks a callee's steps
+one level deeper with the same callees, so a callee's own Call steps
+find theirs too, and a callee carrying `:callees` of its own uses those.
+A running step's check (`holds_body?/3` for a refused body) takes the
+run's own callees from the request (`frame_callees/1`). It
+reads the nodes a call runs
 (`callee_nodes/2`, the callee's `flow.call`), not the callee's own flow:
 in a call the Implementation is on the caller's request side, so a step
 that would write the response there writes the request body here and
@@ -2559,10 +2577,7 @@ in such a Call run the request body phase (`request_body_side?/1`)
 before it decides its answer, instead of failing `no_response` on the
 head. On a message that has no body (a GET), a body-phase step of the
 callee is skipped as any is (`call_unheld/4`: "request has no body"),
-and the call returns nothing. A callee that only a preview request's
-`:pipeline_call_targets` holds (a release candidate,
-<<release-preview>>) is not found by `fetch/2`, so its body-phase steps
-do not run on that request.
+and the call returns nothing.
 
 A preview may be given drafts to run in place of the saved callees
 (`Preview.run/3`'s `:called_drafts`, pipeline id => the pipeline as its
@@ -2574,7 +2589,7 @@ from the request the preview shows); the message keeps the key, so the
 response phases rebuild the same exchange, as with
 `:pipeline_recorded_outputs`. The runner's `callee/3` asks
 `CallTargets.draft/2` (by id, then by name) before `fetch/2`, in every
-frame, so a draft's own calls find the other drafts too. Live traffic
+frame (`CallTargets.find/3`), so a draft's own calls find the other drafts too. Live traffic
 never carries the key. The same map swaps the preview's outer pipelines
 (`:outer`) for their drafts by id before anything runs
 (`with_outer_drafts/1`, keeping the stored `enabled`), so the way out
@@ -4744,8 +4759,12 @@ callee's steps record their own inputs and writes.
 
 *Save warning.* `Changes.ValidateSections` warns about a store that the
 pipeline reads and that no pipeline of the tenant writes and no
-StoreConfig names (`Pipelines.StoreRefs`). It sees Store steps and
-literal names in Lua's `store.get`, `store.put` and `store.update`.
+StoreConfig names (`Pipelines.StoreRefs`). It sees Store steps,
+literal names in Lua's `store.get`, `store.put` and `store.update`, and
+a response cache (container or step) that names a `store`, which counts
+as writing it, so a step reading the cache's entries back is not warned
+about. The rename refactoring reads the same sites, so a cache's store
+is renamed with the rest.
 
 [[cache-container]]
 ==== The cache container
@@ -5425,7 +5444,7 @@ and until then a miss takes the list last served at once without reading
 (`Engine.recently_unread/1`); a read that succeeds deletes it. During an
 outage one request per tenant every five seconds pays at most the two
 seconds. `Pipelines.Cache.clear/2` deletes the lock, the unread row (a save
-reached the database), then the row, then erases the tenant's keys. A builder checks its lock after it
+reached the database) and the release preview's prepared rows, then the row, then erases the tenant's keys. A builder checks its lock after it
 has stored, and a lock gone means a clear came while it read: it deletes
 its row and erases its key, so a list read before a save never outlives
 the save's clear. A put of a new persistent term costs nothing more; an
@@ -5521,7 +5540,16 @@ partitioned table cannot carry (<<recording>>).
 A pipeline a step called (a Call step, a For each, a Script's
 `pipeline.call`) has no execution data of its own: its step entries are
 recorded under the calling step's entry (`calls`,
-`Pipelines.RecordedCalls`). `build_execution_records/4` gives it a row
+`Pipelines.RecordedCalls`). A step of the callee that runs in a later
+phase (a Script in a body phase) is recorded under that phase's key of
+the calling step's entry (`request_body.calls` and the like), and
+`RecordedCalls.fold_phases/1` moves those into `calls` by path, a step
+already there gaining the phase's key as `StepOutcomes` does for a
+pipeline's own steps (a path recorded more than once is matched in
+order, and the phase key keeps all but its `calls`, so a second fold
+changes nothing); the called rows and the callee's flow "As
+recorded" view read the folded entries, so such a step is not shown
+skipped. `build_execution_records/4` gives it a row
 anyway, after the matched ones (`Pipelines.CalledExecutions.rows/1`),
 so that a private pipeline has executions, health and figures of its
 own. The row is one per calling step, not per call: a For each records
@@ -6192,8 +6220,16 @@ versions as a released revision is, so it serves what activating the
 release would. Activating or deleting the release clears the field.
 
 A candidate request skips the host check, whose index is built from the
-live list, and reads the enabled rows for itself: no cache holds them, and
-it runs interpreted with `:candidate_pipelines` in the options. Its Call
+live list, and reads the enabled rows for itself, so it sees every save and
+the release it is aimed at, and runs interpreted with
+`:candidate_pipelines` in the options. Preparing the rows is what costs
+(about 100 ms for 92 pipelines), so `prepared_candidates/2` keeps each
+row's prepared form in `:pipelines_cache` under `{tenant_id,
+:candidates_prepared}`, by its id, its `updated_at` and a 32-bit hash of
+the whole row, and prepares a row again only when that key changed; each
+read keeps only its own rows and writes the entry only when a row was
+prepared or left, and `Pipelines.Cache.clear/2` drops the entry with the
+live list. Its Call
 steps find the candidates through `:pipeline_call_targets`, the field a
 pipeline test run sets. Its Request steps' calls are previews too:
 `Runner.exchange/1` keeps `release_candidate` on the exchange, the

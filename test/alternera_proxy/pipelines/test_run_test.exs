@@ -642,6 +642,45 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       assert result.observed.response.body == "hi"
     end
 
+    test "a Call step to one of the run's own pipelines runs its body-phase steps",
+         %{tenant: t} do
+      # The callee only among the run's pipelines (`:pipeline_call_targets`,
+      # as a release preview's candidates are), not in the tenant's cache:
+      # the phase checks find it there too, so the request side asks for
+      # the body phase and the call answers.
+      :ets.insert(:pipelines_cache, {{t, :pipelines}, []})
+      on_exit(fn -> :ets.delete(:pipelines_cache, {t, :pipelines}) end)
+
+      callee = helper([script_returning("hi")]) |> Map.put(:tenant_id, t)
+
+      caller =
+        pipeline("caller", %{
+          implementation: [
+            %{
+              "id" => "callit",
+              "plugin" => "call",
+              "settings" => %{
+                "pipeline_id" => "helper",
+                "inputs" => [%{"name" => "item_number", "value" => "1"}],
+                "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
+              }
+            }
+          ]
+        })
+
+      test =
+        test_case()
+        |> Map.put(:owner_id, "caller")
+        |> update_in([:input], fn input ->
+          %{input | method: "POST", headers: %{"content-type" => "text/plain"}, body: "x=1"}
+        end)
+
+      result = run(test, [caller, callee], t)
+
+      assert result.observed.response.status == 200, inspect(result.observed.response)
+      assert result.observed.response.body == "hi"
+    end
+
     test "a missing required input is the call's failure, observed", %{tenant: t} do
       result = run(call_test(%{}), [helper([returning("x")])], t)
 
