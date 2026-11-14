@@ -313,18 +313,20 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
     end
 
     test "an answer with an entry that is not a message fails, and nothing is acked" do
-      stub(fn _call ->
-        answer(200, ~s([{"headers":{"messageId":"m-1","lockId":"l-1"},"body":"x"},"stray"]))
-      end)
+      for stray <- [~s("stray"), ~s({"headers":{"messageId":"m-2"},"body":"y"})] do
+        stub(fn _call ->
+          answer(200, ~s([{"headers":{"messageId":"m-1","lockId":"l-1"},"body":"x"},#{stray}]))
+        end)
 
-      step = PluginTest.step!(AnypointMq, settings("consume", %{"ack" => "immediate"}))
+        step = PluginTest.step!(AnypointMq, settings("consume", %{"ack" => "immediate"}))
 
-      assert {:error, "invalid_response", message, %{calls: [_poll]}} =
-               PluginTest.run_step(step, :request, @request)
+        assert {:error, "invalid_response", message, %{calls: [_poll]}} =
+                 PluginTest.run_step(step, :request, @request)
 
-      assert message =~ "not a message"
-      assert_received {:called, %{method: "GET"}, _opts}
-      refute_received {:called, %{method: "DELETE"}, _opts}
+        assert message =~ "not a message with an id and a lock"
+        assert_received {:called, %{method: "GET"}, _opts}
+        refute_received {:called, %{method: "DELETE"}, _opts}
+      end
     end
 
     test "an empty poll ends the pipeline with nothing, or goes on with none" do

@@ -149,9 +149,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
     case send_call(ack, opts, context, deadline) do
       {:ok, response, more} ->
         summary =
-          %{summary | calls: calls_summary(calls ++ more)} |> Map.put(:acked, outputs["count"])
-
-        summary = Map.put(summary, :outbound_us, outbound_us(calls ++ more))
+          Map.merge(summary, %{
+            calls: calls_summary(calls ++ more),
+            outbound_us: outbound_us(calls ++ more),
+            acked: outputs["count"]
+          })
 
         case batch_outcome(response) do
           :ok ->
@@ -616,11 +618,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
         {:ok, consumed([], status)}
 
       {:ok, list} when is_list(list) ->
-        if Enum.all?(list, &is_map/1),
+        if Enum.all?(list, &settleable?/1),
           do: {:ok, consumed(Enum.map(list, &message/1), status)},
           else:
             {:error, "invalid_response",
-             "the broker's answer to a consume holds an entry that is not a message"}
+             "the broker's answer to a consume holds an entry that is not a message with an id and a lock"}
 
       {:ok, _other} ->
         {:error, "invalid_response", "the broker's answer to a consume is not a list of messages"}
@@ -670,6 +672,14 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
       "count" => length(messages),
       "status" => status
     }
+
+  # An entry an ack or nack can name: an object whose headers carry its
+  # id and its lock.
+  defp settleable?(%{"headers" => %{"messageId" => id, "lockId" => lock}})
+       when is_binary(id) and id != "" and is_binary(lock) and lock != "",
+       do: true
+
+  defp settleable?(_entry), do: false
 
   # A received message as the step's outputs give it.
   defp message(%{} = raw) do
