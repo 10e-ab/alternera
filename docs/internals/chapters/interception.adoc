@@ -3106,18 +3106,21 @@ client connection:
   adopted ones or `01`, plus an adopted `tracestate`; the step's own
   values for the two fields are dropped then. The client's forwarded
   request is never given one.
-* `report_failure/3` sends `{ref, :forward_failure, type, message}` where
-  the handler fails the request with nothing to answer:
+* `report_failure/4` sends `{ref, :forward_failure, type, message,
+  details}` where the handler fails the request with nothing to answer:
   `on_error_answer/6` when no On error answered (`connection`, `tls`,
   `timeout`, `unavailable`, `blocked`), a refused dial at pool acquire,
   an outbound-protocol or bridge refusal (`blocked`) and a forward-side
   pipeline that failed closed (`forward_pipeline_failed`, in
-  `pipeline_answer_after_steps/3` and `answer_response/7`). The bytes the
-  handler writes then are the proxy's answer for a client;
+  `pipeline_answer_after_steps/3` and `answer_response/7`, whose
+  `details` are the `status` and `headers` of the error answer the
+  handler made, `report_fail_closed/3`; the others send none). The bytes
+  the handler writes then are the proxy's answer for a client;
   `ForwardCall` waits for the handler to exit (the call's time left,
   at least 100 ms and at most 1,000 ms; a handler still running then is
   killed, with a warning when a response had been read), takes the
-  report and returns `{:error, type, message, %{exchange_id: id}}`: the
+  report and returns `{:error, type, message, details}` with the
+  `exchange_id` put in the report's `details`: the
   handler took the call, so the failure has an exchange, which the
   Request step's `calls` entry links to and which the step keeps on its
   summary when it fails (`Runner.Error`'s `calls`). A failure before the

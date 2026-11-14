@@ -146,6 +146,19 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     |> with_async_by(Keyword.get(opts, :async_by), prepared)
   end
 
+  @doc """
+  The caller of `prepared` that a consume schedule's run uses
+  (`Pipelines.Schedules.MessageRun`): `scheduled_caller/3`'s, whose stored
+  `templates` resolve in the run's exchange, with `message` passed over
+  them as the call input `message`.
+  """
+  @spec message_caller(map(), %{String.t() => String.t()}, map(), keyword()) :: map()
+  def message_caller(prepared, templates, message, opts) when is_map(message) do
+    prepared
+    |> scheduled_caller(templates, opts)
+    |> with_callee(prepared, %{"message" => message})
+  end
+
   # The marked run is a row of the holding pipeline, so it carries that
   # pipeline's revision, as the run's steps do (a failed run's row is the
   # harness's own, `CalledExecutions`).

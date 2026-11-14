@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Pipelines.Schedule do
   @moduledoc """
   A pipeline that runs on its own: on a cron expression, at a fixed
-  interval, or continuously as a queue consumer
-  (`docs/PIPELINE_SCHEDULES_DESIGN.md`).
+  interval, continuously, or once per message of a plugin's message
+  source (`docs/PIPELINE_SCHEDULES_DESIGN.md`).
 
   A run is a call of `pipeline_id`, made as `Pipelines.CallHarness` makes
   one, with `inputs` as the values of the pipeline's call inputs, inside an
@@ -44,7 +44,11 @@ defmodule AlterneraProxy.Pipelines.Schedule do
     :idle_delay_ms,
     :backoff_base_ms,
     :backoff_max_ms,
-    :notify_after_failures
+    :notify_after_failures,
+    :source,
+    :source_settings,
+    :retry_base_ms,
+    :retry_max_ms
   ]
 
   @doc "The fields a create or an update may set."
@@ -204,9 +208,9 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       allow_nil? false
       default :interval
       public? true
-      constraints one_of: [:cron, :interval, :continuous]
+      constraints one_of: [:cron, :interval, :continuous, :consume]
 
-      description "cron: at the times of `cron`; interval: every `interval_ms`, start to start; continuous: the next run starts when the last one ends, `max_parallel` loops at once (a queue consumer)."
+      description "cron: at the times of `cron`; interval: every `interval_ms`, start to start; continuous: the next run starts when the last one ends, `max_parallel` loops at once; consume: one run per message of `source`, `max_parallel` at once, each message settled by how its run ended."
     end
 
     attribute :cron, :string do
@@ -237,7 +241,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       public? true
       constraints min: 1, max: 100
 
-      description "The most runs in flight at once over the whole cluster; in continuous mode, the number of consumer loops. The sum over a tenant's enabled schedules is bounded by the tenant's max_scheduled_runs."
+      description "The most runs in flight at once over the whole cluster; in continuous mode, the number of consumer loops; in consume mode, the most messages in flight. The sum over a tenant's enabled schedules is bounded by the tenant's max_scheduled_runs."
     end
 
     attribute :overlap, :atom do
@@ -255,7 +259,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       public? true
       constraints one_of: [:one_node, :spread]
 
-      description "continuous mode: one_node runs every loop on one node and never two nodes at once (a lease); spread shares the loops over the nodes, relying on the queue's locks. cron and interval always run on one node. Default one_node."
+      description "continuous and consume mode: one_node runs every loop on one node and never two nodes at once (a lease); spread shares the loops over the nodes, relying on the queue's locks. cron and interval always run on one node. Default one_node."
     end
 
     attribute :timeout_ms, :integer do
@@ -264,7 +268,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       public? true
       constraints min: 1_000, max: 900_000
 
-      description "A run's limit in ms, covering a long poll and the work: 1000 to 900000, default 60000. After a lost node the next one waits this long before its first run."
+      description "A run's limit in ms, covering a long poll and the work: 1000 to 900000, default 60000. In consume mode it is also how long a received message stays hidden from other consumers, with 30000 ms more to settle it. After a lost node the next one waits this long before its first run."
     end
 
     attribute :inputs, :map do
@@ -272,7 +276,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       default %{}
       public? true
 
-      description "Values for the pipeline's call inputs, by input name. A text value may hold templates of tenant variables and secrets, rendered at each run."
+      description "Values for the pipeline's call inputs, by input name. A text value may hold templates of tenant variables and secrets, rendered at each run. In consume mode the message arrives as the input `message`, which this map cannot hold."
     end
 
     attribute :record_runs, :boolean do
@@ -316,6 +320,39 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       constraints min: 1, max: 1_000
 
       description "After this many failed runs in a row the tenant is notified; the next run that is done or empty resolves it. Default 5."
+    end
+
+    attribute :source, :string do
+      public? true
+      constraints max_length: 64
+
+      description "consume mode: the id of the plugin whose message source the schedule reads (sqs). The runner receives each message, runs the pipeline with it as the call input `message` (id, body, json, attributes, receive_count, sent_at) and settles it by the run's status: 2xx deletes it, 4xx other than 401, 403, 408 and 429 rejects it, anything else retries it."
+    end
+
+    attribute :source_settings, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description "consume mode: the settings of the source, as its plugin names them. A text may hold tenant variables ({{NAME}}), resolved when the source is opened; a secret ({{secret.NAME}}) only in a field the source reveals itself. ${…} is refused: a source runs outside any exchange."
+    end
+
+    attribute :retry_base_ms, :integer do
+      allow_nil? false
+      default 5_000
+      public? true
+      constraints min: 0, max: 3_600_000
+
+      description "consume mode: a retried message comes back after this times 2 to the number of earlier deliveries, in ms, unless its run answered a Retry-After. Default 5000."
+    end
+
+    attribute :retry_max_ms, :integer do
+      allow_nil? false
+      default 900_000
+      public? true
+      constraints min: 0, max: 43_200_000
+
+      description "consume mode: the longest wait before a retried message comes back, in ms; at most the source's longest hold. Default 900000."
     end
 
     create_timestamp :inserted_at, public?: true

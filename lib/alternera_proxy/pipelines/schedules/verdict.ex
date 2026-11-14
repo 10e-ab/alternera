@@ -1,0 +1,89 @@
+defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
+  @moduledoc """
+  What becomes of a message a consume schedule ran, from how its run
+  (`Schedules.MessageRun`) ended:
+
+  | The run | Verdict |
+  |---|---|
+  | a status of 200 to 299 | `:ack` |
+  | 400 to 499, except 401, 403, 408 and 429 | `:reject` |
+  | no run: the message cannot be passed to the pipeline (`unfit`) | `:reject` |
+  | anything else: 1xx, 3xx, 5xx, 401, 403, 408, 429, no answer | `{:retry, delay}` |
+
+  A 401 or 403 retries: a credential that expired or was revoked is fixed
+  by whoever runs the consumer, and the messages should still be there
+  then.
+
+  The delay is the answer's `Retry-After`, else `retry_base_ms` times 2 to
+  the number of earlier deliveries (`receive_count - 1`, none when the
+  source does not count), capped at `retry_max_ms` and at the source's
+  `max_hold_ms`.
+
+  A reject is settled as a retry with the same delay
+  (`settle_as/2`): the queue's own redrive policy moves a message that keeps
+  coming back to its dead-letter queue. It is counted as rejected all the
+  same.
+  """
+
+  alias AlterneraProxy.Plugin.Provisional.Source
+
+  @type t :: :ack | {:retry, non_neg_integer()} | :reject
+
+  @doc """
+  The verdict on `run` (`MessageRun.result/0`) for a schedule with
+  `retry_base_ms` and `retry_max_ms`, under a source of `capabilities`,
+  and why, as text.
+  """
+  @spec of(map(), map(), Source.capabilities()) :: {t(), String.t()}
+  def of(%{status: status}, _schedule, _capabilities) when status in 200..299,
+    do: {:ack, "#{status}"}
+
+  # Every delivery of it would fail the same way (`MessageRun`).
+  def of(%{unfit: true}, _schedule, _capabilities), do: {:reject, "unfit"}
+
+  def of(%{status: status}, _schedule, _capabilities)
+      when status in 400..499 and status not in [401, 403, 408, 429],
+      do: {:reject, "#{status}"}
+
+  def of(run, schedule, capabilities) do
+    reason = if run.status, do: "#{run.status}", else: "no answer"
+    {{:retry, delay(run, schedule, capabilities)}, reason}
+  end
+
+  @doc """
+  The delay before a message `run` ran comes back, in ms: the answer's
+  `Retry-After`, else the schedule's backoff on its deliveries, at most
+  `retry_max_ms` and the source's `max_hold_ms`.
+  """
+  @spec delay(map(), map(), Source.capabilities()) :: non_neg_integer()
+  def delay(run, schedule, capabilities) do
+    wanted =
+      case Map.get(run, :retry_after_ms) do
+        ms when is_integer(ms) and ms >= 0 ->
+          ms
+
+        _none ->
+          earlier = max((Map.get(run, :receive_count) || 1) - 1, 0)
+          schedule.retry_base_ms * Integer.pow(2, min(earlier, 32))
+      end
+
+    wanted |> min(schedule.retry_max_ms) |> min(capabilities.max_hold_ms)
+  end
+
+  @doc """
+  What the source is asked to do with a message given `verdict` for `run`:
+  a reject is a retry with the run's delay, the broker's redrive policy
+  moving the message on.
+  """
+  @spec settle_as(t(), map(), map(), Source.capabilities()) :: Source.verdict()
+  def settle_as(:reject, run, schedule, capabilities),
+    do: {:retry, delay(run, schedule, capabilities)}
+
+  def settle_as(verdict, _run, _schedule, _capabilities), do: verdict
+
+  @doc "The verdict's name in the state's last runs."
+  @spec name(t()) :: String.t()
+  def name(:ack), do: "ack"
+  def name({:retry, _delay}), do: "retry"
+  def name(:reject), do: "reject"
+end

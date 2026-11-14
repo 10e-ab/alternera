@@ -6849,6 +6849,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The inputs the call passes (`Pipelines.CallInputs`), resolved in the
   # caller: a script's `pipeline.call` gives them as values
   # (`input_values`), a Call step as templates and locations.
+  # A consume schedule's run (`Schedules.MessageRun`): the schedule's
+  # stored rows resolve as any Call step's, and the message, a value, goes
+  # over them.
+  defp callee_inputs(
+         %{opts: %{inputs: [_ | _], input_values: %{} = values} = opts} = step,
+         frame,
+         context
+       ) do
+    with {:ok, resolved} <-
+           callee_inputs(%{step | opts: Map.delete(opts, :input_values)}, frame, context),
+         do: {:ok, Map.merge(resolved, values)}
+  end
+
   defp callee_inputs(%{opts: %{input_values: %{} = values}}, _frame, _context),
     do: {:ok, values}
 

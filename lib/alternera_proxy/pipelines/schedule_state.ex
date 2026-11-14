@@ -10,6 +10,13 @@ defmodule AlterneraProxy.Pipelines.ScheduleState do
     Every time in it is the database's.
   - The counters: runs started, done, empty, failed and skipped.
   - `failures_in_row`, which the backoff and the notification read.
+  - A consume schedule's counters: messages received, acked, retried,
+    rejected and those whose settle failed, its polls and how many came
+    back empty, when it last received one, and its last error that was
+    not a run's (an open, a receive, a settle). Nothing in flight is
+    stored: an upsert that adds cannot hold a gauge, and under `spread`
+    one node would overwrite another's. What is in flight is `received`
+    less the four settled counters, give or take a flush.
   - `last_runs`: the most recent runs, newest first, at most
     `Pipelines.Schedules.History.size/0`: time, outcome, duration, error
     text and the exchange id when the run was recorded. It is what the
@@ -83,6 +90,24 @@ defmodule AlterneraProxy.Pipelines.ScheduleState do
     attribute :failed, :integer, allow_nil?: false, default: 0, public?: true
     attribute :skipped, :integer, allow_nil?: false, default: 0, public?: true
     attribute :failures_in_row, :integer, allow_nil?: false, default: 0, public?: true
+
+    attribute :received, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :acked, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :retried, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :rejected, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :settle_failed, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :polls, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :empty_polls, :integer, allow_nil?: false, default: 0, public?: true
+    attribute :last_received_at, :utc_datetime_usec, public?: true
+
+    attribute :last_consumer_error, :string do
+      public? true
+      constraints max_length: 500
+
+      description "A consume schedule's last error that was not a run's: an open, a receive or a settle."
+    end
+
+    attribute :last_consumer_error_at, :utc_datetime_usec, public?: true
 
     attribute :last_runs, {:array, :map} do
       allow_nil? false

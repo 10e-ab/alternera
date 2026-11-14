@@ -1476,7 +1476,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # framing no longer matters.
   defp answer_response(state, conn, parsed, acc, upstream_status, upstream_headers, stop) do
     {_kind, answer} = LocalAnswer.for_stop(stop)
-    report_fail_closed(state, stop)
+    report_fail_closed(state, stop, answer)
 
     parsed =
       update_meta(parsed, fn meta ->
@@ -1633,12 +1633,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # pipeline all look like a status the proxy made up. Each place the forward
   # side fails a request with nothing to answer tells the caller the error
   # type, so the step keeps it (FR-055). A no-op on every client connection.
-  defp report_failure(%{forward_call: %{report: {pid, ref}}}, type, message) do
-    send(pid, {ref, :forward_failure, type, message})
+  # `details` carry what the caller may read beyond the type: a failed
+  # pipeline's answer's `status` and `headers` (`report_fail_closed/3`).
+  defp report_failure(state, type, message, details \\ %{})
+
+  defp report_failure(%{forward_call: %{report: {pid, ref}}}, type, message, details) do
+    send(pid, {ref, :forward_failure, type, message, details})
     :ok
   end
 
-  defp report_failure(_state, _type, _message), do: :ok
+  defp report_failure(_state, _type, _message, _details), do: :ok
 
   # Whether the door renewed the token of the call's forward-side Authorize
   # step on a 401 (`hold_for_renewal/7`): the Request step that made the
@@ -1698,17 +1702,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           {meta, stop, answer, {answer.headers, answer.body}}
       end
 
-    report_fail_closed(state, stop)
+    report_fail_closed(state, stop, answer)
     parsed = Map.put(parsed, :metadata, LocalAnswer.put_recording(meta, stop))
     {parsed, answer.status, answer.headers, answer.body, own_body}
   end
 
   # A forward-side pipeline failed a Request step's call with nothing to
-  # answer (`report_failure/3`).
-  defp report_fail_closed(state, %{status: :error} = stop),
-    do: report_failure(state, "forward_pipeline_failed", fail_closed_message(stop))
+  # answer (`report_failure/4`), with the status and headers of the error
+  # answer the proxy made for it: a consume schedule's verdict reads them
+  # (`Schedules.MessageRun`).
+  defp report_fail_closed(state, %{status: :error} = stop, answer),
+    do:
+      report_failure(state, "forward_pipeline_failed", fail_closed_message(stop), %{
+        status: answer.status,
+        headers: answer.headers
+      })
 
-  defp report_fail_closed(_state, _stop), do: :ok
+  defp report_fail_closed(_state, _stop, _answer), do: :ok
 
   defp fail_closed_message(%{error: %{type: type, message: message}}), do: "#{type}: #{message}"
   defp fail_closed_message(_stop), do: "a forward-side pipeline failed"

@@ -306,3 +306,9 @@ config :alternera_proxy, :caller_limits,
 # in tests (`AlterneraProxy.Plugin.Inputs`), so a signature that
 # under-declares shows in the plugin's own tests.
 config :alternera_plugin_sdk, :strict_inputs, true
+
+# Source plugins a consume schedule may name although they are not
+# installed (`Pipelines.Schedules.Source`): an in-memory queue for the tests.
+config :alternera_proxy, :schedule_test_sources, %{
+  "memory_queue" => AlterneraProxy.MemoryQueuePlugin
+}

@@ -66,7 +66,35 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
 
   def fetch(_plugin_id), do: {:error, "a source is a plugin's id"}
 
+  @doc """
+  The name a source is shown under: its plugin's, else that of any
+  installed plugin with the id (one that no longer offers a source), else
+  the id itself.
+  """
+  @spec name(String.t() | nil) :: String.t()
+  def name(plugin_id) do
+    case fetch(plugin_id) do
+      {:ok, plugin, _module} ->
+        plugin.__plugin__().name
+
+      {:error, _message} ->
+        case PluginRegistry.fetch(plugin_id) do
+          {:ok, plugin} -> plugin.__plugin__().name
+          :error -> plugin_id || "an unknown source"
+        end
+    end
+  end
+
+  # A test names source plugins that are not installed under
+  # `:schedule_test_sources` (`config/test.exs`); nothing else sets it.
   defp plugin(plugin_id) do
+    case Map.fetch(Application.get_env(:alternera_proxy, :schedule_test_sources, %{}), plugin_id) do
+      {:ok, plugin} -> {:ok, plugin}
+      :error -> installed(plugin_id)
+    end
+  end
+
+  defp installed(plugin_id) do
     case PluginRegistry.fetch(plugin_id) do
       {:ok, plugin} -> {:ok, plugin}
       :error -> {:error, "no plugin #{inspect(plugin_id)} is installed"}
@@ -75,23 +103,32 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
 
   @doc """
   Whether `settings` are settings of `plugin_id`'s source, as stored (their
-  tenant variable references unresolved): `:ok` or messages, each prefixed
-  with the plugin's name. For the save check of a schedule.
+  tenant variable references unresolved): the source's capabilities with
+  them, or messages, each prefixed with the plugin's name. For the save
+  check of a schedule.
   """
-  @spec check(term(), term()) :: :ok | {:error, [String.t()]}
+  @spec check(term(), term()) :: {:ok, Contract.capabilities()} | {:error, [String.t()]}
   def check(plugin_id, settings) do
     case fetch(plugin_id) do
       {:ok, plugin, module} ->
-        case Contract.init(module, settings || %{}) do
-          {:ok, _opts} ->
-            :ok
+        name = plugin.__plugin__().name
 
-          {:error, messages} ->
-            {:error, Enum.map(messages, &"#{plugin.__plugin__().name}: #{&1}")}
+        with {:ok, opts} <- Contract.init(module, settings || %{}),
+             {:ok, capabilities} <- capabilities_of(module, opts) do
+          {:ok, capabilities}
+        else
+          {:error, messages} -> {:error, Enum.map(messages, &"#{name}: #{&1}")}
         end
 
       {:error, message} ->
         {:error, [message]}
+    end
+  end
+
+  defp capabilities_of(module, opts) do
+    case Contract.capabilities(module, opts) do
+      {:ok, capabilities} -> {:ok, capabilities}
+      {:error, message} -> {:error, [message]}
     end
   end
 

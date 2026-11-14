@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Pipelines.Schedules do
   require Ash.Query
 
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules.Run
   alias AlterneraProxy.Pipelines.Schedules.Runner
   alias AlterneraProxy.Pipelines.ScheduleState
@@ -95,8 +96,13 @@ defmodule AlterneraProxy.Pipelines.Schedules do
   loops). Returns `:ok` once it is asked, or `{:error, message}`
   when schedules do not run here (unlicensed or switched off).
   """
-  @spec run_now(String.t()) :: :ok | {:error, String.t()}
-  def run_now(schedule_id) do
+  @spec run_now(Schedule.t() | String.t()) :: :ok | {:error, String.t()}
+  def run_now(%Schedule{mode: :consume}),
+    do: {:error, "a consume schedule runs when a message arrives; it has no run to start"}
+
+  def run_now(%Schedule{id: schedule_id}), do: run_now(schedule_id)
+
+  def run_now(schedule_id) when is_binary(schedule_id) do
     cond do
       not running?() ->
         {:error, "schedules do not run on this installation: the feature is not licensed"}

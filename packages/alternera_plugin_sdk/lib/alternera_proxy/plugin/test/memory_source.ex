@@ -101,19 +101,37 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
         type: :string,
         required: true,
         description: "The name of the in-memory queue (`MemorySource.start_queue/1`)."
+      },
+      %{
+        key: "max_hold_ms",
+        type: :integer,
+        range: {1, 43_200_000},
+        required: false,
+        description: "The longest the queue hides a message, in ms; default 3600000."
       }
     ]
   end
 
+  @default_hold_ms 3_600_000
+
   @impl true
-  def source_init(%{"queue" => queue}) when is_binary(queue) and queue != "",
-    do: {:ok, %{queue: queue}}
+  def source_init(%{"queue" => queue} = settings) when is_binary(queue) and queue != "" do
+    case Map.get(settings, "max_hold_ms", @default_hold_ms) do
+      hold when is_integer(hold) and hold > 0 -> {:ok, %{queue: queue, max_hold_ms: hold}}
+      _other -> {:error, ["max_hold_ms is a positive number of ms"]}
+    end
+  end
 
   def source_init(_settings), do: {:error, ["queue is required: the queue's name"]}
 
   @impl true
-  def capabilities(_opts),
-    do: %{max_batch: 10, max_wait_ms: 1_000, max_hold_ms: 3_600_000, delay: :native}
+  def capabilities(opts),
+    do: %{
+      max_batch: 10,
+      max_wait_ms: 1_000,
+      max_hold_ms: Map.get(opts, :max_hold_ms, @default_hold_ms),
+      delay: :native
+    }
 
   @impl true
   def open(%{queue: queue}, _context) do

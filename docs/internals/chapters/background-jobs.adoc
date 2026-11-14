@@ -186,7 +186,8 @@ worker's dedup check match another's job.
 === Pipeline schedules
 
 A pipeline schedule (`Pipelines.Schedule`) runs a pipeline on a cron
-expression, at an interval, or continuously as a queue consumer. It does
+expression, at an interval, continuously, or once per message of a
+plugin's message source (consume mode, <<schedule-consume>>). It does
 not use Oban: a continuous consumer starts its next run the moment the
 last one ends, and a long poll holds a run for up to its `timeout_ms`
 (at most 900 000 ms), which a queue of minute-cadence jobs cannot express.
@@ -212,7 +213,7 @@ each it works out how many loops this node runs (`Coordinator.share/3`):
 * `one_node` (every cron and interval schedule, and a continuous one by
   default): all of `max_parallel` when this node is the ring owner of
   `{tenant_id, "schedules", id}` (`PipelineHook.ring_owner/1`), else none;
-* `spread` (continuous only): `max_parallel` divided evenly over
+* `spread` (continuous and consume only): `max_parallel` divided evenly over
   `Ring.members()`, the remainder one each to the members from the ring
   owner on.
 
@@ -251,7 +252,9 @@ the runs (`await_runs/2`, at most 25 000 ms) and renews there; it then
 releases the lease. So after a planned handover (a ring change, a rolling
 restart) the next node finds it `:held`, asks again at its next renewal,
 then takes it `:free` and starts at once; only a lost node's lease lapses
-into the wait. While ending its runs a runner keeps only a lease it still
+into the wait. A consume schedule does not wait: a message the lost node
+still had is hidden from the new holder by the queue until its hold
+lapses. While ending its runs a runner keeps only a lease it still
 holds (`:renewed`): one answered `:free` was released or reset under it,
 so it gives it up again at once, and one `:held` by another node or a
 failed read ends the renewals, each with a warning. A runner that finds the
@@ -292,8 +295,12 @@ run is a task under `AlterneraProxy.TaskSupervisor`
 * At shutdown it waits up to 25 000 ms for its runs, writes its state and
   releases the lease, so the next node starts at once.
 
+* A consume schedule runs its own loop (<<schedule-consume>>).
+
 `Schedules.run_now/1` casts `:run_now` to this node's runner, or
 broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
+It refuses a consume schedule, which runs when a message arrives, and a
+consumer's runner ignores the cast.
 
 ==== A run is a call
 
@@ -332,6 +339,18 @@ reads and a state write restarts nothing. A runner collects them and
 writes at most every 2 000 ms (`Schedules.State.flush/4`): one upsert that
 adds the counts and prepends the new runs, capped at 50.
 
+A consume schedule adds its own counters, which the same upsert adds:
+`received`, `acked`, `retried`, `rejected`, `settle_failed`, `polls` and
+`empty_polls`. `last_received_at` and `last_consumer_error` (an open, a
+receive or a settle that failed, at most 500 bytes) with its time take the
+newer of the stored and the written value, so a slow node's flush never
+puts an older one back. Nothing in flight is stored: an upsert that adds
+cannot hold a gauge, and under `spread` the last writer would overwrite
+the other nodes'. In flight is `received` less the four settled counters,
+give or take a flush. A consumer's entry in the last runs also carries
+`message_id`, `receive_count` and `verdict` (`ack`, `retry`, `reject`, or
+`unsettled` when the settle failed).
+
 ==== Export, import and releases
 
 `Schedules.Transfer` writes a pipeline's schedules as documents, the proxy
@@ -352,11 +371,14 @@ import writes none until then.
 A plugin may offer a message source (`Plugin.Provisional.Source`,
 xref:plugins.adoc#plugin-sdk-provisional[The provisional modules]), a
 queue a runner reads messages from and settles them on.
-`Schedules.Source` is the proxy's side of one; no schedule mode opens a
-source yet. `fetch/1` finds the plugin by id (`PluginRegistry.fetch/1`)
-and its source (`Source.of/1`); `check/2` checks stored settings, their
-tenant variable references unresolved, with the plugin's name before each
-message, for a save.
+`Schedules.Source` is the proxy's side of one, which a consume schedule
+opens (<<schedule-consume>>). `fetch/1` finds the plugin by id
+(`PluginRegistry.fetch/1`; the test suite first reads
+`:schedule_test_sources`, which names an in-memory source that is not
+installed) and its source (`Source.of/1`); `check/2` checks stored
+settings, their tenant variable references unresolved, and answers the
+source's capabilities with them, or messages with the plugin's name
+before each, for a save.
 
 `open/1` (or `open/3`, the plugin and module already found) resolves
 every `{{NAME}}` in the settings in the tenant's scope
@@ -379,6 +401,97 @@ A failure of `open` or `receive` is logged and answered
 `{:error, type, message}` (`invalid_config` for settings, `source_failed`
 for a source that raised or answered wrongly, which `Plugin.Provisional.Source`
 logged already and the proxy does not log again).
+
+[[schedule-consume]]
+==== Consume mode
+
+A schedule with `mode: :consume` names a `source` (a plugin id) and its
+`source_settings`. Its runner receives the messages and the pipeline holds
+only the work: it gets each message as its call input `message`, and the
+message is settled by how the run ended.
+
+The save check (`Schedules.Validate`) refuses a consumer without a
+source, a source of another mode, settings the source refuses
+(`Schedules.Source.check/2`), a `retry_max_ms` below `retry_base_ms`, and
+a `timeout_ms` that with the settle margin (30 000 ms,
+`Validate.settle_margin_ms/0`) is longer than the source's `max_hold_ms`.
+A pipeline that declares inputs must declare a json `message`, which the
+schedule's `inputs` may not set: `Declarations.bind/3` refuses a value
+for a name a pipeline does not declare, so every run would fail.
+
+The runner (`Schedules.Runner`, with the work in `Schedules.Consumer`)
+holds one poll at a time, a task that opens the source when it is not
+open and receives up to the free slots (its share of `max_parallel` less
+the messages in flight), each held for `timeout_ms` and the settle
+margin. Each message is a task of its own: `Schedules.MessageRun` runs the
+pipeline, `Schedules.Verdict` finds the verdict, and the task settles the
+message, so a slow settle never holds the runner. An empty poll waits
+`idle_delay_ms` before the next.
+
+`MessageRun.run/2` is a `Schedules.Run` (`Run.execute/3`) whose harness,
+`CallHarness.message_caller/4`, puts the message over the schedule's
+`inputs`: the runner's `callee_inputs/3` resolves a Call step's stored
+rows, then merges its `input_values` over them. The message is `id`,
+`body`, `json` (when the body parses as an object or array),
+`attributes`, `receive_count` and `sent_at`, never its handle. A message
+larger as an input than a variable may be in the tenant
+(`body_inspect_max_bytes`, at least the floor), or one that does not
+encode as JSON, fails at once without an exchange and is marked `unfit`:
+every delivery would fail the same way. The run is recorded under `http://schedules.alternera/<name>/<id>`
+(the id percent-encoded), and a `traceparent` among the attributes puts
+it in that trace. It is done only on a 2xx answer.
+
+The verdict reads the run's status and its `Retry-After`. A pipeline that
+fails with nothing to answer reaches the forward call as
+`forward_pipeline_failed`; the forward side reports with it the status
+and headers of the error answer it made (`report_fail_closed/3` in
+`H1PoolForwarder`, `ForwardCall`'s error details), so a Fail step's status
+decides.
+
+[cols="2,1"]
+|===
+|The run |Verdict
+
+|200 to 299
+|`:ack`
+
+|400 to 499 except 401, 403, 408 and 429
+|`:reject`
+
+|no run: the message is `unfit`
+|`:reject`
+
+|anything else, no answer included
+|`{:retry, delay}`
+|===
+
+A 401 or 403 retries: a credential that expired is fixed by whoever runs
+the consumer, and the messages should survive until then. The delay is the
+`Retry-After`, else `retry_base_ms * 2^(receive_count - 1)`, at most
+`retry_max_ms` and the source's `max_hold_ms`. A reject is settled as a
+retry with that delay and counted as rejected: the queue's redrive policy
+moves a message that keeps coming back (`Verdict.settle_as/4`). A
+rejected message does not count towards the pause below.
+
+A failed open or receive is a consumer failure: counted, backed off and
+notified as a failed run is, and the source is closed and opened again at
+the next poll, which reads the tenant's variables again. A retried run
+counts towards `notify_after_failures` too but backs off only from there,
+so one bad message among good ones does not slow the queue; an ack resets
+the count and resolves the notification, a reject leaves it. A message
+task that crashes leaves its message unsettled, back when its hold lapses.
+
+A stopping consumer starts no poll, releases at once (`{:retry, 0}`) what
+a poll in flight brings back, counting it as retried, lets its message
+runs end and settle, and closes the source. An update that changes the
+source, its settings or the proxy user, while the source is open or a
+poll in flight may be opening it, closes the source once nothing is in
+flight and opens it anew; any other update takes effect at the next poll.
+A change of mode to or from consume is no update: the coordinator stops
+the runner and starts a new one once it has ended. At shutdown `terminate/2`
+waits up to 25 000 ms for the poll and the runs; a message it cannot
+settle in that time comes back after its hold, at most `timeout_ms`
+and 30 000 ms later.
 
 === Conventions
 

@@ -1,0 +1,663 @@
+defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
+  @moduledoc """
+  Consume schedules (`Pipelines.Schedule` with `mode: :consume`): what a
+  save refuses, an export and import that keep the source, the share of a
+  spread consumer, and the consumer's counters in the schedule's state.
+
+  The source is `"memory_queue"`, the test plugin `config/test.exs` names
+  (`AlterneraProxy.MemoryQueuePlugin`, over `Plugin.Test.MemorySource`).
+
+  async: false — the state is written with raw upserts outside the
+  sandbox's ownership of an Ash transaction, as `SchedulesTest` does.
+  """
+  use ExUnit.Case, async: false
+
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Monitoring.SystemNotifications
+  alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.Schedules.Coordinator
+  alias AlterneraProxy.Pipelines.Schedules.Lease
+  alias AlterneraProxy.Pipelines.Schedules.Runner
+  alias AlterneraProxy.Pipelines.Schedules.State
+  alias AlterneraProxy.Pipelines.Schedules.Transfer
+  alias AlterneraProxy.Pipelines.ScheduleState
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Test.MemorySource
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.Settings
+
+  @moduletag timeout: 60_000
+
+  defmodule HeldCall do
+    @moduledoc false
+    # The forward call of a consumer's runs: each tells the test which
+    # message it runs and waits for the status the test answers it with.
+    @behaviour AlterneraProxy.Proxy.ForwardCall
+
+    @impl true
+    def request(call, _opts) do
+      send(:consume_test, {:run, call.url |> String.split("/") |> List.last(), self()})
+
+      receive do
+        {:answer, status} ->
+          {:ok, %{status: status, headers: [], body: "", exchange_id: Uniq.UUID.uuid7()}}
+      after
+        20_000 -> {:error, "timeout", "the test never answered"}
+      end
+    end
+  end
+
+  setup do
+    checkout_proxy_repos!()
+    tenant = create_tenant()
+    user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+    %{tenant: tenant, user: user}
+  end
+
+  defp pipeline(ctx, attrs \\ %{}) do
+    insert_pipeline(
+      Map.merge(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "work #{System.unique_integer([:positive])}",
+          host_pattern: "queue.invalid",
+          enabled: true,
+          private: true,
+          before: [],
+          implementation: [
+            %{"id" => "return", "plugin" => "return", "settings" => %{"value" => "ok"}}
+          ],
+          after: []
+        },
+        attrs
+      )
+    )
+  end
+
+  defp consumer(ctx, pipeline, attrs \\ %{}) do
+    Schedule
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "c#{System.unique_integer([:positive])}",
+          pipeline_id: pipeline.id,
+          proxy_user_id: ctx.user.id,
+          mode: :consume,
+          source: "memory_queue",
+          source_settings: %{"queue" => "orders"}
+        },
+        attrs
+      ),
+      authorize?: false
+    )
+    |> Ash.create(authorize?: false)
+  end
+
+  defp error_text({:error, %{errors: errors}}),
+    do: Enum.map_join(errors, "; ", &Exception.message/1)
+
+  describe "a consume schedule's save" do
+    test "passes with a source, its settings and a pipeline that declares nothing", ctx do
+      assert {:ok, schedule} = consumer(ctx, pipeline(ctx), %{placement: :spread})
+      assert schedule.mode == :consume
+      assert schedule.source == "memory_queue"
+      assert schedule.source_settings == %{"queue" => "orders"}
+      assert schedule.retry_base_ms == 5_000
+      assert schedule.retry_max_ms == 900_000
+    end
+
+    test "passes with a pipeline that declares a json message, required or not", ctx do
+      params = [
+        %{"name" => "message", "type" => "json", "required" => true},
+        %{"name" => "region", "required" => false}
+      ]
+
+      assert {:ok, _schedule} = consumer(ctx, pipeline(ctx, %{parameters: params}))
+    end
+
+    test "needs a source, and no other mode takes one", ctx do
+      work = pipeline(ctx)
+
+      result = consumer(ctx, work, %{source: nil})
+      assert error_text(result) =~ "a consume schedule needs a source"
+
+      result = consumer(ctx, work, %{mode: :interval, interval_ms: 60_000})
+      assert error_text(result) =~ "only a consume schedule reads a message source"
+
+      result =
+        consumer(ctx, work, %{mode: :continuous, source: nil, source_settings: %{"queue" => "x"}})
+
+      assert error_text(result) =~ "only a consume schedule reads a message source"
+    end
+
+    test "refuses a source that does not exist or settings its plugin refuses", ctx do
+      work = pipeline(ctx)
+
+      assert error_text(consumer(ctx, work, %{source: "no-such-plugin"})) =~ "no plugin"
+
+      assert error_text(consumer(ctx, work, %{source: "return"})) =~
+               "cannot be a schedule's source"
+
+      assert error_text(consumer(ctx, work, %{source_settings: %{}})) =~
+               "Memory queue: queue is required"
+
+      assert error_text(consumer(ctx, work, %{source_settings: %{"queue" => "q", "x" => 1}})) =~
+               "not a setting"
+
+      assert error_text(consumer(ctx, work, %{source_settings: %{"queue" => "${request.path}"}})) =~
+               "outside any exchange"
+
+      assert error_text(consumer(ctx, work, %{source_settings: %{"queue" => "{{secret.KEY}}"}})) =~
+               "secret reference"
+    end
+
+    test "refuses a run and its settle that do not fit in the source's hold", ctx do
+      result =
+        consumer(ctx, pipeline(ctx), %{
+          timeout_ms: 60_000,
+          source_settings: %{"queue" => "q", "max_hold_ms" => 80_000}
+        })
+
+      assert error_text(result) =~ "holds a message for at most 80000 ms"
+
+      assert {:ok, _schedule} =
+               consumer(ctx, pipeline(ctx), %{
+                 timeout_ms: 50_000,
+                 source_settings: %{"queue" => "q", "max_hold_ms" => 80_000}
+               })
+    end
+
+    test "refuses a retry cap below its base", ctx do
+      result = consumer(ctx, pipeline(ctx), %{retry_base_ms: 10_000, retry_max_ms: 5_000})
+      assert error_text(result) =~ "the retry cap is below its base"
+    end
+
+    test "refuses a pipeline that cannot take the message, and inputs that set it", ctx do
+      declared = pipeline(ctx, %{parameters: [%{"name" => "region", "required" => false}]})
+      assert error_text(consumer(ctx, declared)) =~ "declares parameters but no input message"
+
+      text = pipeline(ctx, %{parameters: [%{"name" => "message", "type" => "text"}]})
+      assert error_text(consumer(ctx, text)) =~ "input message must be json"
+
+      result = consumer(ctx, pipeline(ctx), %{inputs: %{"message" => "x"}})
+      assert error_text(result) =~ "inputs cannot set it"
+    end
+
+    test "an interval schedule of a pipeline without a message input is not affected", ctx do
+      declared = pipeline(ctx, %{parameters: [%{"name" => "region", "required" => false}]})
+
+      assert {:ok, _schedule} =
+               consumer(ctx, declared, %{
+                 mode: :interval,
+                 interval_ms: 60_000,
+                 source: nil,
+                 source_settings: %{}
+               })
+    end
+  end
+
+  describe "a consumer" do
+    setup ctx do
+      previous = Application.get_env(:alternera_proxy, :forward_call)
+      Application.put_env(:alternera_proxy, :forward_call, HeldCall)
+      Process.register(self(), :consume_test)
+
+      on_exit(fn ->
+        if previous,
+          do: Application.put_env(:alternera_proxy, :forward_call, previous),
+          else: Application.delete_env(:alternera_proxy, :forward_call)
+      end)
+
+      queue = "q#{System.unique_integer([:positive])}"
+      {:ok, _agent} = MemorySource.start_queue(queue)
+      Map.put(ctx, :queue, queue)
+    end
+
+    defp start(ctx, attrs \\ %{}, loops \\ nil) do
+      {:ok, schedule} =
+        consumer(
+          ctx,
+          pipeline(ctx),
+          Map.merge(
+            %{
+              source_settings: %{"queue" => ctx.queue},
+              record_runs: false,
+              placement: :spread,
+              max_parallel: 2,
+              retry_base_ms: 1_000,
+              backoff_base_ms: 100,
+              backoff_max_ms: 200
+            },
+            attrs
+          )
+        )
+
+      {:ok, pid} = Runner.start_link({schedule, loops || schedule.max_parallel})
+      {schedule, pid}
+    end
+
+    defp stop(pid) do
+      ref = Process.monitor(pid)
+      Runner.stop(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+    end
+
+    defp runner_state(pid), do: :sys.get_state(pid)
+
+    defp stored(schedule_id), do: Ash.get!(ScheduleState, schedule_id, authorize?: false)
+
+    defp answer(run, status), do: send(run, {:answer, status})
+
+    test "runs each message once, at most max_parallel at once, and acks them", ctx do
+      ids = for n <- 1..3, do: MemorySource.push(ctx.queue, ~s({"n": #{n}}))
+      {schedule, pid} = start(ctx)
+
+      assert_receive {:run, first, run_a}, 5_000
+      assert_receive {:run, second, run_b}, 5_000
+      refute_receive {:run, _id, _pid}, 300
+
+      answer(run_a, 200)
+      assert_receive {:run, third, run_c}, 5_000
+      answer(run_b, 200)
+      answer(run_c, 204)
+
+      assert Enum.sort([first, second, third]) == Enum.sort(ids)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 3 end)
+      stop(pid)
+
+      assert Enum.all?(MemorySource.settled(ctx.queue), &match?({_id, :ack}, &1))
+      assert MemorySource.pending(ctx.queue) == []
+
+      state = stored(schedule.id)
+      assert {state.received, state.acked, state.started, state.done} == {3, 3, 3, 3}
+      assert state.polls >= 2
+      assert [%{"verdict" => "ack", "message_id" => _id} | _] = state.last_runs
+    end
+
+    test "a 500 retries the message after retry_base_ms, doubling on its next delivery", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+      {schedule, pid} = start(ctx)
+
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 500)
+      wait_until(fn -> MemorySource.settled(ctx.queue) == [{id, {:retry, 1_000}}] end)
+
+      MemorySource.advance(ctx.queue, 1_000)
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 500)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 2 end)
+      assert List.last(MemorySource.settled(ctx.queue)) == {id, {:retry, 2_000}}
+      stop(pid)
+
+      state = stored(schedule.id)
+      assert {state.retried, state.failed} == {2, 2}
+      assert [%{"verdict" => "retry", "receive_count" => 2} | _] = state.last_runs
+    end
+
+    test "a 422 is counted rejected and settled as a retry, for the queue's redrive", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+      {schedule, pid} = start(ctx)
+
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 422)
+      wait_until(fn -> MemorySource.settled(ctx.queue) == [{id, {:retry, 1_000}}] end)
+      stop(pid)
+
+      assert MemorySource.rejected(ctx.queue) == []
+      assert stored(schedule.id).rejected == 1
+    end
+
+    test "an idle queue is polled and runs nothing", ctx do
+      {schedule, pid} = start(ctx, %{idle_delay_ms: 0})
+      wait_until(fn -> runner_state(pid).pending.polls >= 1 or stored_polls(schedule.id) >= 1 end)
+      refute_receive {:run, _id, _pid}, 300
+      stop(pid)
+
+      state = stored(schedule.id)
+      assert state.polls >= 1
+      assert state.empty_polls == state.polls
+      assert {state.received, state.started, state.last_runs} == {0, 0, []}
+    end
+
+    test "a failing open backs off, notifies, and the first working poll resolves it", ctx do
+      MemorySource.fail_next(ctx.queue, :open, "unavailable", "the broker is away")
+      {schedule, pid} = start(ctx, %{notify_after_failures: 1})
+
+      wait_until(fn ->
+        SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id)
+      end)
+
+      id = MemorySource.push(ctx.queue, "x")
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 200)
+      wait_until(fn -> MemorySource.settled(ctx.queue) == [{id, :ack}] end)
+
+      assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id) ==
+               nil
+
+      stop(pid)
+
+      state = stored(schedule.id)
+      assert state.last_consumer_error =~ "could not open the source: unavailable"
+      assert state.acked == 1
+    end
+
+    test "retried runs in a row pause the polls at notify_after_failures; fewer do not", ctx do
+      ids = for n <- 1..3, do: MemorySource.push(ctx.queue, "#{n}")
+
+      {schedule, pid} =
+        start(ctx, %{
+          notify_after_failures: 2,
+          max_parallel: 1,
+          backoff_base_ms: 60_000,
+          backoff_max_ms: 60_000
+        })
+
+      assert_receive {:run, first, run}, 5_000
+      answer(run, 500)
+      # One retried run: the next message runs at once.
+      assert_receive {:run, second, run}, 5_000
+      answer(run, 500)
+      # Two in a row: paused, and the tenant is told.
+      refute_receive {:run, _id, _pid}, 1_000
+      assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id)
+      assert first in ids and second in ids
+      stop(pid)
+    end
+
+    test "a stop releases what a poll in flight brings, lets a run settle, and ends", ctx do
+      id = MemorySource.push(ctx.queue, "first")
+      {schedule, pid} = start(ctx)
+      assert_receive {:run, ^id, run}, 5_000
+      # The second slot's poll is waiting on the empty queue.
+      wait_until(fn -> runner_state(pid).poll != nil end)
+
+      ref = Process.monitor(pid)
+      Runner.stop(pid)
+      late = MemorySource.push(ctx.queue, "late")
+      wait_until(fn -> {late, {:retry, 0}} in MemorySource.settled(ctx.queue) end)
+      refute_receive {:run, ^late, _pid}, 200
+
+      answer(run, 200)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+      assert {id, :ack} in MemorySource.settled(ctx.queue)
+      assert MemorySource.pending(ctx.queue) == [late]
+
+      # What it gave back counts as retried, so what was received adds up.
+      state = stored(schedule.id)
+      assert {state.received, state.acked, state.retried} == {2, 1, 1}
+    end
+
+    test "an update while the first poll opens the source opens it anew", ctx do
+      other = "q#{System.unique_integer([:positive])}"
+      {:ok, _agent} = MemorySource.start_queue(other)
+      {schedule, pid} = start(ctx, %{idle_delay_ms: 0, max_parallel: 1})
+
+      # The first poll is opening and waiting on the empty queue.
+      wait_until(fn -> runner_state(pid).poll != nil and runner_state(pid).source == nil end)
+      Runner.update(pid, %{schedule | source_settings: %{"queue" => other}}, 1)
+      assert runner_state(pid).reopen?
+
+      id = MemorySource.push(other, "x")
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 200)
+      wait_until(fn -> MemorySource.settled(other) == [{id, :ack}] end)
+      stop(pid)
+    end
+
+    test "an oversize message is rejected and does not pause the consumer", ctx do
+      cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
+      big = for _n <- 1..2, do: MemorySource.push(ctx.queue, String.duplicate("x", cap + 1))
+      {schedule, pid} = start(ctx, %{notify_after_failures: 1, max_parallel: 1})
+
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 2 end)
+      good = MemorySource.push(ctx.queue, "fine")
+      assert_receive {:run, ^good, run}, 5_000
+      answer(run, 200)
+      wait_until(fn -> {good, :ack} in MemorySource.settled(ctx.queue) end)
+      stop(pid)
+
+      assert Enum.all?(big, fn id -> {id, {:retry, 1_000}} in MemorySource.settled(ctx.queue) end)
+
+      assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id) ==
+               nil
+
+      assert stored(schedule.id).rejected == 2
+    end
+
+    test "a settle that fails is counted and the consumer goes on", ctx do
+      first = MemorySource.push(ctx.queue, "1")
+      {schedule, pid} = start(ctx, %{max_parallel: 1})
+
+      assert_receive {:run, ^first, run}, 5_000
+      MemorySource.fail_next(ctx.queue, :settle, "connection", "away")
+      answer(run, 200)
+
+      second = MemorySource.push(ctx.queue, "2")
+      assert_receive {:run, ^second, run}, 5_000
+      answer(run, 200)
+      wait_until(fn -> {second, :ack} in MemorySource.settled(ctx.queue) end)
+      stop(pid)
+
+      state = stored(schedule.id)
+      assert {state.settle_failed, state.acked} == {1, 1}
+      assert state.last_consumer_error =~ "could not settle: connection: away"
+      assert Enum.any?(state.last_runs, &(&1["verdict"] == "unsettled"))
+    end
+
+    test "polls for no more than its share", ctx do
+      for n <- 1..5, do: MemorySource.push(ctx.queue, "#{n}")
+      {_schedule, pid} = start(ctx, %{max_parallel: 4}, 2)
+
+      assert_receive {:run, _id, run_a}, 5_000
+      assert_receive {:run, _id, run_b}, 5_000
+      refute_receive {:run, _id, _pid}, 500
+      answer(run_a, 200)
+      answer(run_b, 200)
+      assert_receive {:run, _id, run}, 5_000
+      answer(run, 200)
+      assert_receive {:run, _id, run}, 5_000
+      answer(run, 200)
+      assert_receive {:run, _id, run}, 5_000
+      answer(run, 200)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 5 end)
+      stop(pid)
+    end
+
+    test "takes an expired lease without waiting out timeout_ms", ctx do
+      id = MemorySource.push(ctx.queue, "x")
+
+      {:ok, schedule} =
+        consumer(ctx, pipeline(ctx), %{
+          source_settings: %{"queue" => ctx.queue},
+          record_runs: false,
+          timeout_ms: 600_000
+        })
+
+      assert {:ok, :free} = Lease.acquire(schedule.id, ctx.tenant.id, :gone@host)
+
+      Repo.query!(
+        "UPDATE pipeline_schedule_states SET lease_expires_at = now() - interval '1 second' " <>
+          "WHERE schedule_id = $1",
+        [Ecto.UUID.dump!(schedule.id)]
+      )
+
+      {:ok, pid} = Runner.start_link({schedule, 1})
+      assert_receive {:run, ^id, run}, 5_000
+      answer(run, 200)
+      stop(pid)
+    end
+
+    test "has no Run now", ctx do
+      {:ok, schedule} = consumer(ctx, pipeline(ctx), %{source_settings: %{"queue" => ctx.queue}})
+      assert {:error, message} = Schedules.run_now(schedule)
+      assert message =~ "runs when a message arrives"
+    end
+  end
+
+  defp stored_polls(schedule_id) do
+    case Ash.get(ScheduleState, schedule_id, authorize?: false) do
+      {:ok, state} -> state.polls
+      _none -> 0
+    end
+  end
+
+  defp reference(schedule), do: "pipeline_schedule_failing:" <> schedule.id
+
+  defp wait_until(check, attempts \\ 250) do
+    cond do
+      check.() -> :ok
+      attempts == 0 -> flunk("the consumer never got there")
+      true -> Process.sleep(20) && wait_until(check, attempts - 1)
+    end
+  end
+
+  describe "an export and import" do
+    test "keeps the source, its settings and the retry times", ctx do
+      runner =
+        create_proxy_user(ctx.tenant, %{display_name: "queue-runner", pipelines_may_act_as: true})
+
+      {:ok, schedule} =
+        consumer(ctx, pipeline(ctx), %{
+          proxy_user_id: runner.id,
+          source_settings: %{"queue" => "{{QUEUE_NAME}}", "max_hold_ms" => 600_000},
+          retry_base_ms: 1_000,
+          retry_max_ms: 60_000
+        })
+
+      doc = Transfer.document(schedule, %{to_string(runner.id) => "queue-runner"})
+
+      assert %{
+               "mode" => "consume",
+               "source" => "memory_queue",
+               "source_settings" => %{"queue" => "{{QUEUE_NAME}}", "max_hold_ms" => 600_000},
+               "retry_base_ms" => 1_000,
+               "retry_max_ms" => 60_000
+             } = doc
+
+      other = create_tenant()
+      create_proxy_user(other, %{display_name: "queue-runner", pipelines_may_act_as: true})
+      admin = create_user(%{current_tenant_id: other.id})
+      target = pipeline(%{tenant: other})
+
+      assert [{:created, _name}] =
+               Transfer.write(target.id, [Map.delete(doc, "proxy_user_id")], other.id, admin)
+
+      [copy] = Schedule.list_for_tenant!(other.id, authorize?: false, tenant: other.id)
+      assert copy.mode == :consume
+      assert copy.source == "memory_queue"
+      assert copy.source_settings == doc["source_settings"]
+      assert {copy.retry_base_ms, copy.retry_max_ms, copy.enabled} == {1_000, 60_000, false}
+    end
+  end
+
+  describe "a change of mode" do
+    test "to or from consume restarts the runner; between other modes it updates", ctx do
+      {:ok, consume} = consumer(ctx, pipeline(ctx))
+      continuous = %{consume | mode: :continuous}
+      interval = %{consume | mode: :interval}
+
+      assert Coordinator.restart?(consume, continuous)
+      assert Coordinator.restart?(interval, consume)
+      refute Coordinator.restart?(continuous, interval)
+      refute Coordinator.restart?(consume, %{consume | name: "renamed"})
+    end
+  end
+
+  describe "a spread consumer" do
+    test "shares its runs over the nodes, as a continuous schedule does", ctx do
+      {:ok, schedule} = consumer(ctx, pipeline(ctx), %{placement: :spread, max_parallel: 5})
+      members = [:a@host, :b@host]
+
+      assert Enum.sum(Enum.map(members, &Coordinator.share(schedule, members, &1))) == 5
+      assert Enum.all?(members, &(Coordinator.share(schedule, members, &1) > 0))
+    end
+  end
+
+  describe "the state" do
+    setup ctx do
+      {:ok, schedule} = consumer(ctx, pipeline(ctx))
+      %{schedule: schedule}
+    end
+
+    defp state(schedule_id) do
+      ScheduleState
+      |> Ash.get!(schedule_id, authorize?: false)
+    end
+
+    test "a consumer's counters add over flushes, as two nodes would write them", ctx do
+      first = ~U[2026-11-14 10:00:00.000000Z]
+      later = ~U[2026-11-14 10:05:00.000000Z]
+
+      node_a =
+        State.empty()
+        |> State.add_poll(3, later)
+        |> State.add_poll(0, later)
+        |> State.add_settled(:acked, 2)
+        |> State.add_settled(:retried, 1)
+        |> State.add_consumer_error("the broker is away", later)
+
+      node_b =
+        State.empty()
+        |> State.add_poll(2, first)
+        |> State.add_settled(:rejected, 1)
+        |> State.add_settled(:settle_failed, 1)
+        |> State.add_consumer_error("an older error", first)
+
+      refute State.empty?(node_a)
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, node_a, 0) == :ok
+      # The slower node writes after: the counts add, the newer times win.
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, node_b, 0) == :ok
+
+      state = state(ctx.schedule.id)
+      assert state.received == 5
+      assert state.polls == 3
+      assert state.empty_polls == 1
+      assert {state.acked, state.retried, state.rejected, state.settle_failed} == {2, 1, 1, 1}
+      assert state.last_received_at == later
+      assert state.last_consumer_error == "the broker is away"
+      assert state.last_consumer_error_at == later
+    end
+
+    test "a run's entry says which message it ran and what became of it", ctx do
+      pending =
+        State.empty()
+        |> State.add_run(%{
+          outcome: :done,
+          at: DateTime.utc_now(),
+          duration_ms: 12,
+          error: nil,
+          exchange_id: nil,
+          message_id: "m-1",
+          receive_count: 2,
+          verdict: :ack
+        })
+
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, pending, 0) == :ok
+
+      assert [%{"message_id" => "m-1", "receive_count" => 2, "verdict" => "ack"}] =
+               state(ctx.schedule.id).last_runs
+    end
+
+    test "a long consumer error is cut at 500 bytes, never inside a character" do
+      text = String.duplicate("å", 400)
+
+      {cut, _at} =
+        State.add_consumer_error(State.empty(), text, DateTime.utc_now()).consumer_error
+
+      assert byte_size(cut) == 500
+      assert String.valid?(cut)
+
+      {cut, _at} =
+        State.add_consumer_error(State.empty(), "a" <> text, DateTime.utc_now()).consumer_error
+
+      assert byte_size(cut) == 499
+      assert String.valid?(cut)
+    end
+  end
+end
