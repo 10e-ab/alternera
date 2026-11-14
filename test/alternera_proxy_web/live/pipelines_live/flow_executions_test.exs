@@ -456,6 +456,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
              "#pipeline-flow-preview-revision-gap",
              "This exchange went through revision #{saved.revision - 1}; the preview runs revision #{saved.revision}."
            )
+
+    # The preview may run an older revision than the exchange went through
+    # (Executions' Preview against), so the note says "differ", not "since".
+    assert has_element?(
+             view,
+             "#pipeline-flow-preview-revision-gap",
+             "Steps that differ from revision #{saved.revision - 1} have no recorded calls"
+           )
   end
 
   test "Preview against offers the pick beside the link it came by",

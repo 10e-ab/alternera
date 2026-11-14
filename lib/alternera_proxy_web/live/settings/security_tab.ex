@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
   import AlterneraProxyWeb.NotificationHelpers
 
   alias AlterneraProxy.Email.DeliveryError
+  alias AlterneraProxy.ErrorMessage
 
   @impl true
   def mount(socket) do
@@ -102,16 +103,31 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
 
             {:noreply, password_toast(socket, :error, error_messages)}
 
-          {:error,
-           %Ash.Error.Forbidden{errors: [%AshAuthentication.Errors.AuthenticationFailed{}]}} ->
-            Logger.warning(
-              "Failed password change attempt for user #{current_user.id}: incorrect current password"
-            )
+          # A wrong current password comes as a Forbidden, alongside any
+          # other refusal of the same submit (a confirmation that does not
+          # match), so it is looked for among the errors.
+          {:error, %Ash.Error.Forbidden{errors: errors} = error} ->
+            if Enum.any?(errors, &is_struct(&1, AshAuthentication.Errors.AuthenticationFailed)) do
+              Logger.warning(
+                "Failed password change attempt for user #{current_user.id}: " <>
+                  ErrorMessage.loggable(error)
+              )
 
-            {:noreply, password_toast(socket, :error, "Current password is incorrect")}
+              {:noreply, password_toast(socket, :error, "Current password is incorrect")}
+            else
+              Logger.error(
+                "Password change refused for user #{current_user.id}: " <>
+                  ErrorMessage.loggable(error)
+              )
+
+              {:noreply, password_toast(socket, :error, ErrorMessage.human(error))}
+            end
 
           {:error, error} ->
-            Logger.error("Password change error: #{inspect(error)}")
+            Logger.error(
+              "Password change error for user #{current_user.id}: " <>
+                ErrorMessage.loggable(error)
+            )
 
             {:noreply,
              password_toast(socket, :error, "Failed to change password. Please try again.")}

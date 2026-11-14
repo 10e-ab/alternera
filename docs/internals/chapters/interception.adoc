@@ -3624,6 +3624,11 @@ recorded only in part (`RecordedBody.read_start/2`) is saved as the
 part kept and marked: the test's `input_body_is_truncated` with
 `input_body_size`, a stub's `request_is_truncated` or
 `response_is_truncated` with `*_body_size` the whole body's size.
+The input is a JSON map, so its body must be UTF-8: a cut that split a
+character drops that character's bytes (`:unicode.characters_to_binary/1`
+answers `:incomplete`), and any other request body that is not UTF-8 is
+refused, logged, as binary. A stub's bodies go to the text or binary
+column by `String.valid?/1` and are never refused.
 `PipelineTestFromExchange.cut_note/1` words the warning the save shows
 (the monitor's and the preview's notices, the API's `warning`, a logged
 warning for capture). The editor's draft carries each mark as a size

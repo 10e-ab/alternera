@@ -167,6 +167,8 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
     do: "A value a pipeline step reads could not be read."
 
   def sentence("input_error", _status), do: "A value a pipeline takes is missing or not valid."
+  def sentence("not_configured", _status), do: "A pipeline step is missing a setting."
+  def sentence("invalid_config", _status), do: "A pipeline step's settings are not valid."
   def sentence("failed", _status), do: "The pipeline failed."
   def sentence("store_key_not_found", _status), do: "A stored value was not found."
   def sentence("store_key_exists", _status), do: "A stored value already exists."

@@ -1856,7 +1856,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
       />
       <span class="flex-1">
-        This exchange went through revision {@ran}; the preview runs revision {@drawn}. Steps added or changed since have no recorded calls, so the preview may answer otherwise than the exchange did.
+        This exchange went through revision {@ran}; the preview runs revision {@drawn}. Steps that differ from revision {@ran} have no recorded calls, so the preview may answer otherwise than the exchange did.
       </span>
     </div>
     """

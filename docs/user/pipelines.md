@@ -585,6 +585,7 @@ its time. Each failure has a **type**:
 | `malformed_body` | a [streamed](#streaming-the-body) Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](plugin-call.md) step (a pipeline that does not exist or is disabled, calls nested too deep), or a [Request](plugin-request.md) step |
 | `input_error` | a Call step's input that could not be read or converted, or a wrapper's [inner parameter](#inner-parameters) an endpoint left missing or of the wrong type |
+| `not_configured`, `invalid_config` | a step that leaves a setting to a [Configuration step](#plugin-settings) when none that ran before it set a required one, or set a value its plugin refuses |
 | `missing_value`, `unreadable_value` | a [Set](plugin-set.md) step whose From row, without **If missing**, has nothing to read, or reads a body that is not JSON or a path through a value that is not an object |
 | `invalid_items`, `too_many_items`, `no_items` | a [For each](plugin-for_each.md) step |
 | `async_full`, `no_proxy_user` | an [Async](plugin-async.md) step (no free slot for the run, no proxy user to make it as) |
@@ -3857,9 +3858,9 @@ are made. A row under the toolbar names the saved revision, when it was
 saved and by whom (shown without edit mode too), counts the unsaved
 changes and names what would stop a save. When the exchange the preview
 runs against went through another revision than the saved one, a note
-above that row says which: steps added or changed since have no
-recorded calls on it, so the preview may answer otherwise than the
-exchange did. **Discard** drops them for everyone in the
+above that row says which: steps that differ from the revision it went
+through have no recorded calls on it, so the preview may answer
+otherwise than the exchange did. **Discard** drops them for everyone in the
 draft. Another tab leaves edit mode and keeps the draft. A link from an
 exchange or execution opens **Executions** with that execution picked.
 
