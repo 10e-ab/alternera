@@ -74,13 +74,24 @@ defmodule AlterneraProxy.Pipelines.AsyncRuns do
       {:error, "the async run counter is not available"}
   end
 
-  @doc "The runs in flight for `tenant_id` on this node."
+  @doc """
+  The runs in flight for `tenant_id` on this node; 0 when the counter
+  cannot be reached (logged), which then holds no runs either.
+  """
   @spec in_flight(String.t() | nil) :: non_neg_integer()
-  def in_flight(tenant_id), do: GenServer.call(__MODULE__, {:in_flight, tenant_id})
+  def in_flight(tenant_id), do: count({:in_flight, tenant_id})
 
-  @doc "The runs of the step `step_key` in flight on this node."
+  @doc "The runs of the step `step_key` in flight on this node; 0 as `in_flight/1`."
   @spec step_in_flight(step_key()) :: non_neg_integer()
-  def step_in_flight(step_key), do: GenServer.call(__MODULE__, {:step_in_flight, step_key})
+  def step_in_flight(step_key), do: count({:step_in_flight, step_key})
+
+  defp count(request) do
+    GenServer.call(__MODULE__, request)
+  catch
+    :exit, reason ->
+      Logger.error("[AsyncRuns] could not count async runs: #{inspect(reason)}")
+      0
+  end
 
   @impl true
   def init(_opts) do
