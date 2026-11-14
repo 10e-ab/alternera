@@ -72,7 +72,9 @@ implementation:
 A pipeline inside it sets a rate of its own the same way, with a
 Configuration step before its Rate limit steps. A step whose **Requests**
 or **Per seconds** is still empty when it runs, because no Configuration
-step set it, fails with the error type `not_configured`. A
+step set it, fails with the error type `not_configured`; saving a
+pipeline warns about such a step when no Configuration step could set
+it. A
 Configuration step can set **Key** too, but only as fixed text or a
 `{{NAME}}` variable, never a `${…}` template, so every request it
 reaches shares one count; leave **Key** to the steps when each caller

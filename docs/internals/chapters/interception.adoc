@@ -1725,7 +1725,13 @@ step per request.
    stored settings and the values. The values hold references,
    never a secret's value;
 ** a required key still empty: the step fails `not_configured`, before
-   `init/1`.
+   `init/1`. The save check warns about such a step ahead of time
+   (`Pipelines.UnfilledSettings`, from `Changes.ValidateSections`, not on
+   an import): an enabled step leaving a required configurable key empty,
+   when no enabled Configuration step sets `plugins.<id>.<key>` in the
+   pipeline, in a pipeline that can wrap it (`Nesting.wrappers/2`) or in
+   one that calls it (`Callers.callers_in/2`), anywhere in it and under
+   any conditions. Only when nothing could fill the key does it warn.
 +
 A fill whose signature reads or writes differently from the prepared
 one fails the step `invalid_config`. So does settings that `init/1`
