@@ -78,6 +78,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.TestReview
@@ -2238,6 +2239,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_info({event, tenant_id, _id_or_ids, _meta} = message, socket)
       when event in [:pipeline_changed, :pipelines_deleted] do
     if tenant_id == socket.assigns[:tenant_id] do
+      tell_open_editor(socket, message)
       {:noreply, socket |> mark_pipelines_changed() |> ListChanges.enqueue(message)}
     else
       {:noreply, socket}
@@ -2318,6 +2320,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         {:noreply, socket |> put_editor_host(host) |> editor_effect(effect)}
     end
   end
+
+  # The open editor reads its lists of the other pipelines again
+  # (`OtherPipelines`).
+  defp tell_open_editor(
+         %{assigns: %{show_editor: true, selected_pipeline: %{} = pipeline}} = socket,
+         message
+       ) do
+    case OtherPipelines.changed_ids(message, socket.assigns.tenant_id) do
+      nil -> :ok
+      ids -> OtherPipelines.tell(AlterneraProxyWeb.PipelinesLive.Editor, pipeline.id || :new, ids)
+    end
+  end
+
+  defp tell_open_editor(_socket, _message), do: :ok
 
   # One of `PipelineEditorHost`'s effects, as the page does it.
   defp editor_effect(socket, :none), do: socket

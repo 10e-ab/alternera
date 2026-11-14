@@ -90,6 +90,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
 
   @replay_dialog "pipeline-flow-replay-modal"
@@ -579,7 +580,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   @impl true
-  def handle_info({:pipeline_changed, _tenant_id, id, meta}, socket) do
+  def handle_info({:pipeline_changed, _tenant_id, id, meta} = message, socket) do
+    tell_editors(socket, message)
+
     if to_string(id) in FlowState.pipeline_ids(socket.assigns.flow) do
       user = socket.assigns.current_user
       flow = FlowState.follow_saved(socket.assigns.flow, id, meta, user)
@@ -651,7 +654,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end
   end
 
-  def handle_info({:pipelines_deleted, _tenant_id, ids, _meta}, socket) do
+  def handle_info({:pipelines_deleted, _tenant_id, ids, _meta} = message, socket) do
+    tell_editors(socket, message)
     ids = Enum.map(ids, &to_string/1)
 
     if to_string(socket.assigns.flow.pipeline.id) in ids do
@@ -716,6 +720,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       {flow, actions} ->
         socket = assign(socket, :flow, flow)
         {:noreply, socket |> parallel_actions(actions) |> run_background()}
+    end
+  end
+
+  # The flow's open editors read their lists of the other pipelines again
+  # (`OtherPipelines`). Another tenant's change is dropped here:
+  # `changed_ids/2` compares the tenant.
+  defp tell_editors(socket, message) do
+    flow = socket.assigns.flow
+
+    case OtherPipelines.changed_ids(message, flow.tenant_id) do
+      nil -> :ok
+      ids -> OtherPipelines.tell_flow(flow, "pipeline-flow", ids)
     end
   end
 

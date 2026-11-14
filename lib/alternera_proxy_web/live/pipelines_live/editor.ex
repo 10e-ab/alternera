@@ -85,6 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.Editor.TextMode
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.LoopPipeline
+  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
@@ -246,6 +247,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       end
 
     {:ok, assign(socket, :editing_notes, notes)}
+  end
+
+  # Another pipeline of the tenant saved or deleted, handed on by the host
+  # (`OtherPipelines`): the lists read from the other pipelines are read
+  # again a moment later, once for all the changes in between.
+  def update(%{other_pipelines_changed: ids}, socket) do
+    own_id = socket.assigns[:pipeline] && socket.assigns.pipeline.id
+    {:ok, OtherPipelines.note(socket, ids, own_id)}
+  end
+
+  def update(%{refresh_other_pipelines: true}, socket) do
+    socket = OtherPipelines.refreshed(socket)
+
+    if Map.has_key?(socket.assigns, :call_targets) and connected?(socket),
+      do: {:ok, assign_other_pipelines(socket)},
+      else: {:ok, socket}
   end
 
   # Auto-test's debounced run (`TestsPanel.draft_changed/1`).
@@ -503,7 +520,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:unsaved_outputs, fn -> %{} end)
       |> assign(:step_outputs, PreviewRuntime.read_step_outputs(pipeline, assigns, socket))
       |> assign_call_targets()
-      |> refresh_configured_by()
       |> assign_new(:nesting_pipelines, fn -> [] end)
       |> assign_new(:outer_names, fn -> [] end)
       |> PreviewRuntime.assign_last_match()
@@ -755,9 +771,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # The tenant's other pipelines a Call step may name, `%{id, name, calls,
   # inputs, parameters}` (`inputs`: the names each reads, `CallInputs.refs/1`,
   # `parameters`: its declaration, `Pipelines.Declarations`, for the Call
-  # editor's fields), read once, when the editor connects. The same read
-  # gives `nesting_pipelines`, what `Pipelines.Nesting` needs of each for
-  # the nesting lists (`nesting_entry/1`).
+  # editor's fields), read when the editor connects and again whenever
+  # another pipeline of the tenant is saved or deleted (`OtherPipelines`).
+  # The same read gives `nesting_pipelines`, what `Pipelines.Nesting` needs
+  # of each for the nesting lists (`nesting_entry/1`).
   defp assign_call_targets(socket) do
     cond do
       Map.has_key?(socket.assigns, :call_targets) ->
@@ -773,44 +790,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:store_names, [])
 
       true ->
-        pipelines = read_tenant_pipelines(socket.assigns)
-        nesting = Enum.map(pipelines, &nesting_entry/1)
-
         socket
-        |> assign(:call_targets, Enum.map(pipelines, &call_target/1))
-        |> assign(:nesting_pipelines, nesting)
-        # The Outer pipeline parameter suggestions, worked out once here.
-        |> assign(:outer_names, outer_names(socket.assigns[:pipeline], nesting))
-        # The names the other pipelines' Throttle and Circuit breaker steps
-        # and containers share gates under, and the tenant's store names,
-        # which the step editors suggest (`shared_names`, `store_names`).
-        |> assign(:shared_names, SharedNames.by_plugin(pipelines))
-        # The Configuration steps of the other pipelines that set a
-        # plugin's settings, which a step's editor lists (`ConfiguredBy`).
-        |> assign(:configured_by, ConfiguredBy.by_plugin(pipelines))
-        |> assign(:configured_by_at, System.monotonic_time(:millisecond))
+        |> assign_other_pipelines()
         |> assign(:store_names, StoreRefs.tenant_names(socket.assigns.tenant_id))
     end
   end
 
-  # The Configuration steps of the other pipelines, read again while the
-  # editor is in use once `@configured_by_ttl_ms` has passed: another
-  # pipeline saved meanwhile may set or stop setting a plugin's settings,
-  # and nothing tells the editor.
-  @configured_by_ttl_ms 30_000
+  defp assign_other_pipelines(socket) do
+    pipelines = read_tenant_pipelines(socket.assigns)
+    nesting = Enum.map(pipelines, &nesting_entry/1)
 
-  defp refresh_configured_by(socket) do
-    now = System.monotonic_time(:millisecond)
-
-    case socket.assigns do
-      %{configured_by_at: at} when now - at >= @configured_by_ttl_ms ->
-        socket
-        |> assign(:configured_by, ConfiguredBy.by_plugin(read_tenant_pipelines(socket.assigns)))
-        |> assign(:configured_by_at, now)
-
-      _fresh_or_not_read ->
-        socket
-    end
+    socket
+    |> assign(:call_targets, Enum.map(pipelines, &call_target/1))
+    |> assign(:nesting_pipelines, nesting)
+    # The Outer pipeline parameter suggestions, worked out once here.
+    |> assign(:outer_names, outer_names(socket.assigns[:pipeline], nesting))
+    # The names the other pipelines' Throttle and Circuit breaker steps
+    # and containers share gates under, which the step editors suggest.
+    |> assign(:shared_names, SharedNames.by_plugin(pipelines))
+    # The Configuration steps of the other pipelines that set a
+    # plugin's settings, which a step's editor lists (`ConfiguredBy`).
+    |> assign(:configured_by, ConfiguredBy.by_plugin(pipelines))
   end
 
   defp read_tenant_pipelines(%{tenant_id: tenant_id, current_user: user} = assigns) do

@@ -983,11 +983,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
-  # A pipeline saved, or a tenant's schedules changed: every tab hears of
-  # it, since several can draw the same pipeline, or call it, and none of
-  # them stops the others.
+  # A pipeline saved or deleted, or a tenant's schedules changed: every tab
+  # hears of it, since several can draw the same pipeline, or call it, or
+  # list it (`OtherPipelines`), and none of them stops the others.
   defp route_to_items(socket, message)
-       when elem(message, 0) in [:pipeline_changed, :schedules_changed] do
+       when elem(message, 0) in [:pipeline_changed, :pipelines_deleted, :schedules_changed] do
     socket =
       Enum.reduce(socket.assigns.tabs.tabs, socket, fn %{key: key}, socket ->
         # A tab an earlier one's effects closed is not offered it.
