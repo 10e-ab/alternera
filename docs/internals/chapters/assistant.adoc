@@ -825,8 +825,9 @@ exists" only when the message names, by such a distinctive word, the
 platform of a tenant or plugin guide that is on (`hint/2`, at most two);
 the shipped guides name no platform, so they never raise it. The Context
 page lists every guide in its Migration guides group
-(`ContextReport.migration_guides`): Source, size against the topic
-budget, On switch, Edit, Compare and Restore for a shipped or plugin
+(`ContextReport.migration_guides`): Source, the size of its text against
+the `migration_guide` limit an edit is held to (the served answer fits
+the topic budget by construction), On switch, Edit, Compare and Restore for a shipped or plugin
 guide, Edit a copy (a new tenant guide filled in from it), and Edit and
 Delete for a tenant's. The tenant's own travel in the tenant settings
 export as its `assistant_guides` section (format version 11, by slug,

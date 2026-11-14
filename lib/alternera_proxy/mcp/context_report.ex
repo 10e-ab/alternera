@@ -16,8 +16,10 @@ defmodule AlterneraProxy.Mcp.ContextReport do
       them.
 
   A migration guide (`migration_guides`) is a row per guide in the
-  tenant (`Assistant.MigrationGuides.entries/1`), measured as
-  `get_pipeline_guide` serves it, with its `source` (`:shipped`,
+  tenant (`Assistant.MigrationGuides.entries/1`): its text measured
+  against the `migration_guide` budget, the limit an edit is held to (the
+  answer `get_pipeline_guide` serves around it fits the guide topic's
+  budget by construction), shown as served, with its `source` (`:shipped`,
   `:plugin`, `:tenant`), `platform`, `description` and `slug`; a shipped
   or plugin guide is editable and switchable as a part
   (`migrate:<slug>`), and a tenant's carries its row's `guide_id` and its
@@ -436,8 +438,9 @@ defmodule AlterneraProxy.Mcp.ContextReport do
     }
   end
 
-  # A row per migration guide, as served; a shipped or plugin guide may be
-  # edited and turned off as a part, a tenant's own on its row.
+  # A row per migration guide: its text against the limit its editor
+  # holds it to (`migration_guide`), shown as served; a shipped or plugin
+  # guide may be edited and turned off as a part, a tenant's own on its row.
   defp migration_guide_parts(tenant_id) do
     for entry <- MigrationGuides.entries(tenant_id) do
       served = MigrationGuides.serve(entry)
@@ -445,7 +448,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
       row =
         "migrate:#{entry.slug}"
-        |> part(entry.title, byte_size(Jason.encode!(served)), :guide_topic, served)
+        |> part(entry.title, byte_size(entry.text), :migration_guide, served)
         |> Map.merge(%{
           source: entry.source,
           plugin: entry.plugin,
