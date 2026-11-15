@@ -3083,6 +3083,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # A preview's call is a preview: the engine runs the stored pipelines
       # for it (`Pipelines.Releases.preview/2`) whatever its proxy user.
       release_candidate: release_candidate?(state),
+      # A source trigger's message run: its pipelines never bypass
+      # (`Pipelines.Runner`'s `no_bypass?`).
+      pipeline_no_bypass: match?(%{forward_call: %{no_bypass: true}}, state),
       # What the head declares, for the `has_request_body` condition: a
       # Content-Length above zero or a chunked transfer coding. The body
       # itself has not arrived, and a chunked one may still turn out empty.

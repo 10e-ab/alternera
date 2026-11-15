@@ -403,4 +403,171 @@ defmodule AlterneraProxy.Pipelines.TriggersMessageRunTest do
     assert MessageRun.input(message(%{body: "7", sent_at: nil}))["json"] == nil
     assert MessageRun.input(message(%{body: "7", sent_at: nil}))["sent_at"] == nil
   end
+
+  defp read_order(attrs \\ %{}) do
+    Map.merge(
+      %{
+        "id" => "s",
+        "plugin" => "set",
+        "settings" => %{
+          "values" => [
+            %{
+              "to" => %{"in" => "vars", "name" => "order"},
+              "from" => %{"in" => "request_body", "path" => "order"}
+            }
+          ]
+        }
+      },
+      attrs
+    )
+  end
+
+  defp over_cap_body(ctx) do
+    cap = Settings.get_body_inspect_max_bytes(ctx.tenant.id)
+    Jason.encode!(%{"order" => 1, "pad" => String.duplicate("x", cap)})
+  end
+
+  describe "a run never bypasses a body it cannot take" do
+    test "a pipeline that says bypass fails the step that reads the body, 413", ctx do
+      trigger = consumer(ctx, [read_order()], %{}, %{over_limit: "bypass"})
+
+      assert %{outcome: :failed, status: 413, unfit: false, error: error} =
+               MessageRun.run(trigger, message(%{body: over_cap_body(ctx)}))
+
+      assert error =~ "body_too_large"
+    end
+
+    test "a called pipeline that says bypass fails its step, so the call fails", ctx do
+      callee =
+        insert_pipeline(%{
+          tenant_id: ctx.tenant.id,
+          name: "mask #{System.unique_integer([:positive])}",
+          host_pattern: "queue.invalid",
+          enabled: true,
+          private: true,
+          over_limit: "bypass",
+          before: [],
+          implementation: [read_order()],
+          after: []
+        })
+
+      trigger =
+        consumer(
+          ctx,
+          [%{"id" => "c", "plugin" => "call", "settings" => %{"pipeline_id" => callee.id}}],
+          %{},
+          %{over_limit: "bypass"}
+        )
+
+      assert %{outcome: :failed, status: status, error: error} =
+               MessageRun.run(trigger, message(%{body: over_cap_body(ctx)}))
+
+      assert status == 413
+      assert error =~ "body_too_large"
+    end
+
+    test "a catch that goes on or answers 200 does not carry the run past the refusal",
+         ctx do
+      for {name, catch_steps} <- [
+            {"continue", []},
+            {"respond",
+             [%{"id" => "ok", "plugin" => "respond", "settings" => %{"status" => 200}}]}
+          ] do
+        trigger =
+          consumer(
+            ctx,
+            [
+              %{
+                "type" => "try",
+                "id" => "t",
+                "steps" => [read_order()],
+                "catches" => [
+                  %{"errors" => ["body_too_large"], "steps" => catch_steps, "then" => "continue"}
+                ]
+              },
+              %{"id" => "r", "plugin" => "respond", "settings" => %{"status" => 200}}
+            ],
+            %{},
+            %{over_limit: "bypass"}
+          )
+
+        assert %{outcome: :failed, status: 413, error: error} =
+                 MessageRun.run(trigger, message(%{body: over_cap_body(ctx)})),
+               name
+
+        assert error =~ "body_too_large"
+      end
+    end
+
+    test "a catch that answers with an error status answers with it", ctx do
+      trigger =
+        consumer(
+          ctx,
+          [
+            %{
+              "type" => "try",
+              "id" => "t",
+              "steps" => [read_order()],
+              "catches" => [
+                %{
+                  "errors" => ["body_too_large"],
+                  "steps" => [
+                    %{"id" => "no", "plugin" => "respond", "settings" => %{"status" => 422}}
+                  ],
+                  "then" => "continue"
+                }
+              ]
+            }
+          ],
+          %{},
+          %{over_limit: "bypass"}
+        )
+
+      assert %{outcome: :failed, status: 422} =
+               MessageRun.run(trigger, message(%{body: over_cap_body(ctx)}))
+    end
+
+    test "the pipeline's On error answering 200 does not carry the run past the refusal",
+         ctx do
+      trigger =
+        consumer(ctx, [read_order()], %{}, %{
+          over_limit: "bypass",
+          on_error: [%{"id" => "ok", "plugin" => "respond", "settings" => %{"status" => 200}}]
+        })
+
+      assert %{outcome: :failed, status: 413} =
+               MessageRun.run(trigger, message(%{body: over_cap_body(ctx)}))
+    end
+
+    test "a body the tenant does not transform fails the step that reads it", ctx do
+      tenant = create_tenant(%{body_transformations_enabled: false})
+      user = create_proxy_user(tenant, %{pipelines_may_act_as: true})
+      ctx = %{ctx | tenant: tenant, user: user}
+      trigger = consumer(ctx, [read_order()], %{}, %{over_limit: "bypass"})
+
+      assert %{outcome: :failed, status: status, error: error} =
+               MessageRun.run(trigger, message())
+
+      assert status >= 500
+      assert error =~ "body_unavailable"
+    end
+
+    test "a step's continue policy does not carry the run past the refusal", ctx do
+      trigger =
+        consumer(
+          ctx,
+          [
+            read_order(%{"on_error" => "continue"}),
+            %{"id" => "r", "plugin" => "respond", "settings" => %{"status" => 200}}
+          ],
+          %{},
+          %{over_limit: "bypass"}
+        )
+
+      assert %{outcome: :failed, status: 413, error: error} =
+               MessageRun.run(trigger, message(%{body: over_cap_body(ctx)}))
+
+      assert error =~ "body_too_large"
+    end
+  end
 end

@@ -7495,7 +7495,16 @@ wrote. The kinds:
   A handler's step that holds the body fails the same way
   (its error goes on outward, the exchange failing closed when no
   handler answers), a bypassing handler's is skipped, and a Respond or
-  Fail in On error still answers or fails. A
+  Fail in On error still answers or fails. In an exchange that says
+  `no_bypass?` (a message run of a source trigger, `Triggers.MessageRun`) every
+  frame refuses whatever its pipeline's `over_limit`, a called
+  pipeline's and a handler's included (`refusing?/2`), a step that
+  holds a body not held fails even when no pipeline was named refusing
+  (`unheld_refusal/3`), and neither a step's `continue` policy
+  (`continues?/3`) nor a catch that continues, returns or answers 2xx
+  or 3xx (`caught/3`), nor an On error that answers 2xx or 3xx
+  (`passing_refusal/4`), goes past `body_too_large`, `body_unavailable`, or
+  `memory_limit` in a body phase (`body_refusal?/2`). A
   step holds the body (`Runner.holds_body?/2`) when it asks for that
   phase's body and is neither phase-free (Respond, Fail, a phase-neutral
   step) nor one that follows the body step before it (`follows?`); a

@@ -54,6 +54,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     * `release_candidate` — that the exchange making the call is a release
       preview (`Pipelines.Releases`): the call's request is one as well, so
       the forward side runs the stored pipelines, not the released ones;
+    * `no_bypass` — a source trigger's message run (`Pipelines.Triggers.MessageRun`):
+      no pipeline of the call's exchange bypasses a body it cannot take, and
+      none continues past such a refusal (`Pipelines.Runner`'s `no_bypass?`);
     * `report` — where the handler sends the error type when it fails the
       request with nothing to answer, so a timeout or a refused dial reaches
       the step as such and not as a 502 (FR-055). The forward retry policy is
@@ -119,6 +122,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:depth) => non_neg_integer(),
           optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
+          optional(:no_bypass) => boolean(),
           optional(:as_own_user) => boolean()
         }
 
@@ -539,7 +543,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         deadline: handler_deadline(deadline, call.timeout_ms),
         # A trigger's run (`Pipelines.Triggers.Run`): the pipelines the
         # exchange runs in place of the ones its host matches.
-        candidates: Map.get(call, :candidates)
+        candidates: Map.get(call, :candidates),
+        no_bypass: Map.get(call, :no_bypass) == true
       }
     ]
 

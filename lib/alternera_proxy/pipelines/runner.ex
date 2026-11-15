@@ -189,6 +189,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
   alias AlterneraProxy.Proxy.TraceContext
@@ -878,6 +879,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       var_scopes: %{},
       var_owner: nil,
       test_run?: false,
+      no_bypass?: false,
       call_ordinals: %{},
       directives: %{},
       carried: %{}
@@ -902,7 +904,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
           :pipeline_store_scope,
           :pipeline_test_run,
           :pipeline_call_targets,
-          :pipeline_trace_steps
+          :pipeline_trace_steps,
+          :pipeline_no_bypass
         ]),
       # A dry run (the match tester's request): every step that reaches
       # outside says what it would do instead (`run_step_within/5`), in the
@@ -936,6 +939,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # (`recorded_output/3`, `call_ordinals`), or fails `no_stub`; its
       # step failures log at debug (`failure_level/2`).
       test_run?: Map.get(request, :pipeline_test_run) == true,
+      # A source trigger's message run (`Triggers.MessageRun`): no pipeline in
+      # the exchange bypasses, a called one and an On error handler's
+      # included, and a refusal over a body is never gone on past
+      # (`refusing?/2`, `unheld_refusal/3`, `body_refusal?/2`), so a step
+      # left out can never end in a 2xx that deletes the message
+      # unprocessed.
+      no_bypass?: Map.get(request, :pipeline_no_bypass) == true,
       call_ordinals: Map.get(state, :call_ordinals, %{}),
       call_targets: Map.get(request, :pipeline_call_targets),
       request_body: nil,
@@ -3452,6 +3462,34 @@ defmodule AlterneraProxy.Pipelines.Runner do
     outcomes = Enum.reverse(frame.outcomes)
     handler_id = pipeline_id(handler)
 
+    case passing_refusal(status, value, error, frame) do
+      # An answer of 2xx or 3xx to a body refusal in a run that never
+      # bypasses (`body_refusal?/2`, a message run's): On error's steps
+      # ran, but the refusal goes on outward, as from a catch
+      # (`caught/3`), or the run would pass for a message nothing
+      # processed.
+      :refused ->
+        Logger.warning(
+          "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}): On error answered " <>
+            "#{value.status} to #{error.type} from step #{inspect(error.step_id)} in a run " <>
+            "that never bypasses a body; the error goes on outward"
+        )
+
+        {:error, error, outcomes, left_vars(frame)}
+
+      status ->
+        on_error_result(status, value, error, outcomes, frame, handler)
+    end
+  end
+
+  defp passing_refusal(:respond, %{status: answered}, error, frame),
+    do: if(body_refusal?(error, frame) and answered in 200..399, do: :refused, else: :respond)
+
+  defp passing_refusal(status, _value, _error, _frame), do: status
+
+  defp on_error_result(status, value, error, outcomes, frame, handler) do
+    handler_id = pipeline_id(handler)
+
     case status do
       # `step_id` is On error's step that answered, not the step that
       # failed: that one is the error's own (`error.step_id`).
@@ -3964,6 +4002,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
     }
   end
 
+  # A catch's result, unless it would carry a run that never bypasses
+  # past a body refusal (`body_refusal?/2`): its steps ran, but the
+  # refusal goes on outward, as when it propagates.
+  defp caught(result, error, frame) do
+    if body_refusal?(error, frame) and passes?(result),
+      do: {:error, error, elem(result, tuple_size(result) - 1)},
+      else: result
+  end
+
+  defp passes?({:cont, _frame}), do: true
+  defp passes?({:return, _value, _frame}), do: true
+  defp passes?({:respond, %{status: status}, _frame}) when status in 200..399, do: true
+  defp passes?(_result), do: false
+
   defp visit_try(%{disabled: true} = node, frame),
     do: {:cont, record_container(frame, node, :disabled, %{})}
 
@@ -3998,7 +4050,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
         readable = with_answer(error, request, failing, frame.content_type)
         handling = %{frame | ex: %{frame.ex | error: readable}, handler?: true}
 
-        case walk_nodes(handler.steps, handling) do
+        handler.steps
+        |> walk_nodes(handling)
+        |> case do
           {:cont, _value, frame} ->
             frame = restore(frame, saved)
             if handler.then == :propagate, do: {:error, error, frame}, else: {:cont, frame}
@@ -4012,6 +4066,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           {:error, own_error, frame} ->
             {:error, own_error, restore(frame, saved)}
         end
+        |> caught(error, frame)
     end
   end
 
@@ -5121,10 +5176,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     frame = record(frame, out) |> put_carry(step, :failed)
 
-    if Map.get(step, :policy, :fail) == :continue,
+    if continues?(step, error, frame),
       do: {:cont, frame},
       else: {:error, error, frame}
   end
+
+  defp continues?(step, error, frame),
+    do: Map.get(step, :policy, :fail) == :continue and not body_refusal?(error, frame)
+
+  # Whether `error` refuses the body in a run that never bypasses (a
+  # source trigger's message run, `no_bypass?`): over its size or not held
+  # (`Unheld`, `within_cap/3`), or past a step's memory limit in a body
+  # phase, where the body is what the step loaded. Such a run never goes
+  # on past one as if the step had done its work: not by a step's
+  # `continue` (`continues?/3`), nor by a catch that continues, returns or
+  # answers 2xx or 3xx (`caught/4`).
+  defp body_refusal?(%Error{type: type}, %{ex: %{no_bypass?: true}} = frame) do
+    type in ["body_too_large", "body_unavailable"] or
+      (type == "memory_limit" and frame.phase in [:request_body, :response_body])
+  end
+
+  defp body_refusal?(_error, _frame), do: false
 
   # The error answer's detail level the exchange's Configuration steps set
   # so far (`error_detail`, the last to set it winning,
@@ -6331,8 +6403,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # A body the codec could not hold: a step that answers or fails where the
   # walk reaches it runs, and so does a step that requires the body, unless
   # the message has none by the protocol; every other step is skipped.
-  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason),
-    do: call_unheld(step, context, frame, reason)
+  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason) do
+    case unheld_refusal(step, frame, reason) do
+      nil -> call_unheld(step, context, frame, reason)
+      error -> {:failed, error, frame}
+    end
+  end
 
   defp call_body(step, context, frame),
     do: step |> call_held_body(context, frame) |> within_cap(step, frame)
@@ -6347,7 +6423,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # exchange, but not what it did outside (a call it made).
   defp within_cap({:applied, %{body: body}, _out} = result, step, %{cap: cap} = frame)
        when is_integer(cap) do
-    if Body.size(body) > cap and refuses_unheld?(frame.pipeline) do
+    if Body.size(body) > cap and refuses_in?(frame.pipeline, frame.ex) do
       side = if frame.phase == :request_body, do: :request, else: :response
 
       {:failed,
@@ -6364,6 +6440,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp within_cap(result, _step, _frame), do: result
+
+  # Whether `pipeline` refuses a body it cannot take in an exchange `ex`:
+  # by its own `over_limit`, or always in a run that never bypasses.
+  defp refuses_in?(_pipeline, %{no_bypass?: true}), do: true
+  defp refuses_in?(pipeline, _ex), do: refuses_unheld?(pipeline)
 
   defp call_plan_body(step, context, frame, plan) do
     case Map.get(step, :streams?) || StepKinds.streams(step.module, step.opts) do
@@ -6457,6 +6538,34 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp put_stream_plan(frame, plan), do: %{frame | ex: Map.put(frame.ex, :stream_plan, plan)}
 
+  # A body not held that no matched pipeline refuses (the door found no
+  # step holding it, as when the only one is in a pipeline a script calls
+  # by name): in a run that never bypasses, a step that holds it fails
+  # with the refusal all the same, unless the message has no body.
+  defp unheld_refusal(step, %{ex: %{no_bypass?: true}} = frame, reason) do
+    case Unheld.from_reason(reason) do
+      %Unheld{kind: :absent} ->
+        nil
+
+      unheld ->
+        side = if frame.phase == :request_body, do: :request, else: :response
+
+        if Map.get(frame, :bodiless?) != true and
+             holds_body?(step, frame.phase, frame_callees(frame)),
+           do:
+             step_error(
+               step,
+               frame,
+               Unheld.error_type(unheld),
+               unheld.message,
+               Unheld.status(unheld, side)
+             )
+    end
+  end
+
+  defp unheld_refusal(_step, _frame, _reason), do: nil
+
+  defp refusing?(%{ex: %{no_bypass?: true}}, %{}), do: true
   defp refusing?(frame, %{pipelines: ids}), do: pipeline_id(frame.pipeline) in ids
   defp refusing?(_frame, _refused), do: false
 

@@ -13,7 +13,15 @@ defmodule AlterneraProxy.Pipelines.Triggers.MessageRun do
     holds the body as a proxied request's would. The pipeline reads it as
     any request body (a request body location), held
     to the pipeline's body limit like any other: one over it is answered
-    413, which the verdict rejects;
+    413, which the verdict rejects. No pipeline the run reaches bypasses
+    a body it cannot take, whatever its `over_limit`: the pipeline's own
+    and the ones it calls fail their body steps instead, and neither a
+    step's `continue` policy nor a catch or the pipeline's On error that
+    continues, returns or answers 2xx or 3xx carries the run past such a
+    failure
+    (`body_too_large`, `body_unavailable`, and `memory_limit` in a body
+    phase). A skipped step would otherwise let the run answer 2xx, and
+    the verdict delete a message nothing processed;
   - the pipeline gets the rest of the message as its call input `message`,
     over the trigger's own `inputs` (`CallHarness.message_caller/4`):
     `id`, `json` (the body parsed, when it is a JSON object or array),
@@ -89,7 +97,11 @@ defmodule AlterneraProxy.Pipelines.Triggers.MessageRun do
           Run.execute(
             trigger,
             &caller(trigger, fitted, json_dropped?(input, fitted), &1, &2),
-            Map.merge(request(trigger.name, message, input), trace(message))
+            trigger.name
+            |> request(message, input)
+            |> Map.merge(trace(message))
+            # No pipeline of the run bypasses a body it cannot take.
+            |> Map.put(:no_bypass, true)
           )
 
         {:error, error} ->

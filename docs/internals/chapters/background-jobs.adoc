@@ -640,9 +640,23 @@ percent-encoded) with the message's body as its body, typed
 exchange holds that body as a proxied request's would. The called
 pipeline runs on that exchange, so it reads the body as any request body, held to its body
 limit and the tenant's cap like any other: over them, a body step refuses
-it with 413 (with **Refuse**, the default), which the verdict rejects;
-a pipeline whose limit is raised reads it whole, and one that reads no
-body is not held to it. The harness, `CallHarness.message_caller/4`, puts
+it with 413, which the verdict rejects; a pipeline whose limit is raised
+reads it whole, and one that reads no body is not held to it. A message
+run never bypasses: the harness says `over_limit` `"refuse"`, so the
+door's refusal fails its body steps, and the forward call carries
+`no_bypass`, which the forwarder puts on the request as
+`:pipeline_no_bypass` and the runner on the exchange as `no_bypass?`.
+Under it every pipeline the run reaches (a called one, an On error
+handler) refuses as if it said `"refuse"` (`refusing?/2`,
+`refuses_in?/2`), a body step fails even where the door found no step
+holding the body (`unheld_refusal/3`: one in a pipeline a script calls
+by name), and neither a step's `continue` policy (`continues?/3`) nor a
+catch that continues, returns or answers 2xx or 3xx (`caught/3`), nor
+the pipeline's On error answering 2xx or 3xx (`passing_refusal/4`, the
+error goes on outward, logged) carries the run past `body_too_large`,
+`body_unavailable`, or `memory_limit` in a body phase
+(`body_refusal?/2`): a skipped step would end the run with a 2xx, which
+deletes the message. The harness, `CallHarness.message_caller/4`, puts
 the rest of the message over the trigger's `inputs` as the call input
 `message`: the runner's `callee_inputs/3` resolves a Call step's stored
 rows, then merges its `input_values` over them. That input is `id`,
