@@ -21,11 +21,12 @@ the installation's, not a tenant's: the kind's application env lists them
 with their credentials, and each is a pool of members
 (`PluginHosts.Pool`) under the kind's `PluginHosts.Supervisor`
 (<<plugin-hosts-supervision>>), as many as the entry's `pool` says:
-`min` (default 1, at least 0), `max` (default 4, at least 1, at most 64)
-and `idle_minutes` (default 10), read by `PluginHosts.pool/1`. The pool
-runs `min` members and goes past them only for a lone member's rolling
-restart, or for callers waiting while none runs, and stops a member beyond
-`min` that has been idle for `idle_minutes`
+`min` (default 1, at least 0), `max` (default 4, at least 1, at most 64),
+`idle_minutes` (default 10) and `grow_at` (default 8, at least 1), read by
+`PluginHosts.pool/1`. The pool runs `min` members, grows towards `max`
+while every ready member has `grow_at` calls in flight, goes past `min`
+too for a lone member's rolling restart or for callers waiting while none
+runs, and stops a member beyond `min` that has been idle for `idle_minutes`
 (<<plugin-hosts-supervision>>). At `min: 0` a host runs nothing until it
 is needed. A host without `tenants` is
 open to no tenant.
@@ -80,6 +81,25 @@ one whose Host crashes then counts as a crash (logged, with backoff).
 The sweep does not wait for a rolling restart, which passes over a member
 that stopped meanwhile.
 
+A member whose calls in flight (port calls and HTTP calls alike) reach
+the pool's `grow_at` sends the manager `:busy` from `Host.track/1`, then
+not again until they have dropped to half of `grow_at`, so a member
+hovering at the threshold does not send one per call; the call path sends
+nothing and no call waits. A pool whose `max` is its `min` gives its
+members no `grow_at`, and they send nothing. The manager starts one more
+member (logged `grow`) when every ready member's counter is at least
+`grow_at`, fewer than `max` run, no member is starting (neither ready,
+unavailable nor being retired: a replacement, a start for a waiting
+caller, a restart's extra member, an earlier growth, or a member between
+crashes in its Host's backoff) and no retry is pending. It looks again
+whenever a member becomes ready, becomes unavailable or stops, when a
+retry is due, and at each sweep, so load that stays above `grow_at`
+everywhere grows the pool one member at a time without another crossing,
+and a grown member that crashes is replaced by the next growth. A start
+that fails waits out the same 1 s retry as a start up to `min`.
+Saturated at `max`, it logs a warning at most once a minute.
+`PluginHosts.pool_child/2` passes `grow_at` from the entry's `pool`.
+
 A call (`Pool.call/4`), an HTTP `Pool.checkout/2` or a
 `Pool.ready_member/2` (the check, vocabulary and describe of
 `PluginHosts`) that finds no ready member at all asks the manager,
@@ -115,7 +135,7 @@ member running is `{:error, :not_running}` (the editor says the host
 reads its files when it next starts), and across nodes the answer is that
 of the nodes that ran one.
 `PluginHosts.pool_status/2` (`Pool.summary/1`) answers `running`, `min`,
-`max`, `idle_ms`, `waiting` (callers waiting for a start), `catalogue`
+`max`, `idle_ms`, `grow_at`, `waiting` (callers waiting for a start), `catalogue`
 (the last one, nil before any member was ready) and each member's status
 with its `slot` and `idle_ms`. A Host
 restarts its own OS process with a backoff and never exits because of it,

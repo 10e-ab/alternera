@@ -72,7 +72,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
   channel and starts a new process. A planned restart is not a failure.
 
   A Host in an `PluginHosts.Pool` gets `:pool`, `%{registry, key,
-  index, counters, last_use, manager}`: while ready it is registered under `key` in the
+  index, counters, last_use, manager, grow_at}`: while ready it is registered under `key` in the
   pool's registry, and it keeps its number of calls in flight in
   `counters` at `index`, so the pool picks a member with two ETS and
   counter reads and no message to any Host. With `last_use` (an
@@ -82,7 +82,10 @@ defmodule AlterneraProxy.PluginHosts.Host do
   `{:member, index, self(), event}` when it becomes ready (`{:ready,
   catalogue}`), when it becomes `:unavailable` and when a reload changes
   its catalogue (`{:catalogue, ops}`): the pool answers callers waiting
-  for a member to start (`Pool.Manager.await_ready/2`).
+  for a member to start (`Pool.Manager.await_ready/2`). With `grow_at`
+  too it sends `:busy` when its calls in flight reach `grow_at`, then not
+  again until they have dropped to half of it: the pool may start one more
+  member.
 
   ## The HTTP call channel
 
@@ -391,6 +394,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
         buffer: "",
         catalogue: [],
         vocabulary: nil,
+        # Whether reaching the pool's grow_at sends :busy (`busy/2`).
+        busy_armed: true,
         pending: %{},
         reloads: %{},
         callers: %{},
@@ -1037,8 +1042,29 @@ defmodule AlterneraProxy.PluginHosts.Host do
     in_flight = in_flight(state)
     :counters.add(pool.counters, pool.index, in_flight - state.tracked)
     touch(pool)
-    %{state | tracked: in_flight}
+    busy(%{state | tracked: in_flight}, pool, in_flight)
   end
+
+  # Reaching the pool's `grow_at` calls in flight: the manager starts one
+  # more member when every ready one is as busy (`Pool.Manager`). Sent
+  # once, then not again until the member has dropped to half of
+  # `grow_at`, so one hovering at the threshold does not send one per call.
+  # A pool that cannot grow has no `grow_at`.
+  defp busy(state, %{grow_at: grow_at} = pool, in_flight) when is_integer(grow_at) do
+    cond do
+      state.busy_armed and in_flight >= grow_at ->
+        notify(pool, :busy)
+        %{state | busy_armed: false}
+
+      not state.busy_armed and in_flight <= div(grow_at, 2) ->
+        %{state | busy_armed: true}
+
+      true ->
+        state
+    end
+  end
+
+  defp busy(state, _pool, _in_flight), do: state
 
   # The member's last activity (a call starting or ending, becoming ready), for the pool's
   # idle sweep (`Pool.Manager`). A pool started without `:last_use` has none.

@@ -3,6 +3,8 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
   # `mvn package`); skipped when the host is not built.
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias AlterneraProxy.PluginHosts.{Host, Pool}
   alias AlterneraProxy.PluginHosts.Pool.Manager
   alias AlterneraProxy.Plugins.Camel.HostSpec
@@ -216,7 +218,8 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
   end
 
   test "at min 0 nothing runs until a call, which one start serves", %{tmp_dir: tmp_dir} do
-    pool = start_pool(tmp_dir, min: 0, max: 3)
+    # Ten calls at once on one member would grow the pool at the default 8.
+    pool = start_pool(tmp_dir, min: 0, max: 3, grow_at: 64)
     Process.sleep(300)
     assert Pool.members(pool) == []
     assert Pool.status(pool) == []
@@ -364,8 +367,7 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     assert MapSet.disjoint?(MapSet.new(before), MapSet.new(Enum.map(after_restart, & &1.os_pid)))
   end
 
-  # Members beyond `min` come only from `Manager.add/1` until the pool grows
-  # on load (pool step 4).
+  # Members beyond `min` without load to grow them.
   defp add_members(pool, n) do
     {_id, manager, _type, _modules} =
       pool |> Supervisor.which_children() |> List.keyfind(:manager, 0)
@@ -506,5 +508,115 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     assert :ok = Pool.rolling_restart(pool, timeout_ms: 60_000)
     refute Process.alive?(three)
     assert length(all_ready(pool, 2)) == 2
+  end
+
+  # How many members ran, sampled every 25 ms until `fun` is true.
+  defp counts_until(pool, fun, timeout) do
+    deadline = now() + timeout
+
+    Stream.repeatedly(fn ->
+      Process.sleep(25)
+      length(Pool.members(pool))
+    end)
+    |> Enum.reduce_while([], fn count, counts ->
+      counts = [count | counts]
+      if fun.(count) or now() >= deadline, do: {:halt, counts}, else: {:cont, counts}
+    end)
+    |> Enum.reverse()
+  end
+
+  test "under load the pool grows one member at a time up to max, and shrinks after",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 3, grow_at: 2, idle_ms: 500)
+    all_ready(pool, 1)
+
+    log =
+      capture_log([level: :warning], fn ->
+        tasks = load(9, "debug.sleep", %{"ms" => 100})
+        # One start at a time: from the 1 before the load, then 2, then 3,
+        # never a jump.
+        counts = [1 | counts_until(pool, &(&1 == 3), 20_000)]
+        assert Enum.dedup(counts) == [1, 2, 3], inspect(Enum.dedup(counts))
+        all_ready(pool, 3)
+        # At max, still saturated: warned, not grown.
+        Process.sleep(500)
+        assert length(Pool.members(pool)) == 3
+        results = stop_load(tasks)
+
+        assert Enum.all?(results, &match?({:ok, _}, &1)),
+               inspect(Enum.reject(results, &match?({:ok, _}, &1)))
+      end)
+
+    assert log =~ "3 (max) run; not growing"
+    assert %{grow_at: 2} = Pool.summary(pool)
+    assert wait_until(fn -> length(Pool.members(pool)) == 1 end, 10_000)
+  end
+
+  test "load below grow_at on a member does not grow the pool", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 3, grow_at: 4)
+    all_ready(pool, 1)
+
+    tasks = load(2, "debug.sleep", %{"ms" => 50})
+    Process.sleep(1_500)
+    assert length(Pool.members(pool)) == 1
+    assert Enum.all?(stop_load(tasks), &match?({:ok, _}, &1))
+  end
+
+  test "a member already starting holds growth back", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 3, grow_at: 2)
+    all_ready(pool, 1)
+    [extra] = add_members(pool, 1)
+
+    tasks = load(6, "debug.sleep", %{"ms" => 100})
+
+    # While the extra member starts, the saturated one does not start a third.
+    counts = counts_until(pool, fn _ -> Host.status(extra).status == :ready end, 20_000)
+    assert Enum.max(counts) <= 2, inspect(Enum.dedup(counts))
+    assert Host.status(extra).status == :ready
+    assert Enum.all?(stop_load(tasks), &match?({:ok, _}, &1))
+  end
+
+  test "calls over HTTP count toward grow_at", %{tmp_dir: tmp_dir} do
+    spec =
+      HostSpec.spec(
+        native: @native,
+        root: @root,
+        routes: [@routes],
+        log_path: Path.join(tmp_dir, "host.log")
+      )
+      |> Map.put(:protocol, :http1)
+
+    pool = start_pool(tmp_dir, min: 1, max: 2, grow_at: 2, spec: spec)
+    all_ready(pool, 1)
+    [lone] = Pool.members(pool)
+
+    held =
+      for _ <- 1..2 do
+        assert {:ok, %{pid: ^lone} = member} = Pool.checkout("p", registry: @registry)
+        member
+      end
+
+    assert wait_until(fn -> length(Pool.members(pool)) == 2 end, 10_000)
+    Enum.each(held, &Pool.checkin/1)
+  end
+
+  test "growth goes on when the member started to grow crashes", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 1, max: 2, grow_at: 2)
+    all_ready(pool, 1)
+    [first] = Pool.members(pool)
+
+    tasks = load(6, "debug.sleep", %{"ms" => 100})
+    assert wait_until(fn -> length(Pool.members(pool)) == 2 end, 10_000)
+    [grown] = Pool.members(pool) -- [first]
+    Process.exit(grown, :kill)
+
+    # The load never drops, so no member crosses grow_at again: the
+    # manager's :DOWN and retry find it saturated and start another.
+    assert wait_until(
+             fn -> match?([_, _], Pool.members(pool)) and grown not in Pool.members(pool) end,
+             10_000
+           )
+
+    stop_load(tasks)
   end
 end

@@ -53,8 +53,11 @@ defmodule AlterneraProxy.PluginHostsTest do
 
   test "a host's pool is checked, its defaults filled in" do
     assert PluginHosts.problem(%{name: "x"}) == nil
-    assert PluginHosts.pool(%{name: "x"}) == %{min: 1, max: 4, idle_minutes: 10}
-    assert PluginHosts.pool(%{pool: %{max: 2}}) == %{min: 1, max: 2, idle_minutes: 10}
+    assert PluginHosts.pool(%{name: "x"}) == %{min: 1, max: 4, idle_minutes: 10, grow_at: 8}
+
+    assert PluginHosts.pool(%{pool: %{max: 2}}) ==
+             %{min: 1, max: 2, idle_minutes: 10, grow_at: 8}
+
     assert PluginHosts.problem(%{pool: %{min: 3, max: 3, idle_minutes: 1}}) == nil
 
     assert PluginHosts.problem(%{size: 2}) =~ "`size` is gone"
@@ -64,6 +67,8 @@ defmodule AlterneraProxy.PluginHostsTest do
     assert PluginHosts.problem(%{pool: %{min: 3, max: 2}}) =~ "max 2"
     assert PluginHosts.problem(%{pool: %{max: 65}}) =~ "max 65"
     assert PluginHosts.problem(%{pool: %{idle_minutes: 0}}) =~ "idle_minutes 0"
+    assert PluginHosts.problem(%{pool: %{grow_at: 0}}) =~ "grow_at 0"
+    assert PluginHosts.problem(%{pool: %{grow_at: 1}}) == nil
     assert PluginHosts.problem(%{pool: %{workers: 2}}) =~ "[:workers]"
     assert PluginHosts.problem(%{pool: 2}) =~ "not a map"
     assert PluginHosts.problem(%{protocol: :carrier_pigeon}) =~ "protocol"
@@ -103,22 +108,31 @@ defmodule AlterneraProxy.PluginHostsTest do
   end
 
   test "a pool is handed its idle time in milliseconds" do
-    entry = Map.put(hd(PluginHosts.hosts(KindB)), :pool, %{min: 1, max: 3, idle_minutes: 2})
+    entry =
+      Map.put(hd(PluginHosts.hosts(KindB)), :pool, %{
+        min: 1,
+        max: 3,
+        idle_minutes: 2,
+        grow_at: 5
+      })
+
     {_pool, opts} = PluginHosts.pool_child(KindB, entry)
-    assert {opts[:min], opts[:max], opts[:idle_ms]} == {1, 3, 120_000}
+    assert {opts[:min], opts[:max], opts[:idle_ms], opts[:grow_at]} == {1, 3, 120_000, 5}
 
     {_pool, opts} = PluginHosts.pool_child(KindB, Map.delete(entry, :pool))
-    assert opts[:idle_ms] == 600_000
+    assert {opts[:idle_ms], opts[:grow_at]} == {600_000, 8}
   end
 
-  test "a pool refuses an idle time that is not a positive integer" do
-    assert {:error, {{%ArgumentError{message: message}, _stack}, _child}} =
-             start_supervised(
-               {AlterneraProxy.PluginHosts.Pool,
-                name: "p", idle_ms: 0, spec: %{log_path: "p.log"}}
-             )
+  test "a pool refuses an idle time or grow_at that is not a positive integer" do
+    for {key, value} <- [idle_ms: 0, grow_at: 0, grow_at: :many] do
+      assert {:error, {{%ArgumentError{message: message}, _stack}, _child}} =
+               start_supervised(
+                 {AlterneraProxy.PluginHosts.Pool,
+                  [name: "p", spec: %{log_path: "p.log"}] ++ [{key, value}]}
+               )
 
-    assert message =~ "idle_ms 0"
+      assert message =~ "#{key} #{inspect(value)}"
+    end
   end
 
   test "each kind has its own supervisor and registries" do

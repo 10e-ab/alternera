@@ -26,10 +26,13 @@ defmodule AlterneraProxy.PluginHosts do
 
   Each host is a pool of members (`PluginHosts.Pool`): `pool` says how
   many, `min` (default 1, at least 0), `max` (default 4, from `min` and 1
-  to 64) and `idle_minutes` (default 10). For now the pool runs `min`
-  members, and goes past them only for a rolling restart of a lone member
-  (`Pool.rolling_restart/2`) or, at `min: 0`, to the one member a caller
-  waits for. A member beyond `min` with no call for
+  to 64), `idle_minutes` (default 10) and `grow_at` (default 8). The pool
+  runs `min` members, and starts one more, up to `max`, when every ready
+  member has at least `grow_at` calls in flight (a call over HTTP counts as
+  one), one start at a time, the calls never waiting for it ("Growing" in
+  `PluginHosts.Pool.Manager`). It also goes past `min` for a rolling
+  restart of a lone member (`Pool.rolling_restart/2`) and, at `min: 0`,
+  for the one member a caller waits for. A member beyond `min` with no call for
   `idle_minutes` is drained and stopped (`Pool.Manager`); `pool_status/2`
   shows how many run and how long each has been idle. With `min: 0` the
   host runs nothing until it is needed: a call, a check, a vocabulary or
@@ -92,7 +95,7 @@ defmodule AlterneraProxy.PluginHosts do
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   @http_protocols [:http1, :http2, :https1, :https2]
   @protocols [:frames, :msgpack | @http_protocols]
-  @pool_defaults %{min: 1, max: 4, idle_minutes: 10}
+  @pool_defaults %{min: 1, max: 4, idle_minutes: 10, grow_at: 8}
   @pool_max 64
   @labels %{
     frames: "JSON frames over Ports",
@@ -211,24 +214,26 @@ defmodule AlterneraProxy.PluginHosts do
   end
 
   defp pool_problem(%{} = pool) do
-    %{min: min, max: max, idle_minutes: idle} = Map.merge(@pool_defaults, pool)
+    %{min: min, max: max, idle_minutes: idle, grow_at: grow_at} = Map.merge(@pool_defaults, pool)
 
-    cond do
-      Map.keys(pool) -- Map.keys(@pool_defaults) != [] ->
-        "`pool` takes only #{inspect(Map.keys(@pool_defaults))}, not " <>
-          inspect(Map.keys(pool) -- Map.keys(@pool_defaults))
+    case Map.keys(pool) -- Map.keys(@pool_defaults) do
+      [] ->
+        Enum.find_value(
+          [
+            {count?(min, 0), "`pool` min #{inspect(min)} is not an integer of at least 0"},
+            {count?(max, max(min, 1)) and max <= @pool_max,
+             "`pool` max #{inspect(max)} is not an integer from min (#{inspect(min)}) " <>
+               "and 1 to #{@pool_max}"},
+            {count?(idle, 1),
+             "`pool` idle_minutes #{inspect(idle)} is not an integer of at least 1"},
+            {count?(grow_at, 1),
+             "`pool` grow_at #{inspect(grow_at)} is not an integer of at least 1"}
+          ],
+          fn {ok?, problem} -> if not ok?, do: problem end
+        )
 
-      not count?(min, 0) ->
-        "`pool` min #{inspect(min)} is not an integer of at least 0"
-
-      not (count?(max, max(min, 1)) and max <= @pool_max) ->
-        "`pool` max #{inspect(max)} is not an integer from min (#{min}) and 1 to #{@pool_max}"
-
-      not count?(idle, 1) ->
-        "`pool` idle_minutes #{inspect(idle)} is not an integer of at least 1"
-
-      true ->
-        nil
+      unknown ->
+        "`pool` takes only #{inspect(Map.keys(@pool_defaults))}, not #{inspect(unknown)}"
     end
   end
 
@@ -240,7 +245,8 @@ defmodule AlterneraProxy.PluginHosts do
   @spec pool(map()) :: %{
           min: non_neg_integer(),
           max: pos_integer(),
-          idle_minutes: pos_integer()
+          idle_minutes: pos_integer(),
+          grow_at: pos_integer()
         }
   def pool(entry), do: Map.merge(@pool_defaults, Map.get(entry, :pool, %{}))
 
@@ -767,6 +773,7 @@ defmodule AlterneraProxy.PluginHosts do
        min: pool.min,
        max: pool.max,
        idle_ms: :timer.minutes(pool.idle_minutes),
+       grow_at: pool.grow_at,
        spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry)),
        registry: pool_registry(kind),
        supervisor_name: {:via, Registry, {registry(kind), {:pool_sup, name}}}

@@ -7,7 +7,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   The pool is a supervisor of a `DynamicSupervisor`, which runs the
   members, and a `Pool.Manager`, which decides how many run: `:min` at
-  boot, never more than `:max`, each in a slot (`Pool.Manager`), and
+  boot, never more than `:max`, each in a slot (`Pool.Manager`), starts
+  one more when every ready member has `:grow_at` calls in flight, and
   stops a member beyond `:min` that has been idle for `:idle_ms`. Should
   the manager stop, the pool restarts everything (`:one_for_all`), since
   only the manager knows the slots.
@@ -69,8 +70,9 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   with duplicate keys, default `#{inspect(@registry)}`), `:supervisor_name`,
   `:scope` (the `:pg` scope each ready member joins, `PluginHosts.Cluster`;
   none by default), `:idle_ms` (how long a member beyond `:min` may go
-  without a call before it is stopped, default 600000) and the `Host`
-  tunables, passed to every member.
+  without a call before it is stopped, default 600000), `:grow_at` (the
+  calls in flight on every ready member at which one more starts, default
+  8) and the `Host` tunables, passed to every member.
   """
   def start_link(opts) do
     case Keyword.fetch(opts, :supervisor_name) do
@@ -106,13 +108,26 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     scope = Keyword.get(opts, :scope)
     idle_ms = Keyword.get(opts, :idle_ms, 600_000)
 
-    unless is_integer(idle_ms) and idle_ms > 0 do
+    grow_at = Keyword.get(opts, :grow_at, 8)
+
+    for {key, value} <- [idle_ms: idle_ms, grow_at: grow_at],
+        not (is_integer(value) and value > 0) do
       raise ArgumentError,
-            "plugin host pool #{inspect(name)}: idle_ms #{inspect(idle_ms)} must be a positive integer"
+            "plugin host pool #{inspect(name)}: #{key} #{inspect(value)} must be a positive integer"
     end
 
     host_opts =
-      Keyword.drop(opts, [:name, :min, :max, :spec, :registry, :supervisor_name, :scope, :idle_ms])
+      Keyword.drop(opts, [
+        :name,
+        :min,
+        :max,
+        :spec,
+        :registry,
+        :supervisor_name,
+        :scope,
+        :idle_ms,
+        :grow_at
+      ])
 
     member = fn slot, manager ->
       pool = %{
@@ -122,7 +137,9 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         counters: counters,
         last_use: last_use,
         scope: scope,
-        manager: manager
+        manager: manager,
+        # A pool that cannot grow needs no :busy from its members.
+        grow_at: if(max > min, do: grow_at)
       }
 
       {Host, host_opts ++ [name: "#{name}/#{slot}", spec: member_spec(spec, slot), pool: pool]}
@@ -140,6 +157,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
        min: min,
        max: max,
        idle_ms: idle_ms,
+       grow_at: grow_at,
        member: member,
        counters: counters,
        registry: registry,
@@ -429,8 +447,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   def catalogue(pool), do: Manager.catalogue(manager(pool))
 
   @doc """
-  The pool as a whole: `%{running, min, max, idle_ms, waiting, catalogue,
-  members}` (`Pool.Manager.summary/1`), each
+  The pool as a whole: `%{running, min, max, idle_ms, grow_at, waiting,
+  catalogue, members}` (`Pool.Manager.summary/1`), each
   member its `Host.status/1` with its `slot` and `idle_ms`, the time since
   its last call started or ended.
   """

@@ -58,8 +58,28 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   is in the pool's registry under `{:manager, name}`, so a caller finds it
   by the pool's name.
 
-  The members tell the manager when they become ready, unavailable or
-  reload (`Host`), and it keeps the last catalogue a member had:
+  ## Growing
+
+  A member whose calls in flight reach the pool's `grow_at` from below
+  sends `:busy` (`Host`; once, until it has dropped to half of
+  `grow_at`, so a member hovering at the threshold does not send one per
+  call). The manager then starts one more member when every ready member
+  has at least `grow_at` in flight (read from the pool's `:counters`),
+  fewer than `max` run, no member is starting (one that is neither ready,
+  unavailable nor being retired: a replacement, a start for a waiting
+  caller, a restart's extra member, an earlier growth) and no start is
+  waiting out a backoff: one start at a time, so a burst does not start
+  `max` members at once. The calls go on to the members that run; none
+  waits for the start. The manager looks again whenever a member becomes
+  ready, unavailable or stops, and when a retry is due, so load that stays
+  above `grow_at` grows the pool step by step without another crossing;
+  the sweep looks too. A start that fails waits 1 s before the next try,
+  as `fill` does. At `max` it logs a warning, at most once a minute. The
+  idle sweep stops the extra members once the load is gone. With `max ==
+  min` the pool cannot grow, and its members send no `:busy`.
+
+  The members tell the manager when they become ready, unavailable,
+  busy or reload (`Host`), and it keeps the last catalogue a member had:
   `summary/1` and `catalogue/1` answer it while none runs, without
   starting one.
   """
@@ -76,6 +96,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   @retry_max_ms 30_000
   @crash_window_ms 60_000
   @sweep_max_ms 30_000
+  @full_warning_ms 60_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
@@ -94,7 +115,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   def add(manager), do: GenServer.call(manager, :add)
 
   @doc """
-  `%{running, min, max, idle_ms, waiting, catalogue, members}`, each
+  `%{running, min, max, idle_ms, grow_at, waiting, catalogue, members}`, each
   member `%{slot, pid, idle_ms}` by slot, `idle_ms` the time since its
   last activity; `waiting` the callers waiting for a start, `catalogue`
   the last a member had (nil before any was ready).
@@ -129,6 +150,8 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       registry: Keyword.fetch!(opts, :registry),
       last_use: Keyword.fetch!(opts, :last_use),
       idle_ms: Keyword.fetch!(opts, :idle_ms),
+      grow_at: Keyword.get(opts, :grow_at, 8),
+      warned_full_at: nil,
       members: nil,
       slots: %{},
       monitors: %{},
@@ -180,6 +203,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       min: state.min,
       max: state.max,
       idle_ms: state.idle_ms,
+      grow_at: state.grow_at,
       waiting: map_size(state.waiters),
       catalogue: state.catalogue,
       members: members
@@ -233,29 +257,34 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
             unavailable: MapSet.delete(state.unavailable, slot)
         }
 
-        cond do
-          state.retiring == slot and reason in [:normal, :shutdown] ->
-            Logger.info(
-              "Plugin host pool #{state.name}: member #{state.name}/#{slot} stopped (idle); " <>
-                "#{map_size(state.slots)} running"
-            )
+        state =
+          cond do
+            state.retiring == slot and reason in [:normal, :shutdown] ->
+              Logger.info(
+                "Plugin host pool #{state.name}: member #{state.name}/#{slot} stopped (idle); " <>
+                  "#{map_size(state.slots)} running"
+              )
 
-            {:noreply, %{state | retiring: nil} |> fill(:replace) |> shrink()}
+              %{state | retiring: nil} |> fill(:replace) |> shrink()
 
-          # Crashed while it was being retired: a crash all the same.
-          state.retiring == slot ->
-            {:noreply, crashed(%{state | retiring: nil}, slot, reason)}
+            # Crashed while it was being retired: a crash all the same.
+            state.retiring == slot ->
+              crashed(%{state | retiring: nil}, slot, reason)
 
-          reason in [:normal, :shutdown] ->
-            {:noreply, fill(state, :replace)}
+            reason in [:normal, :shutdown] ->
+              fill(state, :replace)
 
-          true ->
-            {:noreply, crashed(state, slot, reason)}
-        end
+            true ->
+              crashed(state, slot, reason)
+          end
+
+        # A member that was starting is gone: the others may need one more.
+        {:noreply, grow(state)}
     end
   end
 
-  def handle_info(:retry, state), do: {:noreply, fill(%{state | retry: nil}, :replace)}
+  def handle_info(:retry, state),
+    do: {:noreply, %{state | retry: nil} |> fill(:replace) |> grow()}
 
   # From a member (`Host`); one that has left its slot since is ignored.
   def handle_info({:member, slot, pid, event}, state) do
@@ -282,7 +311,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
   def handle_info(:sweep, state) do
     schedule_sweep(state)
-    {:noreply, shrink(state)}
+    {:noreply, state |> grow() |> shrink()}
   end
 
   defp member_event(state, slot, {:ready, catalogue}) do
@@ -292,13 +321,17 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
         unavailable: MapSet.delete(state.unavailable, slot)
     }
 
-    answer_waiters(state, :ok)
+    # A member that started is serving: is it enough?
+    state |> answer_waiters(:ok) |> grow()
   end
+
+  defp member_event(state, _slot, :busy), do: grow(state)
 
   defp member_event(state, _slot, {:catalogue, catalogue}), do: %{state | catalogue: catalogue}
 
   defp member_event(state, slot, :unavailable) do
     state = %{state | unavailable: MapSet.put(state.unavailable, slot)}
+    state = grow(state)
 
     if all_unavailable?(state) and state.waiters != %{} do
       Logger.warning(
@@ -352,6 +385,60 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
   defp all_unavailable?(state),
     do: state.slots != %{} and MapSet.size(state.unavailable) == map_size(state.slots)
+
+  # One more member when every ready one has `grow_at` calls in flight,
+  # fewer than `max` run, none is starting and no retry is due. A pool
+  # whose max is its min cannot grow.
+  defp grow(%{retry: nil, max: max, min: min} = state) when max > min do
+    ready = Registry.lookup(state.registry, {:pool, state.name})
+
+    if saturated?(ready, state.grow_at) and not starting?(state, length(ready)),
+      do: grow_one(state),
+      else: state
+  end
+
+  defp grow(state), do: state
+
+  defp saturated?(ready, grow_at) do
+    ready != [] and
+      Enum.all?(ready, fn {_pid, {index, counters, _endpoint}} ->
+        :counters.get(counters, index) >= grow_at
+      end)
+  end
+
+  # A member that is neither ready, unavailable nor being retired is
+  # starting (or restarting, or between crashes in its Host's backoff).
+  defp starting?(state, ready) do
+    retiring = if state.retiring, do: 1, else: 0
+    map_size(state.slots) - ready - MapSet.size(state.unavailable) - retiring > 0
+  end
+
+  defp grow_one(state) do
+    if map_size(state.slots) >= state.max do
+      warn_full(state)
+    else
+      case start_member(state, :grow) do
+        {:ok, state, _pid} -> state
+        # Logged; tried again after the backoff, as `fill/2` does.
+        {:error, _reason} -> schedule_retry(state, @retry_ms)
+      end
+    end
+  end
+
+  defp warn_full(state) do
+    now = now()
+
+    if state.warned_full_at == nil or now - state.warned_full_at >= @full_warning_ms do
+      Logger.warning(
+        "Plugin host pool #{state.name}: every member has #{state.grow_at} or more calls " <>
+          "in flight and #{state.max} (max) run; not growing"
+      )
+
+      %{state | warned_full_at: now}
+    else
+      state
+    end
+  end
 
   # Retires the longest idle member beyond `min` that has nothing in flight
   # and no activity for `idle_ms`, unless one is being retired already.
