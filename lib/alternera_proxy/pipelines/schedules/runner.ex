@@ -55,13 +55,24 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   (`Schedules.Source`) and runs the pipeline once per message
   (`Schedules.Consumer`), at most `loops` messages in flight on this node.
   The runner holds one poll at a time: a task that opens the source when
-  it is not open and receives up to the free slots (at most the source's
-  `max_batch`), waiting up to its `max_wait_ms`, each message held for
-  `timeout_ms` and 30 000 ms to settle it. Each message runs in a task of
-  its own, which runs the pipeline (`MessageRun`), finds the verdict
-  (`Verdict`) and settles the message, so a slow settle never holds the
-  runner. A poll that came back empty waits `idle_delay_ms` before the
-  next.
+  it is not open and receives up to `Consumer.poll_size/2` messages (at
+  most the source's `max_batch`), waiting up to its `max_wait_ms`, each
+  message held for `Consumer.hold_ms/1`. Unset `batch_size`, a poll asks
+  for the free slots and holds a message for `timeout_ms` and 30 000 ms to
+  settle it. Set, it asks for `batch_size`, keeps on this node what it
+  cannot start at once (`queued`, in the order received) and starts them
+  as slots free; each message is then held for `timeout_ms` times
+  `ceil(batch_size / max_parallel)`, the runs it may wait through, and the
+  30 000 ms. The next poll starts only once nothing is queued. Each
+  message runs in a task of its own, which runs the pipeline
+  (`MessageRun`), finds the verdict (`Verdict`) and settles the message,
+  so a slow settle never holds the runner. A poll that came back empty
+  waits `idle_delay_ms` before the next.
+
+  A block (backoff, a pause) holds back polls only: a queued message is
+  held already, so it runs, as one in flight does. An update that leaves
+  fewer slots on this node or a longer `timeout_ms` releases what is
+  queued at once: those messages were held for the old slots and timeout.
 
   A failed open or receive is a consumer failure: counted as a failed run
   is, backed off from the first and notified at `notify_after_failures`;
@@ -74,16 +85,19 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   does an empty poll with nothing in flight once every retried message was
   due back (they left the queue): the notification is resolved and the
   pause lifted, unless failed polls hold them. A message whose settle
-  failed counts as retried, an ack included. A message task that crashes
+  failed counts as retried, an ack included, due back when the hold that
+  started at its receipt lapses. A message task that crashes
   leaves its message unsettled; it comes back when its hold lapses.
 
   A consumer takes an expired lease without waiting: a message the last
   holder still had is hidden from this one by the queue.
 
-  A stopping consumer starts no poll, releases at once what a poll in
-  flight brings back (in a task, as a settle is), lets its message runs end
-  and settle, and closes the source. An update that changes the source, its settings or the proxy
-  user closes the source once nothing is in flight and opens it anew; any
+  A stopping consumer starts no poll, releases at once what is queued and
+  what a poll in flight brings back (in a task, as a settle is), lets its
+  message runs end and settle, and closes the source; a lease is handed
+  over once those runs and releases end, never after the queued messages'
+  runs. An update that changes the source, its settings or the proxy
+  user closes the source once nothing is in flight or queued and opens it anew; any
   other update takes effect at the next poll. What a node shutting down
   cannot settle in `terminate/2`'s 25 000 ms comes back after its hold.
   """
@@ -181,6 +195,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       source: nil,
       poll: nil,
       messages: %{},
+      # Received messages not started yet, in the order received.
+      queued: :queue.new(),
       # Counted on from the stored state too, so a restart neither forgets a
       # pause it would resolve on the next ack nor shows a consumer healthy.
       message_failures_in_row: message_failures_in_row,
@@ -207,8 +223,13 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   def handle_cast({:update, schedule, loops}, state) do
     old = state.schedule
     retimed? = timing(old) != timing(schedule)
+    outruns_hold? = loops < state.loops or schedule.timeout_ms > old.timeout_ms
     state = %{state | schedule: schedule, loops: loops}
 
+    # Queued messages were held for the slots and timeout of the poll that
+    # brought them: fewer slots or longer runs would let them wait past
+    # that hold, so they go back to the queue at once.
+    state = if outruns_hold?, do: release_queued(state), else: state
     state = mark_reopen(state, old)
     state = if retimed?, do: cancel_tick(state), else: state
 
@@ -235,7 +256,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   def handle_cast(:stop, state) do
     Registry.unregister(@registry, state.schedule.id)
     {:ok, _owner} = Registry.register(@registry, {:stopping, state.schedule.id}, nil)
-    state = %{state | stopping?: true} |> cancel_tick()
+    state = %{state | stopping?: true} |> cancel_tick() |> release_queued()
     maybe_finish(state)
   end
 
@@ -376,7 +397,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   @impl true
   def terminate(reason, state) do
-    state = await_runs(state, 25_000)
+    state = state |> release_queued() |> await_runs(25_000)
     Consumer.close(state.source, reason)
     flush(state)
     State.leave(state.schedule.id, state.schedule.tenant_id)
@@ -582,14 +603,19 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   ## Consume
 
-  # Starts a poll when there is room for messages and nothing holds it
+  # Starts queued messages while there are free slots, then a poll when
+  # nothing is queued, there is room for messages and nothing holds it
   # back: one poll at a time, none while stopping or blocked (a timer
   # brings the next once the block is over).
   defp fill_consume(%{schedule: %{mode: :consume}} = state) do
+    state = start_queued(state)
     free = state.loops - map_size(state.messages)
 
     cond do
       not state.holding? or state.stopping? or state.poll != nil or state.poll_timer != nil ->
+        state
+
+      not :queue.is_empty(state.queued) ->
         state
 
       state.reopen? ->
@@ -602,11 +628,29 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         state
 
       true ->
-        start_poll(state, free)
+        start_poll(state, Consumer.poll_size(state.schedule, free))
     end
   end
 
   defp fill_consume(state), do: state
+
+  # Queued messages start, oldest first, while this node has free slots.
+  # A stopping runner has released them (`release_queued/1`).
+  defp start_queued(state) do
+    with true <- map_size(state.messages) < state.loops,
+         {{:value, message}, queued} <- :queue.out(state.queued) do
+      %{state | queued: queued} |> start_message(message) |> start_queued()
+    else
+      _full_or_empty -> state
+    end
+  end
+
+  # What is queued goes back to the source at once, as a stopping runner's
+  # late poll does (`polled/2`).
+  defp release_queued(state) do
+    messages = :queue.to_list(state.queued)
+    start_release(%{state | queued: :queue.new()}, state.source, messages)
+  end
 
   # Closes the source once nothing it holds is in flight; the next poll
   # opens it with the schedule's new settings.
@@ -649,7 +693,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         {:noreply, after_empty_poll(state)}
 
       true ->
-        {:noreply, messages |> Enum.reduce(state, &start_message(&2, &1)) |> fill_consume()}
+        queued = Enum.reduce(messages, state.queued, &:queue.in/2)
+        {:noreply, fill_consume(%{state | queued: queued})}
     end
   end
 
@@ -758,8 +803,14 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         Consumer.message(schedule, opened, message)
       end)
 
-    # Only what a crashed run's result needs (`crashed/1`), not the body.
-    entry = %{at: DateTime.utc_now(), id: message.id, receive_count: message.receive_count}
+    # Only what a crashed run's result needs (`crashed/1`) and when its hold
+    # started (`as_settled/3`), not the body.
+    entry = %{
+      at: DateTime.utc_now(),
+      id: message.id,
+      receive_count: message.receive_count,
+      received_at: message.received_at
+    }
 
     %{
       state
@@ -781,9 +832,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       |> State.add_settled(settled_kind, 1)
       |> settle_error(settled)
 
+    {entry, messages} = Map.pop!(state.messages, ref)
+
     state =
-      %{state | messages: Map.delete(state.messages, ref), pending: pending}
-      |> after_message(as_settled(verdict, settled, state.schedule))
+      %{state | messages: messages, pending: pending}
+      |> after_message(as_settled(verdict, settled, held_until(entry, state.schedule)))
 
     if state.stopping?, do: maybe_finish(state), else: {:noreply, fill_consume(state)}
   end
@@ -791,10 +844,16 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   # What became of the message for the counts in a row: the verdict when it
   # was settled; else a retry, the message back when its hold lapses,
   # whatever the run said (an ack that could not delete it included).
-  defp as_settled(verdict, :ok, _schedule), do: verdict
+  defp as_settled(verdict, :ok, _held_until), do: verdict
 
-  defp as_settled(_verdict, {:error, _type, _text}, schedule),
-    do: {:retry, Consumer.hold_ms(schedule)}
+  defp as_settled(_verdict, {:error, _type, _text}, held_until),
+    do: {:retry, max(held_until - now(), 0)}
+
+  # When a message's hold lapses: its hold counts from its receipt
+  # (`Consumer.poll/3` stamps it), not from its settle, so a message that
+  # waited in the queue is back sooner than a whole hold from now.
+  defp held_until(%{received_at: received_at}, schedule),
+    do: received_at + Consumer.hold_ms(schedule)
 
   defp settled_kind(:ack), do: :acked
   defp settled_kind({:retry, _delay}), do: :retried

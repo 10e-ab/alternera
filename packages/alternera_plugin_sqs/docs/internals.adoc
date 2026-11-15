@@ -176,7 +176,8 @@ and `Client.answer/2`:
   answer, can come near the 16 MiB an outbound call reads
   (`Outbound.max_response_bytes/0`): an answer larger than that fails
   `connection`, the runner counts a failed poll, and its messages come
-  back after their hold.
+  back after their hold. A schedule's `batch_size` below 10 bounds the
+  answer with it.
 * `settle/2` groups the verdicts: acks are `DeleteMessageBatch`, retries
   and rejects `ChangeMessageVisibilityBatch` with `VisibilityTimeout`
   the delay in seconds rounded up (a reject 0, though the runner settles

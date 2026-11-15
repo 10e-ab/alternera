@@ -146,7 +146,7 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
 
       argument :source, :string,
         description:
-          "consume: the plugin id of the message source (sqs); each message reaches the pipeline as the json input message"
+          "consume: the plugin id of the message source (sqs); each message's body reaches the pipeline as the run's request body, the rest as the json input message"
 
       argument :source_settings, :map,
         description:
@@ -158,6 +158,10 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
 
       argument :retry_max_ms, :integer,
         description: "consume: the longest wait before a retried message comes back, in ms"
+
+      argument :batch_size, :integer,
+        description:
+          "consume: messages one poll receives, 1 to the source's batch (10 for SQS), run max_parallel at once, the rest waiting on the node; unset (null) receives as many as are free. Each message is held timeout_ms x ceil(batch_size / max_parallel) + 30000 ms, which must fit the source's longest hold"
 
       run fn input, context ->
         with_context(context, "save_pipeline_schedule", fn tenant_id, opts ->

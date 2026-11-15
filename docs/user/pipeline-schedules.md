@@ -104,7 +104,8 @@ schedules are licensed, or where the pipeline has some.
   its long poll and the work on what it brought. A scheduled run is held
   to this timeout, not to the pipeline's own deadline. In consume mode a
   message stays hidden from other consumers for the timeout and 30
-  seconds more.
+  seconds more, or longer with **Messages per poll** set
+  ([Polls, holds and pauses](#polls-holds-and-pauses)).
 - **Record runs**: whether runs and the calls they make are recorded.
   Turn it off for a busy schedule once it works: an idle consumer polls
   thousands of times a day.
@@ -227,14 +228,12 @@ section appears:
 - **Retry base** and **Retry cap**: how long a message that comes back
   waits, as the table above says.
 
-Under **Limits and failures**, **Messages at once** is how many messages
-are worked on together; each poll asks for as many as there are free
-places, at most what the source brings in one go. **Poll pause** is not
-the message's wait: after a poll that failed, or after **Notify after**
-messages in a row came back, the schedule stops polling for the pause,
-doubling each time up to its cap. **Wait after an empty poll** adds a
-wait after a poll that brought nothing, on top of the poll's own wait for
-a first message.
+Under **Limits and failures** are **Messages at once**, **Messages per
+poll**, the **Timeout** and the **Poll pause**; with **Wait after an empty
+poll** and the **Message retry** above, they decide how the consumer reads
+the queue and how long a message stays hidden.
+[Polls, holds and pauses](#polls-holds-and-pauses) says what each does
+and how they combine.
 
 Switching a consume schedule to another mode drops its source and its
 settings on Save. Consume schedules can also be set up through the
@@ -265,6 +264,57 @@ how the consumer is doing, worst first:
 
 With the schedule on several instances, the row speaks for the one doing
 worst. The tab follows the consumer as it works, without a refresh.
+
+### Polls, holds and pauses
+
+**Messages at once** is how many messages are worked on at the same time.
+**Messages per poll** is how many one poll asks the queue for, at most
+what the source brings in one go (10 for Amazon SQS). Left blank, a poll
+asks for as many as there are free places, so every message it brings
+starts at once. Set, a poll asks for that many whatever is free; what
+cannot start at once waits on the instance and starts as a place frees,
+in the order received, and the next poll waits until all of them have
+started.
+
+| Messages per poll | Messages at once | What happens |
+|---|---|---|
+| 10 | 1 | ten messages fetched together, worked on one at a time |
+| 1 | 4 | one message per poll, four worked on at once (as when left blank) |
+| 10 | 10 | ten messages fetched together, all worked on at once |
+
+**Timeout** bounds one run. It is also part of how long a message stays
+hidden from other consumers, its hold: the timeout once for each run the
+message may have to wait behind, and 30 seconds to settle it, so the
+timeout × (Messages per poll ÷ Messages at once, rounded up) + 30 seconds.
+With a timeout of 60 seconds, the three rows above hold a message for
+10 minutes 30 seconds, 1 minute 30 seconds and 1 minute 30 seconds. The
+editor works out the hold as you type, and Save refuses one longer than
+the source can keep a message hidden, naming both.
+
+What a larger batch costs: each message is hidden longer. If the instance
+that holds it stops without giving it back (a crash, a lost network), no
+other consumer gets the message until its hold runs out. A schedule that
+is switched off or stops normally gives its waiting messages back at once,
+and so does one whose **Messages at once** or share of the instances goes
+down, or whose **Timeout** goes up, while messages wait.
+
+What it gains: fewer receive calls while the queue is busy when few
+messages run at once. Left blank, a poll asks only for the places free at
+that moment, so with **Messages at once** at 1 every message takes a
+receive of its own; 10 per poll makes that one receive per ten. That
+matters where the queue bills per request, as SQS does. With many
+messages at once a blank poll already asks for many, and a batch saves
+little. Each message still adds its own delete. While the queue is idle
+there is no difference: an idle consumer makes one long poll at a time
+whatever the batch, waiting up to 20 seconds for a message.
+
+Three settings wait, and each waits for something else:
+
+| Setting | What it waits for |
+|---|---|
+| **Message retry** (base and cap) | when a message whose run failed, or that was rejected, comes back from the queue |
+| **Poll pause** (base and cap) | how long polling stops after failed polls, or after **Notify after** messages in a row came back; doubles each time up to its cap. Messages already waiting on the instance still run |
+| **Wait after an empty poll** | a pause after a poll that brought nothing, on top of the poll's own wait for a first message |
 
 ## Import, export and releases
 
