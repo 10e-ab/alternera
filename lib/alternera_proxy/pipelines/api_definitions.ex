@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
+  alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry
@@ -32,11 +33,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   # ---- Writes -----------------------------------------------------------------
 
   @doc """
-  After a definition is saved or deleted, by any writer: the pages listing
+  After a definition is saved or deleted, by any writer: the tenant's
+  prepared pipelines are dropped on every node, so a step that names it
+  (`ApiDefinitions.StepSettings`) reads it again, and the pages listing
   the tenant's definitions are told (`topic/1`).
   """
   @spec saved(String.t()) :: :ok
   def saved(tenant_id) do
+    ClearCacheAfterChange.announce(tenant_id)
+
     case Phoenix.PubSub.broadcast(
            AlterneraProxy.PubSub,
            topic(tenant_id),

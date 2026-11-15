@@ -6531,6 +6531,9 @@ none) keeps them as written, any other loses its top-level `servers`
 block and, with a base path, gets `servers: [{url: base_path}]` after
 its `info` block. `SchemaRegistry.UsedBy` counts a definition's
 reference as a use (kind `:definition`), so it holds a schema's delete.
+In turn `ApiDefinitions.NotInUse` refuses a definition's delete, and an
+update that changes its name, while a stored pipeline's step names it
+(`StepSettings.used_by/2`, which lists them as `pipeline (step id)`).
 
 A save is locked as a schema's is (`LockedSave` with
 `versioned: [:source, :document, :hosts, :reverse_site_id, :base_path, :namespace]`): one of
@@ -6545,8 +6548,36 @@ every definition's revision in `PipelineRelease.pinned_definitions`
 as it pins schemas; `ApiDefinitions.pinned/1` reads the active release's,
 and `revision_snapshot/3` the pinned revision's row from the versions.
 A write broadcasts `{:api_definitions_changed, tenant_id}` on
-`ApiDefinitions.topic/1` (`ApiDefinitions.saved/1`); no pipeline cache is
-cleared, since none reads a definition.
+`ApiDefinitions.topic/1` (`ApiDefinitions.saved/1`), which first drops
+the tenant's prepared pipelines (`ClearCacheAfterChange.announce/1`): a
+Validate API definition step holds its definition compiled.
+
+A step field marked `api_definition: true` in its plugin's
+`settings_schema/0` names a definition (`ApiDefinitions.StepSettings`).
+A pipeline's save (`Changes.ValidateSections`, `step_errors/3`) refuses a
+field that is not a name, or names no definition of the tenant; an
+import checks only the first, since its definitions are written before its
+pipelines. `Runner.Prepare.load/3`, after the registry references, calls
+`resolve_settings/4`: the definition read by name, the stored row for
+`:newest` traffic and, for `:live` traffic under release control, the
+active release's pin (`pinned/1`, `revision_snapshot/3`; a definition the
+release did not pin fails the step's preparation). `ApiDefinitions.Compile`
+turns it into what the step checks: per operation the path-item and
+operation parameters merged (the operation's win, `$ref`s to
+`components.parameters` followed, `Accept`, `Content-Type`,
+`Authorization` and cookie parameters dropped, `style` and `explode`
+defaulted), the request body and each response by media type, and every
+schema self-contained: `$schema` 2020-12 when it has none, each
+`#/components/schemas/X` it reaches embedded as `$defs["openapi:X"]`
+with the references rewritten, then `SchemaRegistry.Closure.resolve/2`
+for its `registry:` references through the same lookup the step's own
+schema fields use. A reference to a missing component or registry schema
+fails the preparation with the operation's key. `editor_list/1` gives the
+step editors the tenant's names, base paths and operation keys
+(`api_definitions`, `AlterneraProxy.Plugin.Editor`); since it reads every
+document, the pipeline editor reads it once a `validate_api` step is in
+its sections (at mount, after an event, or after another editor's
+change), the flow step editor when the step it edits is one.
 
 The drift report (`ApiDefinitions.Drift.report/2`) compares a definition
 with the pipelines, `side: :saved` (the stored definition and the stored
@@ -6568,7 +6599,13 @@ template's names, its name and description, its access scopes, and each
 side's body contract, the first enabled top-level Validate JSON of Before
 (or of an answering Implementation) and of After that fails on a mismatch
 and comes before any step that changes the body (Transform, Set, Script,
-Map); one that does not count is reported with why. The facts compared
+Map); one that does not count is reported with why. A Validate API
+definition step (`validate_api`) placed the same way, with the request
+body or the response body check on, is `{:definition, name}` on that
+side: the body and responses facts are `:same` against that definition,
+whatever either states, and `:differs` with a note naming the other
+definition otherwise; a body or responses the definition does not state
+is no fact either way. The facts compared
 are the path parameters, the request body, the responses, the name and
 summary (only when the definition states them) and the scopes, each
 `:same`, `:differs`, `:definition_only` or `:pipeline_only`, schemas

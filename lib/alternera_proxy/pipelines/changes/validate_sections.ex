@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   require Ash.Query
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.CallInputs
@@ -306,6 +307,25 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
+  # A step's API definition field names a definition of the tenant
+  # (`ApiDefinitions.StepSettings`); an import's names are not checked,
+  # since its definitions are written before its pipelines.
+  defp check_api_definitions(changeset, lists, import?) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+    case StepSettings.step_errors(lists, tenant_id, import?) do
+      [] ->
+        changeset
+
+      errors ->
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+
+        Enum.reduce(errors, changeset, fn {section, message}, acc ->
+          Ash.Changeset.add_error(acc, field: section, message: message)
+        end)
+    end
+  end
+
   defp validate(changeset, changed) do
     stored = stored_sections(changeset)
     unchanged = Map.drop(stored, Map.keys(changed))
@@ -355,6 +375,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         |> check_request_users(normalized, import?)
         |> check_path_params(normalized)
         |> check_schemas(lists)
+        |> check_api_definitions(lists, import?)
 
       {:error, errors} ->
         Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")

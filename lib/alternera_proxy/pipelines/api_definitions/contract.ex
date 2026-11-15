@@ -19,11 +19,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
   Implementation steps (an answer-only pipeline); the response side is
   After. A step's section is its side: its settings name no direction. A
   contract is `{:contract, schema}` (the step's `schema`, or for the
-  response its `schemas` by status). `{:not_contract, reason}` says why a
-  Validate JSON that is there does not count: it is inside a container
-  (a choice, a try, a For each), fails nothing (On mismatch: Continue), or comes after a
-  step that changes the body. `:none` is no Validate JSON of that side at
-  all.
+  response its `schemas` by status), or `{:definition, name}` for a
+  Validate API definition step that checks that side's body against the
+  definition `name`. `{:not_contract, reason}` says why a
+  step that is there does not count: it is inside a container
+  (a choice, a try, a For each), fails nothing (On mismatch: Continue), comes after a
+  step that changes the body, or (Validate API definition) does not check
+  the body. `:none` is no such step of that side at all. A Validate API
+  definition step counts as Validate JSON does, its settings' `body`
+  saying whether it checks the body (on unless `false`).
   """
 
   alias AlterneraProxy.Matching
@@ -32,9 +36,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
   alias AlterneraProxy.Pipelines.PathParams
 
   @validate "validate"
+  @validate_api "validate_api"
   @body_changers ~w(transform set script map)
 
-  @type side :: {:contract, map()} | {:not_contract, String.t()} | :none
+  @type side ::
+          {:contract, map()} | {:definition, String.t()} | {:not_contract, String.t()} | :none
 
   @type t :: %{
           methods: [String.t()] | nil,
@@ -144,14 +150,34 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
     |> elem(1)
   end
 
-  defp validate?(step), do: Node.step_kind(step) == @validate
+  defp validate?(step), do: Node.step_kind(step) in [@validate, @validate_api]
 
   defp contract(_step, :changed),
     do: {:not_contract, "it comes after a step that changes the body"}
 
   defp contract(step, :clean) do
-    settings = Node.settings(step)
+    if Node.step_kind(step) == @validate_api,
+      do: definition_contract(Node.settings(step)),
+      else: schema_contract(Node.settings(step))
+  end
 
+  defp definition_contract(settings) do
+    cond do
+      settings["on_invalid"] == "continue" ->
+        {:not_contract, "it does not fail on a mismatch (On mismatch: Continue)"}
+
+      settings["body"] == false ->
+        {:not_contract, "its Validate API definition does not check the body"}
+
+      is_binary(settings["api_definition"]) and settings["api_definition"] != "" ->
+        {:definition, settings["api_definition"]}
+
+      true ->
+        {:not_contract, "its Validate API definition names no definition"}
+    end
+  end
+
+  defp schema_contract(settings) do
     cond do
       settings["on_invalid"] == "continue" ->
         {:not_contract, "it does not fail on a mismatch (On mismatch: Continue)"}

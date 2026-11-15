@@ -118,6 +118,10 @@ defmodule AlterneraProxy.Plugin.Editor do
     * `store_names`: the tenant's store names, a sorted list of strings, `[]`
       until they are read: the stores the instance holds and those
       configured. The Store and Response cache editors suggest them.
+    * `api_definitions`: the tenant's API definitions, `%{name, base_path,
+      operations}` (`operations` as `"GET /orders/{id}"`), sorted by name,
+      `[]` until they are read. The Validate API definition editor's
+      picker.
     * `shared_names`: the names steps of this step's plugin share state
       under across the tenant's pipelines
       (`c:AlterneraProxy.Plugin.Provisional.Analysis.shared_names/1`, and a
@@ -190,8 +194,8 @@ defmodule AlterneraProxy.Plugin.Editor do
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
             starter pipelines pipeline_id calls_back exchange_id granted_proxy_users
-            editing_in steps_before step_id cache_ids store_names shared_names pair
-            notify)a
+            editing_in steps_before step_id cache_ids store_names api_definitions
+            shared_names pair notify)a
 
   @doc "The assigns every step editor gets, in the order the pipeline editor passes them."
   @spec props() :: [atom()]

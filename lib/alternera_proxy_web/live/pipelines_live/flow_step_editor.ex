@@ -39,6 +39,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.ConfiguredBy
   alias AlterneraProxy.Pipelines.Constructs
   alias AlterneraProxy.Pipelines.Declarations
@@ -77,6 +78,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        call_targets: nil,
        proxy_users: nil,
        store_names: nil,
+       api_definitions: nil,
        shared_names: nil,
        configured_by: nil,
        latest: nil,
@@ -228,6 +230,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
             call_targets: nil,
             proxy_users: nil,
             store_names: nil,
+            api_definitions: nil,
             shared_names: nil,
             configured_by: nil
           )
@@ -465,6 +468,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 step_id={@node.step_id}
                 cache_ids={[]}
                 store_names={@store_names || []}
+                api_definitions={@api_definitions || []}
                 shared_names={shared_names(@shared_names, @flow, @node)}
                 pair={pair(@node, @flow.flow)}
                 notify={@myself}
@@ -631,6 +635,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     socket =
       if is_nil(assigns.store_names),
         do: assign(socket, :store_names, StoreRefs.tenant_names(assigns.flow.tenant_id)),
+        else: socket
+
+    socket =
+      if is_nil(assigns.api_definitions) and assigns.node.plugin == "validate_api",
+        do:
+          assign(
+            socket,
+            :api_definitions,
+            StepSettings.editor_list(assigns.flow.tenant_id)
+          ),
         else: socket
 
     socket =

@@ -556,6 +556,26 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     With continue a mismatch is written and the walk goes on; with fail
     the step fails and the rows' values are on error.outputs.
     """,
+    "validate_api" => """
+    settings: {"api_definition": "<name>"}. Checks the side's message against
+    one of the tenant's API definitions (list_api_definitions); a save
+    refuses a name the tenant has none of. In Before: the operation the
+    method and path reach under the definition's base path (none: status
+    404, the path there but not the method: 405), then its path, query and
+    header parameters and its body by Content-Type. In After: that the
+    definition gives a response for the status (exact, then 2XX, then
+    default), its declared headers and its body; a response to a request
+    the definition does not describe is not checked. Each part is checked
+    unless set to false: "path", "query", "headers", "body" on a request,
+    "status", "headers", "body" on a response. It fails with type
+    validation (error.status 400 on a request, 404/405 as above, 502 on a
+    response). A definition a step names cannot be deleted or renamed.
+    Live traffic under release control reads the definition's
+    released revision. Optional: "on_invalid": "fail" (default) |
+    "continue" and a To list, "targets": [{"output": "valid" | "errors",
+    "to": <location>}...], as for validate. Drift counts the body and
+    responses the step checks as agreeing with that definition.
+    """,
     "anypoint_mq" => """
     settings: {"operation": "publish|consume|ack|nack", "destination": "<queue>",
                "proxy_user_id": "<id>", "broker_url", "organization_id",

@@ -71,6 +71,10 @@ defmodule AlterneraProxy.PluginContractTest do
       %{"direction" => "request", "schema" => %{"type" => "object"}},
       %{"direction" => "response", "schema" => %{"type" => "object"}}
     ],
+    "validate_api" => [
+      %{"direction" => "request", "api_definition" => "Shop", "query" => false},
+      %{"direction" => "response", "api_definition" => "Shop", "on_invalid" => "continue"}
+    ],
     "anypoint_mq" => [
       %{
         "direction" => "request",

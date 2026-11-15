@@ -18,6 +18,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
   `*.suffix`, as a pipeline's host pattern takes); one of the two, not
   both. A site deleted since leaves the definition with no hosts.
 
+  A Validate API definition step names a definition by `name`; a delete
+  or a rename is refused while a stored pipeline's step names it
+  (`ApiDefinitions.NotInUse`).
+
   `source` is the document as the user wrote it, in YAML
   (`Pipelines.YamlSource`): its comments and key order are kept, and
   `document`, the map the drift report and the generator read, is read from
@@ -182,6 +186,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       change &ApiDefinitions.normalize_base_path/2
       change {YamlSource.Change, value: :document, max_bytes: @max_source_bytes}
       validate {ApiDefinitions.Validate, []}, before_action?: true
+      validate {ApiDefinitions.NotInUse, []}, before_action?: true
       change {LockedSave, versioned: @versioned_attributes, noun: "API definition"}
       change before_action(&ApiDefinitions.record_schema_revisions/2)
       change after_transaction(&__MODULE__.saved/3)
@@ -190,6 +195,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
     destroy :destroy do
       primary? true
       require_atomic? false
+      validate {ApiDefinitions.NotInUse, []}, before_action?: true
       change after_transaction(&__MODULE__.saved/3)
     end
   end

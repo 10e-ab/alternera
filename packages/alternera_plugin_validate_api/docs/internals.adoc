@@ -1,0 +1,91 @@
+[[validate-api-plugin]]
+== Validate API definition
+
+`packages/alternera_plugin_validate_api` holds the Validate API definition
+step (`Plugins.ValidateApi`), its checks (`Plugins.ValidateApi.Check`)
+and its editor (`Plugins.ValidateApi.Editor`). It depends on the SDK and
+the editor contract alone; the definition reaches it through its settings,
+read by the proxy when the pipeline is prepared.
+
+[[validate-api-plugin-definition]]
+=== The definition in the settings
+
+`api_definition` is marked `api_definition: true` in `settings_schema/0`.
+`Runner.Prepare.load/3` hands such a field to
+`ApiDefinitions.StepSettings.resolve_settings/4` after the registry
+references (`SchemaRegistry.resolve_settings/3`): the name is read
+(`ApiDefinition` by tenant and name), at the identity's `schemas` source,
+`:newest` the stored row, `:live` the active release's pin
+(`ApiDefinitions.pinned/1`, `revision_snapshot/3`; a definition the release
+does not pin fails the preparation) or the stored row without release
+control, and compiled by `ApiDefinitions.Compile.compile/2` with the
+step's schema lookup. The compiled form is `%{"name", "revision",
+"base_path", "operations"}`, the operations carrying their path, query and
+header parameters (the path item's merged under the operation's by `in`
+and name, OpenAPI's ignored headers left out, `style` and `explode`
+defaulted), the request body and each response's content and headers.
+Each schema is made self-contained: the `#/components/schemas/<name>` it
+reaches, transitively, are embedded under the root's `$defs` as
+`openapi:<name>` and its references rewritten to them, `$schema` is set to
+2020-12 when the schema has none, and `SchemaRegistry.Closure.resolve/2`
+embeds its registry schemas. A component the document lacks, or a
+registry name the lookup lacks, fails the preparation with the operation
+named.
+
+`ApiDefinitions.saved/1` calls `ClearCacheAfterChange.announce/1`, so a
+saved or deleted definition drops the tenant's prepared pipelines and the
+next request prepares them against it. A pipeline's save checks the name
+(`StepSettings.step_errors/3`, from `ValidateSections`): the field is a
+non-empty name, and outside an import a definition of that name exists;
+an import's definitions are written before its pipelines, and its preview
+has none of them stored, so it checks only the first half.
+
+[[validate-api-plugin-step]]
+=== The step
+
+`init/1` refuses a setting it does not know, a check key of the other
+side (`query` on a response, `status` on a request), a check that is not
+a boolean, an `on_invalid` other than `fail` or `continue` and a To row
+`Targets.parse/3` refuses. Given the name (a save's checks, the editor) it
+keeps `{:name, name}`; given the compiled definition it runs
+`Check.prepare/1`, which builds every schema with `JsonSchema.check/1`,
+splits each operation's path into tokens (`{:lit, text}` and `{:param,
+name}`, plain data as the prepared settings must be; `Check.find/3`
+matches them with backtracking, a parameter taking one or more
+characters other than `/`, the shortest that lets the rest match first) and orders the operations by parameter count,
+then by literal length, longest first. A step that runs with a name the host did not
+replace logs an error and fails with `validation`.
+
+`signature/2` reads the method and the URL's path on either side, the
+URL's query (request, when `query` is on), the response status
+(response), the head's headers as a whole (`%{in: :request_headers |
+:response_headers, name: nil}`, not a part entry, so no `reads_any`) when
+headers or the body are checked, and the side's own
+body when `body` is on, which puts the step in that side's body phase.
+
+`call/3` finds the operation (`Check.find/4`: the path's escapes decoded
+but `%2F`, the base path stripped, the first operation whose pattern
+matches, retried without a trailing `/` when none does, then its path's
+operation for the method, `HEAD` falling back to `GET`), then collects
+the errors (`Check.request_errors/3`, `Check.response_errors/3`). The
+failure statuses are 404 and 405 from the lookup on a request, 400 for
+any other request mismatch and 502 on a response. On a response
+(`outside_base: :as_is`) a path outside the base path is looked up as it
+stands, since a rewrite may have stripped it, and a lookup that finds
+nothing passes with `unchecked` in the summary: the request side refuses
+such a request. Headers are read as lower-cased names to every value
+each was sent with. A body the host did not hold
+(`context.unheld`) is one error. The message is cut at 2,000 bytes and
+names at most ten errors; `errors` holds at most 50 entries of at most 500
+bytes each, as Validate JSON's do.
+
+[[validate-api-plugin-drift]]
+=== In the drift report
+
+`ApiDefinitions.Contract` counts a top-level Validate API definition step
+as it counts Validate JSON, by the same position rules: one that fails on
+a mismatch and checks the body (`body` not `false`) is `{:definition,
+name}`. `Drift` shows the request body and responses of such a step as
+`:same` when `name` is the report's definition, with a note, and as
+`:differs` naming the other definition otherwise; Generate and Add to the
+definition write no body for it.

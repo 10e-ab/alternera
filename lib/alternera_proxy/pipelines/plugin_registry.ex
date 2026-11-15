@@ -65,6 +65,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.CircuitBreaker,
     AlterneraProxy.Plugins.ResponseCache,
     AlterneraProxy.Plugins.Validate,
+    AlterneraProxy.Plugins.ValidateApi,
     AlterneraProxy.Plugins.Store,
     AlterneraProxy.Plugins.Request,
     AlterneraProxy.Plugins.AnypointMq,

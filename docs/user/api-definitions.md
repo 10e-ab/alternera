@@ -62,7 +62,10 @@ templates are under it, and writes their paths without it.
 With the Workbench on, a new definition opens in a Workbench tab of its
 own, and every row has **Edit**, which opens it there, and **History**.
 **Delete** asks first. The definition's schemas stay in the registry, and
-a revision that a release pinned stays readable for that release. Everyone
+a revision that a release pinned stays readable for that release. A
+definition that a [**Validate API definition**](plugin-validate_api.md)
+step names cannot be deleted or renamed: the refusal names the pipelines
+and steps, so change or remove those first. Everyone
 else sees the list without the buttons that write.
 
 ## Drift
@@ -104,7 +107,10 @@ that agree** adds the rest, each with its value once. A long value is cut
 to one line: press it to see it whole. A body counts on the pipeline's side only when a **Validate JSON**
 step checks it and fails on a mismatch, before any step that changes the
 body; the note beside it says when one is there but does not count, and
-why.
+why. A [**Validate API definition**](plugin-validate_api.md) step placed
+the same way checks the body against a definition instead: against this
+one, the request body and responses count as **Same**, whatever either
+states; against another, as **Differs**, with a note naming it.
 
 Last, folded with their count, come the **Pipelines the definition does
 not describe**: pipelines that answer requests to the definition's hosts

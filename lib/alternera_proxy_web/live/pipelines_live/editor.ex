@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
@@ -236,7 +237,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     {:ok,
      socket
      |> SessionBridge.on_session_message(message)
-     |> TextMode.after_session_message(message, before)}
+     |> TextMode.after_session_message(message, before)
+     |> assign_api_definitions()}
   end
 
   # A folded header's note has been shown long enough (`SessionBridge`'s
@@ -792,11 +794,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:shared_names, %{})
         |> assign(:configured_by, %{})
         |> assign(:store_names, [])
+        |> assign(:api_definitions, [])
 
       true ->
         socket
         |> assign_other_pipelines()
         |> assign(:store_names, StoreRefs.tenant_names(socket.assigns.tenant_id))
+        |> assign_api_definitions()
     end
   end
 
@@ -827,6 +831,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       end
 
     %{priority: priority, name: name}
+  end
+
+  # What a Validate API definition step's editor picks from
+  # (`ApiDefinitions.StepSettings.editor_list/1`), read once a step of
+  # that plugin is in the sections (at mount, or once one is added or
+  # arrives from another editor), since it reads every definition's
+  # document. Until then, and on the disconnected render, `[]`.
+  defp assign_api_definitions(socket) do
+    cond do
+      socket.assigns[:api_definitions_read?] ->
+        socket
+
+      not connected?(socket) or not is_map(socket.assigns[:sections]) ->
+        assign_new(socket, :api_definitions, fn -> [] end)
+
+      Enum.any?(EditorTree.walk(socket.assigns.sections), fn {node, _list, _index} ->
+        Map.get(node, :plugin) == "validate_api"
+      end) ->
+        socket
+        |> assign(:api_definitions, StepSettings.editor_list(socket.assigns.tenant_id))
+        |> assign(:api_definitions_read?, true)
+
+      true ->
+        assign_new(socket, :api_definitions, fn -> [] end)
+    end
   end
 
   defp assign_other_pipelines(socket) do
@@ -944,6 +973,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   @impl true
   def handle_event(event, params, socket) do
     {:noreply, socket} = editor_event(event, params, socket)
+    socket = assign_api_definitions(socket)
 
     cond do
       event in @unsynced_events -> {:noreply, socket}
@@ -1417,6 +1447,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       call_targets={@call_targets}
                       granted_proxy_users={@granted_proxy_users}
                       store_names={assigns[:store_names] || []}
+                      api_definitions={assigns[:api_definitions] || []}
                       shared_names={assigns[:shared_names] || %{}}
                       configured_by={assigns[:configured_by] || %{}}
                       cascade={cascade_place(@form, @pipeline)}

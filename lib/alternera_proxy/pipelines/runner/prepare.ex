@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   """
 
   require Logger
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
@@ -1557,9 +1558,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # holds a JSON Schema has its registry references resolved first
   # (`SchemaRegistry`), from the bodies the traffic it is prepared for
   # reads (`identity.schemas`: `:newest` for preview and tests, `:live`
-  # otherwise).
+  # otherwise). A field that names an API definition is replaced with the
+  # definition of that same traffic, compiled
+  # (`ApiDefinitions.StepSettings`).
   defp load(module, settings, identity) do
-    with {:ok, settings} <- resolve_schemas(module, settings, identity) do
+    with {:ok, settings} <- resolve_schemas(module, settings, identity),
+         {:ok, settings} <-
+           StepSettings.resolve_settings(module, settings, identity, schema_lookup(identity)) do
       if function_exported?(module, :load, 1) do
         module.load(settings)
       else

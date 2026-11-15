@@ -1,0 +1,142 @@
+---
+title: Validate API definition
+section: Pipeline plugins
+order: 15
+summary: Pipeline plugin that checks a request or a response against an API definition.
+verified: "0.1.0"
+---
+
+A **Validate API definition** step checks its side's message against one
+of the tenant's [API definitions](api-definitions.md). In Before it checks
+the request: that the definition has an operation for its method and path,
+then that operation's parameters and body. In After it checks the response
+to that operation: its status, its declared headers and its body. Nothing
+is changed. Add one to a pipeline from [**Pipelines**](app:/pipelines).
+
+Where a [Validate JSON](plugin-validate.md) step checks a body against
+the one schema it holds, this step reads everything from the definition,
+so a pipeline does not repeat what the definition already says.
+
+```yaml
+- plugin: validate_api
+  configuration:
+    api_definition: Orders API
+```
+
+**API definition** (`api_definition`) names a definition on the
+[**APIs**](app:/pipelines?pipelines_tab=apis) tab. A save refuses a name
+the tenant has no definition of; a definition renamed or deleted later
+makes the step fail when its pipeline is next prepared. The step reads
+the definition when its pipeline is prepared, not on every request:
+saving the definition makes the next request read it again. With release
+control on, live traffic reads the revision the active release holds,
+and preview traffic and pipeline tests the stored one, as for
+[stored schemas](plugin-validate.md#stored-schemas). A definition made
+after the active release is not in it, and live traffic fails the step
+until a release takes it in.
+
+## Finding the operation
+
+The request's path, without the definition's base path, is matched
+against the definition's paths, its escapes decoded (`%61` reads as `a`,
+but an escaped `/` stays inside its segment) and a trailing `/` that no
+path has dropped. A `{name}` in a path stands for one
+segment, or part of one (`/files/{name}.json`). A path with fewer
+parameters wins over one with more, so `/orders/latest` wins over
+`/orders/{id}`. Among the operations at that path, the method picks one; a
+`HEAD` the definition has no operation for is checked as its `GET`.
+
+A request outside the base path, or with a path the definition does not
+have, fails with status 404; a path the definition has, with a method it
+does not have there, with 405. On a response the same lookup finds the
+operation the request reached, from the request as it went to the
+upstream; a path outside the base path is looked up as it stands, so a
+rewrite that strips the base path still finds it. A response to a
+request the definition does not describe is not checked: the step
+passes and its execution says why (the request side is where such a
+request is refused).
+
+## What it checks
+
+**Check** has a box per part of the message, all on by default:
+
+| On a request | What it checks |
+|--------------|----------------|
+| Path parameters (`path`) | each path parameter against its schema |
+| Query parameters (`query`) | each query parameter: present when required, and against its schema |
+| Headers (`headers`) | each header parameter, the same way |
+| Body (`body`) | the body against the request body the operation gives for its `Content-Type` |
+
+| On a response | What it checks |
+|---------------|----------------|
+| Status (`status`) | that the definition gives a response for the status: exact (`200`), class (`2XX`) or `default` |
+| Headers (`headers`) | each header the response declares: present when required, and against its schema |
+| Body (`body`) | the body against the content the response gives for its `Content-Type` |
+
+A box turned off is stored as `false`. A parameter is text in the request,
+so it is read as its schema's `type` says before the schema checks it: an
+`integer`, `number` or `boolean` parses, and an `array` splits as its
+`style` does (a query parameter sent more than once, the default; commas;
+`|` for `pipeDelimited`; spaces for `spaceDelimited`). A parameter whose
+schema is an object, or has no single type (a `oneOf`), is only checked
+for being there. Cookie parameters are not checked, and neither are
+`Accept`, `Content-Type` and `Authorization` header parameters, which
+OpenAPI says to ignore.
+
+A body is checked when its media type is JSON (`application/json` or a
+`+json` type) and the definition gives it a schema; a body of another type
+the definition lists is accepted as it is. A request body the operation
+does not take, a required one that is empty, a body without a
+`Content-Type` and a type the definition does not list are mismatches. An
+empty response body is not checked, and neither is the body of a response
+to `HEAD`.
+
+The schemas are the definition's own: a `$ref` to
+`#/components/schemas/…` and a `registry:` reference to a
+[stored schema](plugin-validate.md#stored-schemas) both resolve, and a
+schema without `$schema` is read as JSON Schema 2020-12, OpenAPI 3.1's.
+
+## When it does not match
+
+The step fails with type `validation`. Its message names the operation
+and, for each part that failed, where and why (`query page: type must be
+integer`), never a value from the message. The error's status is 400 for
+a request (404 and 405 as above) and 502 for a response, the upstream's
+fault: an [On error](pipelines.md#on-error) that answers with
+`status: ${error.status}` sends it, and without one the exchange fails
+closed with 502, like any failed step.
+
+**On mismatch** (`on_invalid`) **Continue** reports a mismatch instead of
+failing: the step writes **Valid** and **Errors** where its **To** rows
+say, the execution shows them, and the walk goes on. That suits a
+definition that is still being made to match the traffic. The outputs are
+Validate JSON's:
+
+| Output | What it is |
+|--------|------------|
+| Valid  | `true` when the message matched, else `false` |
+| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `header <name>`, `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
+
+```yaml
+- plugin: validate_api
+  configuration:
+    api_definition: Orders API
+    on_invalid: continue
+    targets:
+      - output: errors
+        to:
+          in: vars
+          name: api_errors
+```
+
+A body the proxy does not hold is a mismatch with one error saying why,
+as for Validate JSON ([When the body is not
+held](plugin-validate.md#when-the-body-is-not-held)).
+
+## In the drift report
+
+The [drift report](api-definitions.md) reads the step: a pipeline whose
+top-level Validate API definition step checks the body against this
+definition, and fails on a mismatch, shows its request body and responses
+as checked by the definition rather than as missing. One that checks
+against another definition shows them as differing, naming it.

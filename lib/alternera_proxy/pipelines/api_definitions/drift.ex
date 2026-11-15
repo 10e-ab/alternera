@@ -31,6 +31,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       conditions have no pipeline form).
 
   A fact is `:same`, `:differs`, `:definition_only` or `:pipeline_only`.
+  A body or the responses that the pipeline's Validate API definition step
+  checks against this definition (`Contract`'s `{:definition, name}`) are
+  `:same`, whatever the definition says; against another definition,
+  `:differs`, its note naming that one. Either way a body or responses
+  this definition does not state is no fact.
   Two schemas are the same when they are equal as JSON, a `registry:`
   reference included: the report compares what each side says, not what
   the names resolve to.
@@ -126,7 +131,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
         request_operation = %{operation | path: BasePath.join(base_path, operation.path)}
         link = Links.link(request_operation, host, pipelines, contracts, definition.tenant_id)
         endpoint = link.endpoint
-        facts = if endpoint, do: facts(operation, Map.fetch!(contracts, endpoint.id)), else: []
+
+        facts =
+          if endpoint,
+            do: facts(operation, Map.fetch!(contracts, endpoint.id), definition.name),
+            else: []
 
         %{
           operation: operation,
@@ -179,11 +188,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
   # ---- Facts --------------------------------------------------------------------
 
-  defp facts(operation, contract) do
+  defp facts(operation, contract, name) do
     [
       path_params(operation, contract),
-      body(:request_body, "Request body", operation.request_schema, contract.request),
-      responses(operation, contract.response),
+      body(:request_body, "Request body", operation.request_schema, contract.request, name),
+      responses(operation, contract.response, name),
       text_fact(:name, "Name", operation.operation_id, contract.name),
       text_fact(:summary, "Summary", operation.summary, contract.description),
       security(operation, contract)
@@ -214,8 +223,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   defp path_params(operation, contract),
     do: fact(:path_params, "Path parameters", operation.path_params, contract.path_params)
 
-  defp body(key, label, schema, side) do
+  defp body(key, label, schema, side, name) do
     case side do
+      {:definition, ^name} ->
+        if schema,
+          do: fact(key, label, schema, schema, status: :same, note: checked_by_definition())
+
+      {:definition, other} ->
+        if schema,
+          do: fact(key, label, schema, nil, status: :differs, note: other_definition(other))
+
       {:contract, %{"by_status" => _}} ->
         fact(key, label, schema, nil,
           note: "the pipeline's Validate JSON checks the response, not this"
@@ -232,10 +249,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     end
   end
 
-  defp responses(operation, side) do
+  defp responses(operation, side, name) do
     defined = for {status, %{} = schema} <- operation.responses, into: %{}, do: {status, schema}
 
     case side do
+      {:definition, checked} ->
+        if defined != %{}, do: definition_responses(defined, checked, name)
+
       {:contract, %{"by_status" => by_status}} ->
         fact(:responses, "Responses", empty_nil(defined), empty_nil(by_status))
 
@@ -253,6 +273,26 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
         if defined != %{}, do: fact(:responses, "Responses", defined, nil), else: nil
     end
   end
+
+  defp definition_responses(defined, name, name),
+    do:
+      fact(:responses, "Responses", defined, defined,
+        status: :same,
+        note: checked_by_definition()
+      )
+
+  defp definition_responses(defined, other, _name),
+    do:
+      fact(:responses, "Responses", defined, nil,
+        status: :differs,
+        note: other_definition(other)
+      )
+
+  defp checked_by_definition,
+    do: "the pipeline's Validate API definition step checks it against this definition"
+
+  defp other_definition(name),
+    do: "the pipeline's Validate API definition step checks it against API definition #{name}"
 
   defp empty_nil(map) when map == %{}, do: nil
   defp empty_nil(map), do: map

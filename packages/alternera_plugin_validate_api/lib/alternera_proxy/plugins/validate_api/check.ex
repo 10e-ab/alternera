@@ -1,0 +1,555 @@
+defmodule AlterneraProxy.Plugins.ValidateApi.Check do
+  @moduledoc """
+  The checks of a Validate API definition step
+  (`AlterneraProxy.Plugins.ValidateApi`), pure: the definition as the host
+  compiled it (`AlterneraProxy.Plugin.schema_field`, `api_definition`),
+  prepared once by `prepare/1` into plain data (the compiler embeds
+  prepared settings), against what the step read of the exchange.
+
+  ## Finding the operation
+
+  The request's path, its escapes decoded (an escaped `/` stays inside
+  its segment) and less the definition's base path, is matched against
+  each operation's path, a `{name}` standing for one non-empty segment
+  (or part of one: `/files/{name}.json`) and every other character for
+  itself; a trailing `/` that no path has is dropped. A path with fewer
+  parameters wins over one with more, as OpenAPI's concrete paths win
+  over templated ones. Among the operations at the matching path, the
+  request's method picks one; a `HEAD` the definition has no operation
+  for is checked as its `GET`. A path outside the base path, or none that
+  matches, is a mismatch with status 404; a path that matches with no
+  operation for the method, 405. On the response side (`outside_base:
+  :as_is`) a path outside the base path is matched as it stands, since a
+  rewrite may have stripped the base path from the forwarded request.
+
+  ## Parameters
+
+  A parameter's value is text in the request, read as its schema's `type`
+  says before the schema checks it: `integer`, `number` and `boolean`
+  parse (text that does not parse stays text, so the schema says why), an
+  `array` splits as its `style` does (a query in `form` style with
+  `explode`, the default, takes each value its name is sent with; without
+  explode, and `simple` style, on commas; `pipeDelimited` on `|`,
+  `spaceDelimited` on spaces), each item read by the items' schema. A
+  parameter whose schema is an `object`, or has no `type` (a `oneOf`, say),
+  is checked for being there, not against its schema. A required
+  parameter that is missing is a mismatch; a path parameter always is.
+
+  ## Bodies
+
+  The body's media type (its `Content-Type`, without parameters, any case)
+  picks the operation's content: the exact type, else `type/*`, else
+  `*/*`. A JSON type (`application/json` or a `+json` type) is decoded and
+  checked against its schema; any other type is accepted as it is. An
+  empty body is a mismatch only when the request body is required. A
+  request body to an operation that takes none is a mismatch.
+
+  ## Responses
+
+  The response's status picks the operation's response: the exact status,
+  else its class (`2XX`), else `default`; none is a mismatch. Its declared
+  headers are checked as parameters are, and its body as a request body
+  is, except that an empty body is accepted (a `HEAD`, a `204`, a `304`,
+  or a body the definition leaves out).
+  """
+
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
+
+  @type error :: %{String.t() => String.t()}
+
+  @doc """
+  The definition compiled by the host, prepared for `run_request/3` and
+  `run_response/3`: each operation's path as a pattern, each schema
+  checked. `{:ok, definition}` or `{:error, [message]}`.
+  """
+  @spec prepare(map()) :: {:ok, map()} | {:error, [String.t()]}
+  def prepare(%{"operations" => operations} = definition) when is_list(operations) do
+    errors =
+      for operation <- operations,
+          {where, schema} <- schemas(operation),
+          {:error, reason} <- [JsonSchema.check(schema)],
+          do:
+            "#{operation["method"]} #{operation["path"]}: #{where}: the schema is not valid: #{reason}"
+
+    case errors do
+      [] ->
+        {:ok,
+         %{
+           name: definition["name"],
+           revision: definition["revision"],
+           base_path: definition["base_path"],
+           operations:
+             operations
+             |> Enum.map(&prepare_operation/1)
+             |> Enum.sort_by(&{&1.params, -&1.literal})
+         }}
+
+      errors ->
+        {:error, errors}
+    end
+  end
+
+  def prepare(_definition), do: {:error, ["the API definition has no operations list"]}
+
+  defp schemas(operation) do
+    parameters =
+      for %{"schema" => %{} = schema} = parameter <- List.wrap(operation["parameters"]),
+          do: {"#{parameter["in"]} parameter #{parameter["name"]}", schema}
+
+    body =
+      case operation["request_body"] do
+        %{"content" => %{} = content} ->
+          for {type, %{} = schema} <- content, do: {"request body #{type}", schema}
+
+        _none ->
+          []
+      end
+
+    responses =
+      for {status, response} <- Map.get(operation, "responses") || %{},
+          {where, schema} <- response_schemas(response),
+          do: {"response #{status} #{where}", schema}
+
+    parameters ++ body ++ responses
+  end
+
+  defp response_schemas(%{} = response) do
+    content = for {type, %{} = schema} <- response["content"] || %{}, do: {type, schema}
+
+    headers =
+      for %{"schema" => %{} = schema} = header <- List.wrap(response["headers"]),
+          do: {"header #{header["name"]}", schema}
+
+    content ++ headers
+  end
+
+  defp response_schemas(_response), do: []
+
+  defp prepare_operation(operation) do
+    tokens = tokens(operation["path"])
+    names = for {:param, name} <- tokens, do: name
+
+    %{
+      key: "#{operation["method"]} #{operation["path"]}",
+      method: operation["method"],
+      path: operation["path"],
+      tokens: tokens,
+      params: length(names),
+      literal: Enum.sum(for {:lit, text} <- tokens, do: String.length(text)),
+      parameters: List.wrap(operation["parameters"]),
+      request_body: operation["request_body"],
+      responses: Map.get(operation, "responses") || %{}
+    }
+  end
+
+  # `/files/{name}.json` as `[{:lit, "/files/"}, {:param, "name"}, {:lit,
+  # ".json"}]`: plain data, which prepared settings must be.
+  defp tokens(path) do
+    ~r/\{[^}]*\}/
+    |> Regex.split(path, include_captures: true, trim: true)
+    |> Enum.map(fn part ->
+      case Regex.run(~r/^\{([^}]*)\}$/, part) do
+        [_, name] -> {:param, name}
+        nil -> {:lit, part}
+      end
+    end)
+  end
+
+  # The values of the parameters when `path` matches `tokens`, else nil: a
+  # parameter takes one or more characters other than `/`, the shortest
+  # that lets the rest match first.
+  defp match([], "", acc), do: Enum.reverse(acc)
+  defp match([], _rest, _acc), do: nil
+
+  defp match([{:lit, text} | tokens], path, acc) do
+    if String.starts_with?(path, text),
+      do:
+        match(tokens, binary_part(path, byte_size(text), byte_size(path) - byte_size(text)), acc),
+      else: nil
+  end
+
+  defp match([{:param, _name} | tokens], path, acc) do
+    segment = path |> String.split("/", parts: 2) |> hd()
+
+    Enum.find_value(1..max(byte_size(segment), 1)//1, fn length ->
+      if length <= byte_size(segment) do
+        value = binary_part(segment, 0, length)
+        rest = binary_part(path, length, byte_size(path) - length)
+        match(tokens, rest, [value | acc])
+      end
+    end)
+  end
+
+  # ---- Finding the operation -------------------------------------------------------
+
+  @doc """
+  The operation `method` and `path` (the request's, raw) reach, with its
+  path parameters: `{:ok, operation, path_params}` or `{:error, status,
+  message}`.
+  """
+  @spec find(map(), String.t(), String.t(), keyword()) ::
+          {:ok, map(), %{String.t() => String.t()}} | {:error, pos_integer(), String.t()}
+  def find(definition, method, path, opts \\ []) do
+    with {:ok, relative} <- relative(definition.base_path, readable(path), opts[:outside_base]) do
+      matching = matching(definition.operations, relative)
+
+      case matching do
+        [] ->
+          {:error, 404, "the definition has no path that matches #{relative}"}
+
+        [{first, _captures} | _rest] ->
+          # The most concrete path matched first; its operations only.
+          at_path = Enum.filter(matching, fn {operation, _} -> operation.path == first.path end)
+          by_method(at_path, String.upcase(method), first.path)
+      end
+    end
+  end
+
+  # The operations whose path matches, the most concrete first; a path
+  # with a trailing slash none matches is tried without it.
+  defp matching(operations, relative) do
+    found =
+      for operation <- operations,
+          captures = match(operation.tokens, relative, []),
+          captures != nil,
+          do: {operation, captures}
+
+    if found == [] and relative != "/" and String.ends_with?(relative, "/"),
+      do: matching(operations, String.trim_trailing(relative, "/")),
+      else: found
+  end
+
+  # The request's path with its escapes decoded, so a definition's
+  # literal `/café` matches `/caf%C3%A9`, except an escaped `/` (`%2F`),
+  # which stays escaped inside its segment. A malformed escape is left as
+  # it was sent.
+  defp readable(path) do
+    path
+    |> String.split(~r/%2f/i)
+    |> Enum.map_join("%2F", fn part ->
+      try do
+        URI.decode(part)
+      rescue
+        ArgumentError -> part
+      end
+    end)
+  end
+
+  # The path less the base path. `outside_base: :as_is` reads a path
+  # outside it as an operation's path itself: on the response side, where
+  # the path is the one forwarded, a rewrite may have stripped the base.
+  defp relative(base, path, _outside) when base in [nil, "", "/"], do: {:ok, path}
+
+  defp relative(base, path, outside) do
+    cond do
+      path == base -> {:ok, "/"}
+      String.starts_with?(path, base <> "/") -> {:ok, String.replace_prefix(path, base, "")}
+      outside == :as_is -> {:ok, path}
+      true -> {:error, 404, "the request path is not under the definition's base path #{base}"}
+    end
+  end
+
+  defp by_method(at_path, method, path) do
+    found =
+      Enum.find(at_path, fn {operation, _} -> operation.method == method end) ||
+        (method == "HEAD" &&
+           Enum.find(at_path, fn {operation, _} -> operation.method == "GET" end))
+
+    case found do
+      {operation, captures} ->
+        names = for {:param, name} <- operation.tokens, do: name
+        {:ok, operation, Map.new(Enum.zip(names, Enum.map(captures, &decode/1)))}
+
+      _none ->
+        methods = Enum.map_join(at_path, ", ", fn {operation, _} -> operation.method end)
+        {:error, 405, "the definition has no #{method} for #{path}, only #{methods}"}
+    end
+  end
+
+  # The path is decoded already (`readable/1`) but for its `%2F`s.
+  defp decode(segment), do: String.replace(segment, "%2F", "/")
+
+  # ---- The request -------------------------------------------------------------------
+
+  @doc """
+  The errors of a request to `operation`: `checks` says which parts are
+  checked (`"path"`, `"query"`, `"headers"`, `"body"`), `request` holds
+  what was read (`path_params`, `query` the raw query string or nil,
+  `headers` lower-cased names to values, `body` the body or nil).
+  """
+  @spec request_errors(map(), MapSet.t(), map()) :: [error()]
+  def request_errors(operation, checks, request) do
+    query = query_values(request.query)
+
+    places = checked_places(checks)
+
+    parameter_errors =
+      for parameter <- operation.parameters,
+          parameter["in"] in places,
+          error <- parameter_errors(parameter, values(parameter, request, query)),
+          do: error
+
+    body_errors =
+      if MapSet.member?(checks, "body"),
+        do: request_body_errors(operation.request_body, request),
+        else: []
+
+    parameter_errors ++ body_errors
+  end
+
+  defp checked_places(checks) do
+    for {check, place} <- [{"path", "path"}, {"query", "query"}, {"headers", "header"}],
+        MapSet.member?(checks, check),
+        do: place
+  end
+
+  defp values(%{"in" => "path", "name" => name}, request, _query),
+    do: List.wrap(Map.get(request.path_params, name))
+
+  defp values(%{"in" => "query", "name" => name}, _request, query), do: Map.get(query, name, [])
+
+  defp values(%{"in" => "header", "name" => name}, request, _query),
+    do: header_values(request.headers, name)
+
+  defp query_values(nil), do: %{}
+  defp query_values(""), do: %{}
+
+  defp query_values(query) do
+    query
+    |> URI.query_decoder()
+    |> Enum.reduce(%{}, fn {name, value}, acc ->
+      Map.update(acc, name, [value], &(&1 ++ [value]))
+    end)
+  rescue
+    ArgumentError -> %{}
+  end
+
+  defp header_values(headers, name) do
+    case Map.get(headers, String.downcase(name)) do
+      nil -> []
+      values when is_list(values) -> values
+      value -> [to_string(value)]
+    end
+  end
+
+  defp parameter_errors(%{"in" => place, "name" => name} = parameter, []) do
+    if parameter["required"],
+      do: [error(where(place, name), "is required and missing")],
+      else: []
+  end
+
+  defp parameter_errors(%{"in" => place, "name" => name} = parameter, raw) do
+    case parameter["schema"] do
+      %{} = schema ->
+        case read(schema, raw, parameter) do
+          :unchecked -> []
+          value -> schema_errors(schema, value, where(place, name))
+        end
+
+      _none ->
+        []
+    end
+  end
+
+  defp where("header", name), do: "header " <> String.downcase(name)
+  defp where(place, name), do: "#{place} #{name}"
+
+  # The text of a parameter as its schema's type reads it, or `:unchecked`.
+  defp read(schema, raw, parameter) do
+    case type(schema, schema) do
+      "array" ->
+        Enum.map(split(raw, parameter), &scalar(type(schema["items"] || %{}, schema), &1))
+
+      "object" ->
+        :unchecked
+
+      nil ->
+        :unchecked
+
+      type ->
+        scalar(type, hd(raw))
+    end
+  end
+
+  # The schema's type: its own, the first that is not "null" of a list,
+  # or the type of the `$defs` entry it refers to.
+  defp type(%{"type" => type}, _root) when is_binary(type), do: type
+
+  defp type(%{"type" => types}, _root) when is_list(types),
+    do: Enum.find(types, &(&1 != "null"))
+
+  defp type(%{"$ref" => "#/$defs/" <> name}, root) do
+    case get_in(root, ["$defs", unescape(name)]) do
+      %{} = target -> type(Map.delete(target, "$ref"), root)
+      _missing -> nil
+    end
+  end
+
+  defp type(_schema, _root), do: nil
+
+  defp unescape(segment), do: segment |> String.replace("~1", "/") |> String.replace("~0", "~")
+
+  defp split(raw, %{"in" => "query", "style" => "form", "explode" => true}), do: raw
+
+  defp split(raw, parameter) do
+    separator =
+      case parameter["style"] do
+        "pipeDelimited" -> "|"
+        "spaceDelimited" -> " "
+        _form_or_simple -> ","
+      end
+
+    raw |> Enum.join(separator) |> String.split(separator)
+  end
+
+  defp scalar("integer", text) do
+    case Integer.parse(text) do
+      {integer, ""} -> integer
+      _other -> text
+    end
+  end
+
+  defp scalar("number", text) do
+    case {Integer.parse(text), Float.parse(text)} do
+      {{integer, ""}, _} -> integer
+      {_, {float, ""}} -> float
+      _other -> text
+    end
+  end
+
+  defp scalar("boolean", "true"), do: true
+  defp scalar("boolean", "false"), do: false
+  defp scalar(_type, text), do: text
+
+  defp request_body_errors(nil, %{body: body}) when body in [nil, ""], do: []
+
+  defp request_body_errors(nil, _request),
+    do: [error("body", "the operation takes no request body")]
+
+  defp request_body_errors(%{"required" => required}, %{body: body}) when body in [nil, ""] do
+    if required, do: [error("body", "the request body is required and empty")], else: []
+  end
+
+  defp request_body_errors(%{"content" => content}, request),
+    do: body_errors(content, request.headers, request.body, "request")
+
+  # ---- The response ------------------------------------------------------------------
+
+  @doc """
+  The errors of a response from `operation`: `checks` says which parts
+  are checked (`"status"`, `"headers"`, `"body"`), `response` holds what
+  was read (`method`, `status`, `headers`, `body`).
+  """
+  @spec response_errors(map(), MapSet.t(), map()) :: [error()]
+  def response_errors(operation, checks, response) do
+    case declared_response(operation.responses, response.status) do
+      nil ->
+        if MapSet.member?(checks, "status"),
+          do: [error("status", "the definition gives no response for status #{response.status}")],
+          else: []
+
+      declared ->
+        header_errors =
+          if MapSet.member?(checks, "headers"),
+            do:
+              Enum.flat_map(declared["headers"] || [], fn header ->
+                parameter_errors(
+                  Map.merge(header, %{"in" => "header", "style" => "simple", "explode" => false}),
+                  header_values(response.headers, header["name"])
+                )
+              end),
+            else: []
+
+        body_errors =
+          if MapSet.member?(checks, "body") and response.body not in [nil, ""] and
+               response.method != "HEAD",
+             do:
+               body_errors(
+                 declared["content"] || %{},
+                 response.headers,
+                 response.body,
+                 "response"
+               ),
+             else: []
+
+        header_errors ++ body_errors
+    end
+  end
+
+  defp declared_response(responses, status) do
+    Map.get(responses, Integer.to_string(status)) ||
+      Enum.find_value(responses, fn {key, response} ->
+        if String.upcase(key) == "#{div(status, 100)}XX", do: response
+      end) ||
+      Map.get(responses, "default")
+  end
+
+  # ---- Bodies ------------------------------------------------------------------------
+
+  defp body_errors(content, _headers, _body, side) when map_size(content) == 0,
+    do: [error("body", "the definition gives this #{side} no body")]
+
+  defp body_errors(content, headers, body, side) do
+    case header_values(headers, "content-type") do
+      [] ->
+        [error("body", "the #{side} has a body and no Content-Type")]
+
+      [content_type | _] ->
+        type = media_type(content_type)
+
+        case pick(content, type) do
+          nil ->
+            [
+              error(
+                "body",
+                "the definition gives this #{side} no #{type} body, only " <>
+                  Enum.join(Enum.sort(Map.keys(content)), ", ")
+              )
+            ]
+
+          {declared, schema} ->
+            json_errors(json_type?(declared) or json_type?(type), schema, body, side)
+        end
+    end
+  end
+
+  defp media_type(content_type),
+    do: content_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+
+  # The exact type, else `type/*`, else `*/*`.
+  defp pick(content, type) do
+    by_type = Map.new(content, fn {key, schema} -> {media_type(key), {key, schema}} end)
+    [main | _] = String.split(type, "/")
+
+    Map.get(by_type, type) || Map.get(by_type, main <> "/*") || Map.get(by_type, "*/*")
+  end
+
+  defp json_type?(type) do
+    base = media_type(type)
+    base == "application/json" or String.ends_with?(base, "+json")
+  end
+
+  defp json_errors(false, _schema, _body, _side), do: []
+  defp json_errors(true, nil, _body, _side), do: []
+
+  defp json_errors(true, schema, body, side) do
+    case Jason.decode(body) do
+      {:ok, value} -> schema_errors(schema, value, "body")
+      {:error, _not_json} -> [error("body", "the #{side} body is not JSON")]
+    end
+  end
+
+  defp schema_errors(schema, value, where) do
+    case JsonSchema.validate(schema, value) do
+      :ok ->
+        []
+
+      {:error, errors} ->
+        Enum.map(errors, fn %{path: path, message: message} ->
+          error(where <> String.trim_leading(to_string(path), "$"), to_string(message))
+        end)
+    end
+  end
+
+  defp error(where, message), do: %{"path" => where, "message" => message}
+end
