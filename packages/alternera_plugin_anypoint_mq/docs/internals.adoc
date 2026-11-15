@@ -51,7 +51,10 @@ resolves to nothing is `invalid_config`. The calls:
   `pollingTime` cut to the step's time left less 1500 ms, so the poll ends
   before the step's timeout does. 204, or an empty body, is no message;
   an answer that is not a JSON array of objects whose `headers` carry a
-  `messageId` and a `lockId` is `invalid_response`.
+  `messageId` and a `lockId` is `invalid_response`. The call reads up to
+  `Wire.receive_cap/0` of the answer (see the source's receive below);
+  past it the step fails `response_too_large`, its message naming
+  `batch_size` to lower (`Broker.too_large/2`).
 * ack: `DELETE …/messages/<id>` with `{"lockId"}`.
 * nack: `DELETE …/messages/<id>/locks/<lockId>`.
 
@@ -120,7 +123,19 @@ within `max_hold_ms` (`Verdict.of/3`).
 `<broker_url>/organizations/<org>/environments/<env>/destinations/<d>/messages`.
 A receive is `GET` on it with `pollingTime` (at most 20 000 ms),
 `batchSize` (at most 10) and `lockTtl` (at most `max_hold_ms`), its call
-given the wait and 5 000 ms more; `204` or an empty answer is none. A
+given the wait and 5 000 ms more; `204` or an empty answer is none.
+The broker takes a message of up to 10 MB, and escaped in the JSON
+answer its text can take up to three times that (a `"` or `\` doubles,
+a character written as `\uXXXX` triples), so a batch can pass the
+16 MiB an outbound call reads by default
+(`Outbound.max_response_bytes/0`). The call's `cap` is
+`Wire.receive_cap/0` whatever the batch: room for one such message,
+30 MiB plus 80 KiB for its headers and the answer's own JSON. Sized for
+a batch it would be about 300 MiB, read whole and decoded in memory. A
+larger answer fails `response_too_large`: the runner counts a failed
+poll and asks for fewer messages from then on
+(xref:index.adoc#schedule-consume[Consume mode]), and the messages the
+broker locked for it come back when their locks lapse. A
 message's `id` is `headers.messageId`, its `handle` `%{"message_id",
 "lock_id"}`, its `body` the body as text (`Wire.body_text/1`), its
 attributes the `properties`, each value as text (JSON for a list or an

@@ -180,6 +180,10 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("validation", _status), do: "The body is not valid."
   def sentence("connection", _status), do: "The upstream could not be reached."
   def sentence("tls", _status), do: "The secure connection to the upstream failed."
+
+  def sentence("response_too_large", _status),
+    do: "The upstream's response was too large for the pipeline to read."
+
   def sentence("unavailable", _status), do: "The upstream is not available."
   def sentence("blocked", _status), do: "The call was refused by the proxy."
   def sentence("forward_pipeline_failed", _status), do: "The pipeline failed."

@@ -21,7 +21,10 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
       (at most 10), `pollingTime` the runner's wait (at most 20 000 ms) and
       `lockTtl` the hold (at most 43 200 000 ms, `max_hold_ms`, since the
       runner's retry delays are counted within it); `204`, or an empty
-      answer, is none; the call may take the wait and 5 000 ms more;
+      answer, is none; the call may take the wait and 5 000 ms more, and
+      reads up to `Wire.receive_cap/0` of the answer, room for one of the
+      broker's largest messages; a larger answer is `response_too_large`,
+      on which the runner asks for fewer;
     * settle, ten entries a call: an ack is `DELETE …/messages` with
       `[{messageId, lockId}]`; `{:retry, delay}` sets the lock's time to
       live to the delay, `PATCH …/messages/locks` with
@@ -216,7 +219,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
       body: <<>>
     }
 
-    case call(session, request, polling + @call_margin_ms) do
+    case call(session, request, polling + @call_margin_ms, Wire.receive_cap()) do
       {:ok, %{status: 204}} ->
         {:ok, []}
 
@@ -469,13 +472,13 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
   # One call with the auth profile's token, once more with a new one when
   # the broker answers 401: `{:ok, %{status, body}}`, the body read whole,
   # or a failure.
-  defp call(%{context: context}, request, timeout_ms) do
+  defp call(%{context: context}, request, timeout_ms, cap \\ Outbound.max_response_bytes()) do
     url = Outbound.unstamp(request.url)
 
     with {:ok, authorization, _us} <- token(context, url, nil),
-         {:ok, %{status: 401}} <- send_call(context, request, authorization, timeout_ms),
+         {:ok, %{status: 401}} <- send_call(context, request, authorization, timeout_ms, cap),
          {:ok, renewed, _us} <- token(context, url, authorization) do
-      send_call(context, request, renewed, timeout_ms)
+      send_call(context, request, renewed, timeout_ms, cap)
     end
   end
 
@@ -486,7 +489,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
     end
   end
 
-  defp send_call(context, request, authorization, timeout_ms) do
+  defp send_call(context, request, authorization, timeout_ms, cap) do
     request = %{request | headers: [{"authorization", authorization} | request.headers]}
 
     context
@@ -494,6 +497,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
     |> Outbound.call(request,
       as: {:proxy_user, context.proxy_user_id},
       timeout_ms: timeout_ms,
+      cap: cap,
       redact_credentials?: true
     )
     |> case do

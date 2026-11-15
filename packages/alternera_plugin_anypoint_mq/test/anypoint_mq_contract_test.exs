@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.AnypointMq
+  alias AlterneraProxy.Plugins.AnypointMq.Wire
 
   @user "0192f0c4-0000-7000-8000-000000000001"
   @broker "https://mq-us-east-1.anypoint.mulesoft.com/api/v1"
@@ -304,12 +305,26 @@ defmodule AlterneraProxy.Plugins.AnypointMqContractTest do
 
       refute Map.has_key?(second, "json")
 
-      assert_received {:called, %{method: "GET", url: url}, _opts}
+      assert_received {:called, %{method: "GET", url: url}, opts}
+      # Room for one of the broker's 10 MB messages, escaped, whatever the batch.
+      assert opts[:cap] == Wire.receive_cap()
+      assert opts[:cap] > 3 * 10 * 1_048_576
       query = url |> URI.parse() |> Map.get(:query) |> URI.decode_query()
       assert query["batchSize"] == "5"
       assert query["lockTtl"] == "60000"
       # The poll is cut to the step's time left (10 s in the kit's context).
       assert String.to_integer(query["pollingTime"]) <= 8_500
+    end
+
+    test "an answer larger than the call reads fails response_too_large, naming the fix" do
+      stub(fn _call -> {:error, "response_too_large", "the response is larger than 31539200 bytes"} end)
+      step = PluginTest.step!(AnypointMq, settings("consume", %{"batch_size" => 10}))
+
+      assert {:error, "response_too_large", message, _extra} =
+               PluginTest.run_step(step, :request, @request)
+
+      assert message =~ "lower batch_size"
+      assert "response_too_large" in AnypointMq.raises(settings("consume"))
     end
 
     test "an answer with an entry that is not a message fails, and nothing is acked" do

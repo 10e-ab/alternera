@@ -89,6 +89,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   started at its receipt lapses. A message task that crashes
   leaves its message unsettled; it comes back when its hold lapses.
 
+  A receive whose answer was larger than the source's call reads
+  (`response_too_large`, `Consumer.poll/3`) is a failed poll too, and the
+  runner halves what it asks for from then on (`poll_limit`, at least 1),
+  so the messages that answer held, hidden until their hold lapses, come
+  back in polls small enough to read. Each 10 polls that bring messages
+  raise the limit by one (an empty poll does not count: those messages are
+  hidden while it runs), and it is lifted once it reaches the source's
+  `max_batch`. The limit is this runner's: a restart starts without one.
+
   A consumer takes an expired lease without waiting: a message the last
   holder still had is hidden from this one by the queue.
 
@@ -120,6 +129,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   # What a source's rounding of a delay to its own unit may add (SQS rounds
   # up to whole seconds).
   @due_slack_ms 1_000
+
+  # How many polls that bring messages raise a lowered poll limit by one.
+  @grow_after_polls 10
 
   @doc "The registry runners register in, by schedule id."
   @spec registry() :: atom()
@@ -206,7 +218,13 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       retries_due_at: nil,
       # Releases of what a poll brought back after the runner stopped
       # (ref => how many messages).
-      releasing: %{}
+      releasing: %{},
+      # The most a poll asks for after an answer too large to read (nil:
+      # no limit), how many the poll in flight asked for, and the polls
+      # that worked since the limit last changed.
+      poll_limit: nil,
+      poll_asked: nil,
+      polls_at_limit: 0
     }
 
     state = if leased?(schedule), do: renew_now(state), else: state
@@ -636,7 +654,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         state
 
       true ->
-        start_poll(state, Consumer.poll_size(state.schedule, free))
+        start_poll(state, limited(state, Consumer.poll_size(state.schedule, free)))
     end
   end
 
@@ -677,7 +695,46 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         Consumer.poll(schedule, source, free)
       end)
 
-    %{state | poll: task.ref}
+    %{state | poll: task.ref, poll_asked: free}
+  end
+
+  defp limited(%{poll_limit: nil}, size), do: size
+  defp limited(%{poll_limit: limit}, size), do: min(size, limit)
+
+  # An answer too large to read halves what the next polls ask for; one
+  # message a poll is as low as it goes.
+  defp lower_limit(%{poll_asked: asked} = state, %{capabilities: %{max_batch: max_batch}})
+       when is_integer(asked) and min(asked, max_batch) > 1 do
+    # The source receives at most its batch, whatever was asked.
+    asked = min(asked, max_batch)
+    limit = div(asked, 2)
+
+    Logger.warning(
+      "[Schedules.Runner] Schedule #{state.schedule.id}'s poll of #{asked} messages was " <>
+        "answered with more than its source's call reads; asking for #{limit} from now on"
+    )
+
+    %{state | poll_limit: limit, polls_at_limit: 0}
+  end
+
+  defp lower_limit(state, _opened), do: state
+
+  # Polls that bring messages raise a lowered limit by one each
+  # `@grow_after_polls`, until it is the source's batch again. An empty
+  # poll does not count: while the messages of the poll that was too large
+  # are hidden for their hold, the polls come back empty, and counting
+  # them would raise the limit before those messages are seen again.
+  defp raise_limit(%{poll_limit: nil} = state, _opened, _messages), do: state
+  defp raise_limit(state, _opened, []), do: state
+
+  defp raise_limit(state, opened, _messages) do
+    if state.polls_at_limit + 1 < @grow_after_polls do
+      %{state | polls_at_limit: state.polls_at_limit + 1}
+    else
+      limit = state.poll_limit + 1
+      max_batch = opened.capabilities.max_batch
+      %{state | poll_limit: if(limit >= max_batch, do: nil, else: limit), polls_at_limit: 0}
+    end
   end
 
   defp polled(state, {:polled, opened, messages}) do
@@ -687,7 +744,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         pending: State.add_poll(state.pending, length(messages), DateTime.utc_now())
     }
 
-    state = poll_worked(state)
+    state = state |> poll_worked() |> raise_limit(opened, messages)
 
     cond do
       # Given back at once, which is a retry with no delay. The release runs
@@ -705,6 +762,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         {:noreply, fill_consume(%{state | queued: queued})}
     end
   end
+
+  defp polled(state, {:poll_too_large, opened, error}),
+    do: state |> lower_limit(opened) |> polled({:poll_failed, opened, error})
 
   defp polled(state, {:poll_failed, opened, error}) do
     state =

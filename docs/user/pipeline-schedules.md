@@ -354,6 +354,16 @@ little. Each message still adds its own delete. While the queue is idle
 there is no difference: an idle consumer makes one long poll at a time
 whatever the batch, waiting up to 20 seconds for a message.
 
+A poll reads at most so much of the queue's answer: 16 MiB for Amazon
+SQS, and room for one of the largest messages, about 30 MiB, for
+Anypoint MQ. A poll whose messages together are larger fails, and the
+queue keeps them hidden for their hold. From then on the schedule asks
+for half as many messages a poll, down to one, so those messages come
+back after their hold in polls small enough to read; every ten polls
+that bring messages raise it by one again, back to **Messages per
+poll**. The
+schedule's row shows the failed poll as its last error.
+
 Three settings wait, and each waits for something else:
 
 | Setting | What it waits for |

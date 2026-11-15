@@ -670,7 +670,8 @@ defmodule AlterneraProxy.Plugins.Sqs do
   @impl true
   def raises(settings) when is_map(settings) do
     calls =
-      ~w(auth_failed http_status invalid_config connection tls timeout unavailable) ++
+      ~w(auth_failed http_status invalid_config connection response_too_large tls timeout) ++
+        ~w(unavailable) ++
         ~w(blocked not_found invalid_request depth_exceeded forward_pipeline_failed)
 
     case Map.get(settings, "operation") do

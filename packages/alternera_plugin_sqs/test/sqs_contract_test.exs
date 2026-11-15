@@ -336,6 +336,18 @@ defmodule AlterneraProxy.Plugins.SqsContractTest do
                 ]
               })
 
+    test "an answer larger than the call reads fails response_too_large, naming the fix" do
+      stub(fn _call -> {:error, "response_too_large", "the response is larger than 16777216 bytes"} end)
+      step = PluginTest.step!(Sqs, settings("receive", %{"max_messages" => 10}))
+
+      assert {:error, "response_too_large", message, _extra} =
+               PluginTest.run_step(step, :request, @request, context())
+
+      assert message =~ "larger than 16777216 bytes"
+      assert message =~ "lower max_messages"
+      assert "response_too_large" in Sqs.raises(settings("receive"))
+    end
+
     test "polls, and gives the messages as outputs with their JSON" do
       stub(fn _call -> answer(200, @messages) end)
 

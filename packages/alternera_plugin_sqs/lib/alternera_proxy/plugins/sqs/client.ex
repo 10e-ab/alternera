@@ -659,7 +659,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
         spent = System.monotonic_time(:microsecond) - started
         entry = %{method: "POST", url: call.url, action: call.action, time_us: spent}
 
-        case received(result, entry) do
+        case result |> received(entry) |> too_large(call.action) do
           {:ok, response, entry} -> {:ok, response, [entry]}
           {:error, type, message, entry, status} -> {:error, type, message, [entry], status}
         end
@@ -677,6 +677,16 @@ defmodule AlterneraProxy.Plugins.Sqs.Client do
   end
 
   defp received({:error, type, message}, entry), do: {:error, type, message, entry, nil}
+
+  # A receive's answer past the 16 MiB an outbound call reads held more
+  # than its batch can: the step's author reads fewer a poll.
+  defp too_large({:error, "response_too_large" = type, message, entry, status}, "ReceiveMessage"),
+    do:
+      {:error, type,
+       "#{message}: the messages of one poll are larger than the step reads; lower max_messages",
+       entry, status}
+
+  defp too_large(result, _action), do: result
 
   # What the call is built from, for `SecretParts.of_call/4`: the queue
   # URL's template, which also goes into the body, and as the body's

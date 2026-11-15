@@ -89,6 +89,35 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
     assert attributes["ApproximateNumberOfMessagesNotVisible"] == "0"
   end
 
+  @tag timeout: 150_000
+  test "ten large messages whose answer is past 16 MiB come back in smaller polls", ctx do
+    # Each body is quotes, which the answer's JSON escapes to twice their
+    # size: ten make an answer of about 20 MB, over the 16 MiB an outbound
+    # call reads (`Outbound.max_response_bytes/0`). That poll fails
+    # `response_too_large`, its messages stay hidden for their hold
+    # (timeout_ms 1 000 times the 5 runs a message may wait, and 30 000 ms
+    # to settle), and the runner asks for five at a time from then on.
+    body = String.duplicate(~s("), 1_000_000)
+
+    for _n <- 1..10 do
+      {200, _sent} =
+        sqs(ctx.base, "SendMessage", %{"QueueUrl" => ctx.queue_url, "MessageBody" => body})
+    end
+
+    schedule = consumer!(ctx, batch_size: 10, timeout_ms: 1_000)
+    {:ok, pid} = Runner.start_link({schedule, 2})
+
+    wait_until(fn -> :sys.get_state(pid).poll_limit == 5 end)
+    wait_until(fn -> state(schedule.id).acked == 10 end, 5_000)
+    ref = Process.monitor(pid)
+    Runner.stop(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 30_000
+
+    state = state(schedule.id)
+    assert {state.received, state.acked} == {10, 10}
+    assert state.last_consumer_error =~ "could not receive: response_too_large"
+  end
+
   test "the source's calls count towards the proxy user's usage plan, as the runs do", ctx do
     plan =
       UsagePlan
@@ -127,7 +156,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
     assert used >= 3
   end
 
-  defp consumer!(ctx) do
+  defp consumer!(ctx, attrs \\ []) do
     pipeline =
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
@@ -159,7 +188,9 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
           "secret_access_key" => "{{secret.SQS_SECRET}}"
         },
         record_runs: false,
-        max_parallel: 2
+        max_parallel: 2,
+        batch_size: Keyword.get(attrs, :batch_size),
+        timeout_ms: Keyword.get(attrs, :timeout_ms, 60_000)
       },
       authorize?: false
     )

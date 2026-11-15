@@ -244,6 +244,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
        base: base,
        destination: destination,
        polling_time_ms: polling,
+       cap: Wire.receive_cap(),
        fingerprint_url: "#{path}?batchSize=#{opts.batch_size}&lockTtl=#{opts.lock_ttl_ms}"
      }}
   end
@@ -508,13 +509,14 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
           Outbound.call(context, request,
             as: {:proxy_user, opts.proxy_user_id},
             timeout_ms: left,
+            cap: Map.get(call, :cap, Outbound.max_response_bytes()),
             redact_credentials?: true,
             references: references(opts)
           )
 
         spent = System.monotonic_time(:microsecond) - started + token_us
         entry = %{method: call.method, url: call.url, time_us: spent}
-        received(result, entry)
+        result |> received(entry) |> too_large(call)
     end
   end
 
@@ -530,6 +532,16 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   end
 
   defp received({:error, type, message}, entry), do: {:error, type, message, entry, nil}
+
+  # A consume's answer past `Wire.receive_cap/0` held more than its batch
+  # can: the step's author reads fewer a poll.
+  defp too_large({:error, "response_too_large" = type, message, entry, status}, %{cap: _consume}),
+    do:
+      {:error, type,
+       "#{message}: the messages of one poll are larger than the step reads; lower batch_size",
+       entry, status}
+
+  defp too_large(result, _call), do: result
 
   # What the call is built from, for `SecretParts.of_call/4`: the URL's
   # templates, and for a call with a body, the publish's source and the

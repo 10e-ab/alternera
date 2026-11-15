@@ -1680,7 +1680,11 @@ defmodule AlterneraProxy.Plugins.Request do
   defp error_status("timeout"), do: 504
   defp error_status(type) when type in ["unavailable", "circuit_open"], do: 503
   defp error_status("throttled"), do: 429
-  defp error_status(type) when type in ["connection", "tls", "forward_pipeline_failed"], do: 502
+
+  defp error_status(type)
+       when type in ["connection", "response_too_large", "tls", "forward_pipeline_failed"],
+       do: 502
+
   defp error_status(_type), do: nil
 
   defp call_record(request, result, attempt, time_us) do
@@ -1728,7 +1732,8 @@ defmodule AlterneraProxy.Plugins.Request do
   # success_statuses, an unreadable source and an auth profile that fails.
   @impl true
   def raises(settings) when is_map(settings) do
-    ["connection", "tls", "timeout", "unavailable", "blocked", "http_status"] ++
+    ["connection", "response_too_large", "tls", "timeout", "unavailable", "blocked"] ++
+      ["http_status"] ++
       ["invalid_request", "forward_pipeline_failed", "not_found", "depth_exceeded"] ++
       if(Map.get(settings, "source"), do: ["invalid_source"], else: []) ++
       if Map.get(settings, "authorize", false) in [false, nil], do: [], else: ["auth_failed"]
