@@ -298,6 +298,49 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
              CalledExecutions.rows([row([entry])])
   end
 
+  describe "a consumed message's run" do
+    @consumed %{message_id: "m-1", receive_count: 2}
+
+    test "marks the harness's call, not the pipelines that call in turn" do
+      harness_call =
+        call("implementation/0", @caller, [call("implementation/0", @deeper, [step("x")])], %{
+          id: CallHarness.step_id()
+        })
+
+      harness =
+        [harness_call]
+        |> row()
+        |> put_in([:execution_data, :summary, :consumed], @consumed)
+
+      assert [%{id: @caller, execution_data: run}, %{id: @deeper, execution_data: deeper}] =
+               CalledExecutions.rows([harness])
+
+      assert run.summary.consumed == @consumed
+      assert PipelineExecution.consumed(run) == @consumed
+      refute Map.has_key?(deeper.summary, :consumed)
+      assert PipelineExecution.consumed(deeper) == nil
+    end
+
+    test "leaves out a call by a step of the harness's id in the called pipeline" do
+      inner = call("implementation/0", @deeper, [step("x")], %{id: CallHarness.step_id()})
+
+      harness_call =
+        call("implementation/0", @caller, [inner], %{id: CallHarness.step_id()})
+
+      harness =
+        [harness_call]
+        |> row()
+        |> put_in([:execution_data, :summary, :consumed], @consumed)
+
+      assert [%{id: @caller, execution_data: run}, %{id: @deeper, execution_data: deeper}] =
+               CalledExecutions.rows([harness])
+
+      assert PipelineExecution.consumed(run) == @consumed
+      assert PipelineExecution.consumed(deeper) == nil
+      assert deeper.summary.called_by.step_id == CallHarness.step_id()
+    end
+  end
+
   describe "an inline Async scope's run" do
     @async_by %{pipeline_id: @caller, step_id: "audit", path: "before/0", exchange_id: "parent"}
 

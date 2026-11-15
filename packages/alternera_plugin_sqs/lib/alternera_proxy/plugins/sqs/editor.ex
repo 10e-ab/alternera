@@ -417,7 +417,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
           id={"#{@prefix}-sqs-schedule-note"}
         >
           <:title>Run it from a schedule</:title>
-          A consume schedule (Pipelines → Schedules, set up through the API or the MCP tools) reads this queue itself: it runs a pipeline once per message and deletes each one the pipeline answers with a 2xx, so the pipeline needs no receive step. A receive step suits a pipeline a continuous schedule runs, with a For each over its messages that does the work and deletes each one; give that schedule a timeout longer than the wait time plus the work.
+          A consume schedule (Pipelines → Schedules, mode Consume, source Amazon SQS) reads this queue itself: it runs a pipeline once per message and deletes each one the pipeline answers with a 2xx, so the pipeline needs no receive step. A receive step suits a pipeline a continuous schedule runs, with a For each over its messages that does the work and deletes each one; give that schedule a timeout longer than the wait time plus the work.
         </.callout>
 
         <.text_field

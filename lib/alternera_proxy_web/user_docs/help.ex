@@ -41,6 +41,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     stores: {"caching-and-store", "the-stores-tab"},
     pipeline_schedules: {"pipeline-schedules", "the-schedules-tab"},
     pipeline_schedule_editor: {"pipeline-schedules", "editing-a-schedule"},
+    pipeline_schedule_consume: {"pipeline-schedules", "setting-it-up"},
     import_export: {"import-export", nil},
     tests: {"tests", nil},
     test_editor: {"tests", "the-test-editor"},

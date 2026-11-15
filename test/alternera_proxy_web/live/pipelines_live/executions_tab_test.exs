@@ -286,6 +286,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
            |> render() =~ "/search?exchange_id=#{starting}"
   end
 
+  test "a consumed message's run is marked, and expanded shows its message and verdict", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline =
+      insert_pipeline(%{tenant_id: tenant.id, name: "Order worker", host_pattern: "q.test"})
+
+    consumed = fn message_id, status ->
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: Ecto.UUID.generate(),
+        original_url: "http://schedules.alternera/orders-in/#{message_id}",
+        status_code: status,
+        summary: %{
+          "consumed" => %{"message_id" => message_id, "receive_count" => 3},
+          "steps" => []
+        }
+      })
+    end
+
+    acked = consumed.("m-1", 204)
+    rejected = consumed.("m-2", 422)
+    retried = consumed.("m-3", 503)
+
+    plain =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "http://schedules.alternera/nightly"
+      })
+
+    row = &"#pipeline-executions-stream [data-row-id='#{&1.id}']"
+
+    {:ok, view, _html} =
+      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=scheduled")
+
+    assert has_element?(view, "#pipeline-execution-message-#{acked.id}", "message")
+    assert view |> element("#pipeline-execution-message-#{acked.id}") |> render() =~ "delivery 3"
+    refute has_element?(view, "#pipeline-execution-message-#{plain.id}")
+    refute has_element?(view, "#pipeline-execution-consumed-#{acked.id}")
+
+    for {execution, verdict, text} <- [
+          {acked, "ack", "Acked"},
+          {rejected, "reject", "Rejected"},
+          {retried, "retry", "Retried"}
+        ] do
+      view |> element(row.(execution) <> " [phx-value-id]") |> render_click()
+
+      assert has_element?(view, "#pipeline-execution-consumed-#{execution.id}", "Delivery")
+
+      assert has_element?(
+               view,
+               "#pipeline-execution-verdict-#{execution.id}[data-verdict=#{verdict}]",
+               text
+             )
+    end
+  end
+
   test "an exchange ID lists that exchange's executions on either sub-tab", %{
     conn: conn,
     tenant: tenant

@@ -29,6 +29,14 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   left blank is refused by `Schedules.Validate`. Seconds in the form are
   milliseconds in the resource (`interval_ms`, `timeout_ms`).
 
+  In consume mode a Source section picks a message source
+  (`Schedules.Source.available/0`) and draws its settings from the
+  source's schema (`Schedules.Source.schema/1`), one field per entry, with
+  the message retry delays (`retry_base_ms`, `retry_max_ms`); the failed-run
+  backoff is labelled the poll pause there. Save stores the non-blank
+  settings the schema names, each of its type; in any other mode it clears
+  the source and its settings.
+
   Save creates or updates the schedule as the user; a refusal shows each
   field's message under its field (`errors`) and any other in the error
   callout. Close with unsaved changes asks first.
@@ -52,27 +60,34 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.Timing
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsGroup
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.Workbench
 
   @log "[Workbench.ScheduleItem]"
 
-  @modes [{"cron", "Cron"}, {"interval", "Interval"}, {"continuous", "Continuous"}]
+  @modes [
+    {"cron", "Cron"},
+    {"interval", "Interval"},
+    {"continuous", "Continuous"},
+    {"consume", "Consume"}
+  ]
   @overlaps [{"skip", "Skip"}, {"coalesce", "Run after"}, {"allow", "Allow"}]
   @placements [{"one_node", "One instance"}, {"spread", "Spread"}]
 
   # The posted strings each choice accepts, mapped to their atoms here so
   # user input never reaches `String.to_atom/1`.
   @choices %{
-    "mode" => %{"cron" => :cron, "interval" => :interval, "continuous" => :continuous},
+    "mode" => %{
+      "cron" => :cron,
+      "interval" => :interval,
+      "continuous" => :continuous,
+      "consume" => :consume
+    },
     "overlap" => %{"skip" => :skip, "coalesce" => :coalesce, "allow" => :allow},
     "placement" => %{"one_node" => :one_node, "spread" => :spread}
   }
-
-  # A consume schedule has no editor yet (its source and settings are set
-  # through the API or the MCP tools), so "consume" is no posted choice: the
-  # mode stays the saved schedule's own (`form_mode/1`), never the form's.
 
   # Resource fields shown under another form field.
   @form_field %{interval_ms: "interval_s", timeout_ms: "timeout_s"}
@@ -98,7 +113,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     "idle_delay_ms" => "0",
     "backoff_base_ms" => "1000",
     "backoff_max_ms" => "300000",
-    "notify_after_failures" => "5"
+    "notify_after_failures" => "5",
+    "source" => "",
+    "source_settings" => %{},
+    "retry_base_ms" => "5000",
+    "retry_max_ms" => "900000"
   }
 
   # ---- Keys ------------------------------------------------------------------
@@ -307,10 +326,38 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       error: nil,
       close_warning: false,
       licensed: Licensing.feature_enabled?(:pipeline_schedules),
+      sources: Source.available(),
+      source_view: nil,
       for_pipeline: for_pipeline,
       pipelines: pipelines,
       proxy_users: proxy_users
     }
+    |> refresh_source()
+  end
+
+  # The picked source's settings and standing, read again only when the
+  # picked source changes rather than on every render: `:none` (none
+  # picked), `:ok`, `:unlicensed` (installed, but this installation may not
+  # use it) or `:missing` (no installed plugin offers it).
+  defp refresh_source(%{source_view: %{id: id}, form: %{"source" => id}} = state), do: state
+
+  defp refresh_source(%{form: form} = state) do
+    id = form["source"]
+    %{state | source_view: source_view(id, state.sources)}
+  end
+
+  defp source_view(id, _sources) when id in [nil, ""],
+    do: %{id: id, name: nil, fields: [], status: :none}
+
+  defp source_view(id, sources) do
+    case Source.schema(id) do
+      {:ok, fields} ->
+        status = if List.keymember?(sources, id, 0), do: :ok, else: :unlicensed
+        %{id: id, name: Source.name(id), fields: fields, status: status}
+
+      {:error, _message} ->
+        %{id: id, name: Source.name(id), fields: [], status: :missing}
+    end
   end
 
   # A new schedule's cron times are in the user's own time zone.
@@ -348,8 +395,34 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       "idle_delay_ms" => to_string(schedule.idle_delay_ms),
       "backoff_base_ms" => to_string(schedule.backoff_base_ms),
       "backoff_max_ms" => to_string(schedule.backoff_max_ms),
-      "notify_after_failures" => to_string(schedule.notify_after_failures)
+      "notify_after_failures" => to_string(schedule.notify_after_failures),
+      "source" => schedule.source || "",
+      "source_settings" => shown_settings(schedule.source, schedule.source_settings),
+      "retry_base_ms" => to_string(schedule.retry_base_ms),
+      "retry_max_ms" => to_string(schedule.retry_max_ms)
     }
+  end
+
+  # A source's stored settings as its fields show them: each value as text,
+  # by its field's type when the source still describes it.
+  defp shown_settings(source, settings) do
+    fields = source_fields(source)
+
+    Map.new(settings || %{}, fn {key, value} ->
+      key = to_string(key)
+      {key, PluginSettingsGroup.shown_value(Enum.find(fields, &(&1.key == key)), value)}
+    end)
+  end
+
+  # The settings the source `plugin_id` takes, or none when no installed
+  # plugin offers it.
+  defp source_fields(plugin_id) when plugin_id in [nil, ""], do: []
+
+  defp source_fields(plugin_id) do
+    case Source.schema(plugin_id) do
+      {:ok, fields} -> fields
+      {:error, _message} -> []
+    end
   end
 
   defp seconds_text(nil, default), do: default
@@ -527,9 +600,10 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   # only, LiveView's `_unused_` markers out, and the inputs merged by name.
   defp merge_form(form, params) do
     Enum.reduce(params, form, fn
-      {"inputs", inputs}, acc when is_map(inputs) ->
-        posted = Map.new(inputs, fn {k, v} -> {k, to_string(v)} end)
-        Map.update(acc, "inputs", posted, &Map.merge(&1, posted))
+      {map_field, posted}, acc
+      when map_field in ["inputs", "source_settings"] and is_map(posted) ->
+        posted = Map.new(posted, fn {k, v} -> {k, to_string(v)} end)
+        Map.update(acc, map_field, posted, &Map.merge(&1, posted))
 
       # A choice takes only a value it offers (`set_choice` is how one is
       # picked; a posted one is held to the same list).
@@ -604,6 +678,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   end
 
   defp push_state(socket, state, effects \\ []) do
+    state = refresh_source(state)
     send(self(), {:schedule_item, socket.assigns.key, state, effects})
     {:noreply, assign(socket, :state, state)}
   end
@@ -680,17 +755,50 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
          placement: placement,
          record_runs: form["record_runs"] == "true",
          inputs: inputs
-       })}
+       })
+       |> Map.merge(source_attrs(state, mode))}
     else
       {:error, errors}
     end
   end
 
-  # The mode a save sends: a saved consume schedule keeps its mode (the form
-  # cannot pick it); any other takes the form's, interval when unknown. The
-  # save sends no source, source settings or retry delays, so they stay.
-  defp form_mode(%{schedule: %{mode: :consume}}), do: :consume
+  # The mode a save sends: the form's, interval when unknown.
   defp form_mode(%{form: form}), do: @choices["mode"][form["mode"]] || :interval
+
+  # The source a consume schedule reads and its settings; none in any other
+  # mode, so a consumer switched to another mode saves without them.
+  defp source_attrs(state, :consume) do
+    source = blank_nil(state.form["source"])
+    %{source: source, source_settings: form_settings(state, source)}
+  end
+
+  defp source_attrs(_state, _mode), do: %{source: nil, source_settings: %{}}
+
+  # The form's settings for `source` as the source stores them: the fields
+  # its schema names, the blank ones left out, each value as typed or of its
+  # field's type (`PluginSettingsGroup.stored_value/2`; one that does not read stays
+  # as typed, and the save check names it). A source no plugin offers any
+  # more keeps the settings it was saved with.
+  defp form_settings(_state, nil), do: %{}
+
+  defp form_settings(state, source) do
+    case Source.schema(source) do
+      {:ok, fields} ->
+        posted = state.form["source_settings"] || %{}
+
+        for field <- fields,
+            raw = Map.get(posted, field.key, ""),
+            String.trim(raw) != "",
+            into: %{},
+            do: {field.key, PluginSettingsGroup.stored_value(field, raw)}
+
+      {:error, _message} ->
+        saved_settings(state.schedule, source)
+    end
+  end
+
+  defp saved_settings(%{source: source, source_settings: settings}, source), do: settings || %{}
+  defp saved_settings(_schedule, _source), do: %{}
 
   defp form_placement(form, mode) when mode in [:continuous, :consume],
     do: @choices["placement"][form["placement"]] || :one_node
@@ -717,7 +825,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       {:idle_delay_ms, "idle_delay_ms", :integer, true},
       {:backoff_base_ms, "backoff_base_ms", :integer, true},
       {:backoff_max_ms, "backoff_max_ms", :integer, true},
-      {:notify_after_failures, "notify_after_failures", :integer, true}
+      {:notify_after_failures, "notify_after_failures", :integer, true},
+      {:retry_base_ms, "retry_base_ms", :integer, mode == :consume},
+      {:retry_max_ms, "retry_max_ms", :integer, mode == :consume}
     ]
 
     Enum.reduce(numbers, {%{}, %{}}, fn {attr, field, kind, required?}, {acc, errs} ->
@@ -875,7 +985,10 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
         form: state.form,
         errors: state.errors,
         mode: to_string(form_mode(state)),
-        consume_source: if(form_mode(state) == :consume, do: Source.name(state.schedule.source)),
+        source_fields: state.source_view.fields,
+        source_view: state.source_view,
+        source_options: source_options(state),
+        source_problem: source_problem(state),
         inputs: declared_inputs(state),
         pipeline_suggestions: pipeline_suggestions(state.pipelines),
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
@@ -1019,9 +1132,16 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
               id={@dom_prefix <> "inputs-none"}
               class="text-xs text-gray-500 dark:text-gray-300"
             >
-              {if @form["pipeline_id"] in [nil, ""],
-                do: "Pick a pipeline to fill its inputs.",
-                else: "The pipeline declares no call inputs."}
+              {cond do
+                @form["pipeline_id"] in [nil, ""] ->
+                  "Pick a pipeline to fill its inputs."
+
+                @mode == "consume" ->
+                  "The pipeline declares no call inputs besides message, which each message fills."
+
+                true ->
+                  "The pipeline declares no call inputs."
+              end}
             </p>
             <.alternera_input
               :for={input <- @inputs}
@@ -1046,17 +1166,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
           <section id={@dom_prefix <> "timing"} class="py-5 space-y-4">
             <h3 class="text-sm font-medium text-gray-900 dark:text-white">Timing</h3>
-            <.callout
-              :if={@mode == "consume"}
-              id={@dom_prefix <> "consume"}
-              kind={:info}
-              size={:sm}
-            >
-              The schedule runs its pipeline once per message it consumes from {@consume_source}.
-              The source and its settings are set through the API or the MCP tools until this editor has the mode.
-            </.callout>
             <.segmented
-              :if={@mode != "consume"}
               id={@dom_prefix <> "mode"}
               label="Mode"
               field="mode"
@@ -1133,6 +1243,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 min="0"
                 phx-debounce="300"
                 error={first_error(@errors, "idle_delay_ms")}
+                help={
+                  if @mode == "consume",
+                    do: "Added to the poll's own wait for a first message.",
+                    else: nil
+                }
               />
             </div>
 
@@ -1146,6 +1261,102 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
               myself={@myself}
               error={first_error(@errors, "overlap")}
             />
+          </section>
+
+          <section
+            :if={@mode == "consume"}
+            id={@dom_prefix <> "source-section"}
+            class="py-5 space-y-4"
+          >
+            <div>
+              <h3 class="flex items-center gap-1 text-sm font-medium text-gray-900 dark:text-white">
+                Source <.help_link topic={:pipeline_schedule_consume} />
+              </h3>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
+                The queue the schedule reads. Its pipeline runs once per message, which arrives as the call input message; the run's status settles it.
+              </p>
+            </div>
+            <.alternera_select
+              id={@dom_prefix <> "source"}
+              label="Source"
+              name="schedule_form[source]"
+              value={@form["source"]}
+              options={@source_options}
+              prompt="Pick a source"
+              error={first_error(@errors, "source")}
+            />
+            <.callout
+              :if={@source_problem == :missing}
+              id={@dom_prefix <> "source-missing"}
+              kind={:warning}
+              size={:sm}
+            >
+              No installed plugin offers the source {@form["source"]}. Its settings are kept as they were saved.
+            </.callout>
+            <.callout
+              :if={@source_problem == :unlicensed}
+              id={@dom_prefix <> "source-unlicensed"}
+              kind={:warning}
+              size={:sm}
+            >
+              This installation's licensing does not cover {@source_view.name}, so it is not offered for new schedules. Its settings can still be changed.
+            </.callout>
+            <p
+              :if={@source_options == []}
+              id={@dom_prefix <> "source-none"}
+              class="text-xs text-gray-500 dark:text-gray-300"
+            >
+              No installed plugin offers a message source.
+            </p>
+            <div
+              :if={@source_fields != []}
+              id={@dom_prefix <> "source-settings"}
+              class="grid grid-cols-1 sm:grid-cols-2 gap-4"
+            >
+              <.source_field
+                :for={field <- @source_fields}
+                id={@dom_prefix <> "source-setting-" <> field.key}
+                field={field}
+                value={Map.get(@form["source_settings"] || %{}, field.key, "")}
+              />
+            </div>
+            <p
+              :if={first_error(@errors, "source_settings")}
+              id={@dom_prefix <> "source-settings-error"}
+              class="text-sm text-red-600 dark:text-red-400"
+            >
+              {first_error(@errors, "source_settings")}
+            </p>
+            <div>
+              <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Message retry</h4>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
+                How long a message whose run failed waits before it comes back. A rejected message waits the same, and the queue's redrive policy moves it on.
+              </p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <.alternera_input
+                id={@dom_prefix <> "retry-base"}
+                label="Retry base (ms)"
+                type="number"
+                name="schedule_form[retry_base_ms]"
+                value={@form["retry_base_ms"]}
+                min="0"
+                phx-debounce="300"
+                error={first_error(@errors, "retry_base_ms")}
+                help="Doubled for each earlier delivery, unless the run answered a Retry-After."
+              />
+              <.alternera_input
+                id={@dom_prefix <> "retry-max"}
+                label="Retry cap (ms)"
+                type="number"
+                name="schedule_form[retry_max_ms]"
+                value={@form["retry_max_ms"]}
+                min="0"
+                phx-debounce="300"
+                error={first_error(@errors, "retry_max_ms")}
+                help="The longest a message waits; at most the source's longest hold."
+              />
+            </div>
           </section>
 
           <section id={@dom_prefix <> "limits"} class="py-5 space-y-4">
@@ -1173,20 +1384,32 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 step="any"
                 phx-debounce="300"
                 error={first_error(@errors, "timeout_s")}
+                help={
+                  if @mode == "consume",
+                    do:
+                      "A message's run. The message stays hidden from other consumers this long and 30 seconds more.",
+                    else: nil
+                }
               />
               <.alternera_input
                 id={@dom_prefix <> "backoff-base"}
-                label="Backoff base (ms)"
+                label={if @mode == "consume", do: "Poll pause base (ms)", else: "Backoff base (ms)"}
                 type="number"
                 name="schedule_form[backoff_base_ms]"
                 value={@form["backoff_base_ms"]}
                 min="100"
                 phx-debounce="300"
                 error={first_error(@errors, "backoff_base_ms")}
+                help={
+                  if @mode == "consume",
+                    do:
+                      "After a failed poll, or too many retried messages in a row, polling pauses this long, doubling each time.",
+                    else: nil
+                }
               />
               <.alternera_input
                 id={@dom_prefix <> "backoff-max"}
-                label="Backoff cap (ms)"
+                label={if @mode == "consume", do: "Poll pause cap (ms)", else: "Backoff cap (ms)"}
                 type="number"
                 name="schedule_form[backoff_max_ms]"
                 value={@form["backoff_max_ms"]}
@@ -1196,7 +1419,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
               />
               <.alternera_input
                 id={@dom_prefix <> "notify-after"}
-                label="Notify after this many failures in a row"
+                label={
+                  if @mode == "consume",
+                    do: "Notify after this many failed polls or retried messages in a row",
+                    else: "Notify after this many failures in a row"
+                }
                 type="number"
                 name="schedule_form[notify_after_failures]"
                 value={@form["notify_after_failures"]}
@@ -1208,6 +1435,52 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
           </section>
         </div>
       </form>
+    </div>
+    """
+  end
+
+  # The sources the picker offers; a saved one it would not offer (not
+  # licensed, or no longer installed) stays listed under its name, so the
+  # form shows it.
+  defp source_options(%{sources: sources, source_view: view}) do
+    if view.status in [:none, :ok],
+      do: sources,
+      else: sources ++ [{view.id, view.name}]
+  end
+
+  # What is wrong with the picked source, in Consume mode: nil, `:missing`
+  # or `:unlicensed` (`refresh_source/1`).
+  defp source_problem(state) do
+    if form_mode(state) == :consume and state.source_view.status in [:missing, :unlicensed],
+      do: state.source_view.status
+  end
+
+  attr :id, :string, required: true
+  attr :field, :map, required: true
+  attr :value, :string, required: true
+
+  # One of a source's settings, drawn from its schema entry by the
+  # Configuration step's own input (`PluginSettingsGroup.setting_input/1`):
+  # the key as its label, the description under it.
+  defp source_field(assigns) do
+    assigns = assign(assigns, :name, "schedule_form[source_settings][#{assigns.field.key}]")
+
+    ~H"""
+    <div id={@id <> "-row"}>
+      <label for={@id} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+        <span class="font-mono">{@field.key}</span>
+        <span :if={@field.required} class="text-red-600 dark:text-red-300">*</span>
+      </label>
+      <PluginSettingsGroup.setting_input
+        id={@id}
+        name={@name}
+        field={@field}
+        value={@value}
+        class="alternera-input w-full"
+      />
+      <p id={@id <> "-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+        {@field.description}
+      </p>
     </div>
     """
   end

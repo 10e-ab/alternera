@@ -112,6 +112,21 @@ defmodule AlterneraProxy.Pipelines.SchedulesSourceTest do
   defp spec(tenant, settings),
     do: %{tenant_id: tenant.id, proxy_user_id: @user, source: "sqs", source_settings: settings}
 
+  describe "available/0 and schema/1" do
+    test "list the plugins that offer a source, by name, and read a source's settings" do
+      available = Source.available()
+
+      assert {"memory_queue", "Memory queue"} in available
+      assert {"sqs", "Amazon SQS"} in available
+      assert available == Enum.sort_by(available, fn {_id, name} -> String.downcase(name) end)
+
+      assert {:ok, fields} = Source.schema("memory_queue")
+      assert Enum.map(fields, & &1.key) == ["queue", "max_hold_ms"]
+      assert {:ok, [%{key: "queue_url"} | _]} = Source.schema("sqs")
+      assert {:error, _message} = Source.schema("no_such_source")
+    end
+  end
+
   describe "fetch/1 and check/2" do
     test "a plugin that is not installed, or offers no source, is refused" do
       assert {:error, message} = Source.fetch("no-such-plugin")

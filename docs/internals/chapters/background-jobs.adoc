@@ -378,7 +378,12 @@ opens (<<schedule-consume>>). `fetch/1` finds the plugin by id
 installed) and its source (`Source.of/1`); `check/2` checks stored
 settings, their tenant variable references unresolved, and answers the
 source's capabilities with them, or messages with the plugin's name
-before each, for a save.
+before each, for a save. For the schedule editor
+(`Workbench.ScheduleItem`), `available/0` lists `{id, name}` of every
+plugin that offers a source, the test sources and
+`PluginRegistry.available/0`'s, sorted by name, and `schema/1` answers a
+source's `source_schema/0`, logged and `{:error, message}` when no
+installed plugin offers it or it raises.
 
 `open/1` (or `open/3`, the plugin and module already found) resolves
 every `{{NAME}}` in the settings in the tenant's scope
@@ -428,6 +433,24 @@ pipeline, `Schedules.Verdict` finds the verdict, and the task settles the
 message, so a slow settle never holds the runner. An empty poll waits
 `idle_delay_ms` before the next.
 
+The schedule editor (`Workbench.ScheduleItem`) offers Consume among the
+modes. In consume mode it shows a Source section, the sources of
+`Schedules.Source.available/0` and the picked one's settings drawn from
+its `schema/1`, one field per schema entry (the key as its label, the
+description under it), each drawn by the Configuration step's own input
+(`PluginSettingsGroup.setting_input/1`), with `retry_base_ms` and
+`retry_max_ms`; `backoff_base_ms` and `backoff_max_ms` are labelled the
+poll pause there. The editor reads the picked source's schema and
+standing once per pick, not per render: a source installed but outside
+the installation's licensing (`PluginRegistry.licensed?/1`) is not
+offered for a new pick and, when saved, is shown under its name with a
+warning; one no installed plugin offers is shown under its id with
+another. A save stores the non-blank settings the schema names, each as
+typed or of its field's type (`PluginSettingsGroup.stored_value/2`), and
+a source no installed plugin offers keeps the settings it was saved
+with. A save in any other mode sends `source: nil` and
+`source_settings: %{}`.
+
 `MessageRun.run/2` is a `Schedules.Run` (`Run.execute/3`) whose harness,
 `CallHarness.message_caller/4`, puts the message over the schedule's
 `inputs`: the runner's `callee_inputs/3` resolves a Call step's stored
@@ -441,7 +464,19 @@ with `json` null, logged. One larger than the cap even then, or one that
 does not encode as JSON, fails at once without an exchange and is marked
 `unfit`: every delivery would fail the same way. The run is recorded under `http://schedules.alternera/<name>/<id>`
 (the id percent-encoded), and a `traceparent` among the attributes puts
-it in that trace. It is done only on a 2xx answer.
+it in that trace. It is done only on a 2xx answer. The harness carries
+`consumed` (the message's `message_id` and `receive_count`), which
+`Engine.build_execution_records/4` copies into the summary of the
+harness's row and `CalledExecutions` keeps on the row of the pipeline
+the harness calls (the call of the harness's own top-level step), not on
+the rows of pipelines that pipeline calls in turn, even from a step that
+reuses the harness step's id (`PipelineExecution.consumed/1` reads it,
+or the `consumed` calculation where a list reads no summaries). The
+Executions tab and the flow's executions list mark such a row
+**message** and, expanded or picked, show the message and the verdict
+`Verdict.kind/1` gives the exchange's status (the row's `status_code`
+in the tab): nothing writes to a row after the settle, so a retry's
+delay and a failed settle are only in the schedule's last runs.
 
 The verdict reads the run's status and its `Retry-After`. A pipeline that
 fails with nothing to answer reaches the forward call as
@@ -466,6 +501,9 @@ decides.
 |anything else, no answer included
 |`{:retry, delay}`
 |===
+
+`Verdict.kind/1` is the rule by status alone, without the delay;
+`Verdict.of/3` uses it.
 
 A 401 or 403 retries: a credential that expired is fixed by whoever runs
 the consumer, and the messages should survive until then. The delay is the

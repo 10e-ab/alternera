@@ -525,98 +525,124 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
           <.icon name="hero-x-mark" class="w-4 h-4" />
         </button>
       </div>
-      <%= case input_kind(@field) do %>
-        <% :enum -> %>
-          <select
-            id={@dom}
-            name={@name}
-            disabled={@read_only}
-            phx-change="plugin_value"
-            phx-target={@myself}
-            aria-describedby={"#{@dom}-help"}
-            class="alternera-input-sm w-full"
-          >
-            <option value="">Not set</option>
-            <option :for={value <- @field.values} value={value} selected={@shown == value}>
-              {value}
-            </option>
-          </select>
-        <% :boolean -> %>
-          <select
-            id={@dom}
-            name={@name}
-            disabled={@read_only}
-            phx-change="plugin_value"
-            phx-target={@myself}
-            aria-describedby={"#{@dom}-help"}
-            class="alternera-input-sm w-full"
-          >
-            <option value="">Not set</option>
-            <option value="true" selected={@shown == "true"}>On</option>
-            <option value="false" selected={@shown == "false"}>Off</option>
-          </select>
-        <% :integer -> %>
-          <input
-            type="number"
-            id={@dom}
-            name={@name}
-            value={@shown}
-            min={range_bound(@field, 0)}
-            max={range_bound(@field, 1)}
-            disabled={@read_only}
-            phx-change="plugin_value"
-            phx-debounce="300"
-            phx-target={@myself}
-            aria-describedby={"#{@dom}-help"}
-            class="alternera-input-sm w-full"
-          />
-        <% :lines -> %>
-          <textarea
-            id={@dom}
-            name={@name}
-            rows="3"
-            disabled={@read_only}
-            phx-change="plugin_value"
-            phx-debounce="300"
-            phx-target={@myself}
-            placeholder="One per line"
-            spellcheck="false"
-            aria-describedby={"#{@dom}-help"}
-            class="alternera-input-sm w-full font-mono"
-          >{@shown}</textarea>
-        <% :json -> %>
-          <textarea
-            id={@dom}
-            name={@name}
-            rows="4"
-            disabled={@read_only}
-            phx-change="plugin_value"
-            phx-debounce="300"
-            phx-target={@myself}
-            placeholder={if @field.type == :map, do: "{ }", else: "[ ]"}
-            spellcheck="false"
-            aria-describedby={"#{@dom}-help"}
-            class="alternera-input-sm w-full font-mono"
-          >{@shown}</textarea>
-        <% :string -> %>
-          <input
-            type="text"
-            id={@dom}
-            name={@name}
-            value={@shown}
-            disabled={@read_only}
-            phx-change="plugin_value"
-            phx-debounce="300"
-            phx-target={@myself}
-            spellcheck="false"
-            aria-describedby={"#{@dom}-help"}
-            class="alternera-input-sm w-full font-mono"
-          />
-      <% end %>
+      <.setting_input
+        id={@dom}
+        name={@name}
+        field={@field}
+        value={@shown}
+        read_only={@read_only}
+        phx-change="plugin_value"
+        phx-target={@myself}
+      />
       <p id={"#{@dom}-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
         {@field.description}
       </p>
     </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :field, :map, required: true, doc: "a schema entry (`Plugin.Settings`)"
+  attr :value, :string, required: true, doc: "the value as shown (`shown_value/2`)"
+  attr :read_only, :boolean, default: false
+  attr :class, :string, default: "alternera-input-sm w-full"
+  attr :rest, :global, include: ~w(phx-change phx-target)
+
+  @doc """
+  The input of one plugin setting, by its schema entry's type: a select for
+  an enum and a boolean (On/Off), a number for an integer within its range,
+  a textarea for a list of strings (one per line) and for a list or map
+  (JSON), else a text line. Its help text is expected under it, as
+  `"\#{id}-help"`. Shared by the Configuration step's Plugin settings and
+  the schedule editor's source settings, so that a value round-trips
+  through `stored_value/2` and `shown_value/2` in both.
+  """
+  def setting_input(assigns) do
+    ~H"""
+    <%= case input_kind(@field) do %>
+      <% :enum -> %>
+        <select
+          id={@id}
+          name={@name}
+          disabled={@read_only}
+          aria-describedby={"#{@id}-help"}
+          class={@class}
+          {@rest}
+        >
+          <option value="">Not set</option>
+          <option :for={value <- @field.values} value={value} selected={@value == value}>
+            {value}
+          </option>
+        </select>
+      <% :boolean -> %>
+        <select
+          id={@id}
+          name={@name}
+          disabled={@read_only}
+          aria-describedby={"#{@id}-help"}
+          class={@class}
+          {@rest}
+        >
+          <option value="">Not set</option>
+          <option value="true" selected={@value == "true"}>On</option>
+          <option value="false" selected={@value == "false"}>Off</option>
+        </select>
+      <% :integer -> %>
+        <input
+          type="number"
+          id={@id}
+          name={@name}
+          value={@value}
+          min={range_bound(@field, 0)}
+          max={range_bound(@field, 1)}
+          disabled={@read_only}
+          phx-debounce="300"
+          aria-describedby={"#{@id}-help"}
+          class={@class}
+          {@rest}
+        />
+      <% :lines -> %>
+        <textarea
+          id={@id}
+          name={@name}
+          rows="3"
+          disabled={@read_only}
+          phx-debounce="300"
+          placeholder="One per line"
+          spellcheck="false"
+          aria-describedby={"#{@id}-help"}
+          class={[@class, "font-mono"]}
+          {@rest}
+        >{@value}</textarea>
+      <% :json -> %>
+        <textarea
+          id={@id}
+          name={@name}
+          rows="4"
+          disabled={@read_only}
+          phx-debounce="300"
+          placeholder={if @field.type == :map, do: "{ }", else: "[ ]"}
+          spellcheck="false"
+          aria-describedby={"#{@id}-help"}
+          class={[@class, "font-mono"]}
+          {@rest}
+        >{@value}</textarea>
+      <% :string -> %>
+        <input
+          type="text"
+          id={@id}
+          name={@name}
+          value={@value}
+          disabled={@read_only}
+          phx-debounce="300"
+          autocomplete="off"
+          spellcheck="false"
+          aria-describedby={"#{@id}-help"}
+          class={[@class, "font-mono"]}
+          {@rest}
+        />
+    <% end %>
     """
   end
 

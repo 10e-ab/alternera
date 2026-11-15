@@ -88,17 +88,23 @@ schedules are licensed, or where the pipeline has some.
   - **Interval**: every so many seconds, counted from one run's start to
     the next.
   - **Continuous**: the next run starts as soon as the last one ends.
-    This is the mode for a queue consumer.
+    This is the mode for a queue consumer whose pipeline reads the queue
+    itself.
+  - **Consume**: one run for each message of a queue the schedule reads
+    for you ([Consume mode](#consume-mode)).
 - **Parallel runs**: how many runs may be in flight at once. In
-  continuous mode, the number of consumer loops.
+  continuous mode, the number of consumer loops; in consume mode,
+  **Messages at once**.
 - **When a run is due while one is running** (cron and interval): skip it,
   run it once the current run ends, or start it anyway while fewer than
   the parallel runs are in flight.
-- **Placement** (continuous): keep every loop on one instance, or spread
-  the loops over the instances.
+- **Placement** (continuous and consume): keep every loop on one
+  instance, or spread the loops over the instances.
 - **Timeout**: how long a run may take. A consumer's timeout must cover
   its long poll and the work on what it brought. A scheduled run is held
-  to this timeout, not to the pipeline's own deadline.
+  to this timeout, not to the pipeline's own deadline. In consume mode a
+  message stays hidden from other consumers for the timeout and 30
+  seconds more.
 - **Record runs**: whether runs and the calls they make are recorded.
   Turn it off for a busy schedule once it works: an idle consumer polls
   thousands of times a day.
@@ -106,7 +112,9 @@ schedules are licensed, or where the pipeline has some.
   after**: after a failed run the next waits longer each time, up to the
   backoff's cap, and after the set number of failures in a row the
   tenant gets a notification, cleared by the next run that is done or
-  empty.
+  empty. In consume mode they are **Wait after an empty poll**, **Poll
+  pause** and **Notify after this many failed polls or retried messages
+  in a row** ([Consume mode](#consume-mode)).
 
 A tenant may have at most **Scheduled runs in flight**, set on the
 [**Pipeline schedules**](app:/tenants/{tenant}?tenants_tab=performance)
@@ -191,15 +199,52 @@ A message can be delivered more than once (a run whose answer was lost,
 an instance that stopped mid-run, a delete the queue refused), so make the
 work safe to repeat.
 
-As many messages coming back in a row as **Notify after failures** pause
+As many messages coming back in a row as **Notify after** pause
 the consumer and notify you. A message that is then deleted, or the queue
 running empty once those messages were due back (its dead-letter settings
 moved them on), ends the pause and the notice, unless the queue itself
 cannot be read.
 
-Consume mode is set through the [API](api.md) or the [MCP tools](mcp.md) for now.
+### Setting it up
+
+Pick **Consume** as the mode in the schedule's editor. A **Source**
+section appears:
+
+- **Source**: the installed plugins that offer a message source and
+  that this installation's licensing covers. A saved source no longer
+  installed, or no longer covered, stays picked with a warning.
+- The source's own settings, one field each, named and described by the
+  plugin. For Amazon SQS: the queue's URL, the region, the access key id,
+  and the secret access key as a secret reference
+  (`{{secret.NAME}}`). A setting may hold a tenant variable (`{{NAME}}`),
+  read again each time the source is opened; Save checks the settings
+  and shows what the source refuses under them.
+- **Retry base** and **Retry cap**: how long a message that comes back
+  waits, as the table above says.
+
+Under **Limits and failures**, **Messages at once** is how many messages
+are worked on together; each poll asks for as many as there are free
+places, at most what the source brings in one go. **Poll pause** is not
+the message's wait: after a poll that failed, or after **Notify after**
+messages in a row came back, the schedule stops polling for the pause,
+doubling each time up to its cap. **Wait after an empty poll** adds a
+wait after a poll that brought nothing, on top of the poll's own wait for
+a first message.
+
+Switching a consume schedule to another mode drops its source and its
+settings on Save. Consume schedules can also be set up through the
+[API](api.md) and the [MCP tools](mcp.md).
+
 The Schedules tab lists a consume schedule with what it received, acked,
-retried and rejected, and its editor keeps its source as it is.
+retried and rejected. On the
+[**Scheduled**](app:/pipelines?pipelines_tab=executions&pipelines_source=scheduled)
+sub-tab of Executions each recorded run of a message is marked
+**message**, with the message's id and delivery count in its tooltip.
+Expanded, the row shows them and the verdict its recorded status gives:
+**Acked**, **Retried** or **Rejected**. The pipeline's own executions
+list in its flow marks the same runs, with the message and the verdict
+under a picked one. How long a retried message waits, and whether the
+queue took the verdict, are in the schedule's last runs.
 
 ## Import, export and releases
 

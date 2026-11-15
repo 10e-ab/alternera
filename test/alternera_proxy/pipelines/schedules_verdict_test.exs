@@ -89,4 +89,14 @@ defmodule AlterneraProxy.Pipelines.SchedulesVerdictTest do
     # A retry keeps the schedule's own, Retry-After included.
     assert Verdict.delay(run(503, %{retry_after_ms: 0}), zero, @capabilities) == 0
   end
+
+  test "kind/1 is the table's rule without a delay, as Executions shows it" do
+    assert Verdict.kind(200) == :ack
+    assert Verdict.kind(204) == :ack
+    assert Verdict.kind(404) == :reject
+    assert Verdict.kind(422) == :reject
+
+    for status <- [401, 403, 408, 429, 500, 503, 302, nil],
+        do: assert(Verdict.kind(status) == :retry, "#{inspect(status)} retries")
+  end
 end

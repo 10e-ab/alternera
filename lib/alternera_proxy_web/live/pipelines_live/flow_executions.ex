@@ -110,7 +110,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
           error: String.t() | nil,
           status: pos_integer() | :gone | nil,
           replay_of: String.t() | nil,
-          async_run: %{step_id: String.t() | nil, started_by: String.t() | nil} | nil
+          async_run: %{step_id: String.t() | nil, started_by: String.t() | nil} | nil,
+          consumed: %{message_id: term(), receive_count: term()} | nil
         }
 
   @type t :: %{
@@ -808,7 +809,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       error: nil,
       status: nil,
       replay_of: nil,
-      async_run: nil
+      async_run: nil,
+      consumed: nil
     }
   end
 
@@ -864,7 +866,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
         :success,
         :error_message
       ])
-      |> Ash.Query.load(:async_by)
+      |> Ash.Query.load([:async_by, :consumed])
       |> Ash.Query.offset((window.page - 1) * @per_page)
       |> Ash.Query.limit(@per_page + 1)
 
@@ -958,7 +960,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       error: execution.error_message,
       status: status,
       replay_of: replay_of,
-      async_run: async_run(execution)
+      async_run: async_run(execution),
+      consumed: PipelineExecution.consumed(execution)
     }
   end
 

@@ -27,6 +27,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.Schedules.Verdict
+  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Filters.RangeSelect
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
@@ -196,6 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
               </.alternera_badge>
               <.alternera_badge :if={row.replay_of} color="purple">replay</.alternera_badge>
               <.alternera_badge :if={row.async_run} color="indigo">async run</.alternera_badge>
+              <.alternera_badge :if={row.consumed} color="teal">message</.alternera_badge>
             </span>
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
               {details_text(row)}
@@ -285,6 +288,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
               <.outcome_badge row={@row} />
               <.alternera_badge :if={@row.replay_of} color="purple">replay</.alternera_badge>
               <.alternera_badge :if={@row.async_run} color="indigo">async run</.alternera_badge>
+              <.alternera_badge :if={@row.consumed} color="teal">message</.alternera_badge>
               <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
                 {details_text(@row)}
               </span>
@@ -330,6 +334,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
                 <% true -> %>
                   {source_text(@row.async_run.started_by, @current_user)}
               <% end %>
+            </p>
+            <p
+              :if={@row.consumed}
+              id={"#{@id}-execution-consumed"}
+              class="text-xs text-gray-600 dark:text-gray-300"
+            >
+              The run of message <span class="break-all font-mono">{@row.consumed.message_id || "?"}</span>{delivery_text(
+                @row.consumed.receive_count
+              )}{if @row.status != :gone, do: ":"}
+              <.alternera_badge
+                :if={@row.status != :gone}
+                id={"#{@id}-execution-verdict"}
+                class="ml-1"
+                data-verdict={consumed_verdict(@row)}
+                color={PipelineExecutionComponents.verdict_colour(consumed_verdict(@row))}
+              >
+                {PipelineExecutionComponents.verdict_text(consumed_verdict(@row))}
+              </.alternera_badge>
             </p>
             <p :if={@row.error} class="break-words text-xs text-gray-700 dark:text-gray-200">
               {@row.error}
@@ -545,6 +567,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
 
     [code, word] |> Enum.reject(&is_nil/1) |> Enum.join(" ")
   end
+
+  # The verdict a consumed message's recorded status gives
+  # (`Verdict.kind/1`, the rule the runner settles by).
+  defp consumed_verdict(row), do: Verdict.kind(if(is_integer(row.status), do: row.status))
+
+  defp delivery_text(count) when is_integer(count), do: ", delivery #{count}"
+  defp delivery_text(_count), do: ""
 
   defp details_text(row) do
     [row.time_us && format_us(row.time_us), row.revision && "rev #{row.revision}"]
