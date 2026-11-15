@@ -287,6 +287,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
   """
   @spec reset(String.t(), String.t()) :: :ok | :error
   def reset(schedule_id, tenant_id) do
+    # Column names from this module's own atoms, fixed at compile time:
+    # nothing a caller passes reaches the SQL text.
     counters =
       [:started, :done, :empty, :failed, :skipped | @consumer_counters]
       |> Enum.map_join(", ", &"#{&1} = 0")
