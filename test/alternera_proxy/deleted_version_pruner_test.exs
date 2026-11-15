@@ -7,6 +7,9 @@ defmodule AlterneraProxy.DeletedVersionPrunerTest do
   with an older partition left, or of another tenant.
   """
 
+  # async: false — creates and drops partitions (DDL that locks the parent
+  # table for the length of the sandbox transaction) and runs a whole
+  # manual cleanup, which drops the tenant's expired partitions.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.TestHelpers, only: [create_tenant: 1, create_user: 1]
