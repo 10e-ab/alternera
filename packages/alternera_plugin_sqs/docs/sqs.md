@@ -96,6 +96,10 @@ as JSON.
 
 The step's **Message id** output is the id SQS gave the message.
 
+SQS takes a message of up to 1 MiB (1,048,576 bytes), or less when the
+queue sets a smaller **Maximum message size**. A larger one is not sent:
+the step fails `http_status` with SQS's `MessageTooLong`.
+
 ## Consuming a queue
 
 A receive asks the queue for up to **Batch size** (`max_messages`, 1 to
@@ -217,6 +221,27 @@ pipeline once per message, then deletes a message the pipeline answered
 with a 2xx, and makes any other visible again after its retry time,
 where the queue's own redrive policy moves one that keeps coming back to
 a dead-letter queue.
+
+The pipeline gets each message's body as its request body, and the rest
+of the message as its input `message`. SQS's largest message, 1 MiB, is
+as large as the tenant's **Body inspection cap (bytes)** unless that was
+changed, so a step that reads the body takes it. A body over the cap is
+refused by the first step that reads it, a 413, and the message is
+rejected; raise the pipeline's **Body limit** to read larger ones, as for
+any request. The parsed `json` in `message` is left out (null) when it
+would not fit the cap as an input; the body is still there. The request
+is typed `application/json` when the body is a JSON object or array,
+`text/plain` when it is other text, and `application/octet-stream`
+otherwise. With **Record runs** on, each run is recorded with the
+message's body, as a proxied request is, under the tenant's recording and
+redaction settings.
+
+The schedule's calls to SQS count towards its proxy user's
+[usage plan](usage-plans.md), at the forward door, as the runs do: an idle
+consumer's long polls are three a minute, about 4,320 a day, and each
+message adds its run and its delete. Give the proxy user no plan, or one
+whose quota and rate leave room for them: a poll the plan refuses counts
+as a failed poll, and the consumer backs off.
 
 ## Deleting and releasing
 

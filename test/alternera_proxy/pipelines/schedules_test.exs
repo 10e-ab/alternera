@@ -328,8 +328,8 @@ defmodule AlterneraProxy.Pipelines.SchedulesTest do
           exchange_id: nil
         })
 
-      :ok = State.flush(schedule.id, ctx.tenant.id, first, 0)
-      :ok = State.flush(schedule.id, ctx.tenant.id, second, 1)
+      :ok = State.flush(schedule.id, ctx.tenant.id, first, 0, 0)
+      :ok = State.flush(schedule.id, ctx.tenant.id, second, 1, 0)
 
       state = Ash.get!(ScheduleState, schedule.id, authorize?: false)
 

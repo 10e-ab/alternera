@@ -9,7 +9,14 @@ defmodule AlterneraProxy.Pipelines.ScheduleState do
     the schedule's runs, and until when (`Pipelines.Schedules.Lease`).
     Every time in it is the database's.
   - The counters: runs started, done, empty, failed and skipped.
-  - `failures_in_row`, which the backoff and the notification read.
+  - `failures_in_row`, which the backoff and the notification read; for a
+    consume schedule, its failed opens and receives in a row.
+  - `message_failures_in_row`: a consume schedule's retried messages in a
+    row, which pause its polls at `notify_after_failures` and end with an
+    ack. A runner that starts goes on from both.
+  - `in_row_by_node`: the same two counts per node that runs the schedule,
+    which the Schedules tab reads to say a consumer is failing on any of
+    them.
   - A consume schedule's counters: messages received, acked, retried,
     rejected and those whose settle failed, its polls and how many came
     back empty, when it last received one, and its last error that was
@@ -90,6 +97,21 @@ defmodule AlterneraProxy.Pipelines.ScheduleState do
     attribute :failed, :integer, allow_nil?: false, default: 0, public?: true
     attribute :skipped, :integer, allow_nil?: false, default: 0, public?: true
     attribute :failures_in_row, :integer, allow_nil?: false, default: 0, public?: true
+
+    attribute :message_failures_in_row, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      description "A consume schedule's retried messages in a row."
+    end
+
+    attribute :in_row_by_node, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description "Each node that runs the schedule, by name: its [failures_in_row, message_failures_in_row]."
+    end
 
     attribute :received, :integer, allow_nil?: false, default: 0, public?: true
     attribute :acked, :integer, allow_nil?: false, default: 0, public?: true

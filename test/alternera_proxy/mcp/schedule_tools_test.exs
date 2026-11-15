@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Mcp.ScheduleToolsTest do
         |> State.add_run(%{outcome: :empty, at: at, duration_ms: n, error: nil, exchange_id: nil})
       end)
 
-    :ok = State.flush(saved.id, ctx.tenant.id, pending, 0)
+    :ok = State.flush(saved.id, ctx.tenant.id, pending, 0, 0)
 
     assert {:ok, %{count: 1, schedules: [listed], running: false}} =
              run(ctx, :list_pipeline_schedules, %{})

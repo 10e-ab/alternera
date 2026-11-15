@@ -74,9 +74,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Run do
 
   @doc false
   # A run of `schedule` with the caller `build.(prepared, opts)` makes of
-  # its pipeline, sent with the call fields `extra` (`url`, a trace) over
-  # the run's own: `result/0` with the answer's `status` and `headers` (nil
-  # and [] when none came). `Schedules.MessageRun` shares it.
+  # its pipeline, sent with the call fields `extra` (`url`, a trace, and for
+  # a message's run its `method`, `headers` and `body`) over the run's own
+  # (a `GET` with no headers): `result/0` with the answer's `status` and
+  # `headers` (nil and [] when none came). `Schedules.MessageRun` shares it.
   @spec execute(Schedule.t(), (map(), keyword() -> map()), map()) :: map()
   def execute(%Schedule{} = schedule, build, extra) do
     at = DateTime.utc_now()

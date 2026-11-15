@@ -171,6 +171,12 @@ and `Client.answer/2`:
   `SentTimestamp`, and its attributes the message attributes with a
   `StringValue` (String and Number ones); a Binary one is left out.
   `Client.raw_messages/1` is the step's receive's check of the answer.
+  A message is at most 1 MiB, SQS's largest `MaximumMessageSize` and a
+  new queue's default. Ten of them, their bodies escaped in the JSON
+  answer, can come near the 16 MiB an outbound call reads
+  (`Outbound.max_response_bytes/0`): an answer larger than that fails
+  `connection`, the runner counts a failed poll, and its messages come
+  back after their hold.
 * `settle/2` groups the verdicts: acks are `DeleteMessageBatch`, retries
   and rejects `ChangeMessageVisibilityBatch` with `VisibilityTimeout`
   the delay in seconds rounded up (a reject 0, though the runner settles
@@ -197,7 +203,11 @@ calls against a stub (`mix test`). Tagged
 receive, delete, release and counts, and the source's receive, ack,
 retry with a delay and a lapsed hold, against a real ElasticMQ, which speaks the
 JSON protocol and does not check signatures: `docker run -d -p 9324:9324
-softwaremill/elasticmq-native`, then `mix test --only elasticmq`. The
+softwaremill/elasticmq-native`, then `mix test --only elasticmq`
+(`ELASTICMQ_URL=http://127.0.0.1:<port>` for another port: ElasticMQ
+names a queue under `localhost:9324` whatever port it is published on, so
+the tests keep the path of the URL it answers and put their own address
+in front). The
 proxy's own `schedules_sqs_consume_test.exs`, tagged the same way and
 left out by the root suite, runs a consume schedule over the source
 through the proxy's forward call against the same ElasticMQ.

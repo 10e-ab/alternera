@@ -1,7 +1,8 @@
 defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
   @moduledoc """
   A consume schedule's run for one message (`Schedules.MessageRun`): the
-  message and the schedule's inputs reach the pipeline, the run is
+  message's body reaches the pipeline as the run's request body, the rest
+  of it and the schedule's inputs as call inputs, the run is
   recorded under the message's URL in the message's trace, and what the
   verdict reads comes back: the status of a pipeline that failed or
   answered, and a `Retry-After`.
@@ -29,22 +30,27 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
     %{tenant: tenant, user: user}
   end
 
-  defp consumer(ctx, implementation, attrs \\ %{}) do
+  defp consumer(ctx, implementation, attrs \\ %{}, pipeline_attrs \\ %{}) do
     pipeline =
-      insert_pipeline(%{
-        tenant_id: ctx.tenant.id,
-        name: "work #{System.unique_integer([:positive])}",
-        host_pattern: "queue.invalid",
-        enabled: true,
-        private: true,
-        before: [],
-        implementation: implementation,
-        after: [],
-        parameters: [
-          %{"name" => "message", "type" => "json", "required" => true},
-          %{"name" => "region", "required" => false}
-        ]
-      })
+      insert_pipeline(
+        Map.merge(
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "work #{System.unique_integer([:positive])}",
+            host_pattern: "queue.invalid",
+            enabled: true,
+            private: true,
+            before: [],
+            implementation: implementation,
+            after: [],
+            parameters: [
+              %{"name" => "message", "type" => "json", "required" => true},
+              %{"name" => "region", "required" => false}
+            ]
+          },
+          pipeline_attrs
+        )
+      )
 
     Schedule
     |> Ash.Changeset.for_create(
@@ -123,12 +129,52 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
     assert error =~ "order 7 in eu, delivery 2, sent 2026-11-14T10:00:00Z"
   end
 
-  test "a body that cannot be encoded as JSON fails at once, unfit", ctx do
+  test "the body is the run's request body, typed by whether it parses as JSON", ctx do
+    schedule =
+      consumer(ctx, [
+        %{
+          "id" => "echo",
+          "plugin" => "respond",
+          "settings" => %{"status" => 422, "body_from" => %{"in" => "request_body"}}
+        }
+      ])
+
+    assert %{status: 422, error: error} =
+             MessageRun.run(schedule, message(%{body: "plain words"}))
+
+    assert error == "422 plain words"
+
+    assert MessageRun.request("s", message(%{body: "7"}), MessageRun.input(message(%{body: "7"}))) ==
+             %{
+               url: MessageRun.url("s", "m 1"),
+               method: "POST",
+               headers: [{"content-type", "text/plain; charset=utf-8"}],
+               body: "7"
+             }
+
+    assert MessageRun.request("s", message(), MessageRun.input(message())).headers ==
+             [{"content-type", "application/json"}]
+
+    binary = message(%{body: <<0xFF, 0xFE>>})
+
+    assert MessageRun.request("s", binary, MessageRun.input(binary)).headers ==
+             [{"content-type", "application/octet-stream"}]
+  end
+
+  test "a body that is not text still runs, as the request's body", ctx do
+    schedule =
+      consumer(ctx, [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}])
+
+    assert %{outcome: :done, status: 200, unfit: false} =
+             MessageRun.run(schedule, message(%{body: <<0xFF, 0xFE>>}))
+  end
+
+  test "attributes that cannot be encoded as JSON fail at once, unfit", ctx do
     schedule =
       consumer(ctx, [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}])
 
     assert %{outcome: :failed, exchange_id: nil, unfit: true, error: error} =
-             MessageRun.run(schedule, message(%{body: <<0xFF, 0xFE>>}))
+             MessageRun.run(schedule, message(%{attributes: %{"k" => <<0xFF, 0xFE>>}}))
 
     assert error =~ "cannot be passed as the input message"
   end
@@ -165,29 +211,66 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
     assert Ecto.UUID.cast!(trace_id) == "0af76519-16cd-43dd-8448-eb211c80319c"
   end
 
-  test "a message larger than an input may be fails at once, naming the cap", ctx do
+  test "a body larger than an input may be still runs: the cap is the pipeline's", ctx do
+    cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
+    body = Jason.encode!(%{"s" => String.duplicate("x", cap), "n" => 7})
+
+    reads_body = [
+      %{
+        "id" => "read",
+        "plugin" => "transform",
+        "settings" => %{
+          "source" => %{"in" => "request_body", "path" => "n"},
+          "target" => %{"in" => "vars", "name" => "n"}
+        }
+      },
+      %{
+        "id" => "echo",
+        "plugin" => "respond",
+        "settings" => %{"status" => 422, "body_from" => %{"in" => "vars", "name" => "n"}}
+      }
+    ]
+
+    # Over the tenant's cap, a body step refuses it: 413, which rejects it.
+    schedule = consumer(ctx, reads_body)
+
+    assert %{outcome: :failed, status: 413, unfit: false} =
+             MessageRun.run(schedule, message(%{body: body}))
+
+    # A pipeline whose body limit takes it reads it whole.
+    schedule = consumer(ctx, reads_body, %{}, %{body_max_bytes: cap * 2})
+    assert %{status: 422, error: "422 7"} = MessageRun.run(schedule, message(%{body: body}))
+
+    # A pipeline that never reads the body is not held to it.
     schedule =
       consumer(ctx, [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}])
-
-    cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
-
-    assert %{outcome: :failed, status: nil, exchange_id: nil, error: error, unfit: true} =
-             MessageRun.run(schedule, message(%{body: String.duplicate("x", cap + 1)}))
-
-    assert error =~ "over the #{cap} a variable may hold"
-    assert error =~ "body_inspect_max_bytes"
-  end
-
-  test "a JSON message that fits only without its json copy runs without json", ctx do
-    schedule =
-      consumer(ctx, [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}])
-
-    cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
-    # The body alone fits; the body and its parsed copy do not.
-    body = Jason.encode!(%{"s" => String.duplicate("x", div(cap * 6, 10))})
 
     assert %{outcome: :done, status: 200, unfit: false} =
              MessageRun.run(schedule, message(%{body: body}))
+  end
+
+  test "a JSON message whose json is larger than an input may runs without json", ctx do
+    schedule =
+      consumer(
+        ctx,
+        [
+          %{
+            "id" => "f",
+            "plugin" => "fail",
+            "settings" => %{"status" => 422, "message" => "json ${input.message.json}."}
+          }
+        ],
+        %{},
+        %{body_max_bytes: 0}
+      )
+
+    cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
+    body = Jason.encode!(%{"s" => String.duplicate("x", cap)})
+
+    assert %{status: 422, unfit: false, error: error} =
+             MessageRun.run(schedule, message(%{body: body}))
+
+    refute error =~ "xxxx"
   end
 
   test "the input holds the message without its handle; json only for an object or array" do
@@ -195,7 +278,6 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
 
     assert input == %{
              "id" => "m 1",
-             "body" => ~s({"order": 7}),
              "json" => %{"order" => 7},
              "attributes" => %{"k" => "v"},
              "receive_count" => 2,

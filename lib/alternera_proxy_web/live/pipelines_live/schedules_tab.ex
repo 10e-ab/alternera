@@ -21,9 +21,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
 
   The parent passes `tenant_id`, `current_user`, `timezone` and
   `write_access` (`PipelineWriteAccess.check/2`). The schedules and their
-  states load when the tenant changes and again every 5 seconds while
-  the tab is mounted (`send_update_after/3` to the component's own cid, so
-  a removed tab stops it), which also picks up a save in the Workbench.
+  states load when the tenant changes, and again when the page hears that
+  a schedule or its state was written (`PipelinesLive.ScheduleUpdates`
+  sends `refresh: true`, at most once a second): a save in the Workbench,
+  a runner's counters, last runs and failures. A slow tick every
+  30 seconds while the tab is mounted (`send_update_after/3` to the
+  component's own cid, so a removed tab stops it) catches what no write
+  announces: a lease that lapsed, the next cron run.
   Every write is checked with `PipelineWriteAccess` and carries the user
   as the actor for the resource's policies.
 
@@ -44,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxy.Pipelines.Schedules.Lease
   alias AlterneraProxy.Pipelines.Schedules.Source
+  alias AlterneraProxy.Pipelines.Schedules.State
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -53,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxyWeb.Workbench.ScheduleItem
 
   @log "[PipelinesLive.SchedulesTab]"
-  @refresh_ms 5_000
+  @tick_ms 30_000
 
   @impl true
   def mount(socket) do
@@ -72,9 +77,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
 
   @impl true
   # The tick: read the schedules and their states again, and set the next.
-  def update(%{refresh: true}, socket) do
+  def update(%{tick: true}, socket) do
     {:ok, socket |> load() |> schedule_tick()}
   end
+
+  # Writes the page heard of (`PipelinesLive.ScheduleUpdates`): a schedule
+  # saved, switched or deleted reads everything again; state writes alone
+  # read just those schedules' states.
+  def update(%{refresh: :all}, socket), do: {:ok, load(socket)}
+
+  def update(%{refresh: {:states, ids}}, socket), do: {:ok, load_states_of(socket, ids)}
 
   def update(assigns, socket) do
     tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
@@ -112,7 +124,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   end
 
   defp schedule_tick(socket) do
-    send_update_after(socket.assigns.myself, %{refresh: true}, @refresh_ms)
+    send_update_after(socket.assigns.myself, %{tick: true}, @tick_ms)
     socket
   end
 
@@ -342,6 +354,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     end
   end
 
+  defp load_states_of(%{assigns: %{tenant_id: tenant_id}} = socket, _ids)
+       when not is_binary(tenant_id),
+       do: socket
+
+  defp load_states_of(socket, ids) do
+    %{tenant_id: tenant_id, current_user: user, states: states} = socket.assigns
+
+    case Schedules.states(tenant_id, actor: user, schedule_ids: ids) do
+      {:ok, changed} ->
+        assign(socket, :states, Map.merge(states, changed))
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} Could not read the states of schedules #{inspect(ids)} of tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+
+        socket
+    end
+  end
+
   defp load_states(tenant_id, user, previous) do
     case Schedules.states(tenant_id, actor: user) do
       {:ok, states} ->
@@ -541,15 +574,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
           </span>
         </:col>
         <:col :let={row} label="Last run" type="datetime" class="w-52">
-          <%= if last = last_run(row.state) do %>
-            <div class="flex items-center gap-1 whitespace-nowrap">
-              <.outcome_badge outcome={last["outcome"]} />
-              <span class="text-xs text-gray-500 dark:text-gray-300">
-                {run_time(last, @timezone)}
-              </span>
-            </div>
-          <% else %>
-            <span class="text-xs text-gray-500 dark:text-gray-300">Never</span>
+          <%!-- A consumer's health in place of its last message's outcome:
+               one bad message among good ones is not the consumer failing,
+               and a source it cannot read leaves no run at all. --%>
+          <%= cond do %>
+            <% row.health -> %>
+              <div
+                id={"pipelines-schedule-health-#{row.id}"}
+                class="flex items-center gap-1 min-w-0 whitespace-nowrap"
+                title={row.health.title}
+              >
+                <.alternera_badge color={row.health.colour} data-health={row.health.state}>
+                  {row.health.word}
+                </.alternera_badge>
+                <span class="truncate text-xs text-gray-500 dark:text-gray-300">
+                  {health_detail(row.health, @timezone)}
+                </span>
+              </div>
+            <% last = last_run(row.state) -> %>
+              <div class="flex items-center gap-1 whitespace-nowrap">
+                <.outcome_badge outcome={last["outcome"]} />
+                <span class="text-xs text-gray-500 dark:text-gray-300">
+                  {run_time(last, @timezone)}
+                </span>
+              </div>
+            <% true -> %>
+              <span class="text-xs text-gray-500 dark:text-gray-300">Never</span>
           <% end %>
         </:col>
         <:col :let={row} label="Done" class="hidden md:block w-16 text-right font-mono">
@@ -587,7 +637,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   end
 
   # One table row per schedule, with its state, its pipeline's name and, for
-  # a consumer, its message counters in words.
+  # a consumer, its message counters in words and its health.
   defp schedule_rows(schedules, states, pipeline_names, upcoming) do
     Enum.map(schedules, fn schedule ->
       state = Map.get(states, schedule.id)
@@ -598,7 +648,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
         state: state,
         pipeline_name: Map.get(pipeline_names, schedule.pipeline_id),
         next_run: Map.get(upcoming, schedule.id),
-        messages: if(schedule.mode == :consume, do: message_counts(state))
+        messages: if(schedule.mode == :consume, do: message_counts(state)),
+        health: if(schedule.mode == :consume, do: consumer_health(schedule, state))
       }
     end)
   end
@@ -838,6 +889,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     |> Enum.filter(& &1)
     |> Enum.join(", ")
   end
+
+  @typedoc "A consumer's health, as its row shows it."
+  @type health :: %{
+          state: :off | :source_failing | :paused | :retrying | :waiting | :acking,
+          word: String.t(),
+          colour: String.t(),
+          in_row: non_neg_integer(),
+          at: DateTime.t() | nil,
+          title: String.t() | nil
+        }
+
+  @doc """
+  A consume schedule's health from its stored state, worst first: off
+  (switched off; what its runners last counted no longer holds), its
+  source failing (failed opens or receives in a row, `failures_in_row`),
+  paused (`message_failures_in_row` retried messages in a row, at least
+  `notify_after_failures`), retrying (fewer), waiting (nothing received
+  yet), else acking. The counts are those of the worst of the nodes in
+  `nodes` that run it (`Schedules.State.in_row_by_node/2`), so one node
+  paused under `spread` is not hidden by another that acks. In words, and
+  in the Observatory's colour-blind-safe colours
+  (`ObservatoryLive.StatusColours`): orange for trouble, sky for acking,
+  gray for waiting and off.
+  """
+  @spec consumer_health(Schedule.t(), map() | nil, [node()]) :: health()
+  def consumer_health(schedule, state, nodes \\ [node() | Node.list()]) do
+    in_row = if state, do: State.in_row_by_node(state, nodes), else: [{0, 0}]
+    failures = in_row |> Enum.map(&elem(&1, 0)) |> Enum.max()
+    retried = in_row |> Enum.map(&elem(&1, 1)) |> Enum.max()
+    received_at = state && state.last_received_at
+
+    cond do
+      not schedule.enabled ->
+        health(:off, "Off", "gray", 0, received_at, nil)
+
+      failures > 0 ->
+        health(:source_failing, "Source failing", "orange", failures, nil, source_error(state))
+
+      retried >= schedule.notify_after_failures ->
+        health(
+          :paused,
+          "Paused",
+          "orange",
+          retried,
+          nil,
+          "Polls paused after #{retried} retried messages in a row; an ack ends the pause."
+        )
+
+      retried > 0 ->
+        health(:retrying, "Retrying", "orange", retried, nil, nil)
+
+      is_nil(received_at) ->
+        health(:waiting, "Waiting", "gray", 0, nil, nil)
+
+      true ->
+        health(:acking, "Acking", "sky", 0, received_at, nil)
+    end
+  end
+
+  defp health(state, word, colour, in_row, at, title),
+    do: %{state: state, word: word, colour: colour, in_row: in_row, at: at, title: title}
+
+  defp source_error(%{last_consumer_error: error}) when is_binary(error),
+    do: "Last source error: " <> error
+
+  defp source_error(_state), do: nil
+
+  defp health_detail(%{state: state, at: %DateTime{} = at}, timezone)
+       when state in [:acking, :off],
+       do: "last received " <> FormatHelpers.format_timestamp(at, timezone)
+
+  defp health_detail(%{state: :off}, _timezone), do: "nothing received"
+
+  defp health_detail(%{state: :waiting}, _timezone), do: "nothing received"
+  defp health_detail(%{state: :paused, in_row: n}, _timezone), do: "#{n} retried in a row"
+  defp health_detail(%{in_row: n}, _timezone), do: "#{n} in a row"
 
   defp count(nil, _field), do: 0
   defp count(state, field), do: Map.get(state, field) || 0
