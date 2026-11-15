@@ -30,6 +30,18 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   repeated: its operation may have had effects. With no ready member the
   call fails with `:no_ready_host`.
 
+  ## Starting on demand
+
+  A call, a `checkout/2` or a `ready_member/2` that finds no ready member
+  at all waits for one within its deadline (`Pool.Manager.await_ready/2`),
+  which starts a member when none is running: so a pool of `min: 0` runs
+  nothing until it is called. It waits only while a member starts (or
+  drains for a restart) or none runs; members all down between crashes or
+  `:unavailable` answer at once, so a host in an outage fails fast. The
+  wait ends at the deadline, or when every member has become
+  `:unavailable`; the call then fails with `:no_ready_host`, never sent. A
+  call whose ready members all refused it fails at once, as before.
+
   ## Definitions
 
   A call with `:definition` (`PluginHosts.Definition`) names its hash. A
@@ -102,14 +114,15 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     host_opts =
       Keyword.drop(opts, [:name, :min, :max, :spec, :registry, :supervisor_name, :scope, :idle_ms])
 
-    member = fn slot ->
+    member = fn slot, manager ->
       pool = %{
         registry: registry,
         key: {:pool, name},
         index: slot,
         counters: counters,
         last_use: last_use,
-        scope: scope
+        scope: scope,
+        manager: manager
       }
 
       {Host, host_opts ++ [name: "#{name}/#{slot}", spec: member_spec(spec, slot), pool: pool]}
@@ -148,13 +161,19 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   Calls `op` on a ready member of pool `name` (see `Host.call/4`; options
   `:deadline_ms`, `:registry` and `:definition`, a `PluginHosts.Definition`
   the operation is in). Returns what the member returned, or `{:error,
-  :no_ready_host}`.
+  :no_ready_host}`. With no ready member it waits for one to start
+  (see "Starting on demand"), within the deadline.
   """
   @spec call(term(), String.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def call(name, op, input, opts \\ []) do
     registry = Keyword.get(opts, :registry, @registry)
-    deadline_ms = Keyword.get(opts, :deadline_ms, 5_000)
-    members = Registry.lookup(registry, {:pool, name})
+    deadline = now() + Keyword.get(opts, :deadline_ms, 5_000)
+
+    {members, waited} =
+      case await_members(name, registry, deadline) do
+        {:ok, members} -> {members, nil}
+        {:error, reason} -> {[], reason}
+      end
 
     opts =
       case Keyword.get(opts, :definition) do
@@ -165,7 +184,79 @@ defmodule AlterneraProxy.PluginHosts.Pool do
           opts
       end
 
-    attempt(members, name, op, input, opts, now() + deadline_ms, nil)
+    attempt(members, name, op, input, opts, deadline, waited)
+  end
+
+  # The ready members, or, when there are none, the ones there are once a
+  # member is ready (`Pool.Manager.await_ready/2`), before `deadline`.
+  defp await_members(name, registry, deadline) do
+    case Registry.lookup(registry, {:pool, name}) do
+      [] ->
+        with :ok <- await_ready(name, registry, deadline - now()),
+             [_ | _] = members <- Registry.lookup(registry, {:pool, name}) do
+          {:ok, members}
+        else
+          # Ready, then gone again before the lookup: none to call.
+          [] -> {:error, :no_ready_host}
+          {:error, _reason} = error -> error
+        end
+
+      members ->
+        {:ok, members}
+    end
+  end
+
+  defp await_ready(_name, _registry, left) when left <= 0, do: {:error, :timeout}
+
+  # Right after the pool restarted, the registry may still hold the
+  # manager that stopped beside the new one.
+  defp await_ready(name, registry, left) do
+    case Enum.find(Registry.lookup(registry, {:manager, name}), &Process.alive?(elem(&1, 0))) do
+      {manager, _value} -> Manager.await_ready(manager, left)
+      nil -> {:error, :no_pool}
+    end
+  catch
+    # The pool restarting or gone, or the manager slower than the deadline.
+    :exit, reason ->
+      Logger.warning(
+        "Plugin host pool #{inspect(name)}: waiting for a member failed: #{inspect(reason)}"
+      )
+
+      {:error, :no_pool}
+  end
+
+  @doc """
+  A ready member of pool `name`, picked as `call/4` picks one, waiting for
+  one to start when none is ready (see "Starting on demand"), and what is
+  left of the deadline: `{:ok, pid, left_ms}`, or `{:error, :not_ready}`
+  (none in time, or the deadline spent) or `{:error, :host_unavailable}`
+  (none could start). Options: `:registry`, `:deadline_ms` (default 5000).
+  """
+  @spec ready_member(term(), keyword()) ::
+          {:ok, pid(), pos_integer()} | {:error, :not_ready | :host_unavailable}
+  def ready_member(name, opts \\ []) do
+    registry = Keyword.get(opts, :registry, @registry)
+    deadline = now() + Keyword.get(opts, :deadline_ms, 5_000)
+
+    case await_members(name, registry, deadline) do
+      {:ok, members} ->
+        {pid, _value} = pick(members)
+
+        case deadline - now() do
+          left when left > 0 -> {:ok, pid, left}
+          _spent -> {:error, :not_ready}
+        end
+
+      {:error, :host_unavailable} = error ->
+        error
+
+      {:error, reason} ->
+        Logger.warning(
+          "Plugin host pool #{inspect(name)}: no ready member in time: #{inspect(reason)}"
+        )
+
+        {:error, :not_ready}
+    end
   end
 
   defp attempt([], name, op, _input, _opts, _deadline, last) do
@@ -236,20 +327,35 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   @doc """
   A ready member of pool `name` that serves calls over HTTP, picked as
   `call/4` picks one and counting the caller's call until `checkin/1`:
-  `{:ok, %{pid, ref, port, protocols, token, cert}}`, or `{:error,
+  `{:ok, %{pid, ref, port, protocols, token, cert, left_ms}}` (`left_ms`
+  what is left of the deadline after any wait), or `{:error,
   :no_ready_host}` (no ready member has an HTTP endpoint). A member that
-  stopped being ready since its registration is passed over. Option:
-  `:registry`.
+  stopped being ready since its registration is passed over. With no
+  ready member it waits for one to start (see "Starting on demand").
+  Options: `:registry`, `:deadline_ms` (how long it may wait, default
+  5000).
   """
   @spec checkout(term(), keyword()) :: {:ok, map()} | {:error, :no_ready_host}
   def checkout(name, opts \\ []) do
     registry = Keyword.get(opts, :registry, @registry)
+    deadline = now() + Keyword.get(opts, :deadline_ms, 5_000)
 
     members =
-      for {_pid, {_index, _counters, %{}}} = member <- Registry.lookup(registry, {:pool, name}),
-          do: member
+      case await_members(name, registry, deadline) do
+        {:ok, members} ->
+          for {_pid, {_index, _counters, %{}}} = member <- members, do: member
 
-    claim(members, name)
+        {:error, reason} ->
+          Logger.warning(
+            "Plugin host pool #{inspect(name)}: no member got ready for an HTTP call: " <>
+              inspect(reason)
+          )
+
+          []
+      end
+
+    with {:ok, member} <- claim(members, name),
+         do: {:ok, Map.put(member, :left_ms, max(deadline - now(), 1))}
   end
 
   defp claim([], name) do
@@ -312,11 +418,19 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   ## Administration
 
-  @doc "Every running member's `Host.status/1`, by slot."
+  @doc "Every running member's `Host.status/1`, by slot; none for a pool that runs none."
   def status(pool), do: Enum.map(members(pool), &Host.status/1)
 
   @doc """
-  The pool as a whole: `%{running, min, max, idle_ms, members}`, each
+  The last catalogue a member of the pool had, or nil before any was
+  ready (`Pool.Manager.catalogue/1`): what the pool serves, without
+  starting a member.
+  """
+  def catalogue(pool), do: Manager.catalogue(manager(pool))
+
+  @doc """
+  The pool as a whole: `%{running, min, max, idle_ms, waiting, catalogue,
+  members}` (`Pool.Manager.summary/1`), each
   member its `Host.status/1` with its `slot` and `idle_ms`, the time since
   its last call started or ended.
   """
@@ -437,11 +551,14 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   @doc """
   Has every member read its operations again in place (`Host.reload/1`),
   one at a time: `{:ok, catalogue}`, the last member's, or the first
-  member's error, the members after it left as they were.
+  member's error, the members after it left as they were. With none
+  running it starts none, and answers the last catalogue (`catalogue/1`;
+  `[]` before any member was ready): the next member reads the files as
+  it starts.
   """
   @spec reload(Supervisor.supervisor()) :: {:ok, [map()]} | {:error, term()}
   def reload(pool) do
-    Enum.reduce_while(members(pool), {:ok, []}, fn member, _acc ->
+    Enum.reduce_while(members(pool), {:ok, catalogue(pool) || []}, fn member, _acc ->
       case Host.reload(member) do
         {:ok, _ops} = ok ->
           {:cont, ok}

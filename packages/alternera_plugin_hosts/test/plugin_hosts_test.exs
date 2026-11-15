@@ -58,7 +58,9 @@ defmodule AlterneraProxy.PluginHostsTest do
     assert PluginHosts.problem(%{pool: %{min: 3, max: 3, idle_minutes: 1}}) == nil
 
     assert PluginHosts.problem(%{size: 2}) =~ "`size` is gone"
-    assert PluginHosts.problem(%{pool: %{min: 0}}) =~ "min 0"
+    assert PluginHosts.problem(%{pool: %{min: 0}}) == nil
+    assert PluginHosts.problem(%{pool: %{min: -1}}) =~ "min -1"
+    assert PluginHosts.problem(%{pool: %{min: 0, max: 0}}) =~ "max 0"
     assert PluginHosts.problem(%{pool: %{min: 3, max: 2}}) =~ "max 2"
     assert PluginHosts.problem(%{pool: %{max: 65}}) =~ "max 65"
     assert PluginHosts.problem(%{pool: %{idle_minutes: 0}}) =~ "idle_minutes 0"

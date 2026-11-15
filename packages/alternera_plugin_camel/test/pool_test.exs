@@ -52,7 +52,8 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     pool =
       start_supervised!(
         {Pool,
-         [name: "p", spec: spec, registry: @registry] ++ @fast ++ Keyword.delete(opts, :spec)}
+         [name: "p", spec: spec, registry: @registry] ++
+           Keyword.merge(@fast, Keyword.delete(opts, :spec))}
       )
 
     pool
@@ -179,16 +180,134 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     assert {:ok, _} = Task.await(blocker)
   end
 
-  test "with no ready member a call fails at once", %{tmp_dir: tmp_dir} do
-    spec = %{
+  # A host whose process exits at once: every start fails.
+  defp failing_spec(tmp_dir) do
+    %{
       executable: System.find_executable("java"),
       args: ["NoSuchMainClass"],
       cd: @root,
       log_path: Path.join(tmp_dir, "host.log")
     }
+  end
 
-    start_pool(tmp_dir, min: 2, max: 2, spec: spec)
-    assert {:error, :no_ready_host} = call("greet", %{})
+  test "with no member that can start a call fails once all are unavailable, then at once",
+       %{tmp_dir: tmp_dir} do
+    start_pool(tmp_dir, min: 2, max: 2, spec: failing_spec(tmp_dir))
+
+    # It waits for the starts, not its whole deadline: three failures each.
+    started = now()
+    assert {:error, :no_ready_host} = call("greet", %{}, deadline_ms: 20_000)
+    assert now() - started < 15_000
+
+    started = now()
+    assert {:error, :no_ready_host} = call("greet", %{}, deadline_ms: 20_000)
+    assert now() - started < 500
+  end
+
+  test "members down between crashes fail a call at once, not at its deadline",
+       %{tmp_dir: tmp_dir} do
+    spec = %{executable: "/usr/bin/false", args: [], log_path: Path.join(tmp_dir, "host.log")}
+    pool = start_pool(tmp_dir, min: 1, max: 1, spec: spec, backoff_min_ms: 10_000)
+    assert wait_until(fn -> match?([%{status: :down}], Pool.status(pool)) end, 5_000)
+
+    started = now()
+    assert {:error, :no_ready_host} = call("greet", %{}, deadline_ms: 5_000)
+    assert now() - started < 500
+  end
+
+  test "at min 0 nothing runs until a call, which one start serves", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 0, max: 3)
+    Process.sleep(300)
+    assert Pool.members(pool) == []
+    assert Pool.status(pool) == []
+    assert %{running: 0, min: 0, catalogue: nil, waiting: 0} = Pool.summary(pool)
+    assert Pool.catalogue(pool) == nil
+
+    results =
+      1..10
+      |> Task.async_stream(fn _ -> call("greet", %{"name" => "x"}, deadline_ms: 30_000) end,
+        max_concurrency: 10,
+        timeout: 40_000
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    assert Enum.all?(results, &match?({:ok, %{"body" => "Hello x"}}, &1)), inspect(results)
+    assert [%{name: "p/1", status: :ready}] = Pool.status(pool)
+    assert %{running: 1, waiting: 0, catalogue: [_ | _]} = Pool.summary(pool)
+  end
+
+  test "at min 0 the last member stops once idle; the catalogue stays and a call starts another",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 0, max: 1, idle_ms: 300)
+    assert {:ok, %{"body" => "Hello x"}} = call("greet", %{"name" => "x"}, deadline_ms: 30_000)
+    [first] = Pool.members(pool)
+
+    assert wait_until(fn -> Pool.members(pool) == [] end, 10_000)
+    refute Process.alive?(first)
+    names = for %{"name" => name} <- Pool.catalogue(pool), do: name
+    assert "greet" in names
+    # A reload with none running starts none and answers what it served.
+    assert {:ok, [_ | _]} = Pool.reload(pool)
+    assert Pool.members(pool) == []
+
+    assert {:ok, %{"body" => "Hello y"}} = call("greet", %{"name" => "y"}, deadline_ms: 30_000)
+    assert [second] = Pool.members(pool)
+    assert second != first
+  end
+
+  test "at min 0 a caller gives up at its deadline; the start goes on", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 0, max: 1)
+
+    started = now()
+    # Shorter than a JVM start (~0.6 s).
+    assert {:error, :no_ready_host} = call("greet", %{}, deadline_ms: 50)
+    assert now() - started < 1_000
+    assert %{waiting: 0} = Pool.summary(pool)
+    assert [%{status: :ready}] = all_ready(pool, 1)
+  end
+
+  test "at min 0 a start that fails tells every waiter at once", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 0, max: 1, spec: failing_spec(tmp_dir))
+
+    started = now()
+
+    results =
+      1..3
+      |> Task.async_stream(fn _ -> call("greet", %{}, deadline_ms: 20_000) end, timeout: 30_000)
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    assert results == List.duplicate({:error, :no_ready_host}, 3)
+    assert now() - started < 15_000
+    # One member for all three, left to retry until the idle sweep stops it.
+    assert [%{status: :unavailable}] = Pool.status(pool)
+  end
+
+  test "at min 0 a ready member is waited for and handed out", %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 0, max: 1)
+    assert {:ok, member, left} = Pool.ready_member("p", registry: @registry, deadline_ms: 30_000)
+    assert Pool.members(pool) == [member]
+    assert left > 0 and left < 30_000
+    assert {:error, :not_ready} = Pool.ready_member("q", registry: @registry, deadline_ms: 50)
+  end
+
+  test "at min 0 a checkout over HTTP waits for a member", %{tmp_dir: tmp_dir} do
+    spec =
+      HostSpec.spec(
+        native: @native,
+        root: @root,
+        routes: [@routes],
+        log_path: Path.join(tmp_dir, "host.log")
+      )
+      |> Map.put(:protocol, :http1)
+
+    pool = start_pool(tmp_dir, min: 0, max: 1, spec: spec)
+    assert {:ok, %{port: port, left_ms: left} = member} =
+             Pool.checkout("p", registry: @registry, deadline_ms: 30_000)
+
+    assert is_integer(port)
+    assert left > 0 and left < 30_000
+    assert Pool.members(pool) == [member.pid]
+    assert :ok = Pool.checkin(member)
   end
 
   test "a restart drains: the call in flight is answered first", %{tmp_dir: tmp_dir} do

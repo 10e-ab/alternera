@@ -37,6 +37,31 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
   The sweep does not wait for `Pool.rolling_restart/2`: the restart passes
   over a member that stopped meanwhile.
+
+  ## Start on demand
+
+  With `min: 0` no member starts at boot, and the last one stops once
+  idle. A caller that finds no ready member asks `await_ready/2`. It
+  waits only when a start is under way or due: no member runs (the
+  manager starts one), or one is starting or draining for a restart.
+  Members that are all down between crashes (`:down`, in their Host's
+  backoff) or `:unavailable` (a start that failed the Host's
+  `max_failures` times; the member stays and keeps retrying at its
+  longest backoff until the idle sweep stops it) are answered at once,
+  `{:error, :host_restarting}` or `{:error, :host_unavailable}`: a host in
+  an outage fails its calls fast rather than hold each for its whole
+  deadline. A caller that waits is answered when a member is ready
+  (`:ok`), when every member has become `:unavailable`, or at its own
+  deadline (`{:error, :timeout}`). While anyone waits the manager keeps
+  at least one member, so one start serves every waiter; a start after a
+  crash waits out the crash backoff as any other. The manager
+  is in the pool's registry under `{:manager, name}`, so a caller finds it
+  by the pool's name.
+
+  The members tell the manager when they become ready, unavailable or
+  reload (`Host`), and it keeps the last catalogue a member had:
+  `summary/1` and `catalogue/1` answer it while none runs, without
+  starting one.
   """
 
   use GenServer
@@ -69,11 +94,28 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   def add(manager), do: GenServer.call(manager, :add)
 
   @doc """
-  `%{running, min, max, idle_ms, members}`, each member `%{slot, pid,
-  idle_ms}` by slot, `idle_ms` the time since its last activity.
+  `%{running, min, max, idle_ms, waiting, catalogue, members}`, each
+  member `%{slot, pid, idle_ms}` by slot, `idle_ms` the time since its
+  last activity; `waiting` the callers waiting for a start, `catalogue`
+  the last a member had (nil before any was ready).
   """
   @spec summary(GenServer.server()) :: map()
   def summary(manager), do: GenServer.call(manager, :summary)
+
+  @doc "The last catalogue a member had, or nil before any was ready; starts nothing."
+  @spec catalogue(GenServer.server()) :: [map()] | nil
+  def catalogue(manager), do: GenServer.call(manager, :catalogue)
+
+  @doc """
+  Waits up to `timeout_ms` for a ready member, starting one when none is
+  running or starting (see the moduledoc): `:ok`, or `{:error, :timeout |
+  :host_restarting | :host_unavailable}`. `:ok` at once when a member is
+  ready already.
+  """
+  @spec await_ready(GenServer.server(), non_neg_integer()) ::
+          :ok | {:error, :timeout | :host_restarting | :host_unavailable}
+  def await_ready(manager, timeout_ms),
+    do: GenServer.call(manager, {:await_ready, timeout_ms}, timeout_ms + 1_000)
 
   @impl true
   def init(opts) do
@@ -92,8 +134,15 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       monitors: %{},
       retry: nil,
       retiring: nil,
-      crashes: []
+      crashes: [],
+      # Callers waiting for a ready member: ref => {from, timer, since}.
+      waiters: %{},
+      # Slots whose member said it is :unavailable, until it is ready.
+      unavailable: MapSet.new(),
+      catalogue: nil
     }
+
+    {:ok, _owner} = Registry.register(state.registry, {:manager, state.name}, nil)
 
     # With max == min there is never a member to stop.
     if state.max > state.min, do: schedule_sweep(state)
@@ -131,10 +180,32 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       min: state.min,
       max: state.max,
       idle_ms: state.idle_ms,
+      waiting: map_size(state.waiters),
+      catalogue: state.catalogue,
       members: members
     }
 
     {:reply, summary, state}
+  end
+
+  def handle_call(:catalogue, _from, state), do: {:reply, state.catalogue, state}
+
+  def handle_call({:await_ready, timeout_ms}, from, state) do
+    case readiness(state) do
+      :ready ->
+        {:reply, :ok, state}
+
+      {:error, _reason} = error ->
+        {:reply, error, state}
+
+      :wait ->
+        ref = make_ref()
+        timer = Process.send_after(self(), {:waited, ref}, timeout_ms)
+        state = %{state | waiters: Map.put(state.waiters, ref, {from, timer, now()})}
+        # A retry already due starts the member, after its backoff.
+        state = if state.retry, do: state, else: fill(state, :demand)
+        {:noreply, state}
+    end
   end
 
   def handle_call(:add, _from, state) do
@@ -155,7 +226,12 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
         {:noreply, state}
 
       {slot, monitors} ->
-        state = %{state | monitors: monitors, slots: Map.delete(state.slots, slot)}
+        state = %{
+          state
+          | monitors: monitors,
+            slots: Map.delete(state.slots, slot),
+            unavailable: MapSet.delete(state.unavailable, slot)
+        }
 
         cond do
           state.retiring == slot and reason in [:normal, :shutdown] ->
@@ -181,10 +257,101 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
   def handle_info(:retry, state), do: {:noreply, fill(%{state | retry: nil}, :replace)}
 
+  # From a member (`Host`); one that has left its slot since is ignored.
+  def handle_info({:member, slot, pid, event}, state) do
+    if Map.get(state.slots, slot) == pid,
+      do: {:noreply, member_event(state, slot, event)},
+      else: {:noreply, state}
+  end
+
+  def handle_info({:waited, ref}, state) do
+    case Map.pop(state.waiters, ref) do
+      {nil, _waiters} ->
+        {:noreply, state}
+
+      {{from, _timer, since}, waiters} ->
+        Logger.warning(
+          "Plugin host pool #{state.name}: a caller waited #{now() - since} ms for a member " <>
+            "to be ready and gave up; #{map_size(state.slots)} running, none ready"
+        )
+
+        GenServer.reply(from, {:error, :timeout})
+        {:noreply, %{state | waiters: waiters}}
+    end
+  end
+
   def handle_info(:sweep, state) do
     schedule_sweep(state)
     {:noreply, shrink(state)}
   end
+
+  defp member_event(state, slot, {:ready, catalogue}) do
+    state = %{
+      state
+      | catalogue: catalogue,
+        unavailable: MapSet.delete(state.unavailable, slot)
+    }
+
+    answer_waiters(state, :ok)
+  end
+
+  defp member_event(state, _slot, {:catalogue, catalogue}), do: %{state | catalogue: catalogue}
+
+  defp member_event(state, slot, :unavailable) do
+    state = %{state | unavailable: MapSet.put(state.unavailable, slot)}
+
+    if all_unavailable?(state) and state.waiters != %{} do
+      Logger.warning(
+        "Plugin host pool #{state.name}: no member could start; " <>
+          "#{map_size(state.waiters)} waiting caller(s) told it is unavailable"
+      )
+
+      answer_waiters(state, {:error, :host_unavailable})
+    else
+      state
+    end
+  end
+
+  defp answer_waiters(state, answer) do
+    Enum.each(state.waiters, fn {_ref, {from, timer, _since}} ->
+      Process.cancel_timer(timer)
+      GenServer.reply(from, answer)
+    end)
+
+    %{state | waiters: %{}}
+  end
+
+  # Whether a caller with no ready member should wait: only when a start
+  # is under way or due (none runs; one starts, or drains for a restart).
+  defp readiness(state) do
+    cond do
+      Registry.lookup(state.registry, {:pool, state.name}) != [] ->
+        :ready
+
+      state.slots == %{} ->
+        :wait
+
+      true ->
+        statuses = Enum.map(state.slots, fn {_slot, pid} -> member_status(pid) end)
+
+        cond do
+          Enum.any?(statuses, &(&1 in [:starting, :draining, :ready])) -> :wait
+          Enum.all?(statuses, &(&1 == :unavailable)) -> {:error, :host_unavailable}
+          true -> {:error, :host_restarting}
+        end
+    end
+  end
+
+  # A member that does not answer is passed over as gone: its :DOWN frees
+  # the slot.
+  defp member_status(pid) do
+    Host.status(pid).status
+  catch
+    :exit, _reason -> :gone
+  end
+
+  defp all_unavailable?(state),
+    do: state.slots != %{} and MapSet.size(state.unavailable) == map_size(state.slots)
 
   # Retires the longest idle member beyond `min` that has nothing in flight
   # and no activity for `idle_ms`, unless one is being retired already.
@@ -267,10 +434,15 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     schedule_retry(%{state | crashes: crashes}, delay)
   end
 
-  # Starts members until `min` run, or until a start fails (then tries
-  # again in @retry_ms).
+  # Starts members until `min` run, or one while callers wait and none
+  # runs (`await_ready/2`), or until a start fails (then tries again in
+  # @retry_ms).
   defp fill(state, why) do
-    if map_size(state.slots) < state.min do
+    running = map_size(state.slots)
+
+    if running < wanted(state) do
+      why = if running < state.min, do: why, else: :demand
+
       case start_member(state, why) do
         {:ok, state, _pid} -> fill(state, why)
         {:error, _reason} -> schedule_retry(state, @retry_ms)
@@ -280,11 +452,14 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     end
   end
 
+  defp wanted(%{waiters: waiters, min: min}) when waiters == %{}, do: min
+  defp wanted(%{min: min}), do: max(min, 1)
+
   defp start_member(state, why) do
     slot = Enum.find(1..state.max, &(not Map.has_key?(state.slots, &1)))
     :counters.put(state.counters, slot, 0)
     :atomics.put(state.last_use, slot, now())
-    spec = Supervisor.child_spec(state.member.(slot), restart: :temporary)
+    spec = Supervisor.child_spec(state.member.(slot, self()), restart: :temporary)
 
     case DynamicSupervisor.start_child(state.members, spec) do
       {:ok, pid} ->

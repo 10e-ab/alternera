@@ -683,12 +683,16 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     do: message
 
   defp describe_message(:not_ready), do: "The host is not ready."
+  defp describe_message(:host_unavailable), do: "The host could not start."
   defp describe_message(reason), do: "The host could not describe it: #{inspect(reason)}"
 
   defp reload_message({:reload_failed, message}, _noun), do: message
 
   defp reload_message(:not_reloadable, _noun),
     do: "This host's configuration does not allow a reload from the editor."
+
+  defp reload_message(:not_running, noun),
+    do: "The host is not running now: it reads its #{noun}s when it next starts."
 
   defp reload_message(reason, noun)
        when reason in [:host_starting, :host_restarting, :no_ready_host],

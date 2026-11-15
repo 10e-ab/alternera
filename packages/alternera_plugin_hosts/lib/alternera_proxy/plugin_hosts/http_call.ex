@@ -131,9 +131,18 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
          nil}
 
       PluginHosts.here?(kind, name) or forwarded? ->
-        name
-        |> Pool.checkout(registry: PluginHosts.pool_registry(kind))
-        |> call_member({kind, name, op}, input, body, context, deadline_ms, opts)
+        # A pool running no member starts one within the deadline
+        # (`Pool.checkout/2`); the call has what is left of it.
+        checkout =
+          Pool.checkout(name, registry: PluginHosts.pool_registry(kind), deadline_ms: deadline_ms)
+
+        left =
+          case checkout do
+            {:ok, %{left_ms: left}} -> left
+            {:error, _reason} -> deadline_ms
+          end
+
+        call_member(checkout, {kind, name, op}, input, body, context, left, opts)
 
       true ->
         forward({kind, name, op}, input, body, context, deadline_ms, opts)

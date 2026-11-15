@@ -72,13 +72,17 @@ defmodule AlterneraProxy.PluginHosts.Host do
   channel and starts a new process. A planned restart is not a failure.
 
   A Host in an `PluginHosts.Pool` gets `:pool`, `%{registry, key,
-  index, counters, last_use}`: while ready it is registered under `key` in the
+  index, counters, last_use, manager}`: while ready it is registered under `key` in the
   pool's registry, and it keeps its number of calls in flight in
   `counters` at `index`, so the pool picks a member with two ETS and
   counter reads and no message to any Host. With `last_use` (an
   `:atomics`) it also writes the time of its last activity, a call
   starting or ending, and the moment it became ready, at `index`: the
-  pool stops a member idle too long.
+  pool stops a member idle too long. With `manager` (a pid) it sends it
+  `{:member, index, self(), event}` when it becomes ready (`{:ready,
+  catalogue}`), when it becomes `:unavailable` and when a reload changes
+  its catalogue (`{:catalogue, ops}`): the pool answers callers waiting
+  for a member to start (`Pool.Manager.await_ready/2`).
 
   ## The HTTP call channel
 
@@ -817,6 +821,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
       case JSON.decode(payload) do
         {:ok, %{"ops" => ops}} when is_list(ops) ->
           Logger.info("Plugin host #{state.name}: reloaded, #{length(ops)} operation(s)")
+          notify(state.pool, {:catalogue, ops})
           {{:ok, ops}, %{state | catalogue: ops}}
 
         {:ok, %{"error" => %{"message" => message}}} when is_binary(message) ->
@@ -903,8 +908,10 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
     {status, delay} =
       if failures >= state.max_failures do
-        if state.status != :unavailable,
-          do: Logger.error("Plugin host #{state.name}: unavailable after #{failures} failures")
+        if state.status != :unavailable do
+          Logger.error("Plugin host #{state.name}: unavailable after #{failures} failures")
+          notify(state.pool, :unavailable)
+        end
 
         {:unavailable, state.backoff_max_ms}
       else
@@ -1011,6 +1018,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
     :ok = Cluster.join(Map.get(pool, :scope), name, self())
     # Becoming ready counts as activity: the idle time runs from here.
     touch(pool)
+    notify(pool, {:ready, state.catalogue})
     state
   end
 
@@ -1038,6 +1046,13 @@ defmodule AlterneraProxy.PluginHosts.Host do
     do: :atomics.put(last_use, index, System.monotonic_time(:millisecond))
 
   defp touch(_pool), do: :ok
+
+  # Tells the pool's manager (`Pool.Manager`) what it waits on to answer
+  # callers waiting for a start, and the catalogue it keeps while none runs.
+  defp notify(%{manager: manager, index: index}, event) when is_pid(manager),
+    do: send(manager, {:member, index, self(), event})
+
+  defp notify(_pool, _event), do: :ok
 
   defp unready_error(:starting), do: :host_starting
   defp unready_error(:down), do: :host_restarting

@@ -25,12 +25,19 @@ defmodule AlterneraProxy.PluginHosts do
         ]
 
   Each host is a pool of members (`PluginHosts.Pool`): `pool` says how
-  many, `min` (default 1, at least 1), `max` (default 4, from `min` to
-  64) and `idle_minutes` (default 10). For now the pool runs `min`
-  members: it grows past them only for a rolling restart of a lone member
-  (`Pool.rolling_restart/2`). A member beyond `min` with no call for
+  many, `min` (default 1, at least 0), `max` (default 4, from `min` and 1
+  to 64) and `idle_minutes` (default 10). For now the pool runs `min`
+  members, and goes past them only for a rolling restart of a lone member
+  (`Pool.rolling_restart/2`) or, at `min: 0`, to the one member a caller
+  waits for. A member beyond `min` with no call for
   `idle_minutes` is drained and stopped (`Pool.Manager`); `pool_status/2`
-  shows how many run and how long each has been idle. An entry that says `size`, or a `pool` outside those bounds, is
+  shows how many run and how long each has been idle. With `min: 0` the
+  host runs nothing until it is needed: a call, a check, a vocabulary or
+  a describe starts a member and waits for it within its deadline
+  ("Starting on demand" in `PluginHosts.Pool`), and the last member stops
+  after `idle_minutes` without a call. A catalogue starts one only before
+  any member was ever ready; after that it answers the last one.
+  `status/2`, `pool_status/2` and a reload start none. An entry that says `size`, or a `pool` outside those bounds, is
   logged at boot and is no host at all, like an unknown `protocol`. The kind builds the
   command from the rest of the entry (`c:PluginHosts.Kind.host_spec/1`).
   `protocol` says how calls reach the host, and so whether they are
@@ -211,13 +218,13 @@ defmodule AlterneraProxy.PluginHosts do
         "`pool` takes only #{inspect(Map.keys(@pool_defaults))}, not " <>
           inspect(Map.keys(pool) -- Map.keys(@pool_defaults))
 
-      not (is_integer(min) and min >= 1) ->
-        "`pool` min #{inspect(min)} is not an integer of at least 1"
+      not count?(min, 0) ->
+        "`pool` min #{inspect(min)} is not an integer of at least 0"
 
-      not (is_integer(max) and max >= min and max <= @pool_max) ->
-        "`pool` max #{inspect(max)} is not an integer from min (#{min}) to #{@pool_max}"
+      not (count?(max, max(min, 1)) and max <= @pool_max) ->
+        "`pool` max #{inspect(max)} is not an integer from min (#{min}) and 1 to #{@pool_max}"
 
-      not (is_integer(idle) and idle >= 1) ->
+      not count?(idle, 1) ->
         "`pool` idle_minutes #{inspect(idle)} is not an integer of at least 1"
 
       true ->
@@ -227,8 +234,14 @@ defmodule AlterneraProxy.PluginHosts do
 
   defp pool_problem(other), do: "`pool` #{inspect(other)} is not a map"
 
+  defp count?(value, least), do: is_integer(value) and value >= least
+
   @doc "A host entry's `pool`, its defaults filled in (`problem/1` said nil)."
-  @spec pool(map()) :: %{min: pos_integer(), max: pos_integer(), idle_minutes: pos_integer()}
+  @spec pool(map()) :: %{
+          min: non_neg_integer(),
+          max: pos_integer(),
+          idle_minutes: pos_integer()
+        }
   def pool(entry), do: Map.merge(@pool_defaults, Map.get(entry, :pool, %{}))
 
   @doc "The protocol of `kind`'s host `name` (see the moduledoc), or nil for no such host."
@@ -272,7 +285,11 @@ defmodule AlterneraProxy.PluginHosts do
   @doc """
   The operations `kind`'s host `name` serves, from a ready member's hello:
   `{:ok, [%{"name", "description", …}]}`, or `{:error, :not_found}` (no
-  such host is running) or `{:error, :not_ready}`.
+  such host is running) or `{:error, :not_ready}`. With no member ready it
+  answers the last catalogue a member had (`Pool.catalogue/1`), so the
+  step editor, which reads it as it renders, never waits on a restart; only
+  before any member was ever ready (`min: 0`, or a pool still booting) does
+  it wait up to 5 s for one, starting one when none runs.
   """
   def catalogue(kind, name) do
     if here?(kind, name),
@@ -282,15 +299,16 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc false
   def catalogue_here(kind, name) do
-    case Registry.lookup(registry(kind), {:pool_sup, name}) do
-      [{pool, _}] ->
-        case Enum.find(Pool.status(pool), &(&1.status == :ready)) do
-          %{catalogue: ops} -> {:ok, ops}
-          nil -> {:error, :not_ready}
-        end
-
-      [] ->
-        {:error, :not_found}
+    with [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
+         [] <- Registry.lookup(pool_registry(kind), {:pool, name}),
+         nil <- Pool.catalogue(pool),
+         {:ok, member, _left} <- member_within(kind, name, 5_000) do
+      {:ok, Host.status(member).catalogue}
+    else
+      [] -> {:error, :not_found}
+      [{member, _value} | _others] -> {:ok, Host.status(member).catalogue}
+      ops when is_list(ops) -> {:ok, ops}
+      {:error, _reason} = error -> error
     end
   catch
     :exit, reason ->
@@ -324,6 +342,8 @@ defmodule AlterneraProxy.PluginHosts do
   Reloads `kind`'s host `name` (see the moduledoc) on every node that
   runs it: in place on every member, or by a rolling restart. `{:ok, catalogue}`, or `{:error,
   reason}`: `:not_found`, `:not_reloadable` (its `reload` is off),
+  `:not_running` (no node runs a member of it, `min: 0`: none is started,
+  and the next one reads the files as it starts),
   `{:reload_failed, message}` (the host kept its old operations) or a
   member's error.
   """
@@ -350,9 +370,17 @@ defmodule AlterneraProxy.PluginHosts do
           {:error, {:reload_failed, "another node did not reload: #{inspect(reason)}"}}
       end)
 
+    # A node that runs no member reloaded nothing: the answer is the other
+    # nodes', or `:not_running` when none ran one.
     case here ++ there do
-      [] -> reload_here(kind, name)
-      results -> Enum.find(results, &match?({:error, _}, &1)) || hd(results)
+      [] ->
+        reload_here(kind, name)
+
+      results ->
+        case Enum.reject(results, &(&1 == {:error, :not_running})) do
+          [] -> {:error, :not_running}
+          ran -> Enum.find(ran, &match?({:error, _}, &1)) || hd(ran)
+        end
     end
   end
 
@@ -374,6 +402,11 @@ defmodule AlterneraProxy.PluginHosts do
         Logger.warning("#{kind.host_label()} plugin host #{name}: reload found no such host")
         {:error, :not_found}
 
+      {:error, :not_running} = error ->
+        Logger.info("#{kind.host_label()} plugin host #{name}: reload skipped, no member runs")
+
+        error
+
       {:error, reason} = error ->
         Logger.error(
           "#{kind.host_label()} plugin host #{name}: reload failed: #{inspect(reason)}"
@@ -383,11 +416,18 @@ defmodule AlterneraProxy.PluginHosts do
     end
   end
 
+  # With no member running there is nothing to reload, and none is
+  # started: the next one reads the files as it starts.
   defp reload_pool(kind, name, pool) do
-    if function_exported?(kind, :reloads_in_place?, 0) and kind.reloads_in_place?() do
-      Pool.reload(pool)
-    else
-      with :ok <- Pool.rolling_restart(pool), do: catalogue(kind, name)
+    cond do
+      Pool.members(pool) == [] ->
+        {:error, :not_running}
+
+      function_exported?(kind, :reloads_in_place?, 0) and kind.reloads_in_place?() ->
+        Pool.reload(pool)
+
+      true ->
+        with :ok <- Pool.rolling_restart(pool), do: catalogue(kind, name)
     end
   end
 
@@ -406,9 +446,11 @@ defmodule AlterneraProxy.PluginHosts do
   Has a ready member of `kind`'s host `name` check a document a step
   writes without defining it (`Host.check/3`): `{:ok, %{"routes",
   "inputs", "diagnostics"}}`, or `{:error, reason}`: `:not_accepted` (the
-  host takes no written documents), `:not_found`, `:not_ready` or the
-  member's error. `entry` is the route the step names, or nil. Options:
-  `:deadline_ms` (default 5000); `:values`, the tenant variables the text
+  host takes no written documents), `:not_found`, `:not_ready`,
+  `:host_unavailable` or the member's error. `entry` is the route the step
+  names, or nil. With no member ready it waits for one, starting one when
+  none runs (`min: 0`), within the deadline. Options: `:deadline_ms`
+  (default 5000, the wait included); `:values`, the tenant variables the text
   reads (`PluginHosts.Definition`), none by default, so each `{{…}}` is
   refused.
   """
@@ -450,19 +492,14 @@ defmodule AlterneraProxy.PluginHosts do
       |> then(&if(is_binary(entry), do: Map.put(&1, "entry", entry), else: &1))
 
     with {:written, true} <- {:written, written_routes?(kind, name)},
-         [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
-         {:ok, member} <- ready_member(pool) do
-      case Host.check(member, document,
-             deadline_ms: Keyword.get(opts, :deadline_ms, 5_000),
-             codec: codec
-           ) do
+         {:ok, member, left} <- member_within(kind, name, Keyword.get(opts, :deadline_ms, 5_000)) do
+      case Host.check(member, document, deadline_ms: left, codec: codec) do
         {:ok, %{"body" => %{"diagnostics" => _} = checked}} -> {:ok, checked}
         {:ok, other} -> {:error, {:bad_check_reply, other}}
         {:error, _reason} = error -> error
       end
     else
       {:written, false} -> {:error, :not_accepted}
-      [] -> {:error, :not_found}
       {:error, _reason} = error -> error
     end
   end
@@ -494,11 +531,8 @@ defmodule AlterneraProxy.PluginHosts do
   @doc false
   def vocabulary_here(kind, name, tenant_id, opts) do
     # The vocabulary names the host's disk beans and callable routes.
-    written_member(kind, name, tenant_id, opts, fn member, codec ->
-      case Host.vocabulary(member,
-             deadline_ms: Keyword.get(opts, :deadline_ms, 5_000),
-             codec: codec
-           ) do
+    written_member(kind, name, tenant_id, opts, 5_000, fn member, codec, left ->
+      case Host.vocabulary(member, deadline_ms: left, codec: codec) do
         {:ok, %{"body" => %{"types" => _} = vocabulary}} -> {:ok, vocabulary}
         {:ok, other} -> {:error, {:bad_vocabulary_reply, other}}
         {:error, _reason} = error -> error
@@ -506,12 +540,14 @@ defmodule AlterneraProxy.PluginHosts do
     end)
   end
 
-  # `fun.(member, codec)` on a ready member of `kind`'s host `name`, when
-  # the host takes written documents and lists the tenant: here, or, for a
-  # forwarded request, on this node's own entry. For what names the host's
-  # beans, routes or databases. `{:error, :not_allowed | :not_accepted |
-  # :not_found | :not_ready}` otherwise.
-  defp written_member(kind, name, tenant_id, opts, fun) do
+  # `fun.(member, codec, left_ms)` on a ready member of `kind`'s host
+  # `name`, when the host takes written documents and lists the tenant:
+  # here, or, for a forwarded request, on this node's own entry. For what
+  # names the host's beans, routes or databases. The wait for a member
+  # (`member_within/3`) comes out of `:deadline_ms` (default
+  # `default_ms`). `{:error, :not_allowed | :not_accepted | :not_found |
+  # :not_ready | :host_unavailable}` otherwise.
+  defp written_member(kind, name, tenant_id, opts, default_ms, fun) do
     codec = if protocol(kind, name) == :msgpack, do: :msgpack, else: :json
 
     allowed? =
@@ -521,14 +557,24 @@ defmodule AlterneraProxy.PluginHosts do
 
     with {:allowed, true} <- {:allowed, allowed?},
          {:written, true} <- {:written, written_routes?(kind, name)},
-         [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
-         {:ok, member} <- ready_member(pool) do
-      fun.(member, codec)
+         {:ok, member, left} <-
+           member_within(kind, name, Keyword.get(opts, :deadline_ms, default_ms)) do
+      fun.(member, codec, left)
     else
       {:allowed, false} -> {:error, :not_allowed}
       {:written, false} -> {:error, :not_accepted}
-      [] -> {:error, :not_found}
       {:error, _reason} = error -> error
+    end
+  end
+
+  # A ready member of `kind`'s host `name` on this node, waiting for one to
+  # start when none is ready (`Pool.ready_member/2`), and what is left of
+  # `deadline_ms` after the wait: `{:ok, member, left_ms}`, or `{:error,
+  # :not_found | :not_ready | :host_unavailable}`.
+  defp member_within(kind, name, deadline_ms) do
+    case Registry.lookup(registry(kind), {:pool_sup, name}) do
+      [_pool] -> Pool.ready_member(name, registry: pool_registry(kind), deadline_ms: deadline_ms)
+      [] -> {:error, :not_found}
     end
   end
 
@@ -572,11 +618,8 @@ defmodule AlterneraProxy.PluginHosts do
       |> Map.put("bean", bean)
 
     # A database's tables are the host's, as its beans are.
-    written_member(kind, name, tenant_id, opts, fn member, codec ->
-      case Host.describe(member, request,
-             deadline_ms: Keyword.get(opts, :deadline_ms, 11_000),
-             codec: codec
-           ) do
+    written_member(kind, name, tenant_id, opts, 11_000, fn member, codec, left ->
+      case Host.describe(member, request, deadline_ms: left, codec: codec) do
         {:ok, %{"body" => %{} = described}} -> {:ok, described}
         {:ok, other} -> {:error, {:bad_describe_reply, other}}
         {:error, _reason} = error -> error
@@ -594,28 +637,23 @@ defmodule AlterneraProxy.PluginHosts do
 
   defp names_only(_other), do: %{}
 
-  defp ready_member(pool) do
-    case Enum.find(Pool.members(pool), &match?(%{status: :ready}, Host.status(&1))) do
-      nil -> {:error, :not_ready}
-      member -> {:ok, member}
-    end
-  catch
-    :exit, reason ->
-      Logger.warning("Plugin host pool: no member answered its status: #{inspect(reason)}")
-      {:error, :not_ready}
-  end
-
   @doc "`kind`'s hosts the tenant may call that take written documents, by name."
   def written_names_for(kind, tenant_id),
     do: for(name <- names_for(kind, tenant_id), written_routes?(kind, name), do: name)
 
-  @doc "Every member's status of `kind`'s host `name` on this node, or `{:error, :not_found}`."
+  @doc """
+  Every member's status of `kind`'s host `name` on this node (none for a
+  pool that runs none: `min: 0`; it starts none), or `{:error,
+  :not_found}`.
+  """
   def status(kind, name), do: with_pool(kind, name, &Pool.status/1)
 
   @doc """
   `kind`'s host `name` on this node as a pool (`Pool.summary/1`): `{:ok,
-  %{running, min, max, idle_ms, members}}`, each member its status with
-  its `slot` and `idle_ms`; or `{:error, :not_found}`.
+  %{running, min, max, idle_ms, waiting, catalogue, members}}`, each
+  member its status with its `slot` and `idle_ms`, `catalogue` the last a
+  member had (so a pool running none still says what it serves); or
+  `{:error, :not_found}`. It starts no member.
   """
   def pool_status(kind, name), do: with_pool(kind, name, &Pool.summary/1)
 
