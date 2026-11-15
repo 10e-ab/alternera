@@ -751,20 +751,24 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   end
 
   # What a new settler is handed of the messages this runner still has:
-  # those running and those queued, each until its full hold ends.
+  # those running and those queued, each until its full hold ends. The old
+  # settler kept them held a short hold past its last extend, which is not
+  # known here, so each counts as held from now: one already lapsed fails
+  # its next extend, logged, and leaves the holds.
   defp hold_again(%{source: nil}), do: :ok
 
   defp hold_again(%{schedule: schedule, source: opened, settler: settler} = state) do
     if Consumer.beats?(schedule, opened.capabilities) do
       running = for {_ref, %{beats?: true} = entry} <- state.messages, do: entry
       queued = :queue.to_list(state.queued)
+      held_from = now()
 
       for %{handle: handle, received_at: at} <- running ++ queued do
         Settler.hold(
           settler,
           opened,
           [handle],
-          at,
+          held_from,
           Consumer.hold_until(schedule, opened.capabilities, at)
         )
       end

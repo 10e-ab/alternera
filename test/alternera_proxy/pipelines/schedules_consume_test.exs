@@ -1171,6 +1171,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
 
       assert_receive {:run, ^id, run}, 5_000
       old = runner_state(pid).settler
+      killed_at = System.monotonic_time(:millisecond)
       Process.exit(old, :kill)
 
       wait_until(fn ->
@@ -1179,6 +1180,11 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
         is_pid(settler) and settler != old and Process.alive?(settler) and
           Map.has_key?(:sys.get_state(settler).holds, "#{id}/1")
       end)
+
+      # Held a short hold from the takeover, not from the receipt, so a
+      # message received more than a short hold ago is extended, not dropped.
+      %{held_to: held_to} = :sys.get_state(runner_state(pid).settler).holds["#{id}/1"]
+      assert held_to >= killed_at + Settler.short_hold_ms()
 
       # The run settles through the new one.
       answer(run, 200)

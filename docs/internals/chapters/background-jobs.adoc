@@ -538,7 +538,9 @@ and the message comes back after its hold. A settler that crashes is
 logged, and the runner starts another at once under the same name (trying
 again for up to 100 ms while the registry still holds the old one's name)
 and hands it the holds of the messages it still has, running and queued
-(`hold_again/1`). A caller that finds no settler under the name looks
+(`hold_again/1`), each counted as held a short hold from the takeover,
+since the old settler's last extends are not known: one whose hold lapsed
+fails its next extend and leaves the holds. A caller that finds no settler under the name looks
 again every 50 ms for up to 1 000 ms before it answers `settle_failed`.
 
 The settler also keeps short holds alive. A source whose capabilities

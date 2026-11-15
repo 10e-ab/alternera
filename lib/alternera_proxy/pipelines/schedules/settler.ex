@@ -140,15 +140,16 @@ defmodule AlterneraProxy.Pipelines.Schedules.Settler do
   end
 
   @doc """
-  Keeps the holds of `handles`, received from `opened` at `received_at`
-  with the short hold, alive until `until` (both monotonic ms): the end of
-  the hold the messages would have had without a heartbeat.
+  Keeps the holds of `handles`, from `opened`, alive until `until`: the end
+  of the hold the messages would have had without a heartbeat. They are
+  held a short hold from `held_from`, their receipt, or for a settler that
+  takes over a crashed one's messages, the takeover (both monotonic ms).
   """
   @spec hold(pid(), Source.opened(), [term()], integer(), integer()) :: :ok
-  def hold(_settler, _opened, [], _received_at, _until), do: :ok
+  def hold(_settler, _opened, [], _held_from, _until), do: :ok
 
-  def hold(settler, opened, handles, received_at, until),
-    do: GenServer.cast(settler, {:hold, opened, handles, until, received_at})
+  def hold(settler, opened, handles, held_from, until),
+    do: GenServer.cast(settler, {:hold, opened, handles, until, held_from})
 
   @doc "Stops keeping the holds of `handles` alive: they lapse on their own."
   @spec forget(pid(), [term()]) :: :ok
@@ -203,9 +204,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Settler do
   end
 
   @impl true
-  def handle_cast({:hold, opened, handles, until, received_at}, state) do
+  def handle_cast({:hold, opened, handles, until, held_from}, state) do
     key = key(opened)
-    held_to = received_at + @short_hold_ms
+    held_to = held_from + @short_hold_ms
 
     holds =
       Enum.reduce(handles, state.holds, fn handle, holds ->
