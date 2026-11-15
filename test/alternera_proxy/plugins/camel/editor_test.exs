@@ -129,7 +129,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([])
     pipeline = create_pipeline(tenant, [])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "camel")
 
     assert has_element?(view, "##{@card}-no-hosts")
@@ -141,7 +141,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([host("erp"), host("crm"), host("other", Ecto.UUID.generate())])
     pipeline = create_pipeline(tenant, [])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "camel")
 
     refute has_element?(view, "##{@card}-no-hosts")
@@ -157,7 +157,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([host("erp")])
     pipeline = create_pipeline(tenant, [])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "camel")
 
     view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "erp"})
@@ -187,7 +187,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([host("erp")])
     pipeline = create_pipeline(tenant, [])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "camel")
     view |> element("##{@card}-input-add") |> render_click()
 
@@ -205,7 +205,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([host("erp")])
     pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "op"})])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view |> element("##{@card}-to-add") |> render_click()
     assert has_element?(view, "select[id$=-output] option[value=headers]")
 
@@ -222,7 +222,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       configure_hosts([host_on("web", :http2)])
       pipeline = create_pipeline(tenant, [external_step(%{"host" => "web", "route" => "op"})])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert view |> element("##{@card}-protocol") |> render() =~ "Protocol: HTTP/2"
       assert has_element?(view, "##{@card}-recording.alternera-pill-sky", "Recorded")
@@ -233,7 +233,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       configure_hosts([host_on("binary", :msgpack)])
       pipeline = create_pipeline(tenant, [])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "camel")
       view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "binary"})
 
@@ -248,7 +248,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       configure_hosts([host_on("web", :http2)])
       pipeline = create_pipeline(tenant, [])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "camel")
 
       refute has_element?(view, "##{@card}-protocol")
@@ -258,7 +258,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       gone =
         create_pipeline(tenant, [external_step(%{"host" => "gone", "route" => "x.y"})])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{gone.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{gone.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "##{@card}-host-unknown")
       refute has_element?(view, "##{@card}-protocol")
@@ -275,7 +275,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       pipeline =
         create_pipeline(tenant, [external_step(%{"host" => "binary", "route" => "op"})])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       tick_send_body(view, true)
 
       assert has_element?(view, "##{@card}-body-note", "does not serve HTTP")
@@ -296,7 +296,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     pipeline =
       create_pipeline(tenant, [external_step(%{"host" => "gone", "route" => "x.y"})])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-host option[value='gone'][selected]")
     assert has_element?(view, "##{@card}-host-unknown")
@@ -322,7 +322,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         })
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-input-0-value[placeholder^='Read from the']")
 
@@ -352,7 +352,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         })
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-input-0-as-field[aria-checked=true]")
     assert has_element?(view, "##{@card}-inputs-as-note")
 
@@ -385,7 +385,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         })
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view |> element("##{@card}-input-0-remove") |> render_click()
     save(view, pipeline)
 
@@ -408,7 +408,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([host("erp")])
     pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "op"})])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "##{@card}-send-body[checked]")
     refute has_element?(view, "##{@card}-loc-source")
     refute has_element?(view, "##{@card}-content-type")
@@ -453,7 +453,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         })
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-send-body[checked]")
     assert has_element?(view, "##{@card}-content-type[value='text/csv']")
 
@@ -477,7 +477,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     configure_hosts([host("erp")])
     pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "op"})])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     tick_send_body(view, true)
     type_into(view, "#{@card}-content-type", "csv")
     save(view, pipeline)
@@ -506,7 +506,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       configure_hosts([host("erp"), writing("scratch")])
       pipeline = create_pipeline(tenant, [])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "camel")
       refute has_element?(view, "##{@card}-route-source")
 
@@ -527,7 +527,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       configure_hosts([writing("scratch")])
       pipeline = create_pipeline(tenant, [])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "camel")
       view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "scratch"})
 
@@ -588,7 +588,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       pipeline =
         create_pipeline(tenant, [external_step(%{"host" => "scratch", "route" => "orders"})])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       route_source(view, "written")
       save(view, pipeline)
 
@@ -609,7 +609,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           external_step(%{"host" => "erp", "route" => "main", "definition" => definition})
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "##{@card}-definition-unavailable")
       assert view |> element("textarea##{@card}-definition-source") |> render() =~ "direct:main"
@@ -624,7 +624,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       configure_hosts([writing("scratch")])
       pipeline = create_pipeline(tenant, [external_step(%{"host" => "scratch", "route" => "a"})])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       route_source(view, "written")
       write_routes(view, "  ")
       save(view, pipeline)
@@ -648,7 +648,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           external_step(%{"host" => "erp", "route" => "main", "definition" => definition})
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       view |> element("##{@card}-definition") |> render_hook("written_routes_open", %{})
 
       assert_push_event(view, "written_routes:set", %{id: id, text: ^definition})
@@ -674,7 +674,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           })
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       render_async(view, 10_000)
 
       assert has_element?(
@@ -700,7 +700,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       Application.put_env(:alternera_plugin_command, :hosts, [writing("tools")])
       pipeline = create_pipeline(tenant, [])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "command")
       view |> element("##{@card}-host") |> render_change(%{"#{@card}-host" => "tools"})
 
@@ -764,7 +764,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       routes: routes
     } do
       pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       refute has_element?(view, "##{@card}-operation option[value='fresh']")
 
@@ -802,7 +802,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       # The reload below stands in for the host's own, which a file change
       # starts.
       pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "##{@card}-auto-reload", "Auto reload is on")
       refute has_element?(view, "##{@card}-reload")
@@ -845,7 +845,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           })
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view |> element("##{@card}-try-toggle") |> render_click()
       # A literal value is the sample; a template is not.
@@ -893,7 +893,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           })
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view |> element("##{@card}-try-toggle") |> render_click()
       assert has_element?(view, "label[for='#{@card}-try-0']", "Field")
@@ -915,7 +915,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           })
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view |> element("##{@card}-try-toggle") |> render_click()
       view |> element("##{@card}-try-run") |> render_click()
@@ -936,7 +936,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "select##{@card}-operation")
       assert has_element?(view, "##{@card}-listed-0[data-status='missing']", "name")
@@ -989,7 +989,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           })
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "##{@card}-input-0-listed", "Not read in the route's expressions")
       assert has_element?(view, "##{@card}-input-1-listed", "The route reads it as a header.")
@@ -1012,7 +1012,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
           })
         ])
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "##{@card}-listed-0[data-status='body']", "In the body")
       refute has_element?(view, "##{@card}-listed-0-add")
@@ -1041,7 +1041,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         })
 
       pipeline = create_pipeline(tenant, [step])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       id = "#{@card}-definition"
 
       view |> element("##{id}") |> render_hook("written_routes_open", %{})
@@ -1089,7 +1089,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       """
 
       pipeline = create_pipeline(tenant, [written_step(document, %{})])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       id = "#{@card}-definition"
 
       view |> element("##{id}") |> render_hook("written_routes_open", %{})
@@ -1151,7 +1151,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       """
 
       pipeline = create_pipeline(tenant, [written_step(document)])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       render_async(view, 30_000)
 
       id = "#{@card}-definition"
@@ -1208,7 +1208,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       """
 
       pipeline = create_pipeline(tenant, [written_step(document)])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       render_async(view, 30_000)
 
       assert has_element?(view, "##{@card}-definition-check[data-outcome='ok']")
@@ -1309,7 +1309,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       """
 
       pipeline = create_pipeline(tenant, [written_step(document, %{})])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       id = "#{@card}-definition"
 
       view |> element("##{id}") |> render_hook("written_routes_open", %{})
@@ -1364,7 +1364,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       """
 
       pipeline = create_pipeline(tenant, [written_step(document, %{})])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       id = "#{@card}-definition"
 
       # The test log level is `:none`: let the step editor's warnings through.
