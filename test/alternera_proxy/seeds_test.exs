@@ -13,7 +13,7 @@ defmodule AlterneraProxy.SeedsTest do
 
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Accounts.{Tenant, TenantSlug}
   alias AlterneraProxy.Partition.Naming
   alias AlterneraProxy.Repo
   alias AlterneraProxy.Seeds
@@ -112,7 +112,12 @@ defmodule AlterneraProxy.SeedsTest do
 
       # As the multitenancy data migration created it until 2026-09-26, and as
       # a fire-and-forget seeding left it: a bare row, no action hooks.
-      bare = Ash.Seed.seed!(Tenant, %{name: Seeds.default_tenant_name()})
+      bare =
+        Ash.Seed.seed!(Tenant, %{
+          name: Seeds.default_tenant_name(),
+          slug: TenantSlug.derive(Seeds.default_tenant_name())
+        })
+
       %{bare: bare}
     end
 

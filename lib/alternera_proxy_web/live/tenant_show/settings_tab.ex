@@ -268,6 +268,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:can_edit_slug, can_edit_slug?(current_user))
       |> assign(:leave_to, assigns[:leave_to])
       |> assign(:lapsed_gates, lapsed_gates(tenant))
       |> assign(:masking_access, masking_access?())
@@ -765,7 +766,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
       {:error, "This feature requires a PRO license"}
     else
-      update_params = build_section_update_params(section, form_data)
+      update_params =
+        section |> build_section_update_params(form_data) |> drop_unchanged_slug(tenant)
 
       case Tenant.update(tenant, update_params, actor: current_user) do
         {:ok, updated_tenant} ->
@@ -782,6 +784,19 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       end
     end
   end
+
+  # The slug is the installation's: the tenant's update policy lets only a
+  # licensed super admin change it (`Policies.SuperAdminCheck`), so anyone
+  # else sees the field read-only.
+  defp can_edit_slug?(user) do
+    Map.get(user, :is_super_admin) == true and
+      AlterneraProxy.Licensing.feature_enabled?(:super_admin_bypass)
+  end
+
+  # A slug the form did not change is not sent, so a save by a tenant admin
+  # never names the attribute the policy keeps to super admins.
+  defp drop_unchanged_slug(%{slug: slug} = params, %{slug: slug}), do: Map.delete(params, :slug)
+  defp drop_unchanged_slug(params, _tenant), do: params
 
   defp save_message(_saved, errors) when errors == %{}, do: {:success, "Settings saved"}
 
@@ -919,7 +934,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp join_lines(values), do: Enum.join(values || [], "\n")
 
   defp build_section_form_data("basic", tenant, _defaults) do
-    %{"name" => tenant.name}
+    %{"name" => tenant.name, "slug" => tenant.slug}
   end
 
   defp build_section_form_data("masking", tenant, _defaults) do
@@ -1150,7 +1165,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     end
   end
 
-  defp build_section_update_params("basic", params), do: %{name: params["name"]}
+  defp build_section_update_params("basic", params),
+    do: %{name: params["name"], slug: params["slug"]}
 
   # Whether search may match masked values belongs to the masking_access
   # gate. Without it the switch is disabled, and a disabled input submits

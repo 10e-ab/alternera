@@ -51,6 +51,30 @@
           class="alternera-input w-full"
         />
       </.setting_row>
+      <.setting_row field="slug" changed={@changed} label="Slug" for="tenant-settings-slug">
+        <input
+          type="text"
+          id="tenant-settings-slug"
+          name="form[slug]"
+          value={@form_data["slug"]}
+          readonly={!@can_edit_slug}
+          required
+          pattern="[a-z0-9][a-z0-9\-]{0,62}"
+          maxlength="63"
+          spellcheck="false"
+          autocomplete="off"
+          class="alternera-input w-full font-mono"
+        />
+        <:help>
+          How the installation's config names this tenant. Lower-case letters, digits and dashes.
+          <span :if={!@can_edit_slug}>Only a super admin changes it.</span>
+        </:help>
+        <:more>
+          The tenant's id differs between installations and its name is free text, so config
+          files name a tenant by its slug. A new tenant's slug comes from its name. Changing it
+          breaks every config that names the old one until that config is changed too.
+        </:more>
+      </.setting_row>
       <div>
         <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
           Tenant ID

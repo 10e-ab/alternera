@@ -63,6 +63,7 @@ defmodule SetupHelper do
         Ash.Seed.seed!(Tenant, %{
           id: id,
           name: name,
+          slug: free_slug(name),
           ignored_hosts: [],
           mask_headers: [],
           mask_query_params: [],
@@ -77,6 +78,17 @@ defmodule SetupHelper do
           allowed_outbound_protocols: allowed_outbound
         })
     end
+  end
+
+  # A bare seeded row skips the create action's slug derivation, so the
+  # slug is chosen here: the name's, with a suffix when another tenant has it.
+  defp free_slug(name) do
+    alias AlterneraProxy.Accounts.TenantSlug
+    require Ash.Query
+
+    TenantSlug.available(TenantSlug.derive(name), fn slug ->
+      Tenant |> Ash.Query.filter(slug == ^slug) |> Ash.exists?(authorize?: false)
+    end)
   end
 
   def get_or_create_proxy_user(id, tenant_id, display_name) do
