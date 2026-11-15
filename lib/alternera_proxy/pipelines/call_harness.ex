@@ -150,13 +150,20 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   The caller of `prepared` that a consume schedule's run uses
   (`Pipelines.Schedules.MessageRun`): `scheduled_caller/3`'s, whose stored
   `templates` resolve in the run's exchange, with `message` passed over
-  them as the call input `message`.
+  them as the call input `message`. The caller carries `consumed`, the
+  message's `message_id` and `receive_count`, which the run's rows are
+  marked with (`Engine.build_execution_records/4`), so Executions shows
+  them.
   """
   @spec message_caller(map(), %{String.t() => String.t()}, map(), keyword()) :: map()
   def message_caller(prepared, templates, message, opts) when is_map(message) do
     prepared
     |> scheduled_caller(templates, opts)
     |> with_callee(prepared, %{"message" => message})
+    |> Map.put(:consumed, %{
+      message_id: Map.get(message, "id"),
+      receive_count: Map.get(message, "receive_count")
+    })
   end
 
   # The marked run is a row of the holding pipeline, so it carries that

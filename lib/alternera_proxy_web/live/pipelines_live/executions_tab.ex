@@ -1162,6 +1162,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       :reductions,
       :success,
       :error_message,
+      :status_code,
       :caller_key,
       :caller_name,
       :usage_plan_id,

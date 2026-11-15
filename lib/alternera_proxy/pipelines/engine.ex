@@ -1251,11 +1251,15 @@ defmodule AlterneraProxy.Pipelines.Engine do
           # record, a compiled one carries the revision it was compiled at
           # (nil in a version compiled before revisions).
           pipeline_revision: Map.get(pipeline, :revision),
-          summary: %{
-            summary
-            | steps: Enum.map(outcomes, &StepOutcomes.summary/1),
-              pipeline_order: index
-          },
+          summary:
+            with_consumed(
+              %{
+                summary
+                | steps: Enum.map(outcomes, &StepOutcomes.summary/1),
+                  pipeline_order: index
+              },
+              pipeline
+            ),
           success: is_nil(failure) and is_nil(ended),
           error_message: error_message(ended, failure)
       })
@@ -1269,6 +1273,13 @@ defmodule AlterneraProxy.Pipelines.Engine do
     do: Map.put(execution_data, :async_by, async_by)
 
   defp with_async_by(execution_data, _pipeline), do: execution_data
+
+  # A consume schedule's run of one message (`CallHarness.message_caller/4`):
+  # its rows say which message it was (`PipelineExecution.consumed/1`).
+  defp with_consumed(summary, %{consumed: %{} = consumed}),
+    do: Map.put(summary, :consumed, consumed)
+
+  defp with_consumed(summary, _pipeline), do: summary
 
   defp answered_by(%{status: :respond} = stop),
     do: %{pipeline_id: stop.handled_by || stop.pipeline_id, step_id: stop.step_id}

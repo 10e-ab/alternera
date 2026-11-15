@@ -2989,8 +2989,9 @@ for an inline callee only; `CallHarness.async_caller/3` carries it on
 the caller, and `Engine` copies it into the harness's `execution_data`.
 `Engine.build_execution_records/4` then drops the harness's own row
 (`CalledExecutions.async_harness?/1`), and `CalledExecutions.row/2`
-marks the row of the harness's call (its `CallHarness.step_id/0` step)
-`async_by` instead of `called_by`, without the harness's `answered_by`
+marks the row of the harness's call (its `CallHarness.step_id/0` step
+among the harness's own top-level steps, not a called pipeline's step of
+that id) `async_by` instead of `called_by`, without the harness's `answered_by`
 (its Respond step answered the run's request, not the scope's steps), so
 the run is the run exchange's matched row and the scope's steps are not
 doubled. A failed run is marked the same way: a Call step whose callee

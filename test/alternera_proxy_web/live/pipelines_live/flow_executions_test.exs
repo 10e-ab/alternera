@@ -254,6 +254,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     assert flow(view).executions.picked == starting.id
   end
 
+  test "a consumed message's run is marked, with its message and the verdict of its status",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    plain = record(tenant, pipeline, exchange(tenant, "/plain", 200))
+
+    acked =
+      record(tenant, pipeline, exchange(tenant, "/acked", 200), %{
+        summary: %{
+          "steps" => [@step],
+          "consumed" => %{"message_id" => "m-acked", "receive_count" => 1}
+        }
+      })
+
+    rejected =
+      record(tenant, pipeline, exchange(tenant, "/rejected", 422), %{
+        summary: %{
+          "steps" => [@step],
+          "consumed" => %{"message_id" => "m-rejected", "receive_count" => 3}
+        }
+      })
+
+    view = executions(conn, pipeline)
+
+    assert has_element?(view, "#pipeline-flow-execution-#{acked.id}", "message")
+    refute has_element?(view, "#pipeline-flow-execution-#{plain.id} .alternera-pill-teal")
+
+    pick(view, acked)
+    assert has_element?(view, "#pipeline-flow-execution-consumed", "m-acked")
+    assert has_element?(view, "#pipeline-flow-execution-verdict[data-verdict=ack]", "Acked")
+
+    pick(view, rejected)
+    assert has_element?(view, "#pipeline-flow-execution-consumed", "delivery 3")
+    assert has_element?(view, "#pipeline-flow-execution-verdict[data-verdict=reject]", "Rejected")
+  end
+
   test "a click previews the exchange, which stays the preview in Configuration",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     first = exchange(tenant, "/first")

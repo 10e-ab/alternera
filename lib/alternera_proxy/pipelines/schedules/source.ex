@@ -85,6 +85,53 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
     end
   end
 
+  @doc """
+  The sources a schedule may pick, as `{plugin id, name}` sorted by name:
+  every installed plugin this installation may use that offers one
+  (`Contract.of/1`).
+  """
+  @spec available() :: [{String.t(), String.t()}]
+  def available do
+    test_sources = Map.values(Application.get_env(:alternera_proxy, :schedule_test_sources, %{}))
+
+    for plugin <- Enum.uniq(test_sources ++ PluginRegistry.available()),
+        match?({:ok, _module}, Contract.of(plugin)),
+        meta = plugin.__plugin__() do
+      {meta.id, meta.name}
+    end
+    |> Enum.sort_by(fn {_id, name} -> String.downcase(name) end)
+  end
+
+  @doc """
+  The settings `plugin_id`'s source takes, as its `source_schema/0` describes
+  them, or `{:error, message}`, logged when the source raises, when no
+  installed plugin offers that source.
+  """
+  @spec schema(term()) :: {:ok, [map()]} | {:error, String.t()}
+  def schema(plugin_id) do
+    with {:ok, _plugin, module} <- fetch(plugin_id) do
+      case module.source_schema() do
+        fields when is_list(fields) ->
+          {:ok, fields}
+
+        other ->
+          Logger.error(
+            "[Schedules.Source] #{inspect(module)}.source_schema/0 answered #{inspect(other)}"
+          )
+
+          {:error, "the source describes no settings"}
+      end
+    end
+  rescue
+    error ->
+      Logger.error(
+        "[Schedules.Source] The settings of source #{inspect(plugin_id)} could not be read: " <>
+          Exception.message(error)
+      )
+
+      {:error, "the source describes no settings"}
+  end
+
   # A test names source plugins that are not installed under
   # `:schedule_test_sources` (`config/test.exs`); nothing else sets it.
   defp plugin(plugin_id) do

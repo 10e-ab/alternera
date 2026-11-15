@@ -34,6 +34,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
   alias AlterneraProxy.Plugin.Provisional.Source
 
   @type t :: :ack | {:retry, non_neg_integer()} | :reject
+  @type kind :: :ack | :retry | :reject
 
   # What the receipt-to-run gap and a source's rounding to its own unit
   # may add to a message's hold.
@@ -47,16 +48,29 @@ defmodule AlterneraProxy.Pipelines.Schedules.Verdict do
   `retry_base_ms` and `retry_max_ms`, under a source of `capabilities`.
   """
   @spec of(map(), map(), Source.capabilities()) :: t()
-  def of(%{status: status}, _schedule, _capabilities) when status in 200..299, do: :ack
-
   # Every delivery of it would fail the same way (`MessageRun`).
   def of(%{unfit: true}, _schedule, _capabilities), do: :reject
 
-  def of(%{status: status}, _schedule, _capabilities)
-      when status in 400..499 and status not in [401, 403, 408, 429],
+  def of(%{status: status} = run, schedule, capabilities) do
+    case kind(status) do
+      :retry -> {:retry, delay(run, schedule, capabilities)}
+      kind -> kind
+    end
+  end
+
+  @doc """
+  The verdict a run that answered `status` (nil when none came) gets,
+  without its delay: the rule of the table in the moduledoc. Executions
+  shows a consumed message's verdict from its recorded status with it.
+  """
+  @spec kind(integer() | nil) :: kind()
+  def kind(status) when is_integer(status) and status in 200..299, do: :ack
+
+  def kind(status)
+      when is_integer(status) and status in 400..499 and status not in [401, 403, 408, 429],
       do: :reject
 
-  def of(run, schedule, capabilities), do: {:retry, delay(run, schedule, capabilities)}
+  def kind(_status), do: :retry
 
   @doc """
   The delay before a message `run` ran comes back, in ms: the answer's

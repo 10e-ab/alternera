@@ -17,7 +17,9 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   import AlterneraProxyWeb.Components.FilterActions,
     only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
 
-  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_pagination: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents,
+    only: [alternera_pagination: 1, alternera_detail_list: 1]
+
   import AlterneraProxyWeb.AlterneraButton
   import AlterneraProxyWeb.Components.ExecutionModeBadge
   import AlterneraProxyWeb.Components.AlterneraDetailsView
@@ -35,6 +37,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Pipelines.Schedules.Verdict
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Plugin.Location
@@ -377,6 +380,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               class="alternera-pill alternera-pill-indigo flex-shrink-0"
             >
               async run
+            </span>
+            <span
+              :if={PipelineExecution.consumed(execution)}
+              id={"pipeline-execution-message-#{execution.id}"}
+              title={consumed_title(execution)}
+              class="alternera-pill alternera-pill-teal flex-shrink-0"
+            >
+              message
             </span>
           </div>
         </:col>
@@ -1013,6 +1024,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           />
         </div>
         <div class="min-w-0 space-y-6">
+          <.consumed_message
+            :if={PipelineExecution.consumed(@execution)}
+            execution={@execution}
+          />
           <.steps_section execution={@execution} return_to={@return_to} />
           <ExchangeChanges.changes
             :if={@changes}
@@ -1025,6 +1040,80 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     </div>
     """
   end
+
+  # A consume schedule's run of one message (`PipelineExecution.consumed/1`).
+  defp consumed_title(execution) do
+    %{message_id: id, receive_count: count} = PipelineExecution.consumed(execution)
+    "The run of message #{id || "?"}" <> delivery_text(count)
+  end
+
+  defp delivery_text(count) when is_integer(count), do: ", delivery #{count}"
+  defp delivery_text(_count), do: ""
+
+  attr :execution, :map, required: true
+
+  # The message a consume schedule's run took and the verdict its recorded
+  # status gives (`Schedules.Verdict.kind/1`, the rule the runner settles
+  # by). Rendered inside a stream row: literal pills, not <.alternera_badge>.
+  defp consumed_message(assigns) do
+    consumed = PipelineExecution.consumed(assigns.execution)
+    status = Map.get(assigns.execution, :status_code)
+
+    assigns =
+      assign(assigns,
+        consumed: consumed,
+        status: status,
+        verdict: Verdict.kind(status)
+      )
+
+    ~H"""
+    <div id={"pipeline-execution-consumed-#{@execution.id}"} class="space-y-2">
+      <h2 class="font-semibold text-gray-900 dark:text-white border-b pb-2">Message</h2>
+      <.alternera_detail_list layout="rows" size="xs">
+        <:item label="Message id" class="font-mono break-all">{@consumed.message_id}</:item>
+        <:item :if={is_integer(@consumed.receive_count)} label="Delivery">
+          {@consumed.receive_count}
+        </:item>
+        <:item label="Verdict">
+          <span
+            id={"pipeline-execution-verdict-#{@execution.id}"}
+            data-verdict={@verdict}
+            class={["alternera-pill", verdict_class(@verdict)]}
+          >
+            {verdict_text(@verdict)}
+          </span>
+          <span class="ml-1 text-gray-500 dark:text-gray-300">
+            {verdict_reason(@verdict, @status)}
+          </span>
+        </:item>
+      </.alternera_detail_list>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        The verdict follows from the recorded status. The schedule's last runs say how long a retried message waits and whether the queue took the verdict.
+      </p>
+    </div>
+    """
+  end
+
+  defp verdict_class(verdict), do: "alternera-pill-" <> verdict_colour(verdict)
+
+  @doc """
+  The badge colour of a consumed message's verdict (`Verdict.kind/1`),
+  shared with the flow's executions list: sky for an ack, orange for a
+  reject, amber for a retry, always beside `verdict_text/1`.
+  """
+  @spec verdict_colour(Verdict.kind()) :: String.t()
+  def verdict_colour(:ack), do: "sky"
+  def verdict_colour(:retry), do: "amber"
+  def verdict_colour(:reject), do: "orange"
+
+  @doc "A consumed message's verdict in words (`Verdict.kind/1`)."
+  @spec verdict_text(Verdict.kind()) :: String.t()
+  def verdict_text(:ack), do: "Acked"
+  def verdict_text(:retry), do: "Retried"
+  def verdict_text(:reject), do: "Rejected"
+
+  defp verdict_reason(_verdict, nil), do: "no answer"
+  defp verdict_reason(_verdict, status), do: "status #{status}"
 
   # An inline Async scope's run (`PipelineExecution.async_by/1`): the step
   # whose run it is and the exchange that started it.

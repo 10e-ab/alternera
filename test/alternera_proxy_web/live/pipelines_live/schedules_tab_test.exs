@@ -20,6 +20,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
   alias AlterneraProxy.Pipelines.ScheduleState
+  alias AlterneraProxy.Repo
   alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
   alias AlterneraProxyWeb.Workbench.ScheduleItem
   alias AlterneraProxyWeb.WorkbenchLive
@@ -521,15 +522,78 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert updated.timeout_ms == 30_000
     end
 
-    test "a consume schedule opens with a callout, and a save keeps its source", ctx do
-      schedule = consumer!(ctx, %{name: "consume-me", placement: :spread, max_parallel: 3})
+    test "creates a consume schedule from the editor, and reopens it with every value", ctx do
+      worker = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Order worker", private: true})
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
+
+      refute has_element?(view, "#p0-schedule-source-section")
+      view |> element("#p0-schedule-mode-consume") |> render_click()
+
+      assert has_element?(view, "#p0-schedule-source-section")
+      assert has_element?(view, "#p0-schedule-source option[value=memory_queue]", "Memory queue")
+      refute has_element?(view, "#p0-schedule-source-settings")
+      refute has_element?(view, "#p0-schedule-overlap")
+      assert has_element?(view, "label[for=p0-schedule-max-parallel]", "Messages at once")
+      assert has_element?(view, "label[for=p0-schedule-backoff-base]", "Poll pause base")
+      assert has_element?(view, "label[for=p0-schedule-retry-base]", "Retry base")
+
+      change(view, %{"source" => "memory_queue"})
+
+      # The source's own fields, drawn from its schema.
+      assert has_element?(view, "label[for=p0-schedule-source-setting-queue]", "queue")
+      assert has_element?(view, "#p0-schedule-source-setting-queue-help", "in-memory queue")
+      assert has_element?(view, "input#p0-schedule-source-setting-max_hold_ms[type=number]")
+
+      change(view, %{
+        "name" => "orders-in",
+        "pipeline_name" => worker.name,
+        "proxy_user_name" => ctx.proxy_user.username,
+        "max_parallel" => "4",
+        "source_settings" => %{"queue" => "orders", "max_hold_ms" => "120000"},
+        "retry_base_ms" => "2000",
+        "retry_max_ms" => "60000",
+        "backoff_base_ms" => "1500"
+      })
+
+      view |> element("#wb-schedule-save") |> render_click()
+
+      [created] =
+        Schedule |> Ash.Query.filter(name == "orders-in") |> Ash.read!(authorize?: false)
+
+      assert created.mode == :consume
+      assert created.source == "memory_queue"
+      assert created.source_settings == %{"queue" => "orders", "max_hold_ms" => 120_000}
+      assert created.retry_base_ms == 2000
+      assert created.retry_max_ms == 60_000
+      assert created.backoff_base_ms == 1500
+      assert created.max_parallel == 4
+
+      reopened = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, created.id))
+
+      assert has_element?(reopened, "#p0-schedule-mode-consume[aria-checked=true]")
+      assert has_element?(reopened, "#p0-schedule-source option[value=memory_queue][selected]")
+      assert has_element?(reopened, "#p0-schedule-source-setting-queue[value=orders]")
+      assert has_element?(reopened, "#p0-schedule-source-setting-max_hold_ms[value='120000']")
+      assert has_element?(reopened, "#p0-schedule-retry-base[value='2000']")
+      assert has_element?(reopened, "#p0-schedule-retry-max[value='60000']")
+      refute has_element?(reopened, "#wb-schedule-unsaved")
+    end
+
+    test "a consume schedule's save keeps its source and settings", ctx do
+      schedule =
+        consumer!(ctx, %{
+          name: "consume-me",
+          placement: :spread,
+          max_parallel: 3,
+          source_settings: %{"queue" => "orders", "max_hold_ms" => 600_000},
+          retry_base_ms: 7000
+        })
+
       view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
 
-      assert has_element?(view, "#p0-schedule-consume", "Memory queue")
-      refute has_element?(view, "#p0-schedule-mode")
+      assert has_element?(view, "#p0-schedule-mode-consume[aria-checked=true]")
       refute has_element?(view, "#p0-schedule-interval")
       assert has_element?(view, "#p0-schedule-placement")
-      assert has_element?(view, "label[for=p0-schedule-max-parallel]", "Messages at once")
       assert has_element?(view, "label[for=p0-schedule-idle-delay]", "Wait after an empty poll")
 
       change(view, %{"name" => "consume-renamed"})
@@ -539,27 +603,66 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert updated.name == "consume-renamed"
       assert updated.mode == :consume
       assert updated.source == "memory_queue"
-      assert updated.source_settings == %{"queue" => "orders"}
+      assert updated.source_settings == %{"queue" => "orders", "max_hold_ms" => 600_000}
       assert updated.placement == :spread
       assert updated.max_parallel == 3
-      assert updated.retry_base_ms == schedule.retry_base_ms
+      assert updated.retry_base_ms == 7000
       assert updated.retry_max_ms == schedule.retry_max_ms
     end
 
-    test "a new schedule offers no consume mode", ctx do
+    test "a consumer switched to another mode saves without its source", ctx do
+      schedule = consumer!(ctx, %{name: "was-consumer"})
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      view |> element("#p0-schedule-mode-continuous") |> render_click()
+      refute has_element?(view, "#p0-schedule-source-section")
+      view |> element("#wb-schedule-save") |> render_click()
+
+      updated = reload(schedule)
+      assert updated.mode == :continuous
+      assert updated.source == nil
+      assert updated.source_settings == %{}
+    end
+
+    test "a consume schedule without a source, or with settings it refuses, says so", ctx do
+      raise_module_level(ScheduleItem, :none)
+      worker = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Order worker", private: true})
       view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, :new))
 
-      assert has_element?(view, "#p0-schedule-mode-continuous")
-      refute has_element?(view, "#p0-schedule-mode-consume")
-      refute has_element?(view, "#p0-schedule-consume")
+      view |> element("#p0-schedule-mode-consume") |> render_click()
 
-      # A posted mode the form does not offer is ignored, not taken.
-      view
-      |> element("#p0-schedule-form")
-      |> render_change(%{"schedule_form" => %{"mode" => "consume"}})
+      change(view, %{
+        "name" => "no-source",
+        "pipeline_name" => worker.name,
+        "proxy_user_name" => ctx.proxy_user.username
+      })
 
-      assert has_element?(view, "#p0-schedule-mode-continuous")
-      refute has_element?(view, "#p0-schedule-consume")
+      view |> element("#wb-schedule-save") |> render_click()
+      assert has_element?(view, "#p0-schedule-source ~ p", "needs a source")
+
+      change(view, %{"source" => "memory_queue"})
+      change(view, %{"source_settings" => %{"queue" => "orders", "max_hold_ms" => "soon"}})
+      view |> element("#wb-schedule-save") |> render_click()
+
+      assert has_element?(view, "#p0-schedule-source-settings-error", "Memory queue")
+
+      assert [] =
+               Schedule |> Ash.Query.filter(name == "no-source") |> Ash.read!(authorize?: false)
+    end
+
+    test "a source no plugin offers any more is kept, with a warning", ctx do
+      schedule = consumer!(ctx, %{name: "orphan"})
+
+      Repo.query!(
+        "UPDATE pipeline_schedules SET source = 'gone_queue', source_settings = $2 WHERE id = $1",
+        [Ecto.UUID.dump!(schedule.id), %{"queue" => "x"}]
+      )
+
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      assert has_element?(view, "#p0-schedule-source-missing", "gone_queue")
+      assert has_element?(view, "#p0-schedule-source option[value=gone_queue][selected]")
+      refute has_element?(view, "#p0-schedule-source-settings")
     end
 
     test "a new schedule's zone is the user's, picked from the settings' list", ctx do

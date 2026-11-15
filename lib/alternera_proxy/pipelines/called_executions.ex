@@ -155,11 +155,14 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
 
   # The calls under `steps`, grouped by the calling step of the pipeline
   # that made them, in the order the steps ran, the
-  # key `{caller_id, step_path, step_id, callee_id}`: `[{key, calling, [entry]}]`,
-  # `calling` the caller's step entry.
+  # key `{caller_id, step_path, step_id, callee_id, harness?}`:
+  # `[{key, calling, [entry]}]`, `calling` the caller's step entry and
+  # `harness?` whether the call is the harness's own (`CallHarness`), made
+  # by its step in the row's top-level steps rather than by a step of the
+  # same id in a called pipeline.
   defp groups(steps, caller_id) do
     steps
-    |> collect(caller_id, nil, {[], 0})
+    |> collect(caller_id, nil, true, {[], 0})
     |> elem(0)
     |> Enum.reverse()
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -171,19 +174,22 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
 
   # Walks `steps` of pipeline `caller_id`; `calling` is the caller's step
   # the walk is under (a For each's iterations, a Script's calls), nil at
-  # the top. Returns `{[{key, %{entry, calling, order}}], count}`, newest
-  # first, `count` the next `order`.
-  defp collect(steps, caller_id, calling, acc) do
+  # the top; `outer?` whether `steps` are the row's own, not a called
+  # pipeline's. Returns `{[{key, %{entry, calling, order}}], count}`,
+  # newest first, `count` the next `order`.
+  defp collect(steps, caller_id, calling, outer?, acc) do
     Enum.reduce(steps, acc, fn entry, {found, count} = acc ->
       calling_step = calling || entry
       callee = RecordedCalls.callee_id(entry)
 
       if callee != nil and not loop?(entry) do
-        key = {caller_id, field(calling_step, :path), field(calling_step, :id), callee}
+        step_id = field(calling_step, :id)
+        harness? = outer? and step_id == CallHarness.step_id()
+        key = {caller_id, field(calling_step, :path), step_id, callee, harness?}
         acc = {[{key, %{entry: entry, calling: calling_step, order: count}} | found], count + 1}
-        entry |> RecordedCalls.nested() |> collect(callee, nil, acc)
+        entry |> RecordedCalls.nested() |> collect(callee, nil, false, acc)
       else
-        entry |> RecordedCalls.nested() |> collect(caller_id, calling_step, acc)
+        entry |> RecordedCalls.nested() |> collect(caller_id, calling_step, outer?, acc)
       end
     end)
   end
@@ -195,10 +201,10 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
       entry |> field(:summary) |> field(:item) |> is_nil()
   end
 
-  defp row({{caller_id, path, step_id, callee}, calling, calls}, data) do
+  defp row({{caller_id, path, step_id, callee, harness?}, calling, calls}, data) do
     held = Enum.find(calls, &failed?/1) || hd(calls)
     steps = RecordedCalls.nested(held)
-    summary = Map.get(data, :summary, %{})
+    summary = data |> Map.get(:summary, %{}) |> consumed_only_by_harness(harness?)
 
     # The request and context the call found are on the calling step's
     # entry (`Runner`'s `call_at/2`): a For each records them once, not per
@@ -218,19 +224,25 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
         error_message: error_message(held)
     }
 
-    %{id: callee, execution_data: marked(execution_data, data, step_id, called_by)}
+    %{id: callee, execution_data: marked(execution_data, data, harness?, called_by)}
   end
 
   # The harness's own call of an inline Async scope's run is the run
   # (moduledoc); every other call is a called pipeline's.
-  defp marked(execution_data, %{async_by: %{} = async_by}, step_id, called_by) do
-    if step_id == CallHarness.step_id(),
+  defp marked(execution_data, %{async_by: %{} = async_by}, harness?, called_by) do
+    if harness?,
       do: as_run(execution_data, async_by),
       else: put_in(execution_data, [:summary, :called_by], called_by)
   end
 
-  defp marked(execution_data, _data, _step_id, called_by),
+  defp marked(execution_data, _data, _harness?, called_by),
     do: put_in(execution_data, [:summary, :called_by], called_by)
+
+  # A consumed message's mark (`summary.consumed`) stays on the run's own
+  # rows, the harness's and the pipeline it calls, not on the pipelines that
+  # pipeline calls in turn, even from a step of the harness step's id.
+  defp consumed_only_by_harness(summary, true = _harness?), do: summary
+  defp consumed_only_by_harness(summary, false), do: Map.delete(summary, :consumed)
 
   defp failed?(entry) do
     Enum.any?(

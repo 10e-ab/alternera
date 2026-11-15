@@ -324,6 +324,10 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
     # a list that does not read whole summaries (`async_by/1`).
     calculate :async_run, :boolean, expr(fragment("(? -> 'async_by') IS NOT NULL", summary))
     calculate :async_by, :map, expr(fragment("(? -> 'async_by')", summary))
+
+    # A consume schedule's message mark alone (`consumed/1`), for the same
+    # summary-free lists.
+    calculate :consumed, :map, expr(fragment("(? -> 'consumed')", summary))
   end
 
   @doc """
@@ -374,6 +378,31 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
       async_by -> Map.get(async_by, Atom.to_string(key), Map.get(async_by, key))
     end
   end
+
+  @doc """
+  The message a consume schedule's run of one message took
+  (`summary.consumed`, `CallHarness.message_caller/4`), as
+  `%{message_id: id, receive_count: n | nil}`, else nil: from the loaded
+  `consumed` calculation, else from the summary, read as `called?/1` reads.
+  """
+  @spec consumed(map()) :: %{message_id: term(), receive_count: term()} | nil
+  def consumed(%{consumed: %{} = consumed}) when not is_struct(consumed),
+    do: consumed_mark(consumed)
+
+  def consumed(%{summary: %{} = summary}),
+    do: consumed_mark(Map.get(summary, "consumed") || Map.get(summary, :consumed))
+
+  def consumed(%{"summary" => %{} = summary}), do: consumed(%{summary: summary})
+  def consumed(_execution), do: nil
+
+  defp consumed_mark(%{} = consumed) do
+    %{
+      message_id: Map.get(consumed, "message_id", Map.get(consumed, :message_id)),
+      receive_count: Map.get(consumed, "receive_count", Map.get(consumed, :receive_count))
+    }
+  end
+
+  defp consumed_mark(_none), do: nil
 
   @doc "`executions` without the called pipelines' rows (`called?/1`)."
   @spec matched([map()]) :: [map()]
