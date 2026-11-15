@@ -1,8 +1,10 @@
 defmodule AlterneraProxy.Plugins.Camel do
   @moduledoc """
   Calls an Apache Camel route on a Camel plugin host the proxy runs: a JVM
-  (or a GraalVM native image) of this package's `plugin_host`, loaded with
-  the installation's routes. A route whose `from` is `direct:<name>` is the
+  (or a GraalVM native image) of a Maven project that depends on this
+  package's host runtime (`host_runtime`) and lists its own components,
+  such as this package's `plugin_host`, loaded with the installation's
+  routes. A route whose `from` is `direct:<name>` is the
   route `<name>` a step names in its `route` setting:
 
       %{"host" => "erp",

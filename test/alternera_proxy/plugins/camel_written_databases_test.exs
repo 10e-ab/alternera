@@ -6,7 +6,8 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
   parameters, and a check prepares a document's `sql:` queries and warns
   about what the database refuses. Against a real plugin host over its
   port and an in-memory H2 database, whose jar `mvn package -Ph2` puts in
-  `target/test-lib` and the host entry's `classpath` adds; without it the
+  `target/test-lib` and the host entry's `classpath` names beside
+  `target/lib`; without it the
   tests skip.
 
   async: false — the hosts are configured through the application env.
@@ -75,7 +76,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
       pool: %{min: 1, max: 1},
       root: @root,
       routes: ["file:" <> routes],
-      classpath: Path.wildcard(Path.join(@root, "target/test-lib/h2-*.jar")),
+      classpath: ["target/lib/*", "target/test-lib/*"],
       log_path: Path.join(tmp_dir, "host.log"),
       tenant: "tenant-1",
       written_routes: %{

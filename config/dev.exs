@@ -300,7 +300,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
         executable: System.find_executable("java") || "java",
         args: [
           "-cp",
-          "#{camel}/target/plugin-host.jar:#{camel}/target/lib/*",
+          "#{camel}/target/lib/*",
           "alterneraproxy.pluginhost.PluginHost",
           "--routes",
           "file:#{examples}/routes/*.yaml"

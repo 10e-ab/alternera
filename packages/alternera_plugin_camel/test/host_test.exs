@@ -131,17 +131,31 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
     assert File.read!(Path.join(out, "first.txt")) == "first"
   end
 
-  test "a JVM host's classpath takes more entries after its own; a native one none" do
-    spec = HostSpec.spec(root: @root, classpath: ["/opt/camel-extra/*"], java: "java")
-    [classpath] = for {"-cp", cp} <- Enum.zip(spec.args, tl(spec.args)), do: cp
-    assert String.ends_with?(classpath, ":/opt/camel-extra/*")
-    assert String.starts_with?(classpath, Path.join(@root, "target/plugin-host.jar"))
+  test "a JVM host's classpath is the entry's, relative to its root; a native one has none" do
+    default = HostSpec.spec(root: @root, java: "java")
+    assert classpath(default) == Path.join(@root, "target/lib/*")
+
+    spec = HostSpec.spec(root: @root, classpath: ["target/lib/*", "/opt/camel-extra/*"], java: "java")
+    assert classpath(spec) == Path.join(@root, "target/lib/*") <> ":/opt/camel-extra/*"
 
     native =
       HostSpec.spec(root: @root, classpath: ["/opt/camel-extra/*"], native: true, watch: true)
 
     refute Enum.any?(native.args, &String.contains?(&1, "camel-extra"))
     assert "--watch" in native.args
+  end
+
+  test "built? looks for the runtime jar on the classpath the entry runs on" do
+    assert HostSpec.built?(@root)
+    [jar] = Path.wildcard(Path.join(@root, "target/lib/alternera-camel-host-*.jar"))
+    assert HostSpec.built?(@root, ["/nowhere/*", jar])
+    refute HostSpec.built?(@root, ["/nowhere/*"])
+    refute HostSpec.built?(@root, [Path.join(@root, "target/lib/camel-main-*.jar")])
+  end
+
+  defp classpath(spec) do
+    [classpath] = for {"-cp", cp} <- Enum.zip(spec.args, tl(spec.args)), do: cp
+    classpath
   end
 
   test "an answer carries the route's trace; a failure, where it failed and why",

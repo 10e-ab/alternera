@@ -4,16 +4,27 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
   <modelVersion>4.0.0</modelVersion>
 
-  <!-- The Camel plugin host: a JVM the proxy starts over a Port and talks to
-       in {packet, 4}-style frames on fds 3 and 4. See README.md. -->
+  <!-- A Camel plugin host: the proxy's host runtime (alternera-camel-host)
+       and the components, drivers and logger this host wants, every one
+       listed here. Copy this project to start a host of your own and edit
+       its dependencies: it inherits nothing.
+
+       `mvn package` copies the runtime and every dependency to target/lib,
+       which is the host entry's default `classpath`. Install the runtime
+       first (`mvn install` in ../host_runtime). See README.md. -->
   <groupId>alterneraproxy</groupId>
   <artifactId>plugin-host</artifactId>
   <version>0.1.0-SNAPSHOT</version>
-  <packaging>jar</packaging>
+  <!-- No code of its own. A host with Java of its own (beans, processors)
+       makes this `jar` and adds target/<finalName>.jar to the entry's
+       `classpath`. -->
+  <packaging>pom</packaging>
 
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- This host's Camel version, every Camel artifact's through the BOM
+         below. The runtime is built and tested against 4.22.2. -->
     <camel.version>4.22.2</camel.version>
   </properties>
 
@@ -30,34 +41,20 @@
   </dependencyManagement>
 
   <dependencies>
+    <!-- The host runtime. It brings camel-main, the YAML DSL, direct, bean,
+         jackson, Vert.x (the HTTP channel) and MessagePack. -->
     <dependency>
-      <groupId>org.apache.camel</groupId>
-      <artifactId>camel-main</artifactId>
+      <groupId>alterneraproxy</groupId>
+      <artifactId>alternera-camel-host</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
     </dependency>
-    <dependency>
-      <groupId>org.apache.camel</groupId>
-      <artifactId>camel-yaml-dsl</artifactId>
-    </dependency>
-    <dependency>
-      <groupId>org.apache.camel</groupId>
-      <artifactId>camel-direct</artifactId>
-    </dependency>
-    <!-- The simple language's ${body[key]} goes through the bean language. -->
-    <dependency>
-      <groupId>org.apache.camel</groupId>
-      <artifactId>camel-bean</artifactId>
-    </dependency>
+    <!-- The components this host's routes use. Add one here (a Camel
+         component takes its version from the BOM), then `mvn package` and
+         restart the host, or rebuild the native image. -->
     <dependency>
       <groupId>org.apache.camel</groupId>
       <artifactId>camel-sql</artifactId>
     </dependency>
-    <dependency>
-      <groupId>org.apache.camel</groupId>
-      <artifactId>camel-jackson</artifactId>
-    </dependency>
-    <!-- Common components, built in: HTTP calls, files, FTP/SFTP/FTPS,
-         JSONPath, log and XSLT. Others go on a host's classpath
-         (add_components.sh) or, for the native image, in a profile below. -->
     <dependency>
       <groupId>org.apache.camel</groupId>
       <artifactId>camel-http</artifactId>
@@ -98,19 +95,8 @@
       <artifactId>msal4j</artifactId>
       <version>1.26.0</version>
     </dependency>
-    <!-- The HTTP call channel: HTTP/1.1 and h2c (prior knowledge) on one
-         loopback port. The version Camel 4.22.2's own Vert.x components use. -->
-    <dependency>
-      <groupId>io.vertx</groupId>
-      <artifactId>vertx-core</artifactId>
-      <version>4.5.35</version>
-    </dependency>
-    <!-- The payloads of a host whose protocol is msgpack. -->
-    <dependency>
-      <groupId>org.msgpack</groupId>
-      <artifactId>jackson-dataformat-msgpack</artifactId>
-      <version>0.9.8</version>
-    </dependency>
+    <!-- The logger: Camel logs through SLF4J, and the host's stdout and
+         stderr go to its log file. -->
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-simple</artifactId>
@@ -118,34 +104,7 @@
     </dependency>
   </dependencies>
 
-  <!-- Components a native image needs at build time, as it cannot load a
-       jar later: `mvn package -Pkafka,jms`, then build_native.sh. A JVM host
-       takes them on its classpath instead (add_components.sh). -->
   <profiles>
-    <profile>
-      <id>kafka</id>
-      <dependencies>
-        <dependency>
-          <groupId>org.apache.camel</groupId>
-          <artifactId>camel-kafka</artifactId>
-        </dependency>
-      </dependencies>
-    </profile>
-    <profile>
-      <id>jms</id>
-      <dependencies>
-        <dependency>
-          <groupId>org.apache.camel</groupId>
-          <artifactId>camel-jms</artifactId>
-        </dependency>
-        <!-- An ActiveMQ Artemis client; another broker's client replaces it. -->
-        <dependency>
-          <groupId>org.apache.activemq</groupId>
-          <artifactId>artemis-jakarta-client</artifactId>
-          <version>2.42.0</version>
-        </dependency>
-      </dependencies>
-    </profile>
     <!-- An in-memory database for the host tests of written routes'
          databases (WrittenDatabases): `mvn package -Ph2` copies its jar to
          target/test-lib, which the tests put on their host's classpath.
@@ -184,8 +143,30 @@
   </profiles>
 
   <build>
-    <finalName>plugin-host</finalName>
     <plugins>
+      <!-- Empties target/lib before the copy below, so a dependency removed
+           or a version changed (camel.version, the runtime's) leaves no old
+           jar behind on the classpath beside the new one. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-clean-plugin</artifactId>
+        <version>3.4.1</version>
+        <executions>
+          <execution>
+            <id>clean-lib</id>
+            <phase>initialize</phase>
+            <goals><goal>clean</goal></goals>
+            <configuration>
+              <excludeDefaultDirectories>true</excludeDefaultDirectories>
+              <filesets>
+                <fileset><directory>${project.build.directory}/lib</directory></fileset>
+              </filesets>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- target/lib: the runtime and every dependency, the classpath the
+           host runs on (and the native image is built from). -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-dependency-plugin</artifactId>

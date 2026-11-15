@@ -1,7 +1,10 @@
 defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   @moduledoc """
-  The `t:AlterneraProxy.PluginHosts.Host.spec/0` of a Camel plugin host:
-  this package's `plugin_host` (built with `mvn package` there).
+  The `t:AlterneraProxy.PluginHosts.Host.spec/0` of a Camel plugin host: a
+  Maven project that depends on the host runtime (`host_runtime`,
+  `alterneraproxy:alternera-camel-host`) and lists its own components,
+  built with `mvn package`. This package's `plugin_host` is one, and the
+  default.
   """
 
   @main "alterneraproxy.pluginhost.PluginHost"
@@ -10,14 +13,19 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   # for a checkout. An installation names its `root`.
   @default_root Path.expand("../../../../plugin_host", __DIR__)
 
+  # Where `mvn package` puts the runtime and every dependency (the
+  # starter's maven-dependency-plugin execution).
+  @default_classpath ["target/lib/*"]
+
   @doc """
   Options: `:root` (the built project, default this package's
   `plugin_host`),
   `:routes` (Camel routes include patterns), `:properties` (a Camel
   properties location), `:debug_ops`, `:watch` (reload the routes when
-  their files change), `:classpath` (more entries after the host's own:
-  a jar, or a directory of jars as `dir/*`, for components the build does
-  not bundle; a JVM only), `:java` (default the `java` on the
+  their files change), `:classpath` (the host's whole classpath, each entry
+  a jar or a directory of jars as `dir/*`, relative to `:root`, default
+  `["target/lib/*"]`, where the project's build copies the runtime and its
+  dependencies; a JVM only), `:java` (default the `java` on the
   path, resolved in `:root`, whose `.tool-versions` asks for JDK 21),
   `:jvm_args`, `:env` and `:log_path`, and `:written_routes`, the rules
   for routes the proxy writes (a map of `components`, `languages`, `beans`
@@ -27,17 +35,15 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   `bean_idle_seconds`, integers), passed as `--written-routes <json>`. `native: true` runs the GraalVM
   native image `target/plugin-host` instead of a JVM (`:java`,
   `:jvm_args` and `:classpath` then do not apply: the image holds what
-  its build had, see the README's build profiles).
+  its build had).
   """
   def spec(opts \\ []) do
     root = Path.expand(Keyword.get(opts, :root, @default_root))
 
     classpath =
-      Enum.join(
-        [Path.join(root, "target/plugin-host.jar"), Path.join(root, "target/lib/*")] ++
-          Enum.map(Keyword.get(opts, :classpath, []), &Path.expand/1),
-        ":"
-      )
+      opts
+      |> Keyword.get(:classpath, @default_classpath)
+      |> Enum.map_join(":", &Path.expand(&1, root))
 
     program_args =
       Enum.flat_map(Keyword.get(opts, :routes, []), &["--routes", &1]) ++
@@ -68,7 +74,21 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   defp written_routes(rules) when is_map(rules),
     do: ["--written-routes", JSON.encode!(Map.new(rules, fn {k, v} -> {to_string(k), v} end))]
 
-  @doc "Whether the host has been built."
-  def built?(root \\ @default_root),
-    do: File.exists?(Path.join(Path.expand(root), "target/plugin-host.jar"))
+  @doc """
+  Whether the project at `root` has been built: whether the `classpath` its
+  entry runs on (default `["target/lib/*"]`, relative to `root`) holds the
+  runtime jar.
+  """
+  def built?(root \\ @default_root, classpath \\ @default_classpath) do
+    root = Path.expand(root)
+
+    Enum.any?(classpath, fn entry ->
+      path = Path.expand(entry, root)
+
+      if String.ends_with?(path, "/*"),
+        do: Path.wildcard(Path.join(Path.dirname(path), "alternera-camel-host-*.jar")) != [],
+        else:
+          String.starts_with?(Path.basename(path), "alternera-camel-host-") and File.exists?(path)
+    end)
+  end
 end

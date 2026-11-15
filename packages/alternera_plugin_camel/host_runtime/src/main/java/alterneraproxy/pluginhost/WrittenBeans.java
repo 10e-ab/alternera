@@ -399,7 +399,7 @@ final class WrittenBeans {
             return instance;
         } catch (LinkageError e) {
             // A native image calls only the setters it has metadata for
-            // (src/main/native-image-kept for the bean types it ships with).
+            // (the host project's native-image directory for its bean types).
             throw new WrittenGuard.Refused("the bean " + bean.spec().name() + " could not be created: "
                     + (nativeImage() ? "this native image has no metadata for setting one of its properties"
                             : e.getClass().getSimpleName() + ": " + e.getMessage()),

@@ -1284,7 +1284,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         pool: %{min: 1, max: 1},
         root: @root,
         routes: ["file:" <> Path.join(dir, "db.yaml")],
-        classpath: @h2,
+        classpath: ["target/lib/*" | @h2],
         log_path: Path.join(ctx.tmp_dir, "host.log"),
         tenant: ctx.tenant.slug,
         written_routes: %{components: ["sql", "log"], beans: ["db"]}

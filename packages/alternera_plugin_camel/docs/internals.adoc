@@ -2,9 +2,9 @@
 === Camel
 
 `Plugins.Camel` (`camel`, experimental, no feature) calls a Camel route on
-a Camel plugin host: a JVM, or a GraalVM native image, of the package's
-`plugin_host` project (`mvn package` there), loaded with the
-installation's routes. It is a kind of plugin host (<<plugin-hosts>>): its
+a Camel plugin host: a JVM, or a GraalVM native image, of a Maven project
+that depends on the host runtime and lists its own components (the
+package's `plugin_host` is one), loaded with the installation's routes. It is a kind of plugin host (<<plugin-hosts>>): its
 hosts are `:alternera_plugin_camel, :hosts`, its suffix `.camel.internal`,
 and `Plugins.Camel.HostSpec.spec/1` builds a host's command from the
 entry's `root` (default the package's `plugin_host`), `routes`,
@@ -430,35 +430,57 @@ parameters; it is of access `:config`. A host failure is logged and answered as 
 `get_pipeline_guide` serves under `camel`, tells an agent to describe and
 check before it saves.
 
-Besides `direct`, `bean`, `sql` and `jackson`, the build bundles `http`,
-`file`, `ftp` (with SFTP and FTPS), `jsonpath`, `log` and `xslt`. A JVM
-host takes more on its classpath: the entry's `classpath` adds entries
-after the host's own (`HostSpec`), and `plugin_host/add_components.sh`
-fetches components, by Camel name or Maven coordinates, with what they
-need into a directory for it, leaving out the jars the host already has
-so its own versions win. A native image loads no jar after its build, so
-`classpath` does not apply to it; the pom's profiles `kafka` and `jms`
-(an Artemis client) add components to the build it is made from.
+[[camel-host-project]]
+The host's Java code is a library, `host_runtime`
+(`alterneraproxy:alternera-camel-host`, `mvn install` there): the
+protocol, the HTTP channel, reloads and written routes. It depends on
+what that code needs, `camel-main`, `camel-yaml-dsl`, `direct`, `bean`,
+`jackson`, Vert.x and MessagePack, and on no other component, driver or
+logger. A host is an ordinary Maven project of the installation's that
+depends on it and lists the rest; it inherits nothing, no parent pom,
+so everything the host runs on is in its own `pom.xml`. Its `camel-bom`
+import picks its Camel version, which wins over the runtime's 4.22.2;
+the runtime is built and tested against 4.22.2 only. The package's
+`plugin_host` is such a project and the starting point for one: `sql`,
+`http`, `file`, `ftp` (with SFTP and FTPS), `jsonpath`, `log`, `xslt`,
+Hikari, the SQL Server driver with MSAL, and slf4j-simple. Its `pom`
+packaging builds no jar of its own; `mvn package` copies the runtime and
+every dependency to `target/lib` (`maven-dependency-plugin`). The entry's
+`classpath` is the JVM's whole classpath, each entry resolved against
+`root`, default `["target/lib/*"]` (`HostSpec`); a project with Java of
+its own adds its jar there. The project's build empties `target/lib`
+before it copies (`maven-clean-plugin`), so a changed version leaves no
+older jar beside the new one. `HostSpec.built?/2` asks whether a
+classpath holds the runtime jar. The runtime comes from the local Maven
+repository, so `build_hosts.sh` installs it from its source and builds
+`plugin_host` against it in one go. A component is a dependency in the project's pom, on
+a JVM and in a native image alike, which loads no jar after its build.
 
 [[camel-native]]
-A native image (`plugin_host/build_native.sh`, `target/plugin-host`) holds
-what its build had: the jars of `target/lib`, every Camel component,
+A native image (the project's `build_native.sh`, `target/plugin-host`)
+holds what its build had: the jars of `target/lib`, every Camel component,
 language, data format, configurer and type converter loader they list
 (`camel_services_metadata.py` registers the classes named under
 `META-INF/services/org/apache/camel/`, `TypeConverterLoader` by bare
-class names), and the reflection the tracing agent recorded into
-`src/main/native-image`. A use the metadata lacks fails with GraalVM's
-`MissingReflectionRegistrationError`. `record_native_metadata.sh` records it
+class names), and the reflection the tracing agent recorded into the
+runtime jar's `META-INF/native-image/alterneraproxy/alternera-camel-host`,
+which GraalVM reads from any jar on the build's classpath. A use the
+metadata lacks fails with GraalVM's
+`MissingReflectionRegistrationError`. The runtime's
+`record_native_metadata.sh` records it
 from the proxy's Camel host tests, each host on GraalVM's `java` under the
 agent (`PLUGIN_HOST_RECORD=1`, `AlterneraProxy.CamelHostRun` in the tests),
-and merges it with what is there (`native-image-utils generate`). One test
+and merges it with what is there (`native-image-utils generate`). The
+tests run `plugin_host`, so the recording also holds what Hikari and the
+SQL Server driver reached; GraalVM ignores metadata for a type a host
+does not have. One test
 document holds every step of `WrittenGuard.STEPS`, every default language,
 a `java.lang` result type and every convert type, so a written route
 takes in the image what the guard lets it hold; a method call in simple, the
 reflection by name an image would lack, is refused on every host. A written
 bean's type needs metadata for its constructor and every setter a step may
-call: `src/main/native-image-kept`, written by hand and read beside the
-recorded directory, registers all public constructors and methods of
+call: the project's `native-image` directory, written by hand and read
+by `build_native.sh`, registers in `plugin_host` all public constructors and methods of
 `com.zaxxer.hikari.HikariDataSource` and `HikariConfig`. `WrittenBeans.type`
 refuses another type as above, and a setter the image cannot call is a
 refusal of the bean too ("no metadata for setting one of its properties"),
@@ -472,8 +494,9 @@ and tcnative, the native transports and the DNS resolver, which the host
 never uses. `PLUGIN_HOST_NATIVE=1` runs the same tests against the image;
 the database tests need H2 in it, `build_native.sh --with-test-lib`, which
 leaves `target/plugin-host.test-lib` beside the image, and skip without it.
-The GraalVM version is in `plugin_host/.graalvm-version`.
+The GraalVM version is in `plugin_host/.graalvm-version`, which the
+recording script reads too.
 
 The package's tests run `PluginHosts.Host` and `PluginHosts.Pool` against
-the built host (they skip when it is not built); the proxy's tests run the
+the built `plugin_host` (they skip when it is not built); the proxy's tests run the
 step through the pipelines, the editor and the HTTP channel.

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Builds target/plugin-host, a GraalVM native image of the host, after
-# `mvn package`. Two sets of metadata go in:
-#   - src/main/native-image: recorded by GraalVM's tracing agent running
-#     the host through greet, the SQL Server routes and the debug
-#     operations (the host's own code, Jackson, Hikari, the JDBC driver);
+# Builds target/plugin-host, a GraalVM native image of this host, from
+# target/lib after `mvn package`. Three sets of metadata go in:
+#   - the runtime jar's own (META-INF/native-image in alternera-camel-host,
+#     which GraalVM reads from the jar): recorded by GraalVM's tracing agent
+#     running the host through greet, the SQL Server routes and the debug
+#     operations (the runtime, Jackson, Hikari, the JDBC driver);
+#   - native-image: this host's, written by hand (its README.md);
 #   - target/native-image-camel: every Camel component, language, data
 #     format and configurer on the classpath (camel_services_metadata.py),
 #     so routes written after the build can use any of them.
@@ -39,7 +41,7 @@ case "${1:-}" in
     ;;
 esac
 rm -f "$marker"
-classpath="target/plugin-host.jar:$(printf '%s:' "${jars[@]}")"
+classpath="$(IFS=:; echo "${jars[*]}")"
 
 python3 -I camel_services_metadata.py target/native-image-camel "${jars[@]}"
 
@@ -50,11 +52,11 @@ python3 -I camel_services_metadata.py target/native-image-camel "${jars[@]}"
 # build time and is at run time: its TLS handlers (the https1/https2
 # channel uses them, on the JDK's TLS, and works so), and tcnative, the
 # native transports and the DNS resolver, which the host never uses.
-# src/main/native-image is recorded (record_native_metadata.sh);
-# src/main/native-image-kept is written by hand (its README.md).
+# The runtime's metadata is recorded (../host_runtime/record_native_metadata.sh);
+# native-image is written by hand (its README.md).
 JAVA_HOME="$graal" "$graal/bin/native-image" \
   -H:+UnlockExperimentalVMOptions \
-  -H:ConfigurationFileDirectories=src/main/native-image,src/main/native-image-kept,target/native-image-camel \
+  -H:ConfigurationFileDirectories=native-image,target/native-image-camel \
   -H:-UnlockExperimentalVMOptions \
   -H:+AddAllCharsets \
   --initialize-at-build-time=org.slf4j \
