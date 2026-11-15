@@ -26,11 +26,13 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         "proxy_user_id" => "0192…",
         "batch_size" => 5}
 
-  A queue is consumed by a pipeline that a continuous pipeline schedule
-  runs (`Pipelines.Schedule`): a consume step, a For each over its
-  messages that does the work and acknowledges each message
-  (`${input.item.message_id}`, `${input.item.lock_id}`), and nothing when
-  the poll was empty. The plugin has no consumer process of its own.
+  A consume schedule (`Pipelines.Schedule`, mode consume, source
+  `anypoint_mq`) reads a queue itself through `AnypointMq.Source`: it runs
+  its pipeline once per message and acknowledges, releases or delays each
+  by how its run ended. A pipeline can also consume with the step, run by a
+  continuous schedule: a consume step, a For each over its messages that
+  does the work and acknowledges each message (`${input.item.message_id}`,
+  `${input.item.lock_id}`), and nothing when the poll was empty.
 
   ## The calls
 
@@ -79,7 +81,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
     guide: "../../../docs/guide.md",
     name: "Anypoint MQ",
     description:
-      "Publishes a message to an Anypoint MQ queue or exchange, consumes messages from a queue with a long poll, or acknowledges or releases one. Consuming is run by a continuous pipeline schedule. The calls go out as a proxy user with the token of the tenant's auth profile for the broker.",
+      "Publishes a message to an Anypoint MQ queue or exchange, consumes messages from a queue with a long poll, or acknowledges or releases one. A consume schedule can read a queue itself, its pipeline run once per message; a continuous schedule can run a pipeline that consumes with this step. The calls go out as a proxy user with the token of the tenant's auth profile for the broker.",
     feature: nil,
     directional: true,
     stoppable: true,
@@ -119,6 +121,10 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
 
   # A proxy user's id: a UUID in its hyphenated form, either case.
   @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
+
+  @doc "The queue as a message source, for a consume schedule (`AnypointMq.Source`)."
+  @spec source() :: module()
+  def source, do: AlterneraProxy.Plugins.AnypointMq.Source
 
   @doc "The operations a step does."
   @spec operations() :: [String.t()]

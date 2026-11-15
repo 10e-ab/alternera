@@ -102,7 +102,7 @@ defmodule AlterneraProxy.Plugin.Provisional.SourceTest do
 
   describe "of/1" do
     test "a plugin without source/0 offers none" do
-      assert Source.of(AlterneraProxy.Plugins.AnypointMq) == :none
+      assert Source.of(AlterneraProxy.Plugins.Request) == :none
       assert Source.of(NoSuchModule) == :none
     end
 

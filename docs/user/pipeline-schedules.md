@@ -167,7 +167,8 @@ queue plugin that offers one, with that source's settings, and runs the
 pipeline once for each message that arrives, up to its parallel runs at
 once. The pipeline holds only the work: no receive, no For each, no
 acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-schedules-source)
-queue is such a source.
+queue and an [Anypoint MQ](plugin-anypoint_mq.md#as-a-schedules-source)
+queue are such sources.
 
 The message's body is the run's request body, a `POST` typed
 `application/json` when the body is a JSON object or array, `text/plain`
@@ -221,7 +222,9 @@ section appears:
 - The source's own settings, one field each, named and described by the
   plugin. For Amazon SQS: the queue's URL, the region, the access key id,
   and the secret access key as a secret reference
-  (`{{secret.NAME}}`). A setting may hold a tenant variable (`{{NAME}}`),
+  (`{{secret.NAME}}`). For Anypoint MQ: the broker's URL, the
+  organization, the environment and the queue; its token comes from the
+  tenant's auth profile for the broker. A setting may hold a tenant variable (`{{NAME}}`),
   read again each time the source is opened; Save checks the settings
   and shows what the source refuses under them.
 - **Retry base** and **Retry cap**: how long a message that comes back

@@ -132,11 +132,36 @@ defmodule AlterneraProxy.Pipelines.SchedulesSourceTest do
       assert {:error, message} = Source.fetch("no-such-plugin")
       assert message =~ "no plugin"
 
-      assert {:error, message} = Source.fetch("anypoint_mq")
+      assert {:error, message} = Source.fetch("request")
       assert message =~ "cannot be a schedule's source"
 
-      assert {:error, [message]} = Source.check("anypoint_mq", %{})
+      assert {:error, [message]} = Source.check("request", %{})
       assert message =~ "cannot be a schedule's source"
+    end
+
+    test "Anypoint MQ offers one, its settings named by the source" do
+      assert {:ok, AlterneraProxy.Plugins.AnypointMq, AlterneraProxy.Plugins.AnypointMq.Source} =
+               Source.fetch("anypoint_mq")
+
+      assert {"anypoint_mq", "Anypoint MQ"} in Source.available()
+
+      assert {:ok, fields} = Source.schema("anypoint_mq")
+
+      assert Enum.map(fields, & &1.key) ==
+               ~w(broker_url organization_id environment_id destination)
+
+      settings = %{
+        "broker_url" => "{{MQ_BROKER}}",
+        "organization_id" => "{{MQ_ORG}}",
+        "environment_id" => "{{MQ_ENV}}",
+        "destination" => "orders"
+      }
+
+      assert {:ok, %{max_batch: 10, max_hold_ms: 43_200_000}} =
+               Source.check("anypoint_mq", settings)
+
+      assert {:error, messages} = Source.check("anypoint_mq", %{})
+      assert Enum.any?(messages, &(&1 =~ "destination is required"))
     end
 
     test "SQS offers one: its settings are checked, and answer its capabilities" do
