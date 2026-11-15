@@ -22,8 +22,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
   announcements are as rare as the writes.
 
   A consume schedule's counters add the same way; its `last_received_at`,
-  `last_polled_at` and its last consumer error take the newer of the two writes, so a slow
-  node's flush never puts an older one back.
+  `last_polled_at` and its last consumer error take the newer of the two
+  writes, so a slow node's flush never puts an older one back.
   """
 
   require Logger
