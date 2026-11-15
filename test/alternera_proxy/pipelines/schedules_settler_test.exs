@@ -38,7 +38,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesSettlerTest do
     Enum.map(messages, & &1.handle)
   end
 
-  defp key(opened), do: :erlang.phash2({opened.module, opened.session})
+  defp key(opened), do: {opened.module, opened.session}
 
   test "settles what is asked together in one call, each caller its own answer", ctx do
     [a, b, c] = received(ctx, 3)

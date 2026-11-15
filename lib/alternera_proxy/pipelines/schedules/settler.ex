@@ -405,9 +405,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.Settler do
     end)
   end
 
-  # One source, opened once, is one key: what it is opened with tells
-  # sources apart, never a pid in it.
-  defp key(opened), do: :erlang.phash2({opened.module, opened.session})
+  # One source, opened once, is one key: its module and the session it was
+  # opened with, kept whole so that two sources never share one.
+  defp key(opened), do: {opened.module, opened.session}
 
   defp now, do: System.monotonic_time(:millisecond)
 end
