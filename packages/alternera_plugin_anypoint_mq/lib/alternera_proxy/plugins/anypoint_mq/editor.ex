@@ -15,8 +15,8 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
       by default), **Message id**, **Message group id**, **Delivery delay**
       and **Properties** rows.
     * Consume: **Polling time**, **Batch size**, **Lock time**, **When no
-      message comes** and **Acknowledge**, with a note that a continuous
-      pipeline schedule runs a consumer.
+      message comes** and **Acknowledge**, with a note that a consume
+      schedule reads a queue itself and a continuous one runs this step.
     * Ack and Nack: **Message id** and **Lock id**.
     * **To** (`targets`), the `TargetList` of the plugin's outputs.
 
@@ -383,7 +383,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
           id={"#{@prefix}-mq-schedule-note"}
         >
           <:title>Run it from a schedule</:title>
-          A consumer is a pipeline that a continuous pipeline schedule runs (Pipelines → Schedules): this step polls, a For each over its messages does the work and acks each one, and a poll that brings nothing ends the run as empty. Give the schedule a timeout longer than the polling time plus the work.
+          A consume schedule (Pipelines → Schedules, mode Consume, source Anypoint MQ) reads this queue itself: it runs a pipeline once per message and acks each one the pipeline answers with a 2xx, so the pipeline needs no consume step. A consume step suits a pipeline a continuous schedule runs, with a For each over its messages that does the work and acks each one; give that schedule a timeout longer than the polling time plus the work.
         </.callout>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">

@@ -2,7 +2,7 @@
 title: Anypoint MQ
 section: Pipeline plugins
 order: 26
-summary: Pipeline plugin that publishes messages to Anypoint MQ, and consumes, acknowledges and releases them, with consuming run by a pipeline schedule.
+summary: Pipeline plugin that publishes messages to Anypoint MQ, and consumes, acknowledges and releases them; also the message source of a consume schedule.
 verified: "0.1.0"
 ---
 
@@ -191,6 +191,36 @@ Set the schedule's **Timeout** above the polling time plus the work on a
 batch, and turn **Record runs** off once the consumer works: an idle
 consumer polls thousands of times a day. The poll is shortened to the
 step's own time left, so a short timeout never cuts a poll off.
+
+## As a schedule's source
+
+A [consume schedule](pipeline-schedules.md#consume-mode) can read an
+Anypoint MQ queue itself: its source is `anypoint_mq`, and its source
+settings name the queue:
+
+| Setting | |
+|---|---|
+| `broker_url` | The broker's REST API, or a tenant variable that holds it. |
+| `organization_id` | Often `{{MQ_ORG}}`. |
+| `environment_id` | Often `{{MQ_ENV}}`. |
+| `destination` | The queue. |
+
+No Configuration step runs for a source, so each is set here. The token
+comes from the tenant's auth profile for the broker's host, as for the
+step ([The broker and its credentials](#the-broker-and-its-credentials)),
+and the calls go out as the schedule's proxy user.
+
+The schedule polls for as many messages as it has room for, at most ten,
+waits up to 20 seconds for the first, and locks each for its **Timeout**
+and 30 seconds more. It runs the pipeline once per message, then
+acknowledges a message the pipeline answered with a 2xx. Any other it
+keeps locked for its retry time: the schedule sets the lock's time to
+live to the wait, at most 12 hours, and the queue delivers the message
+again when the lock runs out. A queue with a dead-letter queue and a
+delivery limit moves one that keeps coming back there.
+
+Changing a lock's time to live follows the broker API's description and
+has not been tried against a live broker.
 
 ## Acknowledging and releasing
 

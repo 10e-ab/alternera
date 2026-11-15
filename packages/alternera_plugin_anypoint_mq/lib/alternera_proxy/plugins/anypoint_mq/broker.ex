@@ -25,37 +25,21 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   runner stopping it.
   """
 
-  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugin.Provisional.Credentials
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Provisional.SavedOutput
+  alias AlterneraProxy.Plugins.AnypointMq.Wire
 
   @call_reserve_ms 500
   # A consume's poll ends this long before the step's calls must: the
   # broker answers an empty poll when `pollingTime` is up, and the answer
   # has to come back in time.
   @poll_margin_ms 1_500
-  @shown_error_chars 300
-  @max_segment 256
 
-  @doc """
-  `url` as a broker URL: `http` or `https`, a host, no query or fragment,
-  without a trailing `/`; `{:error, message}` otherwise.
-  """
+  @doc "`url` as a broker URL (`Wire.check_url/1`)."
   @spec check_url(String.t()) :: {:ok, String.t()} | {:error, String.t()}
-  def check_url(url) when is_binary(url) do
-    case URI.parse(String.trim(url)) do
-      %URI{scheme: scheme, host: host, query: nil, fragment: nil} = uri
-      when scheme in ["http", "https"] and is_binary(host) and host != "" ->
-        {:ok, uri |> URI.to_string() |> String.trim_trailing("/")}
-
-      _other ->
-        {:error,
-         "broker_url #{inspect(url)} is not a broker URL, such as https://mq-us-east-1.anypoint.mulesoft.com/api/v1"}
-    end
-  end
+  defdelegate check_url(url), to: Wire
 
   @doc "How long before the step's time is up its calls must be done."
   @spec call_reserve_ms(non_neg_integer()) :: non_neg_integer()
@@ -200,7 +184,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   defp build(inputs, opts, context, left_ms) do
     with {:ok, base} <- base(inputs, opts),
          {:ok, destination} <- segment(inputs, ["destination"], "destination") do
-      path = "#{base}/destinations/#{encode(destination)}/messages"
+      path = "#{base}/destinations/#{Wire.encode(destination)}/messages"
       operation_call(opts.operation, inputs, opts, context, left_ms, base, path, destination)
     end
   end
@@ -224,7 +208,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
       {:ok,
        %{
          method: "PUT",
-         url: "#{path}/#{encode(message_id)}",
+         url: "#{path}/#{Wire.encode(message_id)}",
          headers: [{"content-type", "application/json"}, {"accept", "application/json"}],
          body: payload,
          base: base,
@@ -271,10 +255,10 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
       {url, body} =
         case operation do
           "ack" ->
-            {"#{path}/#{encode(message_id)}", Jason.encode!(%{"lockId" => lock_id})}
+            {"#{path}/#{Wire.encode(message_id)}", Jason.encode!(%{"lockId" => lock_id})}
 
           "nack" ->
-            {"#{path}/#{encode(message_id)}/locks/#{encode(lock_id)}", nil}
+            {"#{path}/#{Wire.encode(message_id)}/locks/#{Wire.encode(lock_id)}", nil}
         end
 
       headers =
@@ -303,7 +287,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
 
     %{
       method: "DELETE",
-      url: "#{base}/destinations/#{encode(destination)}/messages",
+      url: "#{base}/destinations/#{Wire.encode(destination)}/messages",
       headers: [{"content-type", "application/json"}, {"accept", "application/json"}],
       body: Jason.encode!(entries)
     }
@@ -317,7 +301,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
          {:ok, org} <-
            segment(inputs, ["organization_id"], "organization_id", opts.organization_id),
          {:ok, env} <- segment(inputs, ["environment_id"], "environment_id", opts.environment_id) do
-      {:ok, "#{url}/organizations/#{encode(org)}/environments/#{encode(env)}"}
+      {:ok, "#{url}/organizations/#{Wire.encode(org)}/environments/#{Wire.encode(env)}"}
     else
       {:error, message} -> {:error, "invalid_config", message}
       {:error, _type, _message} = error -> error
@@ -340,8 +324,8 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   # at most 256 bytes.
   defp segment(inputs, at, key, raw \\ :stored) do
     with {:ok, value} <- required(inputs, at, raw, key) do
-      if byte_size(value) > @max_segment,
-        do: {:error, "invalid_config", "#{key} is over #{@max_segment} bytes"},
+      if byte_size(value) > Wire.max_segment(),
+        do: {:error, "invalid_config", "#{key} is over #{Wire.max_segment()} bytes"},
         else: {:ok, value}
     end
   end
@@ -415,8 +399,6 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)
 
-  defp encode(value), do: URI.encode(value, &URI.char_unreserved?/1)
-
   # A version 4 UUID, for a published message's id.
   defp uuid4 do
     <<a::48, _::4, b::12, _::2, c::62>> = :crypto.strong_rand_bytes(16)
@@ -439,7 +421,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
     url =
       cond do
         Map.get(call, :generated_id?) ->
-          String.replace_suffix(call.url, "/" <> encode(call.message_id), "")
+          String.replace_suffix(call.url, "/" <> Wire.encode(call.message_id), "")
 
         Map.has_key?(call, :fingerprint_url) ->
           call.fingerprint_url
@@ -502,22 +484,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
     end
   end
 
-  defp token(context, url, rejected) do
-    case Credentials.for_call(context, url, renew: rejected) do
-      {:ok, %{value: value, outbound_us: us}} ->
-        {:ok, value, us}
-
-      {:error, message} ->
-        {:error,
-         "no auth profile token for #{host(url)}: #{message}. An OAuth2 client credentials profile for the broker's host, its token URL the broker's /authorize, gives one",
-         0}
-
-      {:error, message, us} ->
-        {:error, "the auth profile's token for #{host(url)} could not be had: #{message}", us}
-    end
-  end
-
-  defp host(url), do: URI.parse(url).host || url
+  defp token(context, url, rejected), do: Wire.token(context, url, rejected)
 
   defp token_entry(us), do: %{token: true, time_us: us}
 
@@ -552,12 +519,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   end
 
   defp received({:ok, %{status: status, body: body, exchange_id: id} = response}, entry) do
-    text =
-      try do
-        body |> Body.wrap() |> Body.read()
-      after
-        Body.release(body)
-      end
+    text = Wire.read_body(body)
 
     {:ok, %{response | body: text}, Map.merge(entry, %{status: status, exchange_id: id})}
   end
@@ -597,11 +559,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   ## What came back
 
   defp outcome(_operation, %{status: status, body: body}, _call) when status not in 200..299 do
-    {:error, "http_status", "the broker answered #{status}#{shown(body)}"}
+    {:error, "http_status", "the broker answered #{status}#{Wire.shown(body)}"}
   end
 
   defp outcome("publish", %{status: status, body: body}, call) do
-    case decode(body) do
+    case Wire.decode(body) do
       {:ok, %{"status" => "failure"} = answer} ->
         {:error, "mq_failure", "the broker refused the message: #{answer["statusMessage"]}"}
 
@@ -613,12 +575,12 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   defp outcome("consume", %{status: 204}, _call), do: {:ok, consumed([], 204)}
 
   defp outcome("consume", %{status: status, body: body}, _call) do
-    case decode(body) do
+    case Wire.decode(body) do
       {:ok, nil} ->
         {:ok, consumed([], status)}
 
       {:ok, list} when is_list(list) ->
-        if Enum.all?(list, &settleable?/1),
+        if Enum.all?(list, &Wire.settleable?/1),
           do: {:ok, consumed(Enum.map(list, &message/1), status)},
           else:
             {:error, "invalid_response",
@@ -634,7 +596,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
 
   defp outcome(operation, %{status: status, body: body}, call)
        when operation in ["ack", "nack"] do
-    case decode(body) do
+    case Wire.decode(body) do
       {:ok, %{"status" => "failure"} = answer} ->
         {:error, "mq_failure",
          "the broker refused the #{operation} of #{call.message_id}: #{answer["statusMessage"] || "failure"}"}
@@ -645,11 +607,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
   end
 
   defp batch_outcome(%{status: status, body: body}) when status not in 200..299,
-    do: {:error, "http_status", "the broker answered the ack #{status}#{shown(body)}"}
+    do: {:error, "http_status", "the broker answered the ack #{status}#{Wire.shown(body)}"}
 
   defp batch_outcome(%{body: body}) do
     failures =
-      case decode(body) do
+      case Wire.decode(body) do
         {:ok, list} when is_list(list) -> Enum.filter(list, &match?(%{"status" => "failure"}, &1))
         {:ok, %{"status" => "failure"} = one} -> [one]
         _other -> []
@@ -673,27 +635,18 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
       "status" => status
     }
 
-  # An entry an ack or nack can name: an object whose headers carry its
-  # id and its lock.
-  defp settleable?(%{"headers" => %{"messageId" => id, "lockId" => lock}})
-       when is_binary(id) and id != "" and is_binary(lock) and lock != "",
-       do: true
-
-  defp settleable?(_entry), do: false
-
   # A received message as the step's outputs give it.
   defp message(%{} = raw) do
-    headers = stringy(Map.get(raw, "headers"))
-    body = Map.get(raw, "body")
-    text = if is_binary(body), do: body, else: Jason.encode!(body)
+    headers = Wire.stringy(Map.get(raw, "headers"))
+    text = Wire.body_text(Map.get(raw, "body"))
 
     %{
       "message_id" => headers["messageId"],
       "lock_id" => headers["lockId"],
       "body" => text,
-      "properties" => stringy(Map.get(raw, "properties")),
+      "properties" => Wire.stringy(Map.get(raw, "properties")),
       "headers" => headers,
-      "delivery_count" => integer(headers["deliveryCount"]),
+      "delivery_count" => Wire.integer(headers["deliveryCount"]),
       "created" => headers["created"]
     }
     |> with_json(text)
@@ -705,38 +658,6 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Broker do
       _not_a_document -> message
     end
   end
-
-  defp stringy(%{} = map), do: Map.new(map, fn {key, value} -> {to_string(key), value} end)
-  defp stringy(_other), do: %{}
-
-  defp integer(value) when is_integer(value), do: value
-
-  defp integer(value) when is_binary(value) do
-    case Integer.parse(value) do
-      {number, ""} -> number
-      _other -> nil
-    end
-  end
-
-  defp integer(_value), do: nil
-
-  defp decode(""), do: {:ok, nil}
-
-  defp decode(body) when is_binary(body) do
-    case Jason.decode(body) do
-      {:ok, value} -> {:ok, value}
-      {:error, _reason} -> {:error, "is not JSON#{shown(body)}"}
-    end
-  end
-
-  defp shown(body) when is_binary(body) and body != "" do
-    text =
-      if String.valid?(body), do: String.slice(body, 0, @shown_error_chars), else: "(not text)"
-
-    ": " <> text
-  end
-
-  defp shown(_body), do: ""
 
   # A played preview's record: the call as sent and the answer as it came.
   defp record(call, response, context) do
