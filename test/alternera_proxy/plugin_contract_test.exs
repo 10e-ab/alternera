@@ -16,8 +16,27 @@ defmodule AlterneraProxy.PluginContractTest do
   # A plugin that needs one setting to mean anything gets it here, by
   # plugin id: a Call names the pipeline it runs, a Return its value, a
   # Validate its schema, a Request what it calls, as whom and where the
-  # answer goes, a Rate limit its rate.
+  # answer goes, a Rate limit its rate, a Camel step the host and route it
+  # calls, a Command step the host and operation.
   @fixtures %{
+    "camel" => [
+      %{"host" => "erp", "route" => "customer.lookup"},
+      %{
+        "host" => "erp",
+        "route" => "customer.lookup",
+        "source" => %{"in" => "body"},
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "customer"}}]
+      }
+    ],
+    "command" => [
+      %{"host" => "pricing", "operation" => "quote"},
+      %{
+        "host" => "pricing",
+        "operation" => "quote",
+        "source" => %{"in" => "body"},
+        "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "quote"}}]
+      }
+    ],
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
     "assert_caller" => [%{"audience" => "orders-service"}],
     "for_each" => [

@@ -126,6 +126,29 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
     end
   end
 
+  @doc """
+  `load_variables_with_secrets/2` that says when the read failed:
+  `{:ok, {variables_map, secret_keys}}`, or `:error` (logged where it
+  failed) rather than no variables. For a caller that acts on a variable
+  being gone, which a failed read must not look like.
+  """
+  @spec fetch_variables_with_secrets(String.t(), String.t() | nil) ::
+          {:ok, {map(), [String.t()]}} | :error
+  def fetch_variables_with_secrets(tenant_id, environment_id) do
+    cache_key = {tenant_id, environment_id}
+
+    case lookup_cache(cache_key) do
+      {:ok, cached} ->
+        {:ok, cached}
+
+      :miss ->
+        with {:ok, result} <- do_load_variables_with_secrets(tenant_id, environment_id) do
+          cache_put(cache_key, result)
+          {:ok, result}
+        end
+    end
+  end
+
   defp lookup_cache(cache_key) do
     case :ets.info(@cache_table) do
       :undefined ->
@@ -208,6 +231,31 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
         "— the CLOAK_KEY encryption key likely changed since the values were saved; " <>
         "re-enter them"
     )
+  end
+
+  @doc """
+  The names of the tenant's variables, `%{plain: names, secret: names}`,
+  each sorted, an environment's kind winning over the global one's: read
+  from the records' keys and secret flags, so no value is decrypted, and a
+  variable whose value cannot be produced is still named. A read that
+  fails is logged and names none.
+  """
+  @spec variable_names(String.t() | nil, String.t() | nil) ::
+          %{plain: [String.t()], secret: [String.t()]}
+  def variable_names(nil, _environment_id), do: %{plain: [], secret: []}
+
+  def variable_names(tenant_id, environment_id) do
+    with {:ok, global_vars} <- load_global_variables(tenant_id),
+         {:ok, env_vars} <- load_environment_variables(tenant_id, environment_id) do
+      kinds = Map.new(global_vars ++ env_vars, &{to_string(&1.key), &1.is_secret == true})
+
+      %{
+        plain: for({name, false} <- kinds, do: name) |> Enum.sort(),
+        secret: for({name, true} <- kinds, do: name) |> Enum.sort()
+      }
+    else
+      :error -> %{plain: [], secret: []}
+    end
   end
 
   defp load_global_variables(tenant_id) do

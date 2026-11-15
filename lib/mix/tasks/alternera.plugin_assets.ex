@@ -11,7 +11,10 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   `assets/css/app.css` scans the paths its `@source` lines name.
 
   This task writes the two files that name the packages, from
-  `AlterneraProxy.Pipelines.PluginRegistry.package_apps/0` and the editor contract package:
+  `AlterneraProxy.Pipelines.PluginRegistry.package_apps/0`, the editor
+  contract package, and any package a plugin's package depends on that is
+  built on the editor contract itself (the plugin hosts' runtime, whose step
+  editor the Camel and Command plugins render):
 
     * `assets/js/plugin_hooks.js` imports the hooks of every package
       application whose colocated directory exists and exports them merged
@@ -53,8 +56,29 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   @doc "The generated JS and CSS for this build, as `{js, css}`."
   @spec render() :: {String.t(), String.t()}
   def render do
-    apps = Enum.uniq([@editor_app | PluginRegistry.package_apps()])
+    plugins = PluginRegistry.package_apps()
+    apps = Enum.uniq([@editor_app | plugins] ++ Enum.flat_map(plugins, &editor_dependencies/1))
     {render_js(with_hooks(apps)), render_css(apps)}
+  end
+
+  # The packages a plugin's package is built on that are built on the editor
+  # contract themselves, so hold markup of their own: the plugin hosts'
+  # runtime, whose step editor the Camel and Command plugins render.
+  defp editor_dependencies(app) do
+    for dep <- applications(app),
+        dep != @editor_app,
+        @editor_app in applications(dep),
+        do: dep
+  end
+
+  defp applications(app) do
+    case Application.load(app) do
+      :ok -> :ok
+      {:error, {:already_loaded, ^app}} -> :ok
+      {:error, reason} -> Mix.raise("Cannot load #{app}: #{inspect(reason)}")
+    end
+
+    Application.spec(app, :applications) || []
   end
 
   @doc "The path of the generated JS file, from the project root."

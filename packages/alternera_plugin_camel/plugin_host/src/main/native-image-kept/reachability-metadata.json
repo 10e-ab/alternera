@@ -1,0 +1,14 @@
+{
+  "reflection": [
+    {
+      "type": "com.zaxxer.hikari.HikariConfig",
+      "allPublicConstructors": true,
+      "allPublicMethods": true
+    },
+    {
+      "type": "com.zaxxer.hikari.HikariDataSource",
+      "allPublicConstructors": true,
+      "allPublicMethods": true
+    }
+  ]
+}

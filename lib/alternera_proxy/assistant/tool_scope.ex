@@ -34,6 +34,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   an unknown tool.
   """
 
+  alias AlterneraProxy.Pipelines.PluginTools
+
   @traffic_tools [
     :search_http_proxy_logs,
     # Counts only, but filtered by the same URL, header and body text.
@@ -548,11 +550,16 @@ defmodule AlterneraProxy.Assistant.ToolScope do
 
   @needs_card Enum.flat_map(@card_groups, &elem(&1, 1))
 
-  @pre_approved (@offered ++ @traffic_tools) -- @needs_card
+  # What plugins add (`Plugin.Provisional.Tools`, `Pipelines.PluginTools`),
+  # placed by the access each declares: `:config` and `:editing` offered,
+  # `:data` with the traffic tools, `:card` offered and in the writes group. Read when called,
+  # not into the lists above, so this module does not recompile with every
+  # plugin.
+  defp plugin(access), do: PluginTools.names(access)
 
   @doc "Tools that read recorded traffic or make a live upstream call."
   @spec traffic_tools() :: [atom()]
-  def traffic_tools, do: @traffic_tools
+  def traffic_tools, do: @traffic_tools ++ plugin(:data)
 
   @doc "Tools never offered to the assistant, whatever the tenant's level."
   @spec never_for_assistant() :: [atom()]
@@ -572,7 +579,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   (`AlterneraProxy.Assistant.Agent.Claude`).
   """
   @spec needs_card() :: [atom()]
-  def needs_card, do: @needs_card
+  def needs_card, do: @needs_card ++ plugin(:card)
 
   @doc """
   `needs_card/0` in its groups, in order: `:writes` (saves that go live),
@@ -582,7 +589,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   group run without a card.
   """
   @spec card_groups() :: [{atom(), [atom()]}]
-  def card_groups, do: @card_groups
+  def card_groups,
+    do: Keyword.update!(@card_groups, :writes, &(&1 ++ plugin(:card)))
 
   @doc "The group of a card tool, or nil for a tool that needs no card."
   @spec card_group(atom()) :: atom() | nil
@@ -590,15 +598,15 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     def card_group(unquote(tool)), do: unquote(group)
   end
 
-  def card_group(_tool), do: nil
+  def card_group(tool), do: if(tool in plugin(:card), do: :writes)
 
   @doc "The offered and traffic tools that run without a card."
   @spec pre_approved() :: [atom()]
-  def pre_approved, do: @pre_approved
+  def pre_approved, do: (offered() ++ traffic_tools()) -- needs_card()
 
   @doc "Configuration tools offered to the assistant at every level."
   @spec offered() :: [atom()]
-  def offered, do: @offered
+  def offered, do: @offered ++ plugin(:config) ++ plugin(:editing) ++ plugin(:card)
 
   @doc "The assistant's own tools, which no other key is offered."
   @spec own_tools() :: [atom()]
@@ -614,8 +622,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   def narrow(tools, %{conversation_id: id}, level) when is_binary(id) and is_list(tools) do
     allowed =
       case level do
-        :config_only -> [:assistant_permission | @offered]
-        _masked_or_unmasked -> [:assistant_permission | @offered ++ @traffic_tools]
+        :config_only -> [:assistant_permission | offered()]
+        _masked_or_unmasked -> [:assistant_permission | offered() ++ traffic_tools()]
       end
 
     Enum.filter(tools, &(&1 in allowed))

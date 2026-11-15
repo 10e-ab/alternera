@@ -261,7 +261,11 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
         assert {:error, "invalid_result", _} = run({:error, "bad", "no", 404})
         assert {:error, "invalid_result", _} = run({:error, "bad", "no", %{target: 1}})
         assert {:error, "invalid_result", _} = run({:error, "bad", "no", %{on_purpose: false}})
+        assert {:error, "invalid_result", _} = run({:error, "bad", "no", %{summary: [1]}})
       end)
+
+      assert {:error, "bad", "no", %{summary: %{trace: []}}} =
+               run({:error, "bad", "no", %{summary: %{trace: []}}})
 
       assert {:error, "bad", "no", %{target: "q", on_purpose: true}} =
                run({:error, "bad", "no", %{target: "q", on_purpose: true}})
@@ -276,7 +280,8 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
                :request,
                :response,
                :calls,
-               :retry_after_ms
+               :retry_after_ms,
+               :summary
              ]
     end
 

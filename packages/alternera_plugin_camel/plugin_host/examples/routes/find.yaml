@@ -1,0 +1,30 @@
+# A route that fails on purpose, as a Fail step does: an unknown name sets
+# the host's error properties (the type, a message and a status) and
+# stops, and the Camel step fails with that type, which a pipeline's catch
+# or On error can match.
+- route:
+    id: find
+    description: Answers input.name when it is Ada or Bea; fails not_found otherwise.
+    from:
+      uri: direct:find
+      steps:
+        - choice:
+            id: known
+            when:
+              - simple: "${body[name]} in 'Ada,Bea'"
+                steps:
+                  - setBody:
+                      id: found
+                      simple: "found ${body[name]}"
+            otherwise:
+              steps:
+                - setProperty:
+                    name: AlterneraErrorType
+                    constant: not_found
+                - setProperty:
+                    name: AlterneraErrorStatus
+                    constant: "404"
+                - setProperty:
+                    name: AlterneraErrorMessage
+                    simple: "no one called ${body[name]}"
+                - stop: {}

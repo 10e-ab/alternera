@@ -1,0 +1,42 @@
+# Azure SQL with an Entra ID service principal. The driver gets the token
+# (through msal4j) and a fresh one for every new pooled connection. Set the
+# placeholders in a properties file or as environment variables
+# (ERP_SERVER, ERP_DATABASE, ERP_CLIENT_ID, ERP_CLIENT_SECRET). The
+# database needs a user for the app: CREATE USER [<app name>] FROM EXTERNAL PROVIDER.
+- beans:
+    - name: erp
+      type: com.zaxxer.hikari.HikariDataSource
+      properties:
+        jdbcUrl: "jdbc:sqlserver://{{erp.server}}.database.windows.net:1433;database={{erp.database}};encrypt=true;authentication=ActiveDirectoryServicePrincipal"
+        username: "{{erp.client-id}}"
+        password: "{{erp.client-secret}}"
+        maximumPoolSize: 5
+
+# No row fails the call on purpose, not_found with status 404 (as the
+# find route in examples/routes does), so a pipeline can answer 404 or
+# catch it.
+- route:
+    id: customer.lookup
+    description: One customer by input.id; fails not_found when there is none.
+    from:
+      uri: direct:customer.lookup
+      steps:
+        - setProperty:
+            name: customerId
+            simple: "${body[id]}"
+        - to: "sql:select id, name, tier from dbo.customer where id = :#${body[id]}?dataSource=#erp&outputType=SelectOne"
+        - choice:
+            id: customer-found
+            when:
+              - simple: "${body} == null"
+                steps:
+                  - setProperty:
+                      name: AlterneraErrorType
+                      constant: not_found
+                  - setProperty:
+                      name: AlterneraErrorStatus
+                      constant: "404"
+                  - setProperty:
+                      name: AlterneraErrorMessage
+                      simple: "no customer ${exchangeProperty.customerId}"
+                  - stop: {}

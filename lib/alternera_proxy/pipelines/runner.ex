@@ -4940,6 +4940,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # took the call.
     summary =
       callee
+      |> Map.merge(error.summary || %{})
       |> then(&if(error.outbound_us, do: Map.put(&1, :outbound_us, error.outbound_us), else: &1))
       |> then(&if(error.calls, do: Map.put(&1, :calls, error.calls), else: &1))
 
@@ -6663,7 +6664,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         response: present(Map.get(extra, :response)),
         outbound_us: Map.get(extra, :outbound_us),
         calls: calls(Map.get(extra, :calls)),
-        retry_after_ms: retry_after_ms(Map.get(extra, :retry_after_ms))
+        retry_after_ms: retry_after_ms(Map.get(extra, :retry_after_ms)),
+        summary: present(Map.get(extra, :summary))
     }
   end
 

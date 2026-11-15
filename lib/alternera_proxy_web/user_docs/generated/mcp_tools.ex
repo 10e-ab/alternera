@@ -3,11 +3,14 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.McpTools do
   The `reference-mcp-tools` page of the user guide: every tool of the
   `AlterneraProxy.Mcp` domain (`AshAi.Info.tools/1`), grouped by the tools
   module it lives on, with its description and an argument table from the
-  action it wraps. Emitted as Markdown at compile time and built by
+  action it wraps. A plugin's tools are listed only when the guide documents
+  the plugin (`PluginRegistry.documented/0`). Emitted as Markdown at compile time and built by
   `AlterneraProxyWeb.UserDocs`. Contract:
   `specs/039-user-guide-full/contracts/generated-reference.md`.
   """
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.PluginTools
   alias AlterneraProxyWeb.UserDocs.Generated.Markdown
   alias AlterneraProxyWeb.UserDocs.Omitted
 
@@ -18,7 +21,8 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.McpTools do
       AshAi.Info.tools(AlterneraProxy.Mcp)
       |> Enum.reject(
         &(Omitted.omitted?({:mcp_tool, &1.name}) or
-            Omitted.omitted?({:mcp_tools_module, &1.resource}))
+            Omitted.omitted?({:mcp_tools_module, &1.resource}) or
+            undocumented_plugin_tool?(&1))
       )
       |> Enum.group_by(& &1.resource)
       |> Enum.map(fn {module, tools} ->
@@ -43,6 +47,17 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.McpTools do
       """ <>
       Enum.map_join(groups, "", &group_section/1)
   end
+
+  @doc """
+  Whether the page leaves `tool` (an `AshAi.Info.tools/1` entry) out because
+  it is a plugin's (`Mcp.PluginTools`) and the guide does not document the
+  plugin (`PluginRegistry.documented/0`): never an experimental one's.
+  """
+  @spec undocumented_plugin_tool?(map()) :: boolean()
+  def undocumented_plugin_tool?(%{resource: AlterneraProxy.Mcp.PluginTools, name: name}),
+    do: PluginTools.fetch(name).plugin not in PluginRegistry.documented()
+
+  def undocumented_plugin_tool?(_tool), do: false
 
   defp group_section({title, tools}) do
     "## #{title}\n\n" <> Enum.map_join(tools, "", &tool_section/1)

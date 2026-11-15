@@ -30,6 +30,16 @@
       ],
       "port": 4011,
       "autoPort": false
+    },
+    {
+      "name": "phoenix-external",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && PORT=4023 ALTERNERA_PROXY_PORT=8903 REVERSE_PROXY_HTTP_PORT=18096 REVERSE_PROXY_TLS_PORT=18459 ALTERNERA_PROXY_PRO=true EXTERNAL_PLUGINS_EXAMPLE=1 mix phx.server"
+      ],
+      "port": 4023,
+      "autoPort": false
     }
   ]
 }

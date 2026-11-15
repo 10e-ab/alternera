@@ -1,0 +1,39 @@
+[[command-plugin]]
+=== Command
+
+`Plugins.Command` (`command`, experimental, no feature) calls an operation
+of a command plugin host: a program in any language that speaks the
+protocol. It is a kind of plugin host (<<plugin-hosts>>): its hosts are
+`:alternera_plugin_command, :hosts`, its suffix `.command.internal`, and a
+host's command is its entry's `executable` and `args` as given, with `cd`,
+`env` and `log_path` (default `logs/plugin-host-command-<tenant slug>-<name>.log`).
+
+The step names the operation in `operation`, one of the names the host's
+hello lists. A host may declare each operation's inputs in its catalogue
+entry (`inputs`, each a `name` and optionally `required` and a
+`description`), which the editor lists and adds as rows
+(<<plugin-hosts>>); a Command step sends every input as a field of the
+input object, so an input declared as a header or property is not
+listed. The protocol a host speaks is the runtime's: frames on file
+descriptors 3 and 4 in JSON or MessagePack, a hello with the catalogue,
+pings, cancellation by id, and for HTTP or HTTPS a loopback channel
+announced in the hello. An entry that lists tenant variables
+(`variables`, <<plugin-hosts-variables>>) sends their values in a
+`variables` frame (type 13, JSON `{"values": {...}}`) before the hello;
+a program that has no use for them may ignore the frame, and a wrapper
+around a program configured by its environment reads it and sets its
+child's environment itself, since the proxy never puts the values in a
+host's environment. A command host whose entry allows a reload
+(`reload: true`) is reloaded by a rolling restart
+(<<plugin-hosts-reload>>), so a program need not know the `reload`
+frame. The proxy's `test/alternera_proxy/plugins/command_run_test.exs`
+runs the Camel host's JVM as a command host over MessagePack.
+
+A host entry's `pool` (<<plugin-hosts>>) sets how many copies of the
+program run. Each copy is an OS process of its own; the pool starts
+copies, adds more under load, stops idle ones and restarts crashed ones.
+A call goes to any ready copy, so a program keeps no state that a later
+call relies on, or keeps it outside itself. A copy started on demand
+starts within the caller's deadline (the `PluginHosts` moduledoc lists
+them), so a program slow to answer the hello belongs on a host with
+`min` at 1 or more.

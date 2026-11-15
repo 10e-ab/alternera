@@ -82,12 +82,14 @@ defmodule AlterneraProxy.SSL.CertificateActivationConcurrencyTest do
   # neither of which is a no-op out here), and none of that is needed to hang
   # certificate rows off a tenant id.
   defp insert_tenant!(tenant_id) do
+    n = System.unique_integer([:positive])
+
     Repo.query!(
       """
-      INSERT INTO tenants (id, name, compiled_versions_to_keep, inserted_at, updated_at)
-      VALUES ($1, $2, 5, now(), now())
+      INSERT INTO tenants (id, name, slug, compiled_versions_to_keep, inserted_at, updated_at)
+      VALUES ($1, $2, $3, 5, now(), now())
       """,
-      [uuid(tenant_id), "Activation race #{System.unique_integer([:positive])}"]
+      [uuid(tenant_id), "Activation race #{n}", "activation-race-#{n}"]
     )
   end
 

@@ -93,6 +93,26 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   end
 
   @doc """
+  `scope/2` that says when the variables could not be read: `{:ok,
+  scope}`, or `:error` rather than a scope with none. For a caller that
+  acts on a variable being gone (a plugin host stopped when one it reads
+  is deleted), which a failed read must not look like.
+  """
+  @spec fetch_scope(String.t(), String.t() | nil) :: {:ok, scope()} | :error
+  def fetch_scope(tenant_id, environment) do
+    with {:ok, {values, secret_keys}} <-
+           Hooks.fetch_variables_with_secrets(tenant_id, environment) do
+      {:ok,
+       %{
+         tenant_id: tenant_id,
+         environment: environment,
+         values: values,
+         secret_keys: MapSet.new(secret_keys)
+       }}
+    end
+  end
+
+  @doc """
   `scope` for the exchange whose token is `token`
   (`Pipelines.WireSecrets.new_token/0`): a secret reference then resolves
   to the reference stamped with it (`value/4`). Without a token it
@@ -101,6 +121,14 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   @spec with_token(scope() | nil, String.t() | nil) :: scope() | nil
   def with_token(nil, _token), do: nil
   def with_token(scope, token), do: Map.put(scope, :token, token)
+
+  @doc """
+  The names of the variables a step of the tenant resolves against
+  (`Hooks.variable_names/2`, in `environment/1`'s environment): no value
+  is read or decrypted.
+  """
+  @spec names(String.t() | nil) :: %{plain: [String.t()], secret: [String.t()]}
+  def names(tenant_id), do: Hooks.variable_names(tenant_id, environment(nil))
 
   @doc "Whether `text` holds a reference."
   @spec references?(term()) :: boolean()

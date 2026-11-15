@@ -11,7 +11,8 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   whose feature flag is on (`AlterneraProxy.Features`): AshAi resolves both
   `tools/list` and `tools/call` through that list, so a flagged-off tool is
   neither advertised nor callable. The flag is read at request time, not
-  compile time.
+  compile time. A plugin's tools (`Pipelines.PluginTools`) are kept only
+  while the plugin is installed, read the same way.
 
   After the feature gates comes the assistant's narrowing
   (`AlterneraProxy.Assistant.ToolScope`): a conversation key loses the
@@ -40,6 +41,8 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Mcp.SessionStore
+  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.PluginTools
   alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   alias AlterneraProxy.Settings
   alias AshAi.Mcp.Server
@@ -63,7 +66,11 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
 
     opts =
       Keyword.update(conn.assigns.router_opts, :tools, [], fn tools ->
-        tools |> available_tools() |> narrow_for_key(key) |> without_disabled(off)
+        tools
+        |> with_plugin_tools()
+        |> available_tools()
+        |> narrow_for_key(key)
+        |> without_disabled(off)
       end)
 
     log_refused_call(params, conn.assigns.router_opts[:tools])
@@ -228,8 +235,9 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
 
   @doc """
   The subset of `tools` that is available right now: drops the scenario tools
-  unless `AlterneraProxy.Features.scenarios_enabled?/0` and the Observatory
-  tools unless `AlterneraProxy.Features.observatory_enabled?/0`.
+  unless `AlterneraProxy.Features.scenarios_enabled?/0`, the Observatory
+  tools unless `AlterneraProxy.Features.observatory_enabled?/0`, and a
+  plugin's tools (`Pipelines.PluginTools`) unless the plugin is installed.
   """
   @spec available_tools(list(atom()) | boolean()) :: list(atom()) | boolean()
   def available_tools(tools) when is_list(tools) do
@@ -239,13 +247,28 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
 
   def available_tools(tools), do: tools
 
-  # `{feature, enabled?, tools}` for each flag that gates MCP tools.
+  # The router lists the proxy's own tools; a plugin's (`Pipelines.PluginTools`)
+  # join here, those of the plugins installed now, so the router does not
+  # recompile with every plugin.
+  defp with_plugin_tools(tools) when is_list(tools),
+    do: tools ++ PluginTools.installed_names(PluginRegistry.all())
+
+  defp with_plugin_tools(tools), do: tools
+
+  # `{why, enabled?, tools}` for each gate on MCP tools; `why` is what the
+  # refusal log says when it is shut.
   defp gates do
     [
-      {"scenarios", AlterneraProxy.Features.scenarios_enabled?(), @scenario_tools},
-      {"observatory", AlterneraProxy.Features.observatory_enabled?(), @observatory_tools},
-      {"assistant", Licensing.feature_enabled?(:assistant),
-       [:assistant_permission, :propose_form_values]}
+      {"the scenarios feature is disabled", AlterneraProxy.Features.scenarios_enabled?(),
+       @scenario_tools},
+      {"the observatory feature is disabled", AlterneraProxy.Features.observatory_enabled?(),
+       @observatory_tools},
+      {"the assistant feature is disabled", Licensing.feature_enabled?(:assistant),
+       [:assistant_permission, :propose_form_values]},
+      # A plugin's tools while the plugin is not installed (an experimental
+      # one without `:experimental_plugins`).
+      {"its plugin is not installed", false,
+       PluginTools.names() -- PluginTools.installed_names(PluginRegistry.all())}
     ]
   end
 
@@ -392,11 +415,9 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   # "tool not found"; log why, so a refused call is visible server-side.
   defp log_refused_call(%{"method" => "tools/call", "params" => %{"name" => name}}, tools)
        when is_binary(name) and is_list(tools) do
-    for {feature, false, gated} <- gates(),
+    for {why, false, gated} <- gates(),
         Enum.any?(gated, &(Atom.to_string(&1) == name)) do
-      Logger.warning(
-        "[McpNormalizeInput] Refused MCP tool #{name}: #{feature} feature is disabled"
-      )
+      Logger.warning("[McpNormalizeInput] Refused MCP tool #{name}: #{why}")
     end
 
     :ok

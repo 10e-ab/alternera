@@ -71,6 +71,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Pipelines.ForEachSkips
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.PluginSaveWarnings
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StoreRefs
@@ -80,6 +81,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   @warnings_key :flow_warnings
 
   @pending_key :pending_pipelines
+  @no_plugin_checks_key :no_plugin_checks
 
   @doc """
   The changeset context key under which a write saved together with other
@@ -112,6 +114,15 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   """
   @spec import_schemas_key() :: atom()
   def import_schemas_key, do: @import_schemas_key
+
+  @doc """
+  The changeset context key that, set to true, leaves out the checks
+  plugins make outside the proxy (`Pipelines.PluginSaveWarnings`): a draft
+  checked on every edit (`Pipelines.Validation`'s `plugin_checks: false`),
+  where a plugin host's round trip would hold each edit up.
+  """
+  @spec no_plugin_checks_key() :: atom()
+  def no_plugin_checks_key, do: @no_plugin_checks_key
 
   @doc "The changeset context key `import_context/0` sets."
   @spec import_key() :: atom()
@@ -320,7 +331,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
             call_warnings(changeset, lists, import?) ++
             store_warnings(changeset, lists, import?) ++
             for_each_warnings(changeset, lists, import?) ++
-            unfilled_warnings(changeset, lists, import?)
+            unfilled_warnings(changeset, lists, import?) ++
+            plugin_warnings(changeset, lists, import?)
 
         Enum.each(
           warnings,
@@ -480,6 +492,18 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         &{&1, Ash.Changeset.get_attribute(changeset, &1)}
       )
     )
+  end
+
+  # What the steps' plugins warn of (`Pipelines.PluginSaveWarnings`), such
+  # as a plugin host's check of the routes a Camel step holds. An import is
+  # not checked: it would ask every host in turn; nor is a draft checked on
+  # every edit (`no_plugin_checks_key/0`).
+  defp plugin_warnings(_changeset, _lists, true), do: []
+
+  defp plugin_warnings(changeset, lists, _import?) do
+    if Map.get(changeset.context, @no_plugin_checks_key) == true,
+      do: [],
+      else: PluginSaveWarnings.warnings(lists, Ash.Changeset.get_attribute(changeset, :tenant_id))
   end
 
   defp private?(changeset), do: Ash.Changeset.get_attribute(changeset, :private) == true

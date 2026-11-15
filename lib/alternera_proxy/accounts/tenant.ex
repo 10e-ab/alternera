@@ -376,7 +376,12 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     create :create do
       primary? true
-      accept @tenant_settings_fields ++ [:partition_interval]
+      accept @tenant_settings_fields ++ [:partition_interval, :slug]
+
+      # A slug derived from the name, unless the caller gave one. It is set in
+      # a before_action, so the input may leave it out.
+      allow_nil_input [:slug]
+      change AlterneraProxy.Accounts.Changes.DeriveTenantSlug
 
       # Apply default settings from configuration for any fields not explicitly provided
       change fn changeset, _context ->
@@ -431,7 +436,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     update :update do
       primary? true
-      accept @tenant_settings_fields ++ [:partition_interval]
+      accept @tenant_settings_fields ++ [:partition_interval, :slug]
       require_atomic? false
 
       # A partition_interval change is deferred while old-interval partitions
@@ -449,9 +454,11 @@ defmodule AlterneraProxy.Accounts.Tenant do
     # These allow more granular updates with targeted validation
 
     update :update_basic do
-      accept @basic_fields
+      # The slug is identity, not a setting: outside the field groups, so the
+      # export, the MCP settings tools and the settings reference leave it out.
+      accept @basic_fields ++ [:slug]
       require_atomic? false
-      description "Update basic tenant settings (name, disabled)"
+      description "Update basic tenant settings (name, slug, disabled)"
     end
 
     update :update_masking do
@@ -682,6 +689,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
       forbid_if always()
     end
 
+    # The slug is the installation's too: its config names a tenant by it, so
+    # a tenant admin who could change it could take a slug another tenant gave
+    # up. A policy of its own: `changing_attributes/1` with two attributes is
+    # true only when both change.
+    policy [action_type(:update), changing_attributes([:slug])] do
+      forbid_if always()
+    end
+
     # Tenant admins can read and update their tenant
     policy action_type(:read) do
       authorize_if expr(exists(memberships, user_id == ^actor(:id) and disabled == false))
@@ -815,6 +830,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
       public? true
       constraints max_length: 255
       description "The tenant's name."
+    end
+
+    attribute :slug, :string do
+      allow_nil? false
+      public? true
+      constraints match: ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/, max_length: 63
+
+      description "The tenant's short, stable name for the installation's config files: lower-case letters, digits and dashes. Derived from the name when the tenant is created; only a super admin changes it, and a change breaks every config that names the old one."
     end
 
     attribute :disabled, :boolean do
@@ -1805,6 +1828,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
   identities do
     identity :unique_name, [:name]
+    identity :unique_slug, [:slug]
   end
 
   @http_rate_limit_fields [

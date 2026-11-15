@@ -40,7 +40,9 @@ defmodule AlterneraProxy.Editing.Kinds.Pipeline do
     stored_doc = Document.to_stored(document)
 
     stored_doc
-    |> Validation.validate(tenant_id: tenant_id, pipeline: stored)
+    # Checked on every edit: a plugin host's round trip would hold each
+    # one up, so the save itself makes those checks.
+    |> Validation.validate(tenant_id: tenant_id, pipeline: stored, plugin_checks: false)
     |> Map.fetch!(:errors)
     |> Enum.group_by(&(&1.node || &1.field || "pipeline"), & &1.message)
     |> put_no_source(stored_doc, stored, tenant_id)

@@ -13,6 +13,10 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   stores and caches live in the calling process: a test starts empty and sees
   its own writes.
 
+  The values a step reads by reference (`Plugin.Secret.values/4`) are the
+  ones `AlterneraProxy.Plugin.Test.stub_tenant_vars/1` set in the calling
+  process.
+
   Nothing leaves the process. An outbound call (`Plugin.Provisional.Outbound`)
   goes to the function `AlterneraProxy.Plugin.Test.stub_outbound/1` set in the
   calling process, and fails `unavailable` without one. A recorded exchange's
@@ -243,6 +247,9 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   def saved_body_max_bytes, do: 65_536
 
   @impl true
+  def max_header_size_bytes, do: 8192
+
+  @impl true
   def condition_errors(conditions, _side) do
     conditions
     |> Enum.with_index(1)
@@ -258,6 +265,53 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
   @impl true
   def cache_key_reads_body?(_key), do: false
+
+  @doc false
+  def put_tenant_vars(vars) when is_map(vars), do: Process.put({__MODULE__, :tenant_vars}, vars)
+
+  # A tenant's values by reference (`Plugin.Secret.values/4`): what
+  # `Plugin.Test.stub_tenant_vars/1` set in the calling process, `NAME`
+  # and `secret.NAME` keys, whatever the tenant.
+  @impl true
+  def tenant_var_values(_tenant_id, %{plain: plain, secret: secret}) do
+    vars = Process.get({__MODULE__, :tenant_vars}, %{})
+    keys = plain ++ Enum.map(secret, &("secret." <> &1))
+
+    Enum.reduce(keys, {%{}, []}, fn key, {values, errors} ->
+      case vars do
+        %{^key => value} -> {Map.put(values, key, value), errors}
+        _none -> {values, errors ++ ["variable {{#{key}}} is not defined"]}
+      end
+    end)
+  end
+
+  # `tenant_var_values/2` as a plugin host reads them: every reference
+  # resolved, or why not. The stub is never unreadable.
+  @impl true
+  def read_tenant_vars(tenant_id, refs) do
+    case tenant_var_values(tenant_id, refs) do
+      {values, []} -> {:ok, values}
+      {_values, reasons} -> {:error, reasons}
+    end
+  end
+
+  # The names of what `Plugin.Test.stub_tenant_vars/1` set in the calling
+  # process (`Plugin.Secret.names/1`), whatever the tenant.
+  @impl true
+  def tenant_var_names(_tenant_id) do
+    keys = Process.get({__MODULE__, :tenant_vars}, %{}) |> Map.keys()
+
+    %{
+      plain: keys |> Enum.reject(&String.starts_with?(&1, "secret.")) |> Enum.sort(),
+      secret:
+        keys
+        |> Enum.flat_map(fn
+          "secret." <> name -> [name]
+          _plain -> []
+        end)
+        |> Enum.sort()
+    }
+  end
 
   @doc false
   def put_outbound_stub(stub) when is_function(stub, 3),
@@ -306,6 +360,10 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
   @impl true
   def body_inspect_max_bytes(_tenant_id), do: nil
+
+  # The stand-in has no tenants: a slug names the tenant whose id it is.
+  @impl true
+  def tenant_id_for_slug(slug), do: {:ok, slug}
 
   @doc false
   def put_authorization_stub(stub) when is_function(stub, 3),

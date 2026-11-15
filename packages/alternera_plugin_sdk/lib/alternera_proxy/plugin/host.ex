@@ -35,6 +35,13 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback tenant_var_value(:plain | :secret, String.t(), map() | nil, keyword()) ::
               {:ok, String.t()} | {:error, String.t()}
   @callback reveal_secret(String.t(), map()) :: {:ok, String.t()} | {:error, String.t()}
+  @callback tenant_var_values(String.t() | nil, %{plain: [String.t()], secret: [String.t()]}) ::
+              {%{String.t() => String.t()}, [String.t()]}
+  @callback tenant_var_names(String.t() | nil) :: %{plain: [String.t()], secret: [String.t()]}
+  @callback read_tenant_vars(String.t(), %{plain: [String.t()], secret: [String.t()]}) ::
+              {:ok, %{String.t() => String.t()}} | {:error, [String.t()]} | :unreadable
+  @callback tenant_id_for_slug(String.t()) ::
+              {:ok, String.t()} | {:error, :not_found | :disabled | :not_started | term()}
   @callback read_timeout_ms(String.t() | nil) :: pos_integer()
   @callback script_cache_max_entries(String.t() | nil) :: pos_integer()
   @callback error_map(term()) :: %{String.t() => term()}
@@ -65,6 +72,7 @@ defmodule AlterneraProxy.Plugin.Host do
               {:ok, binary()} | {:error, :none} | {:error, String.t()}
   @callback fingerprint_key() :: binary()
   @callback saved_body_max_bytes() :: pos_integer()
+  @callback max_header_size_bytes() :: pos_integer()
   @callback condition_errors([term()], :request | :response) :: [String.t()]
   @callback cache_settings_errors(map()) :: [String.t()]
   @callback cache_key_reads_body?(term()) :: boolean()
@@ -126,6 +134,19 @@ defmodule AlterneraProxy.Plugin.Host do
   """
   @spec body_inspect_max_bytes(String.t() | nil) :: pos_integer() | nil
   def body_inspect_max_bytes(tenant_id), do: impl().body_inspect_max_bytes(tenant_id)
+
+  @doc """
+  The id of the tenant whose slug is `slug`: `{:ok, id}`; `{:error,
+  :not_found}` when no tenant has it; `{:error, :disabled}` when the tenant
+  is disabled (its hosts do not start); `{:error, :not_started}` while the
+  application cannot read its tenants yet (it starts after the plugin
+  packages), no error; or `{:error, reason}` when the read failed, which the
+  application logs. A plugin host entry names its tenant by slug
+  (`AlterneraProxy.PluginHosts`).
+  """
+  @spec tenant_id_for_slug(String.t()) ::
+          {:ok, String.t()} | {:error, :not_found | :disabled | :not_started | term()}
+  def tenant_id_for_slug(slug), do: impl().tenant_id_for_slug(slug)
 
   @doc false
   def impl, do: Application.fetch_env!(:alternera_plugin_sdk, :host)

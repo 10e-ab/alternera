@@ -111,8 +111,8 @@ entry without its gate shows an empty page, and an unknown id shows
 
 ### Overview
 
-**Overview** holds the [Basic](#basic) settings (the tenant's name and
-its id, with a copy button) and, on a licensable installation, the
+**Overview** holds the [Basic](#basic) settings (the tenant's name, its
+slug and its id, with a copy button) and, on a licensable installation, the
 installation's [License card](admin-users-and-tenants.md#the-licence-key),
 editable only by a super admin and read-only for everyone else.
 
@@ -164,7 +164,8 @@ The MCP settings tools write one group each — `update_tenant_basic`,
 — through the group's own action, which is what the
 [settings history](#history) records as the action name. The
 [export](import-export.md#exporting) carries every group except Basic:
-the tenant's name and disabled flag never leave with a settings file.
+the tenant's name, slug and disabled flag never leave with a settings
+file.
 
 ### Gated groups and a licence lapse [pro]
 
@@ -218,11 +219,31 @@ covers fails as a whole.
 
 The [**Basic information**](app:/tenants/{tenant}?tenants_tab=overview)
 card on **Overview** holds the tenant's **Name** — required, at most 255
-characters and unique across the installation — and shows the **Tenant
-ID** with a copy button. The `disabled` flag belongs to the same group
-but is flipped by **Disable tenant** / **Enable tenant** in the page's
-[**Actions** menu](#super-admin-controls). Fields:
-[Basic](reference-settings.md#basic).
+characters and unique across the installation — its **Slug** (below),
+and shows the **Tenant ID** with a copy button. The `disabled` flag
+belongs to the same group but is flipped by **Disable tenant** /
+**Enable tenant** in the page's [**Actions** menu](#super-admin-controls).
+Fields: [Basic](reference-settings.md#basic); the slug is not a setting
+and is not listed there.
+
+### The slug
+
+The **Slug** is the short name the installation's own config files use
+for the tenant: lower-case letters, digits and dashes, starting with a
+letter or digit, at most 63 characters, unique across the installation.
+The tenant's id differs from one installation to the next and its name
+is free text, so a config that names the slug means the same tenant
+everywhere. A new tenant's slug comes from its name (`Göteborg Energi
+AB` becomes `goteborg-energi-ab`, with `-2` added when that is taken).
+Only a super admin changes it, on **Overview** (for anyone else the
+field is read-only), and not through the MCP settings tools or a
+settings import. A change breaks every config that names the old slug
+until that config is changed too.
+
+A plugin host (the Camel and Command steps) belongs to one tenant, and
+its configuration names that tenant by slug. A host whose slug no tenant
+has does not start, and starts within half a minute of a tenant getting
+that slug. A host already running keeps its tenant until it restarts.
 
 ## Masking
 

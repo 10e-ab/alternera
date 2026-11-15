@@ -95,7 +95,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :request,
     :response,
     :calls,
-    :retry_after_ms
+    :retry_after_ms,
+    :summary
   ]
 
   # What a step's `directives` may name (`directive_keys/0`).
@@ -657,7 +658,10 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   a map; `calls`, every attempt's record, a list; `retry_after_ms`, the
   pause a refusal asked for; and `header_vars`, the variables its rows
   would have written from headers, marked as those headers for the
-  recording (`summary.header_vars`).
+  recording (`summary.header_vars`). `summary`, a map, holds entries for
+  the failed step's own summary, as a success's summary does (a plugin
+  host's trace of the operation that failed); the error does not carry
+  them.
   """
   @spec failure_keys() :: [atom()]
   def failure_keys, do: @failure_keys
@@ -718,8 +722,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     calls = Map.get(extra, :calls)
 
     cond do
-      not optional_map?(extra, [:header_vars, :request, :response]) ->
-        "a failure's header_vars, request and response are maps"
+      not optional_map?(extra, [:header_vars, :request, :response, :summary]) ->
+        "a failure's header_vars, request, response and summary are maps"
 
       not (is_list(calls) or is_nil(calls)) ->
         "a failure's calls are a list"

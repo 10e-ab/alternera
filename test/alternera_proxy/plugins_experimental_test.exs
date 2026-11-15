@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.PluginsExperimentalTest do
   @moduledoc """
-  An experimental plugin (the Map plugin today) is installed only while
+  An experimental plugin (Map, Camel and Command today) is installed only while
   `:alternera_proxy, :experimental_plugins` is `true`. The test suite sets it
   in `test_helper.exs`; dev and prod do not, and there the plugin is a
   plugin that is not installed: absent from the registry and the picker, a
@@ -40,10 +40,12 @@ defmodule AlterneraProxy.PluginsExperimentalTest do
     assert {:ok, Plugins.Script} = PluginRegistry.fetch("script")
   end
 
-  test "with the flag on Map is installed after the shipped plugins" do
+  test "with the flag on Map, Camel and Command are installed after the shipped plugins" do
     Application.put_env(:alternera_proxy, :experimental_plugins, true)
 
-    assert PluginRegistry.all() == PluginRegistry.shipped() ++ [Plugins.Map]
+    assert PluginRegistry.all() ==
+             PluginRegistry.shipped() ++ [Plugins.Map, Plugins.Camel, Plugins.Command]
+
     assert {:ok, Plugins.Map} = PluginRegistry.fetch("map")
   end
 

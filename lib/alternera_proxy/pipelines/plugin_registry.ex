@@ -71,10 +71,17 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.Sqs
   ]
 
-  # Map (declarative JSON-to-JSON mapping) needs more work before it ships;
-  # it lives in `packages/alternera_plugin_map` and is installed only with
-  # `:experimental_plugins` set (the test suite sets it).
-  @experimental [AlterneraProxy.Plugins.Map]
+  # Map (declarative JSON-to-JSON mapping), Camel (routes on a Camel plugin
+  # host) and Command (operations of any other plugin host) need more work
+  # before they ship; they live in `packages/alternera_plugin_map`,
+  # `packages/alternera_plugin_camel` and `packages/alternera_plugin_command`
+  # and are installed only with `:experimental_plugins` set (the test suite
+  # sets it).
+  @experimental [
+    AlterneraProxy.Plugins.Map,
+    AlterneraProxy.Plugins.Camel,
+    AlterneraProxy.Plugins.Command
+  ]
 
   @configured Application.compile_env(:alternera_proxy, :plugins, [])
 
@@ -95,6 +102,14 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   """
   @spec documented() :: [module()]
   def documented, do: @shipped ++ @configured
+
+  @doc """
+  Every plugin this build knows, installed or not: the shipped, the
+  experimental and the configured ones. What is compiled from the plugins
+  (`Pipelines.PluginTools`) reads this; what runs reads `all/0`.
+  """
+  @spec known() :: [module()]
+  def known, do: @shipped ++ @experimental ++ @configured
 
   @doc """
   The OTP applications, other than the proxy's, that the plugins this build

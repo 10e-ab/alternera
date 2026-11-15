@@ -171,6 +171,7 @@ multitenant version resources are wired this way; the global
 `Tenant.Version` is deliberately left off, since it would need a
 per-tenant filter of its own to avoid cross-tenant reads.
 
+[[mcp]]
 === MCP
 
 `AlterneraProxy.Mcp` is an Ash domain whose actions are exposed as tools
@@ -196,7 +197,33 @@ through `ash_ai`; the tool implementations are grouped by area under
 | `EditingTools` | Joining a pipeline's shared draft as a lease client: listing drafts, joining, reading changes, applying operations, committing, leaving.
 | `SavedSearchTools` | The Search page's saved searches: describing a search type's fields, listing, reading, creating, updating, deleting and running them.
 | `UserGuideTools` | The in-app user guide: listing its pages, searching it, and reading a page or one heading's section as Markdown, in the edition `/docs` shows.
+| `PluginTools` | The tools plugins add (below).
 |===
+
+A plugin adds tools through `Plugin.Provisional.Tools`: `tools/0` lists
+each one's name (the plugin's id, an underscore and lower case letters,
+digits and underscores), description, arguments and `access`, and
+`run_tool/3` runs one for a tenant. `Pipelines.PluginTools` reads them
+once at compile time from every plugin the build knows
+(`PluginRegistry.known/0`: shipped, experimental and configured) and
+fails the build on a bad name, type or a name used twice; it waits for a
+plugin of the proxy's own to compile (`Code.ensure_compiled!/1`) so the
+order files compile in cannot drop its tools. A plugin lives in a package,
+another Mix app, whose change does not recompile the proxy's modules on
+its own, so `Pipelines.PluginTools.__mix_recompile__?/0` compares a hash
+of what the plugins' `tools/0` answer now. `Pipelines.PluginTools` refers
+to no module at run time, and the router and `Assistant.ToolScope` read
+it only at run time, so an edit to a plugin recompiles the MCP domain
+(which `Mcp.PipelineGuide` already tied to every plugin) but not those
+two. `Mcp.PluginTools` makes a generic action of each tool, run by
+`Mcp.PluginToolRun`, which refuses a call while the plugin is not
+installed (`PluginRegistry.all/0`) and logs every error; the domain
+declares a tool of each. The router's allowlist does not list them:
+`McpNormalizeInput` adds the installed plugins' tools to it on each
+request. Access `:config` and `:data` take any role, `:editing` and
+`:card` a tenant admin. The Camel plugin's two,
+`camel_check_route` and `camel_describe_host`, are its step's
+(xref:plugins.adoc#camel-written-tools[the Camel plugin's tools]).
 
 Declaring a tool in the domain is not enough to expose it. The router
 passes an explicit `tools:` allowlist to the MCP server, and `ash_ai`
@@ -206,15 +233,17 @@ a tool therefore means two edits, not one, and `McpToolAllowlistTest`
 holds the two lists together: it fails while a declared tool is neither
 routed nor named in its `@unrouted` map with a reason, while the router
 lists a tool the domain does not declare, and while a tool is both routed
-and listed as unrouted. Today the domain declares 276 tools and routes
-every one of them. Before the test existed 22 sat unrouted, among them
+and listed as unrouted. Today the domain declares 284 tools, two of them
+a plugin's, and routes every one of them. Before the test existed 22 sat unrouted, among them
 the whole `ReverseProxyTools` and `VersionTools` groups, with policies and
 tests but no client able to call them. A tool's description and arguments
 are written once, on the tool and its action:
 `UserDocs.Generated.McpTools` builds the user guide's tool reference from
 `AshAi.Info.tools/1` at compile time, leaving out the scenario tools and
-the `ObservatoryTools` module listed in `UserDocs.Omitted`, so there is no
-hand-written tool list to keep in step.
+the `ObservatoryTools` module listed in `UserDocs.Omitted`, and the
+tools of a plugin the guide does not document
+(`PluginRegistry.documented/0`), so there is no hand-written tool list to
+keep in step.
 
 A client sees the tool's description, not the action's:
 `AshAi.Tools.description/1` takes `tool.description || action.description`.
@@ -662,8 +691,9 @@ masked reader whether its row matched.
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while
 `Features.scenarios_enabled?/0` is false, and the thirteen Observatory
-tools while `Features.observatory_enabled?/0` is false, before handing the
-options to the MCP server. `tools/list` and `tools/call` both resolve
+tools while `Features.observatory_enabled?/0` is false, and a plugin's
+tools while the plugin is not installed, before handing the options to
+the MCP server. `tools/list` and `tools/call` both resolve
 through that list, so with a flag off its tools are neither listed nor
 callable; the flags are read on every request. After the flags,
 `Assistant.ToolScope.narrow/3` narrows the list for the authenticated key:

@@ -92,6 +92,14 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
   end
 
   describe "reference-mcp-tools" do
+    # The test suite installs the experimental Camel plugin, whose tools the
+    # guide does not document.
+    test "leaves out the tools of a plugin the guide does not document" do
+      html = page!("reference-mcp-tools").html
+      refute html =~ ~s(<h3 id="camel_check_route">)
+      refute html =~ ~s(<h3 id="camel_describe_host">)
+    end
+
     test "lists every tool of the MCP domain, grouped by tools module" do
       page = page!("reference-mcp-tools")
 
@@ -100,7 +108,8 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
         |> AshAi.Info.tools()
         |> Enum.reject(
           &(Omitted.omitted?({:mcp_tool, &1.name}) or
-              Omitted.omitted?({:mcp_tools_module, &1.resource}))
+              Omitted.omitted?({:mcp_tools_module, &1.resource}) or
+              AlterneraProxyWeb.UserDocs.Generated.McpTools.undocumented_plugin_tool?(&1))
         )
 
       assert length(h3_ids(page)) == length(tools)

@@ -4022,7 +4022,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           target={@target}
           current_user={@current_user}
         />
-        <.live_result id={@id} node={@node} flow={@flow} />
+        <.live_result id={@id} node={@node} flow={@flow} current_user={@current_user} />
         <%!-- The exchange's own response, before the response steps: the
                body the Upstream got (its entry holds the head only), or
                the answer a response cache's hit gave. --%>
@@ -4065,6 +4065,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={@id}
           node={@node}
           flow={@flow}
+          current_user={@current_user}
         />
         <.timing_section :if={timed?(@node, @pipeline_id)} id={@id} node={@node} flow={@flow} />
       </div>
@@ -4075,9 +4076,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # What the editor's preview exchange recorded of the node: its outcome
   # in every phase, its calls and outputs, drawn as the executions draw a
   # step (`PipelineExecutionComponents.step_outcomes/1`), masked as there.
+  # On a dry run a step that reaches outside shows what it used, as the
+  # editor's preview shows it: the state badge and the saved output
+  # (`PreviewPanel.step_output/1`), read-only.
   attr :id, :string, required: true
   attr :node, :map, required: true
   attr :flow, :map, required: true
+  attr :current_user, :any, required: true
 
   defp step_preview(%{flow: %{preview: :none}} = assigns) do
     ~H"""
@@ -4114,12 +4119,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <% {:ran, run, steps} -> %>
           <%!-- A dry run's outcomes come masked (`PreviewPanel.run/5`); a
                recorded run's are masked here. --%>
+          <%!-- On a dry run, a step that reaches outside shows what it
+               used, as the editor's preview does; a recorded run made
+               its calls. --%>
           <PipelineExecutionComponents.step_outcomes
             id={"#{@id}-preview-steps"}
             steps={steps}
             vars_scope={if run == :dry, do: nil, else: run.tenant_id}
             settings_tenant_id={@flow.tenant_id}
-          />
+          >
+            <:step_state :let={step} :if={run == :dry}>
+              <PipelineExecutionComponents.output_state_badge
+                id={"#{@id}-preview-state-#{step.step_id}"}
+                saved={step.saved_output}
+              />
+            </:step_state>
+            <:step_controls :let={step} :if={run == :dry}>
+              <PreviewPanel.step_output
+                step_id={step.step_id}
+                saved={step.saved_output}
+                viewer={%{current_user: @current_user}}
+                dom_prefix={"#{@id}-preview-"}
+              />
+            </:step_controls>
+          </PipelineExecutionComponents.step_outcomes>
           <%!-- The dry run's: what the step did to the exchange
                (`Preview`'s `:trace_steps`). --%>
           <FlowStepChanges.changes :if={run == :dry} id={"#{@id}-preview"} steps={steps} />
@@ -4300,6 +4323,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :id, :string, required: true
   attr :node, :map, required: true
   attr :flow, :map, required: true
+  attr :current_user, :any, required: true
 
   defp live_result(%{flow: %{preview: %{} = preview}} = assigns) do
     assigns = assign(assigns, :updating?, Map.get(preview, :updating?, false))
@@ -4326,7 +4350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <%!-- Preview's own section for the node: the exchange, the run,
            each outcome with its time and reductions, calls and outputs,
            what it changed, the upstream call. --%>
-      <.step_preview id={@id} node={@node} flow={@flow} />
+      <.step_preview id={@id} node={@node} flow={@flow} current_user={@current_user} />
     </section>
     """
   end

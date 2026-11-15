@@ -35,9 +35,15 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # rename_in_tests, replace_in_tests, save_test_changes, and at masked
     # replay_test_changes), which answer a question about, or change,
     # every mock and spy in one call where list_tests and a get_test or
-    # update_test of each took one call per test.
-    config_only: %{tools: 148_400, count: 183},
-    masked: %{tools: 184_800, count: 221},
+    # update_test of each took one call per test. 185 and 223:
+    # camel_check_route and camel_describe_host, the Camel plugin's tools
+    # (`Plugin.Provisional.Tools`), offered only where it is installed (the
+    # test suite installs it), which check a route written in a step and
+    # say what a host and its databases offer one, where an agent otherwise
+    # saved the pipeline to read the check and guessed at table names;
+    # about 1,350 bytes.
+    config_only: %{tools: 149_800, count: 185},
+    masked: %{tools: 186_300, count: 223},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

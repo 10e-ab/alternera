@@ -2,7 +2,8 @@
 // for the Script step's Lua source, for a template that builds a JSON
 // body (a Respond step's Body: `language: "json_template"`), and for a
 // whole pipeline or test as YAML (the Text layouts: `language:
-// "pipeline_yaml"` or `"test_yaml"`, hooks/yaml_text.js). CodeMirror is
+// "pipeline_yaml"` or `"test_yaml"`, hooks/yaml_text.js), and for a Camel
+// step's routes written here (`"camel_yaml"`, on the same hook). CodeMirror is
 // ~120 KB gzipped, so it is not bundled into app.js; the LuaEditor hook
 // (hooks/lua_editor.js) injects this script the first time an editor
 // mounts. It publishes `window.AlterneraProxyLuaEditor.create` for the hook.
@@ -41,15 +42,18 @@ import {
   completionKeymap,
   acceptCompletion,
   snippetCompletion,
+  startCompletion,
 } from "@codemirror/autocomplete";
 import { setDiagnostics, lintGutter } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
+import { yaml } from "@codemirror/legacy-modes/mode/yaml";
 import { luaCompletions, luaHover, buildFieldTree, SNIPPETS } from "./lua_editor/completions";
 import { pipelineYaml, testYaml } from "./lua_editor/pipeline_yaml";
 import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
 import { testCompletions, testHover } from "./lua_editor/test_completions";
+import { camelCompletions, camelHover } from "./lua_editor/camel_completions";
 import { templateCompletionSource } from "./lua_editor/template_completions";
 import { jsonSchemaExtensions } from "./lua_editor/json_schema";
 
@@ -412,14 +416,18 @@ function docTooltip(lineFrom, doc) {
 // values a field does, from the server's schema; the Lua editor's own
 // inside the text's Lua block. A key list opens by itself once a letter is
 // typed, after a new list item's dash (with whole entries as snippets), a
-// value list after `key: `, or on Ctrl-Space.
-function textCompletionSource(complete, getSchema, luaSource) {
+// value list after `key: `, or on Ctrl-Space. A result's `needs` are
+// what the schema lacks for a fuller list (a database's tables, say): each
+// goes to `onNeed`, and the list opens again when an answer arrives while
+// the cursor is where it asked (`completeAgain`).
+function textCompletionSource(complete, getSchema, luaSource, onNeed) {
   return (context) => {
     const line = context.state.doc.lineAt(context.pos);
     const textBefore = line.text.slice(0, context.pos - line.from);
     const lines = context.state.doc.toJSON();
     const result = complete(lines, line.number - 1, textBefore, getSchema());
     if (!result) return null;
+    if (result.needs && onNeed) result.needs.forEach(onNeed);
     if (result.lua) return luaSource(context);
     if (result.from === textBefore.length && !context.explicit && !/:\s$/.test(textBefore) && !result.fresh) {
       return null;
@@ -444,10 +452,19 @@ const textHoverDocs = (hover, getSchema, scriptContext) =>
   });
 
 // The Text layouts: a document's colouring, completion, hover and the
-// script context of its Lua block.
+// script context of its Lua block. `script` and `height` are optional:
+// "camel_yaml" (a Camel step's routes written here, PluginHosts.StepEditor,
+// camel_completions.js) holds no Lua, in a shorter box (`height`) that
+// fits a step card.
 const TEXT_LANGUAGES = {
   pipeline_yaml: { mode: pipelineYaml, complete: pipelineCompletions, hover: pipelineHover, script: "step" },
   test_yaml: { mode: testYaml, complete: testCompletions, hover: testHover, script: "mock" },
+  camel_yaml: {
+    mode: yaml,
+    complete: camelCompletions,
+    hover: camelHover,
+    height: { minHeight: "12rem", maxHeight: "28rem" },
+  },
 };
 
 // The Text layout's suggestion (Assistant.Completion): the text the
@@ -793,7 +810,7 @@ const remoteCaretTheme = EditorView.baseTheme({
 // `TemplateSuggestions` lists, lua_editor/template_completions.js), in a
 // shorter box (a body is usually a few lines). "lua_mock" is Lua for a
 // mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields, fill) {
+function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields, fill, onNeed) {
   // A pipeline or a test as YAML, its Lua block coloured as Lua, in a box
   // as tall as the page leaves; completion and hover from the schema.
   const text = TEXT_LANGUAGES[language];
@@ -805,12 +822,18 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
       ghostText,
       ghostTheme,
       ghostKeymap(onSuggest),
-      autocompletion({
-        override: [textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script))],
-      }),
-      textHoverDocs(text.hover, getSchema, text.script),
+      ...(text.complete
+        ? [
+            autocompletion({
+              override: [
+                textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script), onNeed),
+              ],
+            }),
+          ]
+        : []),
+      ...(text.hover ? [textHoverDocs(text.hover, getSchema, text.script)] : []),
       EditorView.theme({
-        ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
+        ".cm-scroller": text.height || { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
       }),
     ];
   }
@@ -861,7 +884,7 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
 // the focus, only when they change, and is not told when the focus goes:
 // the assistant's place (assets/js/assistant_place.js) keeps the last
 // lines. `language` is "lua" (the default), "lua_mock", "json_template",
-// "json_schema", "pipeline_yaml" or "test_yaml".
+// "json_schema", "pipeline_yaml", "test_yaml" or "camel_yaml".
 function create({
   parent,
   doc,
@@ -876,6 +899,7 @@ function create({
   language,
   schema,
   onSuggest,
+  onNeed,
   formatWorkerSrc,
   fill,
 }) {
@@ -905,7 +929,7 @@ function create({
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields, fill),
+        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields, fill, onNeed),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -1048,6 +1072,16 @@ function create({
     // and hover.
     setSchema(value) {
       pipelineSchema = value || {};
+    },
+    // The cursor's offset.
+    cursor() {
+      return view.state.selection.main.head;
+    },
+    // Opens the completion list again if the editor has the focus and the
+    // cursor is still at `pos`, where completion asked for what has now
+    // arrived (a `need`).
+    completeAgain(pos) {
+      if (view.hasFocus && view.state.selection.main.head === pos) startCompletion(view);
     },
     // The text around the cursor, for a suggestion: {before, after, pos}.
     suggestionContext() {

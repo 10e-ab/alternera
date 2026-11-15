@@ -181,6 +181,16 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
   @spec framing_headers() :: [String.t()]
   def framing_headers, do: @framing_headers
 
+  @doc """
+  The most bytes one header field line of a call's request may hold, name,
+  colon and value: the proxy's own limit on a head it reads, which a forward
+  pipeline on the call reads the head under. A step that builds a header from
+  data (a JSON document, a list of values) checks against it before it sends,
+  and refuses the step itself, rather than have the call fail on the way out.
+  """
+  @spec max_header_bytes() :: pos_integer()
+  def max_header_bytes, do: Host.impl().max_header_size_bytes()
+
   @doc "The most bytes of a response body a call reads unless it passes its own `:cap`."
   @spec max_response_bytes() :: pos_integer()
   def max_response_bytes, do: @max_response_bytes

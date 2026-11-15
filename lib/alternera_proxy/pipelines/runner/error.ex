@@ -60,6 +60,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     * `outbound_us`, `calls` — the time a failed Request step waited on
       its calls, and those calls (`Plugins.Request`'s summary `calls`).
       They go on the failed step's own summary, not on the error.
+    * `summary` — more entries of the failed step's own summary, a
+      failure's `summary` (a plugin host step's `trace`); on the step, not
+      on the error.
 
   Errors travel as plain data, so a compiled module and the recording can
   carry them.
@@ -84,7 +87,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
             outbound_us: nil,
             calls: nil,
             retry_after_ms: nil,
-            error_detail: nil
+            error_detail: nil,
+            summary: nil
 
   @type t :: %__MODULE__{
           type: String.t(),
@@ -105,7 +109,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
           outbound_us: non_neg_integer() | nil,
           calls: [map()] | nil,
           retry_after_ms: pos_integer() | nil,
-          error_detail: :none | :pipeline | :full | nil
+          error_detail: :none | :pipeline | :full | nil,
+          summary: map() | nil
         }
 
   @types [
@@ -432,14 +437,14 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     end
   end
 
-  # `outbound_us` and `calls` go on the failed step's own summary
-  # (`Pipelines.Runner`), not on its error. `answer`, `on_purpose` and
-  # `error_detail` follow from the rest and the exchange's settings, and
-  # are not recorded.
+  # `outbound_us`, `calls` and `summary` go on the failed step's own
+  # summary (`Pipelines.Runner`), not on its error. `answer`, `on_purpose`
+  # and `error_detail` follow from the rest and the exchange's settings,
+  # and are not recorded.
   defp flat_summary(error) do
     error
     |> Map.from_struct()
-    |> Map.drop([:outbound_us, :calls, :answer, :on_purpose, :error_detail])
+    |> Map.drop([:outbound_us, :calls, :summary, :answer, :on_purpose, :error_detail])
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end

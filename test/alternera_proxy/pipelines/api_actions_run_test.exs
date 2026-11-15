@@ -362,6 +362,46 @@ defmodule AlterneraProxy.Pipelines.ApiActionsRunTest do
       assert saved.status == 201
     end
 
+    test "an Implementation's own step that writes the response it makes",
+         %{tenant: tenant, proxy_user: proxy_user, exchange: exchange, context: context} do
+      # Its settings are valid only in the answer direction the runner
+      # prepares them with; as stored they would be a request step that
+      # writes a response that does not exist yet.
+      step =
+        proxy_user
+        |> request_step()
+        |> put_in(["settings", "target"], %{"in" => "response_body"})
+
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          name: "answers #{System.unique_integer([:positive])}",
+          host_pattern: "runs.example.test",
+          source_exchange_id: exchange.id,
+          implementation: [step]
+        })
+        |> Ash.create!(authorize?: false, tenant: tenant.id)
+
+      call = exchange(tenant, @url, ~s({"ok":"recorded"}), %{response_storage_type: :inline_text})
+
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: exchange.id,
+        summary: %{steps: [%{id: "call-1", summary: %{calls: [%{exchange_id: call.id}]}}]}
+      })
+
+      assert {:ok, %{run: %{step_id: "call-1"}}} =
+               ApiActions.use_recorded_call(
+                 %{pipeline_id: pipeline.id, step_id: "call-1"},
+                 context
+               )
+
+      refute_received {:called, _}
+      assert %{"call-1" => %{"source" => "recorded"}} = outputs(pipeline, tenant)
+    end
+
     test "without an execution for the exchange: an invalid argument",
          %{pipeline: pipeline, tenant: tenant, context: context} do
       assert {:error, %Ash.Error.Action.InvalidArgument{field: :step_id}} =

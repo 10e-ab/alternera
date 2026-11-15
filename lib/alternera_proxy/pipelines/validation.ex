@@ -64,7 +64,10 @@ defmodule AlterneraProxy.Pipelines.Validation do
       only the given fields change, and a stored step left as it was is
       exempt as on save;
     * `:actor` — passed to the changeset (no policy is checked);
-    * `:context` — set on the changeset (`ValidateSections.pending_key/0`).
+    * `:context` — set on the changeset (`ValidateSections.pending_key/0`);
+    * `:plugin_checks` — false leaves out the checks plugins make outside
+      the proxy (`Pipelines.PluginSaveWarnings`, a plugin host's round
+      trip), for a draft checked on every edit; default true.
 
   The sections and `on_error`: when the check passes, as save would store them
   (the given ones normalized, every node with its id; the others as
@@ -81,7 +84,12 @@ defmodule AlterneraProxy.Pipelines.Validation do
         Keyword.get(opts, :pipeline),
         tenant_id,
         actor,
-        Keyword.get(opts, :context, %{})
+        opts
+        |> Keyword.get(:context, %{})
+        |> Map.put(
+          ValidateSections.no_plugin_checks_key(),
+          not Keyword.get(opts, :plugin_checks, true)
+        )
       )
 
     errors = Enum.map(changeset.errors, &error/1)

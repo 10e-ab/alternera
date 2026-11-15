@@ -1031,11 +1031,12 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
 `Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]), `Plugins.Store`
 and `Plugins.Request`, in that order. The experimental ones,
-`Plugins.Map` today, are in the code base with their tests but not
+`Plugins.Map`, `Plugins.Camel` and `Plugins.Command` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
-`:alternera_proxy, :experimental_plugins` is `true`, which no config file
-sets and `test/test_helper.exs` sets with `Application.put_env/3`, so
-they are installed in the test suite and nowhere else. `all/0` returns
+`:alternera_proxy, :experimental_plugins` is `true`, which
+`test/test_helper.exs` sets with `Application.put_env/3` and only the dev
+config's plugin host example (`EXTERNAL_PLUGINS_EXAMPLE=1`) sets otherwise.
+`all/0` returns
 the shipped list, followed by the experimental one when the key is set,
 in display order; `fetch/1` finds a plugin of `all/0` by id;
 `licensed?/1` answers `true` for a plugin without a feature and
@@ -1237,6 +1238,11 @@ does not name `sdk:`.
   migration before it, `20261005150000`, had split the single two-sided
   Transform plugin of the time (`transform`, settings `request` and
   `response`) into those two, one step per side.
+* *Camel* (`camel`) and *Command* (`command`), experimental, no feature,
+  call an operation of a plugin host the proxy supervises, a Camel route or
+  any other program, over its port or its HTTP channel, the latter as the
+  plugin's own outbound call to a name it claims
+  (xref:plugins.adoc#plugin-hosts[Plugin hosts]).
 * *Map* (`map`, experimental, so installed only with
   `:experimental_plugins` set) and *Script* (`script`), no feature, each
   take a required `direction`. Both are `call/3` steps (`streams:
@@ -1743,6 +1749,12 @@ step per request.
    pipeline, in a pipeline that can wrap it (`Nesting.wrappers/2`) or in
    one that calls it (`Callers.callers_in/2`), anywhere in it and under
    any conditions. Only when nothing could fill the key does it warn.
+   Beside it, `Pipelines.PluginSaveWarnings` asks each enabled step's
+   plugin for warnings of its own (`Plugin.save_warnings/3`,
+   <<plugin-contract>>), as `"Step <id>: …"`, also not on an import,
+   nor on a draft checked on every edit (`Pipelines.Validation` with
+   `plugin_checks: false`, as the editing session and the Text layout
+   call it), where a plugin host's round trip would hold each edit up.
 +
 A fill whose signature reads or writes differently from the prepared
 one fails the step `invalid_config`. So does settings that `init/1`
@@ -2392,7 +2404,7 @@ exchange (`t:building/0`, carried in `:pipeline_state` from the request
 head to the request body phase): its steps see it as the response
 (`with_building/2`), write it through response targets
 (`Location.allowed/3` admits them for `:answer`; a Script's default target
-writes there, a Request, a Call or a Script with a To list only through
+writes there, a Request, a Call, a Script or an External step with a To list only through
 its rows: with none it keeps its outputs, and
 `Runner.produces_response?/2` counts it alike, a Call also through a
 callee that answers (`Pipelines.CallAnswers`): it asks each enabled step's
@@ -3329,8 +3341,10 @@ kept; nil when the step failed and nothing was saved).
 for the exchange, takes the step entry's last call id from its
 `summary.calls` (or a body or response phase entry's), reads that
 exchange and has the plugin's `replay_recorded/2` build writes, summary
-and record from it; it saves under the fingerprint a dry run of the
-step resolves now. `forget_step_output/2` drops the entry.
+and record from it, with the step's settings as `Runner.prepare/2`
+prepares them (an Implementation's own step in the answer direction, so
+one that writes the response it makes is not refused); it saves under the
+fingerprint a dry run of the step resolves now. `forget_step_output/2` drops the entry.
 
 `Pipelines.PreviewUpstream` makes the upstream call a node of the
 preview. `Preview.run/3` builds the forwarded request after the request
@@ -4428,7 +4442,11 @@ step text. The recorder unstamps the response's headers as well
 
 *Cache.* `Testing.Changes.InvalidateVariableCache` clears the local
 entries and broadcasts `{:variables_changed, tenant_id}` on
-`"pipelines:changes"`; every node's `Pipelines.Engine` clears its own.
+`"pipelines:changes"`; every node's `Pipelines.Engine` clears its own,
+then calls each plugin's `variables_changed/1`
+(`Pipelines.VariableReaders.changed/1`): a plugin host whose entry lists
+the tenant's variables restarts its members on that node
+(xref:plugins.adoc#plugin-hosts-variables[Tenant variables a host reads]).
 
 [[pipeline-store]]
 ==== The pipeline store
@@ -7419,9 +7437,9 @@ failed.
 === The Map and Script plugins
 
 Map is an experimental plugin: `Pipelines.PluginRegistry` installs it only
-while `:alternera_proxy, :experimental_plugins` is `true`, which only the
-test suite sets, so in dev and prod a Map step is an unknown plugin's
-step. Its implementation, described below, stays in the code base with
+while `:alternera_proxy, :experimental_plugins` is `true`, which the test
+suite and the dev config's External example set, so elsewhere a Map step
+is an unknown plugin's step. Its implementation, described below, stays in the code base with
 its tests until it ships.
 
 Script has a chapter of its own, xref:plugins.adoc#script-plugin[the Script

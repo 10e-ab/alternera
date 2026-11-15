@@ -1,0 +1,41 @@
+# alternera_plugin_camel
+
+The Camel pipeline plugin (`AlterneraProxy.Plugins.Camel`): a step that
+calls an Apache Camel route on a Camel plugin host the proxy runs. It is
+built on the plugin hosts' runtime, `alternera_plugin_hosts`, and is
+experimental: `PluginRegistry` lists it in `@experimental`, so it is
+installed only while `:alternera_proxy, :experimental_plugins` is true.
+
+Whoever runs the proxy configures the hosts, under the package's own
+application; each belongs to one tenant, named by its slug:
+
+    config :alternera_plugin_camel,
+      hosts: [
+        %{name: "erp", routes: ["file:…/*.yaml"], protocol: :http2, tenant: "acme",
+          pool: %{min: 0, max: 8, idle_minutes: 30},
+          variables: ["ERP_SCHEMA", "secret.ERP_PASSWORD"]}
+      ]
+
+`variables` names the tenant variables the host's routes read as
+`{{ERP_SCHEMA}}` and `{{secret.ERP_PASSWORD}}`: the proxy sends their
+values to each member before its hello, never in its environment, and
+restarts the members when one is saved.
+
+Each host is a pool of Camel hosts (defaults `min: 1, max: 4,
+idle_minutes: 10`): `min` run always, more start up to `max` while every
+one is busy, and one beyond `min` stops after `idle_minutes` without a
+call. At `min: 0` nothing runs until a call, or the step editor, needs a
+member, and that start comes out of the caller's deadline (see the
+`PluginHosts` moduledoc); a host on a hot path keeps `min: 1` or runs the
+native image. Each member opens its own database pools, so a data source
+can hold `max` × its pool size connections.
+
+The package's application starts a `PluginHosts.Supervisor` for the Camel
+kind. The Camel host itself is the Java project in `plugin_host`
+(`mvn package`; see its README), and `Plugins.Camel.HostSpec` builds its
+command line. The step editor is `Plugins.Camel.Editor`.
+
+`test/` here checks the contract with the SDK's kit and runs the hosts'
+`Host` and `Pool` against the built Camel host (`mvn package` first; the
+JVM tests skip when it is not built). The internals section is
+`docs/internals.adoc`.

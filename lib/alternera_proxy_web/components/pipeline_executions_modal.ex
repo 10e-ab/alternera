@@ -269,6 +269,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
             changes={@modal.changes}
             timezone={@timezone}
             return_to={@links_return_to}
+            viewer={@current_user}
           />
         </:body>
         <:actions>

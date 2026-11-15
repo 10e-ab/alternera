@@ -96,6 +96,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
      |> assign(:tenant_id, tab.tenant_id)
+     |> assign(:current_user, assigns[:current_user])
      |> assign(:timezone, assigns[:timezone] || "UTC")
      |> assign(:return_to, assigns[:return_to])
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
@@ -112,6 +113,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
         timezone={@timezone}
         return_to={@return_to}
         id_prefix={@dom_prefix <> "wb-"}
+        viewer={@current_user}
       />
     </div>
     """

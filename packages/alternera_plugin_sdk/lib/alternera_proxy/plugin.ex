@@ -209,7 +209,8 @@ defmodule AlterneraProxy.Plugin do
   the step waited on calls outside the proxy before it failed, which stays
   outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`), and
   `calls` the calls it made (each a map, as a Request step's summary
-  lists them), which stay on the failed step's summary.
+  lists them), which stay on the failed step's summary, and `summary`
+  more entries of that summary (a plugin host's trace).
   `retry_after_ms` is when a refused call may try again (a throttle's or
   a circuit breaker's): the error answer's `Retry-After`. A step may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
@@ -589,7 +590,8 @@ defmodule AlterneraProxy.Plugin do
                optional(:request) => map(),
                optional(:response) => map(),
                optional(:calls) => [map()],
-               optional(:retry_after_ms) => non_neg_integer() | nil
+               optional(:retry_after_ms) => non_neg_integer() | nil,
+               optional(:summary) => map()
              }}
 
   @typedoc """
@@ -746,6 +748,34 @@ defmodule AlterneraProxy.Plugin do
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
   @callback on_error() :: :fail | :continue
   @doc """
+  Warnings about a step's settings that only the plugin's outside world
+  can give, shown when the pipeline is saved and never refusing it: a
+  plugin host's check of a document the step holds, say. `context` has
+  the pipeline's `:tenant_id`. Called on an enabled step whose settings
+  `init/1` takes, not on an import, with a deadline (`save_warnings/3`
+  below): a plugin that cannot answer in time says so in a warning of its
+  own rather than block the save.
+  """
+  @callback save_warnings(settings(), %{tenant_id: term()}) :: [String.t()]
+  @doc """
+  What of the plugin's own, outside any step, reads the tenant's variables:
+  each `%{label, variables}`, `label` naming it for a person ("Camel host
+  erp") and `variables` the names it reads as a template writes them
+  (`NAME`, `secret.NAME`). The tenant's Variables page marks them, and
+  asks before deleting one. A plugin host's entry is one such reader.
+  """
+  @callback variable_readers(tenant_id :: String.t()) :: [
+              %{label: String.t(), variables: [String.t()]}
+            ]
+  @doc """
+  The tenant's variables changed (one was saved or deleted), on any node:
+  called on every node, after the change committed, with the node's
+  variable cache already dropped. A plugin that holds values outside a
+  step's run (a plugin host started with them) takes the new ones. Must
+  return at once.
+  """
+  @callback variables_changed(tenant_id :: String.t()) :: :ok
+  @doc """
   The step's work, inputs in and writes out (`Plugin.CallAdapter`): it reads
   through `Plugin.Inputs` and returns the `{location, value}` pairs the
   runner writes, an answer, a hold (a plugin with `leave/3`) or a refusal
@@ -812,7 +842,12 @@ defmodule AlterneraProxy.Plugin do
                       exchange_templates: 1,
                       raises: 1,
                       output_keys: 1,
-                      on_error: 0
+                      on_error: 0,
+                      save_warnings: 2,
+                      variable_readers: 1,
+                      variables_changed: 1
+
+  require Logger
 
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.MigrationGuides
@@ -976,6 +1011,52 @@ defmodule AlterneraProxy.Plugin do
         Map.get(field, :role) not in @signature_roles and
         not (directional? and field.key == "direction")
     end)
+  end
+
+  @doc """
+  `module`'s `c:save_warnings/2` for a step's settings, or `[]` when it has
+  none. A plugin that raises is logged and gives none.
+  """
+  @spec save_warnings(module(), settings(), %{tenant_id: term()}) :: [String.t()]
+  def save_warnings(module, settings, context) do
+    if function_exported?(module, :save_warnings, 2),
+      do: module.save_warnings(settings, context),
+      else: []
+  rescue
+    error ->
+      Logger.error("#{inspect(module)}.save_warnings/2 raised: #{Exception.message(error)}")
+      []
+  end
+
+  @doc """
+  `module`'s `c:variable_readers/1` for the tenant, `[]` when it has none.
+  A plugin that raises is logged and gives none.
+  """
+  @spec variable_readers(module(), String.t()) :: [%{label: String.t(), variables: [String.t()]}]
+  def variable_readers(module, tenant_id) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :variable_readers, 1),
+      do: module.variable_readers(tenant_id),
+      else: []
+  rescue
+    error ->
+      Logger.error("#{inspect(module)}.variable_readers/1 raised: #{Exception.message(error)}")
+      []
+  end
+
+  @doc """
+  Tells `module` the tenant's variables changed (`c:variables_changed/1`),
+  when it wants to know. A plugin that raises is logged.
+  """
+  @spec variables_changed(module(), String.t()) :: :ok
+  def variables_changed(module, tenant_id) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :variables_changed, 1),
+      do: module.variables_changed(tenant_id)
+
+    :ok
+  rescue
+    error ->
+      Logger.error("#{inspect(module)}.variables_changed/1 raised: #{Exception.message(error)}")
+      :ok
   end
 
   @doc "Whether a Configuration step may set `key` of `module`'s settings."

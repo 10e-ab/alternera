@@ -574,6 +574,8 @@ defmodule AlterneraProxyWeb.Router do
         # (spec 058); McpNormalizeInput offers them to conversation keys only.
         :assistant_permission,
         :propose_form_values
+        # The tools plugins add (`Pipelines.PluginTools`) are not listed:
+        # McpNormalizeInput adds those of the plugins installed now.
       ],
       protocol_version_statement: "2024-11-05",
       otp_app: :alternera_proxy

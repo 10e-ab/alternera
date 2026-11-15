@@ -241,3 +241,73 @@ config :phoenix_live_view,
 
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
+
+# The plugin host examples, for the experimental Camel and Command steps:
+# EXTERNAL_PLUGINS_EXAMPLE=1 installs the experimental plugins and starts,
+# for the tenant whose slug EXTERNAL_PLUGINS_TENANT names (default `acme`:
+# every host belongs to one tenant), a pool of Camel hosts serving the
+# example routes
+# (packages/alternera_plugin_camel/plugin_host): one runs always, a second
+# starts while the first has 8 calls in flight (`grow_at`) and stops after
+# ten idle minutes. And a command host that runs the same program as a
+# plain command over MessagePack frames. Build the
+# host first (`mvn package` in that directory); the SQL Server routes need
+# examples/sqlserver/run_local.sh.
+if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
+  camel = Path.expand("../packages/alternera_plugin_camel/plugin_host", __DIR__)
+  examples = Path.join(camel, "examples")
+  tenant = System.get_env("EXTERNAL_PLUGINS_TENANT", "acme")
+
+  config :alternera_proxy, :experimental_plugins, true
+
+  config :alternera_plugin_camel,
+    hosts: [
+      %{
+        name: "camel-example",
+        pool: %{min: 1, max: 2},
+        root: camel,
+        routes: ["file:#{examples}/routes/*.yaml", "file:#{examples}/sqlserver/local.yaml"],
+        properties: "file:#{examples}/sqlserver/local.properties",
+        # Calls go over each member's loopback HTTP port and are recorded
+        # as exchanges of their own.
+        protocol: :http2,
+        # The editor's Reload, and a reload whenever a route file changes.
+        reload: :watch,
+        # Steps may hold routes of their own ("written here") that query
+        # the erp data source and call the customer routes, and may define
+        # pools of their own to the local SQL Server container.
+        written_routes: %{
+          components: ["sql", "sql-stored", "log"],
+          beans: ["erp"],
+          calls: ["customer.lookup", "customer.by_tier"],
+          bean_types: ["com.zaxxer.hikari.HikariDataSource"],
+          jdbc_urls: [
+            "jdbc:sqlserver://localhost:14330;database=*;encrypt=true;trustServerCertificate=true"
+          ],
+          max_pool_size: 2
+        },
+        tenant: tenant
+      }
+    ]
+
+  # Any program that speaks the protocol is a command host; this one is
+  # the Camel host's JVM, started by hand.
+  config :alternera_plugin_command,
+    hosts: [
+      %{
+        name: "command-example",
+        pool: %{min: 1, max: 1},
+        executable: System.find_executable("java") || "java",
+        args: [
+          "-cp",
+          "#{camel}/target/plugin-host.jar:#{camel}/target/lib/*",
+          "alterneraproxy.pluginhost.PluginHost",
+          "--routes",
+          "file:#{examples}/routes/*.yaml"
+        ],
+        cd: camel,
+        protocol: :msgpack,
+        tenant: tenant
+      }
+    ]
+end

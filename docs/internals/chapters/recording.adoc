@@ -94,7 +94,11 @@ Request step's call is recorded like any forward exchange, with
 of the same name, set only by the forwarder serving a `Proxy.ForwardCall`;
 nil on every other row; partial index on `(tenant_id,
 parent_exchange_id)`), and its id is the one `ForwardCall` minted
-(<<request-steps>>).
+(<<request-steps>>). A plugin's own call to a name it claims
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]),
+an External step's call to a plugin host over HTTP among them, is recorded
+the same way, with no proxy user; its upstream headers are not on the row:
+`H1PoolForwarder` writes them into the head after the recording took it.
 
 Every row also belongs to a trace (`Proxy.TraceContext`), a 16-byte W3C
 trace-id. An exchange that starts a trace uses its own id, a UUIDv7

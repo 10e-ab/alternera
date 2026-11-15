@@ -1,0 +1,36 @@
+# Routes whose inputs the host reads from their expressions
+# (`RouteInputs`), for `host_test.exs`. The data source is never opened.
+- beans:
+    - name: none
+      type: com.zaxxer.hikari.HikariDataSource
+- route:
+    id: reads
+    from:
+      uri: direct:reads
+      steps:
+        - setHeader:
+            name: made
+            constant: "here"
+        - log:
+            message: "id ${body[id]} for ${headers[tenant]} made ${header.made}"
+        - choice:
+            when:
+              - simple: "${exchangeProperty.mode} == 'full'"
+                steps:
+                  - setBody:
+                      simple: "${body?.detail}"
+            otherwise:
+              steps:
+                - setBody:
+                    header: summary
+        - setBody:
+            simple: "${body.toUpperCase()} ${header.CamelFileName} ${header.Content-Type}"
+        - to: "sql:select 1 where a = :#limit?dataSource=#none&lazyStartProducer=true"
+        - to: direct:helper
+- route:
+    id: helper
+    from:
+      uri: direct:helper
+      steps:
+        - setBody:
+            exchangeProperty: trace

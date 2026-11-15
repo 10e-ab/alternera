@@ -150,6 +150,14 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   in place (`EditorTree.cache_pivot_upstream/1`), and the response
   cache's "Remove the cache" takes it out again
   (`EditorTree.uncache_pivot_upstream/2`).
+* `save_warnings(settings, %{tenant_id: …})` (optional) gives warnings
+  only the plugin's outside world can: a plugin host's check of the
+  routes a Camel step holds. `Plugin.save_warnings/3` calls it, or gives
+  `[]` for a plugin without one or one that raises (logged). The proxy
+  asks it for every enabled step whose settings `init/1` takes when a
+  pipeline is saved (`Pipelines.PluginSaveWarnings`, all at once, each
+  with 6 s before it gives a "could not be checked" warning instead), and
+  never on an import or a draft checked on every edit. A warning never refuses the save.
 
 A WebSocket-message phase is reserved.
 
@@ -224,7 +232,8 @@ editor's draft check settings with `CallAdapter.init/2`.
 * a failure (`AlterneraProxy.Plugin.call_failure/0`): `{:error, type,
   message}`, or `{:error, type, message, %{status: status, outputs:
   values, target: text, on_purpose: true, outbound_us: us, header_vars:
-  map, request: map, response: map, calls: list, retry_after_ms: ms}}`,
+  map, request: map, response: map, calls: list, retry_after_ms: ms,
+  summary: map}}`,
   each key optional: the status (100..599) the error answer takes, the
   step's outputs as the step failed, what in the request the error is
   about (`error.target`, text or nil), that the pipeline's author raised
@@ -233,10 +242,13 @@ editor's draft check settings with `CallAdapter.init/2`.
   (Authorize's token fetch, a Request's call; a whole number, 0 or more),
   the variables the step's header rows name for redaction, the request
   it sent and the response it got (cut, as the error shows them), the
-  calls it made, and the pause a `429` or `503` asked for (a whole
-  number, 0 or more). These are the keys a failure's map holds
-  (`CallAdapter.failure_keys/0`); each joined the list with the first
-  plugin that needed it, the last five with Request.
+  calls it made, the pause a `429` or `503` asked for (a whole
+  number, 0 or more), and more entries of the failed step's own summary
+  (a plugin host step's `trace` and `exception`), which the runner puts
+  there and the error does not carry. These are the keys a failure's map
+  holds (`CallAdapter.failure_keys/0`); each joined the list with the
+  first plugin that needed it, five with Request and `summary` with the
+  plugin hosts.
 
 A write's value is what the location takes (`Location.write/3`), or an
 op on it. A header name is matched without regard to case, a query
@@ -737,6 +749,28 @@ the value. `Plugin.Secret.value/1` unwraps it where it is used. Revealing a
 key that is not declared raises `ArgumentError`. The test host reads the
 context's `:test_secrets`.
 
+A step that sends a whole text out with the values of every reference in
+it, for something outside the proxy to resolve (a Camel step's written
+routes), takes them with `Plugin.Secret.values/4`: the plugin, a key its
+schema declares `reveal: true`, the tenant and the text. It asks the host
+(`tenant_var_values/2`) for each `{{NAME}}` and `{{secret.NAME}}` once and
+answers `{values, errors}`, `values` keyed `NAME` and `secret.NAME`, the
+secrets as plain text, and `errors` saying why each reference that did not
+resolve did not. It needs no context, so the editor and a save can use it
+too. The caller must take the secrets out of what comes back:
+`Plugin.Secret.scrub/2` replaces each secret value of at least four bytes,
+as written and in its URL-encoded forms, by its reference in one pass
+(the longest match at a place wins), in text, maps, lists and tuples at
+any depth. `Plugin.Secret.references/1` lists a text's references, each
+once, for the plugin's templates. `Plugin.Secret.names/1` asks the host
+(`tenant_var_names/1`) for the names of the tenant's variables and
+secrets, `%{plain: names, secret: names}`, sorted, for an editor that
+completes references: the proxy reads the keys and secret flags of the
+variables a step of the tenant resolves against and reads or decrypts no
+value, so a secret it cannot decrypt is still named; a nil tenant has
+none. The test host answers both from `Plugin.Test.stub_tenant_vars/1`,
+set in the calling process.
+
 The contract kit holds a plugin to all this with three tests:
 
 * settings the plugin accepts still pass `init/2` with each required
@@ -820,7 +854,8 @@ proxy run against the stand-in. Its callbacks are the tenant variables
 (`tenant_var_references?/1`, `resolve_tenant_vars!/4`, `tenant_var_value/4`),
 `${allowed_methods}` (`allowed_methods/1`, `allowed_method_list/1`), the
 limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
-`script_cache_max_entries/1`, `saved_body_max_bytes/0`), `error_map/1`, the
+`script_cache_max_entries/1`, `saved_body_max_bytes/0`,
+`max_header_size_bytes/0`), `error_map/1`, the
 named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_delete/4`, `store_entries/3`, with `store_valid_name?/1`,
 `store_plain?/1`, `store_secret?/2` and a cache container's entries
@@ -932,6 +967,15 @@ callback `Plugin.Host` declares.
   (`Test.ResponseCacheFill`).
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
+* `Provisional.Tools` is the MCP tools a plugin adds for agents writing its
+  steps: `tools/0` lists each one's name (the plugin's id and `_` first),
+  description, arguments (`:string`, `:integer`, `:boolean`, `:map`, or a
+  list of strings or maps) and `access` (`:config`, `:data`, `:editing` or
+  `:card`, who may call it and whether the assistant may), and `run_tool/3` runs one with
+  string-keyed arguments for the context's `:tenant_id`, answering a map or
+  `{:error, message}`. The proxy reads `tools/0` at compile time and offers
+  a plugin's tools only while it is installed
+  (xref:index.adoc#mcp[MCP]).
 * `Provisional.Hold` is a step that holds something for the rest of the
   exchange (`{:hold, held}` or `{:hold, held, summary}` from its
   `call/3`) and gets it back through its `leave/3` exactly once, with how the
@@ -1127,7 +1171,11 @@ call was built from, the call's exchange is told which of its parts may
 hold the exchange's stamped secret references
 (`Pipelines.SecretParts.of_call/4`); without it they may be anywhere.
 `Outbound.framing_headers/0` names the headers the forward side writes
-itself, `Outbound.unstamp/1` gives a stamped reference back as the
+itself, `Outbound.max_header_bytes/0` the most bytes one field line of a
+call's request may hold (`Host.max_header_size_bytes/0`, the proxy's
+`Http1Head.max_header_size_bytes/0`, 8 KB by default), which External
+checks the header it builds its inputs into against before it sends,
+`Outbound.unstamp/1` gives a stamped reference back as the
 setting wrote it, and `Outbound.retry_after_ms/2` reads the pause a `429`
 or `503` asks for (seconds or an HTTP date), as the guards do. The call then passes the guards of the
 containers around the step, the context's `guards`

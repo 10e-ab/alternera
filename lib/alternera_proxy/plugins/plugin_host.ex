@@ -13,12 +13,18 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   `Pipelines.WireSecrets`, the tenant's `body_inspect_max_bytes`, a request's credentials from the tenant's auth
   profiles (`PluginHost.Credentials`), the signed-in caller's assertion
   (`PluginHost.Identity`), and a Response cache step's lookup and fill
-  (`Store.ResponseLookup`, `Store.FillObserver`). It sits in the Plugins boundary, which reaches
+  (`Store.ResponseLookup`, `Store.FillObserver`), and the tenant a plugin
+  host entry names by slug (`Accounts.Tenant`, read once the repo runs;
+  a disabled tenant's hosts do not start). It sits in the Plugins boundary, which reaches
   the auth profiles of `Testing`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
 
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -36,6 +42,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Plugins.PluginHost.Identity
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
+  alias AlterneraProxy.Proxy.Streaming.Http1Head
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
@@ -68,6 +75,57 @@ defmodule AlterneraProxy.Plugins.PluginHost do
       {:error, message} -> {:error, message}
     end
   end
+
+  # Every value a text references, for a field declared `reveal: true`
+  # whose text goes out whole with its values (`Plugin.Secret.values/4`):
+  # in the scope a step of the tenant resolves in, secrets decrypted.
+  @impl true
+  def tenant_var_values(tenant_id, refs),
+    do: values_in(TenantVars.scope(tenant_id, TenantVars.environment(nil)), refs)
+
+  # The same for a plugin host's own routes (`PluginHosts.variable_values/2`),
+  # which stops a host whose variable is gone: a read that failed says so
+  # rather than look like no variables.
+  @impl true
+  def read_tenant_vars(tenant_id, refs) do
+    case TenantVars.fetch_scope(tenant_id, TenantVars.environment(nil)) do
+      {:ok, scope} ->
+        case values_in(scope, refs) do
+          {values, []} -> {:ok, values}
+          {_values, reasons} -> {:error, reasons}
+        end
+
+      :error ->
+        :unreadable
+    end
+  end
+
+  defp values_in(scope, %{plain: plain, secret: secret}) do
+    plain_values =
+      Enum.map(plain, fn name -> {name, TenantVars.value(:plain, name, scope)} end)
+
+    secret_values =
+      Enum.map(secret, fn name ->
+        result =
+          case TenantVars.secret_value(name, scope) do
+            {:ok, value} -> {:ok, value}
+            :unknown -> TenantVars.value(:secret, name, scope)
+            {:error, message} -> {:error, message}
+          end
+
+        {"secret." <> name, result}
+      end)
+
+    Enum.reduce(plain_values ++ secret_values, {%{}, []}, fn
+      {key, {:ok, value}}, {values, errors} -> {Map.put(values, key, value), errors}
+      {_key, {:error, message}}, {values, errors} -> {values, errors ++ [message]}
+    end)
+  end
+
+  # The names of the variables a step of the tenant resolves against, from
+  # the records' keys: no value is read or decrypted.
+  @impl true
+  def tenant_var_names(tenant_id), do: TenantVars.names(tenant_id)
 
   @impl true
   def read_timeout_ms(nil), do: Defaults.pool_defaults()[:read_timeout_ms]
@@ -139,6 +197,48 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   def body_inspect_max_bytes(nil), do: nil
   def body_inspect_max_bytes(tenant_id), do: Settings.get_body_inspect_max_bytes(tenant_id)
 
+  # Plugin host packages start before the repo: until it runs this
+  # answers `:not_started`, which is no error, and the caller asks again.
+  # A disabled tenant's hosts do not start until it is enabled.
+  @impl true
+  def tenant_id_for_slug(slug) do
+    if Process.whereis(AlterneraProxy.Repo) == nil,
+      do: {:error, :not_started},
+      else: read_tenant_by_slug(slug)
+  end
+
+  defp read_tenant_by_slug(slug) do
+    case Tenant
+         |> Ash.Query.filter(slug == ^slug)
+         |> Ash.Query.select([:id, :disabled])
+         |> Ash.read_one(authorize?: false) do
+      {:ok, %Tenant{disabled: true}} ->
+        {:error, :disabled}
+
+      {:ok, %Tenant{id: id}} ->
+        {:ok, id}
+
+      {:ok, nil} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error("Plugin hosts: looking up tenant #{inspect(slug)} failed: #{inspect(error)}")
+        {:error, error}
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Plugin hosts: looking up tenant #{inspect(slug)} raised: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      {:error, error}
+  catch
+    :exit, reason ->
+      Logger.error("Plugin hosts: looking up tenant #{inspect(slug)} exited: #{inspect(reason)}")
+      {:error, {:exit, reason}}
+  end
+
   @impl true
   defdelegate caller_claims(context, audience, lifetime_seconds), to: Identity
 
@@ -159,6 +259,9 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   defdelegate saved_body_max_bytes, to: ExchangeSnapshot, as: :max_body_size
+
+  @impl true
+  defdelegate max_header_size_bytes, to: Http1Head
 
   @impl true
   defdelegate condition_errors(conditions, side), to: FlowCheck, as: :condition_list_errors
