@@ -40,6 +40,8 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
       end
     end)
 
+    tenant = create_tenant(%{name: "Command Editor #{System.unique_integer([:positive])}"})
+
     java =
       HostSpec.spec(
         root: @root,
@@ -54,15 +56,13 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
       args: java.args,
       cd: @root,
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: :all,
+      tenant: tenant.slug,
       reload: true
     }
 
     Application.put_env(:alternera_plugin_command, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Command, entry))
+    start_supervised!(PluginHosts.pool_child(Command, entry, tenant.id))
     assert ready?(System.monotonic_time(:millisecond) + 60_000)
-
-    tenant = create_tenant(%{name: "Command Editor #{System.unique_integer([:positive])}"})
 
     user =
       create_user(%{

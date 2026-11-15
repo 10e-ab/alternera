@@ -58,7 +58,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
       pool: %{min: 1, max: 1},
       root: @root,
       routes: [@routes],
-      tenants: [tenant.id],
+      tenant: tenant.slug,
       reload: true,
       written_routes: %{calls: ["greet"]}
     }
@@ -73,8 +73,8 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
       })
 
     Application.put_env(:alternera_plugin_camel, :hosts, [frames, http])
-    start_supervised!(PluginHosts.pool_child(Camel, frames))
-    start_supervised!(PluginHosts.pool_child(Camel, http))
+    start_supervised!(PluginHosts.pool_child(Camel, frames, tenant.id))
+    start_supervised!(PluginHosts.pool_child(Camel, http, tenant.id))
 
     on_exit(fn ->
       if previous,
@@ -137,8 +137,8 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
 
   test "a node without the host knows it as the node that runs it says, and nothing more",
        %{tenant: tenant, peer: peer} do
-    assert %{name: "camel-here", tenants: [tenant_id], reload: true, remote?: true} =
-             entry = at(peer, PluginHosts, :host, [Camel, "camel-here"])
+    assert %{name: "camel-here", tenant_id: tenant_id, reload: true, remote?: true} =
+             entry = at(peer, PluginHosts, :host, [Camel, "camel-here", tenant.id])
 
     assert tenant_id == tenant.id
     refute Map.has_key?(entry, :root)
@@ -148,8 +148,8 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
     assert at(peer, PluginHosts, :names_for, [Camel, tenant.id]) ==
              ["camel-here", "camel-here-http"]
 
-    assert at(peer, PluginHosts, :written_routes?, [Camel, "camel-here"])
-    assert at(peer, PluginHosts, :http?, [Camel, "camel-here-http"])
+    assert at(peer, PluginHosts, :written_routes?, [Camel, "camel-here", tenant.id])
+    assert at(peer, PluginHosts, :http?, [Camel, "camel-here-http", tenant.id])
     assert at(peer, PluginHosts, :configured, [Camel]) == []
     assert at(peer, PluginHosts, :status, [Camel, "camel-here"]) == {:error, :not_found}
   end
@@ -179,10 +179,10 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
     assert {:ok, %{"routes" => ["main"], "diagnostics" => []}} =
              at(peer, PluginHosts, :check, [Camel, "camel-here", tenant.id, @written, "main", []])
 
-    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-here"])
+    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-here", tenant.id])
     assert "greet" in Enum.map(ops, & &1["name"])
 
-    assert {:ok, _ops} = at(peer, PluginHosts, :reload, [Camel, "camel-here"])
+    assert {:ok, _ops} = at(peer, PluginHosts, :reload, [Camel, "camel-here", tenant.id])
   end
 
   test "an HTTP call is made, and recorded, on the node with the host; a large spooled body is refused",
@@ -233,8 +233,10 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
                [tenant_id: tenant.id]
              ])
 
-    assert {:error, :not_found} = at(peer, PluginHosts, :catalogue, [Camel, "camel-here"])
-    assert at(peer, PluginHosts, :host, [Camel, "camel-here"]) == nil
+    assert {:error, :not_found} =
+             at(peer, PluginHosts, :catalogue, [Camel, "camel-here", tenant.id])
+
+    assert at(peer, PluginHosts, :host, [Camel, "camel-here", tenant.id]) == nil
   end
 
   test "a tenant the host's node does not list is refused, there and before it is sent",
@@ -273,14 +275,14 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
        %{tenant: tenant, peer: peer} do
     entry = %{
       name: "camel-here",
-      tenants: [tenant.id],
+      tenant: tenant.slug,
       pool: %{min: 1, max: 1},
       root: @root,
       routes: [@routes],
       written_routes: %{}
     }
 
-    :ok = at(peer, ClusterPeer, :down_pool, [entry])
+    :ok = at(peer, ClusterPeer, :down_pool, [entry, [tenant_id: tenant.id]])
     assert at(peer, PluginHosts, :local?, [Camel, "camel-here"])
 
     assert {:error, :no_ready_host} =
@@ -296,6 +298,55 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
              at(peer, PluginHosts, :check, [Camel, "camel-here", tenant.id, @written, "main", []])
   end
 
+  test "two tenants' hosts of one name on two nodes: each tenant sees, calls and reloads its own",
+       %{tenant: tenant, peer: peer} do
+    other = create_tenant()
+
+    # The peer's camel-here is the other tenant's, frames, with its reload
+    # off; this node's is the tenant's, with its reload on.
+    theirs = %{
+      name: "camel-here",
+      tenant: other.slug,
+      pool: %{min: 0, max: 1},
+      root: @root,
+      routes: [@routes]
+    }
+
+    :ok = at(peer, ClusterPeer, :down_pool, [theirs, [tenant_id: other.id, announce: true]])
+
+    assert wait_until(fn -> Cluster.entry(Camel, "camel-here", other.id) != nil end),
+           "the peer's host was not announced"
+
+    # Each tenant's view, on either node, is its own host's.
+    assert %{reload: true} = PluginHosts.host(Camel, "camel-here", tenant.id)
+    assert %{reload: false, tenant_id: other_id} = PluginHosts.host(Camel, "camel-here", other.id)
+    assert other_id == other.id
+
+    assert %{reload: true, remote?: true} =
+             at(peer, PluginHosts, :host, [Camel, "camel-here", tenant.id])
+
+    refute PluginHosts.written_routes?(Camel, "camel-here", other.id)
+    assert "camel-here" in PluginHosts.names_for(Camel, other.id)
+
+    # The other tenant's catalogue and reload never reach this node's host,
+    # nor the tenant's the peer's.
+    refute match?({:ok, _}, PluginHosts.catalogue(Camel, "camel-here", other.id))
+    assert {:error, :not_reloadable} = PluginHosts.reload(Camel, "camel-here", other.id)
+    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-here", tenant.id])
+    assert "greet" in Enum.map(ops, & &1["name"])
+
+    # A call from the peer for the tenant goes to this node, though the peer
+    # runs a host of that name itself.
+    assert {:ok, %{"body" => "Hello Ada"}} =
+             at(peer, PluginHosts, :call, [
+               Camel,
+               "camel-here",
+               "greet",
+               %{"name" => "Ada"},
+               [tenant_id: tenant.id]
+             ])
+  end
+
   test "a node that configures a host at min 0 is known while none runs, and starts one for a forwarded call",
        %{tenant: tenant, peer: peer, tmp_dir: tmp_dir} do
     cold = %{
@@ -303,7 +354,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
       pool: %{min: 0, max: 1},
       root: @root,
       routes: [@routes],
-      tenants: [tenant.id],
+      tenant: tenant.slug,
       reload: true,
       written_routes: %{calls: ["greet"]},
       log_path: Path.join(tmp_dir, "cold.log")
@@ -325,7 +376,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
     # The last member stops 300 ms after its last call. A call may reach it
     # as it stops: it then waits for the next member (`Pool.call/4`).
     for entry <- [cold, cold_http] do
-      {Pool, opts} = PluginHosts.pool_child(Camel, entry)
+      {Pool, opts} = PluginHosts.pool_child(Camel, entry, tenant.id)
       start_supervised!({Pool, Keyword.put(opts, :idle_ms, 300)})
     end
 
@@ -340,7 +391,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
              ["camel-cold", "camel-cold-http", "camel-here", "camel-here-http"]
 
     # The catalogue of a host no member ever ran: the node starts one.
-    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-cold-http"])
+    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-cold-http", tenant.id])
     assert "greet" in Enum.map(ops, & &1["name"])
     assert {:ok, %{running: 1}} = PluginHosts.pool_status(Camel, "camel-cold-http")
 
@@ -379,13 +430,14 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
            end)
 
     assert at(peer, Cluster, :nodes, [Camel, "camel-cold"]) == [node()]
-    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-cold"])
+    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-cold", tenant.id])
     assert "greet" in Enum.map(ops, & &1["name"])
     assert {:ok, %{running: 0}} = PluginHosts.pool_status(Camel, "camel-cold")
 
     # A reload reaches a node that runs nothing: it reads the files at its
     # next start, so no node ran one.
-    assert {:error, :not_running} = at(peer, PluginHosts, :reload, [Camel, "camel-cold"])
+    assert {:error, :not_running} =
+             at(peer, PluginHosts, :reload, [Camel, "camel-cold", tenant.id])
 
     # A check needs a member: the forwarded one starts it.
     assert {:ok, %{"routes" => ["main"], "diagnostics" => []}} =
@@ -407,7 +459,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
 
     far = %{
       name: "camel-far",
-      tenants: [tenant.id],
+      tenant: tenant.slug,
       pool: %{min: 0, max: 1},
       root: @root,
       routes: [@routes],
@@ -415,7 +467,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
     }
 
     for node <- [peer, second],
-        do: :ok = at(node, ClusterPeer, :down_pool, [far, [announce: true]])
+        do: :ok = at(node, ClusterPeer, :down_pool, [far, [announce: true, tenant_id: tenant.id]])
 
     both = Enum.sort([peer, second])
 

@@ -16,7 +16,7 @@ defmodule AlterneraProxy.PluginHosts.Definition do
 
   Only a kind that takes definitions (`c:PluginHosts.Kind.definitions?/0`)
   and a host whose entry has `written_routes` accept one
-  (`PluginHosts.written_routes?/2`).
+  (`PluginHosts.written_routes?/3`).
 
   The values are the tenant variables the text references, each resolved
   (`Plugin.Secret.values/4`), secrets included: they travel beside the

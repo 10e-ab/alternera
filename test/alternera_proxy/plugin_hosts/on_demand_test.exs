@@ -40,13 +40,13 @@ defmodule AlterneraProxy.PluginHosts.OnDemandTest do
       routes: [@routes],
       log_path: Path.join(tmp_dir, "host.log"),
       reload: true,
-      tenants: ["tenant-1"],
+      tenant: "tenant-1",
       written_routes: %{components: ["log"], calls: ["greet"]}
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
     # Idle in 300 ms rather than the entry's minutes.
-    {pool, opts} = PluginHosts.pool_child(Camel, CamelHostRun.entry(entry))
+    {pool, opts} = PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1")
     start_supervised!({pool, Keyword.put(opts, :idle_ms, 300)})
 
     on_exit(fn ->
@@ -81,17 +81,17 @@ defmodule AlterneraProxy.PluginHosts.OnDemandTest do
   test "nothing runs until the catalogue is read; after an idle stop it answers the last one" do
     assert running() == 0
     assert {:ok, []} = PluginHosts.status(Camel, @name)
-    assert {:error, :not_running} = PluginHosts.reload(Camel, @name)
+    assert {:error, :not_running} = PluginHosts.reload(Camel, @name, "tenant-1")
     assert running() == 0
 
-    assert {:ok, ops} = PluginHosts.catalogue(Camel, @name)
+    assert {:ok, ops} = PluginHosts.catalogue(Camel, @name, "tenant-1")
     assert "greet" in Enum.map(ops, & &1["name"])
     assert running() == 1
 
     assert wait_until(fn -> running() == 0 end)
-    assert {:ok, ^ops} = PluginHosts.catalogue(Camel, @name)
+    assert {:ok, ^ops} = PluginHosts.catalogue(Camel, @name, "tenant-1")
     assert running() == 0
-    assert {:error, :not_running} = PluginHosts.reload(Camel, @name)
+    assert {:error, :not_running} = PluginHosts.reload(Camel, @name, "tenant-1")
   end
 
   test "a check and a vocabulary start a member within their deadline" do

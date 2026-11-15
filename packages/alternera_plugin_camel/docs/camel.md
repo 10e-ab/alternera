@@ -16,10 +16,11 @@ until you play it.
 ## Hosts
 
 Whoever runs the proxy configures the hosts: which routes each loads from
-disk, which connections (data sources and the like) it holds, which
-tenants may call it, and whether steps may write routes of their own for
-it. Pick one under **Host**. A host listed for other tenants only is not
-offered; a step that names a host the tenant may not call fails
+disk, which connections (data sources and the like) it holds, and whether
+steps may write routes of their own for it. Every host belongs to one
+tenant, named in its configuration by the tenant's slug (shown on the
+tenant's Overview). Pick one under **Host**: only this tenant's hosts are
+offered, and a step that names a host of another tenant fails
 `unavailable` when it runs. In a cluster a host may run on some nodes
 only: a step on another node calls it there.
 

@@ -49,12 +49,12 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
       debug_ops: true,
       protocol: :http2,
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: [tenant.id],
+      tenant: tenant.slug,
       written_routes: %{calls: ["greet"]}
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), tenant.id))
 
     assert wait_until(fn ->
              match?(

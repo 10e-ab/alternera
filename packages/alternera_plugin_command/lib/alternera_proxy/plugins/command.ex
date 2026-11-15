@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Plugins.Command do
         hosts: [
           %{name: "pricing", executable: "/opt/pricing/bin/host",
             args: ["--config", "/etc/pricing.toml"], protocol: :msgpack,
-            tenants: :all}
+            tenant: "acme"}
         ]
 
   (`executable`, `args`, `cd`, `env` and `log_path`), and the suffix of

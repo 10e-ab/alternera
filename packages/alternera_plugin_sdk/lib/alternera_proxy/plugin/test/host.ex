@@ -351,6 +351,10 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @impl true
   def body_inspect_max_bytes(_tenant_id), do: nil
 
+  # The stand-in has no tenants: a slug names the tenant whose id it is.
+  @impl true
+  def tenant_id_for_slug(slug), do: {:ok, slug}
+
   @doc false
   def put_authorization_stub(stub) when is_function(stub, 3),
     do: Process.put({__MODULE__, :authorization}, stub)

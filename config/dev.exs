@@ -244,7 +244,9 @@ config :swoosh, :api_client, false
 
 # The plugin host examples, for the experimental Camel and Command steps:
 # EXTERNAL_PLUGINS_EXAMPLE=1 installs the experimental plugins and starts,
-# for every tenant, a pool of Camel hosts serving the example routes
+# for the tenant whose slug EXTERNAL_PLUGINS_TENANT names (default `acme`:
+# every host belongs to one tenant), a pool of Camel hosts serving the
+# example routes
 # (packages/alternera_plugin_camel/plugin_host): one runs always, a second
 # starts while the first has 8 calls in flight (`grow_at`) and stops after
 # ten idle minutes. And a command host that runs the same program as a
@@ -254,6 +256,7 @@ config :swoosh, :api_client, false
 if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
   camel = Path.expand("../packages/alternera_plugin_camel/plugin_host", __DIR__)
   examples = Path.join(camel, "examples")
+  tenant = System.get_env("EXTERNAL_PLUGINS_TENANT", "acme")
 
   config :alternera_proxy, :experimental_plugins, true
 
@@ -283,7 +286,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
           ],
           max_pool_size: 2
         },
-        tenants: :all
+        tenant: tenant
       }
     ]
 
@@ -304,7 +307,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
         ],
         cd: camel,
         protocol: :msgpack,
-        tenants: :all
+        tenant: tenant
       }
     ]
 end

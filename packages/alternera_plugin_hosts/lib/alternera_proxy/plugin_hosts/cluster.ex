@@ -16,20 +16,21 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
 
   This process monitors the scope. When a manager on another node joins
   `{:host, name}`, it asks that node what the host is
-  (`PluginHosts.shared_entry/2`: name, protocol, tenants, written-route
-  rules, reload; never the entry's command, paths or credentials) and
+  (`PluginHosts.shared_entry/2`: name, protocol, its pool's tenant,
+  written-route rules, reload; never the entry's command, paths or credentials) and
   writes the answer to an ETS table, by host name and node; when it leaves
   (its pool stopped), the row goes. A node that does not answer is asked
   again 2 seconds later. So reading what other nodes configure
   (`entry/2`, `names/1`, `nodes/3`) is an ETS lookup in the caller, with no
   call, and the table holds only hosts some other node configures now.
 
-  Nodes may describe the same name differently. `entry/2` merges them for
-  this node's view: the tenants of all of them (`:all` when any says so),
-  the rest from the first node by name. `nodes/3` picks among the nodes
-  whose own description allows the tenant and, when asked, has the
-  protocol wanted, and the node that runs the call checks its own entry
-  again (`PluginHosts.call/5`).
+  Nodes may describe the same name differently, for two tenants each with
+  a host of that name. `entry/3` is the first node's by name whose host
+  belongs to the tenant, `entry/2` the first node's whatever the tenant
+  (for the installation-wide list, `PluginHosts.hosts/1`). `nodes/3` picks among the nodes whose own description
+  belongs to the tenant and, when asked, has the protocol wanted, and the
+  node that runs the call checks its own pool again
+  (`PluginHosts.call/5`).
 
   ## Forwarding
 
@@ -131,7 +132,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
 
   @doc """
   The other nodes that configure `kind`'s host `name`: those whose own
-  entry lets `tenant_id` call it (any, for nil) and, with `accept`, whose
+  pool belongs to `tenant_id` (any, for nil) and, with `accept`, whose
   entry it accepts. The nodes with a ready member come first, in random
   order; then those that run none (they start one when called), in an
   order by host and node that every node shares; then those in an outage,
@@ -167,10 +168,9 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     if Process.whereis(scope(kind)), do: :pg.get_members(scope(kind), group), else: []
   end
 
-  @doc "Whether a node's entry lets `tenant_id` call its host."
+  @doc "Whether a node's description of its host says the host belongs to `tenant_id`."
   @spec allows?(map(), String.t() | nil) :: boolean()
-  def allows?(%{tenants: :all}, _tenant_id), do: true
-  def allows?(%{tenants: ids}, tenant_id) when is_list(ids), do: tenant_id in ids
+  def allows?(%{tenant_id: id}, tenant_id) when is_binary(id), do: id == tenant_id
   def allows?(_entry, _tenant_id), do: false
 
   @doc "The names of `kind`'s hosts another node configures."
@@ -182,21 +182,26 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
   end
 
   @doc """
-  `kind`'s host `name` as other nodes describe it, merged (see the
-  moduledoc), or nil when no other node configures it.
+  `kind`'s host `name` as the first other node by name describes it, or nil
+  when no other node configures it.
   """
   @spec entry(module(), String.t()) :: map() | nil
   def entry(kind, name) do
     case described(kind, name) do
       [] -> nil
-      [{_node, first} | _] = all -> %{first | tenants: tenants(Enum.map(all, &elem(&1, 1)))}
+      [{_node, first} | _] -> first
     end
   end
 
-  defp tenants(entries) do
-    if Enum.any?(entries, &(&1.tenants == :all)),
-      do: :all,
-      else: entries |> Enum.flat_map(&List.wrap(&1.tenants)) |> Enum.uniq()
+  @doc """
+  The tenant's host `name` of `kind` as the first other node by name whose
+  host of that name belongs to the tenant describes it, or nil.
+  """
+  @spec entry(module(), String.t(), String.t()) :: map() | nil
+  def entry(kind, name, tenant_id) do
+    Enum.find_value(described(kind, name), fn {_node, entry} ->
+      if allows?(entry, tenant_id), do: entry
+    end)
   end
 
   # Each node's own description, by node name.

@@ -131,7 +131,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
           "plugin host #{name} is not available to this tenant on the node that runs it"}, [],
          nil}
 
-      PluginHosts.here?(kind, name) or forwarded? ->
+      PluginHosts.here?(kind, name, tenant_id) or forwarded? ->
         # A pool running no member starts one within the deadline
         # (`Pool.checkout/2`); the call has what is left of it.
         checkout =
@@ -328,6 +328,9 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   defp send_call({kind, name}, op, payload, context, deadline_ms, member) do
     case content(payload) do
       {:ok, content, headers} ->
+        # The member is this node's, of the tenant's host.
+        member = Map.put(member, :protocol, PluginHosts.protocol(kind, name, context[:tenant_id]))
+
         {kind, name}
         |> request(op, {content, headers}, deadline_ms, member)
         |> exchange(context, deadline_ms, {kind, name, op, member})
@@ -340,7 +343,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   defp request({kind, name}, op, {content, headers}, deadline_ms, member) do
     %{
       method: "POST",
-      url: Endpoint.url(kind, name, member.port, op, scheme(PluginHosts.protocol(kind, name))),
+      url: Endpoint.url(kind, name, member.port, op, scheme(member.protocol)),
       headers: headers ++ [{"alternera-deadline-ms", Integer.to_string(deadline_ms)}],
       body: content
     }
@@ -348,11 +351,10 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
 
   # The member's token leaves as the request does, never in the call's
   # headers, where a forward pipeline could read it and the recording keep it.
-  defp upstream(kind, name, member) do
+  defp upstream(kind, _name, member) do
     %{
       plugin: kind,
-      protocol:
-        if(PluginHosts.protocol(kind, name) in [:http2, :https2], do: :http2, else: :http1),
+      protocol: if(member.protocol in [:http2, :https2], do: :http2, else: :http1),
       headers: [{Endpoint.token_header(), member.token}]
     }
   end

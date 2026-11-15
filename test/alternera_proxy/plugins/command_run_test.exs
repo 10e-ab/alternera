@@ -38,14 +38,14 @@ defmodule AlterneraProxy.Plugins.CommandRunTest do
       cd: @root,
       protocol: :msgpack,
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: ["tenant-1"]
+      tenant: "tenant-1"
     }
 
     Application.put_env(:alternera_plugin_command, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Command, entry))
+    start_supervised!(PluginHosts.pool_child(Command, entry, "tenant-1"))
 
     assert wait_until(fn ->
-             match?({:ok, [_ | _]}, PluginHosts.catalogue(Command, "command-test"))
+             match?({:ok, [_ | _]}, PluginHosts.catalogue(Command, "command-test", "tenant-1"))
            end)
 
     on_exit(fn ->
@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Plugins.CommandRunTest do
   end
 
   test "calls an operation of a command host over MessagePack and writes its answer" do
-    assert PluginHosts.protocol(Command, "command-test") == :msgpack
+    assert PluginHosts.protocol(Command, "command-test", "tenant-1") == :msgpack
     result = run(settings(%{}))
 
     assert result.status == :cont
@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Plugins.CommandRunTest do
   end
 
   test "a command host is not a Camel host, and a tenant it does not list cannot call it" do
-    assert PluginHosts.host(Camel, "command-test") == nil
+    assert PluginHosts.host(Camel, "command-test", "tenant-1") == nil
 
     assert %Result{status: :error, error: %Error{type: "unavailable"}} =
              run(settings(%{}), "tenant-2")

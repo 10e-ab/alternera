@@ -240,6 +240,11 @@ field is read-only), and not through the MCP settings tools or a
 settings import. A change breaks every config that names the old slug
 until that config is changed too.
 
+A plugin host (the Camel and Command steps) belongs to one tenant, and
+its configuration names that tenant by slug. A host whose slug no tenant
+has does not start, and starts within half a minute of a tenant getting
+that slug. A host already running keeps its tenant until it restarts.
+
 ## Masking
 
 Masking hides values when they are shown; redaction removes them before

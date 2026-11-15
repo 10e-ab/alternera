@@ -39,7 +39,8 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
   pool, which starts no member. `PluginHosts.local?/2` is then true and a
   call finds no ready member. With `announce: true` it announces the host
   to the cluster (`Cluster.announce/3`), as a configured pool does; a
-  member it starts fails, its spec being empty.
+  member it starts fails, its spec being empty. `tenant_id` (an option) is
+  the tenant the pool belongs to.
   """
   def down_pool(entry, opts \\ []) do
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
@@ -58,7 +59,9 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
           scope: if(Keyword.get(opts, :announce, false), do: Cluster.scope(Camel)),
           registry: PluginHosts.pool_registry(Camel),
           supervisor_name:
-            {:via, Registry, {PluginHosts.registry(Camel), {:pool_sup, entry.name}}}
+            {:via, Registry,
+             {PluginHosts.registry(Camel), {:pool_sup, entry.name},
+              Keyword.fetch!(opts, :tenant_id)}}
         )
 
       send(caller, :registered)

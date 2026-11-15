@@ -22,6 +22,23 @@ defmodule AlterneraProxy.CamelHostRun do
   @external_resource @version_file
   @graal_default Path.expand("~/.asdf/installs/java/" <> String.trim(File.read!(@version_file)))
 
+  @doc """
+  A pool child (`PluginHosts.pool_child/3`) whose member cannot start: its
+  program exits at once, and its Host gives up after the first failure, so
+  a caller that waits for a member is told `:host_unavailable` at once. For
+  a host that is the tenant's but does not run. Takes the pool's `min` and
+  `max` from the entry (`min: 0` starts nothing until asked).
+  """
+  def unstartable({pool, opts}) do
+    spec = %{
+      executable: "/bin/false",
+      args: [],
+      log_path: Path.join(System.tmp_dir!(), "unstartable-host.log")
+    }
+
+    {pool, opts |> Keyword.put(:spec, spec) |> Keyword.put(:max_failures, 1)}
+  end
+
   @doc "Whether the tests run the native image."
   def native?, do: System.get_env("PLUGIN_HOST_NATIVE") == "1"
 

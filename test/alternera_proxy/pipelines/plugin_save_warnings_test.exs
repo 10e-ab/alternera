@@ -26,9 +26,16 @@ defmodule AlterneraProxy.Pipelines.PluginSaveWarningsTest do
   setup do
     previous = Application.get_env(:alternera_plugin_camel, :hosts)
 
-    Application.put_env(:alternera_plugin_camel, :hosts, [
-      %{name: "erp", tenants: :all, written_routes: %{}}
-    ])
+    tenant = AlterneraProxy.TestHelpers.create_tenant()
+    # The tenant's host, which does not run: its member cannot start.
+    entry = %{name: "erp", tenant: tenant.slug, pool: %{min: 0, max: 1}, written_routes: %{}}
+    Application.put_env(:alternera_plugin_camel, :hosts, [entry])
+
+    start_supervised!(
+      AlterneraProxy.CamelHostRun.unstartable(
+        AlterneraProxy.PluginHosts.pool_child(AlterneraProxy.Plugins.Camel, entry, tenant.id)
+      )
+    )
 
     on_exit(fn ->
       if previous,
@@ -36,7 +43,7 @@ defmodule AlterneraProxy.Pipelines.PluginSaveWarningsTest do
         else: Application.delete_env(:alternera_plugin_camel, :hosts)
     end)
 
-    {:ok, tenant_id: AlterneraProxy.TestHelpers.create_tenant().id}
+    {:ok, tenant_id: tenant.id}
   end
 
   defp camel(settings),
@@ -65,7 +72,7 @@ defmodule AlterneraProxy.Pipelines.PluginSaveWarningsTest do
     assert result.valid
 
     assert [
-             "Step erp-call: the routes written here could not be checked: the host is not running"
+             "Step erp-call: the routes written here could not be checked: the host could not start"
            ] =
              checked(result)
   end

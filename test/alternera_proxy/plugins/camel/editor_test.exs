@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.PluginHosts
@@ -32,6 +33,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     end)
 
     tenant = create_tenant(%{name: "Camel Editor #{System.unique_integer([:positive])}"})
+    Process.put(:editor_test_tenant, tenant)
 
     user =
       create_user(%{
@@ -44,11 +46,31 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
-  defp configure_hosts(hosts),
-    do: Application.put_env(:alternera_plugin_camel, :hosts, hosts)
+  # Every host belongs to the tenant whose pool it is: a stand-in host
+  # (`host/2`) runs a pool for its tenant whose member cannot start
+  # (`CamelHostRun.unstartable/1`), so the editor sees a host it may call
+  # that does not run. A real host the test starts itself.
+  defp configure_hosts(hosts) do
+    Application.put_env(:alternera_plugin_camel, :hosts, Enum.map(hosts, &Map.delete(&1, :owner)))
 
-  defp host(name, tenants \\ :all),
-    do: %{name: name, executable: "/bin/false", tenants: tenants}
+    for %{owner: owner} = entry <- hosts do
+      entry = entry |> Map.delete(:owner) |> Map.put(:pool, %{min: 0, max: 1})
+      start_supervised!(CamelHostRun.unstartable(PluginHosts.pool_child(Camel, entry, owner)))
+    end
+
+    :ok
+  end
+
+  # A host of the test's tenant, or of the tenant whose id is `owner`.
+  defp host(name, owner \\ nil) do
+    tenant = Process.get(:editor_test_tenant)
+
+    %{
+      name: name,
+      tenant: if(owner, do: "someone-else", else: tenant.slug),
+      owner: owner || tenant.id
+    }
+  end
 
   defp create_pipeline(tenant, before) do
     Pipeline
@@ -116,7 +138,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
   end
 
   test "the host select lists the hosts the tenant may call", %{conn: conn, tenant: tenant} do
-    configure_hosts([host("erp"), host("crm", [tenant.id]), host("other", ["someone-else"])])
+    configure_hosts([host("erp"), host("crm"), host("other", Ecto.UUID.generate())])
     pipeline = create_pipeline(tenant, [])
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
@@ -721,14 +743,14 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         root: @root,
         routes: ["file:" <> routes <> "/*.yaml"],
         log_path: Path.join(ctx.tmp_dir, "host.log"),
-        tenants: :all,
+        tenant: ctx.tenant.slug,
         reload: true,
         written_routes: %{components: ["log"]}
       }
 
       configure_hosts([entry])
 
-      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      start_supervised!(PluginHosts.pool_child(Camel, entry, ctx.tenant.id))
 
       assert ready?(System.monotonic_time(:millisecond) + 60_000)
       {:ok, routes: routes, entry: entry}
@@ -794,16 +816,20 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
                   constant: seen
       """)
 
-      assert {:ok, _ops} = PluginHosts.reload(Camel, "erp")
+      assert {:ok, _ops} = PluginHosts.reload(Camel, "erp", tenant.id)
       refute has_element?(view, "##{@card}-operation option[value='watched']")
 
       view |> element("##{@card}-operation") |> render_focus()
       assert has_element?(view, "##{@card}-operation option[value='watched']")
     end
 
-    test "a host whose reload is off is not reloaded" do
-      configure_hosts([%{name: "erp", tenants: :all}])
-      assert {:error, :not_reloadable} = PluginHosts.reload(Camel, "erp")
+    test "a host whose reload is off is not reloaded", ctx do
+      # The running host's entry, its reload off.
+      Application.put_env(:alternera_plugin_camel, :hosts, [
+        %{name: "erp", tenant: ctx.tenant.slug}
+      ])
+
+      assert {:error, :not_reloadable} = PluginHosts.reload(Camel, "erp", ctx.tenant.id)
     end
 
     test "Try calls the route with sample values and shows the answer and its trace", %{
@@ -1263,12 +1289,12 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         routes: ["file:" <> Path.join(dir, "db.yaml")],
         classpath: @h2,
         log_path: Path.join(ctx.tmp_dir, "host.log"),
-        tenants: :all,
+        tenant: ctx.tenant.slug,
         written_routes: %{components: ["sql", "log"], beans: ["db"]}
       }
 
       configure_hosts([entry])
-      start_supervised!(PluginHosts.pool_child(Camel, entry))
+      start_supervised!(PluginHosts.pool_child(Camel, entry, ctx.tenant.id))
       assert ready?(System.monotonic_time(:millisecond) + 60_000)
       :ok
     end

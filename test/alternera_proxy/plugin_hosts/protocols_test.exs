@@ -27,25 +27,40 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
     setup do
       previous = Application.get_env(:alternera_plugin_camel, :hosts)
 
-      Application.put_env(:alternera_plugin_camel, :hosts, [
-        %{name: "plain"},
-        %{name: "binary", protocol: :msgpack},
-        %{name: "web", protocol: :https2}
-      ])
+      entries = [
+        %{name: "plain", tenant: "tenant-1", pool: %{min: 0}},
+        %{name: "binary", protocol: :msgpack, tenant: "tenant-1", pool: %{min: 0}},
+        %{name: "web", protocol: :https2, tenant: "tenant-1", pool: %{min: 0}}
+      ]
+
+      Application.put_env(:alternera_plugin_camel, :hosts, entries)
 
       on_exit(fn ->
         if previous,
           do: Application.put_env(:alternera_plugin_camel, :hosts, previous),
           else: Application.delete_env(:alternera_plugin_camel, :hosts)
       end)
+
+      %{entries: entries}
     end
 
-    test "a host says its protocol and whether calls are recorded" do
-      assert PluginHosts.protocol(Camel, "plain") == :frames
-      assert PluginHosts.describe(Camel, "plain").recorded? == false
-      assert PluginHosts.describe(Camel, "binary").recorded? == false
-      assert %{label: "HTTPS (HTTP/2)", recorded?: true} = PluginHosts.describe(Camel, "web")
-      assert PluginHosts.describe(Camel, "nope") == nil
+    test "a host says its protocol and whether calls are recorded", %{entries: entries} do
+      # A host is its tenant's once its pool runs as that tenant's: pools
+      # that start nothing (`min: 0`), each under its own id.
+      for entry <- entries do
+        child = CamelHostRun.unstartable(PluginHosts.pool_child(Camel, entry, "tenant-1"))
+        start_supervised!(Supervisor.child_spec(child, id: {:pool, entry.name}))
+      end
+
+      assert PluginHosts.protocol(Camel, "plain", "tenant-1") == :frames
+      assert PluginHosts.describe(Camel, "plain", "tenant-1").recorded? == false
+      assert PluginHosts.describe(Camel, "binary", "tenant-1").recorded? == false
+
+      assert %{label: "HTTPS (HTTP/2)", recorded?: true} =
+               PluginHosts.describe(Camel, "web", "tenant-1")
+
+      assert PluginHosts.describe(Camel, "nope", "tenant-1") == nil
+      assert PluginHosts.describe(Camel, "plain", "tenant-2") == nil
     end
 
     test "only a protocol on the list starts" do
@@ -55,16 +70,21 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
 
     test "an entry with an unknown protocol is no host" do
       Application.put_env(:alternera_plugin_camel, :hosts, [
-        %{name: "typo", protocol: :http3},
-        %{name: "fine"}
+        %{name: "typo", protocol: :http3, tenant: "tenant-1"},
+        %{name: "fine", tenant: "tenant-1"},
+        %{name: "nobody's"},
+        %{name: "shared", tenants: :all}
       ])
 
       assert Enum.map(PluginHosts.hosts(Camel), & &1.name) == ["fine"]
-      assert [%{name: "typo"}] = PluginHosts.invalid_hosts(Camel)
-      assert PluginHosts.describe(Camel, "typo") == nil
+
+      assert [%{name: "typo"}, %{name: "nobody's"}, %{name: "shared"}] =
+               PluginHosts.invalid_hosts(Camel)
+
+      assert PluginHosts.describe(Camel, "typo", "tenant-1") == nil
     end
 
-    test "an entry that names no tenants is open to none" do
+    test "a host whose pool has not started belongs to no tenant yet" do
       refute PluginHosts.allowed?(Camel, "plain", "tenant-1")
       assert PluginHosts.names_for(Camel, "tenant-1") == []
     end
@@ -109,11 +129,11 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
         routes: [@routes],
         protocol: ctx.protocol,
         log_path: Path.join(ctx.tmp_dir, "host.log"),
-        tenants: [tenant.id]
+        tenant: tenant.slug
       }
 
       Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), tenant.id))
       assert ready?(System.monotonic_time(:millisecond) + 60_000)
 
       on_exit(fn ->

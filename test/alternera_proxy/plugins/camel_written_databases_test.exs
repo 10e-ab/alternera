@@ -77,7 +77,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
       routes: ["file:" <> routes],
       classpath: Path.wildcard(Path.join(@root, "target/test-lib/h2-*.jar")),
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: ["tenant-1"],
+      tenant: "tenant-1",
       written_routes: %{
         components: ["sql", "sql-stored", "log"],
         beans: ["erp", "notASource"]
@@ -85,7 +85,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
     assert wait_until(fn ->
              match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-db"))
@@ -172,7 +172,8 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
       assert {:error, {:op_failed, "unknown_bean", message, _}} = described("notASource")
       assert message =~ "not a data source"
 
-      assert {:error, :not_allowed} = described("erp", %{}, "tenant-9")
+      # Another tenant's host is no host to it at all.
+      assert {:error, :not_found} = described("erp", %{}, "tenant-9")
     end
   end
 

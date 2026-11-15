@@ -519,7 +519,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
       deadline = Map.get(context, :time_left_ms) || 5_000
 
       cond do
-        PluginHosts.http?(kind, opts.host) ->
+        PluginHosts.http?(kind, opts.host, Map.get(context, :tenant_id)) ->
           with {:ok, body} <- body(inputs, opts) do
             {result, calls, exchanged} =
               HttpCall.call(kind, opts.host, opts.operation, input, body, context, deadline,
@@ -650,7 +650,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
     entry = if is_binary(entry) and entry != "", do: entry
 
     if is_binary(host) and is_binary(text) and String.trim(text) != "" and
-         PluginHosts.written_routes?(step.plugin, host) and
+         PluginHosts.written_routes?(step.plugin, host, tenant_id) and
          PluginHosts.allowed?(step.plugin, host, tenant_id) do
       checked(step, settings, {host, entry, text}, tenant_id)
     else
@@ -819,8 +819,10 @@ defmodule AlterneraProxy.PluginHosts.Step do
   def error_text(:host_busy), do: "the host is busy"
   def error_text(:too_large), do: "the routes are too large to send to the host"
 
-  def error_text(reason) when reason in [:host_down, :host_gone, :host_unavailable],
+  def error_text(reason) when reason in [:host_down, :host_gone],
     do: "the host stopped"
+
+  def error_text(:host_unavailable), do: "the host could not start"
 
   def error_text({:op_failed, type, message, _details}), do: "#{type}: #{message}"
   def error_text(_reason), do: "the host's answer could not be read"
@@ -865,7 +867,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
   defp written(_kind, %{definition: nil}, _tenant_id), do: {:ok, nil}
 
   defp written(kind, %{definition: text} = opts, tenant_id) do
-    if PluginHosts.written_routes?(kind, opts.host) do
+    if PluginHosts.written_routes?(kind, opts.host, tenant_id) do
       case Secret.values(kind, "definition", tenant_id, text) do
         {values, []} ->
           {:ok, Definition.new(tenant_id, text, values)}

@@ -28,7 +28,7 @@ defmodule AlterneraProxy.PluginHosts.Kind do
   @doc """
   Whether the kind's hosts read their operations again in place on a
   `reload` frame (`Host.reload/1`). A kind without it reloads by a rolling
-  restart (`PluginHosts.reload/2`).
+  restart (`PluginHosts.reload/3`).
   """
   @callback reloads_in_place?() :: boolean()
 
@@ -36,7 +36,7 @@ defmodule AlterneraProxy.PluginHosts.Kind do
   Whether the kind's hosts take documents a step writes
   (`PluginHosts.Definition`, the `define` frame): Camel's routes "written
   here". A host of such a kind takes them only when its entry has
-  `written_routes` (`PluginHosts.written_routes?/2`).
+  `written_routes` (`PluginHosts.written_routes?/3`).
   """
   @callback definitions?() :: boolean()
 

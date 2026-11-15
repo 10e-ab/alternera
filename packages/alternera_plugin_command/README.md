@@ -6,12 +6,13 @@ speaks the plugin hosts' protocol. It is built on the plugin hosts'
 runtime, `alternera_plugin_hosts`, and is experimental: installed only
 while `:alternera_proxy, :experimental_plugins` is true.
 
-The hosts are the installation's, configured under the package's own
-application, with the program as given:
+Whoever runs the proxy configures the hosts, under the package's own
+application, with the program as given; each belongs to one tenant, named
+by its slug:
 
     config :alternera_plugin_command,
       hosts: [
-        %{name: "pricing", executable: "/opt/pricing/bin/host", protocol: :msgpack, tenants: ["…"],
+        %{name: "pricing", executable: "/opt/pricing/bin/host", protocol: :msgpack, tenant: "acme",
           pool: %{min: 0, max: 8, idle_minutes: 30}}
       ]
 

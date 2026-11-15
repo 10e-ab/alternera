@@ -64,12 +64,12 @@ defmodule AlterneraProxy.Plugins.CamelWrittenValuesTest do
       root: @root,
       routes: [@routes],
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: [tenant.id],
+      tenant: tenant.slug,
       written_routes: %{components: ["log"]}
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), tenant.id))
 
     assert wait_until(fn ->
              match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-values"))

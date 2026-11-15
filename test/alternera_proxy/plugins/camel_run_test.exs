@@ -47,14 +47,14 @@ defmodule AlterneraProxy.Plugins.CamelRunTest do
       routes: [@routes],
       debug_ops: true,
       log_path: Path.join(tmp_dir, "host.log"),
-      tenants: ["tenant-1"]
+      tenant: "tenant-1"
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
-    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
     assert wait_until(fn ->
-             match?({:ok, [_ | _]}, PluginHosts.catalogue(Camel, "camel-test"))
+             match?({:ok, [_ | _]}, PluginHosts.catalogue(Camel, "camel-test", "tenant-1"))
            end)
 
     on_exit(fn ->

@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Plugins.Camel do
           %{name: "erp", pool: %{min: 2, max: 2}, protocol: :http2,
             routes: ["file:/etc/alternera/routes/erp/*.yaml"],
             properties: "file:/etc/alternera/routes/erp/erp.properties",
-            tenants: :all}
+            tenant: "acme"}
         ]
 
   their command (`Plugins.Camel.HostSpec`, from `root`, `routes`,

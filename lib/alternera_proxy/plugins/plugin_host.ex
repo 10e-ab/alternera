@@ -13,12 +13,18 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   `Pipelines.WireSecrets`, the tenant's `body_inspect_max_bytes`, a request's credentials from the tenant's auth
   profiles (`PluginHost.Credentials`), the signed-in caller's assertion
   (`PluginHost.Identity`), and a Response cache step's lookup and fill
-  (`Store.ResponseLookup`, `Store.FillObserver`). It sits in the Plugins boundary, which reaches
+  (`Store.ResponseLookup`, `Store.FillObserver`), and the tenant a plugin
+  host entry names by slug (`Accounts.Tenant`, read once the repo runs;
+  a disabled tenant's hosts do not start). It sits in the Plugins boundary, which reaches
   the auth profiles of `Testing`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
 
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -172,6 +178,48 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   @impl true
   def body_inspect_max_bytes(nil), do: nil
   def body_inspect_max_bytes(tenant_id), do: Settings.get_body_inspect_max_bytes(tenant_id)
+
+  # Plugin host packages start before the repo: until it runs this
+  # answers `:not_started`, which is no error, and the caller asks again.
+  # A disabled tenant's hosts do not start until it is enabled.
+  @impl true
+  def tenant_id_for_slug(slug) do
+    if Process.whereis(AlterneraProxy.Repo) == nil,
+      do: {:error, :not_started},
+      else: read_tenant_by_slug(slug)
+  end
+
+  defp read_tenant_by_slug(slug) do
+    case Tenant
+         |> Ash.Query.filter(slug == ^slug)
+         |> Ash.Query.select([:id, :disabled])
+         |> Ash.read_one(authorize?: false) do
+      {:ok, %Tenant{disabled: true}} ->
+        {:error, :disabled}
+
+      {:ok, %Tenant{id: id}} ->
+        {:ok, id}
+
+      {:ok, nil} ->
+        {:error, :not_found}
+
+      {:error, error} ->
+        Logger.error("Plugin hosts: looking up tenant #{inspect(slug)} failed: #{inspect(error)}")
+        {:error, error}
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Plugin hosts: looking up tenant #{inspect(slug)} raised: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      {:error, error}
+  catch
+    :exit, reason ->
+      Logger.error("Plugin hosts: looking up tenant #{inspect(slug)} exited: #{inspect(reason)}")
+      {:error, {:exit, reason}}
+  end
 
   @impl true
   defdelegate caller_claims(context, audience, lifetime_seconds), to: Identity

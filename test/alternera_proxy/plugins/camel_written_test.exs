@@ -70,15 +70,23 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       routes: [@routes],
       log_path: Path.join(tmp_dir, "host.log"),
       reload: true,
-      tenants: ["tenant-1", "tenant-2"],
+      tenant: "tenant-1",
       written_routes: %{components: ["log"], calls: ["greet"], max_definitions: 2}
     }
 
-    # Configured, never started: what it refuses, it refuses before calling.
-    plain = %{name: "camel-plain", root: @root, routes: [@routes], tenants: ["tenant-1"]}
+    # The tenant's, but does not run: what it refuses, it refuses before
+    # calling.
+    plain = %{
+      name: "camel-plain",
+      root: @root,
+      routes: [@routes],
+      pool: %{min: 0, max: 1},
+      tenant: "tenant-1"
+    }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry, plain])
-    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
+    start_supervised!(CamelHostRun.unstartable(PluginHosts.pool_child(Camel, plain, "tenant-1")))
 
     assert wait_until(fn ->
              match?(
@@ -325,21 +333,21 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
 
   test "written routes are not operations of the host" do
     assert run(settings(@lookup)).status == :cont
-    {:ok, ops} = PluginHosts.catalogue(Camel, "camel-written")
+    {:ok, ops} = PluginHosts.catalogue(Camel, "camel-written", "tenant-1")
     names = Enum.map(ops, & &1["name"])
     assert "greet" in names
     refute Enum.any?(names, &(&1 in ["main", "shape"] or &1 =~ ~r/\A[0-9a-f]{32}\./))
   end
 
-  test "the same text of two tenants is two documents, each tenant's own" do
+  test "the same text of two tenants is two documents, and the host runs its own tenant's" do
     assert Definition.new("tenant-1", @lookup).hash != Definition.new("tenant-2", @lookup).hash
-    assert run(settings(@lookup), "tenant-2").exchange.vars["answer"] == "Hello Ada (via Ada)"
     assert run(settings(@lookup), "tenant-1").exchange.vars["answer"] == "Hello Ada (via Ada)"
+    assert run(settings(@lookup), "tenant-2").status == :error
   end
 
   test "a reload removes the written routes, and the next call defines them again" do
     assert run(settings(@lookup)).status == :cont
-    assert {:ok, _ops} = PluginHosts.reload(Camel, "camel-written")
+    assert {:ok, _ops} = PluginHosts.reload(Camel, "camel-written", "tenant-1")
     assert run(settings(@lookup)).exchange.vars["answer"] == "Hello Ada (via Ada)"
   end
 
@@ -417,7 +425,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         root: @root,
         routes: [@routes, "file:" <> beans <> "/*.yaml"],
         log_path: Path.join(tmp_dir, "ds.log"),
-        tenants: ["tenant-1"],
+        tenant: "tenant-1",
         written_routes: %{components: ["sql", "log"], beans: ["crm"]}
       }
 
@@ -427,7 +435,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         Application.get_env(:alternera_plugin_camel, :hosts) ++ [entry]
       )
 
-      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
       assert wait_until(fn ->
                match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-ds"))
@@ -531,8 +539,8 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       end
     end
 
-    test "a tenant the host does not list gets none" do
-      assert {:error, :not_allowed} = PluginHosts.vocabulary(Camel, "camel-written", "tenant-9")
+    test "another tenant gets none: the host is no host to it" do
+      assert {:error, :not_found} = PluginHosts.vocabulary(Camel, "camel-written", "tenant-9")
     end
 
     test "a host that takes no written routes has none" do
@@ -646,7 +654,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         routes: [@routes],
         properties: "file:" <> properties,
         log_path: Path.join(tmp_dir, "props.log"),
-        tenants: ["tenant-1"],
+        tenant: "tenant-1",
         written_routes: %{components: ["log"]}
       }
 
@@ -656,7 +664,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         Application.get_env(:alternera_plugin_camel, :hosts) ++ [entry]
       )
 
-      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry)))
+      start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
       assert wait_until(fn ->
                match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-props"))
@@ -794,7 +802,13 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
                  "tenant-1"
                )
 
-      stopped = %{name: "camel-stopped", root: @root, tenants: :all, written_routes: %{}}
+      stopped = %{
+        name: "camel-stopped",
+        root: @root,
+        tenant: "tenant-1",
+        pool: %{min: 0, max: 1},
+        written_routes: %{}
+      }
 
       Application.put_env(
         :alternera_plugin_camel,
@@ -802,9 +816,13 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
         Application.get_env(:alternera_plugin_camel, :hosts) ++ [stopped]
       )
 
+      start_supervised!(
+        CamelHostRun.unstartable(PluginHosts.pool_child(Camel, stopped, "tenant-1"))
+      )
+
       down = put_in(step, ["settings", "host"], "camel-stopped")
 
-      assert ["Step ext: the routes written here could not be checked: the host is not running"] =
+      assert ["Step ext: the routes written here could not be checked: the host could not start"] =
                PluginSaveWarnings.warnings(%{before: [down]}, "tenant-1")
     end
 
@@ -933,8 +951,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
                %{name: "camel-written", written_routes: true}
              ]
 
-      assert {:ok, %{hosts: [%{name: "camel-written"}]}} =
-               tool("camel_describe_host", %{}, "tenant-2")
+      assert {:ok, %{hosts: []}} = tool("camel_describe_host", %{}, "tenant-2")
 
       assert {:ok, described} = tool("camel_describe_host", %{"host" => "camel-written"})
       assert described.written_routes
@@ -958,9 +975,9 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
     end
 
     test "camel_describe_host: a host whose routes cannot be read says so" do
-      # camel-plain is configured but never started here.
+      # camel-plain is the tenant's, but its member cannot start.
       assert {:error, message} = tool("camel_describe_host", %{"host" => "camel-plain"})
-      assert message == "camel-plain's routes could not be read: the host is not running"
+      assert message == "camel-plain's routes could not be read: the host could not start"
     end
 
     test "camel_describe_host: a bean the host does not list" do

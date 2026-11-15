@@ -24,7 +24,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   **Operation** (`<prefix>-operation`, labelled with the step's `op_label`,
   "Route" for Camel; the setting is its `op_key`): when the chosen host is
   running, a select of the operations its catalogue lists
-  (`PluginHosts.catalogue/2`), the chosen one's description under it
+  (`PluginHosts.catalogue/3`), the chosen one's description under it
   (`<prefix>-operation-description`); a stored operation the catalogue
   does not list is kept and marked (`<prefix>-operation-unknown`). When
   the host is not running, a text field and a note that the list is not
@@ -33,7 +33,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   when the host differs from the one last read.
 
   **Written here** (a step with `definitions?`, Camel): when the chosen host
-  takes written routes (`PluginHosts.written_routes?/2`), or the step holds
+  takes written routes (`PluginHosts.written_routes?/3`), or the step holds
   a document, a segmented control under the host (`<prefix>-route-source`,
   buttons `<prefix>-route-source-host` and `<prefix>-route-source-written`)
   says where the operation is. Written here puts a starter document in
@@ -94,12 +94,12 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   this vocabulary.
 
   **Reload** (`<prefix>-reload`), beside the operation's label when the
-  host is running and its entry allows it (`PluginHosts.reloadable?/2`)
-  but does not reload on its own; one that does (`PluginHosts.auto_reload?/2`)
+  host is running and its entry allows it (`PluginHosts.reloadable?/3`)
+  but does not reload on its own; one that does (`PluginHosts.auto_reload?/3`)
   shows **Auto reload is on** (`<prefix>-auto-reload`) instead, and the
   editor reads its catalogue again on every update and event and when the
   operation's select gets focus (`refresh_catalogue`). Reload
-  has the host read its operations again (`PluginHosts.reload/2`) off the
+  has the host read its operations again (`PluginHosts.reload/3`) off the
   LiveView (`start_async`; the plugin's editor hands `handle_async/4`
   here), then lists the operations it got back. `<prefix>-reload-status`
   says how many it serves, or why it kept the old ones.
@@ -143,7 +143,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   its save error under it (`<prefix>-loc-source-error`,
   `<prefix>-content-type-error`), and a note (`<prefix>-body-note`), a
   warning callout when the chosen host does not serve HTTP
-  (`PluginHosts.http?/2`), so its call fails.
+  (`PluginHosts.http?/3`), so its call fails.
 
   **To** (`targets`), the `TargetList` of the step's one output, `body`
   (the operation's answer, `PluginHosts.Step.outputs/0`), as a Call step's.
@@ -356,7 +356,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         socket
 
       not written?(step, settings) or not is_binary(host) or
-          not PluginHosts.written_routes?(step.plugin, host) ->
+          not PluginHosts.written_routes?(step.plugin, host, socket.assigns.tenant_id) ->
         if socket.assigns.vocabulary_for == nil,
           do: socket,
           else: socket |> assign(:vocabulary_for, nil) |> push_schema(%{})
@@ -486,26 +486,28 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
   # The chosen host's catalogue, `{host, result}`: read again only when
   # the host changed, or every time for a host that reloads on its own
-  # (`PluginHosts.auto_reload?/2`), whose routes may have changed since.
+  # (`PluginHosts.auto_reload?/3`), whose routes may have changed since.
   defp assign_catalogue(socket) do
     host = host(settings(socket.assigns.settings))
     kind = socket.assigns.editor.step.plugin
+    tenant_id = socket.assigns.tenant_id
 
     case socket.assigns.catalogue do
       {^host, _result} = cached ->
-        if is_binary(host) and PluginHosts.auto_reload?(kind, host),
-          do: assign(socket, :catalogue, {host, catalogue(socket.assigns.editor, host)}),
+        if is_binary(host) and PluginHosts.auto_reload?(kind, host, tenant_id),
+          do:
+            assign(socket, :catalogue, {host, catalogue(socket.assigns.editor, host, tenant_id)}),
           else: assign(socket, :catalogue, cached)
 
       _other ->
-        assign(socket, :catalogue, {host, catalogue(socket.assigns.editor, host)})
+        assign(socket, :catalogue, {host, catalogue(socket.assigns.editor, host, tenant_id)})
     end
   end
 
-  defp catalogue(_editor, nil), do: {:error, :no_host}
+  defp catalogue(_editor, nil, _tenant_id), do: {:error, :no_host}
 
-  defp catalogue(editor, host) do
-    case PluginHosts.catalogue(editor.step.plugin, host) do
+  defp catalogue(editor, host, tenant_id) do
+    case PluginHosts.catalogue(editor.step.plugin, host, tenant_id) do
       {:ok, ops} when is_list(ops) ->
         {:ok, for(%{"name" => name} = op <- ops, is_binary(name), do: op)}
 
@@ -779,19 +781,20 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     {:noreply, socket}
   end
 
-  # Reload: the host reads its operations again (`PluginHosts.reload/2`),
+  # Reload: the host reads its operations again (`PluginHosts.reload/3`),
   # off the LiveView, and the catalogue follows.
   defp event("reload_host", _params, socket) do
     editor = socket.assigns.editor
     kind = editor.step.plugin
     host = host(settings(socket.assigns.settings))
+    tenant_id = socket.assigns.tenant_id
 
     cond do
       socket.assigns.reload == :running ->
         {:noreply, socket}
 
-      is_nil(host) or not PluginHosts.reloadable?(kind, host) or
-          host not in PluginHosts.names_for(kind, socket.assigns.tenant_id) ->
+      is_nil(host) or not PluginHosts.reloadable?(kind, host, tenant_id) or
+          host not in PluginHosts.names_for(kind, tenant_id) ->
         Logger.warning("#{name(socket)} editor: reload of #{inspect(host)} refused")
         {:noreply, socket}
 
@@ -799,7 +802,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         {:noreply,
          socket
          |> assign(:reload, :running)
-         |> Phoenix.LiveView.start_async(:reload, fn -> PluginHosts.reload(kind, host) end)}
+         |> Phoenix.LiveView.start_async(:reload, fn ->
+           PluginHosts.reload(kind, host, tenant_id)
+         end)}
     end
   end
 
@@ -926,7 +931,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
       Map.has_key?(settings, "definition") ->
         {:noreply, socket}
 
-      is_binary(host) and PluginHosts.written_routes?(step.plugin, host) ->
+      is_binary(host) and PluginHosts.written_routes?(step.plugin, host, socket.assigns.tenant_id) ->
         settings =
           settings
           |> Map.put("definition", @starter_definition)
@@ -1515,7 +1520,10 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
     # Written here: the operation is an entry of the step's own document,
     # so nothing of the host's catalogue speaks for it.
     written? = step.definitions? and Map.has_key?(settings, "definition")
-    takes_written? = is_binary(host) and PluginHosts.written_routes?(kind, host)
+
+    takes_written? =
+      is_binary(host) and PluginHosts.written_routes?(kind, host, assigns.tenant_id)
+
     chosen_op = if not written? and ops, do: Enum.find(ops, &(&1["name"] == operation))
     # What the listed inputs read: the host's entry, or the written entry
     # as the last check read it.
@@ -1536,8 +1544,8 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         entry_routes: entry_routes(written? && assigns.check),
         editor: editor,
         hosts_app: inspect(kind.hosts_app()),
-        protocol: known_host? && PluginHosts.describe(kind, host),
-        takes_body?: not known_host? or PluginHosts.http?(kind, host),
+        protocol: known_host? && PluginHosts.describe(kind, host, assigns.tenant_id),
+        takes_body?: not known_host? or PluginHosts.http?(kind, host, assigns.tenant_id),
         operation: operation,
         ops: ops,
         op_description: chosen_op && blank_to_nil(chosen_op["description"]),
@@ -2422,8 +2430,10 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   # the catalogue does not list it.
   defp tool_assigns(assigns, kind, {host, known_host?, ops, chosen_op}, {written_try?, settings}) do
     [
-      reloadable?: known_host? and ops != nil and PluginHosts.reloadable?(kind, host),
-      auto_reload?: known_host? and ops != nil and PluginHosts.auto_reload?(kind, host),
+      reloadable?:
+        known_host? and ops != nil and PluginHosts.reloadable?(kind, host, assigns.tenant_id),
+      auto_reload?:
+        known_host? and ops != nil and PluginHosts.auto_reload?(kind, host, assigns.tenant_id),
       try?: known_host? and (chosen_op != nil or written_try?) and not assigns.read_only,
       try_rows: try_rows(settings, assigns.try_samples)
     ]

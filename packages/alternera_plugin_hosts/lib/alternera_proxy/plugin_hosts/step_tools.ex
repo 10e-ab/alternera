@@ -154,16 +154,19 @@ defmodule AlterneraProxy.PluginHosts.StepTools do
   defp describe(step, _arguments, tenant_id) do
     hosts =
       for name <- PluginHosts.names_for(step.plugin, tenant_id),
-          do: %{name: name, written_routes: PluginHosts.written_routes?(step.plugin, name)}
+          do: %{
+            name: name,
+            written_routes: PluginHosts.written_routes?(step.plugin, name, tenant_id)
+          }
 
     {:ok, %{hosts: hosts}}
   end
 
   defp host_overview(step, host, tenant_id) do
-    with {:ok, on_host} <- catalogue(step, host) do
+    with {:ok, on_host} <- catalogue(step, host, tenant_id) do
       overview = %{
         host: host,
-        written_routes: PluginHosts.written_routes?(step.plugin, host),
+        written_routes: PluginHosts.written_routes?(step.plugin, host, tenant_id),
         on_host: on_host
       }
 
@@ -178,8 +181,8 @@ defmodule AlterneraProxy.PluginHosts.StepTools do
   end
 
   # What a step may call on the host itself (On the host), by name.
-  defp catalogue(step, host) do
-    case PluginHosts.catalogue(step.plugin, host) do
+  defp catalogue(step, host, tenant_id) do
+    case PluginHosts.catalogue(step.plugin, host, tenant_id) do
       {:ok, ops} ->
         {:ok, Enum.map(ops, &Map.take(&1, ["name", "description"]))}
 
@@ -269,7 +272,7 @@ defmodule AlterneraProxy.PluginHosts.StepTools do
 
   defp written_host(step, host, tenant_id) do
     with :ok <- known_host(step, host, tenant_id) do
-      if PluginHosts.written_routes?(step.plugin, host),
+      if PluginHosts.written_routes?(step.plugin, host, tenant_id),
         do: :ok,
         else: {:error, "#{host} takes no written routes: a step calls only its own routes"}
     end
