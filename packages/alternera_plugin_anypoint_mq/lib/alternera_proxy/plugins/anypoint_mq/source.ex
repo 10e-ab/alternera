@@ -50,8 +50,9 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
   properties, each value as text.
 
   Every call goes through `Plugin.Provisional.Outbound` as the schedule's
-  proxy user, its `Authorization` redacted, as a step's does. The proxy
-  records none of them.
+  proxy user, its `Authorization` redacted, as a step's does. The schedule's
+  `record_source_calls` says which the proxy records; `empty_receive?/2`
+  tells it a receive that brought nothing.
   """
 
   @behaviour AlterneraProxy.Plugin.Provisional.Source
@@ -448,6 +449,22 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
 
   @impl true
   def close(_session, _reason), do: :ok
+
+  # A receive (`GET …/messages`) answered 204, or 2xx with no body or an
+  # empty list. Anything else, an unreadable answer among them, is worth
+  # recording.
+  @impl true
+  def empty_receive?(%{method: "GET", url: url}, %{status: status, body: body})
+      when is_integer(status) do
+    receive? =
+      url |> URI.parse() |> Map.get(:path, "") |> to_string() |> String.ends_with?("/messages")
+
+    receive? and
+      (status == 204 or
+         (status in 200..299 and is_binary(body) and Wire.decode(body) in [{:ok, nil}, {:ok, []}]))
+  end
+
+  def empty_receive?(_request, _response), do: false
 
   # One call with the auth profile's token, once more with a new one when
   # the broker answers 401: `{:ok, %{status, body}}`, the body read whole,

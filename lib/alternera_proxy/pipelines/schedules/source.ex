@@ -16,9 +16,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
       variable changed later reaches the source when it is opened again;
     * the context its calls are made with: the tenant, the proxy user the
       schedule runs as (the source passes it to `Outbound.call/3`), the
-      keys it may reveal, and `record_exchange: false`, so
-      `OutboundCall.context_fields/1` sends none of its calls to the
-      recording. A call has no parent exchange and no trace.
+      keys it may reveal, and what of its calls is recorded
+      (`record_exchange/2`, from the schedule's `record_source_calls`). A
+      call has no parent exchange. A recorded one is in the schedule's own
+      trace (`trace_id/1`, the schedule's id), where the Schedules tab
+      links to it; no `traceparent` is sent to the broker for it.
 
   Every function answers a tagged result and logs what failed: a source
   that raises or answers wrongly is caught by `Provisional.Source`, and
@@ -47,6 +49,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
           required(:proxy_user_id) => String.t(),
           required(:source) => String.t() | nil,
           required(:source_settings) => map() | nil,
+          optional(:id) => String.t(),
+          optional(:record_source_calls) => :off | :messages | :all,
           optional(atom()) => term()
         }
 
@@ -260,10 +264,53 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
       proxy_user_id: spec.proxy_user_id,
       reveal_keys: reveal_keys,
       plugin: plugin,
-      record_exchange: false,
+      record_exchange: record_exchange(spec, plugin),
       time_left_ms: capabilities.max_wait_ms + @call_margin_ms
     }
+    |> with_trace(spec)
   end
+
+  @doc """
+  What of a source's calls the forward side records, for `spec`'s
+  `record_source_calls`: `false` for `:off` (and a spec without it),
+  `true` for `:all`, and for `:messages` `{:unless_empty_receive, module}`,
+  which records every call but a receive the source module
+  (`Provisional.Source.empty_receive?/3`) says brought nothing
+  (`Proxy.Streaming.Recording`).
+  """
+  @spec record_exchange(spec(), module()) :: boolean() | {:unless_empty_receive, module()}
+  def record_exchange(%{record_source_calls: :all}, _plugin), do: true
+
+  def record_exchange(%{record_source_calls: :messages}, plugin) do
+    case Contract.of(plugin) do
+      {:ok, module} -> {:unless_empty_receive, module}
+      :none -> true
+    end
+  end
+
+  def record_exchange(_spec, _plugin), do: false
+
+  @doc """
+  The trace a schedule's recorded source calls are in: the schedule's id,
+  a UUID as every trace id the proxy keeps (on the wire it would be its 32
+  hex digits, `TraceContext.to_hex/1`). The same for every call of the
+  schedule, so one Monitor filter finds them all.
+  """
+  @spec trace_id(String.t()) :: String.t()
+  def trace_id(schedule_id) when is_binary(schedule_id), do: String.downcase(schedule_id)
+
+  # Recorded calls carry the schedule's trace, and a Configuration
+  # directive that keeps it off the wire: the broker gains nothing from it.
+  defp with_trace(%{record_exchange: false} = context, _spec), do: context
+
+  defp with_trace(context, %{id: id}) when is_binary(id) do
+    Map.merge(context, %{
+      trace_id: trace_id(id),
+      directives: %{pipeline_calls_send_traceparent: false}
+    })
+  end
+
+  defp with_trace(context, _spec), do: context
 
   # Every text in the settings with its tenant variables resolved, the
   # `reveal` fields left as written.

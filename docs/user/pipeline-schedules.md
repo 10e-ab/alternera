@@ -40,7 +40,10 @@ A run ends one of three ways:
 
 The list shows each schedule's pipeline, its timing, whether it is on,
 its last run and its counts of runs done, empty, failed and skipped. The
-pipeline's name opens its flow. An enabled cron schedule also shows its
+pipeline's name opens it in the Workbench. Changing a schedule's mode to
+or from **Consume** starts its counts and last runs afresh: a loop's runs
+and a queue's messages are not counted together. A change between the
+other modes keeps them. An enabled cron schedule also shows its
 next run, where schedules are licensed. Every time on the tab, the next
 run and the time of each past run, is in your own time zone (set in your
 user settings), whatever zone the schedule's cron is read in; the
@@ -108,7 +111,9 @@ schedules are licensed, or where the pipeline has some.
   ([Polls, holds and pauses](#polls-holds-and-pauses)).
 - **Record runs**: whether runs and the calls they make are recorded.
   Turn it off for a busy schedule once it works: an idle consumer polls
-  thousands of times a day.
+  thousands of times a day. A consumer's own calls to its queue are a
+  separate setting, **Record the source's calls**
+  ([Seeing the source's calls](#seeing-the-sources-calls)).
 - **Wait after an empty run** (continuous), **backoff** and **notify
   after**: after a failed run the next waits longer each time, up to the
   backoff's cap, and after the set number of failures in a row the
@@ -230,6 +235,8 @@ section appears:
   and shows what the source refuses under them.
 - **Retry base** and **Retry cap**: how long a message that comes back
   waits, as the table above says.
+- **Record the source's calls**: **Off**, **Polls with messages** or
+  **Every call** ([Seeing the source's calls](#seeing-the-sources-calls)).
 
 Under **Limits and failures** are **Messages at once**, **Messages per
 poll**, the **Timeout** and the **Poll pause**; with **Wait after an empty
@@ -242,8 +249,13 @@ Switching a consume schedule to another mode drops its source and its
 settings on Save. Consume schedules can also be set up through the
 [API](api.md) and the [MCP tools](mcp.md).
 
-The Schedules tab lists a consume schedule with what it received, acked,
-retried and rejected. On the
+The Schedules tab lists a consume schedule with its source, **Messages per
+poll** when set ("10 per poll"), how many messages it works on at once,
+and what it received, acked, retried and rejected. Received counts
+deliveries, not distinct messages: a message that comes back after a
+retry is counted each time it arrives. Expanded, the row also shows how
+many polls the consumer made, how many came back empty, and when it last
+polled. On the
 [**Scheduled**](app:/pipelines?pipelines_tab=executions&pipelines_source=scheduled)
 sub-tab of Executions each recorded run of a message is marked
 **message**, with the message's id and delivery count in its tooltip.
@@ -267,6 +279,37 @@ how the consumer is doing, worst first:
 
 With the schedule on several instances, the row speaks for the one doing
 worst. The tab follows the consumer as it works, without a refresh.
+
+An idle consumer and a stopped one both receive nothing; **Last poll**
+tells them apart. A consumer waiting on an empty queue polls at least
+every 20 seconds or so (the poll's wait, plus **Wait after an empty
+poll**), so its last poll stays recent; one whose last poll is old is not
+polling.
+
+### Seeing the source's calls
+
+The consumer's own calls to the queue (its polls, its deletes, and the
+calls that send a message back for a retry) are not runs of the pipeline,
+and by default nothing of them is recorded: the counters above are all
+there is. **Record the source's calls** records them as exchanges, made
+as the schedule's proxy user, its credentials masked as in a step's call:
+
+| Setting | What is recorded | An idle schedule writes |
+|---|---|---|
+| **Off** (default) | nothing | nothing |
+| **Polls with messages** | every poll that brought messages, every call that settles one, and every call that failed | nothing |
+| **Every call** | every call, the empty polls too | one row per poll: at one poll every 20 seconds, about 4,320 a day |
+
+Each recorded call is in the schedule's own trace, whose id is the
+schedule's id. With recording on, the expanded row's
+**Source calls** link opens the [**HTTP**](app:/monitor?monitor_tab=http)
+tab of the Monitor filtered on that trace. A forward pipeline that matches
+the queue's host runs on these calls as on any other, and its executions
+are on the Executions tab.
+
+The calls count towards the proxy user's usage plan whatever this
+setting says, and the setting takes effect when the source is next
+opened, which a save does.
 
 ### Polls, holds and pauses
 

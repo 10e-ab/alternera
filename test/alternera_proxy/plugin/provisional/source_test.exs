@@ -118,6 +118,33 @@ defmodule AlterneraProxy.Plugin.Provisional.SourceTest do
     end
   end
 
+  describe "empty_receive?/3" do
+    @get %{method: "GET", url: "http://broker.test/q/receive", headers: []}
+
+    test "a source without the optional callback has every call recorded" do
+      refute Source.empty_receive?(MemorySource, @get, %{status: 200, headers: [], body: "[]"})
+      assert Source.source?(MemorySource)
+    end
+
+    test "asks the source that has it" do
+      source = AlterneraProxy.Test.SourceRecordingPlugin.Source
+      assert Source.empty_receive?(source, @get, %{status: 200, headers: [], body: "[]"})
+      refute Source.empty_receive?(source, @get, %{status: 200, headers: [], body: "[1]"})
+    end
+
+    test "a check that raises records the call, logged" do
+      source = AlterneraProxy.Test.SourceRecordingPlugin.Source
+      raises = %{@get | url: "http://broker.test/q/receive-raises"}
+
+      log =
+        capture_log(fn ->
+          refute Source.empty_receive?(source, raises, %{status: 200, headers: [], body: "[]"})
+        end)
+
+      assert log =~ "a broken check"
+    end
+  end
+
   describe "init/2" do
     test "passes settings the schema names to the source" do
       assert Source.init(Broken, %{"name" => "{{QUEUE_NAME}}", "secret" => "{{secret.KEY}}"}) ==

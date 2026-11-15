@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
     pipeline that cannot take the call input `message` (it declares
     inputs, none of them a json `message`), and `inputs` that hold a
     `message` of their own; for any other mode, a `source`, source
-    settings or a `batch_size`;
+    settings, a `batch_size` or a `record_source_calls` other than off;
   - a pipeline that is not the tenant's;
   - a proxy user that is not the tenant's, active and granted to pipelines;
   - a required call input of the pipeline that `inputs` leaves out;
@@ -47,6 +47,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
          :ok <- backoff(changeset),
          :ok <- retry(changeset),
          :ok <- batch_size(changeset),
+         :ok <- record_source_calls(changeset),
          :ok <- source(changeset),
          :ok <- pipeline_and_inputs(changeset),
          :ok <- proxy_user(changeset) do
@@ -148,6 +149,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
       do:
         {:error,
          field: :batch_size, message: "only a consume schedule polls in batches: clear batch_size"},
+      else: :ok
+  end
+
+  defp record_source_calls(changeset) do
+    if value(changeset, :mode) != :consume and value(changeset, :record_source_calls) != :off,
+      do:
+        {:error,
+         field: :record_source_calls,
+         message: "only a consume schedule has a source whose calls are recorded: set it to off"},
       else: :ok
   end
 

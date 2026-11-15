@@ -75,6 +75,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Provisional.Source
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Proxy.CredentialRedaction
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -133,6 +134,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
               response_status: nil,
               response_headers: [],
               response_body_tee: nil,
+              # The response body's first bytes as they came, kept apart
+              # from the tee for a message source's empty-receive check
+              # (`record_exchange: {:unless_empty_receive, _}`), which must
+              # see the answer whether or not the tenant keeps bodies: `<<>>`
+              # to start, `:overflow` past `@empty_receive_body_bytes`, nil
+              # on every other recording.
+              response_probe: nil,
               # Decoded trailing HEADERS from the upstream response.
               # Populated via `capture_response_trailers/2` — currently
               # the H1→H2 bridge translator routes H2 trailers through
@@ -268,8 +276,28 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
       record_id: Keyword.get(opts, :record_id),
       trace_id: Keyword.get(opts, :trace_id),
       body_storage_config: build_body_storage_config(opts),
-      directives: Keyword.get(opts, :directives) || %{}
+      directives: Keyword.get(opts, :directives) || %{},
+      response_probe: response_probe(Keyword.get(opts, :record_exchange))
     }
+  end
+
+  defp response_probe({:unless_empty_receive, _source}), do: <<>>
+  defp response_probe(_record), do: nil
+
+  @doc """
+  The `record_exchange` a door's recording ctx carries for a request's
+  `auth_info`: `false` when the call is not recorded, a message source's
+  `{:unless_empty_receive, source}` (`Proxy.ForwardCall`), which `emit/2`
+  settles once the answer is in, and `true` otherwise. Passed to
+  `start_stream/1` too, which keeps the answer's first bytes for that check.
+  """
+  @spec record_exchange_of(map() | nil) :: boolean() | {:unless_empty_receive, module()}
+  def record_exchange_of(auth_info) do
+    case get_in(auth_info || %{}, [:record_exchange]) do
+      false -> false
+      {:unless_empty_receive, source} when is_atom(source) -> {:unless_empty_receive, source}
+      _record -> true
+    end
   end
 
   defp build_body_storage_config(opts) do
@@ -684,7 +712,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
         response_trailers: [],
         response_decompressor: nil,
         response_decompressed?: false,
-        response_wire_size: 0
+        response_wire_size: 0,
+        response_probe: if(acc.response_probe, do: <<>>)
     }
     |> capture_response_headers([{":status", Integer.to_string(status)} | headers])
     |> capture_response_data(body)
@@ -700,7 +729,11 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     # `response_wire_size` counts the raw (possibly compressed) payload bytes
     # on every path — it is the on-the-wire size `emit/2` reports, independent
     # of whether the tee stores raw or decoded bytes.
-    %{acc | response_wire_size: acc.response_wire_size + byte_size(payload)}
+    %{
+      acc
+      | response_wire_size: acc.response_wire_size + byte_size(payload),
+        response_probe: probe(acc.response_probe, payload)
+    }
     |> do_capture_response_data(payload)
   end
 
@@ -897,6 +930,11 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   def emit_pending(%Accumulator{record_id: nil}, _ctx), do: :ok
   def emit_pending(%Accumulator{}, %{tenant_id: nil}), do: :ok
   def emit_pending(%Accumulator{}, %{record_exchange: false}), do: :ok
+  # A message source's call that may yet turn out an empty receive, which is
+  # not recorded: no pending row that might never complete.
+  def emit_pending(%Accumulator{}, %{record_exchange: {:unless_empty_receive, _source}}),
+    do: :ok
+
   # A matched Configuration step turned recording off: no row to show.
   def emit_pending(%Accumulator{directives: %{record_exchange: false}}, _ctx), do: :ok
 
@@ -1078,6 +1116,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
         :pipeline_declined ->
           drop_pending_row(acc, ctx)
+          :noop
+
+        :empty_receive ->
           :noop
       end
     rescue
@@ -1333,13 +1374,66 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   # completed exchange before the pause and the rate limit are asked, so no
   # window counter moves and nothing counts as rate-limited passthrough. A
   # terminated exchange is recorded whatever the step says.
+  # A message source's receive that brought nothing, at a schedule's
+  # `record_source_calls: :messages`, is declined like that too
+  # (`empty_receive?/2`); a failed one is recorded.
   defp recording_gate(acc, %{tenant_id: tenant_id} = ctx) do
     cond do
       not completed?(ctx) -> :admit
       Map.get(emit_directives(acc, ctx), :record_exchange) == false -> :pipeline_declined
+      empty_receive?(acc, ctx) -> :empty_receive
       true -> gate_verdict(tenant_id)
     end
   end
+
+  # The most of an answer's body a source's empty-receive check sees: an
+  # empty receive's answer is a few bytes, so a larger one holds messages.
+  @empty_receive_body_bytes 65_536
+
+  defp empty_receive?(acc, %{record_exchange: {:unless_empty_receive, source}}) do
+    %{method: method, scheme: scheme, authority: authority, clean_path: path, regular: headers} =
+      split_request_headers(acc.request_headers)
+
+    request = %{
+      method: method,
+      url: acc.request_url || build_url(scheme, authority, path),
+      headers: headers
+    }
+
+    response = %{
+      status: acc.response_status,
+      headers:
+        Enum.reject(acc.response_headers, fn {name, _value} -> String.starts_with?(name, ":") end),
+      body: small_response_body(acc.response_body_tee, acc.response_probe)
+    }
+
+    Source.empty_receive?(source, request, response)
+  end
+
+  defp empty_receive?(_acc, _ctx), do: false
+
+  # The answer's body for the check: the tee's, decoded, when it holds the
+  # whole of a small one; else the bytes as they came (`response_probe`);
+  # nil when the answer was larger than the check looks at.
+  defp small_response_body(
+         %BodyTee{mode: :memory, truncated?: false, capture_failed?: false} = tee,
+         _probe
+       )
+       when tee.acc_size <= @empty_receive_body_bytes,
+       do: IO.iodata_to_binary(tee.acc)
+
+  defp small_response_body(_tee, probe) when is_binary(probe), do: probe
+  defp small_response_body(nil, nil), do: <<>>
+  defp small_response_body(_tee, _probe), do: nil
+
+  # The probe with `payload` added, until it holds more than the check looks at.
+  defp probe(probe, payload) when is_binary(probe) do
+    if byte_size(probe) + byte_size(payload) <= @empty_receive_body_bytes,
+      do: probe <> payload,
+      else: :overflow
+  end
+
+  defp probe(probe, _payload), do: probe
 
   # The directives at emit: the exchange's metadata, final once its
   # pipelines ran; the ones the recording started with when the codec

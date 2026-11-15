@@ -4,7 +4,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
   `Pipelines.ScheduleState` row.
 
   A runner gathers its runs' results and skips in memory and writes them
-  with `flush/5` at most every `flush_every_ms/0`. The write adds to the
+  with `flush/6` at most every `flush_every_ms/0`. The write adds to the
   counters and puts the new runs in front of `last_runs`, keeping
   `history_size/0`, in one statement, so that two nodes running a spread
   schedule never lose each other's counts.
@@ -21,9 +21,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
   every `flush_every_ms/0` and only when something happened, so the
   announcements are as rare as the writes.
 
-  A consume schedule's counters add the same way; its `last_received_at`
-  and its last consumer error take the newer of the two writes, so a slow
-  node's flush never puts an older one back.
+  A consume schedule's counters add the same way; its `last_received_at`,
+  `last_polled_at` and its last consumer error take the newer of the two
+  writes, so a slow node's flush never puts an older one back.
   """
 
   require Logger
@@ -70,6 +70,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
           polls: non_neg_integer(),
           empty_polls: non_neg_integer(),
           last_received_at: DateTime.t() | nil,
+          last_polled_at: DateTime.t() | nil,
           consumer_error: {String.t(), DateTime.t()} | nil,
           runs: [map()]
         }
@@ -79,7 +80,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
   def empty do
     %{started: 0, done: 0, empty: 0, failed: 0, skipped: 0, runs: []}
     |> Map.merge(Map.new(@consumer_counters, &{&1, 0}))
-    |> Map.merge(%{last_received_at: nil, consumer_error: nil})
+    |> Map.merge(%{last_received_at: nil, last_polled_at: nil, consumer_error: nil})
   end
 
   @doc "Whether `pending` holds anything to write."
@@ -129,15 +130,21 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
 
   @doc """
   `pending` with a consumer's poll counted: `count` messages received at
-  `at`, an empty poll when none.
+  `at`, an empty poll when none. Either way `at` is the last poll's time,
+  which tells a consumer that polls an empty queue from one that stopped.
   """
   @spec add_poll(pending(), non_neg_integer(), DateTime.t()) :: pending()
-  def add_poll(pending, 0, _at),
-    do: pending |> Map.update!(:polls, &(&1 + 1)) |> Map.update!(:empty_polls, &(&1 + 1))
+  def add_poll(pending, 0, at) do
+    pending
+    |> Map.update!(:polls, &(&1 + 1))
+    |> Map.update!(:empty_polls, &(&1 + 1))
+    |> Map.put(:last_polled_at, at)
+  end
 
   def add_poll(pending, count, at) when is_integer(count) and count > 0 do
     pending
     |> Map.update!(:polls, &(&1 + 1))
+    |> Map.put(:last_polled_at, at)
     |> Map.update!(:received, &(&1 + count))
     |> Map.put(:last_received_at, at)
   end
@@ -176,20 +183,32 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
   row), both as the schedule's and as this node's (`in_row_by_node`), and
   announces the write on `topic/1`. `:ok`, or `:error` (logged), in which
   case the caller keeps `pending`.
+
+  `consume?:` says whether `pending` was counted by a consumer: when the
+  schedule's mode has since gone to or from consume (`reset/2` cleared
+  its counts), an existing row is left as it is and `pending` is dropped,
+  so a runner's last flush does not carry the old mode's counts into the
+  new one. Without it the counts are added whatever the mode.
   """
-  @spec flush(String.t(), String.t(), pending(), non_neg_integer(), non_neg_integer()) ::
-          :ok | :error
-  def flush(schedule_id, tenant_id, pending, failures_in_row, message_failures_in_row) do
+  @spec flush(
+          String.t(),
+          String.t(),
+          pending(),
+          non_neg_integer(),
+          non_neg_integer(),
+          keyword()
+        ) :: :ok | :error
+  def flush(schedule_id, tenant_id, pending, failures_in_row, message_failures_in_row, opts \\ []) do
     Repo.query!(
       """
       INSERT INTO pipeline_schedule_states
         (schedule_id, tenant_id, started, done, empty, failed, skipped, failures_in_row,
          last_runs, received, acked, retried, rejected, settle_failed, polls, empty_polls,
          last_received_at, last_consumer_error, last_consumer_error_at,
-         message_failures_in_row, in_row_by_node, updated_at)
+         message_failures_in_row, in_row_by_node, last_polled_at, updated_at)
       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb[], $10, $11, $12, $13, $14, $15, $16,
               $17, $18, $19, $20, jsonb_build_object($21::text, jsonb_build_array($8::bigint, $20::bigint)),
-              now())
+              $22, now())
       ON CONFLICT (schedule_id) DO UPDATE SET
         started = pipeline_schedule_states.started + EXCLUDED.started,
         done = pipeline_schedule_states.done + EXCLUDED.done,
@@ -209,6 +228,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
         empty_polls = pipeline_schedule_states.empty_polls + EXCLUDED.empty_polls,
         last_received_at =
           GREATEST(pipeline_schedule_states.last_received_at, EXCLUDED.last_received_at),
+        last_polled_at =
+          GREATEST(pipeline_schedule_states.last_polled_at, EXCLUDED.last_polled_at),
         last_consumer_error =
           CASE WHEN EXCLUDED.last_consumer_error_at IS NOT NULL AND
                     (pipeline_schedule_states.last_consumer_error_at IS NULL OR
@@ -219,6 +240,9 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
           GREATEST(pipeline_schedule_states.last_consumer_error_at,
                    EXCLUDED.last_consumer_error_at),
         updated_at = now()
+      WHERE $23::boolean IS NULL OR EXISTS (
+        SELECT 1 FROM pipeline_schedules AS s
+        WHERE s.id = $1 AND (s.mode = 'consume') = $23::boolean)
       """,
       [
         Ecto.UUID.dump!(schedule_id),
@@ -233,7 +257,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
       ] ++
         Enum.map(@consumer_counters, &Map.fetch!(pending, &1)) ++
         [pending.last_received_at | consumer_error(pending.consumer_error)] ++
-        [message_failures_in_row, Atom.to_string(node())]
+        [
+          message_failures_in_row,
+          Atom.to_string(node()),
+          pending.last_polled_at,
+          Keyword.get(opts, :consume?)
+        ]
     )
 
     announce(tenant_id, schedule_id)
@@ -241,6 +270,41 @@ defmodule AlterneraProxy.Pipelines.Schedules.State do
     error ->
       Logger.error(
         "[Schedules.State] Could not write schedule #{schedule_id}'s state: #{inspect(error)}"
+      )
+
+      :error
+  end
+
+  @doc """
+  Clears what `schedule_id`'s runs counted, as a change of its mode to or
+  from consume does: the run and message counters, the last runs, the last
+  poll, receive and source error. A cron schedule's runs and a consumer's
+  messages are not the same thing, so the counts of one are not carried
+  into the other; a runner of the old mode that flushes later has its
+  counts dropped (`flush/6`'s `consume?:`). The lease and the counts in a
+  row stay: the runners own those. Announced like a write; `:ok`, or
+  `:error` (logged).
+  """
+  @spec reset(String.t(), String.t()) :: :ok | :error
+  def reset(schedule_id, tenant_id) do
+    # Column names from this module's own atoms, fixed at compile time:
+    # nothing a caller passes reaches the SQL text.
+    counters =
+      [:started, :done, :empty, :failed, :skipped | @consumer_counters]
+      |> Enum.map_join(", ", &"#{&1} = 0")
+
+    Repo.query!(
+      "UPDATE pipeline_schedule_states SET #{counters}, last_runs = '{}', " <>
+        "last_received_at = NULL, last_polled_at = NULL, last_consumer_error = NULL, " <>
+        "last_consumer_error_at = NULL, updated_at = now() WHERE schedule_id = $1",
+      [Ecto.UUID.dump!(schedule_id)]
+    )
+
+    announce(tenant_id, schedule_id)
+  rescue
+    error ->
+      Logger.error(
+        "[Schedules.State] Could not reset schedule #{schedule_id}'s counters: #{inspect(error)}"
       )
 
       :error

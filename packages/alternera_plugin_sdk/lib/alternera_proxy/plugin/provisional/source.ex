@@ -51,7 +51,19 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   with `call_context/2` of that context and the call's time, as the proxy
   user (`as: {:proxy_user, context.proxy_user_id}`), so the forward side's
   pipelines, the SSRF guard and the tenant's outbound settings apply to it.
-  The proxy does not record a source's calls.
+
+  ## Recording a source's calls
+
+  Whether the proxy records a source's calls is the schedule's
+  `record_source_calls`, which the context carries; a source passes the
+  context through and does nothing about it. For the `messages` level the
+  proxy records a receive only when it brought messages, and only the
+  source can tell an empty receive from its call: the optional
+  `empty_receive?/2` does, from the call's request (method, url, headers)
+  and its answer (status, headers, body). The forward side asks it once
+  the answer is in, before the call's exchange is written, so it must be
+  quick and must not call out. A source without it has every receive
+  recorded at that level.
 
   ## Messages and verdicts
 
@@ -150,6 +162,32 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   @doc "Closes the source; `reason` is why. Always answers `:ok`."
   @callback close(session :: term(), reason :: term()) :: :ok
 
+  @typedoc "A call as `empty_receive?/2` sees it."
+  @type call_request :: %{
+          required(:method) => String.t(),
+          required(:url) => String.t(),
+          required(:headers) => [{String.t(), String.t()}]
+        }
+
+  @typedoc """
+  An answer as `empty_receive?/2` sees it: `body` is nil when the answer was
+  larger than the forward side keeps for the check (it then holds messages).
+  """
+  @type call_response :: %{
+          required(:status) => 100..599 | nil,
+          required(:headers) => [{String.t(), String.t()}],
+          required(:body) => binary() | nil
+        }
+
+  @doc """
+  Whether one of the source's calls was a receive that brought no message
+  (see "Recording a source's calls"). Optional: without it every receive
+  counts as one that brought messages.
+  """
+  @callback empty_receive?(call_request(), call_response()) :: boolean()
+
+  @optional_callbacks empty_receive?: 2
+
   # What each part of a delivered message must be, and what is wrong when it is not.
   @message_checks [
     {:handle, &__MODULE__.plain_data?/1, "its handle is not plain data"},
@@ -188,11 +226,13 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
       :none
   end
 
-  @doc "Whether `module` implements every callback of a source."
+  @doc "Whether `module` implements every required callback of a source."
   @spec source?(module()) :: boolean()
   def source?(module) when is_atom(module) do
+    optional = __MODULE__.behaviour_info(:optional_callbacks)
+
     Code.ensure_loaded?(module) and
-      Enum.all?(__MODULE__.behaviour_info(:callbacks), fn {name, arity} ->
+      Enum.all?(__MODULE__.behaviour_info(:callbacks) -- optional, fn {name, arity} ->
         function_exported?(module, name, arity)
       end)
   end
@@ -521,6 +561,39 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
     kind, caught ->
       failed_raise(module, :close, {kind, caught})
       :ok
+  end
+
+  @doc """
+  `module.empty_receive?(request, response)`, rescued: `false` (the call is
+  recorded) when the source does not implement it, raises or answers
+  anything but a boolean, which is logged.
+  """
+  @spec empty_receive?(module(), call_request(), call_response()) :: boolean()
+  def empty_receive?(module, request, response) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :empty_receive?, 2) do
+      case module.empty_receive?(request, response) do
+        answer when is_boolean(answer) ->
+          answer
+
+        other ->
+          Logger.error(
+            "[Provisional.Source] #{inspect(module)}.empty_receive?/2 answered #{inspect(other)}, " <>
+              "not a boolean; the call is recorded"
+          )
+
+          false
+      end
+    else
+      false
+    end
+  rescue
+    error ->
+      failed_raise(module, :empty_receive?, error)
+      false
+  catch
+    kind, caught ->
+      failed_raise(module, :empty_receive?, {kind, caught})
+      false
   end
 
   @doc """

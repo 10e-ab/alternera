@@ -508,7 +508,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   # What an open source was opened with: a change opens it anew.
   defp opened_with(schedule),
-    do: Map.take(schedule, [:mode, :source, :source_settings, :proxy_user_id, :tenant_id])
+    do:
+      Map.take(schedule, [
+        :mode,
+        :source,
+        :source_settings,
+        :proxy_user_id,
+        :tenant_id,
+        :record_source_calls
+      ])
 
   ## Timing
 
@@ -1128,7 +1136,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
              schedule.tenant_id,
              state.pending,
              state.failures_in_row,
-             state.message_failures_in_row
+             state.message_failures_in_row,
+             # Counted in this runner's mode: dropped if the schedule has
+             # since gone to or from consume (`State.reset/2`).
+             consume?: schedule.mode == :consume
            ) do
         :ok -> %{state | pending: State.empty(), written_in_row: in_row}
         :error -> state

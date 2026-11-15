@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
       parent_exchange_id: exchange_id(request),
       # The exchange's own id unless it is in another trace, with the flags
       # and `tracestate` that trace arrived with (`Proxy.TraceContext`).
-      trace_id: trace_id(request),
+      trace_id: Map.get(context, :trace_id) || trace_id(request),
       trace_flags: Map.get(request, :trace_flags),
       tracestate: Map.get(request, :tracestate),
       secret_token: request_string(request, :secret_token),
@@ -57,11 +57,16 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
   # An exchange that is not recorded (a schedule's run with recording off)
   # makes calls that are not recorded either (`Proxy.ForwardCall`), and a
   # context that says so itself (a message source's, `Schedules.Source`,
-  # which has no exchange) makes none that are.
+  # which has no exchange) makes none that are, or, with
+  # `{:unless_empty_receive, source}`, none that are a receive the source
+  # says brought nothing (`Proxy.Streaming.Recording`).
   defp with_record_exchange(fields, request, context) do
     cond do
       Map.get(context, :record_exchange) == false ->
         Map.put(fields, :record_exchange, false)
+
+      match?({:unless_empty_receive, _source}, Map.get(context, :record_exchange)) ->
+        Map.put(fields, :record_exchange, context.record_exchange)
 
       match?(%{record_exchange: false}, Map.get(request, :auth_info)) ->
         Map.put(fields, :record_exchange, false)

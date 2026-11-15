@@ -222,6 +222,15 @@ delivery limit moves one that keeps coming back there.
 Changing a lock's time to live follows the broker API's description and
 has not been tried against a live broker.
 
+The schedule's calls to the broker are not recorded unless its **Record
+the source's calls** says so
+([Seeing the source's calls](pipeline-schedules.md#seeing-the-sources-calls)).
+At **Polls with messages** a receive the broker answered with `204` or an
+empty list is left out, and every other call is recorded: receives that
+brought messages, acknowledgements and lock changes. At **Every call** the
+empty polls are recorded too. A recorded call's `Authorization` is masked,
+as a step's is.
+
 ## Acknowledging and releasing
 
 An **Ack** or **Nack** step names the message by **Message id**

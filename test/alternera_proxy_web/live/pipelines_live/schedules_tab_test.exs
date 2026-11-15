@@ -224,6 +224,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
         retried: 1,
         rejected: 1,
         settle_failed: 2,
+        polls: 12,
+        empty_polls: 9,
+        last_polled_at: ~U[2026-11-14 10:30:00Z],
         last_consumer_error: "the queue refused the receive",
         last_consumer_error_at: error_at,
         last_runs: [
@@ -251,13 +254,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert has_element?(
                view,
                "#pipelines-schedule-messages-#{schedule.id}",
-               "7 received, 5 acked, 1 retried, 1 rejected, 2 not settled"
+               "7 deliveries, 5 acked, 1 retried, 1 rejected, 2 not settled"
              )
 
       # The column truncates the line; its title keeps all of it.
       assert has_element?(
                view,
-               "#pipelines-schedule-messages-#{schedule.id}[title='7 received, 5 acked, 1 retried, 1 rejected, 2 not settled']"
+               "#pipelines-schedule-messages-#{schedule.id}[title='7 deliveries, 5 acked, 1 retried, 1 rejected, 2 not settled']"
              )
 
       refute has_element?(view, "#pipelines-schedule-run-#{schedule.id}")
@@ -265,7 +268,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       view |> element(row(schedule)) |> render_click()
 
       assert has_element?(view, "#pipelines-schedule-consumer-#{schedule.id}", "Received")
+      assert has_element?(view, "#pipelines-schedule-received-#{schedule.id}", "7 deliveries")
+
+      assert has_element?(
+               view,
+               "#pipelines-schedule-received-#{schedule.id}[title*='not distinct messages']"
+             )
+
       assert has_element?(view, "#pipelines-schedule-consumer-#{schedule.id}", "Not settled")
+      # Polling, told apart from stopped with recording off.
+      assert has_element?(view, "#pipelines-schedule-polls-#{schedule.id}", "12")
+      assert has_element?(view, "#pipelines-schedule-polls-#{schedule.id}", "(9 empty)")
+      assert has_element?(view, "#pipelines-schedule-last-poll-#{schedule.id}", "2026-11-14")
+
+      assert has_element?(
+               view,
+               "span#pipelines-schedule-source-calls-#{schedule.id}",
+               "Not recorded"
+             )
 
       assert has_element?(
                view,
@@ -287,6 +307,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert SchedulesTab.timing(%{schedule | source: "no-such-plugin"}) ==
                "no-such-plugin, 1 message at once, one instance"
+
+      # Messages per poll, when set.
+      assert SchedulesTab.timing(%{schedule | batch_size: 10}) ==
+               "Memory queue, 10 per poll, 1 message at once, one instance"
+    end
+
+    test "a consumer that never polled says so; recorded source calls link to the Monitor",
+         ctx do
+      schedule = consumer!(ctx, %{name: "recorded-in", record_source_calls: :all})
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      view |> element(row(schedule)) |> render_click()
+
+      assert has_element?(view, "#pipelines-schedule-last-poll-#{schedule.id}", "Never")
+
+      assert has_element?(
+               view,
+               "a#pipelines-schedule-source-calls-#{schedule.id}[href*='trace_id=#{schedule.id}']",
+               "Every call"
+             )
+
+      assert SchedulesTab.source_calls_path(schedule) =~ "monitor_tab=http"
+    end
+
+    test "the pipeline opens in the Workbench", ctx do
+      schedule = schedule!(ctx)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(
+               view,
+               "#pipelines-schedule-pipeline-#{schedule.id}[data-workbench-open='pipeline:#{ctx.pipeline.id}']"
+             )
     end
 
     test "a cron schedule's next run is in the user's time zone", ctx do
@@ -657,8 +709,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert reload(schedule).batch_size == nil
     end
 
+    test "records the source's calls as picked, and reopens with the pick", ctx do
+      schedule = consumer!(ctx, %{name: "record-pick"})
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      assert has_element?(view, "#p0-schedule-record-source-calls-off[aria-checked=true]")
+      # The cost in rows a day, named where it is picked.
+      assert has_element?(view, "#p0-schedule-record-source-calls-help", "4,320 rows a day")
+
+      view |> element("#p0-schedule-record-source-calls-messages") |> render_click()
+      view |> element("#wb-schedule-save") |> render_click()
+      assert reload(schedule).record_source_calls == :messages
+
+      reopened = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+
+      assert has_element?(
+               reopened,
+               "#p0-schedule-record-source-calls-messages[aria-checked=true]"
+             )
+    end
+
     test "a consumer switched to another mode saves without its source", ctx do
-      schedule = consumer!(ctx, %{name: "was-consumer", batch_size: 2})
+      schedule =
+        consumer!(ctx, %{name: "was-consumer", batch_size: 2, record_source_calls: :all})
+
       view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
 
       view |> element("#p0-schedule-mode-continuous") |> render_click()
@@ -672,6 +746,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert updated.source == nil
       assert updated.source_settings == %{}
       assert updated.batch_size == nil
+      assert updated.record_source_calls == :off
     end
 
     test "a consume schedule without a source, or with settings it refuses, says so", ctx do

@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:on_behalf_of) => map() | nil,
           optional(:release_candidate) => boolean(),
           optional(:depth) => non_neg_integer(),
-          optional(:record_exchange) => boolean(),
+          optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
           optional(:as_own_user) => boolean()
         }
@@ -585,9 +585,15 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # A call made in an exchange that is not recorded (a schedule's run with
   # recording off) is not recorded either: the flag rides in `auth_info`,
   # where the forward door reads it (`H1PoolForwarder.record_exchange?/1`),
-  # and the call's own calls take it from there (`OutboundCall`).
+  # and the call's own calls take it from there (`OutboundCall`). A message
+  # source's call may be recorded unless it is an empty receive
+  # (`{:unless_empty_receive, source}`), which `Streaming.Recording` asks
+  # the source once the answer is in.
   defp with_record_exchange(info, %{record_exchange: false}),
     do: Map.put(info, :record_exchange, false)
+
+  defp with_record_exchange(info, %{record_exchange: {:unless_empty_receive, _source} = unless}),
+    do: Map.put(info, :record_exchange, unless)
 
   defp with_record_exchange(info, _call), do: info
 
