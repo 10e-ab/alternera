@@ -186,4 +186,78 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
 
     assert request_steps(ctx) == []
   end
+
+  describe "schemas by status, on a response" do
+    @after_card "pipeline-step-after-0"
+
+    defp add_response_step(view) do
+      view
+      |> element("#pipeline-add-step-after")
+      |> render_change(%{
+        "_target" => ["add_step", "after"],
+        "add_step" => %{"after" => "validate"}
+      })
+    end
+
+    defp response_steps(ctx) do
+      Pipeline
+      |> Ash.get!(ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id)
+      |> Flow.split()
+      |> Map.fetch!(:response)
+    end
+
+    defp change_row(view, row, field, value) do
+      name = "#{@after_card}-status-#{row}-#{field}"
+      view |> element("##{name}") |> render_change(%{"_target" => [name], name => value})
+    end
+
+    test "By status keeps the one schema under default, and each row is saved", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      add_response_step(view)
+
+      assert has_element?(view, "##{@after_card}-schema-mode-one[aria-checked='true']")
+      view |> element("##{@after_card}-schema-mode-status") |> render_click()
+      assert has_element?(view, "##{@after_card}-schema-mode-status[aria-checked='true']")
+      refute has_element?(view, "##{@after_card}-schema")
+      assert has_element?(view, "##{@after_card}-status-0-key[value='default']")
+
+      view |> element("##{@after_card}-add-status") |> render_click()
+      change_row(view, 1, "key", "200")
+      change_row(view, 0, "schema", ~s({"type": "object", "required": ["id"]}))
+      view |> element("##{@after_card}-add-status") |> render_click()
+      change_row(view, 2, "key", "4xx")
+
+      save(view, ctx.pipeline)
+
+      assert [%{"plugin" => "validate", "settings" => settings}] = response_steps(ctx)
+
+      assert settings == %{
+               "schemas" => %{
+                 "200" => %{"type" => "object", "required" => ["id"]},
+                 "4xx" => %{"type" => "object"},
+                 "default" => %{"type" => "object"}
+               }
+             }
+
+      # A status already listed is not taken; One schema keeps default's.
+      change_row(view, 0, "key", "default")
+      assert has_element?(view, "##{@after_card}-status-0-error", "default is already listed")
+
+      view |> element("##{@after_card}-status-1-remove") |> render_click()
+      view |> element("##{@after_card}-schema-mode-one") |> render_click()
+      save(view, ctx.pipeline)
+
+      assert [%{"settings" => %{"schema" => %{"type" => "object"}} = settings}] =
+               response_steps(ctx)
+
+      refute Map.has_key?(settings, "schemas")
+    end
+
+    test "a request step has no Schemas choice", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      add_step(view)
+
+      refute has_element?(view, "##{@card}-schema-mode-status")
+    end
+  end
 end

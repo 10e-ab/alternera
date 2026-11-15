@@ -2469,6 +2469,32 @@ Every write broadcasts `{:reverse_sites_changed, tenant_id}` on
 `TenantShowLive` reloads the site list when its Sites page is the one
 shown.
 
+A stored JSON Schema's editor (`Workbench.SchemaItem`) follows it under
+`schema:<tenant id>:<schema id>` and `schema:<tenant id>:new`, opened by
+the Pipelines page's Schemas tab (`PipelinesLive.SchemasTab`) New schema
+and Edit with `tenant: :key`. Its inputs, writes and errors are
+`PipelinesLive.SchemaForm`'s, shared with the tab's modal for a Workbench
+switched off; every id in the inputs starts with the pane's
+`Workbench.dom_prefix/1`, so the JSON Schema code editor (the `LuaEditor`
+hook) of each pane has elements of its own. The tab's state is the form's
+params, its labels and the new label row, compared with the saved ones
+for unsaved changes; Save (the footer, or the form's submit) writes
+through `SchemaForm.save/6`, a pair left in the new label row included,
+with the `updated_at` the tab opened with, so a save made elsewhere since
+is refused; Discard reads the schema again, which loads that save. Delete
+acts at once and closes the tab. The editor fills the tab's
+height: the item is a flex column at least the body's height down to the
+editor's element, which grows from a zero basis with a 16rem minimum, so
+a short window scrolls the body instead of the editor spilling over the
+Delete section; the textarea carries `data-fill`, and `app.css` gives a
+one-pane frame all the height it may have (`data-schema-fill`), as it
+does for Replay. Every write, by the tab or any other writer, broadcasts
+`{:pipeline_schemas_changed, tenant_id}` on `"pipeline_schemas:<tenant_id>"`
+(`SchemaRegistry.saved/1`, from the resource), and `PipelinesLive.Index`
+hands it to the Schemas tab (`reload: true`) when that tab is shown. An
+open tab keeps the schema names it read when it opened for `$ref`
+completion.
+
 The counts, lanes and cards are function components
 (`PipelinesLive.ReleaseCompareView`), also drawn by the import page for a
 file's pipelines (`ImportLive.PipelinePick`): there the sides come from
@@ -3038,6 +3064,31 @@ line `data-format-failed` names instead. The hook keeps those lines'
 `hidden` out of patches with `ignoreAttributes`, since the edit's own
 debounced change re-renders the component, and the next edit hides
 them.
+
+The Schemas tab's body field (`PipelinesLive.SchemasTab`) is the same
+editor in its `json_schema` language: JSON's colouring and three
+CodeMirror extensions over `assets/js/lua_editor/json_schema_core.js`
+(plain functions, no CodeMirror import, tested with `node --test`). A
+tokenizer that keeps a string left open at the cursor tells
+`cursorContext/2` whether the cursor is in a key or a value, at which
+path, and `roleAt/1` reads from the keywords whether the object there is
+a schema (`properties` and `$defs` hold names to schemas, `anyOf` a list
+of them, `items` either, `enum` and `default` data). Completion offers
+the keywords not yet written where a schema's keys go, each with its
+colon and an empty value; `type`, `format` and `$schema` values; for
+`$ref` the stored schemas as `registry:<name>` (the textarea's
+`data-fields`, which the server renders from the tenant's names and the
+form's own) and the document's own `#/$defs/…`; and in `required` the
+sibling `properties` not listed yet, read from the last text that
+parsed. Hover shows a keyword's doc. A `linter` marks, 300 ms after a
+change, what the server would refuse or what silently does nothing: a
+syntax error at its position (`parse/1`, which keeps offsets), a word
+that is no keyword (with the keyword at most two edits away), a `type`
+that is none, a `registry:` name the tenant does not have, a local
+reference that leads nowhere, a `required` name not among the
+`properties`, and a draft 4 or 6 `$schema`. It is a guide, not the
+check: the save still runs `SchemaRegistry.Validate`. `setError/2`
+leaves the linter's marks alone while the server reports no line.
 
 [[web-editor-columns]]
 ==== The pipeline editor's collapsible columns

@@ -1,7 +1,8 @@
 defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
   @moduledoc """
   The pipeline editor's Parameters panel (spec 059 FR-008, scenario 9):
-  rows of name, kind, type, required, default and description, stored in
+  rows of name, kind, type, required, default, description and (for a
+  json parameter) a stored schema's name, stored in
   the pipeline's `parameters` on save (a new row is an input parameter);
   "Declare from the steps" adds the inputs the steps read as optional
   text parameters; while the declaration is not empty, a line names the
@@ -14,6 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Schema
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "Parameters Panel #{System.unique_integer([:positive])}"})
@@ -151,6 +153,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
 
     assert [%{"required" => true} = first | _] = stored(pipeline, tenant).parameters
     refute Map.has_key?(first, "default")
+  end
+
+  test "a json parameter takes a stored schema's name, and save keeps it", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    {:ok, _schema} =
+      Schema.create(
+        %{tenant_id: tenant.id, name: "greet/Options", body: %{"type" => "object"}},
+        authorize?: false,
+        tenant: tenant.id
+      )
+
+    pipeline = greeting(tenant)
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    # name and lang, the inputs the steps read; then options.
+    view |> element("#pipeline-parameters-declare") |> render_click()
+    view |> element("#pipeline-parameters-add") |> render_click()
+    set_field(view, 2, "name", "options")
+    refute has_element?(view, "#pipeline-parameter-2-schema")
+
+    set_field(view, 2, "type", "json")
+    set_field(view, 2, "schema", " greet/Options ")
+    assert has_element?(view, "#pipeline-parameter-2-schema[value='greet/Options']")
+
+    save(view, pipeline)
+
+    assert [_, _, %{"type" => "json", "schema" => "greet/Options"}] =
+             stored(pipeline, tenant).parameters
+
+    # A text parameter has no schema: changing the type drops it on save.
+    set_field(view, 2, "type", "text")
+    refute has_element?(view, "#pipeline-parameter-2-schema")
+    save(view, pipeline)
+    assert [_, _, %{"type" => "text"} = row] = stored(pipeline, tenant).parameters
+    refute Map.has_key?(row, "schema")
   end
 
   test "Declare from the steps adds each input read as an optional text parameter", %{

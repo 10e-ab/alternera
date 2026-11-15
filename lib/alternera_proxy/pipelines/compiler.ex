@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.Compiler do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.SchemaRegistry
 
   def compile_pipelines(tenant_id, pipelines, opts \\ []) do
     version = Keyword.fetch!(opts, :version)
@@ -168,9 +169,17 @@ defmodule AlterneraProxy.Pipelines.Compiler do
     # Extract compiler options for embedding
     record_execution = record_execution_option(compiler_options)
 
+    # The registry's bodies read once for the whole list
+    # (`SchemaRegistry.snapshot/2`), the tenant's: every pipeline here is.
+    lookup =
+      case sorted_pipelines do
+        [%{"tenant_id" => tenant_id} | _] -> SchemaRegistry.snapshot(tenant_id, :live)
+        _none -> nil
+      end
+
     entries =
       sorted_pipelines
-      |> Enum.map(&build_entry/1)
+      |> Enum.map(&build_entry(&1, lookup))
       |> Enum.reject(&(&1 == :never_matches))
       |> Enum.with_index()
 
@@ -264,17 +273,20 @@ defmodule AlterneraProxy.Pipelines.Compiler do
   # interpreted evaluation produces (`Pipelines.Evaluator` passes it
   # through). The generated cascade fills in `directives` and
   # `step_outcomes` when it runs the steps.
-  defp matched_pipeline_data(pipeline) do
+  defp matched_pipeline_data(pipeline, lookup) do
+    identity =
+      %{
+        tenant_id: pipeline["tenant_id"],
+        pipeline_id: pipeline["id"],
+        pipeline_name: pipeline["name"]
+      }
+      |> then(&if(lookup, do: Map.put(&1, :schema_lookup, lookup), else: &1))
+
     # Prepared once here (`Runner.prepare/2`): the sections and On error,
     # plugin modules, their prepared settings and each phase's context,
     # plain data embedded as a literal, so the request path builds none of
     # it.
-    sections =
-      Runner.prepare(pipeline, %{
-        tenant_id: pipeline["tenant_id"],
-        pipeline_id: pipeline["id"],
-        pipeline_name: pipeline["name"]
-      })
+    sections = Runner.prepare(pipeline, identity)
 
     Map.merge(sections, %{
       id: pipeline["id"],
@@ -298,7 +310,10 @@ defmodule AlterneraProxy.Pipelines.Compiler do
       # Its inner parameters, which the pipelines inside it fill and it
       # reads as `input` after its Continue, and the inner parameters
       # this one fills (`Runner`'s check, spec 059 FR-025, Q10).
-      inner_parameters: Declarations.inner_parameters(pipeline["parameters"]),
+      inner_parameters:
+        pipeline["parameters"]
+        |> Runner.prepare_parameters(identity)
+        |> Declarations.inner_parameters(),
       outer_fills: Nesting.outer_fills(pipeline),
       # The context it declares, the names its steps may write (spec 063).
       context: ContextDeclarations.normalize(pipeline["context"]),
@@ -333,11 +348,12 @@ defmodule AlterneraProxy.Pipelines.Compiler do
   @head_slots [:method, :path, :host, :port, :header, :query]
 
   # A private pipeline (`Pipelines.Private`) matches no request.
-  defp build_entry(%{"private" => true}), do: :never_matches
+  defp build_entry(%{"private" => true}, _lookup), do: :never_matches
 
-  defp build_entry(%{"host_pattern" => host_pattern} = pipeline) when is_binary(host_pattern) do
+  defp build_entry(%{"host_pattern" => host_pattern} = pipeline, lookup)
+       when is_binary(host_pattern) do
     case Pipelines.Matcher.parse_host_pattern(host_pattern) do
-      {:ok, _parsed} -> build_parsed_entry(pipeline, host_pattern)
+      {:ok, _parsed} -> build_parsed_entry(pipeline, host_pattern, lookup)
       # The interpreted matcher matches no host with it (and logs why).
       {:error, _reason} -> :never_matches
     end
@@ -345,14 +361,14 @@ defmodule AlterneraProxy.Pipelines.Compiler do
 
   # compile_pattern(nil) returns nil and host_matches? is then false, so a
   # pipeline without a usable host pattern can never match.
-  defp build_entry(_pipeline), do: :never_matches
+  defp build_entry(_pipeline, _lookup), do: :never_matches
 
-  defp build_parsed_entry(pipeline, host_pattern) do
+  defp build_parsed_entry(pipeline, host_pattern, lookup) do
     conditions = pipeline["conditions"] || []
     conditions = if is_list(conditions), do: conditions, else: []
 
     head = Matching.heads(conditions, host_pattern, slots: @head_slots, suffix_hosts: true)
-    data = matched_pipeline_data(pipeline)
+    data = matched_pipeline_data(pipeline, lookup)
 
     residual =
       conditions

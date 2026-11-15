@@ -2,12 +2,12 @@
 title: Import and export
 section: Programmatic access
 order: 60
-summary: Move tests, pipelines, recipes and tenant settings between tenants and installations as YAML.
+summary: Move tests, pipelines, recipes, schemas and tenant settings between tenants and installations as YAML.
 verified: "0.1.0"
 ---
 
-Tests, pipelines, [recipes](assistant.md#recipes) and tenant settings
-leave a tenant as YAML and load
+Tests, pipelines, [recipes](assistant.md#recipes), schemas and tenant
+settings leave a tenant as YAML and load
 into another tenant or installation: with the export buttons on the
 tenant, [Tests](app:/tests) and [Pipelines](app:/pipelines) pages and
 the [**Import**](app:/import) page, or over the API with an API key.
@@ -21,13 +21,14 @@ What travels:
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
+| Schemas          | Name, description, labels, format and body of each stored JSON Schema a Validate JSON step, a pipeline parameter or another schema refers to as `registry:<name>` | Id, revision, version history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no proxy users or members, and no recorded traffic. Ids
 survive the trip, so a later import updates the same tests and
 pipelines instead of creating twins. A recipe travels without its id:
-it is matched by its slug.
+it is matched by its slug, and a schema by its name.
 
 ## Walkthrough: copy tests and pipelines to another tenant
 
@@ -82,6 +83,9 @@ this": untick what you want to leave out or keep as it is.
 - **Recipes** the import creates or replaces are listed, a replaced
   one with what it changes. There is no tick per recipe: untick
   **Recipes** under **Include:** to leave them all out.
+- **Schemas** the import creates or updates are listed, an updated one
+  with what it changes. Untick **Schemas** under **Include:** to leave
+  them all out.
 - **Settings** are listed by group, with each setting whose value
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
@@ -179,7 +183,7 @@ it with every pipeline or every test ticked; the tenant page's
   create what the target lacks; a plain variable's value comes along as
   a suggestion unless you untick **Include the values of plain
   variables**. A secret's value never leaves.
-- **Recipes** and **Tenant settings** are ticked one by one, the
+- **Recipes**, **Schemas** and **Tenant settings** are ticked one by one, the
   settings by section. A section left out is one the import leaves as
   it is on the target; with none ticked the ZIP holds no
   `settings.yaml`.
@@ -220,6 +224,7 @@ meta.yaml              format version, export time, source tenant, counts, requi
 settings.yaml          Export all, or the settings sections you ticked
 pipelines/<name>.yaml
 recipes/<slug>.yaml    Export all only
+schemas/<name>.yaml    Export all, or the schemas you ticked
 tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
 ```
@@ -231,6 +236,9 @@ resources land on the same name the second gets a numbered suffix
 the target's settings or recipes. Every recipe goes, stale ones too. A
 recipe holds no recorded value (one whose test holds a masked value is
 refused when it is saved), so a masked export carries the same recipes.
+A schema's file name writes the `/` of a namespace as `__`
+(`orders/Order` is `schemas/orders__order.yaml`); the file keeps the
+real name.
 
 Bodies keep their bytes. A text body up to 64 KiB is inlined in the
 test's YAML; a larger text body, and every binary body, is written to
@@ -321,8 +329,9 @@ this tenant". The writes need the roles the resources demand:
 - Tests need Test Admin or Administrator. For a Log Viewer the **Tests**
   checkbox is unticked and disabled, marked "(needs the test admin
   role)".
-- Recipes need the Administrator role, as pipelines do: for anyone else
-  the **Recipes** checkbox is unticked and disabled.
+- Recipes and schemas need the Administrator role, as pipelines do: for
+  anyone else the **Recipes** and **Schemas** checkboxes are unticked and
+  disabled.
 
 Over the API an import by a key without the test role counts each test
 as failed; MCP's `import_apply` needs the Administrator role.
@@ -368,7 +377,16 @@ where the import would write it, a pipeline whose save would be refused
 single-file export whose `resource_type` is not `test`, `pipeline`,
 `pipeline_release` or `tenant_settings`, or a document that is not a
 mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
-**Settings** and **Recipes** leave a group out. Nothing is written until you apply.
+**Settings**, **Recipes** and **Schemas** leave a group out. Nothing is written until you apply.
+
+Schemas are written first, before the tests and pipelines, so a
+pipeline whose Validate JSON step refers to a schema in the same file
+imports with it; the preview checks the pipeline against the file's
+schema. A schema that refers to another is written after it. Schemas
+that are all new to the target and refer to each other in a cycle
+cannot be created in any order: the preview refuses them, each with
+that reason. Create one of them on the target first (its body need not
+refer to the others yet), then import again.
 
 The preview also warns about what the target cannot satisfy:
 
@@ -508,7 +526,9 @@ lists it as a failed settings group, while the rest of the file lands.
 
 **Results** shows **Created**, **Updated**, **Unchanged**, **Skipped**
 and **Failed** for tests and for pipelines, **Created**, **Replaced**,
-**Unchanged**, **Skipped** and **Failed** for recipes, and **Updated**,
+**Unchanged**, **Skipped** and **Failed** for recipes,
+**Created**, **Updated**, **Unchanged**, **Skipped** and **Failed** for
+schemas (shown when the file carries any), and **Updated**,
 **Unchanged** and **Failed** settings groups. Below them, the variables
 the [Variables step](#the-variables-step) created or updated, any it
 could not write, and the ones still missing. A recipe that landed stale
@@ -541,13 +561,14 @@ and `errors`: `200` when the file is valid, `422` with the preview when
 it is not. An unparseable file or an unsupported version answers `422`
 with `errors` alone, and so does apply for a file the preview would
 refuse. Apply answers the counts of **Results**: `tests`, `pipelines`,
-`settings` and `recipes`, each with its `errors` list; `recipes` also
+`settings`, `recipes` and `schemas`, each with its `errors` list; `recipes` also
 has `landed_stale`, one `<title>: <reason>` line per recipe that landed
 stale, and counts a replace as `updated`. The preview's summary counts
-recipes as `create`, `replace` and `skip`. The **Include:** checkboxes
-are `include_tests`, `include_pipelines`, `include_settings` and
-`include_recipes`, `true` or `false` and `true` when omitted; any other
-value answers `400`. MCP's `import_apply` takes the same four.
+recipes as `create`, `replace` and `skip`, and schemas as `create`,
+`update` and `skip`. The **Include:** checkboxes are `include_tests`,
+`include_pipelines`, `include_settings`, `include_recipes` and
+`include_schemas`, `true` or `false` and `true` when omitted; any other
+value answers `400`. MCP's `import_apply` takes the same five.
 
 The preview's `variables` lists each tenant variable the pipelines
 reference with its `status` (`present`, `differs`, `missing` or
@@ -613,6 +634,12 @@ is brought up to date as it is read, one version at a time:
   than the room the plugin's topic leaves here is refused, and none of
   the section is written. A pipeline release carries no notes: they are
   the tenant's, not a pipeline's.
+- Version 13 adds the tenant's schemas, under `schemas/`: an import
+  creates a schema the target lacks, updates one whose description or
+  body differs (a changed body counts a new revision there; the file's
+  revision is not read) and leaves one that matches **Unchanged**. A
+  file of an older version imports no schema. A pipeline release carries
+  no schemas.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

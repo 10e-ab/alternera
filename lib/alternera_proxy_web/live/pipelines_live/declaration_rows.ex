@@ -129,7 +129,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.DeclarationRows do
 
   # `required` before `default`: a required row takes no new default.
   defp put_parameter_fields(row, fields) do
-    ~w(name kind type required default description)
+    ~w(name kind type required default description schema)
     |> Enum.filter(&Map.has_key?(fields, &1))
     |> Enum.reduce(row, fn field, row -> put_parameter_field(row, field, fields[field]) end)
   end
@@ -167,6 +167,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.DeclarationRows do
     if String.trim(value) == "",
       do: Map.delete(row, "default"),
       else: Map.put(row, "default", value)
+  end
+
+  # A schema written in (a map) is kept: the field shows it read-only and
+  # sends nothing; a name is the registry's.
+  defp put_parameter_field(%{"schema" => schema} = row, "schema", _value) when is_map(schema),
+    do: row
+
+  defp put_parameter_field(row, "schema", value) when is_binary(value) do
+    if String.trim(value) == "",
+      do: Map.delete(row, "schema"),
+      else: Map.put(row, "schema", String.trim(value))
   end
 
   defp put_parameter_field(row, "description", value) when is_binary(value),

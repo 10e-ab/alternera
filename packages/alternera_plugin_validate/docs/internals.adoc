@@ -2,9 +2,9 @@
 == Validate JSON
 
 `packages/alternera_plugin_validate` holds the Validate JSON step
-(`Plugins.Validate`), its JSON Schema checks (`Plugins.Validate.JsonSchema`)
-and its editor (`Plugins.Validate.Editor`). It depends on the SDK, the
-editor contract and `json_xema` alone. The step is shown as "Validate
+(`Plugins.Validate`) and its editor (`Plugins.Validate.Editor`). It
+depends on the SDK and the editor contract alone; its JSON Schema checks
+are the SDK's (<<validate-plugin-schema>>). The step is shown as "Validate
 JSON"; its id, `validate`, and its module name are what stored and compiled
 pipelines name, so neither changed when it was renamed and moved.
 
@@ -12,9 +12,19 @@ pipelines name, so neither changed when it was renamed and moved.
 === The step
 
 `init/1` refuses a setting it does not know (`direction`, `schema`,
-`on_invalid`, `targets`), a schema that is not a JSON object, one over
-262,144 bytes as JSON and one `JsonSchema.check/1` cannot build, each with
-a message that names the step. The schema is kept in the prepared settings
+`schemas`, `on_invalid`, `targets`), a schema that is not a JSON object,
+one over 262,144 bytes as JSON and one `JsonSchema.check/1` cannot build,
+each with a message that names the step. On the response side `schemas`
+may take `schema`'s place (both is refused, and so is `schemas` on the
+request): an object of a status to a schema, the key an exact status
+(`200`), a class (`4XX`, kept upper case) or `default`, the whole at most
+262,144 bytes as JSON, each schema checked as `schema` is and a key
+listed twice in two cases refused. Its `signature/2` then reads the
+response status as well, and `outcome/4` picks the exact status's schema,
+else the class's, else `default`'s, before it reads the body; a status
+none covers answers `{:ok, [], %{validated: false,
+no_schema_for_status: status}, …}` with `valid: true`, even when the body
+was not held. The schema is kept in the prepared settings
 as given, plain data the compiler can embed. It is a `call/3` step
 (xref:plugins.adoc#plugin-sdk-adapters[The plugin model]): its
 `signature/2` adds a read of its side's own body, which puts it in that
@@ -49,24 +59,11 @@ cannot be read.
 [[validate-plugin-schema]]
 === The JSON Schema checks
 
-`JsonSchema.validate/2` checks a decoded value against a schema with
-`JsonXema` (drafts 4, 6 and 7). A `$schema` naming 2019-09 or 2020-12,
-which `JsonXema` does not read, is dropped first. The errors walk
-`JsonXema`'s reason: one entry per failed constraint, sorted by path, the
-path written as `$.texts[0]` and a member that the body names (under
-`patternProperties` or `additionalProperties`) shown as `*` when it is
-longer than 64 bytes or holds a control character. A message says what
-the schema asked for, never the value.
-
-`validate/2` runs a schema's `pattern` and `patternProperties` regexes
-inside `JsonXema`, which compiles them with `Regex` itself: they do not
-go through the proxy's `RegexCache` and its `match_limit` of 100,000, but
-run under the VM's default limit (10,000,000), in the process that runs
-the step. A tenant's catastrophic pattern therefore costs at most that
-limit per match, on a body within the tenant's cap; it is not interrupted
-otherwise. A compiled schema is kept through `Plugin.Provisional.Cache`,
-under the name `validate` and the schema as key; how the proxy holds those
-entries is in xref:index.adoc#interception[Interception].
+The step checks a schema with the SDK's `Plugin.Provisional.JsonSchema`
+(<<plugin-sdk-provisional>>), which the proxy's `json_schema` test
+assertions use as well: `check/1` when the step's settings are prepared,
+`validate/2` on the decoded body, and `summary/2` for the first ten errors
+in the failure's message.
 
 [[validate-plugin-editor]]
 === The editor
@@ -75,7 +72,11 @@ entries is in xref:index.adoc#interception[Interception].
 (xref:plugins.adoc#plugin-editor-package[The editor package]). It edits
 the schema as JSON text: text that parses as a JSON object is the step's
 `schema`, any other text is kept as typed with the parse problem under the
-field and refused by name on save. On mismatch is stored only as
+field and refused by name on save. On a response a segmented Schemas
+control switches to `schemas`, rows of a status and a schema textarea
+parsed the same way, sorted exact statuses, classes, `default`, then a new
+row's empty status; a rename to a status already listed is not taken and
+shows under its row. On mismatch is stored only as
 `"continue"`, the key left out for the default, and the To list is the
 editor package's `TargetList` over `outputs/0`, left out of the settings
 while it is empty. `configuration_toggle?/0` is true, so the step may move

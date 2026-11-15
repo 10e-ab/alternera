@@ -5,9 +5,10 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
 
   describe "current_version/0" do
     # Version 10 carries the tenant's assistant context switches, version 11
-    # its own guide topics, version 12 its notes per plugin.
-    test "returns 12" do
-      assert Format.current_version() == 12
+    # its own guide topics, version 12 its notes per plugin, version 13 its
+    # registry schemas.
+    test "returns 13" do
+      assert Format.current_version() == 13
     end
   end
 
@@ -28,7 +29,8 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
       assert Format.supported?(10)
       assert Format.supported?(11)
       assert Format.supported?(12)
-      refute Format.supported?(13)
+      assert Format.supported?(13)
+      refute Format.supported?(14)
     end
 
     test "returns false for version 0" do
@@ -42,6 +44,15 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
   end
 
   describe "migrate/2" do
+    # Version 13 carries the registry schemas: an older parsed document
+    # gets none, whatever its archive held.
+    test "a version 12 document gets an empty schema list" do
+      assert {:ok, %{schemas: []}} = Format.migrate(%{schemas: [%{"name" => "a"}]}, 12)
+
+      assert {:ok, %{schemas: [%{"name" => "a"}]}} =
+               Format.migrate(%{schemas: [%{"name" => "a"}]}, 13)
+    end
+
     test "returns data unchanged for current version" do
       data = %{"name" => "test"}
       assert {:ok, ^data} = Format.migrate(data, 4)
@@ -54,7 +65,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 12"
+      assert message =~ "This system supports up to version 13"
       assert message =~ "Please upgrade"
     end
 

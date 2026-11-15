@@ -81,6 +81,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
   # The tenant's other pipelines, once read in this save.
   @others_key :validate_declarations_others
@@ -155,6 +158,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
         changeset
         |> Ash.Changeset.force_change_attribute(:parameters, parameters)
         |> check_reads(parameters)
+        |> check_schemas(parameters)
 
       errors ->
         Logger.warning("Pipeline parameters refused: #{Enum.join(errors, "; ")}")
@@ -164,6 +168,56 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
         end)
     end
   end
+
+  # A parameter's schema that names the registry resolves against the
+  # tenant's stored schemas, and its default fits what it resolves to
+  # (`Declarations` checks a schema written in without a reference itself).
+  defp check_schemas(changeset, parameters) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+    # An import's preview lends the schemas the same file brings.
+    lent = Map.get(changeset.context, ValidateSections.import_schemas_key(), %{})
+    lookup = SchemaRegistry.lent_lookup(tenant_id, lent)
+
+    parameters
+    |> Enum.flat_map(&schema_errors(&1, lookup))
+    |> Enum.reduce(changeset, fn message, acc ->
+      Logger.warning("Pipeline parameters refused: #{message}")
+      Ash.Changeset.add_error(acc, field: :parameters, message: message)
+    end)
+  end
+
+  defp schema_errors(parameter, lookup) do
+    schema = Declarations.schema_of(parameter)
+
+    if schema != nil and JsonSchema.registry_references(schema) != [] do
+      name = parameter["name"]
+
+      with {:ok, resolved} <- Closure.resolve(schema, lookup),
+           :ok <- JsonSchema.check(resolved),
+           :ok <- default_fits(parameter, resolved) do
+        []
+      else
+        {:error, reason} ->
+          ["parameter #{name}: the schema: #{reason}"]
+
+        {:default, errors} ->
+          ["parameter #{name}: the default does not match the schema: #{errors}"]
+      end
+    else
+      []
+    end
+  end
+
+  defp default_fits(%{"default" => default}, schema) do
+    with {:ok, value} <- Declarations.convert(default, "json"),
+         {:error, errors} <- JsonSchema.validate(schema, value) do
+      {:default, JsonSchema.summary(errors, 3)}
+    else
+      _fits -> :ok
+    end
+  end
+
+  defp default_fits(_parameter, _schema), do: :ok
 
   # A pipeline that declares nothing reads any input (056 S4).
   defp check_reads(changeset, []), do: changeset

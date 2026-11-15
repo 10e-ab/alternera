@@ -407,7 +407,7 @@ defmodule AlterneraProxy.Plugin.Test do
   # `feature` gates one field.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
                 [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
-                [:configurable, :reveal, :feature]
+                [:configurable, :reveal, :feature, :json_schema]
 
   @doc """
   Whether `settings` hold every required field a Configuration step may
@@ -502,9 +502,21 @@ defmodule AlterneraProxy.Plugin.Test do
       if(is_atom(feature) and feature not in [true, false],
         do: [],
         else: ["#{field[:key]}: feature must be a licence feature's name, an atom"]
-      )
+      ),
+      json_schema_problems(field)
     ]
   end
+
+  # A field that holds a JSON Schema is a map: one schema, or names to them.
+  defp json_schema_problems(%{json_schema: kind} = field) do
+    cond do
+      kind not in [:one, :by_key] -> ["#{field[:key]}: json_schema is :one or :by_key"]
+      field[:type] != :map -> ["#{field[:key]}: a json_schema field is a :map"]
+      true -> []
+    end
+  end
+
+  defp json_schema_problems(_field), do: []
 
   defp type_problems(%{type: :enum} = field) do
     values = Map.get(field, :values)

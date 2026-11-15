@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.ExportLive.SelectionTest do
       ],
       tests: [%{id: "t1", name: "T1", host_pattern: "x.test", labels: %{}}],
       recipes: [%{id: "r1", title: "R1"}],
+      schemas: [%{id: "s1", name: "orders/Order"}],
       sections: ["masking", "recording"]
     }
     |> Selection.new([])
@@ -90,8 +91,15 @@ defmodule AlterneraProxyWeb.ExportLive.SelectionTest do
     state = click(state, "select_nothing")
     assert Selection.empty?(state)
 
+    state = click(state, "pick_schema", %{"id" => "s1"})
+    assert state.schemas_picked == MapSet.new(["s1"])
+    refute Selection.empty?(state)
+    state = click(state, "pick_schemas_all")
+    assert state.schemas_picked == MapSet.new()
+
     state = click(state, "select_everything")
     assert state.sections_picked == MapSet.new(["masking", "recording"])
+    assert state.schemas_picked == MapSet.new(["s1"])
   end
 
   test "the plain variables' values are on until unticked" do

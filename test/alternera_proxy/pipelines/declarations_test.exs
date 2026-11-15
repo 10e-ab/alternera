@@ -167,7 +167,7 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
 
       assert {:error, message} = Declarations.bind(limit, %{"limit" => "twenty"}, "list")
       assert message =~ "limit must be a number for list"
-      assert message =~ "twenty"
+      refute message =~ "twenty"
     end
 
     test "a pipeline with no declaration binds the inputs as passed" do
@@ -240,6 +240,79 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
                Declarations.check_inner(@health, %{"health" => "{x"}, "w", "e")
 
       assert message =~ "health must be a json for w"
+    end
+  end
+
+  describe "schemas on json parameters" do
+    @order %{"type" => "object", "required" => ["id"]}
+
+    test "a schema is a schema name or an object, only on a json parameter" do
+      json = &[Map.merge(%{"name" => "order", "type" => "json"}, &1)]
+
+      assert Declarations.errors(json.(%{"schema" => "orders/Order"})) == []
+      assert Declarations.errors(json.(%{"schema" => @order})) == []
+
+      assert [error] = Declarations.errors([%{"name" => "n", "schema" => @order}])
+      assert error =~ "only a json parameter has a schema"
+
+      assert [error] = Declarations.errors(json.(%{"schema" => "a b"}))
+      assert error =~ "no schema name"
+
+      assert [error] = Declarations.errors(json.(%{"schema" => %{"type" => "nope"}}))
+      assert error =~ "the schema is not valid"
+
+      assert [error] = Declarations.errors(json.(%{"schema" => @order, "default" => %{}}))
+      assert error =~ "the default does not match the schema: $: missing id"
+    end
+
+    test "normalize keeps the schema" do
+      [entry] =
+        Declarations.normalize([%{"name" => "order", "type" => "json", "schema" => "Order"}])
+
+      assert entry["schema"] == "Order"
+    end
+
+    test "a bound value is held to its schema; the message never shows it" do
+      parameters = [%{"name" => "order", "type" => "json", "schema" => @order}]
+
+      assert {:ok, %{"order" => %{"id" => 1}}} =
+               Declarations.bind(parameters, %{"order" => ~s({"id": 1})}, "orders")
+
+      assert {:error, message} =
+               Declarations.bind(parameters, %{"order" => ~s({"secret": "s3cr3t"})}, "orders")
+
+      assert message == "order for orders: does not match its schema: $: missing id"
+    end
+
+    test "a name not read from the registry, or one that failed, refuses the value" do
+      unread = [%{"name" => "order", "type" => "json", "schema" => "Order"}]
+      assert {:error, message} = Declarations.bind(unread, %{"order" => "{}"}, "orders")
+      assert message =~ "its schema Order was not read from the registry"
+
+      failed = [
+        %{
+          "name" => "order",
+          "type" => "json",
+          "schema" => %{"$ref" => "registry:Order"},
+          "schema_error" => "no schema named Order in the registry"
+        }
+      ]
+
+      assert {:error, message} = Declarations.bind(failed, %{"order" => "{}"}, "orders")
+      assert message =~ "its schema could not be read: no schema named Order"
+    end
+
+    test "an inner parameter is held to its schema" do
+      parameters = [
+        %{"name" => "health", "type" => "json", "kind" => "inner", "schema" => @order}
+      ]
+
+      assert :ok = Declarations.check_inner(parameters, %{"health" => %{"id" => 1}}, "w", "e")
+
+      assert {:error, message} =
+               Declarations.check_inner(parameters, %{"health" => %{}}, "w", "e")
+
+      assert message == "health for w, from e: does not match its schema: $: missing id"
     end
   end
 end

@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.WireSecrets
@@ -203,14 +204,20 @@ defmodule AlterneraProxy.Pipelines.Engine do
         [] -> %{}
       end
 
-    entries =
-      Enum.map(pipelines, fn pipeline ->
-        row =
-          {pipeline.id, Map.get(pipeline, :updated_at), :erlang.phash2(pipeline, @row_hash_range)}
+    rows = Enum.map(pipelines, &{&1, candidate_row(&1)})
 
+    # The registry's bodies read once for the rows prepared again
+    # (`SchemaRegistry.snapshot/2`), and not at all when none is.
+    lookup =
+      if Enum.all?(rows, fn {_pipeline, row} -> Map.has_key?(known, row) end),
+        do: nil,
+        else: SchemaRegistry.snapshot(tenant_id, :newest)
+
+    entries =
+      Enum.map(rows, fn {pipeline, row} ->
         case Map.fetch(known, row) do
           {:ok, prepared} -> {row, prepared, :known}
-          :error -> {row, compile_pipeline(pipeline), :new}
+          :error -> {row, compile_pipeline(pipeline, :newest, lookup), :new}
         end
       end)
 
@@ -223,6 +230,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
     Enum.map(entries, &elem(&1, 1))
   end
+
+  defp candidate_row(pipeline),
+    do: {pipeline.id, Map.get(pipeline, :updated_at), :erlang.phash2(pipeline, @row_hash_range)}
 
   defp apply_live(request, tenant_id, opts) do
     host = request[:host]
@@ -734,8 +744,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
   end
 
   defp read_now(tenant_id) do
-    with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id),
-         do: {:ok, Enum.map(pipelines, &compile_pipeline/1)}
+    with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id) do
+      # The registry's bodies read once for the whole list.
+      lookup = if pipelines != [], do: SchemaRegistry.snapshot(tenant_id, :live)
+      {:ok, Enum.map(pipelines, &compile_pipeline(&1, :live, lookup))}
+    end
   end
 
   defp read_within(tenant_id, ms) do
@@ -1118,7 +1131,20 @@ defmodule AlterneraProxy.Pipelines.Engine do
     :source_exchange_id
   ]
 
-  defp compile_pipeline(pipeline) do
+  # `schemas`: the registry bodies the steps read (`SchemaRegistry`):
+  # `:live` for the list everyone gets, `:newest` for preview traffic.
+  # `lookup`, when given, is those bodies read ahead for a whole list
+  # (`SchemaRegistry.snapshot/2`).
+  defp compile_pipeline(pipeline, schemas, lookup) do
+    identity =
+      %{
+        tenant_id: pipeline.tenant_id,
+        pipeline_id: pipeline.id,
+        pipeline_name: pipeline.name,
+        schemas: schemas
+      }
+      |> then(&if(lookup, do: Map.put(&1, :schema_lookup, lookup), else: &1))
+
     pipeline
     |> Map.from_struct()
     # The inner parameters it fills for the wrappers around it
@@ -1127,16 +1153,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
     |> Map.drop(@uncached_fields)
     |> Map.reject(fn {_field, value} -> match?(%Ash.NotLoaded{}, value) end)
     |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))
-    |> Map.merge(
-      Runner.prepare(
-        Flow.sections(pipeline),
-        %{
-          tenant_id: pipeline.tenant_id,
-          pipeline_id: pipeline.id,
-          pipeline_name: pipeline.name
-        }
-      )
-    )
+    |> Map.merge(Runner.prepare(Flow.sections(pipeline), identity))
+    |> Runner.with_parameter_schemas(identity)
   end
 
   # The changed request and, per applied pipeline, the execution row the

@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Plugins.Validate do
   @moduledoc """
-  Checks the body of its section's message against a JSON Schema (drafts
-  4, 6 and 7, `Plugins.Validate.JsonSchema`) and fails with type `validation`
-  when it does not hold (FR-091). The error's `status` is 400 for a
+  Checks the body of its section's message against a JSON Schema (2020-12
+  and drafts 4, 6 and 7, `Plugin.Provisional.JsonSchema`) and fails with
+  type `validation` when it does not hold (FR-091). The error's `status` is 400 for a
   request body and 502 for a response body (the upstream's): an On error
   answering with `${error.status}` uses it; uncaught, the step fails closed
   (502) as any step does. The body is not changed.
@@ -28,6 +28,13 @@ defmodule AlterneraProxy.Plugins.Validate do
   first runs it.
 
   ## Outputs
+
+  On a response, `schemas` may replace `schema`: a schema per status,
+  keyed by an exact status (`"200"`), a class (`"4XX"`, any case) or
+  `"default"`. The step then reads the response status too
+  (`signature/2`) and checks the body against the exact status's schema,
+  else its class's, else the default; a status none covers is not checked
+  and writes `valid: true`, its summary naming the status.
 
   The step registers `valid` (`true` or `false`) and `errors` (a list of
   `%{"path" => …, "message" => …}`, empty when valid, at most
@@ -62,10 +69,10 @@ defmodule AlterneraProxy.Plugins.Validate do
 
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Plugin.Targets
-  alias AlterneraProxy.Plugins.Validate.JsonSchema
 
-  @keys ~w(direction schema on_invalid targets)
+  @keys ~w(direction schema schemas on_invalid targets)
   @on_invalid ~w(fail continue)
   @max_errors 50
   @max_error_message_bytes 500
@@ -78,10 +85,17 @@ defmodule AlterneraProxy.Plugins.Validate do
   def init(settings) when is_map(settings) do
     with :ok <- known_keys(settings),
          {:ok, direction, access} <- direction(Map.get(settings, "direction")),
-         {:ok, schema} <- schema(Map.get(settings, "schema")),
+         {:ok, schema, schemas} <- schemas(settings, direction),
          {:ok, on_invalid} <- on_invalid(Map.get(settings, "on_invalid")),
          {:ok, rows} <- rows(settings, access) do
-      {:ok, %{direction: direction, schema: schema, on_invalid: on_invalid, targets: rows}}
+      {:ok,
+       %{
+         direction: direction,
+         schema: schema,
+         schemas: schemas,
+         on_invalid: on_invalid,
+         targets: rows
+       }}
     else
       {:error, message} -> {:error, [message]}
     end
@@ -151,6 +165,58 @@ defmodule AlterneraProxy.Plugins.Validate do
     ]
   end
 
+  # One schema (`schema`), or on the response side one per status
+  # (`schemas`), never both.
+  defp schemas(%{"schema" => _, "schemas" => _}, _direction),
+    do: {:error, "a Validate JSON step has a schema or schemas by status, not both"}
+
+  defp schemas(%{"schemas" => by_status}, :response) when is_map(by_status) do
+    with {:ok, json} <- encode(by_status),
+         :ok <- size(byte_size(json)),
+         {:ok, schemas} <- status_schemas(by_status) do
+      {:ok, nil, schemas}
+    end
+  end
+
+  defp schemas(%{"schemas" => by_status}, :response) when not is_map(by_status),
+    do: {:error, "schemas must be an object of a status (200, 4XX or default) to a schema"}
+
+  defp schemas(%{"schemas" => _}, _request),
+    do: {:error, "schemas by status are for a response; a request has one schema"}
+
+  defp schemas(settings, _direction) do
+    with {:ok, schema} <- schema(Map.get(settings, "schema")), do: {:ok, schema, nil}
+  end
+
+  defp status_schemas(by_status) when map_size(by_status) == 0,
+    do: {:error, "schemas by status needs at least one status"}
+
+  defp status_schemas(by_status) do
+    Enum.reduce_while(by_status, {:ok, %{}}, fn {key, schema}, {:ok, acc} ->
+      with {:ok, status} <- status_key(to_string(key)),
+           :ok <- unique_status(acc, status),
+           {:ok, schema} <- schema(schema) do
+        {:cont, {:ok, Map.put(acc, status, schema)}}
+      else
+        {:error, message} -> {:halt, {:error, "status #{to_string(key)}: " <> message}}
+      end
+    end)
+  end
+
+  # `200` (an exact status), `4XX` (a class, any case) or `default`.
+  defp status_key(key) do
+    cond do
+      String.downcase(key) == "default" -> {:ok, "default"}
+      key =~ ~r/^[1-5][0-9][0-9]$/ -> {:ok, key}
+      key =~ ~r/^[1-5][xX][xX]$/ -> {:ok, String.upcase(key)}
+      true -> {:error, "is not a status (100..599), a class (1XX..5XX) or default"}
+    end
+  end
+
+  defp unique_status(acc, status) do
+    if Map.has_key?(acc, status), do: {:error, "is listed twice"}, else: :ok
+  end
+
   defp schema(nil), do: {:error, "a Validate JSON step needs a schema"}
 
   # A schema that cannot be written as JSON (a term no encoder takes, text
@@ -184,9 +250,18 @@ defmodule AlterneraProxy.Plugins.Validate do
 
   # The body it checks is its side's own: the read puts the step in that
   # side's body phase (`Plugin.Signature`).
+  # Schemas by status read the response's status too, to pick one.
   @impl AlterneraProxy.Plugin
-  def signature(_settings, derived) do
-    %{derived | reads: derived.reads ++ [%{location: own_body(derived.direction), at: []}]}
+  def signature(settings, derived) do
+    status =
+      if is_map(settings) and Map.has_key?(settings, "schemas"),
+        do: [%{location: %{in: :response_status}, at: []}],
+        else: []
+
+    %{
+      derived
+      | reads: derived.reads ++ status ++ [%{location: own_body(derived.direction), at: []}]
+    }
   end
 
   defp own_body(direction),
@@ -204,6 +279,10 @@ defmodule AlterneraProxy.Plugins.Validate do
       :valid ->
         {:ok, [], %{validated: true}, %{outputs: %{"valid" => true, "errors" => []}}}
 
+      {:unchecked, status} ->
+        {:ok, [], %{validated: false, no_schema_for_status: status},
+         %{outputs: %{"valid" => true, "errors" => []}}}
+
       {:invalid, message, errors} ->
         values = %{"valid" => false, "errors" => errors}
 
@@ -217,8 +296,25 @@ defmodule AlterneraProxy.Plugins.Validate do
     end
   end
 
-  # `:valid`, or `{:invalid, message, errors}`: the error message the step
-  # fails with and the errors as its `errors` output holds them.
+  # `:valid`, `{:invalid, message, errors}` (the error message the step
+  # fails with and the errors as its `errors` output holds them), or
+  # `{:unchecked, status}` when no schema by status covers the response's.
+  # The status picks the schema before anything else, so a response no
+  # schema covers is left alone even when its body is not held.
+  defp outcome(inputs, %{schemas: by_status} = opts, context, side) when is_map(by_status) do
+    case Inputs.read(inputs, %{in: :response_status}) do
+      {:ok, status} when is_integer(status) ->
+        case status_schema(by_status, status) do
+          nil -> {:unchecked, status}
+          schema -> outcome(inputs, %{opts | schemas: nil, schema: schema}, context, side)
+        end
+
+      other ->
+        Logger.error("Validate could not read the response status: #{inspect(other)}")
+        unchecked("the response status could not be read")
+    end
+  end
+
   defp outcome(_inputs, _opts, %{unheld: reason}, side) when is_binary(reason),
     do: unchecked("the #{side} body could not be checked: #{reason}")
 
@@ -242,6 +338,13 @@ defmodule AlterneraProxy.Plugins.Validate do
     end
   end
 
+  # An exact status, else its class, else `default`.
+  defp status_schema(by_status, status) do
+    Map.get(by_status, Integer.to_string(status)) ||
+      Map.get(by_status, "#{div(status, 100)}XX") ||
+      Map.get(by_status, "default")
+  end
+
   defp unchecked(message), do: {:invalid, message, [%{"path" => "", "message" => message}]}
 
   defp validate(schema, value, side) do
@@ -250,17 +353,8 @@ defmodule AlterneraProxy.Plugins.Validate do
         :valid
 
       {:error, errors} ->
-        shown =
-          errors
-          |> Enum.take(@shown_errors)
-          |> Enum.map_join("; ", &"#{&1.path}: #{&1.message}")
-
-        more =
-          if length(errors) > @shown_errors,
-            do: " (and #{length(errors) - @shown_errors} more)",
-            else: ""
-
-        message = truncate("the #{side} body does not match the schema: " <> shown <> more)
+        shown = JsonSchema.summary(errors, @shown_errors)
+        message = truncate("the #{side} body does not match the schema: " <> shown)
         {:invalid, message, error_entries(errors)}
     end
   end
@@ -318,9 +412,19 @@ defmodule AlterneraProxy.Plugins.Validate do
         key: "schema",
         configurable: false,
         type: :map,
+        json_schema: :one,
         required: true,
         description:
-          "A JSON Schema (draft 4, 6 or 7), at most #{@max_schema_bytes} bytes as JSON. The body must be JSON and match it."
+          "A JSON Schema (2020-12 or draft 7 by its $schema, none meaning draft 7; also 2019-09, 6 and 4), at most #{@max_schema_bytes} bytes as JSON. The body must be JSON and match it. Not with schemas. {\"$ref\": \"registry:<name>\"} names a schema stored on the Schemas tab, anywhere in it."
+      },
+      %{
+        key: "schemas",
+        configurable: false,
+        type: :map,
+        json_schema: :by_key,
+        required: false,
+        description:
+          "On a response only, instead of schema: a schema per status, keyed by an exact status (\"200\"), a class (\"4XX\") or \"default\", at most #{@max_schema_bytes} bytes as JSON in all. An exact status wins over its class, a class over default; a response whose status none covers is not checked and writes valid true."
       },
       %{
         key: "on_invalid",
@@ -338,6 +442,10 @@ defmodule AlterneraProxy.Plugins.Validate do
   end
 
   @impl true
+  def describe(%{"schemas" => by_status}) when is_map(by_status),
+    do:
+      "Validates the body against a JSON Schema per status (#{Enum.join(Enum.sort(Map.keys(by_status)), ", ")})"
+
   def describe(%{"schema" => %{"type" => type}}) when is_binary(type),
     do: "Validates the body against a JSON Schema (#{type})"
 

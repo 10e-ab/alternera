@@ -363,7 +363,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
           optional(:pipeline_name) => String.t() | nil,
           optional(:dry_run?) => boolean(),
           optional(:run_step_id) => String.t() | nil,
-          optional(:step_outputs) => map() | nil
+          optional(:step_outputs) => map() | nil,
+          optional(:schemas) => :newest | :live,
+          optional(:schema_lookup) => (String.t() -> {:ok, map()} | :error)
         }
 
   @doc "The deepest a pipeline call may nest."
@@ -392,6 +394,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc "A pipeline prepared once, in place: `Prepare.prepare_pipeline/2`."
   defdelegate prepare_pipeline(pipeline, identity), to: Prepare
+
+  @doc "A pipeline with its parameters' schemas resolved: `Prepare.with_parameter_schemas/2`."
+  defdelegate with_parameter_schemas(pipeline, identity), to: Prepare
+
+  @doc "A declaration with its schemas resolved: `Prepare.prepare_parameters/2`."
+  defdelegate prepare_parameters(parameters, identity), to: Prepare
 
   @doc "Whether a pipeline is in the prepared form: `Prepare.prepared?/1`."
   defdelegate prepared?(pipeline), to: Prepare

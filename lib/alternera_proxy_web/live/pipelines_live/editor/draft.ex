@@ -172,8 +172,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
         "description" => to_string(Map.get(row, "description") || "")
       }
 
-      if Map.has_key?(row, "default"),
-        do: Map.put(base, "default", Map.get(row, "default")),
+      base =
+        if Map.has_key?(row, "default"),
+          do: Map.put(base, "default", Map.get(row, "default")),
+          else: base
+
+      # A json parameter's schema: a registry name, or one written in.
+      if Map.get(row, "schema") != nil,
+        do: Map.put(base, "schema", Map.get(row, "schema")),
         else: base
     end
   end
@@ -181,12 +187,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   def parameter_rows(_parameters), do: []
 
   @doc """
-  The rows as they are saved: a required parameter has no default.
+  The rows as they are saved: a required parameter has no default, and
+  only a json one a schema.
   """
   def stored_parameters(rows) when is_list(rows) do
-    Enum.map(rows, fn
-      %{"required" => true} = row -> Map.delete(row, "default")
-      row -> row
+    Enum.map(rows, fn row ->
+      row = if row["required"] == true, do: Map.delete(row, "default"), else: row
+      if row["type"] == "json", do: row, else: Map.delete(row, "schema")
     end)
   end
 

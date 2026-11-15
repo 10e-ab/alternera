@@ -9,6 +9,7 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
   alias AlterneraProxy.ExportImport.Archive
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipe
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Testing.Test, as: TestResource
 
   setup %{conn: conn} do
@@ -69,19 +70,27 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     contents
   end
 
-  test "the full export carries tests, pipelines, recipes and settings", %{
+  test "the full export carries tests, pipelines, recipes, schemas and settings", %{
     conn: conn,
     tenant: tenant
   } do
+    {:ok, _schema} =
+      Schema.create(
+        %{tenant_id: tenant.id, name: "orders/Order", body: %{"type" => "object"}},
+        tenant: tenant.id,
+        authorize?: false
+      )
+
     contents = conn |> get("/api/tenants/#{tenant.id}/export") |> extract()
 
     assert length(contents.tests) == 1
     assert length(contents.pipelines) == 1
     assert contents.settings["resource_type"] == "tenant_settings"
     assert [%{"resource_type" => "recipe", "slug" => "exported_recipe"}] = contents.recipes
+    assert [%{"resource_type" => "schema", "name" => "orders/Order"}] = contents.schemas
 
     assert contents.meta["resource_counts"] ==
-             %{"tests" => 1, "pipelines" => 1, "recipes" => 1, "settings" => 1}
+             %{"tests" => 1, "pipelines" => 1, "recipes" => 1, "schemas" => 1, "settings" => 1}
   end
 
   test "the tests export carries no settings", %{conn: conn, tenant: tenant} do
@@ -93,7 +102,7 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert contents.recipes == []
 
     assert contents.meta["resource_counts"] ==
-             %{"tests" => 1, "pipelines" => 0, "recipes" => 0, "settings" => 0}
+             %{"tests" => 1, "pipelines" => 0, "recipes" => 0, "schemas" => 0, "settings" => 0}
   end
 
   test "the pipelines export carries no settings", %{conn: conn, tenant: tenant} do
@@ -105,6 +114,6 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert contents.recipes == []
 
     assert contents.meta["resource_counts"] ==
-             %{"tests" => 0, "pipelines" => 1, "recipes" => 0, "settings" => 0}
+             %{"tests" => 0, "pipelines" => 1, "recipes" => 0, "schemas" => 0, "settings" => 0}
   end
 end

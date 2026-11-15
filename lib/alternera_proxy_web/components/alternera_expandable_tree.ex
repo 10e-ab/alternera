@@ -78,7 +78,8 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTree do
   end
 
   @doc """
-  How many leaves under these nodes are enabled, and how many there are.
+  How many leaves under these nodes are enabled, and how many there are. A
+  leaf with no `enabled` field (a stored schema) counts as not enabled.
   """
   def subtree_enabled_counts(nodes) do
     Enum.reduce(nodes, {0, 0}, fn
@@ -87,7 +88,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTree do
         {enabled + child_enabled, total + child_total}
 
       {_kind, item, _path}, {enabled, total} ->
-        {if(item.enabled, do: enabled + 1, else: enabled), total + 1}
+        {if(Map.get(item, :enabled, false), do: enabled + 1, else: enabled), total + 1}
     end)
   end
 

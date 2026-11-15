@@ -266,7 +266,8 @@ defmodule AlterneraProxy.Pipelines.TestRun do
           &Runner.prepare_pipeline(&1, %{
             tenant_id: tenant_id,
             pipeline_id: Map.get(&1, :id),
-            pipeline_name: Map.get(&1, :name)
+            pipeline_name: Map.get(&1, :name),
+            schemas: :newest
           })
         )
 

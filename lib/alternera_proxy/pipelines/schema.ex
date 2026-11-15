@@ -1,0 +1,253 @@
+defmodule AlterneraProxy.Pipelines.Schema do
+  @moduledoc """
+  A tenant's stored JSON Schema, referred to by name from a Validate JSON
+  step, a `json_schema` test assertion or another schema, as
+  `{"$ref": "registry:<name>"}`.
+
+  A name is unique in its tenant and may carry a namespace
+  (`orders/Order`), so an imported definition's `Error` does not collide
+  with another's. `format` is `:json_schema` alone today; it is there so
+  another format can come without reshaping the rows.
+
+  `revision` counts the saves that changed the body, from 1. Every save is
+  kept as a version (`Schema.Version`, a snapshot with who made it), and a
+  pipeline release records the revision of each schema its pipelines
+  reach, so live traffic under release control keeps the body it was
+  released with (`SchemaRegistry.pinned/2`).
+
+  A body is checked at save as a validator will read it
+  (`SchemaRegistry.Validate`): it builds, every `registry:` reference
+  names a schema that exists, and the closure stays within
+  `SchemaRegistry.Closure.max_schemas/0`. A save drops the tenant's
+  prepared pipelines (`SchemaRegistry.saved/1`), so the next request
+  prepares them with the new body; a delete is refused while anything
+  refers to the schema (`SchemaRegistry.Validate.NotInUse`).
+  """
+
+  use Ash.Resource,
+    otp_app: :alternera_proxy,
+    domain: AlterneraProxy.Pipelines,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshPaperTrail.Resource]
+
+  alias AlterneraProxy.Pipelines.SchemaRegistry
+
+  @max_body_bytes 262_144
+
+  @doc "The largest body, in bytes as JSON."
+  @spec max_body_bytes() :: pos_integer()
+  def max_body_bytes, do: @max_body_bytes
+
+  postgres do
+    table "pipeline_schemas"
+    repo AlterneraProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+    end
+  end
+
+  paper_trail do
+    change_tracking_mode(:snapshot)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+    public_timestamps?(true)
+    create_version_on_destroy?(true)
+
+    version_extensions(authorizers: [Ash.Policy.Authorizer])
+
+    belongs_to_actor(:user, AlterneraProxy.Accounts.User,
+      domain: AlterneraProxy.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([:inserted_at, :updated_at])
+  end
+
+  code_interface do
+    domain AlterneraProxy.Pipelines
+    define :list_for_tenant, action: :for_tenant, args: [:tenant_id]
+
+    define :get_by_name,
+      action: :by_name,
+      args: [:tenant_id, :name],
+      get?: true,
+      not_found_error?: false
+
+    define :create
+    define :update
+    define :destroy
+  end
+
+  actions do
+    defaults [:read]
+
+    read :for_tenant do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [name: :asc])
+    end
+
+    read :by_name do
+      argument :tenant_id, :uuid, allow_nil?: false
+      argument :name, :string, allow_nil?: false
+      get? true
+      filter expr(tenant_id == ^arg(:tenant_id) and name == ^arg(:name))
+    end
+
+    create :create do
+      primary? true
+      accept [:tenant_id, :name, :description, :format, :body, :labels]
+      validate {SchemaRegistry.Validate, []}, before_action?: true
+      change before_action(&__MODULE__.first_revision/2)
+      change after_transaction(&__MODULE__.saved/3)
+    end
+
+    update :update do
+      primary? true
+      require_atomic? false
+      accept [:description, :body, :labels]
+
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The schema's updated_at as you last read it; the update is refused if " <>
+                      "the schema was saved since."
+      end
+
+      validate {SchemaRegistry.Validate, []}, before_action?: true
+      change SchemaRegistry.LockedSave
+      change after_transaction(&__MODULE__.saved/3)
+    end
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+      validate {SchemaRegistry.Validate.NotInUse, []}, before_action?: true
+      change after_transaction(&__MODULE__.saved/3)
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass {AlterneraProxy.Policies.SuperAdminCheck, []} do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    policy action_type(:create) do
+      forbid_if {AlterneraProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {AlterneraProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+    end
+
+    policy action_type([:update, :destroy]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :name, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 200
+
+      description ~s(Unique in the tenant: segments of letters, digits, _, . and -, joined by / for a namespace \(orders/Order\). Referred to as {"$ref": "registry:<name>"}.)
+    end
+
+    attribute :description, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 1000
+    end
+
+    # Key-value labels the Schemas tab groups by, as pipelines and tests
+    # have; a change to them keeps the revision.
+    attribute :labels, :map do
+      allow_nil? false
+      default %{}
+      public? true
+      description "Key-value labels for organizing schemas (text keys and values)"
+    end
+
+    attribute :format, :atom do
+      allow_nil? false
+      default :json_schema
+      public? true
+      constraints one_of: [:json_schema]
+
+      description "json_schema: a JSON Schema in 2020-12 (the default) or draft 7, by its $schema."
+    end
+
+    attribute :body, :map do
+      allow_nil? false
+      public? true
+      description "The schema, at most #{@max_body_bytes} bytes as JSON."
+    end
+
+    attribute :revision, :integer do
+      allow_nil? false
+      default 1
+      public? true
+      description "Counts the saves that changed the body, from 1."
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, AlterneraProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+      public? true
+    end
+  end
+
+  identities do
+    identity :unique_name, [:tenant_id, :name]
+  end
+
+  @doc false
+  def first_revision(changeset, _context) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+    name = Ash.Changeset.get_attribute(changeset, :name)
+
+    Ash.Changeset.force_change_attribute(
+      changeset,
+      :revision,
+      SchemaRegistry.first_revision(tenant_id, name)
+    )
+  end
+
+  @doc false
+  def saved(_changeset, {:ok, record}, _context) do
+    SchemaRegistry.saved(record.tenant_id)
+    {:ok, record}
+  end
+
+  def saved(_changeset, result, _context), do: result
+end

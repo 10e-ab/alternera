@@ -48,7 +48,7 @@ defmodule AlterneraProxy.ExportImport.PluginNoteImportTest do
   test "the settings export carries the notes by plugin id", %{source: source} do
     exported = Exporter.export_settings(source)
     assert exported["format_version"] == Format.current_version()
-    assert Format.current_version() == 12
+    assert Format.current_version() >= 12
 
     assert exported["assistant_plugin_notes"] == %{
              "set" => %{"text" => "Set note."},

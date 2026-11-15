@@ -341,6 +341,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/schedules_tab.ex"
     ),
     tab.(
+      :pipeline_schemas,
+      @pipelines_bar,
+      "schemas",
+      "/pipelines?pipelines_tab=schemas",
+      :pipeline_schemas,
+      "pipelines_live/schemas_tab.ex"
+    ),
+    tab.(
       :pipeline_releases,
       @pipelines_bar,
       "releases",

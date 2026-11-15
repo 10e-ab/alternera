@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestMasking
   require Ash.Query
@@ -216,7 +217,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes and settings as a ZIP archive. Returns base64-encoded content."
+      description "Export all tests, pipelines, recipes, registry schemas and settings as a ZIP archive. Returns base64-encoded content."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -225,17 +226,24 @@ defmodule AlterneraProxy.Mcp.VersionTools do
                Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false),
              {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
              {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id),
-             {:ok, recipes} <- Recipes.list(tenant_id) do
+             {:ok, recipes} <- Recipes.list(tenant_id),
+             {:ok, schemas} <-
+               Schema.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
-          case Archive.create_archive(tests, rules, tenant, scope: scope, recipes: recipes) do
+          case Archive.create_archive(tests, rules, tenant,
+                 scope: scope,
+                 recipes: recipes,
+                 schemas: schemas
+               ) do
             {:ok, zip_binary} ->
               {:ok,
                %{
                  data: Base.encode64(zip_binary),
                  tests: length(tests),
                  pipelines: length(rules),
-                 recipes: length(recipes)
+                 recipes: length(recipes),
+                 schemas: length(schemas)
                }}
 
             {:error, reason} ->
@@ -318,6 +326,12 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         description "Apply the pipeline recipes the file contains (default true)"
       end
 
+      argument :include_schemas, :boolean do
+        default true
+
+        description "Apply the registry schemas the file contains (default true); they are written before the pipelines that refer to them"
+      end
+
       argument :variables, :map do
         description "Tenant variables to fill in from the preview's `variables`: " <>
                       ~s({"NAME": {"value": "...", "update": "true"}}; `update` only for a ) <>
@@ -338,6 +352,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               include_pipelines: input.arguments.include_pipelines,
               include_settings: input.arguments.include_settings,
               include_recipes: input.arguments.include_recipes,
+              include_schemas: input.arguments.include_schemas,
               variables: input.arguments[:variables]
             )
 

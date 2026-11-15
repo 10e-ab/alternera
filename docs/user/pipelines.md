@@ -2410,7 +2410,9 @@ A pipeline can declare its **parameters** (`parameters`, the
 with a name (a letter or `_`, then letters, digits and `_`, at most 64
 characters), required or optional, a type (`text`, the default,
 `number`, `boolean` or `json`), a default for an optional one and a
-description; at most 32, each name once. The kind says who fills it:
+description; at most 32, each name once. A `json` parameter may name a
+[stored schema](pipeline-schemas.md#a-schema-for-a-json-parameter) that
+every value passed must match. The kind says who fills it:
 `input` (**From the caller**, the default) is passed by a Call step or
 a script's `pipeline.call` ([declared parameters](plugin-call.md#declared-parameters)),
 and `inner` (**From the inner pipelines**) by the pipelines inside a

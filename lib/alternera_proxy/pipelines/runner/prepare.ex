@@ -43,12 +43,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   """
 
   require Logger
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Fill
+  alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
@@ -58,6 +61,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Plugin.StepOutputs
 
   @type phase :: :request | :response | :request_body | :response_body
@@ -591,6 +595,66 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       pipeline
       |> Map.drop([:on_receive, :on_send, :continue])
       |> Map.merge(prepare(stored, identity))
+      |> with_parameter_schemas(identity)
+    end
+  end
+
+  @doc """
+  `pipeline` with its `parameters`' schemas resolved
+  (`prepare_parameters/2`), when it has any.
+  """
+  @spec with_parameter_schemas(map(), Runner.identity()) :: map()
+  def with_parameter_schemas(pipeline, identity) do
+    case Map.get(pipeline, :parameters, Map.get(pipeline, "parameters")) do
+      [_ | _] = parameters ->
+        key = if Map.has_key?(pipeline, :parameters), do: :parameters, else: "parameters"
+        Map.put(pipeline, key, prepare_parameters(parameters, identity))
+
+      _none ->
+        pipeline
+    end
+  end
+
+  @doc """
+  A declaration (`Pipelines.Declarations`) with each `json` parameter's
+  `schema` resolved as a step's is (`SchemaRegistry`): a stored name, or a
+  schema written in that refers to the registry, becomes the
+  self-contained schema `Declarations.bind/3` checks the value against. A
+  schema that does not resolve leaves `schema_error`, which makes binding
+  fail with `input_error`, and is logged.
+  """
+  @spec prepare_parameters([map()], Runner.identity()) :: [map()]
+  def prepare_parameters(parameters, identity) when is_list(parameters) do
+    if Enum.any?(parameters, &registry_schema?/1) do
+      lookup = schema_lookup(identity)
+      Enum.map(parameters, &resolve_parameter(&1, lookup, identity))
+    else
+      parameters
+    end
+  end
+
+  def prepare_parameters(parameters, _identity), do: parameters
+
+  defp registry_schema?(parameter) do
+    case Declarations.schema_of(parameter) do
+      nil -> false
+      schema -> JsonSchema.registry_references(schema) != []
+    end
+  end
+
+  defp resolve_parameter(parameter, lookup, identity) do
+    with true <- registry_schema?(parameter),
+         schema = Declarations.schema_of(parameter),
+         {:error, reason} <- Closure.resolve(schema, lookup) do
+      prepare_log(identity, :warning, fn ->
+        "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
+          "parameter #{parameter["name"]}: its schema could not be read: #{reason}"
+      end)
+
+      parameter |> Map.put("schema", schema) |> Map.put("schema_error", reason)
+    else
+      false -> parameter
+      {:ok, resolved} -> Map.put(parameter, "schema", resolved)
     end
   end
 
@@ -1264,7 +1328,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     identity = ctx.identity
 
     try do
-      case load(module, settings) do
+      case load(module, settings, identity) do
         {:ok, opts, skipped} ->
           log_skipped(skipped, label(path, step_id, id), identity)
           # The adapter's data beside the plugin's own opts (`Plugin.CallAdapter`):
@@ -1489,13 +1553,35 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   end
 
   # A module written against the contract before `load/1` existed (not
-  # through `use AlterneraProxy.Plugin`) is loaded strictly.
-  defp load(module, settings) do
-    if function_exported?(module, :load, 1) do
-      module.load(settings)
-    else
-      with {:ok, opts} <- StepKinds.init(module, settings), do: {:ok, opts, []}
+  # through `use AlterneraProxy.Plugin`) is loaded strictly. A field that
+  # holds a JSON Schema has its registry references resolved first
+  # (`SchemaRegistry`), from the bodies the traffic it is prepared for
+  # reads (`identity.schemas`: `:newest` for preview and tests, `:live`
+  # otherwise).
+  defp load(module, settings, identity) do
+    with {:ok, settings} <- resolve_schemas(module, settings, identity) do
+      if function_exported?(module, :load, 1) do
+        module.load(settings)
+      else
+        with {:ok, opts} <- StepKinds.init(module, settings), do: {:ok, opts, []}
+      end
     end
+  end
+
+  defp resolve_schemas(module, settings, identity) do
+    if SchemaRegistry.settings_references(module, settings) == [] do
+      {:ok, settings}
+    else
+      SchemaRegistry.resolve_settings(module, settings, schema_lookup(identity))
+    end
+  end
+
+  # The registry bodies the traffic it is prepared for reads: the one
+  # lookup a whole list's preparation read ahead (`:schema_lookup`,
+  # `SchemaRegistry.snapshot/2`), else one for this step.
+  defp schema_lookup(identity) do
+    Map.get(identity, :schema_lookup) ||
+      SchemaRegistry.lookup(Map.get(identity, :tenant_id), Map.get(identity, :schemas, :live))
   end
 
   defp log_skipped([], _label, _identity), do: :ok

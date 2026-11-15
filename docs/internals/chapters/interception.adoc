@@ -2628,8 +2628,10 @@ and a `from` location that reads nothing always is. A callee that
 declares parameters (its `parameters` attribute, carried in the cached
 pipeline map) has its input parameters bound next (`Declarations.bind/3`
 in `run_callee/5`): an undeclared name, an inner parameter, a missing
-required one or a value that does not convert to its type
-(`Declarations.convert/2`) fails the Call step with `input_error` before
+required one, a value that does not convert to its type
+(`Declarations.convert/2`) or a `json` value that does not match the
+parameter's schema (<<schema-registry>>) fails the Call step with
+`input_error` before
 the callee's frame exists, and an omitted optional one gets its default.
 A call skips the callee's pivot, so nothing fills a called wrapper's
 inner parameters: `bind/3` adds the defaults of those that have one,
@@ -6297,6 +6299,116 @@ passes it in the handler's `:forward_call`, and the H1 forwarder puts
 list for such a request. A forward CONNECT decides its tunnel before the
 request head is visible, so the token cannot affect that decision.
 
+[[schema-registry]]
+==== The schema registry
+
+`Pipelines.Schema` is a tenant's stored JSON Schema (table
+`pipeline_schemas`): `name`, unique in the tenant, of segments of letters,
+digits, `_`, `.` and `-` joined by `/` for a namespace (`orders/Order`,
+`SchemaRegistry.Closure.valid_name?/1`), `description`, `format`
+(`json_schema` alone), `body` and `revision`. `revision` starts at one past
+the highest any earlier schema of that name reached
+(`SchemaRegistry.first_revision/2`, read from the versions), so a name
+deleted and created again never repeats a revision, and goes up by one on a
+save that changes the body. The update reads the row again under a lock
+(`SchemaRegistry.LockedSave`, a `before_action` inside the transaction)
+and takes the next revision from it, not from the copy the caller read,
+so two saves from the same read never share a revision; an editor names
+the `updated_at` it opened with (`expected_updated_at`), and a save made
+elsewhere since refuses its write. Every save and the delete are kept in
+`pipeline_schemas_versions` (AshPaperTrail, snapshots), which have no
+foreign key to the row and outlive it. The name cannot be changed.
+`labels`, a map of text to text (at most 20, each up to 100 characters,
+`SchemaRegistry.Validate`), only groups the Schemas tab's tree; a change
+to them, like one to the description, keeps the revision.
+
+A body or a step refers to a stored schema with `{"$ref":
+"registry:<name>"}`. A plugin marks a settings field that holds a schema
+with `json_schema: :one`, or `:by_key` for an object of names to schemas
+(Validate JSON's `schema` and `schemas`), and the host resolves those
+fields when it prepares a step (`Runner.Prepare`'s `load/3`, before the
+plugin's `load/1` or `init/1`): `SchemaRegistry.resolve_settings/3` hands
+each schema to `SchemaRegistry.Closure.resolve/2`, which follows the
+references through each other (at most 100 schemas) and embeds every one
+reached under the root's `$defs` (`definitions` in a draft 7 root) with
+`"$id": "registry:<name>"`. The references stay as written and resolve to
+those ids, so a cycle (`Order.parent` → `Order`) needs no unrolling. A root
+in draft 4 or 6 is refused: `JsonXema` resolves no such id. The plugin
+sees a self-contained schema, which goes into the prepared settings, and a
+compiled tenant's module, like any other. A name that resolves to nothing
+makes the step refuse its settings (`unavailable`, logged), as a plugin
+refusal does.
+
+Which body a name stands for depends on what the pipeline is prepared for,
+`identity.schemas` (`SchemaRegistry.lookup/2`): `:newest` reads the stored
+row, and is what preview traffic (`Engine`'s candidates), pipeline tests,
+the preview panel and `Validation` pass; `:live`, the default, is what the
+engine's list and the compiler get. Without release control `:live` reads
+the stored row too. With it, it reads the revision the active release (the
+latest `activated_at`) pinned in `PipelineRelease.pinned_schemas`, from
+the versions by name and revision (`SchemaRegistry.revision_body/3`), so a
+schema edit reaches live traffic with a release and a deleted schema's
+pinned revision keeps serving until one. `Changes.ApplyRelease` pins every
+schema of the tenant at its revision when a release is made
+(`SchemaRegistry.current_revisions/1`), or a rollback's release's pins, so
+a rollback brings back the bodies it was made with. A release made before
+schemas were pinned has none, and the stored rows stand in. A failed read
+of the active release makes every name missing rather than serve a body
+nobody released. A preview aimed at a ready release still reads the
+newest bodies.
+
+`lookup/2` reads per name, as a single step's preparation needs. A whole
+list's preparation (`Engine`'s list and candidates, the compiler) reads
+ahead instead: `SchemaRegistry.snapshot/2` reads every stored body, or
+every pinned revision's, in one query and answers from that map, and
+`Runner.Prepare` takes it as `identity.schema_lookup` in place of a lookup
+per step.
+
+A save or delete, by any writer, calls `SchemaRegistry.saved/1`:
+`ClearCacheAfterChange.announce/1`, so every node clears the tenant's
+prepared pipelines and the next request prepares them with what the
+lookup reads, and `{:pipeline_schemas_changed, tenant_id}` on
+`SchemaRegistry.topic/1`, which the Pipelines page's Schemas tab reloads
+on. A compiled tenant keeps its module until it is compiled
+again, as after a pipeline save; an activation compiles as it always does.
+
+A schema save is checked by `SchemaRegistry.Validate`: a valid name, a body
+of at most 262,144 bytes as JSON in 2020-12, 2019-09 or draft 7, whose
+references all name schemas of the tenant (the body being saved stands in
+for its own name) and whose closure builds. A pipeline save checks the same
+for each step whose schema fields refer to the registry
+(`SchemaRegistry.step_errors/2`, from `Changes.ValidateSections`, an
+import's too). The save-time checks of the plugin itself run where no
+tenant is at hand (`FlowCheck`, the editor), so `Provisional.JsonSchema.check/1`
+reads a reference nothing embeds as a schema that allows everything; the
+value checks never do. A delete is refused while a stored step or another
+stored schema refers to the schema (`SchemaRegistry.UsedBy`,
+`Validate.NotInUse`); a revision a release pinned does not hold it, since
+the versions keep it. The `json_schema` test assertions refuse a registry
+reference at save: no test path resolves one yet.
+
+A `json` pipeline parameter (`Pipelines.Declarations`) may carry a
+`schema`: a stored schema's name, or a JSON Schema written in (at most
+65,536 bytes). `Declarations.validate/1` refuses a schema on any other
+type, a name that is not one, or a written schema that does not build,
+and holds a default to a written schema with no registry reference;
+`Changes.ValidateDeclarations` checks a schema that refers to the registry
+against the tenant's (or an import's lent) schemas, and the default
+against what it resolves to. Preparing a pipeline resolves its parameters'
+schemas with the same lookup as its steps
+(`Runner.Prepare.with_parameter_schemas/2`, from `prepare_pipeline` and
+from `Engine.compile_pipeline/3`, and the preview's own pipeline and the
+drafts it calls with `:newest`; the compiler's `inner_parameters` go
+through `prepare_parameters/2`): a name becomes the closure of
+`{"$ref": "registry:<name>"}`. A schema that does not resolve is logged and
+left with a `schema_error`. `Declarations.bind/3` and `check_inner/4` hold
+each converted value to its schema (`Declarations.schema_check/2`): a value
+that does not match, or a schema that could not be read, is an
+`input_error`. That message names the parameter, the callee or wrapper and
+the reason, never the value, since an input may be a body or a secret.
+`SchemaRegistry.UsedBy` counts a parameter's reference as a use, so it
+holds a delete as a step's does.
+
 [[body-transformations]]
 === Body transformations
 
@@ -6461,10 +6573,15 @@ with the outcomes of the body steps that ran before it and the stop, and
 after a head-phase stop no response body step runs. `Preview.mask/2`
 masks that stop's answer as it masks a head stop's.
 
-A Validate JSON step's outputs, its error list and its JSON Schema checks
-are its package's (xref:plugins.adoc#validate-plugin[Validate JSON]). A
-compiled schema is kept through `Plugin.Provisional.Cache`, under the name
-`validate` and the schema as key, about 512 of them. On the proxy
+A Validate JSON step's outputs and its error list are its package's
+(xref:plugins.adoc#validate-plugin[Validate JSON]); its JSON Schema checks
+are the SDK's `Plugin.Provisional.JsonSchema`
+(xref:plugins.adoc#plugin-sdk-provisional[The provisional modules]),
+which the `json_schema` test assertions (`Testing.Assertions.RequestBodyAssertion`,
+`ResponseBodyAssertion`) use too. A step's schema that names the registry
+reaches the step resolved (<<schema-registry>>). A compiled schema is kept through
+`Plugin.Provisional.Cache`, under the name `json_schema` and the schema as
+key, about 512 of them, shared by the step and the assertions. On the proxy
 `Pipelines.PluginCache` holds such entries in `:pipelines_cache`, under a
 SHA-256 of the key, with the key itself in the row and compared on every hit,
 so two schemas never share a build. Each name has its own count, which is not

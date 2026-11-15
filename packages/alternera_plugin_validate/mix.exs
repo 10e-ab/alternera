@@ -22,9 +22,7 @@ defmodule AlterneraPluginValidate.MixProject do
   defp deps do
     [
       {:alternera_plugin_sdk, path: "../alternera_plugin_sdk"},
-      {:alternera_plugin_editor, path: "../alternera_plugin_editor"},
-      # JSON Schema drafts 4, 6 and 7 (`Plugins.Validate.JsonSchema`).
-      {:json_xema, "~> 0.6"}
+      {:alternera_plugin_editor, path: "../alternera_plugin_editor"}
     ]
   end
 end

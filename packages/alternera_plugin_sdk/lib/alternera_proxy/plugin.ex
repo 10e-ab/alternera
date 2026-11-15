@@ -654,6 +654,12 @@ defmodule AlterneraProxy.Plugin do
       being written may not set the field (a stored step's value may
       stay), the editor shows it read-only, and the plugin's `call/3`
       leaves its value unapplied. `feature:` on the plugin gates all of it.
+    * `json_schema` — the field holds a JSON Schema (`:one`) or an object
+      of names to JSON Schemas (`:by_key`). The host resolves a schema's
+      `{"$ref": "registry:<name>"}` references to the tenant's stored
+      schemas before `init/1` or `load/1` sees the settings
+      (`Provisional.JsonSchema`, "Registry references"), so the plugin
+      reads a schema that holds everything it refers to.
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -667,7 +673,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:role) => :location | :target | :targets | :template,
           optional(:configurable) => false | :only,
           optional(:reveal) => boolean(),
-          optional(:feature) => atom()
+          optional(:feature) => atom(),
+          optional(:json_schema) => :one | :by_key
         }
 
   @typedoc """

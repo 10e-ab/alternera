@@ -131,7 +131,7 @@ defmodule AlterneraProxy.Pipelines.Validation do
   defp streaming(lists, tenant_id) do
     lists
     |> Map.new(fn {key, nodes} -> {String.to_existing_atom(key), nodes} end)
-    |> Runner.prepare(%{tenant_id: tenant_id})
+    |> Runner.prepare(%{tenant_id: tenant_id, schemas: :newest})
     |> Runner.body_streaming()
   end
 

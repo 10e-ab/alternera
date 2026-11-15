@@ -1,0 +1,245 @@
+defmodule AlterneraProxy.Mcp.SchemaTools do
+  @moduledoc """
+  MCP tools for the tenant's schema registry (`Pipelines.Schema`): list,
+  read, save and delete the JSON Schemas a Validate JSON step refers to as
+  `{"$ref": "registry:<name>"}`.
+
+  The tools run with `authorize?: false`, as the other admin tools do; the
+  policies below hold the role. A save goes through the resource's checks
+  (`SchemaRegistry.Validate`), and a delete is refused while anything
+  refers to the schema.
+  """
+
+  use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
+
+  require Logger
+
+  alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
+
+  actions do
+    action :list_schemas, :map do
+      description """
+      List the tenant's stored JSON Schemas: name, description, labels, revision and
+      what refers to each (steps and other schemas). Bodies are left out;
+      get_schema reads one.
+      """
+
+      run fn _input, context ->
+        with_context(context, "list_schemas", fn tenant_id, opts ->
+          with {:ok, schemas} <- list(tenant_id, opts),
+               {:ok, uses} <- UsedBy.all(tenant_id) do
+            {:ok,
+             %{
+               schemas: Enum.map(schemas, &summary(&1, Map.get(uses, &1.name, []))),
+               count: length(schemas)
+             }}
+          else
+            {:error, error} -> {:error, "Failed to list schemas: #{ErrorMessage.detailed(error)}"}
+          end
+        end)
+      end
+    end
+
+    action :get_schema, :map do
+      description "Read one stored JSON Schema by name, with its body and what refers to it."
+
+      argument :name, :string,
+        allow_nil?: false,
+        description: "The schema's name, e.g. orders/Order"
+
+      run fn input, context ->
+        with_context(context, "get_schema", fn tenant_id, opts ->
+          case get(tenant_id, input.arguments.name, opts) do
+            {:ok, nil} ->
+              {:error, "No schema named #{input.arguments.name}"}
+
+            {:ok, schema} ->
+              case UsedBy.of(tenant_id, schema.name) do
+                {:ok, uses} ->
+                  {:ok, schema |> summary(uses) |> Map.put(:body, schema.body)}
+
+                {:error, error} ->
+                  {:error, "Failed to read its uses: #{ErrorMessage.detailed(error)}"}
+              end
+
+            {:error, error} ->
+              {:error, "Failed to get schema: #{ErrorMessage.detailed(error)}"}
+          end
+        end)
+      end
+    end
+
+    action :save_schema, :map do
+      description """
+      Create a stored JSON Schema, or change the body or description of the
+      one with that name. The body is a JSON Schema in 2020-12 (give
+      "$schema") or draft 7 (no "$schema"); it may refer to other stored
+      schemas with {"$ref": "registry:<name>"}, itself included. A step
+      refers to it the same way, in a Validate JSON step's schema. A body
+      change makes a new revision; with release control on, live traffic
+      reads it only after a release.
+      """
+
+      argument :name, :string do
+        allow_nil? false
+
+        description "Letters, digits, _, . and -, with / between a namespace and a name (orders/Order); a name cannot be changed"
+      end
+
+      argument :body, :map, description: "The JSON Schema; required for a new schema"
+      argument :description, :string, description: "A note for the tenant (up to 1000)"
+
+      argument :labels, :map,
+        description:
+          "Key-value labels the Schemas tab groups by (text keys and values); left out keeps them as they are"
+
+      run fn input, context ->
+        with_context(context, "save_schema", fn tenant_id, opts ->
+          args = input.arguments
+
+          case get(tenant_id, args.name, opts) do
+            {:ok, nil} -> create(tenant_id, args, opts)
+            {:ok, schema} -> update(schema, args, opts)
+            {:error, error} -> {:error, "Failed to read schema: #{ErrorMessage.detailed(error)}"}
+          end
+        end)
+      end
+    end
+
+    action :delete_schema, :map do
+      description "Delete a stored JSON Schema that no step and no other schema refers to."
+
+      argument :name, :string, allow_nil?: false, description: "The schema's name"
+
+      run fn input, context ->
+        with_context(context, "delete_schema", fn tenant_id, opts ->
+          case get(tenant_id, input.arguments.name, opts) do
+            {:ok, nil} ->
+              {:error, "No schema named #{input.arguments.name}"}
+
+            {:ok, schema} ->
+              case Schema.destroy(schema, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, name: schema.name}}
+
+                {:error, error} ->
+                  ErrorLog.log("delete schema", error)
+                  {:error, "Failed to delete schema: #{ErrorMessage.detailed(error)}"}
+              end
+
+            {:error, error} ->
+              {:error, "Failed to read schema: #{ErrorMessage.detailed(error)}"}
+          end
+        end)
+      end
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    policy action([:list_schemas, :get_schema]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action([:save_schema, :delete_schema]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+  end
+
+  defp with_context(context, name, fun) do
+    tenant_id = context.tenant || raise "Tenant context required"
+    fun.(tenant_id, actor: Map.get(context, :actor), tenant: tenant_id, authorize?: false)
+  rescue
+    error ->
+      Logger.error("Error in #{name}: #{Exception.message(error)}")
+      {:error, "Error processing request: #{Exception.message(error)}"}
+  end
+
+  defp list(tenant_id, opts) do
+    case Schema.list_for_tenant(tenant_id, opts) do
+      {:ok, schemas} ->
+        {:ok, schemas}
+
+      {:error, error} ->
+        ErrorLog.log("list schemas", error)
+        {:error, error}
+    end
+  end
+
+  defp get(tenant_id, name, opts) do
+    case Schema.get_by_name(tenant_id, name, opts) do
+      {:ok, schema} ->
+        {:ok, schema}
+
+      {:error, error} ->
+        ErrorLog.log("get schema", error)
+        {:error, error}
+    end
+  end
+
+  defp create(_tenant_id, %{body: nil}, _opts), do: {:error, "A new schema needs a body"}
+
+  defp create(_tenant_id, args, _opts) when not is_map_key(args, :body),
+    do: {:error, "A new schema needs a body"}
+
+  defp create(tenant_id, args, opts) do
+    attrs =
+      args
+      |> Map.take([:name, :body, :description, :labels])
+      |> Map.reject(fn {key, value} -> key == :labels and is_nil(value) end)
+      |> Map.put(:tenant_id, tenant_id)
+
+    case Schema.create(attrs, opts) do
+      {:ok, schema} ->
+        {:ok, schema |> summary([]) |> Map.put(:created, true)}
+
+      {:error, error} ->
+        ErrorLog.log("create schema", error)
+        {:error, "Failed to create schema: #{ErrorMessage.detailed(error)}"}
+    end
+  end
+
+  defp update(schema, args, opts) do
+    attrs =
+      args
+      |> Map.take([:body, :description, :labels])
+      |> Map.reject(fn {key, value} -> key in [:body, :labels] and is_nil(value) end)
+
+    case Schema.update(schema, attrs, opts) do
+      {:ok, schema} ->
+        {:ok, schema |> summary(nil) |> Map.put(:created, false)}
+
+      {:error, error} ->
+        ErrorLog.log("update schema", error)
+        {:error, "Failed to update schema: #{ErrorMessage.detailed(error)}"}
+    end
+  end
+
+  defp summary(schema, uses) do
+    base = %{
+      name: schema.name,
+      description: schema.description,
+      labels: schema.labels,
+      revision: schema.revision,
+      reference: %{"$ref" => "registry:" <> schema.name},
+      updated_at: schema.updated_at
+    }
+
+    if is_list(uses), do: Map.put(base, :used_by, Enum.map(uses, &use_text/1)), else: base
+  end
+
+  defp use_text(%{kind: :step, pipeline_name: pipeline, step: step}),
+    do: "pipeline #{pipeline}, step #{step}"
+
+  defp use_text(%{kind: :parameter, pipeline_name: pipeline, parameter: name}),
+    do: "pipeline #{pipeline}, parameter #{name}"
+
+  defp use_text(%{kind: :schema, name: name}), do: "schema #{name}"
+end

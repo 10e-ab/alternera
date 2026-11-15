@@ -71,6 +71,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Pipelines.ForEachSkips
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Pipelines.UnfilledSettings
@@ -100,6 +101,17 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   """
   @spec import_context() :: map()
   def import_context, do: %{@import_key => true}
+
+  @import_schemas_key :import_schemas
+
+  @doc """
+  The changeset context key under which an import preview lends its file's
+  registry schemas (`%{name => body}`) to the save check: a step's
+  reference to one of them resolves to the file's body, as it will once the
+  import has written the schemas, which it does before the pipelines.
+  """
+  @spec import_schemas_key() :: atom()
+  def import_schemas_key, do: @import_schemas_key
 
   @doc "The changeset context key `import_context/0` sets."
   @spec import_key() :: atom()
@@ -262,6 +274,27 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
+  # A step's registry references name schemas the tenant has, and resolve
+  # to schemas that build (`SchemaRegistry`), an import's too: its schemas
+  # are imported before its pipelines, and its preview lends the file's
+  # (`import_schemas_key/0`).
+  defp check_schemas(changeset, lists) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+    lent = Map.get(changeset.context, @import_schemas_key, %{})
+
+    case SchemaRegistry.step_errors(lists, tenant_id, lent) do
+      [] ->
+        changeset
+
+      errors ->
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+
+        Enum.reduce(errors, changeset, fn {section, message}, acc ->
+          Ash.Changeset.add_error(acc, field: section, message: message)
+        end)
+    end
+  end
+
   defp validate(changeset, changed) do
     stored = stored_sections(changeset)
     unchanged = Map.drop(stored, Map.keys(changed))
@@ -309,6 +342,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         |> check_calls(normalized, import?)
         |> check_request_users(normalized, import?)
         |> check_path_params(normalized)
+        |> check_schemas(lists)
 
       {:error, errors} ->
         Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")

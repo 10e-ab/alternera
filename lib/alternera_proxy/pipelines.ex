@@ -44,6 +44,7 @@ defmodule AlterneraProxy.Pipelines do
     resource AlterneraProxy.Pipelines.Convention
     resource AlterneraProxy.Pipelines.Recipe
     resource AlterneraProxy.Pipelines.Schedule
+    resource AlterneraProxy.Pipelines.Schema
     resource AlterneraProxy.Pipelines.ScheduleState
   end
 

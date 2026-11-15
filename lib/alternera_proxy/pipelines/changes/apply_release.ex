@@ -35,6 +35,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Schedules.Transfer
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
   alias Ecto.Adapters.SQL
@@ -86,9 +87,11 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, set} <- chosen_set(changeset, tenant_id),
          :ok <- Revisions.pin(tenant_id, set),
          {:ok, tests} <- pinned_tests(changeset, set, tenant_id),
-         {:ok, schedules} <- pinned_schedules(changeset, set, tenant_id) do
+         {:ok, schedules} <- pinned_schedules(changeset, set, tenant_id),
+         {:ok, schemas} <- pinned_schemas(changeset, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:number, number)
+      |> Ash.Changeset.force_change_attribute(:pinned_schemas, schemas)
       |> Ash.Changeset.force_change_attribute(:selection, set)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
       |> Ash.Changeset.force_change_attribute(:pinned_schedules, schedules)
@@ -117,6 +120,27 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       )
     else
       {:error, error} -> refuse(changeset, tenant_id, error)
+    end
+  end
+
+  # Every schema at its revision now, or a rollback's release's, so going
+  # back brings back the bodies it was made with (`SchemaRegistry`).
+  defp pinned_schemas(changeset, tenant_id) do
+    case Ash.Changeset.get_argument(changeset, :from_release_id) do
+      nil -> SchemaRegistry.current_revisions(tenant_id)
+      release_id -> earlier_schemas(release_id, tenant_id)
+    end
+  end
+
+  defp earlier_schemas(release_id, tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT pinned_schemas FROM pipeline_releases WHERE id = $1 AND tenant_id = $2",
+           [Ecto.UUID.dump!(release_id), Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[pins]]}} -> {:ok, pins}
+      {:ok, %{rows: []}} -> {:error, :release_not_found}
+      {:error, error} -> {:error, error}
     end
   end
 

@@ -485,7 +485,7 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertionTest do
       request = %{body: ~s({"name":"John"})}
 
       assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
-      assert reason =~ "Schema validation failed"
+      assert reason =~ "Schema validation failed: $: missing age"
     end
 
     test "fails when body type does not match schema" do
@@ -502,7 +502,8 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertionTest do
       request = %{body: ~s({"age":"not a number"})}
 
       assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
-      assert reason =~ "Schema validation failed"
+      assert reason =~ "Schema validation failed: $.age: type must be number"
+      refute reason =~ "not a number"
     end
 
     test "fails when body is not valid JSON" do
@@ -515,6 +516,13 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertionTest do
 
       assert {:error, reason} = RequestBodyAssertion.evaluate(config, request, %{})
       assert reason =~ "not valid JSON"
+    end
+
+    test "fails when the schema does not build" do
+      config = %{"operator" => "json_schema", "schema" => %{"type" => "nope"}}
+
+      assert {:error, reason} = RequestBodyAssertion.evaluate(config, %{body: ~s({})}, %{})
+      assert reason =~ "the schema is not valid"
     end
 
     test "fails when schema is not provided" do

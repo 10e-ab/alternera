@@ -51,6 +51,7 @@ import { pipelineYaml, testYaml } from "./lua_editor/pipeline_yaml";
 import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_completions";
 import { testCompletions, testHover } from "./lua_editor/test_completions";
 import { templateCompletionSource } from "./lua_editor/template_completions";
+import { jsonSchemaExtensions } from "./lua_editor/json_schema";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -792,7 +793,7 @@ const remoteCaretTheme = EditorView.baseTheme({
 // `TemplateSuggestions` lists, lua_editor/template_completions.js), in a
 // shorter box (a body is usually a few lines). "lua_mock" is Lua for a
 // mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields) {
+function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields, fill) {
   // A pipeline or a test as YAML, its Lua block coloured as Lua, in a box
   // as tall as the page leaves; completion and hover from the schema.
   const text = TEXT_LANGUAGES[language];
@@ -811,6 +812,25 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
       EditorView.theme({
         ".cm-scroller": { minHeight: "24rem", maxHeight: "calc(100dvh - 17rem)" },
       }),
+    ];
+  }
+
+  // A stored JSON Schema (the Schemas tab): JSON's colouring, keywords
+  // and values completed, keyword docs on hover, and its problems marked
+  // as it is typed (lua_editor/json_schema_core.js). `getFields()` is the
+  // tenant's stored schema names, for "registry:" references.
+  // With `fill` (the Workbench tab) the editor takes its container's
+  // height, which the tab's layout stretches to the space it has (its
+  // container keeps a minimum, so a short window scrolls the tab rather
+  // than the editor spilling over what follows); in the modal it is a box
+  // of its own.
+  if (language === "json_schema") {
+    return [
+      StreamLanguage.define(json),
+      ...jsonSchemaExtensions(getFields, docTooltip),
+      fill
+        ? EditorView.theme({ "&": { height: "100%" } })
+        : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),
     ];
   }
 
@@ -841,7 +861,7 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
 // the focus, only when they change, and is not told when the focus goes:
 // the assistant's place (assets/js/assistant_place.js) keeps the last
 // lines. `language` is "lua" (the default), "lua_mock", "json_template",
-// "pipeline_yaml" or "test_yaml".
+// "json_schema", "pipeline_yaml" or "test_yaml".
 function create({
   parent,
   doc,
@@ -857,6 +877,7 @@ function create({
   schema,
   onSuggest,
   formatWorkerSrc,
+  fill,
 }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
@@ -884,7 +905,7 @@ function create({
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields),
+        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields, fill),
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -1053,6 +1074,9 @@ function create({
     },
     // One error marker on `line` (1-based) with `message`, or none.
     setError(line, message) {
+      // A language that lints itself keeps its marks while the server
+      // reports nothing.
+      if (language === "json_schema" && !(line && message)) return;
       const diagnostics = [];
       if (line && message && line >= 1 && line <= view.state.doc.lines) {
         const { from, to } = view.state.doc.line(line);
