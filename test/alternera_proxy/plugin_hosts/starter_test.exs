@@ -16,6 +16,7 @@ defmodule AlterneraProxy.PluginHosts.StarterTest do
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.Starter
   alias AlterneraProxy.Plugins.PluginHost
@@ -55,9 +56,9 @@ defmodule AlterneraProxy.PluginHosts.StarterTest do
   end
 
   # What the Starter last heard for an entry still waiting.
-  defp last_answer(name) do
+  defp last_answer(id) do
     case :sys.get_state(Module.concat(Kind, HostStarter)) do
-      %{waiting: %{^name => %{last: last}}} -> last
+      %{waiting: %{^id => %{last: last}}} -> last
       _state -> nil
     end
   end
@@ -75,15 +76,15 @@ defmodule AlterneraProxy.PluginHosts.StarterTest do
     configure([%{name: "erp", tenant: "starter-off"}])
     start_supervised!({PluginHosts.Supervisor, kind: Kind})
 
-    assert wait_until(fn -> last_answer("erp") == :disabled end)
-    assert Starter.waiting(Kind) == ["erp"]
-    refute PluginHosts.local?(Kind, "erp")
+    assert wait_until(fn -> last_answer({"starter-off", "erp"}) == :disabled end)
+    assert Starter.waiting(Kind) == [{"starter-off", "erp"}]
+    refute PluginHosts.here?(Kind, "erp", tenant.id)
 
     tenant
     |> Ash.Changeset.for_update(:update, %{disabled: false})
     |> Ash.update!(authorize?: false)
 
-    assert wait_until(fn -> PluginHosts.local?(Kind, "erp") end),
+    assert wait_until(fn -> PluginHosts.here?(Kind, "erp", tenant.id) end),
            "not started: #{inspect(Starter.waiting(Kind))}"
   end
 
@@ -94,9 +95,8 @@ defmodule AlterneraProxy.PluginHosts.StarterTest do
 
     start_supervised!({PluginHosts.Supervisor, kind: Kind})
 
-    assert wait_until(fn -> PluginHosts.local?(Kind, "erp") end)
     assert wait_until(fn -> Starter.waiting(Kind) == [] end)
-    assert PluginHosts.tenant_id(Kind, "erp") == tenant.id
+    assert CamelHostRun.key(Kind, "erp") == PluginHosts.key(tenant.id, "erp")
     assert PluginHosts.allowed?(Kind, "erp", tenant.id)
     refute PluginHosts.allowed?(Kind, "erp", other.id)
     assert PluginHosts.names_for(Kind, other.id) == []
@@ -108,16 +108,16 @@ defmodule AlterneraProxy.PluginHosts.StarterTest do
     log =
       capture_log(fn ->
         start_supervised!({PluginHosts.Supervisor, kind: Kind})
-        assert Starter.waiting(Kind) == ["erp"]
-        assert wait_until(fn -> last_answer("erp") == :not_found end)
+        assert Starter.waiting(Kind) == [{"starter-later", "erp"}]
+        assert wait_until(fn -> last_answer({"starter-later", "erp"}) == :not_found end)
       end)
 
     assert log =~ ~s(no tenant has the slug "starter-later")
-    refute PluginHosts.local?(Kind, "erp")
+    assert CamelHostRun.key(Kind, "erp") == nil
 
     tenant = create_tenant(%{slug: "starter-later"})
 
-    assert wait_until(fn -> PluginHosts.local?(Kind, "erp") end),
+    assert wait_until(fn -> PluginHosts.here?(Kind, "erp", tenant.id) end),
            "not started: #{inspect(Starter.waiting(Kind))}"
 
     assert PluginHosts.allowed?(Kind, "erp", tenant.id)
@@ -131,6 +131,6 @@ defmodule AlterneraProxy.PluginHosts.StarterTest do
     assert log =~ "plugin host old not started: `tenants` is gone"
     assert log =~ "plugin host none not started: `tenant` nil is not a tenant's slug"
     assert Starter.waiting(Kind) == []
-    refute PluginHosts.local?(Kind, "old")
+    assert CamelHostRun.key(Kind, "old") == nil
   end
 end

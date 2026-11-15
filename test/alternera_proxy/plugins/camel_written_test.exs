@@ -91,7 +91,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
     assert wait_until(fn ->
              match?(
                {:ok, [%{status: :ready}, %{status: :ready}]},
-               PluginHosts.status(Camel, "camel-written")
+               PluginHosts.status(Camel, "camel-written", "tenant-1")
              )
            end)
 
@@ -438,7 +438,10 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
       assert wait_until(fn ->
-               match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-ds"))
+               match?(
+                 {:ok, [%{status: :ready}]},
+                 PluginHosts.status(Camel, "camel-ds", "tenant-1")
+               )
              end)
 
       ds = fn definition ->
@@ -667,7 +670,10 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
       start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
       assert wait_until(fn ->
-               match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-props"))
+               match?(
+                 {:ok, [%{status: :ready}]},
+                 PluginHosts.status(Camel, "camel-props", "tenant-1")
+               )
              end)
 
       text = """

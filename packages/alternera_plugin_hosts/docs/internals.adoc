@@ -38,12 +38,16 @@ An entry's `tenant` is a tenant's `slug` (`Accounts.Tenant`; only a
 super admin changes it), checked against the slug's pattern by
 `PluginHosts.problem/1`. An entry without one, or with the `tenants`
 list hosts had before, is logged at boot and left out like any other
-entry `problem/1` refuses. The slug becomes the tenant's id when the host
+entry `problem/1` refuses. Host names are per tenant: two entries may
+name `erp` for two tenants, and each is a host of its own; a second entry
+with the name and tenant of an earlier one is refused the same way
+(`PluginHosts.invalid_hosts/1` gives each refused entry with its reason).
+The Starter waits on each entry by its slug and name. The slug becomes the tenant's id when the host
 starts, not at each call: `PluginHosts.Starter`, the last child of the
 kind's supervisor, asks `Plugin.Host.tenant_id_for_slug/1` for each
 configured entry and starts its pool (`PluginHosts.pool_child/3`) under
-the kind's `DynamicSupervisor` of pools, `<Kind>.HostPools`, with the id
-as the value of its `{:pool_sup, name}` registry entry. Each lookup runs in
+the kind's `DynamicSupervisor` of pools, `<Kind>.HostPools`, under the
+host's key, `{tenant_id, name}` (`PluginHosts.key/2`). Each lookup runs in
 a monitored process of its own, so a slow database holds up neither the
 Starter nor the other entries. An entry not looked up is asked again after
 1 s, the wait doubling to 30 s. The packages start before the proxy's
@@ -58,19 +62,26 @@ restarts, so disabling a tenant does not stop its running hosts; a Starter
 that crashes looks every entry up again and finds the running pools as
 they were (`:already_started`).
 
-Every lookup of a host takes the tenant, since two tenants may each have
-a host of one name (each on its own nodes, until names are per tenant in
-the registries too). `PluginHosts.here?/3` is true when this node runs a
-pool of the name whose id (`tenant_id/2`, the registry value) is the
-tenant's; `host/3` is then this node's entry, else the first other node's
-description, by node name, whose `tenant_id` is the tenant's
-(`Cluster.entry/3`), else nil. `protocol/3`, `describe/3`, `http?/3`,
-`written_routes?/3`, `reloadable?/3`, `auto_reload?/3` and `allowed?/3`
-read that entry, and `names_for/2` lists the names it finds. So a node
-that runs one tenant's `erp` forwards another tenant's calls of `erp` to a
-node that runs theirs, and a tenant whose host it is not is refused before
-anything leaves the proxy. A configured host whose slug is not looked up
-belongs to no tenant.
+Everything that names a running host goes by that key: the pool's
+`{:pool_sup, key}` entry in `<Kind>.HostRegistry`, whose value is the
+host's entry; its members' and manager's `{:pool, key}` and `{:manager,
+key}` in the pool registry; its `:pg` groups and the cluster's directory
+(<<plugin-hosts-cluster>>); its HTTP channel's name
+(<<plugin-hosts-http>>). The pool's `label`, `"<name> (<slug>)"`, is what
+its log lines and its members' names say; the manager registers it as the
+value of `{:manager, key}`, so a caller's log line about the pool says it
+too. A request forwarded to a node whose pool of the key has gone since is
+logged there as a warning and answered as no host. Every lookup takes the tenant:
+`PluginHosts.here?/3` is true when this node runs a pool of the tenant's
+key; `host/3` is then that pool's entry, else the first other node's
+description of the key, by node name (`Cluster.entry/2`), else nil.
+`protocol/3`, `describe/3`, `http?/3`, `written_routes?/3`,
+`reloadable?/3`, `auto_reload?/3` and `allowed?/3` read that entry, and
+`names_for/2` lists the tenant's names here and on other nodes. So a
+tenant never reaches another tenant's `erp`: asking for it finds no host
+(`:not_found`, a call `:no_ready_host`), here and on the node a request
+is forwarded to. A configured host whose slug is not looked up belongs to
+no tenant.
 
 [[plugin-hosts-supervision]]
 === Supervision
@@ -110,7 +121,7 @@ A member also writes the time of its last activity (a call starting or
 ending, and the moment it became ready) into the pool's `:atomics` at its
 slot; a slot's time is set when a member takes it. The manager sweeps
 every quarter of the idle time, at most every 30 s
-(`PluginHosts.pool_child/2` passes `idle_minutes` as `:idle_ms`). Of the
+(`PluginHosts.pool_child/3` passes `idle_minutes` as `:idle_ms`). Of the
 members beyond `min` with no call in flight and no activity for the idle
 time, it retires the longest idle (`Host.retire/1`: the member leaves the
 registry and `:pg` first, finishes the calls it took meanwhile, and
@@ -141,12 +152,12 @@ everywhere grows the pool one member at a time without another crossing,
 and a grown member that crashes is replaced by the next growth. A start
 that fails waits out the same 1 s retry as a start up to `min`.
 Saturated at `max`, it logs a warning at most once a minute.
-`PluginHosts.pool_child/2` passes `grow_at` from the entry's `pool`.
+`PluginHosts.pool_child/3` passes `grow_at` from the entry's `pool`.
 
 A call (`Pool.call/4`), an HTTP `Pool.checkout/2` or a
 `Pool.ready_member/2` (the check, vocabulary and describe of
 `PluginHosts`) that finds no ready member at all asks the manager,
-registered in the pool registry under `{:manager, name}`, to wait
+registered in the pool registry under `{:manager, key}`, to wait
 (`Pool.Manager.await_ready/2`), within the caller's deadline; the wait
 comes out of that deadline, and `ready_member/2` and `checkout/2` hand
 back what is left of it. A caller waits only when a start is under way or
@@ -180,12 +191,12 @@ ready answers it, so the step editor, which reads the catalogue as it
 renders and, for a `:watch` host, on every event, never waits on a start
 or a restart; only before any member was ever ready does the catalogue
 wait up to 5 s for one, starting one at `min: 0`. At `min: 0` the last
-member stops after the idle time, and `PluginHosts.status/2` (an empty
-list), `pool_status/2` and a reload start nothing: a reload with no
+member stops after the idle time, and `PluginHosts.status/3` (an empty
+list), `pool_status/3` and a reload start nothing: a reload with no
 member running is `{:error, :not_running}` (the editor says the host
 reads its files when it next starts), and across nodes the answer is that
 of the nodes that ran one.
-`PluginHosts.pool_status/2` (`Pool.summary/1`) answers `running`, `min`,
+`PluginHosts.pool_status/3` (`Pool.summary/1`) answers `running`, `min`,
 `max`, `idle_ms`, `grow_at`, `waiting` (callers waiting for a start), `catalogue`
 (the last one, nil before any member was ready) and each member's status
 with its `slot` and `idle_ms`. A Host
@@ -197,7 +208,10 @@ token (`ALTERNERA_HOST_TOKEN`) and the entry's `protocol`
 protocols of `PluginHosts`, one that still says `size`, or one whose `pool`
 is out of those bounds is logged at boot with the reason
 (`PluginHosts.problem/1`) and left out of `PluginHosts.configured/1`, as
-is one without a `tenant` slug or with `tenants`. A host that serves calls over HTTP or HTTPS names its loopback port
+is one without a `tenant` slug, with `tenants`, with the name and tenant
+of an earlier entry, or whose `name` a step could not name
+(`PluginHosts.name?/1`: lower case, since the HTTP channel's name is
+compared in lower case). A host that serves calls over HTTP or HTTPS names its loopback port
 in its hello, and the Host registers that endpoint in the pool registry
 beside its in-flight counter while it is ready. The packages are
 dependencies of the proxy, so their applications start before the proxy's
@@ -211,15 +225,16 @@ listens on a port and, over HTTPS, which certificates to trust.
 
 A node starts the hosts its own application env lists
 (`PluginHosts.configured/1`); no config names a node, so a host runs on
-the nodes whose env lists it. Two `:pg` groups of its kind's scope,
-`<Kind>.HostScope`, say where a host is. A pool's manager joins
-`{:host, name}` as it starts (`Cluster.announce/3`) and leaves it with its
+the nodes whose env lists it. Three `:pg` groups of its kind's scope,
+`<Kind>.HostScope`, each by the host's key (`{tenant_id, name}`), say
+where a host is. A pool's manager joins
+`{:host, key}` as it starts (`Cluster.announce/3`) and leaves it with its
 process, so that group is the nodes that configure the host, whether a
 member runs there or not (`min: 0`). While a member is ready it joins
-`{:pool, name}` beside its pool registry entry, and leaves both when it
+`{:pool, key}` beside its pool registry entry, and leaves both when it
 stops being ready; a member that dies leaves with its process. That group
 is the cluster's ready members of the host. The manager is also in
-`{:outage, name}` while no member can serve and none is on its way:
+`{:outage, key}` while no member can serve and none is on its way:
 every member that runs is `:unavailable`, or none runs and a start waits
 out the backoff after a crash or a failed start (it checks after every
 message it handles). A member down between crashes in its own Host's
@@ -228,31 +243,29 @@ crash.
 
 A host only another node configures is a host on this one too.
 `PluginHosts.Cluster` monitors the scope (`:pg.monitor_scope/1`): when a
-manager on another node joins `{:host, name}` it asks that node, with an
+manager on another node joins `{:host, key}` it asks that node, with an
 `:erpc` call of 1 second, what the host is (`PluginHosts.shared_entry/2`:
-its `name`, `protocol`, `written_routes` and `reload`, defaults filled
-in, and its pool's `tenant_id`, marked `remote?`; never its command, paths or
-credentials), and keeps the answer in an ETS table by host and node,
+its `name`, `tenant` slug, `protocol`, `written_routes` and `reload`,
+defaults filled in, and its `tenant_id`, marked `remote?`; never its command, paths or
+credentials), and keeps the answer in an ETS table by key and node,
 asking again 2 seconds later when the node does not answer. When the
 manager leaves (the pool stopped), the row goes; members joining and
-leaving `{:pool, name}` change no row. Reading it is an ETS lookup in the
-caller, never a call. `PluginHosts.host/3` and `names_for/2` add the
-tenant's hosts only other nodes configure, as the first node by name whose
-host belongs to the tenant describes them (<<plugin-hosts-tenant>>);
-`hosts/1`, the installation's list whatever the tenant, adds every name
-another node configures. So the step editor lists the host, and
+leaving `{:pool, key}` change no row. Reading it is an ETS lookup in the
+caller, never a call (`Cluster.keys/1`, `entry/2`). `PluginHosts.host/3`
+and `names_for/2` add the tenant's hosts only other nodes configure, as
+the first node by name describes them (<<plugin-hosts-tenant>>);
+`hosts/1`, the installation's list whatever the tenant, adds every key
+another node configures, except a host this node configures itself by the
+same slug and name, whose slug may not be looked up here yet. So the step editor lists the host, and
 `allowed?/3`, `http?/3`, `written_routes?/3` and `reloadable?/3` answer as
 on its own node.
 
-A node answers for the tenant's host itself when it runs a pool of it for
-the tenant (`PluginHosts.here?/3`): its calls, checks and catalogue go to
-its own pool, waiting for a member to start when none runs, so a host of
-the tenant's another node runs under the same name is never taken for it.
-A node whose pool of the name is another tenant's forwards like a node
-without one. Any other
-node forwards with one `:erpc` call (`Cluster.forward/5`), within the
-call's deadline plus 1 second, to one of the nodes that configure the host
-and whose own pool belongs to the step's tenant (`Cluster.nodes/4`):
+A node answers for the tenant's host itself when it runs a pool of its
+key (`PluginHosts.here?/3`): its calls, checks and catalogue go to its own
+pool, waiting for a member to start when none runs. Any other node
+forwards with one `:erpc` call (`Cluster.forward/5`), within the call's
+deadline plus 1 second, to one of the nodes that configure the host's key
+(`Cluster.nodes/3`):
 those with a ready member first, in random order; then those that run
 none, in an order by a hash of host and node that every node shares, so
 that while no member is ready anywhere a burst of calls from the whole
@@ -265,19 +278,19 @@ and answers its refusal (`:no_ready_host`, a check's `:not_ready`) when
 the start takes longer; the extra second is only the hop. The calls
 forwarded, `PluginHosts.call/5` (and Try), which take the tenant as
 `:tenant_id`, `check/6`, `vocabulary/4`, `describe/6` and `catalogue/3`,
-run their `_here` variant there. That node checks its own pool's tenant
-again (`allowed_here?/3`) and refuses any other, `:not_allowed`. A node that cannot
+run their `_here` variant there, against that node's own pool of the
+key; a pool that has gone since answers as no host. A node that cannot
 be reached, or that fails the call, is logged and passed over for the
 next; one that does not answer in time ends it `:timeout`, since the
 call may have run. With no node that configures the host the caller gets
-`:no_ready_host` (a check or catalogue `:not_found`), with none whose host
-belongs to the tenant `:not_allowed`, and when every node tried failed it
+`:no_ready_host` (a check or catalogue `:not_found`), and when every
+node tried failed it
 `:remote_failed`; a step fails `unavailable` with that reason.
-`reload/3` reloads the tenant's host on every node that runs it for the
-tenant, this one too, never another tenant's host of the name, and answers with the first error or else this node's catalogue; a
+`reload/3` reloads the tenant's host on every node that runs its key,
+this one too, and answers with the first error or else this node's catalogue; a
 node running no member (`min: 0`) answers `:not_running`, which counts
 only when no node ran one.
-`status/2` is this node's members only.
+`status/3` is this node's members only.
 
 Over HTTP (`HttpCall.call/8`) a node without the host forwards the whole
 call to such a node whose host serves HTTP, which makes the outbound call,
@@ -453,15 +466,21 @@ them over in the SDK's failure `summary` key, which the runner puts on
 the failed step's summary, not on the error. The execution details show a
 trace one line per step.
 
+[[plugin-hosts-http]]
 === Over HTTP
 
 A host whose `protocol` is `:http1`, `:http2`, `:https1` or `:https2` is
 called over its HTTP channel instead (`PluginHosts.HttpCall`):
 `Pool.checkout/2` picks the member the same way, and the call is `POST
 /ops/<operation>` with the inputs as a JSON object to `http://` or
-`https://<host><suffix>:<port>`, the loopback port the member announced in
-its hello, under its kind's suffix: `.camel.internal` or
-`.command.internal`.
+`https://<host>.<tenant id><suffix>:<port>`, the loopback port the member
+announced in its hello, under its kind's suffix: `.camel.internal` or
+`.command.internal` (`PluginHosts.Endpoint.host_name/3`). The tenant's id
+is in the name because host names are per tenant: two tenants' `erp` are
+two upstreams, and the exchanges a call records name the tenant's host.
+`Endpoint` reads the key back from a name by its last label before the
+suffix (a host's name may hold dots, an id does not); a name without one
+names no host.
 
 Each plugin claims its suffix (`Plugin.Provisional.Upstream`), so the SSRF
 guard refuses those names to everyone else
@@ -621,8 +640,8 @@ A `vocabulary` frame (type 11, an empty object, `Host.vocabulary/2`,
 asks the host what the editor completes in a document, answered with a
 `reply` whose body is the host's vocabulary (the Camel host's
 `WrittenVocabulary`, <<camel-written-vocabulary>>); a host that takes no
-documents answers `not_accepted`, and a tenant the host does not belong
-to gets `:not_allowed`, since it names the host's beans and routes. The
+documents answers `not_accepted`; another tenant finds no such host,
+since it names the host's beans and routes. The
 member's `Host` process keeps the first answer for its process
 generation (`:vocabulary_cached`), so later editors get it without a
 frame and a restarted process is asked anew. The step editor reads it

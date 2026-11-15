@@ -37,7 +37,7 @@ defmodule AlterneraProxy.PluginHosts.Supervisor do
 
     children = [
       {Registry, keys: :unique, name: PluginHosts.registry(kind)},
-      # Pool members, under {:pool, name}, while they are ready.
+      # Pool members, under {:pool, key}, while they are ready.
       {Registry, keys: :duplicate, name: PluginHosts.pool_registry(kind)},
       # The nodes that configure each host, their ready members and
       # outages across the cluster, and what this node knows of hosts it
@@ -52,10 +52,10 @@ defmodule AlterneraProxy.PluginHosts.Supervisor do
     Supervisor.init(children, strategy: :rest_for_one)
   end
 
-  defp log_invalid(kind, entry) do
+  defp log_invalid(kind, {entry, problem}) do
     Logger.error(
-      "#{kind.host_label()} plugin host #{entry.name} not started: " <>
-        PluginHosts.problem(entry)
+      "#{kind.host_label()} plugin host #{Map.get(entry, :name)} not started: " <>
+        problem
     )
   end
 end

@@ -78,7 +78,7 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
 
       assert Enum.map(PluginHosts.hosts(Camel), & &1.name) == ["fine"]
 
-      assert [%{name: "typo"}, %{name: "nobody's"}, %{name: "shared"}] =
+      assert [{%{name: "typo"}, _}, {%{name: "nobody's"}, _}, {%{name: "shared"}, _}] =
                PluginHosts.invalid_hosts(Camel)
 
       assert PluginHosts.describe(Camel, "typo", "tenant-1") == nil
@@ -161,7 +161,7 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
         assert [[url, 200, recorded_wire]] = rows(ctx.tenant)
 
         assert url =~
-                 ~r{\A#{unquote(scheme)}://camel-protocol\.camel\.internal:\d+/ops/greet\z}
+                 ~r{\A#{unquote(scheme)}://camel-protocol\.[0-9a-f-]+\.camel\.internal:\d+/ops/greet\z}
 
         assert recorded_wire == unquote(wire)
       end
@@ -305,7 +305,7 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
 
   defp ready?(deadline) do
     cond do
-      match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-protocol")) ->
+      match?({:ok, [%{status: :ready}]}, CamelHostRun.status(Camel, "camel-protocol")) ->
         true
 
       System.monotonic_time(:millisecond) >= deadline ->

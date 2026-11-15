@@ -1,36 +1,35 @@
 defmodule AlterneraProxy.PluginHosts.Cluster do
   @moduledoc """
   A plugin host on some nodes of a cluster. A node runs the hosts its own
-  configuration lists (`PluginHosts`); no node is named anywhere. Two
-  `:pg` groups of its kind's scope (`scope/1`) say where a host is:
+  configuration lists (`PluginHosts`); no node is named anywhere. A host
+  is known by its key, `{tenant_id, name}` (`PluginHosts.key/2`): host
+  names are per tenant, so two tenants' hosts of one name are two hosts.
+  Three `:pg` groups of its kind's scope (`scope/1`) say where a host is:
 
-    * `{:host, name}`: the pool's manager joins it for as long as the pool
+    * `{:host, key}`: the pool's manager joins it for as long as the pool
       lives (`announce/3`), so the group is the nodes that configure the
       host, whether a member runs there or not (`min: 0`);
-    * `{:pool, name}`: each ready member joins it, and leaves when it stops
+    * `{:pool, key}`: each ready member joins it, and leaves when it stops
       being ready or dies, so the group is the cluster's ready members;
-    * `{:outage, name}`: the manager joins it while no member of its pool
+    * `{:outage, key}`: the manager joins it while no member of its pool
       can serve and none is on its way (`outage/4`).
 
   ## The directory
 
   This process monitors the scope. When a manager on another node joins
-  `{:host, name}`, it asks that node what the host is
-  (`PluginHosts.shared_entry/2`: name, protocol, its pool's tenant,
-  written-route rules, reload; never the entry's command, paths or credentials) and
-  writes the answer to an ETS table, by host name and node; when it leaves
-  (its pool stopped), the row goes. A node that does not answer is asked
-  again 2 seconds later. So reading what other nodes configure
-  (`entry/2`, `names/1`, `nodes/3`) is an ETS lookup in the caller, with no
-  call, and the table holds only hosts some other node configures now.
+  `{:host, key}`, it asks that node what the host is
+  (`PluginHosts.shared_entry/2`: name, protocol, tenant, written-route
+  rules, reload; never the entry's command, paths or credentials) and
+  writes the answer to an ETS table, by key and node; when it leaves (its
+  pool stopped), the row goes. A node that does not answer is asked again
+  2 seconds later. So reading what other nodes configure (`entry/2`,
+  `keys/1`, `nodes/3`) is an ETS lookup in the caller, with no call, and
+  the table holds only hosts some other node configures now.
 
-  Nodes may describe the same name differently, for two tenants each with
-  a host of that name. `entry/3` is the first node's by name whose host
-  belongs to the tenant, `entry/2` the first node's whatever the tenant
-  (for the installation-wide list, `PluginHosts.hosts/1`). `nodes/3` picks among the nodes whose own description
-  belongs to the tenant and, when asked, has the protocol wanted, and the
-  node that runs the call checks its own pool again
-  (`PluginHosts.call/5`).
+  Nodes may still describe one host differently (two configurations out
+  of step during a rollout): `entry/2` is the first node's by node name,
+  and `nodes/3` picks, when asked, among those whose description has the
+  protocol wanted.
 
   ## Forwarding
 
@@ -81,73 +80,71 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
   ## Members
 
   @doc """
-  Joins `pid`, the manager of a pool of host `name`, to `{:host, name}`:
+  Joins `pid`, the manager of a pool of host `key`, to `{:host, key}`:
   this node configures the host. It leaves the group when it dies. A no-op
   without the scope.
   """
-  @spec announce(atom() | nil, String.t(), pid()) :: :ok
-  def announce(nil, _name, _pid), do: :ok
+  @spec announce(atom() | nil, term(), pid()) :: :ok
+  def announce(nil, _key, _pid), do: :ok
 
-  def announce(scope, name, pid) do
-    if Process.whereis(scope), do: :pg.join(scope, {:host, name}, pid)
+  def announce(scope, key, pid) do
+    if Process.whereis(scope), do: :pg.join(scope, {:host, key}, pid)
     :ok
   end
 
   @doc """
-  Puts `pid`, the manager of a pool of host `name`, in `{:outage, name}`
+  Puts `pid`, the manager of a pool of host `key`, in `{:outage, key}`
   (`true`) or takes it out (`false`). A no-op without the scope.
   """
-  @spec outage(atom() | nil, String.t(), pid(), boolean()) :: :ok
-  def outage(nil, _name, _pid, _outage), do: :ok
+  @spec outage(atom() | nil, term(), pid(), boolean()) :: :ok
+  def outage(nil, _key, _pid, _outage), do: :ok
 
-  def outage(scope, name, pid, outage) do
+  def outage(scope, key, pid, outage) do
     cond do
       Process.whereis(scope) == nil -> :ok
-      outage -> :pg.join(scope, {:outage, name}, pid)
-      true -> :pg.leave(scope, {:outage, name}, pid)
+      outage -> :pg.join(scope, {:outage, key}, pid)
+      true -> :pg.leave(scope, {:outage, key}, pid)
     end
 
     :ok
   end
 
-  @doc "Joins `pid`, a ready member of host `name`, to its group; a no-op without the scope."
-  @spec join(atom() | nil, String.t(), pid()) :: :ok
-  def join(nil, _name, _pid), do: :ok
+  @doc "Joins `pid`, a ready member of host `key`, to its group; a no-op without the scope."
+  @spec join(atom() | nil, term(), pid()) :: :ok
+  def join(nil, _key, _pid), do: :ok
 
-  def join(scope, name, pid) do
-    if Process.whereis(scope), do: :pg.join(scope, {:pool, name}, pid)
+  def join(scope, key, pid) do
+    if Process.whereis(scope), do: :pg.join(scope, {:pool, key}, pid)
     :ok
   end
 
-  @doc "Takes `pid` out of host `name`'s group."
-  @spec leave(atom() | nil, String.t(), pid()) :: :ok
-  def leave(nil, _name, _pid), do: :ok
+  @doc "Takes `pid` out of host `key`'s group."
+  @spec leave(atom() | nil, term(), pid()) :: :ok
+  def leave(nil, _key, _pid), do: :ok
 
-  def leave(scope, name, pid) do
-    if Process.whereis(scope), do: :pg.leave(scope, {:pool, name}, pid)
+  def leave(scope, key, pid) do
+    if Process.whereis(scope), do: :pg.leave(scope, {:pool, key}, pid)
     :ok
   end
 
   ## Reading the directory
 
   @doc """
-  The other nodes that configure `kind`'s host `name`: those whose own
-  pool belongs to `tenant_id` (any, for nil) and, with `accept`, whose
-  entry it accepts. The nodes with a ready member come first, in random
-  order; then those that run none (they start one when called), in an
-  order by host and node that every node shares; then those in an outage,
-  in random order (see the moduledoc).
+  The other nodes that configure `kind`'s host `key`, those whose entry
+  `accept` accepts when given. The nodes with a ready member come first,
+  in random order; then those that run none (they start one when called),
+  in an order by host and node that every node shares; then those in an
+  outage, in random order (see the moduledoc).
   """
-  @spec nodes(module(), String.t(), String.t() | nil, (map() -> boolean()) | nil) :: [node()]
-  def nodes(kind, name, tenant_id \\ nil, accept \\ nil) do
-    configuring = kind |> members({:host, name}) |> MapSet.new(&node/1)
-    ready = kind |> members({:pool, name}) |> MapSet.new(&node/1)
-    outage = kind |> members({:outage, name}) |> MapSet.new(&node/1)
+  @spec nodes(module(), term(), (map() -> boolean()) | nil) :: [node()]
+  def nodes(kind, key, accept \\ nil) do
+    configuring = kind |> members({:host, key}) |> MapSet.new(&node/1)
+    ready = kind |> members({:pool, key}) |> MapSet.new(&node/1)
+    outage = kind |> members({:outage, key}) |> MapSet.new(&node/1)
 
     by_tier =
-      for {node, entry} <- described(kind, name),
+      for {node, entry} <- described(kind, key),
           MapSet.member?(configuring, node),
-          tenant_id == nil or allows?(entry, tenant_id),
           accept == nil or accept.(entry) do
         node
       end
@@ -160,7 +157,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
       end)
 
     Enum.shuffle(Map.get(by_tier, :ready, [])) ++
-      Enum.sort_by(Map.get(by_tier, :cold, []), &:erlang.phash2({name, &1})) ++
+      Enum.sort_by(Map.get(by_tier, :cold, []), &:erlang.phash2({key, &1})) ++
       Enum.shuffle(Map.get(by_tier, :outage, []))
   end
 
@@ -168,46 +165,30 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     if Process.whereis(scope(kind)), do: :pg.get_members(scope(kind), group), else: []
   end
 
-  @doc "Whether a node's description of its host says the host belongs to `tenant_id`."
-  @spec allows?(map(), String.t() | nil) :: boolean()
-  def allows?(%{tenant_id: id}, tenant_id) when is_binary(id), do: id == tenant_id
-  def allows?(_entry, _tenant_id), do: false
-
-  @doc "The names of `kind`'s hosts another node configures."
-  @spec names(module()) :: [String.t()]
-  def names(kind) do
+  @doc "The keys, `{tenant_id, name}`, of `kind`'s hosts another node configures."
+  @spec keys(module()) :: [{String.t(), String.t()}]
+  def keys(kind) do
     kind |> table() |> :ets.select([{{:"$1", :_}, [], [:"$1"]}]) |> Enum.sort()
   rescue
     ArgumentError -> []
   end
 
   @doc """
-  `kind`'s host `name` as the first other node by name describes it, or nil
+  `kind`'s host `key` as the first other node by name describes it, or nil
   when no other node configures it.
   """
-  @spec entry(module(), String.t()) :: map() | nil
-  def entry(kind, name) do
-    case described(kind, name) do
+  @spec entry(module(), term()) :: map() | nil
+  def entry(kind, key) do
+    case described(kind, key) do
       [] -> nil
       [{_node, first} | _] -> first
     end
   end
 
-  @doc """
-  The tenant's host `name` of `kind` as the first other node by name whose
-  host of that name belongs to the tenant describes it, or nil.
-  """
-  @spec entry(module(), String.t(), String.t()) :: map() | nil
-  def entry(kind, name, tenant_id) do
-    Enum.find_value(described(kind, name), fn {_node, entry} ->
-      if allows?(entry, tenant_id), do: entry
-    end)
-  end
-
   # Each node's own description, by node name.
-  defp described(kind, name) do
-    case :ets.lookup(table(kind), name) do
-      [{^name, by_node}] -> Enum.sort(by_node)
+  defp described(kind, key) do
+    case :ets.lookup(table(kind), key) do
+      [{^key, by_node}] -> Enum.sort(by_node)
       [] -> []
     end
   rescue
@@ -218,16 +199,17 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
 
   @doc """
   Runs `AlterneraProxy.PluginHosts.<fun>(args)`, or `module.fun(args)` when
-  `fun` is `{module, fun}`, on one of `nodes` (see `nodes/3`), within
+  `fun` is `{module, fun}`, on one of `nodes` (see `nodes/3`; `label`
+  names the host in the log), within
   `timeout_ms` plus a hop. `{:ok, result}`; `{:error, :no_ready_host}` when
   there is no node; `{:error, :timeout}` when the node did not answer in
   time; `{:error, :remote_failed}` when every node failed it (each logged).
   """
   @spec forward([node()], String.t(), atom() | {module(), atom()}, list(), non_neg_integer()) ::
           {:ok, term()} | {:error, :no_ready_host | :timeout | :remote_failed}
-  def forward(nodes, name, fun, args, timeout_ms) do
+  def forward(nodes, label, fun, args, timeout_ms) do
     {module, fun} = if is_tuple(fun), do: fun, else: {AlterneraProxy.PluginHosts, fun}
-    try_nodes(nodes, name, {module, fun, args}, timeout_ms + @hop_ms, :no_ready_host)
+    try_nodes(nodes, label, {module, fun, args}, timeout_ms + @hop_ms, :no_ready_host)
   end
 
   defp try_nodes([], _name, _mfa, _timeout, last), do: {:error, last}
@@ -260,42 +242,42 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     {ref, groups} = :pg.monitor_scope(scope(kind))
     state = %{kind: kind, ref: ref}
 
-    for({{:host, name}, pids} <- groups, pid <- pids, node(pid) != node(), do: {name, node(pid)})
+    for({{:host, key}, pids} <- groups, pid <- pids, node(pid) != node(), do: {key, node(pid)})
     |> Enum.uniq()
-    |> Enum.each(fn {name, node} -> send(self(), {:describe, name, node}) end)
+    |> Enum.each(fn {key, node} -> send(self(), {:describe, key, node}) end)
 
     {:ok, state}
   end
 
   @impl true
-  def handle_info({ref, :join, {:host, name}, pids}, %{ref: ref} = state) do
+  def handle_info({ref, :join, {:host, key}, pids}, %{ref: ref} = state) do
     for node <- Enum.uniq(Enum.map(pids, &node/1)),
         node != node(),
-        do: send(self(), {:describe, name, node})
+        do: send(self(), {:describe, key, node})
 
     {:noreply, state}
   end
 
-  def handle_info({ref, :leave, {:host, name}, pids}, %{ref: ref} = state) do
-    left = members(state.kind, {:host, name}) |> MapSet.new(&node/1)
+  def handle_info({ref, :leave, {:host, key}, pids}, %{ref: ref} = state) do
+    left = members(state.kind, {:host, key}) |> MapSet.new(&node/1)
 
     for node <- Enum.uniq(Enum.map(pids, &node/1)),
         not MapSet.member?(left, node),
-        do: forget(state.kind, name, node)
+        do: forget(state.kind, key, node)
 
     {:noreply, state}
   end
 
   # Ready members and outages come and go; `nodes/3` reads those groups
   # when asked.
-  def handle_info({ref, _join_or_leave, {tag, _name}, _pids}, %{ref: ref} = state)
+  def handle_info({ref, _join_or_leave, {tag, _key}, _pids}, %{ref: ref} = state)
       when tag in [:pool, :outage],
       do: {:noreply, state}
 
-  def handle_info({:describe, name, node}, state) do
+  def handle_info({:describe, key, node}, state) do
     # Still configured there: the join may be old by now.
-    if Enum.any?(members(state.kind, {:host, name}), &(node(&1) == node)),
-      do: describe(state.kind, name, node)
+    if Enum.any?(members(state.kind, {:host, key}), &(node(&1) == node)),
+      do: describe(state.kind, key, node)
 
     {:noreply, state}
   end
@@ -305,49 +287,52 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     {:noreply, state}
   end
 
-  defp describe(kind, name, node) do
+  defp describe(kind, key, node) do
     case :erpc.call(
            node,
            AlterneraProxy.PluginHosts,
            :shared_entry,
-           [kind, name],
+           [kind, key],
            @entry_timeout_ms
          ) do
       %{} = entry ->
-        put(kind, name, node, entry)
+        put(kind, key, node, entry)
 
       nil ->
         # Its pool is not registered yet, or is stopping.
-        Process.send_after(self(), {:describe, name, node}, @retry_ms)
+        Process.send_after(self(), {:describe, key, node}, @retry_ms)
     end
   catch
     class, reason ->
       Logger.warning(
-        "Plugin host #{name}: node #{node} did not say what the host is: " <>
+        "Plugin host #{label(key)}: node #{node} did not say what the host is: " <>
           Exception.format_banner(class, reason)
       )
 
-      Process.send_after(self(), {:describe, name, node}, @retry_ms)
+      Process.send_after(self(), {:describe, key, node}, @retry_ms)
   end
 
-  defp put(kind, name, node, entry) do
+  defp label({tenant_id, name}), do: "#{name} of tenant #{tenant_id}"
+  defp label(key), do: inspect(key)
+
+  defp put(kind, key, node, entry) do
     by_node =
-      case :ets.lookup(table(kind), name) do
-        [{^name, by_node}] -> by_node
+      case :ets.lookup(table(kind), key) do
+        [{^key, by_node}] -> by_node
         [] -> %{}
       end
 
-    :ets.insert(table(kind), {name, Map.put(by_node, node, entry)})
+    :ets.insert(table(kind), {key, Map.put(by_node, node, entry)})
   end
 
-  defp forget(kind, name, node) do
-    case :ets.lookup(table(kind), name) do
-      [{^name, by_node}] ->
+  defp forget(kind, key, node) do
+    case :ets.lookup(table(kind), key) do
+      [{^key, by_node}] ->
         by_node = Map.delete(by_node, node)
 
         if by_node == %{},
-          do: :ets.delete(table(kind), name),
-          else: :ets.insert(table(kind), {name, by_node})
+          do: :ets.delete(table(kind), key),
+          else: :ets.insert(table(kind), {key, by_node})
 
       [] ->
         true

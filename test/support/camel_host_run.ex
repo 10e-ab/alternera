@@ -39,6 +39,28 @@ defmodule AlterneraProxy.CamelHostRun do
     {pool, opts |> Keyword.put(:spec, spec) |> Keyword.put(:max_failures, 1)}
   end
 
+  @doc """
+  The key (`PluginHosts.key/2`) of this node's one pool of `kind`'s host
+  `name`, whatever its tenant, or nil: for a test that started the pool
+  and does not carry its tenant to where it waits for it.
+  """
+  def key(kind, name) do
+    case Registry.select(AlterneraProxy.PluginHosts.registry(kind), [
+           {{{:pool_sup, {:"$1", name}}, :_, :_}, [], [:"$1"]}
+         ]) do
+      [tenant_id] -> AlterneraProxy.PluginHosts.key(tenant_id, name)
+      [] -> nil
+    end
+  end
+
+  @doc "`PluginHosts.status/3` of this node's one pool of `kind`'s host `name` (`key/2`)."
+  def status(kind, name) do
+    case key(kind, name) do
+      {tenant_id, name} -> AlterneraProxy.PluginHosts.status(kind, name, tenant_id)
+      nil -> {:error, :not_found}
+    end
+  end
+
   @doc "Whether the tests run the native image."
   def native?, do: System.get_env("PLUGIN_HOST_NATIVE") == "1"
 

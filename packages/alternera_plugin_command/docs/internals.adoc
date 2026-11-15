@@ -6,7 +6,7 @@ of a command plugin host: a program in any language that speaks the
 protocol. It is a kind of plugin host (<<plugin-hosts>>): its hosts are
 `:alternera_plugin_command, :hosts`, its suffix `.command.internal`, and a
 host's command is its entry's `executable` and `args` as given, with `cd`,
-`env` and `log_path` (default `logs/plugin-host-command-<name>.log`).
+`env` and `log_path` (default `logs/plugin-host-command-<tenant slug>-<name>.log`).
 
 The step names the operation in `operation`, one of the names the host's
 hello lists. A host may declare each operation's inputs in its catalogue

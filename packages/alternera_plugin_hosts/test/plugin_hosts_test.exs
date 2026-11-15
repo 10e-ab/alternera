@@ -2,7 +2,7 @@ defmodule AlterneraProxy.PluginHostsTest do
   @moduledoc """
   Two kinds of plugin host keep their hosts apart: their own configuration,
   registries, supervisor and suffix, so each may have a host of the same
-  name (`cd packages/alternera_plugin_hosts && mix test`). The hosts
+  name; and within a kind, host names are per tenant (`cd packages/alternera_plugin_hosts && mix test`). The hosts
   themselves run in the Camel package's tests, against a built Camel host.
   """
   use ExUnit.Case, async: false
@@ -31,7 +31,11 @@ defmodule AlterneraProxy.PluginHostsTest do
     Application.put_env(:plugin_hosts_test_a, :hosts, [
       %{name: "erp", tenant: "t2", pool: %{min: 0}, log: "a.log"},
       %{name: "bad", protocol: :carrier_pigeon, tenant: "t2", log: "a.log"},
-      %{name: "old", tenants: :all, log: "a.log"}
+      %{name: "old", tenants: :all, log: "a.log"},
+      # Another tenant's host of the same name: a host of its own.
+      %{name: "erp", protocol: :msgpack, tenant: "t3", pool: %{min: 0}, log: "a3.log"},
+      # The same tenant's name again: a mistake, refused.
+      %{name: "erp", protocol: :http1, tenant: "t2", pool: %{min: 0}, log: "a.log"}
     ])
 
     Application.put_env(:plugin_hosts_test_b, :hosts, [
@@ -45,8 +49,13 @@ defmodule AlterneraProxy.PluginHostsTest do
   end
 
   test "each kind reads its own hosts and leaves out a protocol it cannot start" do
-    assert [%{name: "erp"}] = PluginHosts.hosts(KindA)
-    assert [%{name: "bad"}, %{name: "old"}] = PluginHosts.invalid_hosts(KindA)
+    assert [%{name: "erp", tenant: "t2"}, %{name: "erp", tenant: "t3"}] =
+             PluginHosts.hosts(KindA)
+
+    assert [{%{name: "bad"}, _}, {%{name: "old"}, _}, {%{name: "erp"}, again}] =
+             PluginHosts.invalid_hosts(KindA)
+
+    assert again == ~s(an earlier entry is host "erp" of tenant "t2" already)
     start_hosts()
 
     assert PluginHosts.protocol(KindA, "erp", "t2") == :frames
@@ -54,6 +63,7 @@ defmodule AlterneraProxy.PluginHostsTest do
     refute PluginHosts.http?(KindA, "erp", "t2")
     assert PluginHosts.http?(KindB, "erp", "t1")
     assert PluginHosts.protocol(KindB, "erp", "t2") == nil, "not t2's host"
+    assert PluginHosts.protocol(KindA, "erp", "t3") == :msgpack, "t3's own erp"
   end
 
   test "a host belongs to one tenant, named by its slug" do
@@ -64,6 +74,14 @@ defmodule AlterneraProxy.PluginHostsTest do
     assert PluginHosts.problem(%{name: "x", tenants: :all, tenant: "acme"}) =~ "`tenants` is gone"
   end
 
+  test "a host's name is one a step can name" do
+    assert PluginHosts.problem(%{name: "erp.v2_b-1", tenant: "t"}) == nil
+    assert PluginHosts.problem(%{tenant: "t"}) =~ "`name` nil is not a host's name"
+    assert PluginHosts.problem(%{name: "ERP", tenant: "t"}) =~ ~s(`name` "ERP" is not)
+    assert PluginHosts.problem(%{name: "-erp", tenant: "t"}) =~ "is not a host's name"
+    assert PluginHosts.problem(%{name: :erp, tenant: "t"}) =~ "is not a host's name"
+  end
+
   test "a host's pool is checked, its defaults filled in" do
     entry = %{name: "x", tenant: "t"}
     assert PluginHosts.problem(entry) == nil
@@ -72,20 +90,20 @@ defmodule AlterneraProxy.PluginHostsTest do
     assert PluginHosts.pool(%{pool: %{max: 2}}) ==
              %{min: 1, max: 2, idle_minutes: 10, grow_at: 8}
 
-    assert PluginHosts.problem(%{tenant: "t", pool: %{min: 3, max: 3, idle_minutes: 1}}) == nil
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{min: 3, max: 3, idle_minutes: 1}}) == nil
 
-    assert PluginHosts.problem(%{tenant: "t", size: 2}) =~ "`size` is gone"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{min: 0}}) == nil
-    assert PluginHosts.problem(%{tenant: "t", pool: %{min: -1}}) =~ "min -1"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{min: 0, max: 0}}) =~ "max 0"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{min: 3, max: 2}}) =~ "max 2"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{max: 65}}) =~ "max 65"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{idle_minutes: 0}}) =~ "idle_minutes 0"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{grow_at: 0}}) =~ "grow_at 0"
-    assert PluginHosts.problem(%{tenant: "t", pool: %{grow_at: 1}}) == nil
-    assert PluginHosts.problem(%{tenant: "t", pool: %{workers: 2}}) =~ "[:workers]"
-    assert PluginHosts.problem(%{tenant: "t", pool: 2}) =~ "not a map"
-    assert PluginHosts.problem(%{tenant: "t", protocol: :carrier_pigeon}) =~ "protocol"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", size: 2}) =~ "`size` is gone"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{min: 0}}) == nil
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{min: -1}}) =~ "min -1"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{min: 0, max: 0}}) =~ "max 0"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{min: 3, max: 2}}) =~ "max 2"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{max: 65}}) =~ "max 65"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{idle_minutes: 0}}) =~ "idle_minutes 0"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{grow_at: 0}}) =~ "grow_at 0"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{grow_at: 1}}) == nil
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: %{workers: 2}}) =~ "[:workers]"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", pool: 2}) =~ "not a map"
+    assert PluginHosts.problem(%{name: "x", tenant: "t", protocol: :carrier_pigeon}) =~ "protocol"
   end
 
   test "a pool refuses a min and max it cannot keep" do
@@ -103,28 +121,40 @@ defmodule AlterneraProxy.PluginHostsTest do
   test "a host belongs to its own tenant, in each kind" do
     start_hosts()
 
-    assert PluginHosts.tenant_id(KindA, "erp") == "t2"
+    assert PluginHosts.here?(KindA, "erp", "t2")
+    assert PluginHosts.here?(KindA, "erp", "t3")
+    refute PluginHosts.here?(KindA, "erp", "t1")
     assert PluginHosts.allowed?(KindA, "erp", "t2")
     refute PluginHosts.allowed?(KindA, "erp", nil)
     refute PluginHosts.allowed?(KindB, "erp", "t2")
+    assert PluginHosts.names_for(KindA, "t3") == ["erp"]
     assert PluginHosts.names_for(KindB, "t1") == ["erp"]
     assert PluginHosts.names_for(KindB, "t2") == []
-    assert %{tenant_id: "t1", remote?: true} = PluginHosts.shared_entry(KindB, "erp")
-    refute PluginHosts.local?(KindA, "old")
+
+    assert %{tenant_id: "t1", tenant: "t1", protocol: :https2, remote?: true} =
+             PluginHosts.shared_entry(KindB, PluginHosts.key("t1", "erp"))
+
+    assert %{tenant_id: "t3", protocol: :msgpack} =
+             PluginHosts.shared_entry(KindA, PluginHosts.key("t3", "erp"))
+
+    assert PluginHosts.shared_entry(KindB, PluginHosts.key("t2", "erp")) == nil
+    refute PluginHosts.here?(KindA, "old", "t2")
   end
 
-  test "a host's name in a call's URL carries its kind's suffix" do
-    assert Endpoint.host_name(KindA, "erp") == "erp.a.internal"
+  test "a host's name in a call's URL carries its tenant and its kind's suffix" do
+    assert Endpoint.host_name(KindA, "t2", "erp") == "erp.t2.a.internal"
 
-    assert Endpoint.url(KindB, "erp", 4100, "quote", "https") ==
-             "https://erp.b.internal:4100/ops/quote"
+    assert Endpoint.url(KindB, "t1", "erp", 4100, "quote", "https") ==
+             "https://erp.t1.b.internal:4100/ops/quote"
 
-    assert {:error, :not_listening} = Endpoint.dial(KindA, "erp.b.internal", 4100)
+    assert {:error, :not_listening} = Endpoint.dial(KindA, "erp.t1.b.internal", 4100)
   end
 
   test "the pool of a TLS host is told the name its certificate is for" do
     {_pool, opts} = PluginHosts.pool_child(KindB, hd(PluginHosts.hosts(KindB)), "t1")
-    assert opts[:spec].tls_host == "erp.b.internal"
+    assert opts[:spec].tls_host == "erp.t1.b.internal"
+    assert opts[:name] == PluginHosts.key("t1", "erp")
+    assert opts[:label] == "erp (t1)"
     assert opts[:registry] == PluginHosts.pool_registry(KindB)
   end
 

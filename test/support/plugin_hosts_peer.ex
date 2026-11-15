@@ -49,19 +49,19 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
     # A pool that starts no member (`min: 0`), as a pool whose members have
     # all stopped is to its callers. Its spec is read only when a member
     # starts.
+    key = PluginHosts.key(Keyword.fetch!(opts, :tenant_id), entry.name)
+
     spawn(fn ->
       {:ok, _} =
         Pool.start_link(
-          name: entry.name,
+          name: key,
           min: 0,
           max: 1,
           spec: %{},
           scope: if(Keyword.get(opts, :announce, false), do: Cluster.scope(Camel)),
           registry: PluginHosts.pool_registry(Camel),
           supervisor_name:
-            {:via, Registry,
-             {PluginHosts.registry(Camel), {:pool_sup, entry.name},
-              Keyword.fetch!(opts, :tenant_id)}}
+            {:via, Registry, {PluginHosts.registry(Camel), {:pool_sup, key}, entry}}
         )
 
       send(caller, :registered)
@@ -76,24 +76,24 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
   end
 
   @doc """
-  Puts a process of this node in the `{:pool, name}` group of the Camel
+  Puts a process of this node in the `{:pool, key}` group of the Camel
   scope, as a ready member joins it: other nodes then count this node as
-  one with a ready member of host `name`.
+  one with a ready member of host `key` (`PluginHosts.key/2`).
   """
-  def stand_in_ready(name) do
+  def stand_in_ready(key) do
     pid = spawn(fn -> Process.sleep(:infinity) end)
-    :ok = Cluster.join(Cluster.scope(Camel), name, pid)
+    :ok = Cluster.join(Cluster.scope(Camel), key, pid)
     pid
   end
 
   @doc """
-  Puts a process of this node in the `{:outage, name}` group of the Camel
+  Puts a process of this node in the `{:outage, key}` group of the Camel
   scope, as a manager whose members cannot start does: other nodes then
   forward to this node last. It leaves the group when it is killed.
   """
-  def stand_in_outage(name) do
+  def stand_in_outage(key) do
     pid = spawn(fn -> Process.sleep(:infinity) end)
-    :ok = Cluster.outage(Cluster.scope(Camel), name, pid, true)
+    :ok = Cluster.outage(Cluster.scope(Camel), key, pid, true)
     pid
   end
 end

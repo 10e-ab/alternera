@@ -124,40 +124,37 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
     forwarded? = is_map_key(context, :forwarded_from)
     tenant_id = Map.get(context, :tenant_id)
 
-    cond do
-      PluginHosts.local?(kind, name) and forwarded? and
-          not PluginHosts.allowed_here?(kind, name, tenant_id) ->
-        {{:error, "unavailable",
-          "plugin host #{name} is not available to this tenant on the node that runs it"}, [],
-         nil}
+    if PluginHosts.here?(kind, name, tenant_id) or forwarded? do
+      # A pool running no member starts one within the deadline
+      # (`Pool.checkout/2`); the call has what is left of it. A forwarded
+      # call whose pool has gone since finds no member.
+      checkout =
+        Pool.checkout(PluginHosts.key(tenant_id, name),
+          registry: PluginHosts.pool_registry(kind),
+          deadline_ms: deadline_ms
+        )
 
-      PluginHosts.here?(kind, name, tenant_id) or forwarded? ->
-        # A pool running no member starts one within the deadline
-        # (`Pool.checkout/2`); the call has what is left of it.
-        checkout =
-          Pool.checkout(name, registry: PluginHosts.pool_registry(kind), deadline_ms: deadline_ms)
+      left =
+        case checkout do
+          {:ok, %{left_ms: left}} -> left
+          {:error, _reason} -> deadline_ms
+        end
 
-        left =
-          case checkout do
-            {:ok, %{left_ms: left}} -> left
-            {:error, _reason} -> deadline_ms
-          end
-
-        call_member(checkout, {kind, name, op}, input, body, context, left, opts)
-
-      true ->
-        forward({kind, name, op}, input, body, context, deadline_ms, opts)
+      call_member(checkout, {kind, name, op}, input, body, context, left, opts)
+    else
+      forward({kind, name, op}, input, body, context, deadline_ms, opts)
     end
   end
 
-  # The call goes to a node whose host serves HTTP and lets the tenant
-  # call it; that node makes it, so it is recorded there. A spooled body
+  # The call goes to a node that runs the tenant's host serving HTTP; that
+  # node makes it, so it is recorded there. A spooled body
   # is a file on this node: it travels as its bytes, up to 8 MiB.
   defp forward({kind, name, op}, input, body, context, deadline_ms, opts) do
     tenant_id = Map.get(context, :tenant_id)
-    nodes = Cluster.nodes(kind, name, tenant_id, &(&1.protocol in @http_protocols))
+    key = PluginHosts.key(tenant_id, name)
+    nodes = Cluster.nodes(kind, key, &(&1.protocol in @http_protocols))
 
-    with {:ok, nodes} <- forward_nodes(nodes, kind, name),
+    with {:ok, nodes} <- forward_nodes(nodes, kind, key),
          {:ok, body} <- carried(body, name) do
       args = [kind, name, op, input, body, sent_context(context), deadline_ms, opts]
 
@@ -178,20 +175,17 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
     end
   end
 
-  defp forward_nodes([], kind, name) do
-    if Cluster.nodes(kind, name) == [] do
+  defp forward_nodes([], kind, {_tenant_id, name} = key) do
+    if Cluster.nodes(kind, key) == [] do
       unavailable(name)
     else
-      Logger.warning(
-        "Plugin host #{name}: no node that has it serves HTTP and lets the tenant call it"
-      )
+      Logger.warning("Plugin host #{name}: no node that runs it serves HTTP")
 
-      {{:error, "unavailable",
-        "plugin host #{name} is not available to this tenant over HTTP on any node"}, [], nil}
+      {{:error, "unavailable", "plugin host #{name} serves HTTP on no node"}, [], nil}
     end
   end
 
-  defp forward_nodes(nodes, _kind, _name), do: {:ok, nodes}
+  defp forward_nodes(nodes, _kind, _key), do: {:ok, nodes}
 
   # No node has the host serving HTTP, or none that has it could be reached.
   defp unavailable(name),
@@ -331,7 +325,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
         # The member is this node's, of the tenant's host.
         member = Map.put(member, :protocol, PluginHosts.protocol(kind, name, context[:tenant_id]))
 
-        {kind, name}
+        {kind, context[:tenant_id], name}
         |> request(op, {content, headers}, deadline_ms, member)
         |> exchange(context, deadline_ms, {kind, name, op, member})
 
@@ -340,10 +334,10 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
     end
   end
 
-  defp request({kind, name}, op, {content, headers}, deadline_ms, member) do
+  defp request({kind, tenant_id, name}, op, {content, headers}, deadline_ms, member) do
     %{
       method: "POST",
-      url: Endpoint.url(kind, name, member.port, op, scheme(member.protocol)),
+      url: Endpoint.url(kind, tenant_id, name, member.port, op, scheme(member.protocol)),
       headers: headers ++ [{"alternera-deadline-ms", Integer.to_string(deadline_ms)}],
       body: content
     }

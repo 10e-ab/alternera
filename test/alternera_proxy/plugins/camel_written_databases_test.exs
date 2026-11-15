@@ -88,7 +88,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenDatabasesTest do
     start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), "tenant-1"))
 
     assert wait_until(fn ->
-             match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-db"))
+             match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-db", "tenant-1"))
            end)
 
     on_exit(fn ->

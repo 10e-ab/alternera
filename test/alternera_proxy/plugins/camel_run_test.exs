@@ -270,11 +270,14 @@ defmodule AlterneraProxy.Plugins.CamelRunTest do
 
     assert now() - started < 1_500
 
-    {:ok, members} = PluginHosts.status(Camel, "camel-test")
+    {:ok, members} = PluginHosts.status(Camel, "camel-test", "tenant-1")
 
     assert wait_until(
              fn ->
-               Enum.all?(elem(PluginHosts.status(Camel, "camel-test"), 1), &(&1.in_flight == 0))
+               Enum.all?(
+                 elem(PluginHosts.status(Camel, "camel-test", "tenant-1"), 1),
+                 &(&1.in_flight == 0)
+               )
              end,
              3_000
            )

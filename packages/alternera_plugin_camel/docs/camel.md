@@ -19,9 +19,10 @@ Whoever runs the proxy configures the hosts: which routes each loads from
 disk, which connections (data sources and the like) it holds, and whether
 steps may write routes of their own for it. Every host belongs to one
 tenant, named in its configuration by the tenant's slug (shown on the
-tenant's Overview). Pick one under **Host**: only this tenant's hosts are
-offered, and a step that names a host of another tenant fails
-`unavailable` when it runs. In a cluster a host may run on some nodes
+tenant's Overview). Host names are the tenant's own: two tenants may each
+have an `erp`, and a step's host is always its own tenant's. Pick one
+under **Host**: only this tenant's hosts are offered, and a step that
+names a host this tenant does not have fails `unavailable` when it runs. In a cluster a host may run on some nodes
 only: a step on another node calls it there.
 
 The label beside the host says whether its calls are **Recorded**. A host

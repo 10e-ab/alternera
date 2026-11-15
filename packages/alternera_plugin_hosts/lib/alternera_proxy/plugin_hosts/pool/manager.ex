@@ -154,6 +154,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     state = %{
       pool_sup: Keyword.fetch!(opts, :pool_sup),
       name: Keyword.fetch!(opts, :name),
+      label: Keyword.fetch!(opts, :label),
       min: Keyword.fetch!(opts, :min),
       max: Keyword.fetch!(opts, :max),
       member: Keyword.fetch!(opts, :member),
@@ -179,7 +180,8 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       catalogue: nil
     }
 
-    {:ok, _owner} = Registry.register(state.registry, {:manager, state.name}, nil)
+    # The label is the value: what the pool's callers say in their logs.
+    {:ok, _owner} = Registry.register(state.registry, {:manager, state.name}, state.label)
     # This node configures the host, whether a member runs or not: other
     # nodes forward to it, and it starts one (`PluginHosts.Cluster`).
     :ok = Cluster.announce(state.scope, state.name, self())
@@ -284,7 +286,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
           cond do
             state.retiring == slot and reason in [:normal, :shutdown] ->
               Logger.info(
-                "Plugin host pool #{state.name}: member #{state.name}/#{slot} stopped (idle); " <>
+                "Plugin host pool #{state.label}: member #{state.label}/#{slot} stopped (idle); " <>
                   "#{map_size(state.slots)} running"
               )
 
@@ -323,7 +325,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
       {{from, _timer, since}, waiters} ->
         Logger.warning(
-          "Plugin host pool #{state.name}: a caller waited #{now() - since} ms for a member " <>
+          "Plugin host pool #{state.label}: a caller waited #{now() - since} ms for a member " <>
             "to be ready and gave up; #{map_size(state.slots)} running, none ready"
         )
 
@@ -358,7 +360,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
     if all_unavailable?(state) and state.waiters != %{} do
       Logger.warning(
-        "Plugin host pool #{state.name}: no member could start; " <>
+        "Plugin host pool #{state.label}: no member could start; " <>
           "#{map_size(state.waiters)} waiting caller(s) told it is unavailable"
       )
 
@@ -417,7 +419,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   # In an outage no member can serve and none is on its way: every one
   # that runs is :unavailable, or none runs and a start waits out the
   # backoff after a crash or a failed start. Other nodes then forward here
-  # only when no other node can take the call (`Cluster.nodes/4`). Members
+  # only when no other node can take the call (`Cluster.nodes/3`). Members
   # down between crashes in their own Host's backoff are not seen here:
   # the Host does not tell the manager of each crash.
   defp publish_outage(state) do
@@ -476,7 +478,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
     if state.warned_full_at == nil or now - state.warned_full_at >= @full_warning_ms do
       Logger.warning(
-        "Plugin host pool #{state.name}: every member has #{state.grow_at} or more calls " <>
+        "Plugin host pool #{state.label}: every member has #{state.grow_at} or more calls " <>
           "in flight and #{state.max} (max) run; not growing"
       )
 
@@ -530,7 +532,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
   defp retire(state, slot, pid, idle_ms) do
     Logger.info(
-      "Plugin host pool #{state.name}: stopping member #{state.name}/#{slot}, " <>
+      "Plugin host pool #{state.label}: stopping member #{state.label}/#{slot}, " <>
         "idle for #{div(idle_ms, 1000)} s; #{map_size(state.slots) - 1} will run"
     )
 
@@ -541,7 +543,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     # either way its :DOWN ends the retirement, so none other starts first.
     :exit, reason ->
       Logger.warning(
-        "Plugin host pool #{state.name}: member #{state.name}/#{slot} did not answer " <>
+        "Plugin host pool #{state.label}: member #{state.label}/#{slot} did not answer " <>
           "its retirement: #{inspect(reason)}"
       )
 
@@ -559,7 +561,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     delay = min(@retry_ms * Integer.pow(2, length(crashes) - 1), @retry_max_ms)
 
     Logger.error(
-      "Plugin host pool #{state.name}: member #{state.name}/#{slot} stopped: " <>
+      "Plugin host pool #{state.label}: member #{state.label}/#{slot} stopped: " <>
         "#{inspect(reason)}; #{length(crashes)} crash(es) in the last minute, " <>
         "next start in #{delay} ms"
     )
@@ -599,7 +601,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
         ref = Process.monitor(pid)
 
         Logger.info(
-          "Plugin host pool #{state.name}: started member #{state.name}/#{slot} " <>
+          "Plugin host pool #{state.label}: started member #{state.label}/#{slot} " <>
             "(#{why}); #{map_size(state.slots) + 1} running"
         )
 
@@ -613,7 +615,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
       {:error, reason} ->
         Logger.error(
-          "Plugin host pool #{state.name}: starting member #{state.name}/#{slot} failed: " <>
+          "Plugin host pool #{state.label}: starting member #{state.label}/#{slot} failed: " <>
             inspect(reason)
         )
 

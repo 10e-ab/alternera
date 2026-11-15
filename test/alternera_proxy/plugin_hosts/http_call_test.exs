@@ -59,7 +59,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
     assert wait_until(fn ->
              match?(
                {:ok, [%{http_port: p1}, %{http_port: p2}]} when is_integer(p1) and is_integer(p2),
-               PluginHosts.status(Camel, "camel-http")
+               CamelHostRun.status(Camel, "camel-http")
              )
            end)
 
@@ -170,7 +170,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
 
     assert [row] = rows(ctx.tenant, "greet")
     assert row.id == exchange_id
-    assert row.url =~ ~r{\Ahttp://camel-http\.camel\.internal:\d+/ops/greet\z}
+    assert row.url =~ ~r{\Ahttp://camel-http\.[0-9a-f-]+\.camel\.internal:\d+/ops/greet\z}
     assert row.status == 200
     assert row.parent == request.id
     assert row.protocol == "HTTP/2"
@@ -237,17 +237,28 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   end
 
   test "an Camel dial reaches loopback only on a port a ready member announced" do
-    {:ok, members} = PluginHosts.status(Camel, "camel-http")
+    {:ok, members} = CamelHostRun.status(Camel, "camel-http")
     ports = Enum.map(members, & &1.http_port)
     port = hd(ports)
     # The members' ports are often adjacent: one neither listens on.
     unused = Enum.find(1024..65_535, &(&1 not in ports))
     dial = &SsrfProtection.resolve_upstream(&1, &2, :reserved, [])
+    {tenant_id, _name} = CamelHostRun.key(Camel, "camel-http")
 
-    assert dial.(Endpoint.host_name(Camel, "camel-http"), port) == {:ok, [{127, 0, 0, 1}]}
+    assert dial.(Endpoint.host_name(Camel, tenant_id, "camel-http"), port) ==
+             {:ok, [{127, 0, 0, 1}]}
 
-    assert dial.(Endpoint.host_name(Camel, "camel-http"), unused) == {:error, :not_listening}
-    assert dial.(Endpoint.host_name(Camel, "no-such-host"), port) == {:error, :not_listening}
+    assert dial.(Endpoint.host_name(Camel, tenant_id, "camel-http"), unused) ==
+             {:error, :not_listening}
+
+    assert dial.(Endpoint.host_name(Camel, tenant_id, "no-such-host"), port) ==
+             {:error, :not_listening}
+
+    # The host's name is per tenant: another tenant's, or none, names no host.
+    assert dial.(Endpoint.host_name(Camel, Ecto.UUID.generate(), "camel-http"), port) ==
+             {:error, :not_listening}
+
+    assert dial.("camel-http.camel.internal", port) == {:error, :not_listening}
     assert dial.(".camel.internal", port) == {:error, :not_listening}
   end
 
@@ -364,8 +375,9 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   end
 
   test "only an Camel call dials a plugin host" do
-    {:ok, [%{http_port: port} | _]} = PluginHosts.status(Camel, "camel-http")
-    name = Endpoint.host_name(Camel, "camel-http")
+    {:ok, [%{http_port: port} | _]} = CamelHostRun.status(Camel, "camel-http")
+    {tenant_id, _name} = CamelHostRun.key(Camel, "camel-http")
+    name = Endpoint.host_name(Camel, tenant_id, "camel-http")
 
     assert SsrfProtection.resolve_connection(name, port) == {:error, :reserved_upstream_name}
 
@@ -391,7 +403,11 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   test "a killed caller does not stay counted on its member", _ctx do
     caller =
       spawn(fn ->
-        {:ok, _member} = Pool.checkout("camel-http", registry: PluginHosts.pool_registry(Camel))
+        {:ok, _member} =
+          Pool.checkout(CamelHostRun.key(Camel, "camel-http"),
+            registry: PluginHosts.pool_registry(Camel)
+          )
+
         Process.sleep(:infinity)
       end)
 
@@ -401,12 +417,12 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   end
 
   defp in_flight do
-    {:ok, members} = PluginHosts.status(Camel, "camel-http")
+    {:ok, members} = CamelHostRun.status(Camel, "camel-http")
     members |> Enum.map(& &1.in_flight) |> Enum.sum()
   end
 
   test "a request without the member's token is refused by the host" do
-    {:ok, [%{http_port: port} | _]} = PluginHosts.status(Camel, "camel-http")
+    {:ok, [%{http_port: port} | _]} = CamelHostRun.status(Camel, "camel-http")
     {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
 
     :ok =
@@ -439,7 +455,10 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
   # A step cannot save such an input (`PluginHosts.Step.reserved_input?/2`);
   # the host refuses it too, as the last word on what becomes a header.
   test "the host refuses an input that names a Camel control header" do
-    {:ok, member} = Pool.checkout("camel-http", registry: PluginHosts.pool_registry(Camel))
+    {:ok, member} =
+      Pool.checkout(CamelHostRun.key(Camel, "camel-http"),
+        registry: PluginHosts.pool_registry(Camel)
+      )
 
     try do
       for name <- ["CamelSqlQuery", "camelHttpUri", "org.apache.camel.Foo"] do

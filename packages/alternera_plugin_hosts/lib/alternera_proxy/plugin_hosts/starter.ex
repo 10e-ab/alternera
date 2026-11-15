@@ -50,15 +50,18 @@ defmodule AlterneraProxy.PluginHosts.Starter do
   def start_link(kind),
     do: GenServer.start_link(__MODULE__, kind, name: Module.concat(kind, HostStarter))
 
-  @doc "The names of `kind`'s configured hosts whose tenant is not looked up yet."
-  @spec waiting(module()) :: [String.t()]
+  @doc """
+  `kind`'s configured hosts whose tenant is not looked up yet, each as
+  `{tenant slug, name}`.
+  """
+  @spec waiting(module()) :: [{String.t(), String.t()}]
   def waiting(kind), do: GenServer.call(Module.concat(kind, HostStarter), :waiting)
 
   @impl true
   def init(kind) do
     waiting =
       Map.new(PluginHosts.configured(kind), fn entry ->
-        {entry.name, %{entry: entry, retry_ms: @first_retry_ms, last: nil}}
+        {{entry.tenant, entry.name}, %{entry: entry, retry_ms: @first_retry_ms, last: nil}}
       end)
 
     {:ok, %{kind: kind, waiting: waiting, lookups: %{}}, {:continue, :start}}
@@ -70,12 +73,12 @@ defmodule AlterneraProxy.PluginHosts.Starter do
   end
 
   @impl true
-  def handle_info({:start, name}, state), do: {:noreply, look_up(name, state)}
+  def handle_info({:start, id}, state), do: {:noreply, look_up(id, state)}
 
   # A lookup ends by exiting with its answer; any other exit is its failure.
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{lookups: lookups} = state)
       when is_map_key(lookups, ref) do
-    {name, lookups} = Map.pop(lookups, ref)
+    {id, lookups} = Map.pop(lookups, ref)
 
     answer =
       case reason do
@@ -83,7 +86,7 @@ defmodule AlterneraProxy.PluginHosts.Starter do
         other -> {:error, {:lookup_crashed, other}}
       end
 
-    {:noreply, answered(name, answer, %{state | lookups: lookups})}
+    {:noreply, answered(id, answer, %{state | lookups: lookups})}
   end
 
   def handle_info(other, state) do
@@ -98,31 +101,29 @@ defmodule AlterneraProxy.PluginHosts.Starter do
   # The lookup reads the application's tenants, which may be slow: it runs
   # in a process of its own, so `waiting/1` and the other entries never wait
   # behind it. Unlinked: a lookup that crashes is that entry's failure.
-  defp look_up(name, state) do
-    %{entry: %{tenant: slug}} = Map.fetch!(state.waiting, name)
-
+  defp look_up({slug, _name} = id, state) do
     {_pid, ref} =
       spawn_monitor(fn -> exit({:looked_up, PluginHost.tenant_id_for_slug(slug)}) end)
 
-    %{state | lookups: Map.put(state.lookups, ref, name)}
+    %{state | lookups: Map.put(state.lookups, ref, id)}
   end
 
-  defp answered(name, answer, %{kind: kind} = state) do
-    %{entry: entry} = waiting = Map.fetch!(state.waiting, name)
+  defp answered(id, answer, %{kind: kind} = state) do
+    %{entry: entry} = waiting = Map.fetch!(state.waiting, id)
 
     with {:ok, tenant_id} <- answer,
          :ok <- start_pool(kind, entry, tenant_id) do
       if waiting.last != nil,
         do:
           Logger.info(
-            "#{kind.host_label()} plugin host #{name}: tenant #{entry.tenant} found, starting"
+            "#{kind.host_label()} plugin host #{entry.name}: tenant #{entry.tenant} found, starting"
           )
 
-      %{state | waiting: Map.delete(state.waiting, name)}
+      %{state | waiting: Map.delete(state.waiting, id)}
     else
       {:error, reason} ->
         log_waiting(kind, entry, reason, waiting)
-        Process.send_after(self(), {:start, name}, waiting.retry_ms)
+        Process.send_after(self(), {:start, id}, waiting.retry_ms)
 
         waiting = %{
           waiting
@@ -130,7 +131,7 @@ defmodule AlterneraProxy.PluginHosts.Starter do
             last: reason
         }
 
-        %{state | waiting: Map.put(state.waiting, name, waiting)}
+        %{state | waiting: Map.put(state.waiting, id, waiting)}
     end
   end
 

@@ -85,7 +85,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
     start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), tenant.id))
 
     assert wait_until(fn ->
-             match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-beans"))
+             match?({:ok, [%{status: :ready}]}, CamelHostRun.status(Camel, "camel-beans"))
            end)
 
     on_exit(fn ->
@@ -94,7 +94,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
         else: Application.delete_env(:alternera_plugin_camel, :hosts)
     end)
 
-    log_path = Path.join("logs", "plugin-host-camel-camel-beans-1.log")
+    log_path = Path.join("logs", "plugin-host-camel-#{tenant.slug}-camel-beans-1.log")
     {:ok, tenant: tenant, log: {log_path, log_size(log_path)}}
   end
 

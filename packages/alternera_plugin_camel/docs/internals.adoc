@@ -10,7 +10,7 @@ and `Plugins.Camel.HostSpec.spec/1` builds a host's command from the
 entry's `root` (default the package's `plugin_host`), `routes`,
 `properties`, `native`, `java`, `jvm_args`, `env`, `debug_ops`,
 `classpath`, `reload` (`:watch` adds `--watch`) and `log_path` (default
-`logs/plugin-host-camel-<name>.log`).
+`logs/plugin-host-camel-<tenant slug>-<name>.log`).
 
 A host entry's `pool` (<<plugin-hosts>>) sets how many of these JVMs, or
 native processes, run: each member is a host process of its own, with its

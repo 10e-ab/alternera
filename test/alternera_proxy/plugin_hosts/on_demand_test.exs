@@ -58,7 +58,7 @@ defmodule AlterneraProxy.PluginHosts.OnDemandTest do
     :ok
   end
 
-  defp running, do: elem(PluginHosts.pool_status(Camel, @name), 1).running
+  defp running, do: elem(PluginHosts.pool_status(Camel, @name, "tenant-1"), 1).running
 
   defp wait_until(fun, timeout \\ 10_000), do: wait_until(fun, now() + timeout, :deadline)
 
@@ -80,7 +80,7 @@ defmodule AlterneraProxy.PluginHosts.OnDemandTest do
 
   test "nothing runs until the catalogue is read; after an idle stop it answers the last one" do
     assert running() == 0
-    assert {:ok, []} = PluginHosts.status(Camel, @name)
+    assert {:ok, []} = PluginHosts.status(Camel, @name, "tenant-1")
     assert {:error, :not_running} = PluginHosts.reload(Camel, @name, "tenant-1")
     assert running() == 0
 
@@ -119,7 +119,9 @@ defmodule AlterneraProxy.PluginHosts.OnDemandTest do
     assert {:error, :not_ready} =
              PluginHosts.check(Camel, @name, "tenant-1", "- route: {}", nil, deadline_ms: 50)
 
-    [{pool, _value}] = Registry.lookup(PluginHosts.registry(Camel), {:pool_sup, @name})
+    [{pool, _value}] =
+      Registry.lookup(PluginHosts.registry(Camel), {:pool_sup, {"tenant-1", @name}})
+
     assert wait_until(fn -> match?([%{status: :ready}], Pool.status(pool)) end, 30_000)
   end
 end

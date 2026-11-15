@@ -744,7 +744,9 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
         routes: ["file:" <> routes <> "/*.yaml"],
         log_path: Path.join(ctx.tmp_dir, "host.log"),
         tenant: ctx.tenant.slug,
-        reload: true,
+        # A running host keeps the entry it started with: a test of
+        # another `reload` tags it (`@tag reload: …`).
+        reload: Map.get(ctx, :reload, true),
         written_routes: %{components: ["log"]}
       }
 
@@ -791,15 +793,14 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       assert has_element?(view, "##{@card}-operation option[value='fresh']")
     end
 
+    @tag reload: :watch
     test "a host that reloads on its own says so, and its route list follows without Reload", %{
       conn: conn,
       tenant: tenant,
-      routes: routes,
-      entry: entry
+      routes: routes
     } do
-      # As `reload: :watch` configures it; the reload below stands in for
-      # the host's own, which a file change starts.
-      configure_hosts([Map.put(entry, :reload, :watch)])
+      # The reload below stands in for the host's own, which a file change
+      # starts.
       pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
@@ -823,12 +824,8 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       assert has_element?(view, "##{@card}-operation option[value='watched']")
     end
 
+    @tag reload: false
     test "a host whose reload is off is not reloaded", ctx do
-      # The running host's entry, its reload off.
-      Application.put_env(:alternera_plugin_camel, :hosts, [
-        %{name: "erp", tenant: ctx.tenant.slug}
-      ])
-
       assert {:error, :not_reloadable} = PluginHosts.reload(Camel, "erp", ctx.tenant.id)
     end
 
@@ -1233,7 +1230,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
 
     defp ready?(deadline) do
       cond do
-        match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "erp")) ->
+        match?({:ok, [%{status: :ready}]}, CamelHostRun.status(Camel, "erp")) ->
           true
 
         System.monotonic_time(:millisecond) >= deadline ->

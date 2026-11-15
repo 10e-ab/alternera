@@ -72,7 +72,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenValuesTest do
     start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), tenant.id))
 
     assert wait_until(fn ->
-             match?({:ok, [%{status: :ready}]}, PluginHosts.status(Camel, "camel-values"))
+             match?({:ok, [%{status: :ready}]}, CamelHostRun.status(Camel, "camel-values"))
            end)
 
     on_exit(fn ->
@@ -83,7 +83,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenValuesTest do
 
     # The member's log (`PluginHosts.default_log_path/2`, with its index),
     # read from where it stood when the test began.
-    log_path = Path.join("logs", "plugin-host-camel-camel-values-1.log")
+    log_path = Path.join("logs", "plugin-host-camel-#{tenant.slug}-camel-values-1.log")
     {:ok, tenant: tenant, log: {log_path, log_size(log_path)}}
   end
 

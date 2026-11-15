@@ -34,14 +34,14 @@ defmodule AlterneraProxy.PluginHosts do
   `PluginHosts.Pool.Manager`). It also goes past `min` for a rolling
   restart of a lone member (`Pool.rolling_restart/2`) and, at `min: 0`,
   for the one member a caller waits for. A member beyond `min` with no call for
-  `idle_minutes` is drained and stopped (`Pool.Manager`); `pool_status/2`
+  `idle_minutes` is drained and stopped (`Pool.Manager`); `pool_status/3`
   shows how many run and how long each has been idle. With `min: 0` the
   host runs nothing until it is needed: a call, a check, a vocabulary or
   a describe starts a member and waits for it within its deadline
   ("Starting on demand" in `PluginHosts.Pool`), and the last member stops
   after `idle_minutes` without a call. A catalogue starts one only before
   any member was ever ready; after that it answers the last one.
-  `status/2`, `pool_status/2` and a reload start none. A start on demand
+  `status/3`, `pool_status/3` and a reload start none. A start on demand
   comes out of the caller's deadline: a step's call has what is left of
   the step's time (5 s when the runner gives none), Try 15 s, a check, a
   vocabulary or a catalogue 5 s, a describe 11 s. How long a JVM with a
@@ -65,11 +65,13 @@ defmodule AlterneraProxy.PluginHosts do
   | `:https2` | HTTP/2 over TLS on a loopback port | yes |
 
   An entry with another value is logged at boot and is no host at all:
-  `configured/1` leaves it out (`problem/1`). `tenant` is the slug of the
-  tenant whose steps call the host (`Accounts.Tenant`'s `slug`, which only
-  a super admin changes); a call from any other tenant is refused before
-  it leaves the proxy. An entry without one, or with the `tenants` list
-  of before, is likewise no host at all. The slug is looked up when the
+  `configured/1` leaves it out (`invalid_hosts/1`). `tenant` is the slug
+  of the tenant whose steps call the host (`Accounts.Tenant`'s `slug`,
+  which only a super admin changes). Host names are per tenant: a step's
+  `host: "erp"` is its own tenant's `erp`, two tenants may each have one,
+  and no tenant reaches another's. An entry without a `tenant`, with the
+  `tenants` list of before, or with the name and tenant of an earlier
+  entry is likewise no host at all. The slug is looked up when the
   host starts (`PluginHosts.Starter`), not at every call: the pool starts
   once it names a tenant, and an entry whose slug names none is logged and
   looked up again, so creating the tenant, or giving it that slug, brings
@@ -88,21 +90,22 @@ defmodule AlterneraProxy.PluginHosts do
   (`c:PluginHosts.Kind.definitions?/0`, Camel): its value is the kind's
   rules for what a document may hold (`written_routes?/3`).
 
+  Every running host is known by its key, `{tenant_id, name}` (`key/2`):
+  its pool's registrations, its `:pg` groups, its HTTP channel's name
+  (`PluginHosts.Endpoint`) and every lookup go by it.
+
   ## A cluster
 
   Each node starts the hosts its own environment lists (`configured/1`).
   A host another node configures is a host here too (`hosts/1`,
   `host/3`), as that node describes it (`shared_entry/2`), whether a
   member runs there or not (`min: 0`). A call, a check, a catalogue or a
-  reload of it goes to a node whose pool belongs to the tenant
+  reload of it goes to a node that runs the tenant's host of that name
   (`PluginHosts.Cluster`), one with a ready member first, else one that
-  runs none and starts one within the call's deadline. Every lookup takes
-  the tenant (`here?/3`, `host/3`): a node that runs the tenant's host
-  calls only its own pool, so the tenant's host another node runs under
-  the same name is never taken for it, and a node whose pool of the name
-  is another tenant's forwards like one without it. The node that runs a
-  forwarded call or check refuses it, `:not_allowed`, when its own pool
-  does not belong to the tenant. `status/2` is this node's members only.
+  runs none and starts one within the call's deadline. A node that runs
+  the tenant's host calls only its own pool (`here?/3`); the node a call
+  is forwarded to answers it from its own pool of that key, or not at
+  all. `status/3` is this node's members only.
   """
 
   require Logger
@@ -127,114 +130,139 @@ defmodule AlterneraProxy.PluginHosts do
   }
 
   @doc """
-  The registry of `kind`'s pools, by `{:pool_sup, name}`, each with the id
-  of the tenant it belongs to as its value.
+  The registry of `kind`'s pools, by `{:pool_sup, key}` (`key/2`), each
+  with its host entry as its value.
   """
   @spec registry(module()) :: module()
   def registry(kind), do: Module.concat(kind, HostRegistry)
 
-  @doc "The registry `kind`'s ready pool members join, by `{:pool, name}`."
+  @doc "The registry `kind`'s ready pool members join, by `{:pool, key}`."
   @spec pool_registry(module()) :: module()
   def pool_registry(kind), do: Module.concat(kind, HostPoolRegistry)
 
+  @doc """
+  The key of the tenant's host `name`: what its pool registers, its
+  `:pg` groups and its HTTP channel go by.
+  """
+  @spec key(String.t() | nil, String.t()) :: {String.t() | nil, String.t()}
+  def key(tenant_id, name), do: {tenant_id, name}
+
   @doc "`kind`'s hosts this node's application environment configures, that can start."
   @spec configured(module()) :: [map()]
-  def configured(kind), do: Enum.filter(entries(kind), &(problem(&1) == nil))
+  def configured(kind), do: for({entry, nil} <- checked(kind), do: entry)
 
   @doc """
   `kind`'s hosts in the installation as this node sees them, whichever
   tenant they belong to: those it configures, and those only another node
-  configures, as that node describes them (`shared_entry/2`). What a
-  tenant may call is `names_for/2`.
+  configures, as that node describes them (`shared_entry/2`), each host
+  once: a host this node configures is its own entry, whether its slug is
+  looked up here yet or not. What a tenant may call is `names_for/2`.
   """
   @spec hosts(module()) :: [map()]
   def hosts(kind) do
     here = configured(kind)
-    names = MapSet.new(here, & &1.name)
+    configured = MapSet.new(here, &{&1.tenant, &1.name})
 
     there =
-      for name <- Cluster.names(kind),
-          not MapSet.member?(names, name),
-          entry = Cluster.entry(kind, name),
+      for {tenant_id, name} = key <- Cluster.keys(kind),
+          not here?(kind, name, tenant_id),
+          entry = Cluster.entry(kind, key),
           entry != nil,
+          not MapSet.member?(configured, {entry.tenant, entry.name}),
           do: entry
 
     here ++ there
   end
 
-  @doc "`kind`'s configured entries `configured/1` leaves out."
-  @spec invalid_hosts(module()) :: [map()]
-  def invalid_hosts(kind), do: Enum.reject(entries(kind), &(problem(&1) == nil))
+  @doc """
+  `kind`'s configured entries `configured/1` leaves out, each with why:
+  `{entry, problem}` (`problem/1`, or a second entry for one tenant and
+  name).
+  """
+  @spec invalid_hosts(module()) :: [{map(), String.t()}]
+  def invalid_hosts(kind),
+    do: for({entry, problem} when is_binary(problem) <- checked(kind), do: {entry, problem})
 
-  defp entries(kind), do: Application.get_env(kind.hosts_app(), :hosts, [])
+  # Each entry with its problem, or nil: the first entry of a tenant and
+  # name is the host, a later one a mistake.
+  defp checked(kind) do
+    kind.hosts_app()
+    |> Application.get_env(:hosts, [])
+    |> Enum.map_reduce(MapSet.new(), fn entry, seen ->
+      pair = {Map.get(entry, :tenant), Map.get(entry, :name)}
+
+      case problem(entry) do
+        nil ->
+          if MapSet.member?(seen, pair),
+            do: {{entry, duplicate(entry)}, seen},
+            else: {{entry, nil}, MapSet.put(seen, pair)}
+
+        problem ->
+          {{entry, problem}, seen}
+      end
+    end)
+    |> elem(0)
+  end
+
+  defp duplicate(entry) do
+    "an earlier entry is host #{inspect(Map.get(entry, :name))} of tenant " <>
+      "#{inspect(entry.tenant)} already"
+  end
 
   @doc """
   The tenant's host `name` of `kind`: this node's entry when this node runs
-  that host for the tenant (`here?/3`), else the first other node's
-  description, by node name, of a host of that name that belongs to the
-  tenant (`shared_entry/2`), or nil. Two tenants may each have a host of
-  one name, on different nodes; each sees only its own.
+  it (`here?/3`), else the first other node's description of it, by node
+  name (`shared_entry/2`), or nil. Two tenants may each have a host of one
+  name; each sees only its own.
   """
   @spec host(module(), String.t(), String.t() | nil) :: map() | nil
   def host(_kind, _name, nil), do: nil
 
   def host(kind, name, tenant_id) do
-    if here?(kind, name, tenant_id),
-      do: Enum.find(configured(kind), &(&1.name == name)),
-      else: Cluster.entry(kind, name, tenant_id)
-  end
+    key = key(tenant_id, name)
 
-  @doc """
-  What this node tells another of `kind`'s host `name` when it runs it:
-  the `name`, `protocol`, `written_routes` and `reload` of its entry,
-  defaults filled in, and the `tenant_id` its pool belongs to; never its
-  command, paths or credentials. Nil when this node has no such pool.
-  """
-  @spec shared_entry(module(), String.t()) :: map() | nil
-  def shared_entry(kind, name) do
-    with tenant_id when is_binary(tenant_id) <- tenant_id(kind, name),
-         %{} = entry <- Enum.find(configured(kind), &(&1.name == name)) do
-      # Every key, defaults filled in, so the other node reads them as here.
-      %{
-        name: name,
-        protocol: Map.get(entry, :protocol, :frames),
-        tenant_id: tenant_id,
-        written_routes: Map.get(entry, :written_routes),
-        reload: Map.get(entry, :reload, false),
-        remote?: true
-      }
-    else
-      _none -> nil
-    end
-  end
-
-  @doc "Whether this node runs a pool of `kind`'s host `name`."
-  @spec local?(module(), String.t()) :: boolean()
-  def local?(kind, name), do: Registry.lookup(registry(kind), {:pool_sup, name}) != []
-
-  @doc """
-  The id of the tenant this node's pool of `kind`'s host `name` belongs to,
-  or nil when this node runs no pool of it (its tenant's slug not looked
-  up yet, or naming no tenant).
-  """
-  @spec tenant_id(module(), String.t()) :: String.t() | nil
-  def tenant_id(kind, name) do
-    case Registry.lookup(registry(kind), {:pool_sup, name}) do
-      [{_pool, tenant_id}] -> tenant_id
-      [] -> nil
+    case Registry.lookup(registry(kind), {:pool_sup, key}) do
+      [{_pool, entry}] -> entry
+      [] -> Cluster.entry(kind, key)
     end
   end
 
   @doc """
-  Whether this node answers for the tenant's host `name` of `kind` itself:
-  it runs a pool of that name that belongs to the tenant (`tenant_id/2`).
-  Such a node never forwards the tenant's requests of it to another node,
-  so another tenant's host of the same name is never taken for it; any
-  other node forwards to one whose host belongs to the tenant.
+  What this node tells another of `kind`'s host `key` (`key/2`) when it
+  runs it: the `name`, `tenant` (the slug), `protocol`, `written_routes`
+  and `reload` of its entry, defaults filled in, and the `tenant_id`; never
+  its command, paths or credentials. Nil when this node has no such pool.
+  """
+  @spec shared_entry(module(), {String.t(), String.t()}) :: map() | nil
+  def shared_entry(kind, {tenant_id, name} = key) do
+    case Registry.lookup(registry(kind), {:pool_sup, key}) do
+      [{_pool, entry}] ->
+        # Every key, defaults filled in, so the other node reads them as here.
+        %{
+          name: name,
+          tenant: entry.tenant,
+          protocol: Map.get(entry, :protocol, :frames),
+          tenant_id: tenant_id,
+          written_routes: Map.get(entry, :written_routes),
+          reload: Map.get(entry, :reload, false),
+          remote?: true
+        }
+
+      [] ->
+        nil
+    end
+  end
+
+  @doc """
+  Whether this node runs the tenant's host `name` of `kind`: a pool of its
+  key (`key/2`). Such a node never forwards the tenant's requests of it to
+  another node; any other forwards to one that runs it.
   """
   @spec here?(module(), String.t(), String.t() | nil) :: boolean()
   def here?(_kind, _name, nil), do: false
-  def here?(kind, name, tenant_id), do: tenant_id(kind, name) == tenant_id
+
+  def here?(kind, name, tenant_id),
+    do: Registry.lookup(registry(kind), {:pool_sup, key(tenant_id, name)}) != []
 
   @doc "Whether `name` can be a host's name (what a step's `host` setting holds)."
   def name?(name), do: is_binary(name) and Regex.match?(@name, name)
@@ -249,6 +277,12 @@ defmodule AlterneraProxy.PluginHosts do
   @spec problem(map()) :: String.t() | nil
   def problem(entry) do
     cond do
+      # What a step names (`name?/1`), and a label of the host's channel name
+      # (`PluginHosts.Endpoint`), which the proxy compares in lower case.
+      not name?(Map.get(entry, :name)) ->
+        "`name` #{inspect(Map.get(entry, :name))} is not a host's name: lower-case " <>
+          "letters, digits, `.`, `_` and `-`, starting with a letter or digit, at most 63"
+
       not valid_protocol?(entry) ->
         "protocol #{inspect(entry.protocol)} is none of #{inspect(@protocols)}"
 
@@ -338,8 +372,8 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc """
   Whether the tenant has a host `name` of `kind` (`host/3`): this node
-  runs it for the tenant, or another node does. A host whose slug is not
-  looked up yet belongs to no tenant.
+  runs it, or another node does. A host whose slug is not looked up yet
+  belongs to no tenant.
   """
   @spec allowed?(module(), String.t(), String.t() | nil) :: boolean()
   def allowed?(kind, name, tenant_id), do: host(kind, name, tenant_id) != nil
@@ -349,22 +383,19 @@ defmodule AlterneraProxy.PluginHosts do
   def names_for(_kind, nil), do: []
 
   def names_for(kind, tenant_id) do
-    here = for %{name: name} <- configured(kind), here?(kind, name, tenant_id), do: name
+    here =
+      Registry.select(registry(kind), [
+        {{{:pool_sup, {tenant_id, :"$1"}}, :_, :_}, [], [:"$1"]}
+      ])
 
-    there =
-      for name <- Cluster.names(kind),
-          name not in here,
-          Cluster.entry(kind, name, tenant_id) != nil,
-          do: name
-
-    here ++ there
+    there = for {^tenant_id, name} <- Cluster.keys(kind), do: name
+    (here ++ there) |> Enum.uniq() |> Enum.sort()
   end
 
   @doc """
   The operations the tenant's host `name` of `kind` serves, from a ready
   member's hello: `{:ok, [%{"name", "description", …}]}`, or `{:error,
-  :not_found}` (no such host is running), `:not_allowed` (a host of that
-  name runs, but not the tenant's) or `{:error, :not_ready}`. With no member ready it
+  :not_found}` (the tenant runs no such host) or `{:error, :not_ready}`. With no member ready it
   answers the last catalogue a member had (`Pool.catalogue/1`), so the
   step editor, which reads it as it renders, never waits on a restart; only
   before any member was ever ready (`min: 0`, or a pool still booting) does
@@ -387,18 +418,26 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc false
   def catalogue_here(kind, name, tenant_id) do
-    with {:allowed, true} <- {:allowed, here?(kind, name, tenant_id)},
-         [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
-         [] <- Registry.lookup(pool_registry(kind), {:pool, name}),
+    key = key(tenant_id, name)
+
+    with [{pool, _entry}] <- Registry.lookup(registry(kind), {:pool_sup, key}),
+         [] <- Registry.lookup(pool_registry(kind), {:pool, key}),
          nil <- Pool.catalogue(pool),
-         {:ok, member, _left} <- member_within(kind, name, 5_000) do
+         {:ok, member, _left} <- member_within(kind, key, 5_000) do
       {:ok, Host.status(member).catalogue}
     else
-      {:allowed, false} -> {:error, :not_allowed}
-      [] -> {:error, :not_found}
-      [{member, _value} | _others] -> {:ok, Host.status(member).catalogue}
-      ops when is_list(ops) -> {:ok, ops}
-      {:error, _reason} = error -> error
+      [] ->
+        no_pool(kind, name, "a catalogue")
+        {:error, :not_found}
+
+      [{member, _value} | _others] ->
+        {:ok, Host.status(member).catalogue}
+
+      ops when is_list(ops) ->
+        {:ok, ops}
+
+      {:error, _reason} = error ->
+        error
     end
   catch
     :exit, reason ->
@@ -453,7 +492,7 @@ defmodule AlterneraProxy.PluginHosts do
         []
       else
         kind
-        |> Cluster.nodes(name, tenant_id)
+        |> Cluster.nodes(key(tenant_id, name))
         |> :erpc.multicall(__MODULE__, :reload_here, [kind, name, tenant_id], @reload_timeout_ms)
         |> Enum.map(&reloaded_there(kind, name, &1))
       end
@@ -488,8 +527,8 @@ defmodule AlterneraProxy.PluginHosts do
     # Only this node's own pool of the tenant's host: another tenant's host
     # of the name is never reloaded for it.
     with {:reloadable, true} <- {:reloadable, reloadable?(kind, name, tenant_id)},
-         {:here, true} <- {:here, here?(kind, name, tenant_id)},
-         [{pool, _}] <- Registry.lookup(registry(kind), {:pool_sup, name}),
+         [{pool, _entry}] <-
+           Registry.lookup(registry(kind), {:pool_sup, key(tenant_id, name)}),
          {:ok, _ops} = ok <- reload_pool(kind, name, tenant_id, pool) do
       ok
     else
@@ -500,7 +539,7 @@ defmodule AlterneraProxy.PluginHosts do
 
         {:error, :not_reloadable}
 
-      none when none in [[], {:here, false}] ->
+      [] ->
         Logger.warning("#{kind.host_label()} plugin host #{name}: reload found no such host")
         {:error, :not_found}
 
@@ -575,11 +614,8 @@ defmodule AlterneraProxy.PluginHosts do
   end
 
   @doc false
-  def check_here(kind, name, tenant_id, text, entry, opts) do
-    if Keyword.get(opts, :forwarded) == true and not allowed_here?(kind, name, tenant_id),
-      do: {:error, :not_allowed},
-      else: check_pool(kind, name, tenant_id, text, entry, opts)
-  end
+  def check_here(kind, name, tenant_id, text, entry, opts),
+    do: check_pool(kind, name, tenant_id, text, entry, opts)
 
   defp check_pool(kind, name, tenant_id, text, entry, opts) do
     codec = if protocol(kind, name, tenant_id) == :msgpack, do: :msgpack, else: :json
@@ -594,7 +630,8 @@ defmodule AlterneraProxy.PluginHosts do
       |> then(&if(is_binary(entry), do: Map.put(&1, "entry", entry), else: &1))
 
     with {:written, true} <- {:written, written_routes?(kind, name, tenant_id)},
-         {:ok, member, left} <- member_within(kind, name, Keyword.get(opts, :deadline_ms, 5_000)) do
+         {:ok, member, left} <-
+           member_within(kind, key(tenant_id, name), Keyword.get(opts, :deadline_ms, 5_000)) do
       case Host.check(member, document, deadline_ms: left, codec: codec) do
         {:ok, %{"body" => %{"diagnostics" => _} = checked}} -> {:ok, checked}
         {:ok, other} -> {:error, {:bad_check_reply, other}}
@@ -609,9 +646,7 @@ defmodule AlterneraProxy.PluginHosts do
   @doc """
   What the editor completes in a document written for `kind`'s host `name`
   (`Host.vocabulary/2`): `{:ok, map}`, or `{:error, reason}` as `check/6`
-  gives it, and `:not_allowed` for a tenant the host does not belong to (it
-  names the host's beans and routes). The tenant picks the nodes a forward
-  may go to, as a check's does. Options: `:deadline_ms` (default 5000).
+  gives it. Options: `:deadline_ms` (default 5000).
   """
   @spec vocabulary(module(), String.t(), term(), keyword()) :: {:ok, map()} | {:error, term()}
   def vocabulary(kind, name, tenant_id, opts \\ []) do
@@ -642,41 +677,42 @@ defmodule AlterneraProxy.PluginHosts do
     end)
   end
 
-  # `fun.(member, codec, left_ms)` on a ready member of `kind`'s host
-  # `name`, when the host takes written documents and belongs to the tenant:
-  # here, or, for a forwarded request, on this node's own entry. For what
-  # names the host's beans, routes or databases. The wait for a member
+  # `fun.(member, codec, left_ms)` on a ready member of this node's pool of
+  # the tenant's host `name`, when the host takes written documents. For
+  # what names the host's beans, routes or databases. The wait for a member
   # (`member_within/3`) comes out of `:deadline_ms` (default
-  # `default_ms`). `{:error, :not_allowed | :not_accepted | :not_found |
-  # :not_ready | :host_unavailable}` otherwise.
+  # `default_ms`). `{:error, :not_accepted | :not_found | :not_ready |
+  # :host_unavailable}` otherwise.
   defp written_member(kind, name, tenant_id, opts, default_ms, fun) do
     codec = if protocol(kind, name, tenant_id) == :msgpack, do: :msgpack, else: :json
 
-    allowed? =
-      if Keyword.get(opts, :forwarded) == true,
-        do: allowed_here?(kind, name, tenant_id),
-        else: allowed?(kind, name, tenant_id)
-
-    with {:allowed, true} <- {:allowed, allowed?},
-         {:written, true} <- {:written, written_routes?(kind, name, tenant_id)},
+    with {:written, true} <- {:written, written_routes?(kind, name, tenant_id)},
          {:ok, member, left} <-
-           member_within(kind, name, Keyword.get(opts, :deadline_ms, default_ms)) do
+           member_within(
+             kind,
+             key(tenant_id, name),
+             Keyword.get(opts, :deadline_ms, default_ms)
+           ) do
       fun.(member, codec, left)
     else
-      {:allowed, false} -> {:error, :not_allowed}
       {:written, false} -> {:error, :not_accepted}
       {:error, _reason} = error -> error
     end
   end
 
-  # A ready member of `kind`'s host `name` on this node, waiting for one to
-  # start when none is ready (`Pool.ready_member/2`), and what is left of
+  # A ready member of this node's pool `key`, waiting for one to start when
+  # none is ready (`Pool.ready_member/2`), and what is left of
   # `deadline_ms` after the wait: `{:ok, member, left_ms}`, or `{:error,
   # :not_found | :not_ready | :host_unavailable}`.
-  defp member_within(kind, name, deadline_ms) do
-    case Registry.lookup(registry(kind), {:pool_sup, name}) do
-      [_pool] -> Pool.ready_member(name, registry: pool_registry(kind), deadline_ms: deadline_ms)
-      [] -> {:error, :not_found}
+  defp member_within(kind, key, deadline_ms) do
+    case Registry.lookup(registry(kind), {:pool_sup, key}) do
+      [_pool] ->
+        Pool.ready_member(key, registry: pool_registry(kind), deadline_ms: deadline_ms)
+
+      [] ->
+        {_tenant_id, name} = key
+        no_pool(kind, name, "a request for a member")
+        {:error, :not_found}
     end
   end
 
@@ -744,33 +780,35 @@ defmodule AlterneraProxy.PluginHosts do
     do: for(name <- names_for(kind, tenant_id), written_routes?(kind, name, tenant_id), do: name)
 
   @doc """
-  Every member's status of `kind`'s host `name` on this node (none for a
-  pool that runs none: `min: 0`; it starts none), or `{:error,
-  :not_found}`.
+  Every member's status of the tenant's host `name` of `kind` on this
+  node (none for a pool that runs none: `min: 0`; it starts none), or
+  `{:error, :not_found}`.
   """
-  def status(kind, name), do: with_pool(kind, name, &Pool.status/1)
+  def status(kind, name, tenant_id), do: with_pool(kind, key(tenant_id, name), &Pool.status/1)
 
   @doc """
-  `kind`'s host `name` on this node as a pool (`Pool.summary/1`): `{:ok,
-  %{running, min, max, idle_ms, waiting, catalogue, members}}`, each
-  member its status with its `slot` and `idle_ms`, `catalogue` the last a
-  member had (so a pool running none still says what it serves); or
-  `{:error, :not_found}`. It starts no member.
+  The tenant's host `name` of `kind` on this node as a pool
+  (`Pool.summary/1`): `{:ok, %{running, min, max, idle_ms, waiting,
+  catalogue, members}}`, each member its status with its `slot` and
+  `idle_ms`, `catalogue` the last a member had (so a pool running none
+  still says what it serves); or `{:error, :not_found}`. It starts no
+  member.
   """
-  def pool_status(kind, name), do: with_pool(kind, name, &Pool.summary/1)
+  def pool_status(kind, name, tenant_id),
+    do: with_pool(kind, key(tenant_id, name), &Pool.summary/1)
 
-  defp with_pool(kind, name, fun) do
-    case Registry.lookup(registry(kind), {:pool_sup, name}) do
-      [{pool, _}] -> {:ok, fun.(pool)}
+  defp with_pool(kind, key, fun) do
+    case Registry.lookup(registry(kind), {:pool_sup, key}) do
+      [{pool, _entry}] -> {:ok, fun.(pool)}
       [] -> {:error, :not_found}
     end
   end
 
   @doc """
   Calls `op` on the host `name` of `kind` that belongs to `:tenant_id` (an
-  option), with `Pool.call/4`: on this node's pool when it is the
-  tenant's, else on another node's that is. `{:error, :not_allowed}` when
-  hosts of that name run but none is the tenant's; `{:error, :remote_failed}` when the nodes tried failed the call.
+  option), with `Pool.call/4`: on this node's pool when it runs it, else
+  on another node's that does. `{:error, :no_ready_host}` when no node
+  runs it; `{:error, :remote_failed}` when the nodes tried failed the call.
   """
   def call(kind, name, op, input, opts \\ []) do
     tenant_id = Keyword.get(opts, :tenant_id)
@@ -792,59 +830,34 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc false
   def call_here(kind, name, op, input, opts) do
-    cond do
-      not local?(kind, name) -> {:error, :no_ready_host}
-      not allowed_here?(kind, name, Keyword.get(opts, :tenant_id)) -> {:error, :not_allowed}
-      true -> pool_call(kind, name, op, input, opts)
+    if here?(kind, name, Keyword.get(opts, :tenant_id)) do
+      pool_call(kind, name, op, input, opts)
+    else
+      # Its pool stopped after the forwarding node picked this one.
+      no_pool(kind, name, op)
+      {:error, :no_ready_host}
     end
   end
 
-  @doc """
-  Whether this node's own pool of `kind`'s host `name` belongs to the
-  tenant: what a node checks of a call another node forwarded.
-  """
-  @spec allowed_here?(module(), String.t(), String.t() | nil) :: boolean()
-  def allowed_here?(kind, name, tenant_id) do
-    case tenant_id(kind, name) do
-      nil ->
-        false
-
-      ^tenant_id ->
-        true
-
-      _other ->
-        Logger.warning(
-          "#{kind.host_label()} plugin host #{name}: refused a call forwarded for a " <>
-            "tenant the host here does not belong to"
-        )
-
-        false
-    end
+  defp no_pool(kind, name, what) do
+    Logger.warning(
+      "#{kind.host_label()} plugin host #{name}: #{what} found no pool of the tenant's host " <>
+        "on this node (it stopped, or the request was forwarded here before it did)"
+    )
   end
 
-  # Forwards to a node that configures the host and lets `tenant_id` (nil:
-  # any) call it, one with a ready member first (`Cluster.nodes/4`). `none`
-  # when no node configures it, `:not_allowed` when none that does lets the
-  # tenant.
+  # Forwards to a node that runs the tenant's host `name`, one with a ready
+  # member first (`Cluster.nodes/3`); `none` when no node runs it.
   defp forwarded(kind, name, tenant_id, fun, args, timeout_ms, none) do
-    nodes = Cluster.nodes(kind, name, tenant_id)
+    case Cluster.nodes(kind, key(tenant_id, name)) do
+      [] ->
+        {:error, none}
 
-    cond do
-      nodes != [] ->
+      nodes ->
         case Cluster.forward(nodes, name, fun, args, timeout_ms) do
           {:ok, result} -> result
           {:error, reason} -> {:error, reason}
         end
-
-      Cluster.nodes(kind, name) != [] ->
-        Logger.warning(
-          "#{kind.host_label()} plugin host #{name}: no node that has it belongs to the tenant"
-        )
-
-        {:error, :not_allowed}
-
-      true ->
-        {:error, none}
     end
   end
 
@@ -858,44 +871,52 @@ defmodule AlterneraProxy.PluginHosts do
       |> Keyword.put_new(:registry, pool_registry(kind))
       |> Keyword.put_new(:codec, codec)
 
-    Pool.call(name, op, input, opts)
+    Pool.call(key(tenant_id, name), op, input, opts)
   end
 
   @doc """
   The `Pool` child spec of one of `kind`'s configured host entries, for the
   tenant whose id is `tenant_id` (what its `tenant` slug names:
-  `PluginHosts.Starter` looks it up).
+  `PluginHosts.Starter` looks it up). The pool registers under the host's
+  key (`key/2`) with the entry as its value.
   """
-  def pool_child(kind, %{name: name} = entry, tenant_id) when is_binary(tenant_id) do
+  def pool_child(kind, %{name: name, tenant: slug} = entry, tenant_id)
+      when is_binary(tenant_id) do
     pool = pool(entry)
+    key = key(tenant_id, name)
 
     {Pool,
      [
-       name: name,
+       name: key,
+       label: "#{name} (#{slug})",
        scope: Cluster.scope(kind),
        min: pool.min,
        max: pool.max,
        idle_ms: :timer.minutes(pool.idle_minutes),
        grow_at: pool.grow_at,
-       spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry)),
+       spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry, tenant_id)),
        registry: pool_registry(kind),
-       supervisor_name: {:via, Registry, {registry(kind), {:pool_sup, name}, tenant_id}}
+       supervisor_name: {:via, Registry, {registry(kind), {:pool_sup, key}, entry}}
      ] ++ Map.get(entry, :host_opts, [])}
   end
 
   # What the Host hands the process (`ALTERNERA_HOST_PROTOCOL`), and the
   # name a TLS member's certificate is for.
-  defp channel(kind, %{name: name} = entry) do
+  defp channel(kind, %{name: name} = entry, tenant_id) do
     case Map.get(entry, :protocol, :frames) do
       protocol when protocol in [:https1, :https2] ->
-        %{protocol: protocol, tls_host: Endpoint.host_name(kind, name)}
+        %{protocol: protocol, tls_host: Endpoint.host_name(kind, tenant_id, name)}
 
       protocol ->
         %{protocol: protocol}
     end
   end
 
-  @doc "The default log file of a host entry: `logs/plugin-host-<kind>-<name>.log`."
-  def default_log_path(kind, %{name: name}),
-    do: Path.join("logs", "plugin-host-#{String.downcase(kind.host_label())}-#{name}.log")
+  @doc """
+  The default log file of a host entry:
+  `logs/plugin-host-<kind>-<tenant slug>-<name>.log`.
+  """
+  def default_log_path(kind, %{name: name, tenant: slug}) do
+    Path.join("logs", "plugin-host-#{String.downcase(kind.host_label())}-#{slug}-#{name}.log")
+  end
 end

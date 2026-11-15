@@ -73,7 +73,9 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   @rewaits 2
 
   @doc """
-  Starts a pool. Options: `:name` (the pool's name: the key calls use),
+  Starts a pool. Options: `:name` (the pool's name: the key calls use, any
+  term), `:label` (what logs and member names call it, default `:name`
+  when that is a string, else its `inspect`),
   `:min` (members started at boot, default 1; 0 starts none) and `:max`
   (most members, default 4; an `ArgumentError` unless `0 <= min <= max`
   and `max >= 1`), `:spec` (`t:Host.spec/0`; each member's log file gets its
@@ -104,6 +106,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   @impl true
   def init(opts) do
     name = Keyword.fetch!(opts, :name)
+    label = Keyword.get_lazy(opts, :label, fn -> label(name) end)
     min = Keyword.get(opts, :min, 1)
     max = Keyword.get(opts, :max, 4)
 
@@ -131,6 +134,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     host_opts =
       Keyword.drop(opts, [
         :name,
+        :label,
         :min,
         :max,
         :spec,
@@ -154,7 +158,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         grow_at: if(max > min, do: grow_at)
       }
 
-      {Host, host_opts ++ [name: "#{name}/#{slot}", spec: member_spec(spec, slot), pool: pool]}
+      {Host, host_opts ++ [name: "#{label}/#{slot}", spec: member_spec(spec, slot), pool: pool]}
     end
 
     children = [
@@ -166,6 +170,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
       {Manager,
        pool_sup: self(),
        name: name,
+       label: label,
        min: min,
        max: max,
        idle_ms: idle_ms,
@@ -178,6 +183,18 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     ]
 
     Supervisor.init(children, strategy: :one_for_all)
+  end
+
+  defp label(name) when is_binary(name), do: name
+  defp label(name), do: inspect(name)
+
+  # What the pool's log lines call it: the label its manager registered
+  # under (`:label`), or the name when no manager is up.
+  defp label_of(name, registry) do
+    case Registry.lookup(registry, {:manager, name}) do
+      [{_manager, label} | _] when is_binary(label) -> label
+      _none -> label(name)
+    end
   end
 
   defp member_spec(spec, index) do
@@ -218,27 +235,27 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         case attempt(members, name, op, input, opts, deadline, nil) do
           {:refused, reason} when reason in @stopping and rewaits > 0 ->
             Logger.info(
-              "Plugin host pool #{inspect(name)}: every member #{op} found was stopping " <>
+              "Plugin host pool #{label_of(name, registry)}: every member #{op} found was stopping " <>
                 "(#{inspect(reason)}); waiting for another"
             )
 
             call_within(name, registry, call, deadline, rewaits - 1)
 
           {:refused, reason} ->
-            no_member(name, op, reason)
+            no_member(name, registry, op, reason)
 
           reply ->
             reply
         end
 
       {:error, reason} ->
-        no_member(name, op, reason)
+        no_member(name, registry, op, reason)
     end
   end
 
-  defp no_member(name, op, last) do
+  defp no_member(name, registry, op, last) do
     Logger.warning(
-      "Plugin host pool #{inspect(name)}: no ready member for #{op}" <>
+      "Plugin host pool #{label_of(name, registry)}: no ready member for #{op}" <>
         if(last, do: " (last refusal: #{inspect(last)})", else: "")
     )
 
@@ -277,7 +294,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     # The pool restarting or gone, or the manager slower than the deadline.
     :exit, reason ->
       Logger.warning(
-        "Plugin host pool #{inspect(name)}: waiting for a member failed: #{inspect(reason)}"
+        "Plugin host pool #{label_of(name, registry)}: waiting for a member failed: #{inspect(reason)}"
       )
 
       {:error, :no_pool}
@@ -310,7 +327,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
       {:error, reason} ->
         Logger.warning(
-          "Plugin host pool #{inspect(name)}: no ready member in time: #{inspect(reason)}"
+          "Plugin host pool #{label_of(name, registry)}: no ready member in time: #{inspect(reason)}"
         )
 
         {:error, :not_ready}
@@ -402,34 +419,37 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
         {:error, reason} ->
           Logger.warning(
-            "Plugin host pool #{inspect(name)}: no member got ready for an HTTP call: " <>
+            "Plugin host pool #{label_of(name, registry)}: no member got ready for an HTTP call: " <>
               inspect(reason)
           )
 
           []
       end
 
-    case claim(members, name, nil) do
+    case claim(members, {name, registry}, nil) do
       {:ok, member} ->
         {:ok, Map.put(member, :left_ms, max(deadline - now(), 1))}
 
       {:refused, reason} when reason in @stopping and rewaits > 0 ->
         Logger.info(
-          "Plugin host pool #{inspect(name)}: every member an HTTP call found was stopping " <>
+          "Plugin host pool #{label_of(name, registry)}: every member an HTTP call found was stopping " <>
             "(#{inspect(reason)}); waiting for another"
         )
 
         checkout_within(name, registry, deadline, rewaits - 1)
 
       {:refused, _reason} ->
-        Logger.warning("Plugin host pool #{inspect(name)}: no ready member serves HTTP")
+        Logger.warning(
+          "Plugin host pool #{label_of(name, registry)}: no ready member serves HTTP"
+        )
+
         {:error, :no_ready_host}
     end
   end
 
-  defp claim([], _name, last), do: {:refused, last}
+  defp claim([], _pool, last), do: {:refused, last}
 
-  defp claim(members, name, _last) do
+  defp claim(members, {name, registry} = pool, _last) do
     {pid, {_index, _counters, endpoint}} = member = pick(members)
 
     case Host.begin_http(pid) do
@@ -437,9 +457,11 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         {:ok, Map.merge(endpoint, %{pid: pid, ref: ref})}
 
       {:error, reason} ->
-        Logger.warning("Plugin host pool #{inspect(name)}: member refused: #{inspect(reason)}")
+        Logger.warning(
+          "Plugin host pool #{label_of(name, registry)}: member refused: #{inspect(reason)}"
+        )
 
-        claim(List.delete(members, member), name, reason)
+        claim(List.delete(members, member), pool, reason)
     end
   end
 

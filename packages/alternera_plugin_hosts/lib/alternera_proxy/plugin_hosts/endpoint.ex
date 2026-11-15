@@ -1,8 +1,11 @@
 defmodule AlterneraProxy.PluginHosts.Endpoint do
   @moduledoc """
   The address of a plugin host's HTTP call channel, as a plugin host
-  step writes it into a call's URL: `<scheme>://<host><suffix>:<port>/ops/<op>`,
-  where `<host>` is the configured host's name, `<suffix>` its kind's
+  step writes it into a call's URL:
+  `<scheme>://<host>.<tenant id><suffix>:<port>/ops/<op>`, where `<host>`
+  is the configured host's name and `<tenant id>` the id of the tenant it
+  belongs to (`PluginHosts.key/2`: two tenants' hosts of one name are two
+  names here, never one upstream), `<suffix>` its kind's
   (`.camel.internal`, `.command.internal`: `upstream_suffix/0` of the
   kind's plugin, `PluginHosts.Kind`) and `<port>` the loopback
   port a ready member announced in its hello (`PluginHosts.Host`).
@@ -41,14 +44,15 @@ defmodule AlterneraProxy.PluginHosts.Endpoint do
   @spec token_header() :: String.t()
   def token_header, do: @token_header
 
-  @doc "The host name a call to `kind`'s plugin host `name` is addressed to."
-  @spec host_name(module(), String.t()) :: String.t()
-  def host_name(kind, name), do: name <> kind.upstream_suffix()
+  @doc "The host name a call to the tenant's plugin host `name` of `kind` is addressed to."
+  @spec host_name(module(), String.t(), String.t()) :: String.t()
+  def host_name(kind, tenant_id, name), do: "#{name}.#{tenant_id}#{kind.upstream_suffix()}"
 
-  @doc "The URL of operation `op` on a member listening on `port`."
-  @spec url(module(), String.t(), :inet.port_number(), String.t(), String.t()) :: String.t()
-  def url(kind, name, port, op, scheme \\ "http"),
-    do: "#{scheme}://#{host_name(kind, name)}:#{port}/ops/#{URI.encode(op)}"
+  @doc "The URL of operation `op` on a member of the tenant's host `name` listening on `port`."
+  @spec url(module(), String.t(), String.t(), :inet.port_number(), String.t(), String.t()) ::
+          String.t()
+  def url(kind, tenant_id, name, port, op, scheme \\ "http"),
+    do: "#{scheme}://#{host_name(kind, tenant_id, name)}:#{port}/ops/#{URI.encode(op)}"
 
   @doc """
   The TLS options of a dial to `host`, one of `kind`'s names, a name under the suffix: `{:ok,
@@ -57,14 +61,14 @@ defmodule AlterneraProxy.PluginHosts.Endpoint do
   """
   @spec tls(module(), String.t()) :: {:ok, keyword()} | {:error, :not_listening}
   def tls(kind, host) when is_binary(host) do
-    with {:ok, name} <- name_of(kind, host),
-         [_ | _] = certs <- Pool.certs(name, registry: PluginHosts.pool_registry(kind)) do
+    with {:ok, {tenant_id, name} = key} <- key_of(kind, host),
+         [_ | _] = certs <- Pool.certs(key, registry: PluginHosts.pool_registry(kind)) do
       {:ok,
        [
          verify: :verify_peer,
          cacerts: certs,
          verify_fun: {&pinned/3, certs},
-         server_name_indication: String.to_charlist(host_name(kind, name))
+         server_name_indication: String.to_charlist(host_name(kind, tenant_id, name))
        ]}
     else
       [] -> {:error, :not_listening}
@@ -93,21 +97,27 @@ defmodule AlterneraProxy.PluginHosts.Endpoint do
   @spec dial(module(), String.t(), :inet.port_number()) ::
           {:ok, [:inet.ip_address(), ...]} | {:error, :not_listening}
   def dial(kind, host, port) when is_binary(host) and is_integer(port) do
-    with {:ok, name} <- name_of(kind, host) do
-      if Pool.listening?(name, port, registry: PluginHosts.pool_registry(kind)),
+    with {:ok, key} <- key_of(kind, host) do
+      if Pool.listening?(key, port, registry: PluginHosts.pool_registry(kind)),
         do: {:ok, [{127, 0, 0, 1}]},
         else: {:error, :not_listening}
     end
   end
 
   # The proxy hands only names under the kind's suffix, normalized
-  # (`Plugin.Provisional.Upstream.normalize/1`); a bare suffix, or another kind's name, names no host.
-  defp name_of(kind, host) do
+  # (`Plugin.Provisional.Upstream.normalize/1`); a bare suffix, a name with
+  # no tenant, or another kind's name, names no host.
+  defp key_of(kind, host) do
     host = Upstream.normalize(host)
     suffix = kind.upstream_suffix()
 
-    case String.ends_with?(host, suffix) and String.replace_suffix(host, suffix, "") do
-      name when is_binary(name) and name != "" -> {:ok, name}
+    # The tenant is the last label before the suffix; a host's name may
+    # hold dots, an id does not.
+    with true <- String.ends_with?(host, suffix),
+         [_, name, tenant_id] <-
+           Regex.run(~r/\A(.+)\.([^.]+)\z/, String.replace_suffix(host, suffix, "")) do
+      {:ok, PluginHosts.key(tenant_id, name)}
+    else
       _none -> {:error, :not_listening}
     end
   end

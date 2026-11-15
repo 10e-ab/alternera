@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.CamelHostRun
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.PluginHosts
@@ -77,7 +78,7 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
 
   defp ready?(deadline) do
     cond do
-      match?({:ok, [%{status: :ready}]}, PluginHosts.status(Command, "tools")) ->
+      match?({:ok, [%{status: :ready}]}, CamelHostRun.status(Command, "tools")) ->
         true
 
       System.monotonic_time(:millisecond) >= deadline ->
@@ -193,14 +194,14 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
         "inputs" => [%{"name" => "name", "value" => "Ada"}]
       })
 
-    {:ok, [%{os_pid: before}]} = PluginHosts.status(Command, "tools")
+    {:ok, [%{os_pid: before}]} = CamelHostRun.status(Command, "tools")
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     view |> element("#pipeline-step-before-0-reload") |> render_click()
     render_async(view, 60_000)
 
     assert has_element?(view, "#pipeline-step-before-0-reload-status[data-outcome='ok']")
-    assert {:ok, [%{status: :ready, os_pid: later}]} = PluginHosts.status(Command, "tools")
+    assert {:ok, [%{status: :ready, os_pid: later}]} = CamelHostRun.status(Command, "tools")
     assert later != before
 
     view |> element("#pipeline-step-before-0-try-toggle") |> render_click()
