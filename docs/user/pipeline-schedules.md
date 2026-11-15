@@ -169,13 +169,17 @@ once. The pipeline holds only the work: no receive, no For each, no
 acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-schedules-source)
 queue is such a source.
 
-The pipeline gets the message as its call input `message`: its `id`, its
-`body`, the body parsed as `json` when it is a JSON object or array (left
-out when the message would otherwise be too large for an input), its
-`attributes`, how many times it was delivered (`receive_count`) and when
-it was sent (`sent_at`). A pipeline that declares parameters must declare
-`message` as an input, of type json. With **Record runs** on, each run is
-recorded as its own exchange.
+The message's body is the run's request body, a `POST` typed
+`application/json` when the body is a JSON object or array, `text/plain`
+when it is other text and `application/octet-stream` otherwise, so a
+step reads it as any request body, held to the pipeline's **Body limit**.
+The rest of the message is the call input `message`: its `id`, the body
+parsed as `json` when it is a JSON object or array (left out when it is
+too large for an input; the body is still there), its `attributes`, how
+many times it was delivered (`receive_count`) and when it was sent
+(`sent_at`). A pipeline that declares parameters must declare `message`
+as an input, of type json. With **Record runs** on, each run is recorded
+as its own exchange, with the message's body as its request body.
 
 How the run ends decides what becomes of the message:
 
@@ -184,7 +188,8 @@ How the run ends decides what becomes of the message:
 | 200 to 299 | is deleted from the queue |
 | 400 to 499, except 401, 403, 408 and 429 | is rejected |
 | anything else, or no answer | comes back later |
-| no run: the message is too large for the input `message` | is rejected |
+| 413: a step refused a body over the pipeline's **Body limit** | is rejected |
+| no run: the message's attributes cannot be passed as the input `message` | is rejected |
 
 A message that comes back waits the run's `Retry-After` when it gave one,
 else the schedule's retry time, doubled on each delivery up to its cap. A
@@ -245,6 +250,21 @@ Expanded, the row shows them and the verdict its recorded status gives:
 list in its flow marks the same runs, with the message and the verdict
 under a picked one. How long a retried message waits, and whether the
 queue took the verdict, are in the schedule's last runs.
+
+In place of a last run, a consume schedule's row on the Schedules tab says
+how the consumer is doing, worst first:
+
+| The row says | When |
+|---|---|
+| **Off** | the schedule is switched off |
+| **Source failing** | the queue cannot be read: opens or receives failed in a row (hover for the last error) |
+| **Paused** | as many messages came back in a row as **Notify after failures**: the polls are paused |
+| **Retrying** | fewer messages than that came back in a row |
+| **Waiting** | nothing was received yet |
+| **Acking** | messages are being handled, with when the last one was received |
+
+With the schedule on several instances, the row speaks for the one doing
+worst. The tab follows the consumer as it works, without a refresh.
 
 ## Import, export and releases
 

@@ -8,8 +8,8 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
   forward side would send them; ElasticMQ does not check signatures, so
   this checks the protocol, not the signer (`sig_v4_test.exs` does).
 
-  Left out by default; with ElasticMQ on port 9324 (`ELASTICMQ_URL` for
-  another place):
+  Left out by default; with ElasticMQ on port 9324 (`ELASTICMQ_URL`, such
+  as `http://127.0.0.1:9326`, for another port or host):
 
       docker run -d --name alternera-elasticmq -p 9324:9324 softwaremill/elasticmq-native
       mix test --only elasticmq
@@ -43,8 +43,13 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
     base = System.get_env("ELASTICMQ_URL", "http://127.0.0.1:9324")
     name = "alternera-test-#{System.unique_integer([:positive])}"
 
-    {200, %{"QueueUrl" => queue_url}} =
+    {200, %{"QueueUrl" => named}} =
       http_post(base <> "/", "CreateQueue", %{"QueueName" => name})
+
+    # ElasticMQ names a queue under its own address (`localhost:9324`),
+    # whatever port it is published on: the path is the queue's, the
+    # address is the one it answers on.
+    queue_url = base <> URI.parse(named).path
 
     on_exit(fn -> http_post(base <> "/", "DeleteQueue", %{"QueueUrl" => queue_url}) end)
     %{queue_url: queue_url}

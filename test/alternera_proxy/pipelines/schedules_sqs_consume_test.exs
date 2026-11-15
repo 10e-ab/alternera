@@ -3,7 +3,8 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
   A consume schedule over a real queue: the SQS source (`Sqs.Source`)
   against ElasticMQ, its calls through the proxy's own forward call as the
   schedule's proxy user, its secret revealed from the tenant's secrets, and
-  a pipeline run for each message, which acks it.
+  a pipeline run for each message, which acks it; and the source's calls
+  counted towards the proxy user's usage plan, as the runs are.
 
   ElasticMQ speaks SQS's JSON protocol and does not check signatures. Left
   out by default; with ElasticMQ on port 9324 (`ELASTICMQ_URL` for another
@@ -21,9 +22,12 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
   import AlterneraProxy.TenantVarFixtures
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Accounts.UsagePlan
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules.Runner
   alias AlterneraProxy.Pipelines.ScheduleState
+  alias AlterneraProxy.Proxy.CallerLimits
+  alias AlterneraProxy.Proxy.CallerLimits.Plans
 
   @moduletag :elasticmq
   @moduletag timeout: 60_000
@@ -41,7 +45,10 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
 
     base = System.get_env("ELASTICMQ_URL", "http://127.0.0.1:9324")
     name = "alternera-consume-#{System.unique_integer([:positive])}"
-    {200, %{"QueueUrl" => queue_url}} = sqs(base, "CreateQueue", %{"QueueName" => name})
+    {200, %{"QueueUrl" => named}} = sqs(base, "CreateQueue", %{"QueueName" => name})
+    # ElasticMQ names a queue under its own address (`localhost:9324`),
+    # whatever port it is published on.
+    queue_url = base <> URI.parse(named).path
     on_exit(fn -> sqs(base, "DeleteQueue", %{"QueueUrl" => queue_url}) end)
 
     %{tenant: tenant, user: user, base: base, queue_url: queue_url}
@@ -56,43 +63,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
         })
     end
 
-    pipeline =
-      insert_pipeline(%{
-        tenant_id: ctx.tenant.id,
-        name: "work #{System.unique_integer([:positive])}",
-        host_pattern: "queue.invalid",
-        enabled: true,
-        private: true,
-        before: [],
-        implementation: [
-          %{"id" => "return", "plugin" => "return", "settings" => %{"value" => "ok"}}
-        ],
-        after: []
-      })
-
-    schedule =
-      Schedule
-      |> Ash.Changeset.for_create(
-        :create,
-        %{
-          tenant_id: ctx.tenant.id,
-          name: "c#{System.unique_integer([:positive])}",
-          pipeline_id: pipeline.id,
-          proxy_user_id: ctx.user.id,
-          mode: :consume,
-          source: "sqs",
-          source_settings: %{
-            "queue_url" => ctx.queue_url,
-            "region" => "elasticmq",
-            "access_key_id" => "x",
-            "secret_access_key" => "{{secret.SQS_SECRET}}"
-          },
-          record_runs: false,
-          max_parallel: 2
-        },
-        authorize?: false
-      )
-      |> Ash.create!(authorize?: false)
+    schedule = consumer!(ctx)
 
     {:ok, pid} = Runner.start_link({schedule, 2})
 
@@ -116,6 +87,83 @@ defmodule AlterneraProxy.Pipelines.SchedulesSqsConsumeTest do
 
     assert attributes["ApproximateNumberOfMessages"] == "0"
     assert attributes["ApproximateNumberOfMessagesNotVisible"] == "0"
+  end
+
+  test "the source's calls count towards the proxy user's usage plan, as the runs do", ctx do
+    plan =
+      UsagePlan
+      |> Ash.Changeset.for_create(
+        :create,
+        %{tenant_id: ctx.tenant.id, name: "consumer", quota_requests: 1_000, quota_period: :day},
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(authorize?: false)
+
+    ctx.user
+    |> Ash.Changeset.for_update(:update, %{usage_plan_id: plan.id}, tenant: ctx.tenant.id)
+    |> Ash.update!(authorize?: false)
+
+    :ok = Plans.load(Plans.table(), ctx.tenant.id)
+
+    on_exit(fn ->
+      :ets.match_delete(Plans.table(), {{ctx.tenant.id, :_}, :_})
+      :ets.match_delete(Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+      CallerLimits.forget(ctx.tenant.id, "user:" <> ctx.user.id)
+    end)
+
+    {200, _sent} =
+      sqs(ctx.base, "SendMessage", %{"QueueUrl" => ctx.queue_url, "MessageBody" => "1"})
+
+    schedule = consumer!(ctx)
+    {:ok, pid} = Runner.start_link({schedule, 2})
+    wait_until(fn -> state(schedule.id).acked == 1 end)
+    ref = Process.monitor(pid)
+    Runner.stop(pid)
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 30_000
+
+    # A receive, the run, a delete, and the poll that was waiting at the stop.
+    {:ok, usage} = CallerLimits.usage(ctx.tenant.id, "user:" <> ctx.user.id)
+    assert [%{bucket: "forward", used: used}] = Enum.filter(usage, &(&1.period == :day))
+    assert used >= 3
+  end
+
+  defp consumer!(ctx) do
+    pipeline =
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "work #{System.unique_integer([:positive])}",
+        host_pattern: "queue.invalid",
+        enabled: true,
+        private: true,
+        before: [],
+        implementation: [
+          %{"id" => "return", "plugin" => "return", "settings" => %{"value" => "ok"}}
+        ],
+        after: []
+      })
+
+    Schedule
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: ctx.tenant.id,
+        name: "c#{System.unique_integer([:positive])}",
+        pipeline_id: pipeline.id,
+        proxy_user_id: ctx.user.id,
+        mode: :consume,
+        source: "sqs",
+        source_settings: %{
+          "queue_url" => ctx.queue_url,
+          "region" => "elasticmq",
+          "access_key_id" => "x",
+          "secret_access_key" => "{{secret.SQS_SECRET}}"
+        },
+        record_runs: false,
+        max_parallel: 2
+      },
+      authorize?: false
+    )
+    |> Ash.create!(authorize?: false)
   end
 
   defp state(schedule_id) do

@@ -81,6 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
+  alias AlterneraProxyWeb.PipelinesLive.ScheduleUpdates
   alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
@@ -146,6 +147,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           # StreamBuffer). handle_params activates/deactivates the stream
           # based on the visible tab.
           AlterneraProxy.StreamBuffer.subscribe([pipeline_executions_stream(tenant_id)], self())
+
+          # Schedule and schedule-state writes keep the Schedules tab current
+          # (`ScheduleUpdates`).
+          ScheduleUpdates.subscribe(tenant_id)
         end
 
         socket
@@ -2313,6 +2318,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       else: {:noreply, socket}
   end
 
+  # A schedule or its state was written: the Schedules tab reads again, at
+  # most once a second, only the states written when that is all
+  # (`ScheduleUpdates`).
+  def handle_info({:schedules_changed, tenant_id}, socket),
+    do: {:noreply, ScheduleUpdates.heard(socket, tenant_id, :all)}
+
+  def handle_info({:schedule_state_changed, tenant_id, schedule_id}, socket),
+    do: {:noreply, ScheduleUpdates.heard(socket, tenant_id, schedule_id)}
+
+  def handle_info(:schedule_updates_due, socket),
+    do: {:noreply, ScheduleUpdates.due(socket)}
+
   def handle_info(message, socket) do
     case PipelineEditorHost.message(message, socket.assigns.editor_host) do
       :unhandled ->
@@ -4130,6 +4147,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
               end
 
               Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipeline_tests:#{tenant.id}")
+              ScheduleUpdates.switch(current_tenant_id, tenant.id)
             end
 
             socket

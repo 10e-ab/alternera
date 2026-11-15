@@ -326,7 +326,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       public? true
       constraints max_length: 64
 
-      description "consume mode: the id of the plugin whose message source the schedule reads (sqs). The runner receives each message, runs the pipeline with it as the call input `message` (id, body, json, attributes, receive_count, sent_at) and settles it by the run's status: 2xx deletes it, 4xx other than 401, 403, 408 and 429 rejects it, anything else retries it."
+      description "consume mode: the id of the plugin whose message source the schedule reads (sqs). The runner receives each message, runs the pipeline with its body as the run's POST request body and the rest as the call input `message` (id, json, attributes, receive_count, sent_at) and settles it by the run's status: 2xx deletes it, 4xx other than 401, 403, 408 and 429 rejects it, anything else retries it."
     end
 
     attribute :source_settings, :map do

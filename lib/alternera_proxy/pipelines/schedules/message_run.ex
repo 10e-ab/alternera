@@ -4,12 +4,21 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   for one message its source delivered.
 
   The run is a `Schedules.Run`, made the same way and bounded the same
-  way, with three differences:
+  way, with four differences:
 
-  - the pipeline gets the message as its call input `message`, over the
-    schedule's own `inputs` (`CallHarness.message_caller/4`): `id`, `body`,
-    `json` (when the body parses as a JSON object or array), `attributes`,
-    `receive_count` and `sent_at` (ISO 8601, or null). Never its handle;
+  - the run's request is a `POST` whose body is the message's body, with
+    `content-type: application/json` when the body parses as a JSON object
+    or array, `text/plain; charset=utf-8` when it is other UTF-8 text, else
+    `application/octet-stream`. With `record_runs`, the recorded exchange
+    holds the body as a proxied request's would. The pipeline reads it as
+    any request body (a request body location), held
+    to the pipeline's body limit like any other: one over it is answered
+    413, which the verdict rejects;
+  - the pipeline gets the rest of the message as its call input `message`,
+    over the schedule's own `inputs` (`CallHarness.message_caller/4`):
+    `id`, `json` (the body parsed, when it is a JSON object or array),
+    `attributes`, `receive_count` and `sent_at` (ISO 8601, or null).
+    Never its body and never its handle;
   - the exchange is recorded under the schedule's URL with the message id
     as one more segment, so Executions' scheduled filter takes it;
   - a `traceparent` among the message's attributes puts the run in that
@@ -21,11 +30,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   (`Schedules.Verdict`) and the last runs read. A run is `:done` only on a
   2xx answer; any other is `:failed`.
 
-  `json` is left out (null) when the message with it would be larger as
-  an input than a variable may be in the tenant (`body_inspect_max_bytes`,
-  at least the shipped floor) and fits without it: it holds the body a
-  second time. A message the pipeline could never take, larger than that
-  even without `json`, or not encodable as JSON, fails at once, without an
+  The input is held to the size a variable may have in the tenant
+  (`body_inspect_max_bytes`, at least the shipped floor), as every call
+  input is. `json` is left out (null) when the input with it would be
+  larger, logged: the body is still the request's. An input larger than
+  that even without `json` (attributes the source should never deliver),
+  or one that does not encode as JSON, fails at once, without an
   exchange, marked `unfit`, with an error that names the cause: every
   delivery would fail the same way, so the verdict rejects it rather than
   retrying it, and the cause is in the schedule's last runs.
@@ -60,13 +70,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   @doc "Runs `schedule`'s pipeline once for `message` and says how it went."
   @spec run(Schedule.t(), Source.message()) :: result()
   def run(%Schedule{} = schedule, %{id: id} = message) do
+    input = input(message)
+
     result =
-      case fitted(input(message), schedule.tenant_id) do
-        {:ok, input} ->
+      case fitted(input, schedule.tenant_id) do
+        {:ok, fitted} ->
           Run.execute(
             schedule,
-            &CallHarness.message_caller(&1, schedule.inputs, input, &2),
-            Map.merge(%{url: url(schedule.name, id)}, trace(message))
+            &CallHarness.message_caller(&1, schedule.inputs, fitted, &2),
+            Map.merge(request(schedule.name, message, input), trace(message))
           )
 
         {:error, error} ->
@@ -95,6 +107,24 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   end
 
   @doc """
+  The run's request for `message` of the schedule named `name`, as
+  `Run.execute/3` takes it: a `POST` to `url/2` with the message's body,
+  typed JSON when `input`'s `json` holds it parsed, else text when it is
+  UTF-8, else `application/octet-stream`.
+  """
+  @spec request(String.t(), Source.message(), map()) :: map()
+  def request(name, %{id: id, body: body}, input) do
+    type =
+      cond do
+        input["json"] != nil -> "application/json"
+        String.valid?(body) -> "text/plain; charset=utf-8"
+        true -> "application/octet-stream"
+      end
+
+    %{url: url(name, id), method: "POST", headers: [{"content-type", type}], body: body}
+  end
+
+  @doc """
   The URL a run of the schedule named `name` for the message `id` is
   recorded under: `Run.url/1` and the id, percent-encoded.
   """
@@ -102,15 +132,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   def url(name, id),
     do: Run.url(name) <> "/" <> URI.encode(to_string(id), &URI.char_unreserved?/1)
 
-  @doc "What the pipeline gets as its input `message`."
+  @doc "What the pipeline gets as its input `message`: all but the body and the handle."
   @spec input(Source.message()) :: map()
   def input(message) do
-    body = message.body
-
     %{
       "id" => message.id,
-      "body" => body,
-      "json" => json(body),
+      "json" => json(message.body),
       "attributes" => Map.get(message, :attributes) || %{},
       "receive_count" => Map.get(message, :receive_count),
       "sent_at" => sent_at(Map.get(message, :sent_at))
@@ -136,8 +163,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
   defp outcome(_result), do: :failed
 
   # The input as it fits the tenant's cap on a variable: whole, else
-  # without `json` (which holds the body a second time, parsed), else not
-  # at all.
+  # without `json` (the body parsed; the request still carries the body),
+  # else not at all.
   defp fitted(input, tenant_id) do
     cap = max_bytes(tenant_id)
 
@@ -152,7 +179,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
           {:ok, smaller} when smaller <= cap ->
             Logger.warning(
               "[Schedules.MessageRun] Message #{inspect(input["id"])} is #{bytes} bytes as the " <>
-                "input message with its json, over #{cap}: passed without json"
+                "input message with its json, over #{cap}: passed without json, the body as the request's"
             )
 
             {:ok, without}

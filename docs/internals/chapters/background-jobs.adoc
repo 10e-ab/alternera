@@ -290,7 +290,7 @@ run is a task under `AlterneraProxy.TaskSupervisor`
   `notify_after_failures` in a row the tenant gets a `:warning` system
   notification (`pipeline_schedule_failing:<id>`), resolved by the next run
   that is done or empty. A new runner counts on from the stored count
-  (`State.failures_in_row/1`), so a restart or a move to another node does
+  (`State.in_row/1`), so a restart or a move to another node does
   not delay it; a backoff in progress is not carried over.
 * At shutdown it waits up to 25 000 ms for its runs, writes its state and
   releases the lease, so the next node starts at once.
@@ -336,15 +336,40 @@ The counters (started, done, empty, failed, skipped, failures in a row)
 and the last 50 runs live in `pipeline_schedule_states`, apart from the
 schedule row, so a run never writes what an export, a release or a compare
 reads and a state write restarts nothing. A runner collects them and
-writes at most every 2 000 ms (`Schedules.State.flush/4`): one upsert that
-adds the counts and prepends the new runs, capped at 50.
+writes at most every 2 000 ms, and only when something happened
+(`Schedules.State.flush/5`): one upsert that adds the counts and prepends
+the new runs, capped at 50.
+
+Each write is announced on the tenant's `State.topic/1`
+(`pipeline_schedule_states:<tenant>`) as
+`{:schedule_state_changed, tenant_id, schedule_id}`. The Pipelines page
+subscribes to it and to `Schedules.tenant_topic/1` while it is open
+(`PipelinesLive.ScheduleUpdates`) and, while its Schedules tab is shown,
+gathers what it hears into one read of the tab 1 000 ms after the first
+message. When only state writes came, the tab reads just those schedules'
+states (`refresh: {:states, ids}`); a schedule write among them reads
+everything (`refresh: :all`). The tab also reads on a 30 000 ms tick, for
+what no write announces: a lease that lapsed, the next cron run.
 
 A consume schedule adds its own counters, which the same upsert adds:
 `received`, `acked`, `retried`, `rejected`, `settle_failed`, `polls` and
-`empty_polls`. `last_received_at` and `last_consumer_error` (an open, a
-receive or a settle that failed, at most 500 bytes) with its time take the
-newer of the stored and the written value, so a slow node's flush never
-puts an older one back. Nothing in flight is stored: an upsert that adds
+`empty_polls`. The runner's retried messages in a row are written as
+they stand, as `failures_in_row` is, in `message_failures_in_row`, and a
+new runner counts on from both (`State.in_row/1`): a restart keeps a
+pause's notification, which the next ack resolves, and a consumer that
+starts with as many as pause its polls starts paused, for the pause that
+count earns (`resume_pause/1`). Under `spread` those two columns are the
+last writer's, so each node's are also kept under its name in
+`in_row_by_node` (`[failures_in_row, message_failures_in_row]`, merged
+with `||` by the same upsert). A runner writes when its counts change
+even with nothing else to write, and takes its entry out when it stops
+(`State.leave/2`). The Schedules tab's health pill reads the worst entry
+among the nodes in the cluster (`State.in_row_by_node/2`), so a node that
+went away without stopping says nothing; with no such entry it reads the
+two columns. A switched-off consumer shows **Off** whatever is stored. `last_received_at` and
+`last_consumer_error` (an open, a receive or a settle that failed, at most
+500 bytes) with its time take the newer of the stored and the written
+value, so a slow node's flush never puts an older one back. Nothing in flight is stored: an upsert that adds
 cannot hold a gauge, and under `spread` the last writer would overwrite
 the other nodes'. In flight is `received` less the four settled counters,
 give or take a flush. A consumer's entry in the last runs also carries
@@ -451,21 +476,31 @@ a source no installed plugin offers keeps the settings it was saved
 with. A save in any other mode sends `source: nil` and
 `source_settings: %{}`.
 
-`MessageRun.run/2` is a `Schedules.Run` (`Run.execute/3`) whose harness,
-`CallHarness.message_caller/4`, puts the message over the schedule's
-`inputs`: the runner's `callee_inputs/3` resolves a Call step's stored
-rows, then merges its `input_values` over them. The message is `id`,
-`body`, `json` (when the body parses as an object or array),
-`attributes`, `receive_count` and `sent_at`, never its handle. The size
-cap on a call input (`CallInputs.check_size/2`) is a variable's in the
-tenant (`body_inspect_max_bytes`, at least the floor), and `json` holds
-the body a second time: a message that fits only without it is passed
-with `json` null, logged. One larger than the cap even then, or one that
-does not encode as JSON, fails at once without an exchange and is marked
-`unfit`: every delivery would fail the same way. The run is recorded under `http://schedules.alternera/<name>/<id>`
-(the id percent-encoded), and a `traceparent` among the attributes puts
-it in that trace. It is done only on a 2xx answer. The harness carries
-`consumed` (the message's `message_id` and `receive_count`), which
+`MessageRun.run/2` is a `Schedules.Run` (`Run.execute/3`) whose request
+is a `POST` to `http://schedules.alternera/<name>/<id>` (the id
+percent-encoded) with the message's body as its body, typed
+`application/json` when the body parses as a JSON object or array,
+`text/plain; charset=utf-8` when it is other UTF-8 text, and
+`application/octet-stream` otherwise. With `record_runs` the recorded
+exchange holds that body as a proxied request's would. The called
+pipeline runs on that exchange, so it reads the body as any request body, held to its body
+limit and the tenant's cap like any other: over them, a body step refuses
+it with 413 (with **Refuse**, the default), which the verdict rejects;
+a pipeline whose limit is raised reads it whole, and one that reads no
+body is not held to it. The harness, `CallHarness.message_caller/4`, puts
+the rest of the message over the schedule's `inputs` as the call input
+`message`: the runner's `callee_inputs/3` resolves a Call step's stored
+rows, then merges its `input_values` over them. That input is `id`,
+`json` (the body parsed, when it is an object or array), `attributes`,
+`receive_count` and `sent_at`, never the body and never the handle. It
+is held to the cap on a call input (`CallInputs.check_size/2`), a
+variable's in the tenant (`body_inspect_max_bytes`, at least the floor):
+one that fits only without `json` is passed with `json` null, logged. One
+larger than the cap even then, or one that does not encode as JSON (an
+attribute that is not text), fails at once without an exchange and is
+marked `unfit`: every delivery would fail the same way. A `traceparent`
+among the attributes puts the run in that trace. It is done only on a
+2xx answer. The harness carries `consumed` (the message's `message_id` and `receive_count`), which
 `Engine.build_execution_records/4` copies into the summary of the
 harness's row and `CalledExecutions` keeps on the row of the pipeline
 the harness calls (the call of the harness's own top-level step), not on

@@ -150,6 +150,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   def init({schedule, loops}) do
     Process.flag(:trap_exit, true)
     {:ok, _owner} = Registry.register(@registry, schedule.id, nil)
+    {failures_in_row, message_failures_in_row} = State.in_row(schedule.id)
 
     state = %{
       schedule: schedule,
@@ -167,16 +168,22 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       renew: nil,
       blocked_until: nil,
       # Counted on from the stored state, so a restart does not delay the
-      # notification. A backoff in progress is not carried over.
-      failures_in_row: State.failures_in_row(schedule.id),
+      # notification. A backoff of failed runs in progress is not carried
+      # over; a consumer's pause is (`resume_pause/1`).
+      failures_in_row: failures_in_row,
       pending: State.empty(),
+      # The counts in a row last written, so a change alone is written too
+      # (nil: none yet, so a runner that starts paused says so).
+      written_in_row: nil,
       # Consume mode: the open source, the poll task in flight, the message
       # tasks (ref => started at), the retried runs in a row, the timer of
       # the next poll, and whether the source is to be opened anew.
       source: nil,
       poll: nil,
       messages: %{},
-      message_failures_in_row: 0,
+      # Counted on from the stored state too, so a restart neither forgets a
+      # pause it would resolve on the next ack nor shows a consumer healthy.
+      message_failures_in_row: message_failures_in_row,
       poll_timer: nil,
       reopen?: false,
       # When the last retried message is due back (monotonic ms), or nil.
@@ -187,6 +194,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     }
 
     state = if leased?(schedule), do: renew_now(state), else: state
+    state = resume_pause(state)
     Process.send_after(self(), :flush, State.flush_every_ms())
 
     {:ok, if(state.holding?, do: arm(state), else: state)}
@@ -371,6 +379,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     state = await_runs(state, 25_000)
     Consumer.close(state.source, reason)
     flush(state)
+    State.leave(state.schedule.id, state.schedule.tenant_id)
     if leased?(state.schedule), do: Lease.release(state.schedule.id)
 
     # Gone from the registry first, so the coordinator's reconcile sees no
@@ -831,13 +840,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     }
 
     if n >= schedule.notify_after_failures do
-      over = n - schedule.notify_after_failures
-
-      wait =
-        min(schedule.backoff_base_ms * Integer.pow(2, min(over, 30)), schedule.backoff_max_ms)
-
       if n == schedule.notify_after_failures, do: notify(schedule, n)
-      until = now() + wait
+      until = now() + message_wait(schedule, n)
       %{state | blocked_until: max(state.blocked_until || until, until)}
     else
       state
@@ -847,6 +851,27 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   # An ack ends retried messages' run in a row (`end_message_failures/1`).
   defp after_message(state, :ack), do: end_message_failures(state)
   defp after_message(state, :reject), do: state
+
+  # The pause of `n` retried messages in a row: the schedule's backoff,
+  # from its base at `notify_after_failures`.
+  defp message_wait(schedule, n) do
+    over = n - schedule.notify_after_failures
+    min(schedule.backoff_base_ms * Integer.pow(2, min(over, 30)), schedule.backoff_max_ms)
+  end
+
+  # A consumer that starts with as many retried messages in a row as pause
+  # its polls (the stored count, `State.in_row/1`) starts paused, for the
+  # pause that count earns: what its row says (`Paused`) is then what it
+  # does, and the next ack still ends it.
+  defp resume_pause(%{schedule: %{mode: :consume} = schedule} = state) do
+    n = state.message_failures_in_row
+
+    if n >= schedule.notify_after_failures,
+      do: %{state | blocked_until: now() + message_wait(schedule, n)},
+      else: state
+  end
+
+  defp resume_pause(state), do: state
 
   # Retried messages in a row end (an ack, or an empty poll: the messages
   # that kept failing have left the queue): the notification they hold is
@@ -1032,13 +1057,21 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   ## State and notifications
 
   defp flush(state) do
-    if State.empty?(state.pending) do
+    in_row = {state.failures_in_row, state.message_failures_in_row}
+
+    if State.empty?(state.pending) and in_row == (state.written_in_row || {0, 0}) do
       state
     else
       %{schedule: schedule} = state
 
-      case State.flush(schedule.id, schedule.tenant_id, state.pending, state.failures_in_row) do
-        :ok -> %{state | pending: State.empty()}
+      case State.flush(
+             schedule.id,
+             schedule.tenant_id,
+             state.pending,
+             state.failures_in_row,
+             state.message_failures_in_row
+           ) do
+        :ok -> %{state | pending: State.empty(), written_in_row: in_row}
         :error -> state
       end
     end

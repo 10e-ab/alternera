@@ -25,10 +25,8 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
   alias AlterneraProxy.Pipelines.Schedules.State
   alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.ScheduleState
-  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Test.MemorySource
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Settings
 
   @moduletag timeout: 60_000
 
@@ -252,6 +250,13 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
 
     defp stored(schedule_id), do: Ash.get!(ScheduleState, schedule_id, authorize?: false)
 
+    defp by_node(schedule_id) do
+      case Ash.get(ScheduleState, schedule_id, authorize?: false) do
+        {:ok, state} -> state.in_row_by_node
+        {:error, _none_yet} -> %{}
+      end
+    end
+
     defp answer(run, status), do: send(run, {:answer, status})
 
     test "runs each message once, at most max_parallel at once, and acks them", ctx do
@@ -369,6 +374,83 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id)
       assert first in ids and second in ids
       stop(pid)
+    end
+
+    test "a pause outlives a restart: the count is stored, and the next ack resolves it", ctx do
+      MemorySource.push(ctx.queue, "1")
+      MemorySource.push(ctx.queue, "2")
+
+      attrs = %{
+        notify_after_failures: 2,
+        max_parallel: 1,
+        backoff_base_ms: 100,
+        backoff_max_ms: 100,
+        retry_base_ms: 60_000
+      }
+
+      {schedule, pid} = start(ctx, attrs)
+
+      for _n <- 1..2 do
+        assert_receive {:run, _id, run}, 5_000
+        answer(run, 500)
+      end
+
+      wait_until(fn ->
+        SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id) != nil
+      end)
+
+      # This node's counts are kept under its name while it runs it.
+      here = Atom.to_string(node())
+      wait_until(fn -> by_node(schedule.id)[here] == [0, 2] end)
+
+      stop(pid)
+      assert stored(schedule.id).message_failures_in_row == 2
+      # A runner that stops no longer speaks for the schedule.
+      assert stored(schedule.id).in_row_by_node == %{}
+
+      # A new runner (a restart, a move to another node) counts on from it,
+      # paused as the count says.
+      {:ok, pid} = Runner.start_link({schedule, 1})
+      assert runner_state(pid).message_failures_in_row == 2
+      assert runner_state(pid).blocked_until != nil
+
+      good = MemorySource.push(ctx.queue, "fine")
+      assert_receive {:run, ^good, run}, 5_000
+      answer(run, 200)
+      wait_until(fn -> {good, :ack} in MemorySource.settled(ctx.queue) end)
+      wait_until(fn -> stored(schedule.id).message_failures_in_row == 0 end)
+      stop(pid)
+
+      assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id) ==
+               nil
+    end
+
+    test "a runner that starts paused polls nothing and writes its counts under its node", ctx do
+      {:ok, schedule} =
+        consumer(ctx, pipeline(ctx), %{
+          source_settings: %{"queue" => ctx.queue},
+          record_runs: false,
+          notify_after_failures: 3,
+          backoff_base_ms: 60_000,
+          backoff_max_ms: 60_000
+        })
+
+      Ash.Seed.seed!(ScheduleState, %{
+        schedule_id: schedule.id,
+        tenant_id: ctx.tenant.id,
+        message_failures_in_row: 4
+      })
+
+      MemorySource.push(ctx.queue, "waits")
+      {:ok, pid} = Runner.start_link({schedule, 1})
+
+      here = Atom.to_string(node())
+      wait_until(fn -> by_node(schedule.id)[here] == [0, 4] end)
+      refute_received {:run, _id, _run}
+      assert MemorySource.pending(ctx.queue) != []
+
+      stop(pid)
+      assert by_node(schedule.id) == %{}
     end
 
     test "an ack lifts the pause that retried runs put on the polls", ctx do
@@ -584,9 +666,11 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       stop(pid)
     end
 
-    test "an oversize message is rejected and does not pause the consumer", ctx do
-      cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
-      big = for _n <- 1..2, do: MemorySource.push(ctx.queue, String.duplicate("x", cap + 1))
+    test "a message the input cannot hold is rejected and does not pause the consumer", ctx do
+      # Its body is the run's request body, whatever its size: only the rest
+      # of the message is an input, and attributes that are not text are no
+      # JSON.
+      unfit = for _n <- 1..2, do: MemorySource.push(ctx.queue, "x", %{"k" => <<0xFF, 0xFE>>})
       {schedule, pid} = start(ctx, %{notify_after_failures: 1, max_parallel: 1})
 
       wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 2 end)
@@ -596,7 +680,9 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       wait_until(fn -> {good, :ack} in MemorySource.settled(ctx.queue) end)
       stop(pid)
 
-      assert Enum.all?(big, fn id -> {id, {:retry, 1_000}} in MemorySource.settled(ctx.queue) end)
+      assert Enum.all?(unfit, fn id ->
+               {id, {:retry, 1_000}} in MemorySource.settled(ctx.queue)
+             end)
 
       assert SystemNotifications.fetch_active(reference(schedule), tenant_id: ctx.tenant.id) ==
                nil
@@ -801,9 +887,9 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
         |> State.add_consumer_error("an older error", first)
 
       refute State.empty?(node_a)
-      assert State.flush(ctx.schedule.id, ctx.tenant.id, node_a, 0) == :ok
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, node_a, 0, 0) == :ok
       # The slower node writes after: the counts add, the newer times win.
-      assert State.flush(ctx.schedule.id, ctx.tenant.id, node_b, 0) == :ok
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, node_b, 0, 0) == :ok
 
       state = state(ctx.schedule.id)
       assert state.received == 5
@@ -829,7 +915,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
           verdict: :ack
         })
 
-      assert State.flush(ctx.schedule.id, ctx.tenant.id, pending, 0) == :ok
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, pending, 0, 0) == :ok
 
       assert [%{"message_id" => "m-1", "receive_count" => 2, "verdict" => "ack"}] =
                state(ctx.schedule.id).last_runs
