@@ -1266,6 +1266,12 @@ defmodule AlterneraProxy.Mcp do
       description "Compare an API definition with the pipelines that handle its operations."
     end
 
+    tool :add_pipeline_to_api_definition,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :add_pipeline_to_api_definition do
+      description "Add a pipeline's operations to an API definition's document and save it."
+    end
+
     tool :delete_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :delete_api_definition do
       description "Delete an API definition; its registry schemas are kept."
     end

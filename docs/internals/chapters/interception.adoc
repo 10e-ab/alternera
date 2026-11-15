@@ -6587,6 +6587,20 @@ pipeline the editor opens for a not-implemented operation
 path joined before the operation's path), the
 `operationId` as its name and the default Implementation for where the
 host comes in.
+`ApiDefinitions.AddPipeline` goes the same way for one pipeline:
+`check/4` (private, not under the hosts or the base path, no template or
+method, or every operation already there are the reasons it gives none,
+and the drift report's `addable` holds its answer for each undocumented
+pipeline on the saved side) and `source/3`, which writes the operations
+Generate would (`Generate.shape/2`, `Generate.operation/1`, from that
+pipeline's own contract, not the endpoint's; under a document path of
+the same shape when there is one, `{name}` read as `{}`, its path
+parameters renamed to the document's; a `paths` that is not a map gives
+none) into the YAML text with
+`SourceText.add_operations/3`: a method at the end of its path's block, a
+new path at the end of `paths` (`paths: {}` opened, a missing `paths`
+added), each written by `YamlSource.write/1`, and the whole written from
+the map when the text does not read back as it.
 
 [[body-transformations]]
 === Body transformations

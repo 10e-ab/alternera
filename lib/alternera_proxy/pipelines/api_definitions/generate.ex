@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
 
         case host && Links.link(stub, host, pipelines, contracts, tenant_id) do
           %{endpoint: %{} = endpoint} ->
-            written = operation(path, Map.fetch!(contracts, endpoint.id))
+            written = operation(Map.fetch!(contracts, endpoint.id))
 
             Map.update(
               paths,
@@ -98,12 +98,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
     {document, Enum.reverse(skipped)}
   end
 
-  defp shape(%{template: nil}, _base_path), do: {:skip, "it has no path template"}
+  @doc """
+  The operations a pipeline's contract (`Contract.of/1`) gives under
+  `base_path`: `{:ok, methods, path}`, the OpenAPI methods of its method
+  condition and its template without the base path, or `{:skip, reason}`.
+  """
+  @spec shape(Contract.t(), String.t() | nil) ::
+          {:ok, [String.t()], String.t()} | {:skip, String.t()}
+  def shape(%{template: nil}, _base_path), do: {:skip, "it has no path template"}
 
-  defp shape(%{methods: methods}, _base_path) when methods in [nil, []],
+  def shape(%{methods: methods}, _base_path) when methods in [nil, []],
     do: {:skip, "it has no method condition"}
 
-  defp shape(%{methods: methods, template: template}, base_path) do
+  def shape(%{methods: methods, template: template}, base_path) do
     known = Enum.filter(methods, &(String.downcase(&1) in Operations.methods()))
 
     case {known, BasePath.strip(base_path, template)} do
@@ -113,7 +120,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
     end
   end
 
-  defp operation(_path, contract) do
+  @doc "The OpenAPI operation object a pipeline's contract states (`Contract.of/1`)."
+  @spec operation(Contract.t()) :: map()
+  def operation(contract) do
     %{"operationId" => contract.name, "responses" => responses(contract.response)}
     |> put_present("summary", contract.description)
     |> put_present("parameters", parameters(contract.path_params))

@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     # A pipeline of a chain opens its editor.
     view |> element("#{get}-pipeline-0") |> render_click()
-    assert "pipeline:#{endpoint.id}" in tab_keys(view)
+    assert "pipeline-flow:#{endpoint.id}" in tab_keys(view)
 
     # Without release control there is no Live side.
     refute has_element?(view, "#p0-api-definition-side")
@@ -403,6 +403,110 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
            )
 
     assert reload(ctx, definition).document["info"]["version"] == "2"
+  end
+
+  test "Add to the definition puts an undescribed pipeline's operations in the document, unsaved",
+       ctx do
+    pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+    delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+
+    health =
+      pipeline!(ctx, "Health", [
+        method("GET"),
+        %{"type" => "path", "operator" => "equals", "pattern" => "/health"}
+      ])
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
+
+    assert has_element?(view, "#p0-api-definition-add-skip-#{health.id}", "no path template")
+    view |> element("#p0-api-definition-add-#{delete.id}") |> render_click()
+
+    # The Document view, the operation in its text, nothing saved.
+    assert has_element?(view, "#p0-api-definition-added", "DELETE /orders/{id}")
+    assert has_element?(view, "#p0-api-definition-document-text", "operationId: Delete order")
+    refute reload(ctx, ctx.definition).document["paths"]["/orders/{id}"]["delete"]
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    saved = reload(ctx, ctx.definition)
+    assert saved.document["paths"]["/orders/{id}"]["delete"]["operationId"] == "Delete order"
+    assert saved.document["paths"]["/orders/{id}"]["get"]["operationId"] == "Get order"
+    refute has_element?(view, "#p0-api-definition-added")
+  end
+
+  test "a pipeline's link opens its flow tab, whose editor has the API menu", ctx do
+    delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+
+    # The flow opens in Parallel, where its editor is drawn.
+    Ash.update!(ctx.user, %{default_editor_layout: "parallel"},
+      action: :update_preferences,
+      actor: ctx.user
+    )
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
+    view |> element("#p0-api-definition-undocumented-#{delete.id}") |> render_click()
+
+    assert ("pipeline-flow:" <> delete.id) in tab_keys(view)
+    refute ("pipeline:" <> delete.id) in tab_keys(view)
+
+    view |> element("[id$=pipeline-editor-api]") |> render_click()
+    assert has_element?(view, "[id$=pipeline-editor-api-add-#{ctx.definition.id}]")
+  end
+
+  test "the pipeline editor's API menu adds the pipeline to a definition that covers it", ctx do
+    delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+    get = pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+
+    view = mount_workbench(ctx.conn, "pipeline:" <> get.id)
+    refute has_element?(view, "#p0-pipeline-editor-api-menu")
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+    # Its one operation is in the document already.
+    assert has_element?(view, "#p0-pipeline-editor-api-skip-#{ctx.definition.id}", "already has")
+
+    render_hook(view, "open", %{"item" => "pipeline:" <> delete.id})
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+    view |> element("#p0-pipeline-editor-api-add-#{ctx.definition.id}") |> render_click()
+
+    definition_key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+    assert definition_key in tab_keys(view)
+    assert has_element?(view, "#p0-api-definition-added", "DELETE /orders/{id}")
+    assert has_element?(view, "#p0-api-definition-document-text", "operationId: Delete order")
+
+    # Saved, the menu reads the definition again when it opens.
+    view |> element("#wb-api-definition-save") |> render_click()
+    render_hook(view, "open", %{"item" => "pipeline:" <> delete.id})
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+
+    assert has_element?(
+             view,
+             "#p0-pipeline-editor-api-skip-#{ctx.definition.id}",
+             "already has DELETE /orders/{id}"
+           )
+
+    # A pipeline under no definition offers to generate one for its host.
+    other =
+      pipeline!(ctx, "Other", [method("GET"), template("/x")], %{host_pattern: "other.test"})
+
+    render_hook(view, "open", %{"item" => "pipeline:" <> other.id})
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+    assert has_element?(view, "#p0-pipeline-editor-api-none")
+
+    assert has_element?(
+             view,
+             ~s(#p0-pipeline-editor-api-generate[href="/pipelines?pipelines_tab=apis&generate_host=other.test"])
+           )
+  end
+
+  test "the APIs tab opens Generate for the host in its URL", ctx do
+    {:ok, page, _html} =
+      live(ctx.conn, ~p"/pipelines?pipelines_tab=apis&generate_host=other.test")
+
+    assert has_element?(page, "#pipelines-apis-dialog")
+    assert has_element?(page, "textarea[name='api_definition[hosts]']", "other.test")
+
+    # Asked once: the address loses it.
+    assert_patch(page, ~p"/pipelines?pipelines_tab=apis")
   end
 
   test "the footer has History, and the APIs tab's Edit opens the tab", ctx do

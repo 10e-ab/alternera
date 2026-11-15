@@ -1341,7 +1341,7 @@ node the `EditingFocus` hook names, a step's stored id, and back on the
 canvas `FlowParallel` selects that step), and the footer is its
 `save_bar`. The editor runs
 `embedded` (its heading drops Flow, History and Tests, which the
-flow's tabs are) and with `force_collapsed`, the column a tab folds
+flow's tabs are, and keeps the API menu) and with `force_collapsed`, the column a tab folds
 (Preview in History, Details in Tests), which `EditorColumns` adds to
 the user's own from `data-forced-collapsed` without storing it; the tab's
 list is the first column, left of the editor. History's comparison
@@ -2519,7 +2519,7 @@ only editor: with it off the tab has no Edit. The settings inputs and
 writes are `PipelinesLive.ApiDefinitionForm`'s, shared by the tab's
 dialog and the item's Settings sub-tab; the labels rows post what
 `SchemaForm`'s do and are read with its functions. The item's state holds
-the document as pretty-printed JSON text, the settings' params and
+the document's YAML text (`source`, as written), the settings' params and
 labels, the sub-tab (Drift, Document, Settings), the drift side and the
 drift report itself (`ApiDefinitions.Drift.report/2`), read when the tab
 loads, on Refresh, on a side change, and after a save or a re-import, so
@@ -2528,19 +2528,40 @@ shows only with release control on (`Releases.control?/1`). Save writes
 the document and the settings in one `:update` with the `updated_at` the
 tab read (`expected_updated_at`), so a save made elsewhere since is
 refused; a refusal under a field selects the sub-tab that holds it. The
-document is edited in the `LuaEditor` hook's plain `json` language
-(colouring only; the save is the check), filling the tab's height as the
-schema editor does (`data-schema-fill` while the Document sub-tab is
-shown). Create pipeline on a not-implemented operation sends
+document is edited in the `LuaEditor` hook's `yaml` language, its
+problems marked as typed (`SchemaForm.check_source/4`, a `start_async`
+whose result `handle_async/3` pushes as `"lua_editor:diagnostics"`) and
+pasted JSON turned into YAML (`data-paste-json`, `"convert_json"`),
+filling the tab's height as the schema editor does (`data-schema-fill`
+while the Document sub-tab is shown). Create pipeline on a not-implemented operation sends
 `{:workbench_open, PipelineEditorItem.new_key(%{"from_operation" => seed}),
 tenant_id}` with `ApiDefinitions.PipelineSeed.seed_value/2`, after
 `PipelineWriteAccess`, as an exchange's Create pipeline does; a chain's
-pipeline opens with `PipelineEditorItem.edit_key/2`. Re-import and the
+pipeline, and an undocumented one, opens its flow tab
+(`FlowComponents.workbench_key/1`), as other links to a pipeline do. Add to the
+definition, on a pipeline the report lists as undocumented and its
+`addable` marks `:ok`, writes that pipeline's operations into the text the
+editor holds (`ApiDefinitions.AddPipeline.source/3`, through
+`SourceText.add_operations/3`), switches to the Document sub-tab and
+shows what it added (`added`); nothing is saved until Save. The pipeline
+editor's API menu (`PipelinesLive.Editor.AddToApi`, a LiveComponent in
+the heading's tools, one per pipeline id, drawn only in a Workbench tab:
+`host_tag` set, the flow's Parallel and Text layouts included) is a popover the server toggles; opening it reads the
+definitions whose hosts and base path the saved pipeline answers, each
+with `AddPipeline.check/4`; a pick sends `{:workbench_open, key,
+tenant_id}` for the definition's tab and then `{:workbench_item, key,
+{:add_pipeline, pipeline_id}}`, which the item's `handle_info/3` takes
+the same way, reading the pipeline as the user. Its **Generate an API
+definition…** navigates to the APIs tab with `generate_host`, which
+`PipelinesLive.Index` hands the tab and the tab turns into its Generate
+dialog with that host; it then sends the page `:generate_host_used`, and
+the page patches its address without it (`build_pipelines_uri/1` drops
+it too), so a reload or a return to the tab does not open it again. Re-import and the
 tab's Import take the file through a LiveView upload (`accept: :any`:
 `.yaml` has no MIME type the accept filter knows, and the import says
 when a file is neither JSON nor YAML). Download pushes `"download"` with
-the saved document written out whole (`ApiDefinitions.OpenApi.merge/3`
-over `SchemaRegistry.snapshot(tenant_id, :newest)`); the item mounts a
+the saved document written out whole as YAML
+(`ApiDefinitions.whole_source/1`); the item mounts a
 `Download` hook of its own so the file comes on any page, and the hook
 marks the payload it saved, so a page's own `Download` hook, which hears
 the same window event, does not save it twice. Every write broadcasts

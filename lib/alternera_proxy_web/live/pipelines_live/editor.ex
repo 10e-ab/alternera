@@ -72,6 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
   alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AddToApi
   alias AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Events
@@ -441,6 +442,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
+      # The Workbench tab the editor is drawn in (`notify_host/2`); nil on a page.
+      |> assign_new(:host_tag, fn -> nil end)
       |> assign_new(:force_collapsed, fn -> "" end)
       # The flow's Text layout: the pipeline as YAML in place of the
       # fields and cards (`Editor.TextMode`).
@@ -1230,6 +1233,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           embedded={@embedded}
         >
           <:tools>
+            <%!-- Add the saved pipeline to an API definition, in a
+               Workbench tab only (the definition opens beside it): the
+               editor's own tab or the flow's Parallel and Text layouts. --%>
+            <.live_component
+              :if={@pipeline.id && @host_tag && not @read_only_access}
+              module={AddToApi}
+              id={@dom_prefix <> "pipeline-editor-add-to-api-#{@pipeline.id}"}
+              pipeline={@given_pipeline}
+              tenant_id={@tenant_id}
+              current_user={@current_user}
+              dom_prefix={@dom_prefix}
+            />
             <TestsPanel.toggle
               :if={@pipeline.id && not @embedded}
               dom_prefix={@dom_prefix}

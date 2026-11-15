@@ -149,6 +149,62 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
              run(:save_api_definition, %{name: "Shop", base_path: ""}, ctx)
   end
 
+  test "drift says which undescribed pipelines can be added, and add saves them", ctx do
+    create = fn name, conditions ->
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          name: name,
+          host_pattern: @host,
+          priority: 100,
+          conditions: conditions,
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
+        },
+        tenant: ctx.tenant.id,
+        authorize?: false
+      )
+      |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+    end
+
+    orders =
+      create.("List orders", [
+        %{"type" => "method", "operator" => "equals", "value" => "GET"},
+        %{"type" => "path", "operator" => "template", "pattern" => "/orders"}
+      ])
+
+    health =
+      create.("Health", [%{"type" => "path", "operator" => "equals", "pattern" => "/health"}])
+
+    source = "openapi: 3.1.0\ninfo:\n  title: Shop  # kept\n  version: '1'\npaths: {}\n"
+
+    assert {:ok, %{created: true}} =
+             run(
+               :save_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], source: source},
+               ctx
+             )
+
+    assert {:ok, %{undocumented: undocumented}} =
+             run(:get_api_definition_drift, %{name: "Shop"}, ctx)
+
+    assert %{addable: true} = Enum.find(undocumented, &(&1.id == orders.id))
+    assert %{addable: "it has no path template"} = Enum.find(undocumented, &(&1.id == health.id))
+
+    assert {:ok, %{added: ["GET /orders"], revision: 2}} =
+             run(:add_pipeline_to_api_definition, %{name: "Shop", pipeline_id: orders.id}, ctx)
+
+    assert {:ok, %{source: saved}} = run(:get_api_definition, %{name: "Shop"}, ctx)
+    assert saved =~ "title: Shop  # kept"
+    assert saved =~ "operationId: List orders"
+
+    assert {:error, error} =
+             run(:add_pipeline_to_api_definition, %{name: "Shop", pipeline_id: orders.id}, ctx)
+
+    assert inspect(error) =~ "already has GET /orders"
+  end
+
   test "generate, save, drift and versions", ctx do
     Pipeline
     |> Ash.Changeset.for_create(

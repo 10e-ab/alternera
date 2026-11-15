@@ -240,44 +240,50 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   defp attrs(data, sites) do
     name = data["name"]
 
-    cond do
-      not is_binary(name) or name == "" ->
-        {:error, "An API definition in the file has no name"}
+    case invalid(data, name) do
+      nil -> valid_attrs(data, name, sites)
+      message -> {:error, message}
+    end
+  end
 
-      is_binary(data["source_error"]) ->
-        {:error, "API definition #{name}: the source #{data["source_error"]}"}
+  # What is wrong with an archived definition, or nil: the first check
+  # that fails.
+  defp invalid(data, name) do
+    if not is_binary(name) or name == "" do
+      "An API definition in the file has no name"
+    else
+      Enum.find_value(
+        [
+          {is_binary(data["source_error"]), "the source #{data["source_error"]}"},
+          {not is_map(data["document"]), "the source must be an OpenAPI document as YAML"},
+          {not is_binary(data["namespace"]), "it has no namespace"},
+          {data["labels"] != nil and not is_map(data["labels"]),
+           "the labels must be an object of key to value"},
+          {data["base_path"] != nil and not is_binary(data["base_path"]),
+           "the base path must be text"}
+        ],
+        fn {failed?, message} -> if failed?, do: "API definition #{name}: #{message}" end
+      )
+    end
+  end
 
-      not is_map(data["document"]) ->
-        {:error, "API definition #{name}: the source must be an OpenAPI document as YAML"}
+  defp valid_attrs(data, name, sites) do
+    with {:ok, place} <- place(data, sites) do
+      attrs =
+        %{
+          name: name,
+          description: data["description"],
+          namespace: data["namespace"],
+          document: data["document"],
+          # A file without one stands for a definition without one.
+          base_path: BasePath.normalize(data["base_path"])
+        }
+        |> Map.merge(place)
+        |> then(
+          &if(is_binary(data["source"]), do: Map.put(&1, :source, data["source"]), else: &1)
+        )
 
-      not is_binary(data["namespace"]) ->
-        {:error, "API definition #{name}: it has no namespace"}
-
-      data["labels"] != nil and not is_map(data["labels"]) ->
-        {:error, "API definition #{name}: the labels must be an object of key to value"}
-
-      data["base_path"] != nil and not is_binary(data["base_path"]) ->
-        {:error, "API definition #{name}: the base path must be text"}
-
-      true ->
-        with {:ok, place} <- place(data, sites) do
-          attrs =
-            %{
-              name: name,
-              description: data["description"],
-              namespace: data["namespace"],
-              document: data["document"],
-              # A file without one stands for a definition without one.
-              base_path: BasePath.normalize(data["base_path"])
-            }
-            |> Map.merge(place)
-            |> then(
-              &if(is_binary(data["source"]), do: Map.put(&1, :source, data["source"]), else: &1)
-            )
-
-          {:ok,
-           if(is_map(data["labels"]), do: Map.put(attrs, :labels, data["labels"]), else: attrs)}
-        end
+      {:ok, if(is_map(data["labels"]), do: Map.put(attrs, :labels, data["labels"]), else: attrs)}
     end
   end
 

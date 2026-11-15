@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceTextTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.{OpenApi, SourceText}
+  alias AlterneraProxy.Pipelines.YamlSource
 
   @file_text """
   # The pet store
@@ -173,5 +174,78 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceTextTest do
     assert merged =~ "# Points at $ref: '#/components/schemas/Owner'"
     {expected, []} = OpenApi.merge(document, "pets", &Map.fetch(schemas, &1))
     assert YamlElixir.read_from_string!(merged) == expected
+  end
+
+  describe "add_operations/3" do
+    @doc_text """
+    openapi: 3.1.0
+    info:
+      title: Orders
+      version: "1"
+    paths:
+      # Orders, one by one.
+      /orders/{id}:
+        get:
+          responses:
+            default:
+              description: An order   # as stored
+    """
+
+    @operation %{"operationId" => "Op", "responses" => %{"default" => %{"description" => "ok"}}}
+
+    defp read!(text) do
+      {:ok, map, _text} = YamlSource.read(text)
+      map
+    end
+
+    test "a method under a path the document has, and a new path, keep the rest as written" do
+      document = read!(@doc_text)
+
+      text =
+        SourceText.add_operations(@doc_text, document, [
+          {"/orders/{id}", "put", @operation},
+          {"/orders", "post", @operation}
+        ])
+
+      assert text =~ "  # Orders, one by one.\n"
+      assert text =~ "description: An order   # as stored\n"
+      assert String.starts_with?(text, "openapi: 3.1.0\ninfo:\n")
+
+      paths = read!(text)["paths"]
+      assert paths["/orders/{id}"]["put"] == @operation
+      assert Map.keys(paths["/orders/{id}"]) |> Enum.sort() == ["get", "put"]
+      assert paths["/orders"]["post"] == @operation
+
+      # The new method sits under its path, the new path at the end of paths.
+      lines = String.split(text, "\n")
+
+      assert Enum.find_index(lines, &(&1 == "    put:")) >
+               Enum.find_index(lines, &(&1 == "    get:"))
+
+      assert List.last(Enum.reject(lines, &(&1 == ""))) =~ "description: ok"
+    end
+
+    test "an empty paths: {} opens into a block; a document without paths gets one" do
+      empty = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1'\npaths: {}  # none yet\n"
+
+      text = SourceText.add_operations(empty, read!(empty), [{"/a", "get", @operation}])
+      assert read!(text)["paths"] == %{"/a" => %{"get" => @operation}}
+      refute text =~ "{}"
+
+      bare = "openapi: 3.1.0\ninfo:\n  title: T\n  version: '1'\n"
+      text = SourceText.add_operations(bare, read!(bare), [{"/a", "get", @operation}])
+      assert read!(text)["paths"] == %{"/a" => %{"get" => @operation}}
+      assert text =~ "version: '1'\npaths:\n"
+    end
+
+    test "paths it cannot write into as text are written from the map" do
+      flow =
+        "openapi: 3.1.0\ninfo: {title: T, version: '1'}\npaths: {/b: {get: {responses: {}}}}\n"
+
+      text = SourceText.add_operations(flow, read!(flow), [{"/a", "get", @operation}])
+      paths = read!(text)["paths"]
+      assert paths["/a"]["get"] == @operation
+      assert paths["/b"] == %{"get" => %{"responses" => %{}}}
+    end
   end
 end

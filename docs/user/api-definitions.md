@@ -73,7 +73,7 @@ host: its method, and the base path followed by its path, with every
 parameter filled in. The
 pipelines that match that request, in the order they run, are the
 operation's **Pipelines**; the last is the one whose Implementation
-answers. Press a pipeline's name to open it.
+answers. Press a pipeline's name to open its flow.
 
 Each operation is one line: its method, its path, and how it is handled
 and whether it drifts, in words and in colour. Every operation starts
@@ -113,6 +113,34 @@ but that no operation in the document reaches. That is an endpoint the
 document leaves out, or a pipeline that matches any host or a pattern
 wider than the API (a health check, a catch-all "not found"). Press a
 name to open it.
+
+Tenant admins get **Add to the definition** beside a pipeline whose
+operations the document can take: an operation for each method of its
+method condition that the document lacks, at its path template (after the
+base path; a path the document already writes with other parameter
+names, `/orders/{orderId}` for `/orders/{id}`, is the same path, and the
+operation goes under it with the document's names), written as
+**Generate** writes one, from that pipeline's name,
+description, path parameters and **Validate JSON** steps. The operations
+go into the document, which opens with a note of what was added; nothing
+is saved until you press **Save**, and the rest of the document stays as
+you wrote it. A pipeline that cannot be added says why instead: it has no
+path template or method condition, or the document already has all its
+operations.
+
+## From a pipeline
+
+In a Workbench tab, the pipeline editor's heading has **API** (in the
+flow's Parallel and Text layouts as well), a menu of
+the API definitions whose hosts and base path the saved pipeline
+answers. **Add to** a definition opens that definition's tab with the
+pipeline's operations added to its document, unsaved, as **Add to the
+definition** does from Drift; a definition that cannot take them says
+why. **Generate an API definition…** opens the
+[**APIs**](app:/pipelines?pipelines_tab=apis) tab's **Generate** with the
+pipeline's host filled in, for when no definition covers it yet. The
+menu reads the definitions each time it opens, and the pipeline as saved,
+not a draft's unsaved changes.
 
 The report is read when the tab opens and after a save; **Refresh** reads
 it again after you change the pipelines. With

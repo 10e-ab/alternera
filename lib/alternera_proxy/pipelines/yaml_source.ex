@@ -179,43 +179,47 @@ defmodule AlterneraProxy.Pipelines.YamlSource do
     end
   end
 
-  defp next_checker(token, stack) do
-    case {token, stack} do
-      {{:yamerl_collection_start, line, _col, _tag, _style, _kind}, [{:map, _keys, true} | _]} ->
-        key_checker(stack, {line, "a key must be text, not a list or a map"})
+  defp next_checker(
+         {:yamerl_collection_start, line, _col, _tag, _style, _kind},
+         [
+           {:map, _keys, true} | _
+         ] = stack
+       ),
+       do: key_checker(stack, {line, "a key must be text, not a list or a map"})
 
-      {{:yamerl_alias, line, _col, _name}, [{:map, _keys, true} | _]} ->
-        key_checker(stack, {line, "a key must be text, not an alias"})
+  defp next_checker({:yamerl_alias, line, _col, _name}, [{:map, _keys, true} | _] = stack),
+    do: key_checker(stack, {line, "a key must be text, not an alias"})
 
-      {{:yamerl_collection_start, _line, _col, _tag, _style, :mapping}, _} ->
-        key_checker([{:map, MapSet.new(), false} | stack], nil)
+  defp next_checker({:yamerl_collection_start, _line, _col, _tag, _style, :mapping}, stack),
+    do: key_checker([{:map, MapSet.new(), false} | stack], nil)
 
-      {{:yamerl_collection_start, _line, _col, _tag, _style, :sequence}, _} ->
-        key_checker([:seq | stack], nil)
+  defp next_checker({:yamerl_collection_start, _line, _col, _tag, _style, :sequence}, stack),
+    do: key_checker([:seq | stack], nil)
 
-      {{:yamerl_collection_end, _line, _col, _style, _kind}, [_frame | rest]} ->
-        key_checker(rest, nil)
+  defp next_checker({:yamerl_collection_end, _line, _col, _style, _kind}, [_frame | rest]),
+    do: key_checker(rest, nil)
 
-      {{:yamerl_mapping_key, _line, _col}, [{:map, keys, false} | rest]} ->
-        key_checker([{:map, keys, true} | rest], nil)
+  defp next_checker({:yamerl_mapping_key, _line, _col}, [{:map, keys, false} | rest]),
+    do: key_checker([{:map, keys, true} | rest], nil)
 
-      # A key left empty (`? ` alone): what comes next is its value.
-      {{:yamerl_mapping_value, _line, _col}, [{:map, keys, true} | rest]} ->
-        key_checker([{:map, keys, false} | rest], nil)
+  # A key left empty (`? ` alone): what comes next is its value.
+  defp next_checker({:yamerl_mapping_value, _line, _col}, [{:map, keys, true} | rest]),
+    do: key_checker([{:map, keys, false} | rest], nil)
 
-      {{:yamerl_scalar, line, _col, _tag, _style, _substyle, chars}, [{:map, keys, true} | rest]} ->
-        key = List.to_string(chars)
+  defp next_checker(
+         {:yamerl_scalar, line, _col, _tag, _style, _substyle, chars},
+         [{:map, keys, true} | rest] = stack
+       ) do
+    key = List.to_string(chars)
 
-        if MapSet.member?(keys, key) do
-          key_checker(stack, {line, "the key #{inspect(key)} is written twice in one map"})
-        else
-          key_checker([{:map, MapSet.put(keys, key), false} | rest], nil)
-        end
-
-      {_token, _stack} ->
-        key_checker(stack, nil)
+    if MapSet.member?(keys, key) do
+      key_checker(stack, {line, "the key #{inspect(key)} is written twice in one map"})
+    else
+      key_checker([{:map, MapSet.put(keys, key), false} | rest], nil)
     end
   end
+
+  defp next_checker(_token, stack), do: key_checker(stack, nil)
 
   defp yaml_message(%{line: line, message: message}) when is_integer(line),
     do: "line #{line}: #{message}"

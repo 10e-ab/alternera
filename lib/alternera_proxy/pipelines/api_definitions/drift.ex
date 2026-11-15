@@ -41,11 +41,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
   `undocumented` lists the pipelines under the definition's hosts, and
   under its base path when it has one (`BasePath.under?/2`), that no
-  operation's chain reaches.
+  operation's chain reaches. On the saved side, `addable` says for each
+  of them what adding it to the document would do
+  (`ApiDefinitions.AddPipeline.check/4`): `:ok`, or `{:skip, reason}`.
   """
 
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Links
@@ -135,6 +138,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
     reached = for row <- rows, pipeline <- row.link.chain, into: MapSet.new(), do: pipeline.id
 
+    undocumented =
+      Enum.filter(pipelines, fn pipeline ->
+        not MapSet.member?(reached, pipeline.id) and not Private.private?(pipeline) and
+          under?(pipeline, hosts) and BasePath.under?(pipeline, base_path)
+      end)
+
     %{
       side: side,
       revision: revision,
@@ -143,13 +152,24 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       base_path: base_path,
       request_host: host,
       operations: rows,
-      undocumented:
-        Enum.filter(pipelines, fn pipeline ->
-          not MapSet.member?(reached, pipeline.id) and not Private.private?(pipeline) and
-            under?(pipeline, hosts) and BasePath.under?(pipeline, base_path)
-        end)
+      undocumented: undocumented,
+      addable: addable(side, document, undocumented, contracts, {hosts, base_path})
     }
   end
+
+  # What Add to the definition would do with each undocumented pipeline
+  # (`AddPipeline.check/4`): `:ok`, or `{:skip, reason}`. Only the saved
+  # definition is edited, so the live side offers nothing.
+  defp addable(:saved, document, undocumented, contracts, scope) do
+    Map.new(undocumented, fn pipeline ->
+      case AddPipeline.check(document, pipeline, Map.fetch!(contracts, pipeline.id), scope) do
+        {:ok, _additions} -> {pipeline.id, :ok}
+        {:skip, reason} -> {pipeline.id, {:skip, reason}}
+      end
+    end)
+  end
+
+  defp addable(:live, _document, _undocumented, _contracts, _scope), do: %{}
 
   @doc "Whether `pipeline` matches a request to one of `hosts` (a `*.suffix` by a name below it)."
   @spec under?(map(), [String.t()]) :: boolean()

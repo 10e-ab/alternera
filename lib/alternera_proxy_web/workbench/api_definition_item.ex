@@ -70,12 +70,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
+  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
@@ -160,6 +163,35 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   @impl Workbench.Item
   def handle_info({:api_definition_item, key, state, effects}, %{key: key}, _ctx),
     do: {:ok, state, effects}
+
+  # A pipeline editor's Add to API definition (`Editor.AddToApi`), sent
+  # to this tab right after opening it: the saved pipeline's operations
+  # go into the document, unsaved.
+  def handle_info({:add_pipeline, pipeline_id}, %{state: state}, %{current_user: user}) do
+    if state.can_write? do
+      case Ash.get(Pipeline, pipeline_id, actor: user, tenant: state.tenant_id) do
+        {:ok, pipeline} ->
+          {state, effects} = add_pipeline(state, pipeline)
+          {:ok, state, effects}
+
+        {:error, error} ->
+          Logger.error(
+            "#{@log} pipeline #{pipeline_id} not read to add to API definition " <>
+              "#{state.definition.id}: #{inspect(error)}"
+          )
+
+          {:ok, state, [{:notify, :error, "The pipeline could not be read"}]}
+      end
+    else
+      Logger.warning(
+        "#{@log} refused adding pipeline #{pipeline_id} to API definition " <>
+          "#{state.definition.id}: no write access"
+      )
+
+      {:ok, state,
+       [{:notify, :error, PipelineWriteAccess.refusal_message(state.write_access, "edit")}]}
+    end
+  end
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
@@ -293,6 +325,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       can_write?: PipelineWriteAccess.granted?(access),
       reimport: Map.get(keep, :reimport),
       reimport_error: nil,
+      added: nil,
       close_warning: false
     }
   end
@@ -525,14 +558,38 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end)
   end
 
-  # A pipeline of a chain, or an undocumented one: its editor, which
-  # decides what the user may do there.
+  # Add to the definition, on a pipeline the document does not describe:
+  # its operations go into the document, unsaved, and the Document view
+  # shows them.
+  def handle_event("add_undocumented", %{"id" => id}, socket) do
+    state = socket.assigns.state
+
+    with_write(socket, "add pipelines to an API definition", fn socket ->
+      case find_undocumented(state.report, id) do
+        nil ->
+          Logger.warning(
+            "#{@log} no undocumented pipeline #{inspect(id)} in the report of API definition " <>
+              "#{state.definition.id} to add"
+          )
+
+          {:noreply, socket}
+
+        pipeline ->
+          {state, effects} = add_pipeline(state, pipeline)
+          push_state(socket, state, effects)
+      end
+    end)
+  end
+
+  # A pipeline of a chain, or an undocumented one: its flow tab, as
+  # every other link to a pipeline opens it; the flow decides what the
+  # user may do there.
   def handle_event("open_pipeline", %{"id" => id}, socket) do
     case Ecto.UUID.cast(id) do
       {:ok, id} ->
         send(
           self(),
-          {:workbench_open, PipelineEditorItem.edit_key(id, %{}), socket.assigns.state.tenant_id}
+          {:workbench_open, FlowComponents.workbench_key(id), socket.assigns.state.tenant_id}
         )
 
       :error ->
@@ -827,6 +884,36 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   # Open by default when it drifts; a click flips that, per operation.
+  defp find_undocumented({:ok, report}, id), do: Enum.find(report.undocumented, &(&1.id == id))
+  defp find_undocumented(_report, _id), do: nil
+
+  # `pipeline`'s operations added to the document as the editor holds it
+  # (`AddPipeline.source/3`), shown in the Document view; why not, as the
+  # tab's error.
+  defp add_pipeline(state, pipeline) do
+    case AddPipeline.source(state.definition, pipeline, state.document) do
+      {:ok, text, keys} ->
+        {%{
+           state
+           | document: text,
+             view: "document",
+             added: %{pipeline: pipeline.name, keys: keys},
+             field_errors: [],
+             error: nil
+         }, []}
+
+      {:error, reason} ->
+        Logger.warning(
+          "#{@log} pipeline #{pipeline.id} not added to API definition " <>
+            "#{state.definition.id}: #{reason}"
+        )
+
+        {%{state | error: "#{pipeline.name} was not added: #{reason}."}, []}
+    end
+  end
+
+  defp addable(%{addable: addable}, id), do: Map.get(addable, id)
+
   defp operation_open?(state, row),
     do: Map.get(Map.get(state, :operations_open, %{}), row.operation.key, false)
 
@@ -1161,7 +1248,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                 out, or a pipeline that matches any host or path.
               </p>
               <ul class="space-y-0.5 text-xs">
-                <li :for={pipeline <- report.undocumented}>
+                <li :for={pipeline <- report.undocumented} class="flex items-baseline gap-3">
                   <button
                     type="button"
                     id={@dom_prefix <> "api-definition-undocumented-#{pipeline.id}"}
@@ -1172,6 +1259,29 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                   >
                     {pipeline.name}
                   </button>
+                  <%= if @state.can_write? do %>
+                    <%= case addable(report, pipeline.id) do %>
+                      <% :ok -> %>
+                        <button
+                          type="button"
+                          id={@dom_prefix <> "api-definition-add-#{pipeline.id}"}
+                          phx-click="add_undocumented"
+                          phx-value-id={pipeline.id}
+                          phx-target={@myself}
+                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                        >
+                          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add to the definition
+                        </button>
+                      <% {:skip, reason} -> %>
+                        <span
+                          id={@dom_prefix <> "api-definition-add-skip-#{pipeline.id}"}
+                          class="text-gray-500 dark:text-gray-400"
+                        >
+                          Not added: {reason}
+                        </span>
+                      <% nil -> %>
+                    <% end %>
+                  <% end %>
                 </li>
               </ul>
             </div>
@@ -1471,6 +1581,17 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           id={@dom_prefix <> "api-definition-reimport-summary"}
           result={@state.reimport}
         />
+      </.callout>
+
+      <.callout
+        :if={@state.added}
+        id={@dom_prefix <> "api-definition-added"}
+        kind={:info}
+        size={:sm}
+      >
+        <:title>Added from {@state.added.pipeline}</:title>
+        <span class="font-mono">{Enum.join(@state.added.keys, ", ")}</span>
+        is in the document below, not saved yet: look it over, then Save.
       </.callout>
 
       <.form

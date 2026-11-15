@@ -215,6 +215,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # The Pipeline Executions modal's URL parameter (spec 066), handed to
       # `PipelineExecutionsModal` as it is; only an :index URL carries it.
       |> assign(:pipeline_executions_param, nil)
+      |> assign(:apis_generate_host, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
@@ -334,6 +335,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       socket
       |> assign(:current_uri, current_uri)
       |> assign(:pipeline_executions_param, params["pipeline_executions"])
+      # The APIs tab's Generate, opened for a host (a pipeline editor's API
+      # menu, `Editor.AddToApi`).
+      |> assign(:apis_generate_host, params["generate_host"])
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
       |> assign(:filters_collapsed, filters_collapsed)
@@ -1986,6 +1990,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     else
       {:noreply, socket}
     end
+  end
+
+  # The APIs tab opened Generate for `generate_host`: the address loses
+  # it, so a reload, a link or a return to the tab does not open it again.
+  @impl true
+  def handle_info(:generate_host_used, socket) do
+    {:noreply, push_patch(socket, to: socket.assigns.current_uri, replace: true)}
   end
 
   @impl true
@@ -5508,11 +5519,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     # Filter out params that are used for routing (like "id" for edit action)
     # and keep other params like filters from other pages; `preview`, `step`
     # and `exchange` belong to the open editor, not to the list the editor
-    # returns to.
+    # returns to, and `generate_host` is asked once (`:generate_host_used`).
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
-      |> Map.drop(["id", "preview", "step", "exchange"])
+      |> Map.drop(["id", "preview", "step", "exchange", "generate_host"])
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false

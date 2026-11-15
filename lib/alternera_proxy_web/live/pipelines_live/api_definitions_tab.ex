@@ -117,8 +117,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           |> load(),
         else: socket
 
-    {:ok, socket}
+    {:ok, open_generate_for(socket, Map.get(assigns, :generate_host))}
   end
+
+  # `generate_host` in the page's URL (a pipeline editor's API menu): the
+  # Generate dialog, its hosts that host, once per host the tab is given.
+  defp open_generate_for(socket, host) when is_binary(host) and host != "" do
+    cond do
+      socket.assigns[:generate_host_opened] == host ->
+        socket
+
+      not socket.assigns.can_write ->
+        Logger.warning(
+          "#{@log} not opening Generate for #{inspect(host)}: no write access in tenant " <>
+            socket.assigns.tenant_id
+        )
+
+        assign(socket, :generate_host_opened, host)
+
+      true ->
+        params =
+          Map.merge(dialog_params(), %{"hosts_mode" => "hosts", "hosts" => host, "title" => ""})
+
+        # The page drops it from its address (`PipelinesLive.Index`).
+        send(self(), :generate_host_used)
+
+        socket
+        |> assign(:generate_host_opened, host)
+        |> assign(:dialog, :generate)
+        |> assign(:form_error, nil)
+        |> assign(
+          :sites,
+          ApiDefinitionForm.sites(socket.assigns.tenant_id, socket.assigns.current_user)
+        )
+        |> assign_form(params, [])
+    end
+  end
+
+  defp open_generate_for(socket, _host), do: socket
 
   ## Events
 

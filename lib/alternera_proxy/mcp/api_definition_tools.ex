@@ -20,11 +20,13 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.YamlSource
 
@@ -278,7 +280,9 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       one_to_one, covered or not_implemented, and each fact (path
       parameters, request body, responses, name, summary, scopes) as same,
       differs, definition_only or pipeline_only. undocumented lists the
-      pipelines under its hosts that no operation reaches. Read-only.
+      pipelines under its hosts that no operation reaches, each with
+      addable: true, or the reason add_pipeline_to_api_definition would
+      refuse it (saved side only). Read-only.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
@@ -301,6 +305,35 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                 Logger.warning("MCP drift report of #{definition.name}: #{message}")
                 {:error, message}
             end
+          end)
+        end)
+      end
+    end
+
+    action :add_pipeline_to_api_definition, :map do
+      description """
+      Add a pipeline's operations to an API definition's document and save
+      it: an operation per OpenAPI method of its method condition that the
+      document lacks, at its template path without the base path, with its
+      name, description, path parameters and the bodies its Validate JSON
+      steps check, as generate_api_definition writes them. The rest of the
+      document stays as written. Refused, with the reason, for a pipeline
+      that is private, not under the definition's hosts or base path, has
+      no template or method condition, or whose operations are all there.
+      get_api_definition_drift lists the candidates as undocumented, with
+      addable saying which can be added.
+      """
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      argument :pipeline_id, :uuid,
+        allow_nil?: false,
+        description: "The saved pipeline whose operations to add"
+
+      run fn input, context ->
+        with_context(context, "add_pipeline_to_api_definition", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            add_pipeline(definition, input.arguments.pipeline_id, opts)
           end)
         end)
       end
@@ -343,7 +376,12 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
-    policy action([:save_api_definition, :import_api_definition, :delete_api_definition]) do
+    policy action([
+             :save_api_definition,
+             :import_api_definition,
+             :add_pipeline_to_api_definition,
+             :delete_api_definition
+           ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
@@ -355,6 +393,26 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     error ->
       Logger.error("Error in #{name}: #{Exception.message(error)}")
       {:error, "Error processing request: #{Exception.message(error)}"}
+  end
+
+  defp add_pipeline(definition, pipeline_id, opts) do
+    with {:ok, pipeline} <- Ash.get(Pipeline, pipeline_id, opts),
+         {:ok, text, added} <- AddPipeline.source(definition, pipeline, definition.source),
+         {:ok, saved} <- ApiDefinition.update(definition, %{source: text}, opts) do
+      {:ok, saved |> summary() |> Map.put(:added, added)}
+    else
+      {:error, message} when is_binary(message) ->
+        Logger.warning(
+          "MCP add_pipeline_to_api_definition: #{pipeline_id} not added to " <>
+            "#{definition.name}: #{message}"
+        )
+
+        {:error, "The pipeline was not added: #{message}"}
+
+      {:error, error} ->
+        ErrorLog.log("add a pipeline to an API definition", error)
+        {:error, "The pipeline was not added: #{ErrorMessage.detailed(error)}"}
+    end
   end
 
   defp with_definition(tenant_id, name, opts, fun) do
@@ -504,9 +562,18 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
               end)
           }
         end),
-      undocumented: Enum.map(report.undocumented, &pipeline_ref/1)
+      undocumented:
+        Enum.map(report.undocumented, fn pipeline ->
+          pipeline
+          |> pipeline_ref()
+          |> Map.put(:addable, addable_json(Map.get(report.addable, pipeline.id)))
+        end)
     }
   end
+
+  defp addable_json(:ok), do: true
+  defp addable_json({:skip, reason}), do: reason
+  defp addable_json(nil), do: nil
 
   defp pipeline_ref(pipeline), do: %{id: pipeline.id, name: pipeline.name}
 end

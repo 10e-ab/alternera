@@ -163,6 +163,95 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
     Enum.join(before ++ entry ++ rest, "\n")
   end
 
+  @doc """
+  `text` with `additions` (`[{path, method, operation}]`, as
+  `ApiDefinitions.AddPipeline` makes them) written into its `paths`: a
+  method under a path the document has goes at the end of that path's
+  block, a new path at the end of `paths` (an empty `paths: {}` opened
+  into a block, a missing one added at the end), each written by
+  `YamlSource.write/1` and indented as its neighbours. The rest of the
+  text, comments included, stays as it is. A result that does not read
+  back as `document` with the additions is written from that map instead.
+  """
+  @spec add_operations(String.t(), map(), [{String.t(), String.t(), map()}]) :: String.t()
+  def add_operations(text, document, additions) do
+    expected =
+      Enum.reduce(additions, document, fn {path, method, operation}, document ->
+        paths = Map.get(document, "paths") || %{}
+        item = Map.get(paths, path) || %{}
+        Map.put(document, "paths", Map.put(paths, path, Map.put(item, method, operation)))
+      end)
+
+    lines = String.split(text, "\n")
+    unit = unit(lines)
+
+    written =
+      additions
+      |> Enum.chunk_by(&elem(&1, 0))
+      |> Enum.reduce(open_paths(lines), fn [{path, _m, _o} | _rest] = group, lines ->
+        operations = Map.new(group, fn {_path, method, operation} -> {method, operation} end)
+        put_path(lines, path, operations, unit)
+      end)
+      |> Enum.join("\n")
+
+    case YamlSource.read(written) do
+      {:ok, ^expected, _text} -> written
+      _other -> YamlSource.write(expected)
+    end
+  end
+
+  # A `paths:` block key to write under: the document's, its empty flow
+  # `paths: {}` opened, or a new one at the end.
+  defp open_paths(lines) do
+    empty = ~r/\Apaths\s*:\s*\{\s*\}\s*(#.*)?\z/
+
+    cond do
+      top_key(lines, "paths") != :error ->
+        lines
+
+      index = Enum.find_index(lines, &Regex.match?(empty, &1)) ->
+        List.replace_at(lines, index, "paths:")
+
+      true ->
+        {body, trailing} = split_trailing_blank(lines)
+        body ++ ["paths:"] ++ trailing
+    end
+  end
+
+  defp split_trailing_blank(lines) do
+    trailing = lines |> Enum.reverse() |> Enum.take_while(&(String.trim(&1) == ""))
+    {Enum.drop(lines, -length(trailing)), trailing}
+  end
+
+  defp put_path(lines, path, operations, unit) do
+    {:ok, paths} = top_key(lines, "paths")
+    {first, last} = block(lines, paths, 0)
+    child = child_indent(lines, first, last) || unit
+
+    case key_in(lines, path, first, last, child) do
+      {:ok, index} ->
+        {item_first, item_last} = block(lines, index, child)
+        indent = child_indent(lines, item_first, item_last) || child + unit
+        insert_after(lines, max(item_last, index), yaml_lines(operations, indent))
+
+      :error ->
+        insert_after(lines, max(last, paths), yaml_lines(%{path => operations}, child))
+    end
+  end
+
+  defp yaml_lines(map, indent) do
+    map
+    |> YamlSource.write()
+    |> String.trim_trailing("\n")
+    |> String.split("\n")
+    |> Enum.map(&indent_line(&1, indent))
+  end
+
+  defp insert_after(lines, index, new) do
+    {before, rest} = Enum.split(lines, index + 1)
+    before ++ new ++ rest
+  end
+
   # ---- Cutting ---------------------------------------------------------------
 
   defp yaml(text) do
