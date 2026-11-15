@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepEnabledTest do
   test "a switch named Enabled turns a step off and on; save stores it",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [@header, Map.put(@header, "id", "second")])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-before-0-enabled[role='switch']")
 
@@ -121,7 +121,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepEnabledTest do
     refute Map.has_key?(second, "enabled")
 
     # Reloaded, it is still off; moving it keeps it off.
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert checked(view, 0) == "false"
     view |> element("#pipeline-step-before-0-move-down") |> render_click()
     assert checked(view, 1) == "false"
@@ -140,7 +140,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepEnabledTest do
         Map.put(@header, "id", "second")
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-before-0-collapse[aria-expanded='true']")
     refute has_element?(view, "#pipeline-step-before-0-card-body.hidden")
@@ -180,7 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepEnabledTest do
     }
 
     pipeline = create_pipeline(tenant, [@header, script])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # The Rewrite step first in Before, the Script first in After.
     for section <- ["pipeline-step-before-0-list", "pipeline-step-after-0-code"] do
@@ -221,7 +221,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepEnabledTest do
 
   test "a new step can be added disabled", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")
@@ -245,7 +245,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepEnabledTest do
     pipeline = create_pipeline(tenant, [timeout])
     Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "#pipeline-step-before-0-unlicensed")
 
     toggle(view, 0)

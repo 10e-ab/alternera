@@ -128,7 +128,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewInputsTest do
   end
 
   defp open(ctx) do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     view
   end
 

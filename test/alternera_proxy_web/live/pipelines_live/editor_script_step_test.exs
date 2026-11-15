@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
   end
 
   defp open(conn, pipeline, side \\ :request) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_script(view, side)
     view
   end
@@ -467,7 +467,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
       }
 
       pipeline = with_steps(ctx.pipeline, ctx.tenant, ctx.exchange, [rename])
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
       add_script(view, :request)
       view |> element("#pipeline-step-before-1-mode-stream") |> render_click()
 
@@ -621,7 +624,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
     |> Ash.update!(tenant: tenant.id)
 
     viewer = MaskingFixtures.member(tenant, "log_viewer")
-    {:ok, view, _html} = live(log_in_user(build_conn(), viewer), "/pipelines/#{pipeline.id}/edit")
+
+    {:ok, view, _html} =
+      live(
+        log_in_user(build_conn(), viewer),
+        "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel"
+      )
 
     assert view |> textarea() |> attr("data-read-only") == "true"
     refute has_element?(view, "#pipeline-step-before-0-source-format")

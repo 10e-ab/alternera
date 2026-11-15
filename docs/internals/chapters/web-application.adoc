@@ -651,13 +651,15 @@ and each is then moved into it. A container removed around a node the
 editor keeps ("Remove the cache") has that node moved out to where the
 container stood before the container is removed. The editor joins on its
 connected render, from the session's snapshot, so a draft reopens as it
-was left; the session's messages reach the page's process and
-`PipelinesLive.Index` forwards them to the component with `send_update`.
-The page reads every message the editor sends it (dirty, watching, the
-session joined, saved, discarded, the preview's choice) through
-`Live.Shared.PipelineEditorHost.message/2`, which the Workbench's pipeline
-tab (`Workbench.PipelineEditorItem`, behind `WORKBENCH_ENABLED`) shares.
-*Save* keeps the editor open. On a `new:` key the create ends the session, so the editor tells the page `{:pipeline_saved, {:created_open, pipeline}}` and the page patches to the pipeline's edit route, where a new editor joins the pipeline's own session. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
+was left. The editor lives only in the flow's Parallel and Text layouts,
+on the flow page (`PipelinesLive.Flow`) and in its Workbench tab
+(`Workbench.PipelineFlowItem`); the session's messages reach the host's
+process, which forwards them to the component with `send_update`. Both
+hosts read every message the editor sends (dirty, watching, the session
+joined, saved, discarded, the preview's choice) through
+`FlowParallel.message/3`, which reads it with
+`Live.Shared.PipelineEditorHost.message/2`.
+*Save* keeps the editor open. On a `new:` key the create ends the session, so the editor tells its host `{:pipeline_saved, {:created_open, pipeline}}`, and the host moves to the new pipeline's flow (see below), where a new editor joins the pipeline's own session. *Close* asks first while the draft is dirty (the editor tells the page `{:pipeline_editor_dirty, _}`); the warning's *Save and close* commits with `close: true`, and *Close and keep the draft* leaves the draft for the list's badge. *Discard draft* (on the draft note) and *Take theirs* / *Overwrite* confirm in the page, never with `data-confirm`, which some embedded browsers answer with an immediate cancel.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
 
@@ -1026,7 +1028,7 @@ which the Preview's options read too): `FlowEditing.link_exchange/3`
 checks a pasted id is an exchange of the tenant the user may read and
 applies `set_linked_exchange`, and the Preview reads it again when it
 shows the linked one (`FlowState.relink_preview/2`).
-A new pipeline in the flow (`FlowState.new_pipeline/3`, the page's
+A new pipeline in the flow (`FlowState.new_pipeline/4`, the page's
 `/pipelines/new/flow`, the Workbench's `pipeline-flow:new`) is the
 editor's blank pipeline (`PipelineEditorHost.blank_pipeline/1`) on a
 draft of its own (`Sessions.new_key/2`), with the draft's document id,
@@ -1035,10 +1037,30 @@ saved one and a Workbench tab keyed by it reopens it after a reload.
 While it is new (`new?/1`) nothing is read by that id. Create commits
 the draft, which creates the pipeline (`created`); the page then moves to
 its flow, and the Workbench tab reads it and is re-keyed (`:rekey`), both
-in the layout it was created in. Parallel and Text work on the same draft:
-`FlowParallel.editor_assigns/4` gives the editor the blank pipeline, with
-no id, and the document id as `new_document_id`, so it joins that session
-and shows what the session holds. The editor's own Create answers
+in the layout it was created in. A seed (`FlowState.seed_params/1`: `from_exchange=<exchange id>`, as in
+`/pipelines/new/flow?from_exchange=<id>` and
+`pipeline-flow:new?from_exchange=<id>`, or an API definition's
+`from_operation`) starts the draft from
+`PipelineEditorHost.new_pipeline/4`'s suggestion
+(`PipelineFromExchange.seed`, `ApiDefinitions.PipelineSeed`) instead, through
+`Editor.SessionBridge.new_seed/1`; a seed that cannot be read starts the
+blank pipeline and keeps the notice, which both hosts draw above the flow
+(`seed_notice`). The Workbench opens a seeded key on a tab already open
+with the same seed (`PipelineFlowItem.open_key/3`), else on a new one.
+Parallel and Text work on the same draft:
+`FlowParallel.editor_assigns/4` gives the editor the pipeline the draft
+started from (`seed_pipeline`, the seed's suggestion or nil for the blank
+pipeline), with no id, and the document id as `new_document_id`, so it
+joins that session, shows what the session holds and previews against
+the seed's exchange.
+The editor is writable only where the flow writes: with the right to
+change pipelines and on the Configuration tab (`writes_here?/1`);
+elsewhere it gets `read_only` and the flow's reading note. Watching
+another member's draft is the editing session's own state, not the
+host's, so the editor still offers Start editing. On a saved pipeline the
+flow hands the editor a fresh copy after every save; the editor keeps its
+draft when the copy has the id it already shows (`Editor.update/2`) and
+starts over only for another pipeline. The editor's own Create answers
 `{:created_open, pipeline}`, which `FlowParallel.message/3` turns into
 `created` and a `:created` action; a discarded draft leaves nothing to
 draw, `{:gone, level, text}`, and the page goes to the list and the tab
@@ -1061,7 +1083,7 @@ from starting a blank draft under the same id, whose Create would make a
 second pipeline: `FlowEditing.ensure_client/2` then sends itself the
 observers' message, the editor (`SessionBridge`) goes the way its host would
 on `{:pipeline_saved, {:created_open, _}, _}` or
-`{:pipeline_draft_discarded, _}`, and `new_pipeline/3` answers the error the
+`{:pipeline_draft_discarded, _}`, and `new_pipeline/4` answers the error the
 hosts show. A session that idled out records nothing: its row is gone too,
 but the key opens again, the canvas with `FlowState.draft_seed/1`, a new
 pipeline's defaults. `Editing.EndedDrafts` is an ETS table in this instance's
@@ -2248,12 +2270,13 @@ selects it, a new one goes in after the selected tab, closing selects a
 neighbour. An item type implements `Workbench.Item`: the trace
 (`TraceItem`), the exchange viewer (`ExchangeItem`), the test execution
 (`TestExecutionItem`), Pipeline Executions (`PipelineExecutionsItem`), a
-pipeline's flow diagram (`PipelineFlowItem`, which draws the flow page's
-`PipelinesLive.FlowState` with `PipelinesLive.FlowComponents`), a
+pipeline's flow (`PipelineFlowItem`, which draws the flow page's
+`PipelinesLive.FlowState` with `PipelinesLive.FlowComponents`, the
+pipeline editor in its Parallel and Text layouts), a
 pipeline's version history (`PipelineHistoryItem`, hosting
 `Components.VersionHistory`; it answers the restore messages the
-component sends its process), the test editor (`TestEditorItem`), the
-pipeline editor (`PipelineEditorItem`) and the pipeline test editor
+component sends its process), the test editor (`TestEditorItem`) and the
+pipeline test editor
 (`PipelineTestEditorItem`), named by keys `"<type>:<id>"`
 (`Workbench.parse_key/1`). The pipeline test editor has no editing
 session: its component holds the draft (`Testing.PipelineTestDraft`) and
@@ -2385,12 +2408,13 @@ after each `Editor.PreviewRuntime.refresh_preview/1` and from
 `%{name, pipeline}` with `Editor.Save.preview_pipeline/2`, nil while
 nothing is unsaved or for a pipeline not stored yet, and the ids of
 `PreviewInputs`' `outer`.
-`Workbench.PipelineEditorItem` keeps it in the tab's state (`draft`,
-cleared by `deactivate/1`, so a tab not drawn gives none) and returns the
-effect `:called_drafts`, on which, and on every `change/2`, `WorkbenchLive`
-restarts a timer (`@called_drafts_ms`, 500 ms). When
-`:workbench_called_drafts` arrives, `PipelineEditorItem.sync_called_drafts/2`
-gives every pipeline tab the drafts of the drawn tabs of its tenant that
+`Workbench.PipelineFlowItem` keeps it in the tab's flow state
+(`parallel.draft`, cleared by `FlowParallel.leave/1` when the tab is
+deactivated or the flow leaves the editor's layouts, and not taken while
+the tab is not drawn, so a tab not drawn gives none) and returns the effect `:called_drafts`, on which, and
+on every `change/2`, `WorkbenchLive` restarts a timer
+(`@called_drafts_ms`, 500 ms). When `:workbench_called_drafts` arrives,
+`PipelineFlowItem.sync_called_drafts/2` gives every flow tab the drafts of the drawn tabs of its tenant that
 are among its `outer_ids` (role `:wrapper`) or that
 `Pipelines.CalledDrafts.reachable/3` finds from its pipeline (its draft,
 else the saved one) and from those wrappers (role `:call`): call targets by id or name
@@ -2400,7 +2424,7 @@ reads from the engine's cache, at any depth, never its own. The tab's
 `called_drafts` reach its editor as an attribute, so only an editor whose
 set changed gets an update and runs its preview again, passing them as
 `Preview.run/3`'s `:called_drafts`; the panel names them by role
-(`pipeline-preview-called-drafts`, `pipeline-preview-wrapper-drafts`). On the Pipelines page the editor has
+(`pipeline-preview-called-drafts`, `pipeline-preview-wrapper-drafts`). On the flow page the editor has
 no `host_tag`, sends nothing and is given none.
 The same pause settles the pipeline test tabs: `PipelineTestEditorItem.sync_owner_drafts/2`
 gives each the draft of a drawn pipeline tab of its tenant whose
@@ -2542,7 +2566,7 @@ whose result `handle_async/3` pushes as `"lua_editor:diagnostics"`) and
 pasted JSON turned into YAML (`data-paste-json`, `"convert_json"`),
 filling the tab's height as the schema editor does (`data-schema-fill`
 while the Document sub-tab is shown). Create pipeline on a not-implemented operation sends
-`{:workbench_open, PipelineEditorItem.new_key(%{"from_operation" => seed}),
+`{:workbench_open, FlowComponents.new_workbench_key(%{"from_operation" => seed}),
 tenant_id}` with `ApiDefinitions.PipelineSeed.seed_value/2`, after
 `PipelineWriteAccess`, as an exchange's Create pipeline does; a chain's
 pipeline, and an undocumented one, opens its flow tab

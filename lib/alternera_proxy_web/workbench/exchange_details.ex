@@ -28,9 +28,9 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.Live.Shared.BodyDownload
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.TestWriteAccess
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
 
   @typedoc """
@@ -114,15 +114,15 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
     end
   end
 
-  # Create pipeline: the pipeline editor on a pipeline seeded from the
-  # exchange, as a tab after this one. The role is read again, as the HTTP
+  # Create pipeline: a new pipeline's flow seeded from the exchange, as a
+  # tab after this one. The role is read again, as the HTTP
   # tab reads it.
   def handle_event("create_pipeline", %{"request_id" => id}, socket, %{log: log}) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        key = PipelineEditorItem.new_key(%{"from_exchange" => id})
+        key = FlowComponents.new_workbench_key(%{"from_exchange" => id})
         send(self(), {:workbench_open, key, tenant_id})
         {:noreply, socket}
 

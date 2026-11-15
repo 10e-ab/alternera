@@ -152,7 +152,12 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
 
   defp mount_workbench(conn) do
     {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
-    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/pipelines?pipeline_layout=parallel",
+      "stored" => nil
+    })
+
     view
   end
 
@@ -182,7 +187,7 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     ids
   end
 
-  defp session_key(tenant, "pipeline:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
+  defp session_key(tenant, "pipeline-flow:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
 
   defp clients(tenant, key) do
@@ -226,20 +231,11 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
   defp stored_name(ctx, pipeline),
     do: Ash.get!(Pipeline, pipeline.id, tenant: ctx.tenant.id, authorize?: false).name
 
-  # Drops the reload copies pushed so far, so the next one asserted is new.
-  defp flush_persisted(%{proxy: {ref, _topic, _}} = view) do
-    receive do
-      {^ref, {:push_event, "workbench:persist", _payload}} -> flush_persisted(view)
-    after
-      0 -> :ok
-    end
-  end
-
   describe "no id is drawn twice" do
     test "two pipeline editors previewing one exchange", %{conn: conn} = ctx do
       keys =
         for pipeline <- [ctx.pipeline_one, ctx.pipeline_two],
-            do: "pipeline:#{pipeline.id}?exchange=#{ctx.opened.id}"
+            do: "pipeline-flow:#{pipeline.id}?exchange=#{ctx.opened.id}"
 
       view = split_with(conn, keys)
 
@@ -251,7 +247,8 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     end
 
     test "two new pipelines", %{conn: conn} = ctx do
-      view = split_with(conn, ["pipeline:new", "pipeline:new?from_exchange=#{ctx.opened.id}"])
+      view =
+        split_with(conn, ["pipeline-flow:new", "pipeline-flow:new?from_exchange=#{ctx.opened.id}"])
 
       assert_unique_ids(view)
       assert has_element?(view, "#workbench-pane-1 #p1-pipeline-editor-form")
@@ -385,7 +382,7 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     end
 
     test "two pipeline editors and two test editors in four panes", %{conn: conn} = ctx do
-      [a, b] = for p <- [ctx.pipeline_one, ctx.pipeline_two], do: "pipeline:" <> p.id
+      [a, b] = for p <- [ctx.pipeline_one, ctx.pipeline_two], do: "pipeline-flow:" <> p.id
       [c, d] = for _n <- 1..2, do: "test:" <> create_test(ctx.tenant, %{}).id
 
       view = mount_workbench(conn)
@@ -415,12 +412,12 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     end
   end
 
-  describe "two pipeline editors at work" do
+  describe "two pipeline flows at work" do
     # One in the first pane, Two in the second (focused), both previewing
     # the opened exchange.
     setup %{conn: conn} = ctx do
-      one = "pipeline:" <> ctx.pipeline_one.id
-      two = "pipeline:" <> ctx.pipeline_two.id
+      one = "pipeline-flow:" <> ctx.pipeline_one.id
+      two = "pipeline-flow:" <> ctx.pipeline_two.id
 
       view =
         split_with(conn, [
@@ -432,19 +429,9 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
       %{view: view, one: one, two: two}
     end
 
-    test "each is in its own session, with its own form and footer", %{view: view} = ctx do
+    test "each is in its own session, with its own form", %{view: view} = ctx do
       assert has_element?(view, "#workbench-pane-0 ##{item_id(ctx.one)} #p0-pipeline-editor-form")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(ctx.two)} #p1-pipeline-editor-form")
-
-      assert has_element?(
-               view,
-               "#workbench-pane-0-actions #wb-pipeline-editor-save[form='p0-pipeline-editor-form']"
-             )
-
-      assert has_element?(
-               view,
-               "#workbench-pane-1-actions #wb-pipeline-editor-pane-1-save[form='p1-pipeline-editor-form']"
-             )
 
       assert has_element?(
                view,
@@ -476,7 +463,7 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
              )
 
       view |> element("#workbench-close") |> render_click()
-      assert has_element?(view, "#wb-pipeline-editor-close-warning")
+      assert has_element?(view, "##{item_id(ctx.two)}-flow-close-warning")
     end
 
     test "a save retitles its own tab only", %{view: view} = ctx do
@@ -508,17 +495,11 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
       assert has_element?(view, "#p0-pipeline-preview-option-opened[aria-pressed='true']")
       assert has_element?(view, "#p1-pipeline-preview-option-opened[aria-pressed='true']")
 
-      flush_persisted(view)
       view |> element("#p1-pipeline-preview-option-source") |> render_click()
 
       assert has_element?(view, "#p1-pipeline-preview-option-source[aria-pressed='true']")
       assert has_element?(view, "#p0-pipeline-preview-option-opened[aria-pressed='true']")
       refute has_element?(view, "#p0-pipeline-preview-option-source[aria-pressed='true']")
-
-      assert_push_event(view, "workbench:persist", %{items: items})
-      [stored_one, stored_two] = Enum.map(items, & &1.key)
-      assert stored_two =~ "preview=source"
-      refute stored_one =~ "preview=source"
     end
 
     test "a section's fold menu folds that editor's cards only", %{view: view} do
@@ -541,8 +522,8 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
 
       # The second pane has the focus: its dirty editor asks.
       render_hook(view, "close_selected", %{})
-      assert has_element?(view, "#wb-pipeline-editor-pane-1-close-warning")
-      refute has_element?(view, "#wb-pipeline-editor-close-warning")
+      assert has_element?(view, "#workbench-pane-1 ##{item_id(ctx.two)}-flow-close-warning")
+      refute has_element?(view, "##{item_id(ctx.one)}-flow-close-warning")
       assert pane_keys(view) == [[ctx.one], [ctx.two]]
 
       # The first pane's clean editor closes at once.
@@ -558,10 +539,9 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
 
       settle(view, ctx.tenant, ctx.two)
       view |> element("#workbench-pane-1-close") |> render_click()
-      view |> element("#wb-pipeline-editor-pane-1-close-discard") |> render_click()
+      view |> element("##{item_id(ctx.two)}-flow-close-discard") |> render_click()
       settle(view, ctx.tenant, [ctx.one, ctx.two])
 
-      assert_push_event(view, "notification", %{message: "Unsaved changes discarded"})
       assert pane_keys(view) == [[ctx.one]]
       refute draft(ctx.tenant, ctx.two).dirty
       assert stored_name(ctx, ctx.pipeline_two) == ctx.pipeline_two.name

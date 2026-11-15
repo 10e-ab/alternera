@@ -1,9 +1,10 @@
 defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   @moduledoc """
   What a host of the pipeline editor (`AlterneraProxyWeb.PipelinesLive.Editor`)
-  does around it, for its two hosts: the Pipelines page's modal
-  (`PipelinesLive.Index`, with the Workbench off) and the Workbench's
-  pipeline tab (`AlterneraProxyWeb.Workbench.PipelineEditorItem`).
+  does around it, for its two hosts, both through the flow's Parallel and
+  Text layouts (`PipelinesLive.FlowParallel`): the flow page
+  (`PipelinesLive.Flow`) and the Workbench's flow tab
+  (`AlterneraProxyWeb.Workbench.PipelineFlowItem`).
 
   The editor is a live component. Its Save and Close sit outside it (in the
   modal's or the tab's footer), so it tells its LiveView process what they
@@ -13,8 +14,9 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   what it answers in their own way: the page patches and navigates, the
   tab closes, re-keys or retitles.
 
-    * `new_pipeline/3` and `blank_pipeline/1`: the pipeline a new editor
-      opens on, blank or seeded from a recorded exchange (`from_exchange`).
+    * `new_pipeline/4` and `blank_pipeline/1`: the pipeline a new flow
+      opens on (`FlowState.new_pipeline/4`), blank or seeded from a recorded
+      exchange (`from_exchange`).
     * `title/2`: the editor's label, "Edit · <name>", "View · <name>" or
       "New pipeline".
     * `new_state/0`, `request_close/2` and `stay/1`: the close question.

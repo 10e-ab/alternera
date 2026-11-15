@@ -199,7 +199,7 @@ Resources with custom actions expose them as extra routes:
 - `POST /tenants/:tenant_id/tests/from-exchange` builds a mock or spy
   from a recorded exchange, as the UI does.
 - `POST /tenants/:tenant_id/pipelines/from-exchange` creates the
-  pipeline **Create Pipeline** opens the editor on (`exchange_id`, and
+  pipeline **Create Pipeline** opens the flow on (`exchange_id`, and
   optionally `name`, `enabled`, `priority`).
 - `POST /tenants/:tenant_id/proxy-client-certificates/generate` returns
   a generated access certificate's private key, once, in the response

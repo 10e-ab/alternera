@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSetTest do
   end
 
   defp open(conn, pipeline, list \\ "before") do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-#{list}")
@@ -163,7 +163,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSetTest do
            }
 
     # Read back, each row shows as what it is.
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-value-0[data-value-mode='from']")
     assert has_element?(view, "##{@card}-value-0-default[value='anonymous']")
     assert has_element?(view, "##{@card}-value-1[data-value-mode='text']")

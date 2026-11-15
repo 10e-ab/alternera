@@ -1,12 +1,12 @@
 defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
   @moduledoc """
-  `/pipelines/new?from_exchange=<id>` opens the pipeline editor on the
-  pipeline `PipelineFromExchange.seed/2` suggests for that exchange: its
-  name, host pattern, a method and a path condition, and no steps.
-  Nothing exists until the operator saves; the save creates the pipeline
-  and goes back to `return_to`. An exchange that cannot be loaded leaves a
-  flash and a blank form, and a member who may not write pipelines is
-  refused as on plain `/pipelines/new`.
+  `/pipelines/new/flow?from_exchange=<id>`, in the Parallel layout, opens
+  the pipeline editor on the pipeline `PipelineFromExchange.seed/2`
+  suggests for that exchange: its name, host pattern, a method and a path
+  condition, and no steps. Nothing exists until the operator saves; the
+  save creates the pipeline and moves to its flow. An exchange that cannot
+  be loaded leaves a notice and a blank form, and a member who may not
+  write pipelines is refused as on plain `/pipelines/new/flow`.
 
   What the seed contains is pinned by `pipeline_from_exchange_test.exs`;
   this pins that the editor shows it and saves it.
@@ -23,11 +23,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
 
-  @notify_timeout 5_000
-
   setup do
     # The test env runs at `level: :none`.
-    for module <- [AlterneraProxyWeb.PipelineWriteAccess, AlterneraProxyWeb.PipelinesLive.Index] do
+    for module <- [
+          AlterneraProxyWeb.PipelineWriteAccess,
+          AlterneraProxyWeb.PipelinesLive.Flow,
+          AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+        ] do
       Logger.put_module_level(module, :warning)
       on_exit(fn -> Logger.delete_module_level(module) end)
     end
@@ -47,21 +49,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
 
   defp pipelines(tenant), do: Ash.read!(Pipeline, tenant: tenant.id, authorize?: false)
 
-  # The layout renders flashes as client-side toasts, so they never appear in
-  # the server-rendered markup. Read the assign instead.
-  defp flash_error(view) do
-    view.pid
-    |> :sys.get_state()
-    |> then(& &1.socket.assigns.flash)
-    |> Phoenix.Flash.get(:error)
-  end
-
-  defp new_path(exchange_id, return_to \\ nil) do
-    query =
-      [{"from_exchange", exchange_id}] ++ if(return_to, do: [{"return_to", return_to}], else: [])
-
-    "/pipelines/new?" <> URI.encode_query(query)
-  end
+  defp new_path(exchange_id),
+    do:
+      "/pipelines/new/flow?" <>
+        URI.encode_query(from_exchange: exchange_id, pipeline_layout: "parallel")
 
   describe "a tenant admin" do
     setup %{conn: conn, tenant: tenant} do
@@ -92,7 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
       render_async(view, 5_000)
 
-      assert has_element?(view, "#pipeline-editor-save", "Save")
+      assert has_element?(view, "#pipeline-editor-form")
       assert has_element?(view, "#pipeline_name[value='POST seed.example.test/orders/7']")
       assert has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
 
@@ -122,22 +113,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
       assert pipelines(ctx.tenant) == []
     end
 
-    test "creates the seeded pipeline on save, stays open on it, and Close goes back to return_to",
-         ctx do
-      {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/monitor?http_page=2"))
+    test "creates the seeded pipeline on save and moves to its flow", ctx do
+      {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
       render_async(view, 5_000)
 
       view |> form("#pipeline-editor-form") |> render_submit()
 
-      assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
-      assert msg == "Pipeline created successfully"
-
       assert [pipeline] = pipelines(ctx.tenant)
-      assert_patch(view, "/pipelines/#{pipeline.id}/edit?return_to=%2Fmonitor%3Fhttp_page%3D2")
-      assert has_element?(view, "#pipeline-editor-save")
+      assert_redirect(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
-      view |> element("#pipeline-editor-cancel") |> render_click()
-      assert_redirect(view, "/monitor?http_page=2")
       assert pipeline.name == "POST seed.example.test/orders/7"
       assert pipeline.host_pattern == "seed.example.test"
       assert pipeline.enabled
@@ -154,31 +138,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
       assert pipeline.on_error == []
     end
 
-    test "goes back to return_to on Cancel", ctx do
-      {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id, "/search?url=x"))
-      render_async(view, 5_000)
-
-      view |> element("#pipeline-editor-cancel") |> render_click()
-
-      assert_redirect(view, "/search?url=x")
-      assert pipelines(ctx.tenant) == []
-    end
-
-    test "gets a flash and a blank form for an exchange that does not exist", ctx do
+    test "gets a notice and a blank form for an exchange that does not exist", ctx do
       log =
         capture_log(fn ->
           {:ok, view, _html} = live(ctx.conn, new_path(Ecto.UUID.generate()))
           render_async(view, 5_000)
 
-          assert flash_error(view) == "Request not found."
-          assert has_element?(view, "#pipeline-editor-save", "Save")
+          assert has_element?(view, "#pipeline-flow-seed-notice", "Request not found.")
+          assert has_element?(view, "#pipeline-editor-form")
           refute has_element?(view, "#pipeline_host_pattern[value='seed.example.test']")
           refute has_element?(view, "#pipeline-condition-item_0")
           # The blank pipeline: an empty Implementation.
           refute has_element?(view, "#pipeline-step-implementation-0")
         end)
 
-      assert log =~ "[PipelinesLive] Failed to load exchange"
+      assert log =~ "[PipelineEditorHost] Failed to load exchange"
       assert pipelines(ctx.tenant) == []
     end
   end
@@ -193,8 +167,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewFromExchangeTest do
         {result, log} = with_log(fn -> live(ctx.conn, new_path(ctx.exchange.id)) end)
 
         assert {:error, {:live_redirect, %{to: "/pipelines", flash: flash}}} = result
-        assert flash["error"] == "You don't have permission to create pipelines"
-        assert log =~ "/pipelines/new refused"
+        assert flash["error"] == "You may not create pipelines in this tenant."
+        assert log =~ "may not create pipelines"
         assert pipelines(ctx.tenant) == []
       end
     end

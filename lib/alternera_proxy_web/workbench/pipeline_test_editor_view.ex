@@ -116,8 +116,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             :if={@owner_link}
             type="button"
             id={@dom_prefix <> "pte-owner"}
-            data-workbench-open={"pipeline:#{@owner.id}"}
-            title="Open the pipeline in the Workbench"
+            data-workbench-open={
+              AlterneraProxyWeb.PipelinesLive.FlowComponents.workbench_key(to_string(@owner.id))
+            }
+            title="Open the pipeline's flow in the Workbench"
             class="font-medium text-blue-600 hover:underline dark:text-blue-400"
           >
             {@owner.name}

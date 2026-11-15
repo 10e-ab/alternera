@@ -95,7 +95,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
   # editor and a session update forwarded to the editor is not overtaken by
   # the test's next call.
   defp open(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
     render(view)
     view
   end
@@ -590,40 +590,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
     end
   end
 
-  test "a watcher's Close closes at once, whatever the draft holds", ctx do
-    gate(false)
-    a = open(ctx.ada, ctx)
-    {b, _log} = with_log(fn -> open(ctx.bob, ctx) end)
-    set_host(a, "unsaved.example.com")
-    settle(ctx)
-    assert has_element?(b, "#editing-watching")
-
-    b |> element("#pipeline-editor-cancel") |> render_click()
-    assert_patch(b)
-
-    a |> element("#pipeline-editor-cancel") |> render_click()
-    assert has_element?(a, "#pipeline-editor-close-warning")
-  end
-
-  test "Discard and close by one closes their editor; the other gets the stored pipeline back",
-       ctx do
-    a = open(ctx.ada, ctx)
-    b = open(ctx.bob, ctx)
-    set_host(a, "closing.example.com")
-    settle(ctx)
-    assert b |> element("#pipeline_host_pattern") |> render() =~ "closing.example.com"
-
-    a |> element("#pipeline-editor-cancel") |> render_click()
-    a |> element("#pipeline-editor-close-discard") |> render_click()
-    assert_patch(a)
-    settle(ctx)
-
-    refute draft(ctx).dirty
-    assert b |> element("#pipeline_host_pattern") |> render() =~ "collab.example.com"
-    refute has_element?(b, "#editing-draft-note")
-    assert has_element?(b, "#editing-activity li", "Unsaved changes discarded by Ada")
-  end
-
   test "a log viewer has no Discard draft", ctx do
     a = open(ctx.ada, ctx)
     v = open(ctx.vic, ctx)
@@ -646,7 +612,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
     # What the Respond editor hands the pipeline editor for a status typed
     # out of range.
     Phoenix.LiveView.send_update(b.pid, Editor,
-      id: ctx.pipeline.id,
+      id: "flow-parallel-#{ctx.pipeline.id}",
       step_settings_changed: {node_key(b, @answer_card), %{"status" => 9999}}
     )
 
@@ -672,8 +638,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
     refute has_element?(b, "#editing-start-editing")
     refute has_element?(b, "#pipeline-editor-read-only-note")
     refute has_element?(a, "#editing-watching")
-    refute has_element?(b, "#pipeline-editor-save")
-    assert has_element?(a, "#pipeline-editor-save")
     # The Lua editor reads this; a disabled fieldset does not stop CodeMirror.
     assert has_element?(b, "##{@script_card}-source[data-read-only='true']")
     assert has_element?(a, "##{@script_card}-source[data-read-only='false']")
@@ -682,9 +646,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
     assert log =~ "refused set_step_description: watching"
     assert step(ctx, "tag")["description"] in [nil, ""]
 
-    # Back on the list (a patch), Ada's page has left the session.
-    render_click(a, "close_editor")
-    assert_patch(a, "/pipelines")
+    # Ada's page goes away (a closed browser tab), and with it her client.
+    Process.flag(:trap_exit, true)
+    ref = Process.monitor(a.pid)
+    Process.exit(a.pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, _pid, :killed}
     settle(ctx)
 
     # The session tells Bob's page, and the page its editor (a
@@ -692,7 +658,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
     assert eventually(fn -> has_element?(b, "#editing-start-editing") end)
     b |> element("#editing-start-editing") |> render_click()
     refute has_element?(b, "#editing-watching")
-    assert has_element?(b, "#pipeline-editor-save")
     refute has_element?(b, "#pipeline-editor-fields[disabled]")
     assert has_element?(b, "##{@script_card}-source[data-read-only='false']")
 
@@ -815,7 +780,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorCollabTest do
         )
 
       Phoenix.LiveView.send_update(b.pid, Editor,
-        id: ctx.pipeline.id,
+        id: "flow-parallel-#{ctx.pipeline.id}",
         editing_note_expired: {{:section, "before"}, String.to_integer(id)}
       )
 

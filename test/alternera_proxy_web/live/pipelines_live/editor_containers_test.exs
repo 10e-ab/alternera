@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -161,7 +161,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
       add_container(view, :response, "choice")
 
@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
 
       # Branch 1: a var condition from the picker, kind equals "a" (the
@@ -254,7 +254,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
                }
              ] = request_steps(stored(pipeline, tenant))
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@choice}-title", "choice-1 · Choice")
       assert has_element?(view, "##{@choice}-branch-0-when [data-condition-type='var']")
       assert has_element?(view, "#pipeline-step-before-0-branch-0-0", "rewrite-1")
@@ -267,7 +267,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :response, "choice")
 
       # In After, on the response.
@@ -319,7 +319,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
       first_branch = part_key(view, "##{@choice}-branch-0", "data-branch")
 
@@ -362,7 +362,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       assert [%{"branches" => [%{"id" => "priority", "description" => "Priority orders"}]}] =
                request_steps(stored(pipeline, tenant))
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@choice}-branch-0-title", "Branch 1 · priority")
       assert has_element?(view, "##{@choice}-branch-0-id[value='priority']")
 
@@ -392,7 +392,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
 
       refute has_element?(view, "##{@choice}-branch-0[data-collapsed]")
@@ -410,7 +410,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
       click(view, "#{@choice}-add-otherwise")
 
@@ -429,7 +429,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
       click(view, "#{@choice}-add-otherwise")
 
@@ -439,7 +439,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
     end
 
     test "Otherwise can be removed again", %{conn: conn, tenant: tenant, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "choice")
       click(view, "#{@choice}-add-otherwise")
       click(view, "#{@choice}-remove-otherwise")
@@ -476,7 +476,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
     @try_card "pipeline-step-before-0"
 
     test "a catch folds to its header like a branch", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "try")
 
       view |> element("##{@try_card}-catch-0-collapse") |> render_click()
@@ -488,7 +488,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
     end
 
     test "picking Try adds a try with a Try list and one catch", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_container(view, :request, "try")
 
@@ -520,7 +520,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "try")
 
       add_step(view, "script", "before-0-try", list_key(view, "before-0-try"))
@@ -566,7 +566,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
 
       refute Map.has_key?(any, "errors")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@try_card}-catch-0-errors[value='timeout, script_error']")
       assert has_element?(view, "##{@try_card}-catch-0-then option[value='propagate'][selected]")
       assert has_element?(view, "#pipeline-step-before-0-try-0[data-plugin='script']")
@@ -592,7 +592,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -634,7 +634,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "cache")
 
       set_cache_field(view, "key", "${method} ${path}")
@@ -705,7 +705,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
 
       refute Map.has_key?(cache, "store_when")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@cache_card}[data-node-kind='cache'][data-disabled='true']")
       assert has_element?(view, "##{@cache_card}-cache-key[value='${method} ${path}']")
       assert has_element?(view, "##{@cache_card}-cache-ttl[value='300']")
@@ -727,7 +727,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "rewrite", "before", "before")
       add_container(view, :request, "cache")
       assert has_element?(view, "#pipeline-step-before-1[data-node-kind='cache']")
@@ -792,7 +792,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       click(view, "pipeline-step-implementation-0-remove")
       add_step(view, "container:cache", "implementation", "implementation")
 
@@ -847,7 +847,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       wrap_upstream_in_cache(view)
 
       key = attribute(view, "##{@impl_cache}", "data-node-key")
@@ -899,7 +899,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
 
       refute Map.has_key?(response, "allow_set_cookie")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@impl_cache}-cache-statuses[value='200, 404']")
       assert has_element?(view, "##{@impl_cache}-cache-cache_authorized[checked]")
       refute has_element?(view, "##{@impl_cache}-cache-allow_set_cookie[checked]")
@@ -933,7 +933,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       click(view, "pipeline-step-implementation-0-remove")
       add_step(view, "container:try", "implementation", "implementation")
 
@@ -983,7 +983,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_container(view, :request, "cache")
       add_step(view, "rewrite", "before-0-cache", list_key(view, "before-0-cache"))
 
@@ -993,7 +993,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
   end
 
   test "a container collapses to its header; its body is kept", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_container(view, :request, "try")
 
     click(view, "pipeline-step-before-0-collapse")
@@ -1012,7 +1012,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_container(view, :request, "choice")
 
     view
@@ -1051,7 +1051,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorContainersTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_container(view, :request, "try")
     add_step(view, "fail", "before-0-try", list_key(view, "before-0-try"))
 

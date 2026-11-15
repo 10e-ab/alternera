@@ -13,7 +13,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
   """
 
   use AlterneraProxyWeb.ConnCase, async: false
-  require Ash.Query
 
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
@@ -42,7 +41,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     # refusals through without unmuting anything else.
     for module <- [
           AlterneraProxyWeb.PipelineWriteAccess,
-          AlterneraProxyWeb.Components.VersionHistory
+          AlterneraProxyWeb.PipelinesLive.Flow,
+          AlterneraProxy.Pipelines.Revisions
         ] do
       Logger.put_module_level(module, :warning)
       on_exit(fn -> Logger.delete_module_level(module) end)
@@ -114,6 +114,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     assert msg == message
   end
 
+  # A second version, so there is an earlier revision to restore.
+  defp second_version(pipeline, tenant) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{name: pipeline.name <> " 2"},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.update!(tenant: tenant.id)
+  end
+
   defp valid_pipeline_params(name) do
     %{
       "pipeline" => %{
@@ -169,14 +179,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       end
 
       test "opens a pipeline read-only", %{conn: conn} = ctx do
-        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
+        {:ok, view, _html} =
+          live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/flow?pipeline_layout=parallel")
 
         assert has_element?(view, "#pipeline-editor-read-only-note")
         assert has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
         # Outside the fieldset, so it disables itself.
         assert has_element?(view, "#pipeline_enabled[disabled]")
         assert has_element?(view, "#pipeline_name[value='Readable A']")
-        assert has_element?(view, "#pipeline-editor-cancel", "Close")
         refute has_element?(view, "#pipeline-editor-save")
         refute has_element?(view, "button[type='submit'][form='pipeline-editor-form']")
       end
@@ -198,15 +208,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
         assert has_element?(view, "#pipeline-flow-pipeline-labels", "team=core")
       end
 
-      test "is sent back to the list from /pipelines/new", %{conn: conn, tenant: tenant} do
+      test "is sent back to the list from /pipelines/new/flow", %{conn: conn, tenant: tenant} do
         before = snapshot(tenant)
 
         {result, log} =
-          with_log(fn -> live(conn, "/pipelines/new") end)
+          with_log(fn -> live(conn, "/pipelines/new/flow?pipeline_layout=parallel") end)
 
         assert {:error, {:live_redirect, %{to: "/pipelines", flash: flash}}} = result
-        assert flash["error"] == "You don't have permission to create pipelines"
-        assert log =~ "/pipelines/new refused"
+        assert flash["error"] == "You may not create pipelines in this tenant."
+        assert log =~ "may not create pipelines"
         assert snapshot(tenant) == before
       end
 
@@ -281,7 +291,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       test "has save refused in the editor", %{conn: conn, tenant: tenant} = ctx do
         before = snapshot(tenant)
-        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
+
+        {:ok, view, _html} =
+          live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/flow?pipeline_layout=parallel")
 
         log =
           capture_log(fn ->
@@ -301,7 +313,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
 
       test "has the editor's editing events refused", %{conn: conn, tenant: tenant} = ctx do
         before = snapshot(tenant)
-        {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
+
+        {:ok, view, _html} =
+          live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/flow?pipeline_layout=parallel")
+
         editor = with_target(view, "[id^='pipeline-editor-component-']")
 
         for {event, params} <- [
@@ -341,25 +356,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       end
 
       test "can read the version history but not restore", %{conn: conn, tenant: tenant} = ctx do
-        id = ctx.enabled_pipeline.id
+        second_version(ctx.enabled_pipeline, tenant)
         before = snapshot(tenant)
-        {:ok, view, _html} = live(conn, "/pipelines/#{id}/edit")
+        {:ok, view, _html} = live(conn, ~p"/pipelines/#{ctx.enabled_pipeline}/flow")
 
-        view |> element("button[phx-click='toggle_history']") |> render_click()
+        view |> element("#pipeline-flow-mode-history") |> render_click()
+        view |> element("#pipeline-flow-history-pick-1") |> render_click()
 
-        assert has_element?(view, "#pipeline-history-#{id}")
-        refute has_element?(view, "[phx-click='restore_version']")
+        assert has_element?(view, "#pipeline-flow-revision", "revision 1")
+        refute has_element?(view, "#pipeline-flow-history-restore")
 
         log =
           capture_log(fn ->
-            view
-            |> with_target("#pipeline-history-#{id}")
-            |> render_click("restore_version", %{"version-id" => Ecto.UUID.generate()})
-
-            assert_refused(view, "You don't have permission to restore pipeline versions")
+            render_click(view, "flow_history_restore", %{"revision" => "1"})
           end)
 
-        assert log =~ "restore_version refused"
+        assert log =~ "Failed to restore revision 1"
         assert snapshot(tenant) == before
       end
     end
@@ -422,12 +434,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
     end
 
     test "edits a pipeline", %{conn: conn, tenant: tenant} = ctx do
-      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/flow?pipeline_layout=parallel")
 
       refute has_element?(view, "#pipeline-editor-read-only-note")
       refute has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
-      assert has_element?(view, "#pipeline-editor-save", "Save")
-      assert has_element?(view, "#pipeline-editor-cancel", "Close")
 
       view
       |> element("#pipeline-editor-form")
@@ -440,10 +451,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
                Ash.get!(Pipeline, ctx.enabled_pipeline.id, tenant: tenant.id, authorize?: false)
     end
 
-    test "creates a pipeline from /pipelines/new", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, "/pipelines/new")
+    test "creates a pipeline from /pipelines/new/flow", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
-      assert has_element?(view, "#pipeline-editor-save", "Save")
+      refute has_element?(view, "#pipeline-editor-read-only-note")
 
       view
       |> element("#pipeline-add-step-implementation")
@@ -456,35 +467,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReadOnlyForNonAdminTest do
       |> element("#pipeline-editor-form")
       |> render_submit(valid_pipeline_params("Brand New"))
 
-      assert_push_event(view, "notification", %{type: "success", message: msg}, @notify_timeout)
-      assert msg == "Pipeline created successfully"
-      assert "Brand New" in Enum.map(pipelines(tenant), & &1.name)
+      assert [%{name: "Brand New"} = created] =
+               Enum.filter(pipelines(tenant), &(&1.name == "Brand New"))
+
+      assert_redirect(view, "/pipelines/#{created.id}/flow?pipeline_layout=parallel")
     end
 
     test "is offered Restore in the version history", %{conn: conn, tenant: tenant} = ctx do
-      # A second version, so there is something to restore to.
-      ctx.enabled_pipeline
-      |> Ash.Changeset.for_update(:update, %{name: "Readable A2"},
-        authorize?: false,
-        tenant: tenant.id
-      )
-      |> Ash.update!(tenant: tenant.id)
+      second_version(ctx.enabled_pipeline, tenant)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{ctx.enabled_pipeline}/flow")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.enabled_pipeline.id}/edit")
-      view |> element("button[phx-click='toggle_history']") |> render_click()
+      view |> element("#pipeline-flow-mode-history") |> render_click()
+      view |> element("#pipeline-flow-history-pick-1") |> render_click()
 
-      # This pipeline's versions only: the tenant has two pipelines, and a
-      # version of the other one is not in this page's history.
-      [version | _] =
-        Pipeline.Version
-        |> Ash.Query.filter(version_source_id == ^ctx.enabled_pipeline.id)
-        |> Ash.read!(tenant: tenant.id, authorize?: false)
-
-      view
-      |> element("[phx-click='toggle_expand'][phx-value-version-id='#{version.id}']")
-      |> render_click()
-
-      assert has_element?(view, "[phx-click='restore_version']")
+      assert has_element?(view, "#pipeline-flow-history-restore")
     end
   end
 

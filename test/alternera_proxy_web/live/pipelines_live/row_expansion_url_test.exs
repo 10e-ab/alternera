@@ -37,24 +37,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.RowExpansionUrlTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline}
   end
 
-  test "opening the New editor keeps the table view and the expanded row", %{
-    conn: conn,
-    pipeline: pipeline
-  } do
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
-
-    render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    list = assert_patch(view)
-
-    render_patch(view, String.replace_prefix(list, "/pipelines", "/pipelines/new"))
-
-    assert has_element?(view, "#pipelines-table"),
-           "the table view should survive opening the New editor"
-
-    assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded])),
-           "the expanded row should survive opening the New editor"
-  end
-
   test "New Pipeline is a navigation to the new pipeline's flow, another LiveView", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 

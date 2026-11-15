@@ -123,7 +123,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     part = callee(tenant)
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     add_step(view, "call")
     refute has_element?(view, "##{@card}-input-item_number")
 
@@ -131,17 +131,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
 
     assert has_element?(view, "label[for='#{@card}-input-item_number']", "item_number")
 
-    # Edit stacks the callee's editor over this one; its Close comes back.
+    # Edit opens the callee's flow.
     assert has_element?(
              view,
-             "##{@card}-pipeline-edit[href='/pipelines/#{part.id}/edit'][data-return-to-current]"
-           )
-
-    # The editor is on the modal stack under its pipeline.
-    assert has_element?(
-             view,
-             "#pipeline-editor-modal-stack[data-stack-key='pipeline:#{main.id}']" <>
-               "[data-stack-title$='#{main.name}']"
+             "##{@card}-pipeline-edit[href='/pipelines/#{part.id}/flow']"
            )
 
     assert has_element?(
@@ -159,15 +152,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     main = create_pipeline(tenant, "Main", %{})
     exchange = ListFixtures.create_http_exchange(tenant, %{url: "https://main.example.com/a"})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit?exchange=#{exchange.id}")
+    {:ok, view, _html} =
+      live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel&exchange=#{exchange.id}")
+
     add_step(view, "call")
     view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
 
     assert has_element?(
              view,
              "##{@card}-pipeline-edit" <>
-               "[href='/pipelines/#{part.id}/edit?exchange=#{exchange.id}']" <>
-               "[data-workbench-open='pipeline:#{part.id}?exchange=#{exchange.id}']"
+               "[href='/pipelines/#{part.id}/flow?exchange=#{exchange.id}']" <>
+               "[data-workbench-open='pipeline-flow:#{part.id}?exchange=#{exchange.id}']"
            )
   end
 
@@ -178,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     part = callee(tenant)
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     add_step(view, "call")
     view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
 
@@ -218,7 +213,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     add_step(view, "call")
     view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => part.id})
 
@@ -261,7 +256,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
       from(p in "pipelines", where: p.id == type(^main.id, :binary_id))
       |> Repo.update_all(set: [before: [call]])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     type_into(view, "#{@card}-input-skip_package_parts", "true")
     save(view, main)
 
@@ -305,7 +300,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     }
 
     main = create_pipeline(tenant, "Main", %{before: [call]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     # The place, not an empty text field with a placeholder.
     refute has_element?(view, "##{@card}-input-item_number")
@@ -355,7 +350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
 
     main = create_pipeline(tenant, "Each", %{before: [orders]})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     add_step(view, "for_each")
     view |> element("##{card}-pipeline") |> render_change(%{"#{card}-pipeline" => part.id})
     type_into(view, "#{card}-loc-source-address", "orders")
@@ -390,7 +385,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     card = "pipeline-step-before-0"
     main = create_pipeline(tenant, "EachBody", %{before: []})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     add_step(view, "for_each")
     view |> element("##{card}-pipeline") |> render_change(%{"#{card}-pipeline" => part.id})
 
@@ -422,7 +417,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-input-item_number[value='AB-12']")
 
     type_into(view, "#{@card}-input-skip_package_parts", "true")

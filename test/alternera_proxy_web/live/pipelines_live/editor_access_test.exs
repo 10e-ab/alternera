@@ -111,7 +111,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
       bo: bo
     } do
       pipeline = create_pipeline(tenant, %{access_groups: ["ops"], access_proxy_users: [bo.id]})
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-access h3", "Access")
       assert has_element?(view, "#pipeline-access-help", "Empty: anyone may run this pipeline.")
@@ -125,7 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
 
     test "a block typed and ticked is saved", %{conn: conn, tenant: tenant, ada: ada, bo: bo} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => %{"access_groups" => " Partners, ops,,"}})
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
 
     test "a group name in another form is shown and not saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => %{"access_groups" => "ok, bad name"}})
@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
       pipeline =
         create_pipeline(tenant, %{access_groups: ["partners"], access_proxy_users: [bo.id]})
 
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
       save(view, pipeline, %{"name" => "Renamed with a block"})
 
       stored = stored(pipeline)
@@ -190,7 +190,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
       pipeline =
         create_pipeline(tenant, %{access_groups: ["partners"], access_proxy_users: [bo.id]})
 
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view |> element("#pipeline-editor-form") |> render_submit(%{"pipeline" => %{}})
 
@@ -210,7 +210,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
     end
 
     test "the fields are disabled under a notice", %{conn: conn, pipeline: pipeline, bo: bo} do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-access-unlicensed", "client auth licence")
       assert has_element?(view, "#pipeline_access_groups[disabled][value='partners']")
@@ -219,7 +219,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
     end
 
     test "an unrelated save keeps the block", %{conn: conn, pipeline: pipeline, bo: bo} do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       # What the browser posts: the hidden copies of the disabled fields.
       save(view, pipeline, %{
@@ -238,7 +238,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view |> element("#pipeline-access-clear") |> render_click()
 

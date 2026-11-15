@@ -19,8 +19,8 @@ defmodule AlterneraProxyWeb.Workbench.TraceItem do
   that exchange as a tab after this one (`Workbench.ExchangeItem`); "Show
   all N in the table" moves the page behind to `/monitor` with the trace
   filter. The row menu's Create test opens the test editor as a tab after
-  this one (`Workbench.TestEditorItem`), and Create pipeline the pipeline
-  editor (`Workbench.PipelineEditorItem`). What would act on a monitor tab
+  this one (`Workbench.TestEditorItem`), and Create pipeline a new
+  pipeline's flow (`Workbench.PipelineFlowItem`). What would act on a monitor tab
   that may not be there (ignore a host, file storage, extract a
   certificate) is left out.
 

@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
   alias AlterneraProxyWeb.Live.Shared.TraceMembers
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.HttpTabStatistics
   alias AlterneraProxyWeb.ProxyMonitor.PaginationHelpers
@@ -53,7 +54,6 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
   alias AlterneraProxyWeb.ProxyMonitor.Shared.TabVisit
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
 
@@ -1292,7 +1292,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # Handle create_pipeline - opens the pipeline editor on a pipeline seeded
+  # Handle create_pipeline - opens a new pipeline's flow, seeded
   # from this exchange
   def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
     {:noreply, open_pipeline_editor(socket, request_id)}
@@ -3762,12 +3762,12 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # The row menu opens the pipeline editor on a pipeline seeded from this
+  # The row menu opens a new pipeline's flow, seeded from this
   # exchange (`PipelineFromExchange.seed/2`), and creates nothing. Writing a
   # pipeline needs the tenant admin role, read again here: the menu leaves the
   # item out for everyone else, and that stops nobody from pushing the event.
-  # With the Workbench on, the editor opens there as a tab
-  # (`Workbench.PipelineEditorItem`), and the page stays.
+  # With the Workbench on, the flow opens there as a tab
+  # (`Workbench.PipelineFlowItem`), and the page stays.
   defp open_pipeline_editor(socket, request_id) do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
 
@@ -3776,13 +3776,11 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
         if Workbench.enabled?() do
           Workbench.open_or_queue(
             socket,
-            PipelineEditorItem.new_key(%{"from_exchange" => request_id})
+            FlowComponents.new_workbench_key(%{"from_exchange" => request_id})
           )
         else
-          return_to = socket.assigns[:return_to] || ~p"/monitor"
-
           push_navigate(socket,
-            to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
+            to: FlowComponents.new_flow_path(%{"from_exchange" => request_id})
           )
         end
 

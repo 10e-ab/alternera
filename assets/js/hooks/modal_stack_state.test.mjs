@@ -364,10 +364,10 @@ test("a stored top that is not one reads as none", () => {
 
 test("an editor in the stack puts its modals at the top of the window", () => {
   const exec = { key: "executions:e1", title: "Executions", url: "/monitor?pipeline_executions=e1" };
-  const editor = { key: "pipeline:p1", title: "Edit · p", url: "/pipelines/p1/edit" };
+  const editor = { key: "test:t1", title: "Edit · t", url: "/tests/t1/edit" };
   const run = { key: "test-execution:x1", title: "Execution", url: "/tests?execution_id=x1" };
   assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [exec] }), false);
   assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [exec, run] }), false);
   assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [exec, editor] }), true);
-  assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [{ ...editor, key: "test:t1" }] }), true);
+  assert.equal(S.hasEditor({ ...S.emptyStack(), entries: [{ ...editor, key: "pipeline:p1" }] }), false);
 });

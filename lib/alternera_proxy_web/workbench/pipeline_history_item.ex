@@ -16,8 +16,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineHistoryItem do
   sees the change through its editing session. The panel reports the
   restore to its process, the Workbench's, which offers the message to the
   selected tab first: this one answers it with the toast the editor's
-  panel shows (`handle_info/3`). The footer's Edit (or Open in editor)
-  opens the pipeline's editor as a tab, or selects it.
+  panel shows (`handle_info/3`). The footer's Open flow opens the
+  pipeline's flow as a tab, or selects it.
   """
 
   use AlterneraProxyWeb, :live_component

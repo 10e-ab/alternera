@@ -10,6 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
   use AlterneraProxyWeb, :html
 
   alias AlterneraProxy.Plugin
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
 
   attr :id, :string, required: true
@@ -41,7 +42,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
             <li :for={entry <- row.entries}>
               <%= if entry.pipeline_id do %>
                 <.link
-                  navigate={~p"/pipelines/#{entry.pipeline_id}/edit"}
+                  navigate={FlowComponents.flow_path(to_string(entry.pipeline_id))}
+                  data-workbench-open={FlowComponents.workbench_key(to_string(entry.pipeline_id))}
                   class="text-blue-600 dark:text-blue-400 hover:underline"
                 >
                   {entry.pipeline}

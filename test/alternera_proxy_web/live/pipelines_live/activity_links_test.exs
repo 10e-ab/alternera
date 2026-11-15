@@ -128,7 +128,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
 
       refute has_element?(view, "#{details(pipeline)}-source-gone")
 
-      {:ok, editor_view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, editor_view, _html} =
+        live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                editor_view,
@@ -158,7 +159,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
                "preview uses the copy from"
              )
 
-      {:ok, editor_view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, editor_view, _html} =
+        live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
       assert has_element?(editor_view, "#{editor(pipeline)}-source-gone")
       assert has_element?(editor_view, "#{editor(pipeline)}-source-copy")
     end
@@ -171,7 +174,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
       assert has_element?(view, details(pipeline))
       refute has_element?(view, "#{details(pipeline)}-source")
 
-      {:ok, editor_view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, editor_view, _html} =
+        live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
       assert has_element?(editor_view, editor(pipeline))
       refute has_element?(editor_view, "#{editor(pipeline)}-source")
     end
@@ -207,7 +212,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
 
       refute has_element?(view, "#{details(pipeline)}-last-match-none")
 
-      {:ok, editor_view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, editor_view, _html} =
+        live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                editor_view,
@@ -279,7 +285,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
 
       refute has_element?(view, "#{details(pipeline)}-last-match-at")
 
-      {:ok, editor_view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, editor_view, _html} =
+        live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
       assert has_element?(editor_view, "#{editor(pipeline)}-last-match-none")
     end
 

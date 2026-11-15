@@ -580,7 +580,6 @@ defmodule AlterneraProxy.Assistant.PageContext do
   # The Workbench's tabs (`AlterneraProxyWeb.Workbench`), by the type in
   # their keys: how the line names each, and what its id is.
   @workbench_tabs %{
-    "pipeline" => {"the pipeline editor of pipeline ~s", :pipeline},
     "pipeline-flow" => {"the flow view of pipeline ~s", :pipeline},
     "pipeline-history" => {"the version history of pipeline ~s", :pipeline},
     "pipeline-test" => {"the editor of pipeline test ~s", nil},
@@ -867,8 +866,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
       exchange ++
         lists ++
         [
-          "a pipeline in the editor [text](app:/pipelines/<pipeline id>/edit), " <>
-            "on one step [text](app:/pipelines/<pipeline id>/edit?step=<step id>)",
+          "a pipeline [text](app:/pipelines/<pipeline id>/flow), " <>
+            "on one step [text](app:/pipelines/<pipeline id>/flow?step=<step id>)",
           "a test [text](app:/tests/<test id>/edit)",
           "a settings group [text](app:/tenants/{tenant}?tenants_tab=settings&group=<group>), " <>
             "the groups: basic, masking, redaction, proxy, file_storage, rate_limits, pool_tuning, " <>

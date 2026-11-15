@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorDraftChangesTest do
   # editor and a session update forwarded to the editor is not overtaken by
   # the test's next call.
   defp open(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
     render(view)
     view
   end
@@ -149,7 +149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorDraftChangesTest do
 
     # What the Respond editor hands the pipeline editor for a new status.
     Phoenix.LiveView.send_update(b.pid, Editor,
-      id: ctx.pipeline.id,
+      id: "flow-parallel-#{ctx.pipeline.id}",
       step_settings_changed: {node_key(b, @answer_card), %{"status" => 201}}
     )
 

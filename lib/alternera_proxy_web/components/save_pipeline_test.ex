@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.TestWriteAccess
 
   @assign :pipeline_test_owner_choice
@@ -159,8 +160,8 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
         do: %{
           type: type,
           message: message,
-          link: ~p"/pipelines/#{owner_id}/edit",
-          link_text: "Open its editor",
+          link: FlowComponents.flow_path(to_string(owner_id), nil, tab: :tests),
+          link_text: "Open its tests",
           duration: if(note, do: 30_000, else: 10_000)
         },
         else: %{type: type, message: message}

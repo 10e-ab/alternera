@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSkippedEntriesTest do
 
   test "the skipped entry is named under its step and the pipeline still saves",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     note = view |> element("#pipeline-step-before-0-skipped") |> render()
     assert note =~ "1 entry is not applied"

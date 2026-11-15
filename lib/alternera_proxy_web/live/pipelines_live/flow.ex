@@ -15,9 +15,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   whose changes go into the pipeline's shared draft. A save of the pipeline or of one of
   its wrappers redraws it (the tenant's `pipelines:<id>` topic).
 
-  `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/3`),
+  `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/4`),
   in edit mode on a draft of its own, in any layout; Create saves it and the
   page moves to the created pipeline's flow, in the same layout.
+  `?from_exchange=<id>` seeds it from that recorded exchange
+  (`PipelineEditorHost.new_pipeline/4`), saying above the flow what the seed
+  could not give.
+
+  `?step=<step id>` brings that step into view (`FlowParallel.show_step/3`):
+  its card in Parallel or Text, its details on the canvas.
 
   `?pipeline_layout=` is the layout drawn: `horizontal` or `vertical` (the
   canvas, the `FlowCanvas` hook's), `parallel` or `text` (the editor,
@@ -97,11 +103,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
+  @doc """
+  What the assistant is told is selected (`AssistantHook`): the pipeline
+  the flow shows, by its id, or a new pipeline by its draft's
+  `"new:<uuid>"`, which the agent joins like a saved pipeline's id.
+  """
+  @spec assistant_page_context(map()) :: keyword()
+  def assistant_page_context(%{flow: %{pipeline: %{id: id}}}) when is_binary(id),
+    do: [pipeline_id: id]
+
+  def assistant_page_context(_assigns), do: []
+
   @impl true
   def mount(%{"id" => id} = params, _session, socket) do
     user = socket.assigns.current_user
 
-    opts = [exchange: exchange_param(params)]
+    opts = [exchange: exchange_param(params), seed: FlowState.seed_params(params)]
 
     case load(id, revision_param(params), opts, socket) do
       {:ok, flow} ->
@@ -135,7 +152,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
          )
          |> assign(:page_title, "Flow: #{pipeline.name || "New pipeline"}")
          |> assign(:url_orientation, url_orientation(params, user))
-         |> assign(:flow, flow |> url_layout(params, user) |> url_edit(params, socket))}
+         |> assign(
+           :flow,
+           flow |> url_layout(params, user) |> url_edit(params, socket)
+         )}
 
       {:error, message} ->
         {:ok,
@@ -213,8 +233,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> follow_execution_params(params)
      |> follow_tab_param(params)
      |> follow_mode_param(params)
-     |> patch_followed(params)}
+     |> patch_followed(params)
+     |> follow_step_param(params)}
   end
+
+  # `?step=<step id>` (a link the assistant writes): the step comes into
+  # view (`FlowParallel.show_step/3`), on opening or on a patch, and the
+  # parameter leaves the address, every other one kept, so a reload does
+  # not jump again. The dead render leaves it for the connected one.
+  defp follow_step_param(%{assigns: %{flow: %{}}} = socket, %{"step" => step} = params)
+       when is_binary(step) do
+    if connected?(socket) do
+      %URI{path: path} = URI.parse(socket.assigns.current_uri)
+      rest = Map.delete(params, "step") |> Map.delete("id")
+
+      socket
+      |> update(:flow, &FlowParallel.show_step(&1, step, socket.assigns.current_user))
+      |> push_patch(
+        to: if(rest == %{}, do: path, else: path <> "?" <> URI.encode_query(rest)),
+        replace: true
+      )
+    else
+      socket
+    end
+  end
+
+  defp follow_step_param(socket, _params), do: socket
 
   # The Executions tab's time range and page, and History's and Tests'
   # pages, as the address names them.
@@ -317,10 +361,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   defp revision_param(_params), do: nil
 
-  # A new pipeline, or the one whose draft `"new:<uuid>"` names (a
-  # Workbench tab's Open as page).
+  # A new pipeline, seeded as `?from_exchange=` says (`FlowState.seed_params/1`),
+  # or the one whose draft `"new:<uuid>"` names (a Workbench tab's Open as page).
   # A `revision=` left in the address the list carried over means nothing here.
-  defp load("new" <> rest = id, _revision, _opts, socket)
+  defp load("new" <> rest = id, _revision, opts, socket)
        when rest == "" or binary_part(rest, 0, 1) == ":" do
     user = socket.assigns.current_user
     document_id = if id == "new", do: nil, else: id
@@ -334,7 +378,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         {:error, "Pick a tenant to create a pipeline in."}
 
       tenant_id ->
-        case FlowState.new_pipeline(tenant_id, user, document_id) do
+        case FlowState.new_pipeline(tenant_id, user, document_id, opts[:seed]) do
           {:ok, %{can_write?: true} = flow} ->
             {:ok, flow}
 
@@ -807,6 +851,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
       <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
         This pipeline was deleted. The flow shows it as it was.
+      </.callout>
+
+      <.callout :if={@flow.seed_notice} id="pipeline-flow-seed-notice" kind={:warning} size={:sm}>
+        {@flow.seed_notice}
       </.callout>
 
       <.revision_callout

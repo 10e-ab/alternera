@@ -32,10 +32,13 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   naming the pipeline; its Show on the flow comes back as an open of this tab
   on Executions, and the Replay tab stays.
 
-  `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/3`), keyed
+  `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/4`), keyed
   `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again, in
   the layout the page's address or the user's default names; asked for again
-  it is the tab already open. Create saves it and the tab becomes the created
+  it is the tab already open. `"new?from_exchange=<exchange id>"`
+  (`FlowComponents.new_workbench_key/1`) seeds it from a recorded exchange,
+  the callout above the flow saying what the seed could not give; asked for
+  again with the same seed it is that tab. Create saves it and the tab becomes the created
   pipeline's, in the same layout: the canvas's through `{:flow_created,
   state}`, the editor's in Parallel and Text through `FlowParallel.message/3`
   (`:created`), a `:rekey` either way. So does someone else's Create, and
@@ -50,6 +53,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   mode, on Configuration (`FlowEditing.open_to_edit/2`); a tab already open
   goes into it when it is next drawn (`edit_asked?`). Every other link opens
   it to be looked at.
+
+  `step=<step id>` beside the id (`FlowComponents.workbench_key/3`'s
+  `step:`, the links the assistant writes) brings that step into view once
+  the tab is drawn (`FlowParallel.show_step/3`, `step_asked`).
 
   `"<pipeline id>?revision=<n>"` opens the pipeline as it was at that
   revision (`FlowState.read_revision/5`), read only: a tab of its own,
@@ -70,6 +77,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   import AlterneraProxyWeb.PipelinesLive.FlowComponents,
     only: [flow_view: 1, revision_callout: 1]
 
+  alias AlterneraProxy.Pipelines.CalledDrafts
+  alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -103,6 +112,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   @impl AlterneraProxyWeb.Workbench.Item
   def valid_id?("new"), do: true
+  def valid_id?("new?" <> _seed), do: true
   def valid_id?("new:" <> uuid), do: uuid?(uuid)
 
   def valid_id?(id) do
@@ -149,6 +159,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # `step=<step id>`: a step brought into view once the tab is drawn
+  # (`FlowParallel.show_step/3`).
+  defp put_step_asked(state, id) do
+    case id_query(id)["step"] do
+      step when is_binary(step) and step != "" -> Map.put(state, :step_asked, step)
+      _none -> state
+    end
+  end
+
   defp executions?(id), do: id_query(id)["pipeline_tab"] == "executions"
 
   defp id_query(id) do
@@ -169,9 +188,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   @impl AlterneraProxyWeb.Workbench.Item
   def load("new" <> _rest = id, %{current_user: user, tenant_id: tenant_id} = ctx) do
-    document_id = if id == "new", do: nil, else: id
+    {document_id, seed} = new_id(id)
 
-    case FlowState.new_pipeline(tenant_id, user, document_id) do
+    case FlowState.new_pipeline(tenant_id, user, document_id, seed) do
       {:ok, %{can_write?: true} = state} ->
         {:ok, state |> Map.put(:fresh?, true) |> page_layout(page_query(ctx), user)}
 
@@ -202,7 +221,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
           |> Map.put(:executions_window, FlowExecutions.window_from_params(query, user))
           |> page_layout(query, user)
 
-        state = put_compare_asked(state, id)
+        state = state |> put_compare_asked(id) |> put_step_asked(id)
 
         cond do
           edit?(id) ->
@@ -229,6 +248,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         {:error, error}
     end
   end
+
+  # A new pipeline's draft document id (none for one not started yet) and
+  # its seed (`"new?from_exchange=<id>"`, `FlowState.seed_params/1`).
+  defp new_id("new"), do: {nil, %{}}
+  defp new_id("new?" <> query), do: {nil, FlowState.seed_params(URI.decode_query(query))}
+  defp new_id("new:" <> _uuid = document_id), do: {document_id, %{}}
 
   # The page's address's parameters (`ctx.page_url`), which the Workbench
   # holds; none before the page said.
@@ -273,13 +298,18 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         revision: earlier_revision(state)
       )
 
-  # A new pipeline asked for again is the tab already open in that tenant:
-  # its Create writes to the tab's tenant, so another's would not do.
+  # A new pipeline asked for again with the same seed is the tab already
+  # open in that tenant: its Create writes to the tab's tenant, so another's
+  # would not do.
   @impl AlterneraProxyWeb.Workbench.Item
-  def open_key("new", tabs, tenant_id) do
+  def open_key("new" <> rest = id, tabs, tenant_id)
+      when rest == "" or binary_part(rest, 0, 1) == "?" do
+    {_document_id, seed} = new_id(id)
+
     Enum.find_value(tabs, fn tab ->
-      if match?("pipeline-flow:new:" <> _uuid, tab.key) and tab.tenant_id == tenant_id,
-        do: tab.key
+      if match?("pipeline-flow:new:" <> _uuid, tab.key) and tab.tenant_id == tenant_id and
+           tab |> Map.get(:state, %{}) |> Map.get(:seed, %{}) == seed,
+         do: tab.key
     end)
   end
 
@@ -326,7 +356,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     {_uuid, exchange, _revision} = split_id(id)
 
     state = if exchange, do: FlowState.open_exchange(state, exchange), else: state
-    state = put_compare_asked(state, id)
+    state = state |> put_compare_asked(id) |> put_step_asked(id)
 
     cond do
       executions?(id) -> Map.put(state, :tab_asked, "executions")
@@ -343,11 +373,23 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # The drawn editor's draft (`Editor.SessionBridge.tell_draft/1`): the
+  # Workbench settles the other flows' previews after a pause
+  # (`sync_called_drafts/2`). One from an editor no longer drawn is
+  # dropped: its tab has no draft beside the others.
+  @impl AlterneraProxyWeb.Workbench.Item
+  def handle_info({:pipeline_editor_draft, draft, outer_ids}, %{state: state}, %{shown?: true}) do
+    parallel = %{state.parallel | draft: draft, outer_ids: outer_ids}
+    {:ok, %{state | parallel: parallel}, [:called_drafts]}
+  end
+
+  def handle_info({:pipeline_editor_draft, _draft, _outer_ids}, %{state: state}, _ctx),
+    do: {:ok, state, []}
+
   # The draft changed in its editing session, which the tab observes
   # while it is shown: drawn again from it once the changes stop coming
   # (`FlowState.schedule_follow/1`). Not drawn, it is read again when
   # shown, so the message is taken and dropped.
-  @impl AlterneraProxyWeb.Workbench.Item
   def handle_info({:editing_observed, key}, %{state: state}, ctx) do
     cond do
       key != FlowState.draft_key(state) -> :unhandled
@@ -519,6 +561,93 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     |> FlowTestEditing.stay()
   end
 
+  @doc """
+  The flow tabs among `tabs` whose editor's `called_drafts` change, as
+  `{key, state}`: for each, the unsaved drafts of the flow tabs in `drawn`
+  (the keys drawn in a pane) of its tenant whose editor (Parallel or Text)
+  told one, that its preview runs on the way out (`outer_ids`), or that
+  its pipeline (as its draft or else as saved) or those wrappers reach
+  through their calls, at any depth (`Pipelines.CalledDrafts`). The saved
+  pipelines a call finds are read once per tenant, and only when some tab
+  has a draft to give. Nothing is stored: the drafts live in this process,
+  and the preview stays a dry run. A new pipeline has no id to be called
+  by and takes none.
+  """
+  @spec sync_called_drafts([map()], [String.t()]) :: [{String.t(), map()}]
+  def sync_called_drafts(tabs, drawn) do
+    mine = Enum.filter(tabs, &(&1.type == __MODULE__ and saved_current?(&1.state)))
+
+    drafts =
+      for %{key: key, tenant_id: tenant_id, state: %{parallel: %{draft: %{} = draft}} = state} <-
+            mine,
+          key in drawn,
+          reduce: %{} do
+        acc ->
+          id = to_string(state.pipeline.id)
+          Map.update(acc, tenant_id, %{id => draft}, &Map.put(&1, id, draft))
+      end
+
+    saved =
+      Map.new(drafts, fn {tenant_id, _drafts} -> {tenant_id, CallTargets.pipelines(tenant_id)} end)
+
+    for %{key: key, tenant_id: tenant_id, state: state} <- mine,
+        called = called_drafts(state, Map.get(drafts, tenant_id, %{}), Map.get(saved, tenant_id)),
+        called != state.parallel.called_drafts,
+        do: {key, put_in(state.parallel.called_drafts, called)}
+  end
+
+  @doc """
+  The unsaved draft (`%{name, pipeline}`) the editor of the flow tab
+  `tab` last told, while the tab is a saved pipeline's as it is now; nil
+  otherwise (`PipelineTestEditorItem.sync_owner_drafts/2`).
+  """
+  @spec draft(map()) :: map() | nil
+  def draft(%{type: __MODULE__, state: state}) do
+    if saved_current?(state), do: state.parallel.draft
+  end
+
+  def draft(_tab), do: nil
+
+  # A saved pipeline as it is now: not a new one, nor an earlier revision.
+  defp saved_current?(state),
+    do: not FlowState.new?(state) and is_nil(earlier_revision(state))
+
+  # Each as `%{name, pipeline, role}`: `:wrapper` for a pipeline the
+  # preview runs on the way out (`outer_ids`, what `PreviewInputs` read off
+  # the recorded exchange), `:call` for one reached through the calls of
+  # the tab's pipeline or of those wrappers (as their drafts or as saved).
+  defp called_drafts(state, drafts, saved) when map_size(drafts) > 0 do
+    id = to_string(state.pipeline.id)
+    %{draft: draft, outer_ids: outer_ids} = state.parallel
+    caller = if draft, do: draft.pipeline, else: state.pipeline
+    pipelines = Map.new(drafts, fn {draft_id, draft} -> {draft_id, draft.pipeline} end)
+    wrapper_ids = Enum.reject(outer_ids, &(&1 == id))
+
+    wrappers =
+      for wrapper_id <- wrapper_ids, Map.has_key?(drafts, wrapper_id), into: %{} do
+        {wrapper_id, Map.put(Map.fetch!(drafts, wrapper_id), :role, :wrapper)}
+      end
+
+    wrapper_pipelines =
+      for wrapper_id <- wrapper_ids,
+          pipeline = Map.get(pipelines, wrapper_id) || saved_pipeline(saved, wrapper_id),
+          do: pipeline
+
+    calls =
+      for caller <- [caller | wrapper_pipelines],
+          call_id <- CalledDrafts.reachable(caller, pipelines, saved),
+          call_id != id and not Map.has_key?(wrappers, call_id),
+          into: %{} do
+        {call_id, Map.put(Map.fetch!(drafts, call_id), :role, :call)}
+      end
+
+    Map.merge(calls, wrappers)
+  end
+
+  defp called_drafts(_state, _drafts, _saved), do: %{}
+
+  defp saved_pipeline(saved, id), do: Enum.find(saved, &(to_string(Map.get(&1, :id)) == id))
+
   # A test with unsaved changes asks first, in the footer; a pipeline being
   # edited with unsaved changes in the footer, as the editor's tab does.
   @impl AlterneraProxyWeb.Workbench.Item
@@ -642,7 +771,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   # What a request for an open tab asked of it (`reopen/2`), done now that
-  # it is drawn: a tab, edit mode, two revisions compared.
+  # it is drawn: a tab, edit mode, two revisions compared, a step shown.
   defp take_asks(state, user) do
     state =
       case Map.pop(state, :tab_asked) do
@@ -656,9 +785,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         {_none, state} -> state
       end
 
-    case Map.pop(state, :compare_asked) do
-      {[a, b], state} -> compare_revisions(state, a, b, user)
-      {_none, state} -> state
+    state =
+      case Map.pop(state, :compare_asked) do
+        {[a, b], state} -> compare_revisions(state, a, b, user)
+        {_none, state} -> state
+      end
+
+    case Map.pop(state, :step_asked) do
+      {nil, state} -> state
+      {step, state} -> FlowParallel.show_step(state, step, user)
     end
   end
 
@@ -739,6 +874,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       </.callout>
       <.callout :if={@state.deleted?} kind={:warning} size={:sm}>
         This pipeline was deleted. The flow shows it as it was.
+      </.callout>
+      <.callout
+        :if={@state.seed_notice}
+        id={Workbench.item_dom_id(@key) <> "-seed-notice"}
+        kind={:warning}
+        size={:sm}
+      >
+        {@state.seed_notice}
       </.callout>
       <.revision_callout
         id={Workbench.item_dom_id(@key) <> "-revision"}

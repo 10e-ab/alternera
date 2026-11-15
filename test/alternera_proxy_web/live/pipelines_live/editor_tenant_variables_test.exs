@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTenantVariablesTest do
   test "a reference to a name the tenant does not define is listed", ctx do
     pipeline = create_pipeline(ctx.tenant, [header_step("{{NOT_DEFINED}} {{ENV}}")])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-editor-variable-warnings", "{{NOT_DEFINED}}")
     refute has_element?(view, "#pipeline-editor-variable-warnings", "{{ENV}}")
@@ -64,7 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTenantVariablesTest do
   test "references the tenant all defines show no warning", ctx do
     pipeline = create_pipeline(ctx.tenant, [header_step("{{ENV}}")])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-editor-variable-warnings")
   end
@@ -72,7 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTenantVariablesTest do
   test "removing the step that references an undefined name clears the warning", ctx do
     pipeline = create_pipeline(ctx.tenant, [header_step("{{NOT_DEFINED}}")])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "#pipeline-editor-variable-warnings")
 
     view
@@ -85,7 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTenantVariablesTest do
   test "the Steps column says how settings reference variables", ctx do
     pipeline = create_pipeline(ctx.tenant, [])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-steps-variables-hint", "{{secret.NAME}}")
 

@@ -78,13 +78,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfiguredByTest do
         config("late-config", %{"fail" => %{"status" => 429}})
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "[data-configured-by]", "Set by Configuration steps")
 
     assert has_element?(
              view,
-             "[data-configured-key='status'] a[href='/pipelines/#{other.id}/edit']",
+             "[data-configured-key='status'] a[href='/pipelines/#{other.id}/flow']",
              "API defaults"
            )
 
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfiguredByTest do
         }
       )
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     early = "#pipeline-step-before-0-configured-by"
     late = "#pipeline-step-after-0-configured-by"
@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfiguredByTest do
         %{priority: 50}
       )
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     early = "#pipeline-step-before-0-configured-by"
     on_body = "#pipeline-step-before-2-configured-by"
@@ -200,7 +200,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfiguredByTest do
         %{"id" => "fails", "plugin" => "fail", "settings" => %{"status" => 500}}
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "[data-configured-by]")
   end
 end

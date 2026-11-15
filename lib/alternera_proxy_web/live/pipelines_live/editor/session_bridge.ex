@@ -270,11 +270,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   @doc """
   The Workbench's tab hears the draft when it changes (`draft_told`), so
   the editors open beside this one whose pipelines call it, or run inside
-  it, preview on it (`Workbench.PipelineEditorItem`): the pipeline as the
+  it, preview on it (`Workbench.PipelineFlowItem`): the pipeline as the
   preview runs it and its name, nil while nothing is unsaved or it is not
   stored yet (nothing can name it). With it go the ids of the pipelines
   this one's preview runs on the way out (`PreviewInputs`' `outer`), so
-  the tab knows whose drafts this preview takes. The Pipelines page hosts
+  the tab knows whose drafts this preview takes. The flow page hosts
   one editor and hears none.
   """
   def tell_draft(%{assigns: %{host_tag: tag}} = socket) when not is_nil(tag) do
@@ -308,7 +308,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
 
   # What a pipeline not saved yet starts with: the fields the page gave the
   # editor (a seed from an exchange), the session's defaults for the rest.
-  defp seed(%{id: nil} = given) do
+  defp seed(%{id: nil} = given), do: new_seed(given)
+  defp seed(_given), do: %{}
+
+  @doc """
+  What a new pipeline's draft opens on, from the pipeline it starts as (a
+  blank one, or one seeded from a recorded exchange): its meta fields and
+  its steps.
+  """
+  @spec new_seed(map()) :: map()
+  def new_seed(given) do
     given
     |> Map.take(
       Enum.map(Document.meta_fields(), &String.to_existing_atom/1) ++
@@ -316,8 +325,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     )
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
-
-  defp seed(_given), do: %{}
 
   @doc "An editing session's snapshot on the socket: whether the draft diverged, whether it is dirty, its clients and activity, any open confirmation cleared."
   def assign_snapshot_state(socket, snapshot) do

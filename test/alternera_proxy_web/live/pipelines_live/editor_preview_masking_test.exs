@@ -112,7 +112,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewMaskingTest do
 
   defp open(conn, tenant, role, pipeline) do
     user = MaskingFixtures.member(tenant, role)
-    {:ok, view, _html} = live(log_in_user(conn, user), "/pipelines/#{pipeline.id}/edit")
+
+    {:ok, view, _html} =
+      live(log_in_user(conn, user), "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
     {user, view}
   end
 

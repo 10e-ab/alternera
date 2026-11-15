@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelinesTest do
     )
   end
 
-  defp configured_by(id), do: "[data-configured-key='message'] a[href='/pipelines/#{id}/edit']"
+  defp configured_by(id), do: "[data-configured-key='message'] a[href='/pipelines/#{id}/flow']"
   defp call_target(id), do: "select[id$='-pipeline'] option[value='#{id}']"
 
   # Within a second of the save, as the editor reads again a moment after it.
@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelinesTest do
 
   test "the Pipelines page's editor lists a pipeline saved after it opened, and drops it deleted",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "[data-configured-by]")
 
     other = fail_defaults(tenant)
@@ -107,15 +107,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.OtherPipelinesTest do
     eventually(view, call_target(other.id), false)
   end
 
-  test "a Workbench editor tab lists a pipeline saved after it opened", %{
+  test "a Workbench flow tab's editor lists a pipeline saved after it opened", %{
     conn: conn,
     tenant: tenant,
     pipeline: pipeline
   } do
     set_feature_flag(:workbench_enabled, true)
     {:ok, view, _html} = live_isolated(conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
-    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
-    render_hook(view, "open", %{"item" => "pipeline:#{pipeline.id}"})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/pipelines?pipeline_layout=parallel",
+      "stored" => nil
+    })
+
+    render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
 
     assert has_element?(view, "select[id$='-pipeline']")
 

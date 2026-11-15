@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
   @card "pipeline-step-before-0"
 
   test "Add step offers Assert caller with the licence", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-add-step-before option[value='assert_caller']")
   end
@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     pipeline: pipeline
   } do
     licence(false)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-add-step-before option[value='assert_caller']")
   end
@@ -108,7 +108,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "assert_caller")
 
     assert has_element?(view, "##{@card} [data-step-editor='assert_caller']")
@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "assert_caller")
 
     type_into(view, "#{@card}-audience", "  orders-service ")
@@ -182,7 +182,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "assert_caller")
 
     type_into(view, "#{@card}-audience", "billing")
@@ -205,7 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "assert_caller")
 
     type_into(view, "#{@card}-audience", "billing")

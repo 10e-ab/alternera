@@ -112,7 +112,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-step-before-0-locations")
     refute has_element?(view, "#pipeline-step-before-0-loc-source-in")
@@ -125,7 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
         "target" => %{"in" => "vars", "name" => "id"}
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{stored.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{stored.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "#pipeline-step-before-0-locations")
     assert has_element?(view, "#pipeline-step-before-0-loc-target-address[value='id']")
   end
@@ -141,7 +141,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
         "target" => %{"in" => "request_headers", "name" => "X-Id"}
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     pick(view, "target", "request_body", "")
     assert has_element?(view, "#pipeline-step-before-0-locations")
@@ -150,7 +150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     refute Map.has_key?(stored(pipeline, tenant), "target")
 
     # Opened again, the step has no location left.
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "#pipeline-step-before-0-locations")
   end
 
@@ -164,7 +164,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
         "actions" => [%{"action" => "json_set", "field" => "a", "value" => "1"}]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-step-before-0-add-request option[value='json_set']")
     assert view |> element("#pipeline-step-before-0-request-0") |> render() =~ "JSON set"
@@ -187,7 +187,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, stored_location("request"))
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(
              view,
@@ -213,7 +213,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, stored_location("request"))
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     pick(view, "source", "request_headers", "X-User-Id")
     pick(view, "target", "request_body", "user.id")
@@ -224,7 +224,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
              "target" => %{"in" => "request_body", "path" => "user.id"}
            } = stored(pipeline, tenant)
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "#pipeline-step-before-0-loc-source-address[value='X-User-Id']")
 
     pick(view, "target", "request_body", "")
@@ -237,7 +237,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, stored_location("request"))
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     pick(view, "source", "vars", "order")
     path_name = "pipeline-step-before-0-loc-source-path"
@@ -261,7 +261,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
              "target" => %{"in" => "vars", "name" => "order", "path" => "first"}
            } = stored(pipeline, tenant)
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{path_name}[value='items.0']")
     # Renaming the variable keeps its path (the step writes what it reads:
     # a pipeline's variables are its own, spec 063 S3).
@@ -284,7 +284,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, stored_location("response"))
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # A step in After, on the response side.
     card = "pipeline-step-after-0"

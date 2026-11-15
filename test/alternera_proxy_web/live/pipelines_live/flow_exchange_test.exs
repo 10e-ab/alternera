@@ -1,8 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
   @moduledoc """
   The flow view keeps the exchange it previews, everywhere: every way out
-  of a flow (a Call step's callee, a wrapper's name, Open in editor, Edit
-  on the page and in the Workbench tab) carries it, and a pipeline another
+  of a flow (a Call step's callee, a wrapper's name, Edit on the page and in the Workbench tab) carries it, and a pipeline another
   calls, opened from its caller, is dry-run as that call runs it, with the
   inputs the recorded Call step passed, as the editor previews it.
 

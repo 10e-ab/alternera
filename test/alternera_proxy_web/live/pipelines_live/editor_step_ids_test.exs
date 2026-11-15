@@ -141,7 +141,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
   test "a new step has its default id at once, counted per plugin; save stores them",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_step(view, "rewrite")
     add_step(view, "transform")
@@ -158,7 +158,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
   test "a stored step shows its id; an edited id is saved; a cleared one shows its placeholder",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [Map.put(@header, "id", "add-header"), @header])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert attribute(view, 0, "value") == "add-header"
     assert attribute(view, 1, "value") == "rewrite-1"
@@ -203,7 +203,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
          %{conn: conn, tenant: tenant} do
       other = Map.put(@header, "id", "price")
       pipeline = create_pipeline(tenant, [calc(), other, @reader])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       # Typed a letter at a time: "price" is the other step's, so the
       # references wait there and follow on to "prices".
@@ -218,7 +218,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     test "a cleared or invalid id leaves the references as they are",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [calc(), @header, @reader])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       set_id(view, 0, "")
       set_id(view, 0, "Not An Id")
@@ -240,7 +240,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
       [Ecto.UUID.dump!(pipeline.id)]
     )
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert attribute(view, 0, "value") == "rewrite-1"
 
     save(view, pipeline)
@@ -250,7 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
   test "an invalid or duplicate id is flagged as typed and refused on save, under the field",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [@header, @header])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     set_id(view, 1, "Not A Slug")
 
@@ -277,7 +277,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
 
   test "an id a step in another section has is flagged too", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [@header])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-after")
@@ -308,7 +308,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
 
   test "moving a step keeps its id", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [@header, Map.put(@header, "id", "second")])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-step-before-1-move-up") |> render_click()
 
@@ -322,7 +322,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
   describe "Description" do
     test "is saved, shown again, and cleared to nothing", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [@header])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert view |> element("label[for='pipeline-step-before-0-description']") |> render() =~
                "Description"
@@ -335,7 +335,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
       assert [%{"id" => "rewrite-1", "description" => "Tags staging\ntraffic"}] =
                stored_steps(tenant, pipeline)
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert description_text(view, 0) == "Tags staging\ntraffic"
 
       describe_step(view, 0, "   ")
@@ -347,7 +347,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     test "a description typed just before Save is saved from the submitted form",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [@header])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       key = step_key(view, 0)
 
       view
@@ -366,7 +366,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     test "an invalid one is flagged as typed and refused on save, under the field",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [@header])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       describe_step(view, 0, "tab\there")
 
@@ -403,7 +403,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     test "is collapsed by default; the header names the step id; the toggle opens it client-side",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [Map.put(@header, "id", "add-header"), @header])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert view |> element("#pipeline-step-before-0-title") |> render() =~
                "1. add-header · Rewrite"
@@ -440,7 +440,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     test "opens on its own while a field has an error, typed or from a save",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [@header, @header])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       set_id(view, 1, "rewrite-1")
       doc = section(view, 1)
@@ -461,7 +461,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
 
     test "a refused save opens the section of the step it names", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, [@header])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       key = step_key(view, 0)
 
       # Sent with the form only, so the live check never saw it.

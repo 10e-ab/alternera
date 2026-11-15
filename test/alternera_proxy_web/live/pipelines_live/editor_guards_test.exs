@@ -116,7 +116,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(
              view,
@@ -136,7 +136,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "container:throttle", "before", "before")
 
       assert has_element?(view, "##{@card}[data-node-kind='throttle']")
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
 
     test "its settings go to the session as set_guard, the card sums them up, and a save keeps them",
          %{conn: conn, tenant: tenant, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "container:throttle", "before", "before")
 
       set_field(view, "name", "partner")
@@ -203,7 +203,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
 
       refute Map.has_key?(throttle, "max_wait_ms")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@card}[data-node-kind='throttle']")
       assert has_element?(view, "##{@card}-guard-calls[value='25']")
       assert has_element?(view, "##{@card}-guard-name[value='partner']")
@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "container:circuit_breaker", "before", "before")
 
       assert has_element?(view, "##{@card}[data-node-kind='circuit_breaker']")
@@ -249,7 +249,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorGuardsTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "container:circuit_breaker", "before", "before")
 
       set_field(view, "failures", "3")

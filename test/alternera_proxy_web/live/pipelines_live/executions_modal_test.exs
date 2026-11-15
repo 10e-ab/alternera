@@ -119,7 +119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsModalTest do
     |> List.first()
   end
 
-  test "the URL opens it, on the modal stack, patching to the editor's routes", ctx do
+  test "the URL opens it, on the modal stack, patching to the list's route", ctx do
     ex = transformed_exchange(ctx)
 
     {:ok, view, _html} = live(ctx.conn, home(ex))
@@ -128,7 +128,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsModalTest do
 
     stack = "#{@modal}-stack[data-stack-key='executions:#{ex.id}']"
     assert has_element?(view, stack <> "[data-stack-param='pipeline_executions']")
-    assert has_element?(view, stack <> "[data-stack-patch~='/pipelines/:id/edit']")
+    assert has_element?(view, stack <> "[data-stack-patch~='/pipelines']")
     # It is home already: nothing to move to.
     refute has_element?(view, "#{@modal}-stack[data-stack-home]")
 

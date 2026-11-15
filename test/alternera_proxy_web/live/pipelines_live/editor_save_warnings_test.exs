@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorSaveWarningsTest do
   @moduledoc """
   A save's warnings (`Pipelines.Changes.ValidateDeclarations`, handed back
-  by `Editing.Session.commit/3`) reach the user: kept open, above the Save
-  bar until the next save; saved and closed, as a warning notification.
+  by `Editing.Session.commit/3`) reach the user: above the flow's Save bar
+  until the next save, and in the notice a new pipeline's flow opens with.
   """
 
   # async: false — editing sessions run under the application's supervisor
@@ -63,57 +63,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSaveWarningsTest do
 
   test "a save with a warning shows it above the Save bar and keeps the editor open",
        %{conn: conn} = ctx do
-    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
-    refute has_element?(view, "#pipeline-save-warnings")
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+    refute has_element?(view, "#pipeline-flow-parallel-save-warnings")
 
     declare_region(view)
     save(view)
 
     assert has_element?(view, "#pipeline-editor-form")
-    assert has_element?(view, "#pipeline-save-warnings", "Saved with 1 warning")
-    assert has_element?(view, "#pipeline-save-warning-0[data-save-warning]", @warning)
-    refute has_element?(view, "#pipeline-save-warning-1")
+    assert has_element?(view, "#pipeline-flow-parallel-save-warnings", "Saved with 1 warning")
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-parallel-save-warning-0[data-save-warning]",
+             @warning
+           )
+
+    refute has_element?(view, "#pipeline-flow-parallel-save-warning-1")
   end
 
   test "the next save without warnings removes them", %{conn: conn} = ctx do
-    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
     declare_region(view)
     save(view)
-    assert has_element?(view, "#pipeline-save-warnings")
+    assert has_element?(view, "#pipeline-flow-parallel-save-warnings")
 
     view |> element("#pipeline-parameter-0-remove") |> render_click()
     save(view)
 
     assert has_element?(view, "#pipeline-editor-form")
-    refute has_element?(view, "#pipeline-save-warnings")
+    refute has_element?(view, "#pipeline-flow-parallel-save-warnings")
   end
 
-  test "Save and close with a warning puts a warning notification on the page",
+  test "a new pipeline's warnings come with the flow it opens in",
        %{conn: conn} = ctx do
-    {:ok, view, _html} = live(conn, "/pipelines/#{ctx.pipeline.id}/edit")
-
-    declare_region(view)
-    save(view, %{"close" => "true"})
-
-    # Closing patches back to the list (the modal stack keeps the page), so
-    # the notifications reach this page as its toasts.
-    assert_patch(view, "/pipelines")
-
-    assert_push_event(view, "notification", %{
-      type: "warning",
-      message: "Saved with 1 warning: " <> @warning
-    })
-
-    assert_push_event(view, "notification", %{
-      type: "success",
-      message: "Pipeline updated successfully"
-    })
-  end
-
-  test "a new pipeline saved and kept open shows its warnings in the editor it reopens in",
-       %{conn: conn} = ctx do
-    {:ok, view, _html} = live(conn, "/pipelines/new")
+    {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
     declare_region(view)
 
@@ -137,9 +121,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSaveWarningsTest do
 
     created = find_new(ctx.tenant)
 
-    assert_patch(view, "/pipelines/#{created.id}/edit")
-    assert has_element?(view, "#pipeline-editor-form")
-    assert has_element?(view, "#pipeline-save-warning-0", @warning)
+    path = "/pipelines/#{created.id}/flow?pipeline_layout=parallel"
+    assert {^path, %{"info" => info}} = assert_redirect(view)
+    assert info =~ "Saved with 1 warning: " <> @warning
   end
 
   defp find_new(tenant) do

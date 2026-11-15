@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.SearchLive do
   alias AlterneraProxyWeb.Live.Shared.TreePaths
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.Periods
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
   alias AlterneraProxyWeb.ProxyMonitor.Shared.ScanCap
@@ -44,7 +45,6 @@ defmodule AlterneraProxyWeb.SearchLive do
   alias AlterneraProxyWeb.Search.TimeRangeFilters
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.XmlFormatter
@@ -1423,7 +1423,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     end
   end
 
-  # Handle create_pipeline - opens the pipeline editor on a pipeline seeded
+  # Handle create_pipeline - opens a new pipeline's flow, seeded
   # from this exchange
   def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
     {:noreply, open_pipeline_editor(socket, request_id)}
@@ -3656,12 +3656,12 @@ defmodule AlterneraProxyWeb.SearchLive do
     end
   end
 
-  # The row menu opens the pipeline editor on a pipeline seeded from this
+  # The row menu opens a new pipeline's flow, seeded from this
   # exchange, and creates nothing — the same route the monitor's HTTP tab
   # takes. Writing a pipeline needs the tenant admin role, read again here:
   # the menu leaves the item out for everyone else, and that stops nobody
-  # from pushing the event. With the Workbench on, the editor opens there as
-  # a tab (`Workbench.PipelineEditorItem`), and the page stays.
+  # from pushing the event. With the Workbench on, the flow opens there as
+  # a tab (`Workbench.PipelineFlowItem`), and the page stays.
   defp open_pipeline_editor(socket, request_id) do
     %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
 
@@ -3670,13 +3670,11 @@ defmodule AlterneraProxyWeb.SearchLive do
         if Workbench.enabled?() do
           Workbench.open_or_queue(
             socket,
-            PipelineEditorItem.new_key(%{"from_exchange" => request_id})
+            FlowComponents.new_workbench_key(%{"from_exchange" => request_id})
           )
         else
-          return_to = socket.assigns[:current_uri] || ~p"/search"
-
           push_navigate(socket,
-            to: ~p"/pipelines/new?from_exchange=#{request_id}&return_to=#{return_to}"
+            to: FlowComponents.new_flow_path(%{"from_exchange" => request_id})
           )
         end
 

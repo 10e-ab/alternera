@@ -128,7 +128,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
   end
 
   defp open(ctx, pipeline \\ nil) do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{(pipeline || ctx.wrapper).id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{(pipeline || ctx.wrapper).id}/flow?pipeline_layout=parallel")
+
     view
   end
 
@@ -243,11 +245,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     assert has_element?(view, "#{row}:not([open]) summary", "health-header")
     assert has_element?(view, "#{row} #pipeline-preview-way-out-#{ctx.wrapper.id}-steps")
 
-    # The row's Edit stacks that editor over this one, without unfolding
-    # the row: it sits beside the fold, not in its summary.
+    # The row's Edit opens that pipeline's flow, without unfolding the
+    # row: it sits beside the fold, not in its summary.
     assert has_element?(
              view,
-             "#{row} + a#pipeline-preview-way-out-#{ctx.wrapper.id}-open[data-return-to-current]",
+             "#{row} + a#pipeline-preview-way-out-#{ctx.wrapper.id}-open",
              "Edit"
            )
 
@@ -261,7 +263,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
 
     assert has_element?(
              view,
-             "#pipeline-preview-way-out-#{ctx.wrapper.id}-open[aria-label='Edit #{ctx.wrapper.name}']"
+             "#pipeline-preview-way-out-#{ctx.wrapper.id}-open[aria-label='Edit #{ctx.wrapper.name} in its flow']"
            )
   end
 
@@ -276,10 +278,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
              ctx.wrapper.name
            )
 
-    # The row's Edit, beside its summary, stacks that editor over this one.
+    # The row's Edit, beside its summary, opens that pipeline's flow.
     assert has_element?(
              view,
-             "details#pipeline-preview-way-in-#{ctx.wrapper.id} + a#pipeline-preview-way-in-#{ctx.wrapper.id}-open[data-return-to-current][href*='exchange=#{ctx.exchange.id}']",
+             "details#pipeline-preview-way-in-#{ctx.wrapper.id} + a#pipeline-preview-way-in-#{ctx.wrapper.id}-open[href*='exchange=#{ctx.exchange.id}']",
              "Edit"
            )
 

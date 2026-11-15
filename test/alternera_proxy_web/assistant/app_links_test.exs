@@ -23,8 +23,8 @@ defmodule AlterneraProxyWeb.Assistant.AppLinksTest do
 
       assert path == "/search?search_type=http&exchange_id=#{@id}&search_expanded=#{@id}"
 
-      assert {:ok, "/pipelines/#{@id}/edit?step=auth-check"} ==
-               link("app:/pipelines/#{@id}/edit?step=auth-check")
+      assert {:ok, "/pipelines/#{@id}/flow?step=auth-check"} ==
+               link("app:/pipelines/#{@id}/flow?step=auth-check")
 
       assert {:ok, "/tests/#{@id}/edit"} == link("app:/tests/#{@id}/edit")
 
@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinksTest do
             "app:/monitor?url=%E0%A4",
             "app:/tenants/{tenant}?tenants_tab=settings&group=%E0%A4",
             "app:/monitor?%E0%A4=1",
-            "app:/pipelines/%E0%A4/edit",
+            "app:/pipelines/%E0%A4/flow",
             "app:/search?search_type=http&url=%FF%FE"
           ] do
         assert :error == link(href), href

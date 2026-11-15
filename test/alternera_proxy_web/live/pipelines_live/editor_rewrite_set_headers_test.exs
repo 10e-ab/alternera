@@ -85,7 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRewriteSetHeadersTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert html =~ "Set headers (adds the header, or replaces one of the same name)"
     assert has_element?(view, "##{@row}-set-0-name[value='X-Api-Key']")
@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRewriteSetHeadersTest do
   end
 
   test "a query row has no set list", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-step-before-0-request-0-set-new")
     assert has_element?(view, "#pipeline-step-before-0-request-0-add-new")

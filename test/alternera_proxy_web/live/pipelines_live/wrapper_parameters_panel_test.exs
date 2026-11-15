@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       tenant: tenant
     } do
       pipeline = wrapper(tenant, [])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -193,7 +193,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
     test "a pipeline with no Continue offers Call only; a wrapper row stays and save refuses it",
          %{conn: conn, tenant: tenant} do
       pipeline = endpoint(tenant, "plain endpoint", %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view |> element("#pipeline-parameters-add") |> render_click()
       assert has_element?(view, "#pipeline-parameter-0-kind option[value='input'][selected]")
@@ -238,7 +238,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
           after: [reads.("late", "health"), reads.("both", "region")]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       view |> element("#pipeline-parameters-declare") |> render_click()
 
       kinds =
@@ -285,23 +285,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       catch_all: catch_all,
       elsewhere: elsewhere
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{wrapper.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{wrapper.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-nesting-inner")
 
       assert has_element?(view, "#pipeline-nesting-inner-#{filler.id}-name", "filler")
 
-      # Its Edit opens that pipeline's editor.
+      # Its Edit opens that pipeline's flow.
       assert has_element?(
                view,
-               "#pipeline-nesting-inner-#{filler.id}-open[href='/pipelines/#{filler.id}/edit']",
+               "#pipeline-nesting-inner-#{filler.id}-open[href='/pipelines/#{filler.id}/flow']",
                "Edit"
-             )
-
-      # The editor it opens goes on the modal stack, its Close back here.
-      assert has_element?(
-               view,
-               "#pipeline-nesting-inner-#{filler.id}-open[data-return-to-current]"
              )
 
       assert has_element?(view, "#pipeline-nesting-inner-#{filler.id}-class", "matches")
@@ -329,15 +323,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
       catch_all: catch_all,
       elsewhere: elsewhere
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{filler.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{filler.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-nesting-wrappers")
       assert has_element?(view, "#pipeline-nesting-wrapper-#{wrapper.id}-class", "matches")
 
       assert has_element?(
                view,
-               "#pipeline-nesting-wrapper-#{wrapper.id}-open[href='/pipelines/#{wrapper.id}/edit']" <>
-                 "[data-return-to-current]",
+               "#pipeline-nesting-wrapper-#{wrapper.id}-open[href='/pipelines/#{wrapper.id}/flow']",
                "Edit"
              )
 
@@ -348,7 +341,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
 
       refute has_element?(view, "#pipeline-nesting-inner")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{catch_all.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{catch_all.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "#pipeline-nesting-wrapper-#{wrapper.id}-class", "may match")
 
       assert has_element?(
@@ -356,7 +349,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.WrapperParametersPanelTest do
                "#pipeline-nesting-wrapper-#{wrapper.id}-value-health[data-fills='false']"
              )
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{elsewhere.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{elsewhere.id}/flow?pipeline_layout=parallel")
       refute has_element?(view, "#pipeline-nesting-wrappers")
     end
   end

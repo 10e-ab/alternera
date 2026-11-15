@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepOutputsTest do
     pipeline =
       create_pipeline(tenant, [transform("first"), transform("second", %{"source" => source})])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-step-before-0-loc-source-in optgroup")
 
@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepOutputsTest do
     source = %{"in" => "steps", "id" => "calc", "output" => "outputs", "key" => "order_id"}
     pipeline = create_pipeline(tenant, [script, transform("second", %{"source" => source})])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     key = "#pipeline-step-before-1-loc-source-key"
     assert has_element?(view, "#{key}[value='order_id']")

@@ -117,7 +117,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       for section <- ~w(before implementation after on_error) do
         assert has_element?(view, "#pipeline-section-#{section}")
@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
     test "a step added to a section is saved in it", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite", "after")
       add_step(view, "respond", "on_error")
@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
   describe "the Add step picker" do
     test "offers every installed plugin", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
       assert has_element?(view, "#pipeline-add-step-before option[value='transform']")
@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='upstream']")
       add_step(view, "rewrite")
@@ -216,7 +216,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite", "after")
 
@@ -233,7 +233,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "transform")
 
@@ -258,7 +258,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
     test "adding Configuration mounts the Configuration editor", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "configuration")
 
@@ -272,7 +272,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
     test "Authorize is offered in Before only, mounts its editor and saves with no settings",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-add-step-before option[value='authorize']")
       refute has_element?(view, "#pipeline-add-step-after option[value='authorize']")
@@ -313,7 +313,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
           ]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert step_plugins(view) == ["configuration", "rewrite", "upstream"]
 
@@ -330,7 +330,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
   describe "ordering and removing" do
     test "move up, move down and remove change the list", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_step(view, "configuration")
@@ -354,7 +354,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
     test "the saved steps follow the list order", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_step(view, "configuration")
@@ -385,7 +385,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
 
@@ -410,7 +410,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
     test "a response Rewrite step saves its own list", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite", "after")
 
@@ -448,7 +448,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_transformation(view, "headers")
@@ -474,7 +474,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_transformation(view, "headers")
@@ -500,7 +500,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
     test "a row's bin removes it from the stored value", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_transformation(view, "headers")
@@ -527,7 +527,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_transformation(view, "headers")
@@ -550,7 +550,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "rewrite")
       add_transformation(view, "query")
@@ -593,7 +593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
           ]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-before-0-request-0-add-0-name[value='X-Env']")
 
@@ -620,7 +620,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
   describe "a refused save" do
     test "shows the message at the step it names", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_step(view, "configuration")
       add_step(view, "transform")
@@ -651,7 +651,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       Licensing.put_test_override(:features, %{auth_profiles: false})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
       refute has_element?(view, "#pipeline-add-step-before option[value='authorize']")
@@ -669,7 +669,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant)
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-add-step-before option[value='rewrite']")
       assert has_element?(view, "#pipeline-add-step-before option[value='configuration']")
@@ -683,7 +683,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant, %{steps: [step]})
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-before-0[data-plugin='configuration']")
       assert has_element?(view, "#pipeline-step-before-0-unlicensed")
@@ -701,7 +701,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
       pipeline = create_pipeline(tenant, %{steps: [step]})
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view |> element("#pipeline-step-before-0-remove") |> render_click()
       save(view, pipeline)

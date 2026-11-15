@@ -1,10 +1,10 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
   @moduledoc """
-  The exchange the pipeline editor was opened from: every Edit Pipeline
-  link on an execution or an exchange carries it (`exchange=<id>`,
-  `PipelineExecutionComponents.pipeline_edit_path/4`). The editor offers it
-  first in "Preview against" (`#pipeline-preview-option-opened`, kept in
-  the URL as `preview=opened`) without touching the link or the draft, and
+  The exchange the pipeline editor was opened from: every link to a
+  pipeline's flow on an execution or an exchange carries it (`exchange=<id>`,
+  `FlowComponents.flow_path/3`). The editor offers it first in "Preview
+  against" (`#pipeline-preview-option-opened`) without touching the link
+  or the draft, and
   under the Connected Exchange box as "Opened from exchange … Connect it"
   (`#pipeline-link-opened-exchange`), which links it as Update does. One
   the user cannot read is not offered, and the Preview column says so.
@@ -22,7 +22,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
-  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
 
   setup %{conn: conn} do
     tenant = create_tenant(%{name: "T#{System.unique_integer([:positive])}"})
@@ -107,7 +106,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
   end
 
   defp edit(conn, pipeline, query) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit#{query}")
+    {:ok, view, _html} =
+      live(
+        conn,
+        "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel" <>
+          String.replace_prefix(query, "?", "&")
+      )
+
     view
   end
 
@@ -125,18 +130,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
 
   defp selected?(view, kind),
     do: has_element?(view, "#pipeline-preview-option-#{kind}[aria-pressed='true']")
-
-  test "the Edit Pipeline path carries the exchange it was clicked from" do
-    exchange_id = Ecto.UUID.generate()
-    path = PipelineExecutionComponents.pipeline_edit_path("p1", "t1", "/monitor", exchange_id)
-    query = URI.decode_query(URI.parse(path).query)
-
-    assert query["exchange"] == exchange_id
-    assert query["tenant_id"] == "t1"
-    assert query["return_to"] == "/monitor"
-
-    refute PipelineExecutionComponents.pipeline_edit_path("p1", "t1", "/monitor") =~ "exchange="
-  end
 
   test "the opened exchange is offered after the connected one, chosen, and previewed; the link and the draft stay",
        %{conn: conn, tenant: tenant} do
@@ -169,17 +162,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     settle(tenant, pipeline)
     refute has_element?(view, "#editing-draft-changes")
 
-    # Switching away and back keeps the opened exchange in the URL.
+    # Switching away and back keeps the opened exchange on offer.
     view |> element("#pipeline-preview-option-last") |> render_click()
-    query = URI.decode_query(URI.parse(assert_patch(view)).query)
-    assert query["preview"] == "last"
-    assert query["exchange"] == opened.id
+    assert selected?(view, "last")
     assert previewed?(view, "/matched")
 
     view |> element("#pipeline-preview-option-opened") |> render_click()
-    query = URI.decode_query(URI.parse(assert_patch(view)).query)
-    assert query["preview"] == "opened"
-    assert query["exchange"] == opened.id
+    assert selected?(view, "opened")
     assert previewed?(view, "/opened")
 
     settle(tenant, pipeline)
@@ -260,20 +249,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     refute has_element?(view, "#pipeline-preview-option-opened")
     refute has_element?(view, "#pipeline-preview-opened-unavailable")
     assert selected?(view, "source")
-  end
-
-  test "preview=last with an opened exchange still selects the last match",
-       %{conn: conn, tenant: tenant} do
-    opened = exchange(tenant, "/opened")
-    matched = exchange(tenant, "/matched")
-    pipeline = pipeline(tenant)
-    execution(tenant, pipeline, matched, 60)
-
-    view = edit(conn, pipeline, "?exchange=#{opened.id}&preview=last")
-
-    assert has_element?(view, "#pipeline-preview-option-opened")
-    assert selected?(view, "last")
-    assert previewed?(view, "/matched")
   end
 
   test "with no link, the connected option is listed disabled before this exchange and the last match",
@@ -396,22 +371,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorOpenedExchangeTest do
     end
 
     test "is not shown for a new pipeline", %{conn: conn} do
-      {:ok, view, _html} = live(conn, "/pipelines/new")
+      {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
       refute has_element?(view, "#pipeline-last-match-refresh")
     end
-  end
-
-  test "closing the editor drops the exchange from the list's URL",
-       %{conn: conn, tenant: tenant} do
-    opened = exchange(tenant, "/opened")
-    pipeline = pipeline(tenant)
-
-    view = edit(conn, pipeline, "?exchange=#{opened.id}&preview=opened")
-
-    render_click(view, "close_editor", %{})
-    path = assert_patch(view)
-
-    refute path =~ "exchange="
-    refute path =~ "preview="
   end
 end

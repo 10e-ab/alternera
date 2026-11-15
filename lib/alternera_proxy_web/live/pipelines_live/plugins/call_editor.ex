@@ -125,9 +125,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugin.RowError
-  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
 
   @input_class "alternera-input-sm w-full"
   # An Async's own fields, by the DOM id suffix that names them.
@@ -997,23 +997,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             >
               Pipeline
             </label>
-            <%!-- The called pipeline's editor; this one's unsaved changes
-                 wait in its draft. A patch: both editors are
-                 PipelinesLive.Index's, so the page stays mounted and only
-                 the modal's editor changes. With the Workbench on,
-                 `data-workbench-open` opens it as a Workbench tab after
-                 this one instead, and this one stays open. Either way it
-                 previews the exchange this editor previews. --%>
+            <%!-- The called pipeline's flow, previewing the exchange this
+                 editor previews: a Workbench tab after this one, which
+                 stays open, or the flow page with the Workbench off; this
+                 one's unsaved changes wait in its draft. --%>
             <.link
               :if={@selected && @known?}
               id={"#{@prefix}-pipeline-edit"}
-              patch={
-                PipelineExecutionComponents.pipeline_edit_path(@selected, nil, nil, @exchange_id)
-              }
-              data-workbench-open={
-                PipelineExecutionComponents.pipeline_workbench_key(@selected, @exchange_id)
-              }
-              data-return-to-current
+              navigate={FlowComponents.flow_path(to_string(@selected), @exchange_id)}
+              data-workbench-open={FlowComponents.workbench_key(to_string(@selected), @exchange_id)}
               class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit

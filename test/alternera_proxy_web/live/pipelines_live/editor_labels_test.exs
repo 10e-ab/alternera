@@ -48,7 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLabelsTest do
 
   test "adding, removing and changing labels on a saved pipeline are written on Save",
        %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("button[phx-click='add_label']")
@@ -70,7 +70,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLabelsTest do
   # an element's value in its click.
   test "a label typed into the new row keeps its value when Add is clicked",
        %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("input[name='key']") |> render_blur(%{"value" => "owner"})
     view |> element("input[name='value']") |> render_blur(%{"value" => "ops"})
@@ -84,7 +84,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLabelsTest do
   end
 
   test "removing the last label writes no labels", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("button[aria-label='Remove label env']") |> render_click()
     view |> element("button[aria-label='Remove label team']") |> render_click()

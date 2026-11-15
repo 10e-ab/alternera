@@ -10,8 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   own, the test's (`FlowTestEditing.layout/1`), and leaves this one.
 
   Both hosts of the flow (the page, `PipelinesLive.Flow`, and the
-  Workbench tab, `Workbench.PipelineFlowItem`) draw the editor as the
-  Pipelines page and the Workbench's editor tab do, with
+  Workbench tab, `Workbench.PipelineFlowItem`) draw the editor with
   `PipelineEditorHost`: its footer (`save_bar`), and its messages
   (`message/3`) as what the host does next. The state is `FlowState`'s
   `parallel`: the host's view of the editor (`host`), the editing session
@@ -22,9 +21,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   Parallel is for a pipeline as it is now, not an earlier revision (read
   only, drawn). A new pipeline has it too: the canvas and the editor work on
-  one draft, the session of its document id (`FlowState.new_pipeline/3`). The
+  one draft, the session of its document id (`FlowState.new_pipeline/4`). The
   editor is given the blank pipeline with no id and that document id
-  (`new_document_id`), as on the Pipelines page, so it joins the draft and
+  (`new_document_id`), so it joins the draft and
   takes what it holds; its Create ends in `{:created_open, pipeline}`, which
   sets `created` and asks the host for `:created`: the host moves to the
   created pipeline's flow in the same layout (`carry_over/3`). The draft
@@ -55,12 +54,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
           host: PipelineEditorHost.state(),
           session: %{editor_id: String.t(), pid: pid(), client_id: String.t()} | nil,
           reveal: {String.t(), reference()} | nil,
-          step: String.t() | nil
+          step: String.t() | nil,
+          draft: %{name: String.t() | nil, pipeline: map()} | nil,
+          outer_ids: [String.t()],
+          called_drafts: %{String.t() => map()}
         }
 
-  @doc "No editor shown."
+  @doc """
+  No editor shown. `draft` and `outer_ids` are what the drawn editor last
+  told of its unsaved draft and the pipelines its preview runs on the way
+  out (`{:pipeline_editor_draft, draft, outer_ids}`), `called_drafts` the
+  drafts of the flows open beside it that its preview runs in place of
+  saved pipelines (`Workbench.PipelineFlowItem.sync_called_drafts/2`).
+  """
   @spec new() :: t()
-  def new, do: %{host: PipelineEditorHost.new_state(), session: nil, reveal: nil, step: nil}
+  def new,
+    do: %{
+      host: PipelineEditorHost.new_state(),
+      session: nil,
+      reveal: nil,
+      step: nil,
+      draft: nil,
+      outer_ids: [],
+      called_drafts: %{}
+    }
 
   # The layouts that draw the editor, by the name the switch sends.
   @layouts %{"parallel" => :parallel, "text" => :text}
@@ -190,15 +207,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def select_step(state, _user), do: state
 
   @doc """
+  Brings the step `id` into view, as a link asked (`?step=<id>`, a link
+  the assistant writes): in Parallel or Text the editor scrolls to its
+  card (`reveal`), on the canvas its details open. Anything but a step id,
+  or a step the drawn flow does not have, changes nothing.
+  """
+  @spec show_step(map(), String.t(), term()) :: map()
+  def show_step(state, id, user) when is_binary(id) do
+    cond do
+      not Regex.match?(~r/\A[\w:.\-]{1,80}\z/, id) ->
+        Logger.warning("Pipeline flow: ignoring step=#{inspect(id)}: not a step id")
+        state
+
+      parallel?(state) ->
+        put_in(state.parallel.reveal, {id, make_ref()})
+
+      true ->
+        case FlowGraph.find_by_id(state.flow, id) do
+          %{path: path} ->
+            FlowState.select(state, path, user)
+
+          nil ->
+            Logger.warning(
+              "Pipeline flow: step=#{inspect(id)} is not a step of #{inspect(state.pipeline.id)}"
+            )
+
+            state
+        end
+    end
+  end
+
+  @doc """
   Lets go of the editor's editing session: the layout went back to the
   canvas, or the host stopped drawing it. The draft stays.
   """
   @spec leave(map()) :: map()
-  def leave(%{parallel: %{session: nil}} = state), do: state
+  def leave(%{parallel: %{session: nil}} = state), do: put_in(state.parallel.draft, nil)
 
   def leave(%{parallel: parallel} = state) do
     ModalEditorNav.leave(parallel.session)
-    %{state | parallel: %{parallel | session: nil, host: PipelineEditorHost.stay(parallel.host)}}
+
+    %{
+      state
+      | parallel: %{
+          parallel
+          | session: nil,
+            host: PipelineEditorHost.stay(parallel.host),
+            draft: nil
+        }
+    }
   end
 
   @doc """
@@ -281,16 +338,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       pipeline: editor_pipeline(state),
       tenant_id: state.tenant_id,
       current_user: user,
-      # Executions and History look at the pipeline: the editor is there to read.
-      read_only: not can_save?(state),
-      read_only_note: if(can_edit?(state) and not can_save?(state), do: @reading_note),
+      # Executions and History look at the pipeline: the editor is there to
+      # read. Watching another editor is not passed on: the editor learns it
+      # from its session and offers Start editing once the other leaves.
+      read_only: not writes_here?(state),
+      read_only_note: if(state.can_write? and not writes_here?(state), do: @reading_note),
       new_document_id: if(FlowState.new?(state), do: to_string(state.pipeline.id)),
       preview_choice: editor_choice(state.preview_choice),
       opened_is_selection: state.preview_choice == :selected,
       opened_from_exchange_id: state.opened_exchange_id,
       reveal_step: state.parallel.reveal,
       host_tag: host_tag,
-      called_drafts: %{},
+      called_drafts: state.parallel.called_drafts,
       dom_prefix: dom_prefix,
       embedded: true,
       text_mode: text?(state),
@@ -299,12 +358,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
     }
   end
 
-  # A new pipeline is the blank one, with no id, as the editor takes it on the
-  # Pipelines page: `new_document_id` is its draft, which holds what was typed.
+  # A new pipeline is the one it started as (`FlowState.new_pipeline/4`'s
+  # `seed_pipeline`, blank or seeded), with no id: `new_document_id` is its
+  # draft, which holds what was typed.
   defp editor_pipeline(state) do
-    if FlowState.new?(state),
-      do: PipelineEditorHost.blank_pipeline(state.tenant_id),
-      else: state.pipeline
+    cond do
+      not FlowState.new?(state) -> state.pipeline
+      state.seed_pipeline -> state.seed_pipeline
+      true -> PipelineEditorHost.blank_pipeline(state.tenant_id)
+    end
   end
 
   # The editor knows the exchange it was opened on, not a list's pick.
@@ -341,6 +403,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   # no Preview. Executions is a preview: both stay open.
   defp force_collapsed(:history), do: "preview"
   defp force_collapsed(_configuration), do: ""
+
+  # May write, on the tab that changes the pipeline.
+  defp writes_here?(state), do: state.can_write? and state.details_tab == :configuration
 
   @doc "Whether this user changes the pipeline in the editor: may write, not only watching."
   @spec can_edit?(map()) :: boolean()

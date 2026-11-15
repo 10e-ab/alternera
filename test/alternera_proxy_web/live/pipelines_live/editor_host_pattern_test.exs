@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
   test "a stored * is shown as the Any host choice, never as the literal",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "*")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-host-any[aria-checked='true']")
 
@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
   test "choosing Any host saves *, and Specific hosts brings back what was typed",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "api.example.com")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-host-specific[aria-checked='true']")
     refute has_element?(view, "#pipeline-host-any-note")
@@ -95,7 +95,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
 
   test "a suffix explains that it does not match its apex", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "*.example.com")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(
              view,
@@ -110,7 +110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
   test "a glob, a regular expression or a port is flagged and refused on save",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "api.example.com")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline-host-invalid")
 
@@ -136,7 +136,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
 
   test "a malformed pattern is flagged and refused on save", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "api.example.com")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     change_host(view, "**.example.com")
     assert has_element?(view, "#pipeline-host-invalid", "is not a host pattern")
@@ -150,7 +150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
 
   test "the Private switch is saved and keeps the host", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "api.example.com")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "#pipeline_private[checked]")
 
@@ -160,7 +160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
 
     assert %{private: true, host_pattern: "api.example.com"} = stored(pipeline)
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "#pipeline_private[checked]")
     assert has_element?(view, "#pipeline-private-note", "Matches no request")
   end
@@ -168,7 +168,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHostPatternTest do
   test "switching Private on sets the path label to [private] once",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline!(tenant, "api.example.com")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     switch = fn value ->
       view

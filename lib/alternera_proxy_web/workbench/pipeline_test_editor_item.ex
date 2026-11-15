@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditor
 
   @log "Workbench.PipelineTestEditorItem"
@@ -327,12 +327,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   @spec sync_owner_drafts([map()], [String.t()]) :: [{String.t(), map()}]
   def sync_owner_drafts(tabs, drawn) do
     drafts =
-      for %{type: PipelineEditorItem, key: key, tenant_id: tenant_id, state: state} <- tabs,
+      for %{type: PipelineFlowItem, key: key, tenant_id: tenant_id, state: state} = tab <- tabs,
           key in drawn,
-          %{draft: %{} = draft, pipeline: %{id: id}} <- [state],
-          is_binary(id),
+          %{} = draft <- [PipelineFlowItem.draft(tab)],
           into: %{},
-          do: {{tenant_id, id}, draft}
+          do: {{tenant_id, to_string(state.pipeline.id)}, draft}
 
     for %{type: __MODULE__, key: key, tenant_id: tenant_id, state: state} <- tabs,
         draft = Map.get(drafts, {tenant_id, to_string(state.owner.id)}),

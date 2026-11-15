@@ -14,8 +14,8 @@ defmodule AlterneraProxy.Pipelines.CalledDrafts do
   (`CallTargets.fetch/2`). A target nothing resolves (a script builds the
   name at run time, the pipeline is disabled or gone) leads nowhere.
 
-  The Workbench asks it for each open pipeline editor
-  (`Workbench.PipelineEditorItem.sync_called_drafts/2`).
+  The Workbench asks it for each open pipeline flow
+  (`Workbench.PipelineFlowItem.sync_called_drafts/2`).
   """
 
   alias AlterneraProxy.Pipelines.Callers

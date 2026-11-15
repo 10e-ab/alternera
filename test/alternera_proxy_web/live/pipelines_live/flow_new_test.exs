@@ -1,22 +1,28 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
   @moduledoc """
-  A new pipeline made in the flow view (`FlowState.new_pipeline/3`): the
+  A new pipeline made in the flow view (`FlowState.new_pipeline/4`): the
   page `/pipelines/new/flow` and the Workbench's `pipeline-flow:new` open a
   blank pipeline on a draft of its own, in edit mode; Create saves it and
   the flow becomes the created pipeline's. Every layout works on that one
   draft (`FlowParallel`), and Create from the editor's footer lands the same
-  way, in the same layout.
+  way, in the same layout. `?from_exchange=` (the page) and
+  `pipeline-flow:new?from_exchange=` (the tab) seed it from a recorded
+  exchange.
 
   async: false — an editing session runs, registered by its draft's key.
   """
 
   use AlterneraProxyWeb.ConnCase, async: false
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest
+  import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
   import AlterneraProxy.TestHelpers
+  import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
 
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.Workbench
@@ -704,6 +710,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
       view |> element("#{flow}-close-discard") |> render_click()
       render(view)
       refute has_element?(view, flow)
+    end
+  end
+
+  describe "seeded from a recorded exchange" do
+    defp seed_exchange(tenant) do
+      create_http_exchange(tenant, %{url: "https://seeded.example.test/orders/7"})
+    end
+
+    test "the page opens the draft on the seed", %{conn: conn, tenant: tenant} do
+      exchange = seed_exchange(tenant)
+      path = FlowComponents.new_flow_path(%{"from_exchange" => exchange.id})
+      assert path == "/pipelines/new/flow?from_exchange=#{exchange.id}"
+
+      {:ok, view, _html} = live(conn, path <> "&pipeline_layout=parallel")
+
+      assert has_element?(view, "#pipeline_host_pattern[value='seeded.example.test']")
+      refute has_element?(view, "#pipeline-flow-seed-notice")
+    end
+
+    test "a seed the exchange cannot give opens a blank pipeline and says why",
+         %{conn: conn} do
+      path = FlowComponents.new_flow_path(%{"from_exchange" => Ecto.UUID.generate()})
+      # The test env logs at `level: :none`.
+      raise_module_level(AlterneraProxyWeb.Live.Shared.PipelineEditorHost, :error)
+
+      {view, log} =
+        with_log(fn ->
+          {:ok, view, _html} = live(conn, path)
+          view
+        end)
+
+      assert log =~ "Failed to load exchange"
+      assert has_element?(view, "#pipeline-flow-seed-notice", "Request not found.")
+      assert has_element?(view, ~s|[data-flow-node="pipeline"]|, "New pipeline")
+    end
+
+    test "the tab opens on the seed, and the same seed again is that tab",
+         %{tenant: tenant, admin: admin} do
+      exchange = seed_exchange(tenant)
+      key = FlowComponents.new_workbench_key(%{"from_exchange" => exchange.id})
+      assert key == "pipeline-flow:new?from_exchange=#{exchange.id}"
+      "pipeline-flow:" <> id = key
+      assert PipelineFlowItem.valid_id?(id)
+
+      ctx = %{current_user: admin, tenant_id: tenant.id}
+      {:ok, state} = PipelineFlowItem.load(id, ctx)
+      on_exit(fn -> FlowEditing.leave(state) end)
+
+      assert state.drawn_from.host_pattern == "seeded.example.test"
+      assert state.seed == %{"from_exchange" => exchange.id}
+      assert state.seed_notice == nil
+
+      tab = %{key: PipelineFlowItem.key(state), tenant_id: tenant.id, state: state}
+      blank = %{key: "pipeline-flow:new:other", tenant_id: tenant.id, state: %{seed: %{}}}
+
+      assert PipelineFlowItem.open_key(id, [blank, tab], tenant.id) == tab.key
+      assert PipelineFlowItem.open_key("new", [blank, tab], tenant.id) == blank.key
     end
   end
 end

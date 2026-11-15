@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
   @moduledoc """
   Spec 067 S3 (T032, T035): **Save as pipeline test** in the row menu of
   an exchange a pipeline ran on, in the monitor's HTTP tab and on Search.
-  One pipeline: saved at once, with a notice linking to its editor. Two (a
+  One pipeline: saved at once, with a notice linking to its flow's Tests. Two (a
   wrapper and the endpoint inside it): a dialog lists them, the endpoint
   preselected. A log viewer gets no such item; an exchange no pipeline
   applied to gets none either.
@@ -119,7 +119,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
        exchange: exchange(tenant, [pipeline])}
     end
 
-    test "the monitor saves it at once and links to the pipeline's editor", ctx do
+    test "the monitor saves it at once and links to the pipeline's tests", ctx do
       view = open_monitor_row(ctx.conn, ctx.exchange)
 
       view |> element(item(ctx.exchange)) |> render_click()
@@ -132,7 +132,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       )
 
       assert message =~ ctx.pipeline.name
-      assert link == "/pipelines/#{ctx.pipeline.id}/edit"
+      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.pipeline.id
       refute has_element?(view, "#pipeline-test-owner-modal")
@@ -158,7 +158,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
 
       assert message =~ "Saved test"
       assert message =~ "kept only part of the upstream's answer"
-      assert link == "/pipelines/#{ctx.pipeline.id}/edit"
+      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
       assert [_test] = tests_of(ctx.tenant)
     end
 
@@ -168,7 +168,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       view |> element(item(ctx.exchange)) |> render_click()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.pipeline.id}/edit"
+      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
       assert [_test] = tests_of(ctx.tenant)
     end
 
@@ -218,7 +218,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       |> render_submit()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.endpoint.id}/edit"
+      assert link == "/pipelines/#{ctx.endpoint.id}/flow?pipeline_tab=tests"
       refute has_element?(view, "#pipeline-test-owner-modal")
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.endpoint.id

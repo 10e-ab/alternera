@@ -87,7 +87,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
 
   test "the panel edits the rows and save stores them", %{conn: conn, tenant: tenant} do
     pipeline = greeting(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-parameters-empty")
 
@@ -137,7 +137,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
     tenant: tenant
   } do
     pipeline = greeting(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-parameters-declare") |> render_click()
     set_field(view, 0, "default", "en")
@@ -167,7 +167,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
       )
 
     pipeline = greeting(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # name and lang, the inputs the steps read; then options.
     view |> element("#pipeline-parameters-declare") |> render_click()
@@ -197,7 +197,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
     tenant: tenant
   } do
     pipeline = greeting(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-parameters-declare") |> render_click()
 
@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
     tenant: tenant
   } do
     pipeline = greeting(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # Nothing declared: the pipeline takes any input, no line.
     refute has_element?(view, "#pipeline-parameters-undeclared")
@@ -254,7 +254,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ParametersPanelTest do
 
   test "a save refused on the parameters shows under the panel", %{conn: conn, tenant: tenant} do
     pipeline = greeting(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-parameters-declare") |> render_click()
     set_field(view, 0, "type", "number")

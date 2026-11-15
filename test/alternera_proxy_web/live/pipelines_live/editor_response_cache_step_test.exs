@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorResponseCacheStepTest do
   end
 
   defp open(conn, pipeline) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 

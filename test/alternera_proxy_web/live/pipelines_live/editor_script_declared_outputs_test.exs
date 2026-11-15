@@ -100,7 +100,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
 
   test "Declare these fills the list from the source; fields edit it; it is saved", ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-named-total")
     refute has_element?(view, "##{@card}-declared")
@@ -134,7 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
 
   test "Copy rows are offered the declared names", ctx do
     pipeline = pipeline(ctx, %{"outputs" => [%{"name" => "declared_only"}]})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("##{@card}-to-add-named") |> render_click()
 
@@ -149,7 +149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
         "outputs" => [%{"name" => "total"}, %{"name" => "gone"}]
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "##{@card}-declared-rename")
     assert has_element?(view, "##{@card}-declared-1-unassigned")
@@ -170,7 +170,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
         "outputs" => [%{"name" => "total"}]
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     name = "##{@card}-declared-0-name"
     assert has_element?(view, ~s(#{name}[data-suggestions*='"count"']))
@@ -212,7 +212,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
       )
       |> Ash.create!(tenant: ctx.tenant.id)
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     change(view, 0, "name", "sum")
     save(view, pipeline)
@@ -229,7 +229,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
 
   test "the script assigning one name for one declared offers the rename", ctx do
     pipeline = pipeline(ctx, %{"outputs" => [%{"name" => "total"}, %{"name" => "gone"}]})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # `count` assigned, `gone` declared: one of each.
     assert view |> element("##{@card}-declared-rename") |> render() =~ "count"
@@ -243,7 +243,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptDeclaredOutputsTest do
 
   test "add and remove; the last one removed declares nothing", ctx do
     pipeline = pipeline(ctx, %{"outputs" => [%{"name" => "total"}]})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("##{@card}-declared-add") |> render_click()
     assert has_element?(view, "##{@card}-declared-1-name[value='']")

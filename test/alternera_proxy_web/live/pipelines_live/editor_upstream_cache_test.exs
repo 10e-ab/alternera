@@ -80,7 +80,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
 
   test "a bare Upstream is wrapped in a response cache, kept as it was, and saved", ctx do
     pipeline = pipeline!(ctx.tenant, [@upstream])
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-implementation-0 #{@add}")
     upstream_key = view |> element("#pipeline-step-implementation-0") |> render()
@@ -137,7 +137,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
         }
       ])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, @add)
     view |> element("#pipeline-cache-unwrap-implementation-0") |> render_click()
@@ -154,7 +154,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
 
   test "Discard draft undoes the wrap", ctx do
     pipeline = pipeline!(ctx.tenant, [@upstream])
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element(@add) |> render_click()
     settle(ctx.tenant, pipeline)
@@ -180,7 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
         }
       ])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-implementation-0-try-0 #{@add}")
     view |> element(@add) |> render_click()
@@ -216,7 +216,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
 
   test "no button on a Continue", ctx do
     pipeline = pipeline!(ctx.tenant, [%{"id" => "continue", "type" => "continue"}])
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-section-implementation[data-state='continue']")
     refute has_element?(view, @add)
@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamCacheTest do
         }
       ])
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> with_target("[id^='pipeline-editor-component-']")

@@ -671,7 +671,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
     assert has_element?(
              view,
-             "#{@editor} [data-configured-key='message'] a[href='/pipelines/#{other.id}/edit']",
+             "#{@editor} [data-configured-key='message'] a[href='/pipelines/#{other.id}/flow']",
              "Fail defaults"
            )
 

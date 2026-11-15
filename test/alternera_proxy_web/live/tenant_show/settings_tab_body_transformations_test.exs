@@ -125,13 +125,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
 
       assert has_element?(
                view,
-               "#body-transformations-off-refuse #body-transformations-off-refuse-#{refuse.id} a[href='/pipelines/#{refuse.id}/edit']",
+               "#body-transformations-off-refuse #body-transformations-off-refuse-#{refuse.id} a[href='/pipelines/#{refuse.id}/flow']",
                refuse.name
              )
 
       assert has_element?(
                view,
-               "#body-transformations-off-bypass #body-transformations-off-bypass-#{bypass.id} a[href='/pipelines/#{bypass.id}/edit']",
+               "#body-transformations-off-bypass #body-transformations-off-bypass-#{bypass.id} a[href='/pipelines/#{bypass.id}/flow']",
                bypass.name
              )
 

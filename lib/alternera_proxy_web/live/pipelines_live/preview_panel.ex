@@ -76,6 +76,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   import AlterneraProxyWeb.Components.Callout, only: [callout: 1]
   alias AlterneraProxyWeb.Components.Callout
   alias AlterneraProxyWeb.CoreComponents
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.BodySample
@@ -765,20 +766,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                   />
                 </div>
               </details>
-              <%!-- The modal stack: Close of the editor this opens comes
-                   back here (data-return-to-current, assets/js/hooks/
-                   live_link_urls.js). A patch: the page stays mounted. Beside
+              <%!-- The wrapper's flow, previewing this exchange: a Workbench
+                   tab after this one, the flow page with the Workbench off. Beside
                    the summary, not in it: a control in a summary is not
                    reachable as itself by a screen reader. --%>
               <.link
-                patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                navigate={FlowComponents.flow_path(to_string(pipeline.id), @exchange_id)}
                 data-workbench-open={
-                  PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
+                  FlowComponents.workbench_key(to_string(pipeline.id), @exchange_id)
                 }
                 id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-open"}
-                data-return-to-current
-                title="Edit pipeline"
-                aria-label={"Edit #{pipeline.name || pipeline.id}"}
+                title="Open the pipeline's flow"
+                aria-label={"Edit #{pipeline.name || pipeline.id} in its flow"}
                 class="absolute right-2 top-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
               >
                 <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
@@ -1418,20 +1417,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                     />
                   </div>
                 </details>
-                <%!-- The modal stack: Close of the editor this opens comes
-                     back here (data-return-to-current, assets/js/hooks/
-                     live_link_urls.js). A patch: the page stays mounted. Beside
+                <%!-- The wrapper's flow, previewing this exchange: a Workbench
+                     tab after this one, the flow page with the Workbench off. Beside
                      the summary, not in it: a control in a summary is not
                      reachable as itself by a screen reader. --%>
                 <.link
-                  patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                  navigate={FlowComponents.flow_path(to_string(pipeline.id), @exchange_id)}
                   data-workbench-open={
-                    PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
+                    FlowComponents.workbench_key(to_string(pipeline.id), @exchange_id)
                   }
                   id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-open"}
-                  data-return-to-current
-                  title="Edit pipeline"
-                  aria-label={"Edit #{pipeline.name || pipeline.id}"}
+                  title="Open the pipeline's flow"
+                  aria-label={"Edit #{pipeline.name || pipeline.id} in its flow"}
                   class="absolute right-2 top-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
@@ -1473,15 +1470,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
 
   # A folded row's step names, in the order they ran: a live outcome (atom
   # keys) or a recorded entry (string keys).
-  # A wrapper's editor, previewing the exchange this one previews: the
-  # wrapper ran on it too. None on the copy of a deleted exchange. With the
-  # Workbench on, the link's `data-workbench-open` opens the same as a
-  # Workbench tab after this one (`PipelineExecutionComponents.pipeline_workbench_key/2`).
-  defp wrapper_edit_path(pipeline_id, nil), do: "/pipelines/#{pipeline_id}/edit"
-
-  defp wrapper_edit_path(pipeline_id, exchange_id),
-    do: "/pipelines/#{pipeline_id}/edit?" <> URI.encode_query(%{"exchange" => exchange_id})
-
   defp way_out_step_names(pipeline), do: step_names(pipeline.outcomes ++ pipeline.body_outcomes)
 
   defp step_names(steps) do

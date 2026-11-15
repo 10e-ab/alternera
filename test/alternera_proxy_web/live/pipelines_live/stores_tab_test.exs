@@ -125,7 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
 
       assert has_element?(
                view,
-               "#{cell} a[href^='/pipelines/#{pipeline.id}/edit']",
+               "#{cell} a[href^='/pipelines/#{pipeline.id}/flow']",
                "Catalog cache"
              )
 
