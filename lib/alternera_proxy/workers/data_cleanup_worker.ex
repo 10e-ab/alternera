@@ -7,9 +7,11 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
 
   NOTE: http_exchanges cleanup is now handled by PartitionCleanupWorker
   which drops entire partitions instantly. This worker handles the
-  non-partitioned leftovers: acknowledged notifications and old compiled
+  non-partitioned leftovers: acknowledged notifications, old compiled
   pipeline/mock/spy module versions (`AlterneraProxy.CompiledVersionPruner`,
-  bounded by the tenant's `compiled_versions_to_keep`).
+  bounded by the tenant's `compiled_versions_to_keep`) and the versions of
+  deleted pipelines, mocks and spies that the tenant's retention has
+  expired (`AlterneraProxy.DeletedVersionPruner`).
 
   ## Manual runs
 
@@ -46,6 +48,7 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.CompiledVersionPruner
+  alias AlterneraProxy.DeletedVersionPruner
   alias AlterneraProxy.Monitoring.CleanupStats
   alias AlterneraProxy.Partition.Period
   alias AlterneraProxy.Partition.UUIDv7
@@ -353,8 +356,9 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
     #
     # DataCleanupWorker only handles non-partitioned cleanup tasks.
     with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
-         {:ok, stats} <- prune_pipeline_metric_snapshots(tenant, stats) do
-      prune_compiled_versions(tenant, stats)
+         {:ok, stats} <- prune_pipeline_metric_snapshots(tenant, stats),
+         {:ok, stats} <- prune_compiled_versions(tenant, stats) do
+      prune_deleted_versions(tenant, stats)
     end
   end
 
@@ -464,6 +468,15 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
     {:ok, Map.put(stats, :compiled_versions_deleted, pipelines + mocks + spies)}
   end
 
+  # The versions of deleted pipelines, mocks and spies, once every recording
+  # that could name them has expired. The pruner logs its own failures and
+  # never raises; see DeletedVersionPruner.
+  defp prune_deleted_versions(tenant, stats) do
+    {:ok, %{pipelines: pipelines, tests: tests}} = DeletedVersionPruner.prune_tenant(tenant)
+
+    {:ok, Map.put(stats, :source_versions_deleted, pipelines + tests)}
+  end
+
   defp record_cleanup_stats(tenant_id, stats, duration, status, error_details \\ nil) do
     result =
       CleanupStats
@@ -482,6 +495,7 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
         notifications_deleted: Map.get(stats, :notifications_deleted, 0),
         files_deleted: Map.get(stats, :files_deleted, 0),
         compiled_versions_deleted: Map.get(stats, :compiled_versions_deleted, 0),
+        source_versions_deleted: Map.get(stats, :source_versions_deleted, 0),
         storage_freed_mb: Map.get(stats, :storage_freed_mb, 0.0),
         duration_seconds: duration,
         status: status,

@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Pipelines.DeletedNames do
   versions (`Pipeline.Version`, kept after the destroy) still carry every
   name it had: snapshot tracking stores the whole pipeline in every
   version, so the latest version that has a `name` in its changes holds the
-  last one.
+  last one. The versions of a deleted pipeline go once the tenant's
+  retention has dropped its recordings (`AlterneraProxy.DeletedVersionPruner`);
+  what still names it after that, a store of its own, gets no name.
   """
 
   require Ash.Query

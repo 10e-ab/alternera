@@ -13,8 +13,10 @@ defmodule AlterneraProxy.Pipelines.Revisions do
   exchange's pipeline is read back as it ran (`fetch/3`), not as it is
   now, and a deleted one still is.
 
-  Versions are kept after the pipeline is deleted and are never pruned;
-  that is what makes this work.
+  That works because versions outlive what they describe: a pipeline that
+  exists keeps every version, and a deleted one keeps its versions until
+  the tenant's retention has dropped every recording that could name it
+  and no release holds it (`AlterneraProxy.DeletedVersionPruner`).
   """
 
   require Ash.Query

@@ -13,7 +13,8 @@ defmodule AlterneraProxy.PaperTrail.VersionJsonApi do
                            authorizers: [Ash.Policy.Authorizer]
 
         mixin {AlterneraProxy.PaperTrail.VersionJsonApi, :build,
-               [[type: "test-version", base: "/tenants/:tenant_id/test-versions"]]}
+               [[type: "test-version", base: "/tenants/:tenant_id/test-versions",
+                 table: "tests_versions"]]}
 
         public_timestamps? true
         # ...existing options...
@@ -44,6 +45,21 @@ defmodule AlterneraProxy.PaperTrail.VersionJsonApi do
     base = Keyword.fetch!(opts, :base)
 
     quote do
+      postgres do
+        custom_indexes do
+          # `AlterneraProxy.DeletedVersionPruner` finds a tenant's deleted
+          # sources by their destroy versions, oldest first. Only a deleted
+          # source has one, so the index stays small beside the table and
+          # the versions of what exists are never read for it. Built
+          # concurrently: the tables are large where it matters, and a
+          # plain build would hold every save until it is done.
+          index [:tenant_id, :version_inserted_at],
+            where: "version_action_type = 'destroy'",
+            name: unquote("#{Keyword.fetch!(opts, :table)}_destroyed_idx"),
+            concurrently: true
+        end
+      end
+
       json_api do
         type unquote(type)
         default_fields unquote(@version_fields)

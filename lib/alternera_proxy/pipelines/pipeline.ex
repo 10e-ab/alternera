@@ -90,7 +90,13 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
 
     mixin(
       {AlterneraProxy.PaperTrail.VersionJsonApi, :build,
-       [[type: "pipeline-version", base: "/tenants/:tenant_id/pipeline-versions"]]}
+       [
+         [
+           type: "pipeline-version",
+           base: "/tenants/:tenant_id/pipeline-versions",
+           table: "pipelines_versions"
+         ]
+       ]}
     )
 
     metadata :api_key_name, :string, allow_nil?: true

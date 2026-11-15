@@ -205,7 +205,7 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
-| `Search`, `ExportImport`, `CompiledVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
+| `Search`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
 | what each one lists
 
 | Web
@@ -239,7 +239,8 @@ boundary per namespace would have been a Kernel exception each.
 of its own above `Proxy`: it reads the listener, the accept workers and the
 connection count, and only `Workers` and the web layer call it. It reaches the
 proxy with a plain dep, so it needs no hook. `CompiledVersionPruner` is a
-one-module boundary for the same reason.
+one-module boundary for the same reason, and `DeletedVersionPruner` one
+that needs the Kernel alone: it reads the version tables by name.
 
 A helper that needs nothing above the Kernel lives in it, and `Proxy` calls
 down to it: `HeaderUtils`, `HttpUtils`, `OrderedMap`, `VariablePlaceholders`

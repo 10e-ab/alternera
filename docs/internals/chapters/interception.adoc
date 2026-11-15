@@ -5665,8 +5665,42 @@ read is not gated on `version_history`, since showing what ran is not
 browsing history). `PipelinesLive.FlowState.read_revision/5` builds the
 flow view from it, read only (no draft, `can_write?` false), with the
 wrappers and callees at the revisions the opened exchange recorded
-(<<web-application>>). Versions are never pruned and survive the
-pipeline's destroy, which is what keeps an old revision readable.
+(<<web-application>>). Versions survive the pipeline's destroy, which is
+what keeps an old revision readable: `pipelines_versions` has no foreign
+key to `pipelines`, and the destroy writes one more version. A pipeline
+that exists keeps every version. `DeletedVersionPruner`, run by the data
+cleanup worker (<<background-jobs>>), removes all the versions of a
+deleted one once its `destroy` version is older than the tenant's
+cutoff, no version of it is newer, and no release names it in its
+`selection` or `items`. A pipeline whose row went without a destroy
+version is not found and keeps its versions.
+
+The cutoff is the earliest of three instants. The first is the longest
+of the tenant's `http_exchanges_retention`,
+`pipeline_executions_retention` and `test_executions_retention`, counted
+back from today (only the first without `:advanced_retention`, as the
+partition cleanup reads them); a retention of `0` keeps the versions for
+good. The second is the day before the oldest partition the tenant
+still has of `http_exchanges`, `pipeline_executions`, `test_executions`,
+`pipeline_test_runs` and `pipeline_test_results`, since the partition
+cleanup runs on its own cadence and a drop can fail. The third is an
+hour before the oldest compiled pipeline version that can still run,
+the tenant's active one and those pinned on a proxy user, was stored: a
+compiled version runs the pipelines it was compiled from whether or not
+they were deleted since. A stored version that is neither does not
+count. A disabled tenant keeps every version, because the partition
+cleanup does not visit it, and so does one whose partitions or compiled
+versions cannot be read.
+
+Once the versions are gone `Pipelines.DeletedNames` has no name for the
+pipeline, which a store of its own that outlives it shows as the id.
+`tests_versions` goes by the same rule without the release clause and
+the compiled bound. The deleted sources are found through the partial
+index on each table's destroy versions (`pipelines_versions_destroyed_idx`,
+`tests_versions_destroyed_idx`), so the versions of what exists are not
+read. One statement removes the versions of at most 1000 sources, with a
+timeout of 60 seconds, and a tick runs at most 200 of them per table.
+The rows removed are counted in `cleanup_stats.source_versions_deleted`.
 
 Compiled pipeline evaluation degrades rather than fails. A version whose
 bytecode the VM refuses to load resolves to interpreted, and that answer
