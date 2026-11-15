@@ -62,8 +62,10 @@ pinned to it (<<boot-and-supervision>>).
   installation retention default, notifications with no tenant and
   assistant conversations unused for the installation's retention period
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
-  recovered notifications older than 30 days and prunes old compiled
-  module versions, but skips itself unless the tenant's
+  recovered notifications older than 30 days, prunes old compiled
+  module versions and removes the expired versions of deleted pipelines,
+  mocks and spies (`DeletedVersionPruner`, <<interception>>), but skips
+  itself unless the tenant's
   `cleanup_interval_hours` has elapsed since its last successful run, so
   the hourly tick only sets the resolution. The Storage page's button and
   the `trigger_data_cleanup` MCP tool enqueue the same job with

@@ -558,7 +558,10 @@ defmodule AlterneraProxyWeb.TenantShow.StorageTab do
       [
         {Map.get(stats, :partitions_dropped, 0), "expired partition"},
         {Map.get(stats, :notifications_deleted, 0), "old notification"},
-        {Map.get(stats, :compiled_versions_deleted, 0), "old compiled version"}
+        {Map.get(stats, :compiled_versions_deleted, 0), "old compiled version"},
+        {Map.get(stats, :source_versions_deleted, 0),
+         {"version of a deleted pipeline, mock or spy",
+          "versions of deleted pipelines, mocks and spies"}}
       ]
       |> Enum.filter(fn {count, _} -> count > 0 end)
       |> Enum.map(fn {count, noun} -> pluralize(count, noun) end)
@@ -590,6 +593,8 @@ defmodule AlterneraProxyWeb.TenantShow.StorageTab do
     end
   end
 
+  defp pluralize(1, {one, _many}), do: "1 #{one}"
+  defp pluralize(count, {_one, many}), do: "#{count} #{many}"
   defp pluralize(1, noun), do: "1 #{noun}"
   defp pluralize(count, noun), do: "#{count} #{noun}s"
 

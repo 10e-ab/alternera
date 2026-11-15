@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Workers do
     deps: [
       AlterneraProxy,
       AlterneraProxy.Monitoring.HealthCheck,
-      AlterneraProxy.{Assistant, CompiledVersionPruner, Proxy, SSL, Testing}
+      AlterneraProxy.{Assistant, CompiledVersionPruner, DeletedVersionPruner, Proxy, SSL, Testing}
     ],
     exports: :all
 end

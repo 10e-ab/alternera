@@ -139,7 +139,13 @@ defmodule AlterneraProxy.Testing.Test do
 
     mixin(
       {AlterneraProxy.PaperTrail.VersionJsonApi, :build,
-       [[type: "test-version", base: "/tenants/:tenant_id/test-versions"]]}
+       [
+         [
+           type: "test-version",
+           base: "/tenants/:tenant_id/test-versions",
+           table: "tests_versions"
+         ]
+       ]}
     )
 
     belongs_to_actor(:user, AlterneraProxy.Accounts.User,

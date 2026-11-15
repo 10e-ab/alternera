@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Monitoring.CleanupStats do
         :notifications_deleted,
         :files_deleted,
         :compiled_versions_deleted,
+        :source_versions_deleted,
         :storage_freed_mb,
         :duration_seconds,
         :status,
@@ -155,6 +156,12 @@ defmodule AlterneraProxy.Monitoring.CleanupStats do
 
     attribute :compiled_versions_deleted, :integer do
       description "Compiled pipeline/mock/spy module versions pruned (CompiledVersionPruner)"
+      default 0
+      public? true
+    end
+
+    attribute :source_versions_deleted, :integer do
+      description "Versions of deleted pipelines, mocks and spies removed (DeletedVersionPruner)"
       default 0
       public? true
     end

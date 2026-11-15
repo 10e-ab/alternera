@@ -167,8 +167,16 @@ visited. Nothing else drops partitions.
 
 Three jobs delete rows one by one. An hourly data cleanup, on the same
 per-tenant cadence, removes notifications acknowledged or resolved more
-than 30 days ago and compiled versions past **Compiled versions to
-keep** (what **Run Cleanup Now** adds to the partition drop).
+than 30 days ago, compiled versions past **Compiled versions to
+keep** and the saved versions of deleted pipelines, mocks and spies
+(what **Run Cleanup Now** adds to the partition drop). A deleted
+pipeline's versions go once the longest of the tenant's retentions for
+HTTP exchanges, pipeline executions and test executions has passed since
+it was deleted and no partition from before the deletion is left. They
+stay while a release holds the pipeline, and while the active compiled
+version, or one pinned on a proxy user, was compiled before the
+deletion. With a retention of `0`, or on a disabled tenant, they are
+kept. A pipeline, mock or spy that exists keeps its whole history.
 Passthrough statistics are rolled up hourly and pruned past 30 days. The
 maintenance worker deletes stray rows that belong to a tenant that no
 longer exists.

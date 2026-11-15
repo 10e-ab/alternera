@@ -3951,9 +3951,12 @@ it is now. That flow is read-only: no changes, no draft, no redraw on a
 save. Its wrappers and called pipelines are drawn at the revisions the
 exchange recorded for them, the others as they are now; Configuration
 previews that revision on the exchange. A deleted pipeline is drawn from
-its versions and marked as deleted. Versions are kept for as long as the
-tenant exists; a revision no version holds draws the pipeline as it is
-now, with a note. A deleted pipeline on an exchange recorded before
+its versions and marked as deleted. A pipeline that exists keeps every
+version. A deleted one keeps its versions until the tenant's
+[retention](storage-and-retention.md) has dropped the exchanges and
+executions that could show it, and for as long as a release holds it or
+a compiled version in use was compiled with it; a
+revision no version holds draws the pipeline as it is now, with a note. A deleted pipeline on an exchange recorded before
 revisions existed has no **Show**.
 
 ### Configuration

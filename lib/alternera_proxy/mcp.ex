@@ -2136,7 +2136,7 @@ defmodule AlterneraProxy.Mcp do
     end
 
     tool :trigger_data_cleanup, AlterneraProxy.Mcp.MetricsTools, :trigger_data_cleanup do
-      description "Apply retention now for the current tenant: drop expired partitions, remove old notifications and compiled versions. One at a time per tenant."
+      description "Apply retention now for the current tenant: drop expired partitions, remove old notifications, old compiled versions and the expired versions of deleted pipelines, mocks and spies. One at a time per tenant."
     end
 
     # Session tools
