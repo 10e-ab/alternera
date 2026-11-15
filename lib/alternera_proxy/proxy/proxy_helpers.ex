@@ -253,7 +253,10 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
 
   @doc """
   Answers `status_code` with a plain-text `body` and `Connection: close`, for
-  a refusal after which the caller closes the socket.
+  a refusal after which the caller closes the socket. Like
+  `send_error_response/5`, it always closes: no error writer here keeps the
+  connection, so a caller that means to answer and go on reading needs a
+  helper of its own.
   """
   def send_closing_text_error(socket, status_code, body) do
     do_send_closing_text_error(socket, status_code, body)
