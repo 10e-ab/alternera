@@ -7784,11 +7784,23 @@ the held input, not the output.
 Where a hold cannot spool, its body stays in memory and
 `BodyRewrite.cap_bytes/1` bounds it: a hold at the ceiling holds up to
 the ceiling only with `hold.spool`, and up to
-`Defaults.in_memory_hold_max_bytes/0` (16 MiB) otherwise. That covers a mock's answer
-(`MockResponseSteps.apply/4`), a bridge started without `spool:`, and
+`Defaults.in_memory_hold_max_bytes/0` (16 MiB) otherwise. That covers a
+bridge started without `spool:` (the forwarder always passes one) and
 the preview, which shows a recorded body over that bound as not held,
-never as refused. `claim_hold/2` and the bridge's spy cap read
-`cap_bytes/1` too.
+never as refused. A mock's answer or a response cache's hit
+(`MockResponseSteps.apply/4`) is held with a spool named for the
+exchange the codec records (its `:exchange_id`), so a compressed one
+decodes into a file and a hold at the ceiling reaches it, and the hold
+claims from the held-bytes budget (`claim_hold/2`) as a codec's does: a
+refused claim leaves the body not held for "held-bytes budget". A decoded
+file the steps hand back for the recording (a step that set only the
+content type) is released by the door once the recording is emitted
+(`MockResponseSteps.rewritten_file/2`: the H1 forwarder after sending a
+pipeline's answer, the H2 codec with the answer's `held_bodies`); one
+read back into a binary (`rewrite/7` given a binary, as a mock's body
+is) is released there. A decoded spool goes with its disk claim
+(`BodySpool.release_body/2`). `claim_hold/2` and the bridge's spy cap
+read `cap_bytes/1` too.
 
 A `body_max_bytes` of 0 or above `Defaults.in_memory_hold_max_bytes/0`
 must refuse: `Pipelines.Validations.BypassBodyLimit` refuses

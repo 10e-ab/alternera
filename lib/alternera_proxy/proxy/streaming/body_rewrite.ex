@@ -358,7 +358,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
            exchange
          ) do
       {:ok, encoded, decoded, outcomes, new_type, new_exchange} ->
-        {:ok, Body.read(encoded), Body.read(decoded), outcomes, new_type, new_exchange}
+        {:ok, read_back(encoded, new_exchange), read_back(decoded, new_exchange), outcomes,
+         new_type, new_exchange}
 
       other ->
         other
@@ -372,6 +373,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     entity
     |> rewrite_held(content_encoding, hold, pipelines, side, content_type, exchange)
     |> charge(phase(side), System.monotonic_time(:microsecond) - started)
+  end
+
+  # A binary given, a binary back: a result in a file (a decoded spool the
+  # result carries) is read and released here, since nobody else holds
+  # its handle, unless the exchange keeps it as its request body.
+  defp read_back(body, exchange) do
+    bytes = Body.read(body)
+    if Body.file?(body) and not kept?(exchange, body), do: BodySpool.release_body(body)
+    bytes
   end
 
   # What the phase cost the door, decoding, the steps and encoding, goes
@@ -608,7 +618,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # the response (`Runner.keep_request_body?/1`), whose owner is the codec.
   defp release_decoded(result, entity, decoded) do
     if decoded != entity and Body.file?(decoded) and not carries?(result, decoded),
-      do: Body.release(decoded)
+      do: BodySpool.release_body(decoded)
 
     result
   end

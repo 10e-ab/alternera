@@ -40,6 +40,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
@@ -59,7 +60,13 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
   Options: `:tenant_id`, `:status` (integer), `:method`, `:cap` (decoded
   bytes a body may hold), `:label` (a log prefix), `:lowercase_names`
-  (HTTP/2: a header a step adds is named in lower case).
+  (HTTP/2: a header a step adds is named in lower case), `:exchange_id`
+  (the exchange's record id, which names a held body's spool file).
+
+  A rewritten body the steps leave in a file other than the one served
+  (a compressed body whose content type alone a step changed: the
+  recording's decoded copy) is the caller's to release once the recording
+  is emitted (`rewritten_file/2`).
   """
   @spec apply(map() | nil, headers(), binary() | term(), keyword()) ::
           {map() | nil, headers(), binary() | term()}
@@ -103,6 +110,19 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   end
 
   def apply(meta, headers, body, _opts), do: {meta, headers, body}
+
+  @doc """
+  The rewritten response body `apply/4` left on `meta` in a file that is
+  not `served` (the body sent), or nil: the caller releases it
+  (`BodySpool.release_body/2`) once the recording, which links it
+  (`Streaming.Recording`), is emitted.
+  """
+  @spec rewritten_file(map() | nil, term()) :: Body.t() | nil
+  def rewritten_file(%ExchangeMetadata{rewritten_bodies: %{response: %{body: body}}}, served) do
+    if Body.file?(body) and body != served, do: body
+  end
+
+  def rewritten_file(_meta, _served), do: nil
 
   defp exchange_of(meta), do: ExchangeMetadata.exchange(meta)
 
@@ -206,14 +226,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
              exchange,
              hold: hold
            ) do
-      spool =
-        BodySpool.open(
-          exchange_id: "hit#{System.unique_integer([:positive])}",
-          side: "response",
-          threshold: BodySpool.threshold(meta, Keyword.get(opts, :tenant_id)),
-          tenant_id: Keyword.get(opts, :tenant_id),
-          content_type: content_type
-        )
+      spool = BodySpool.open(spool_opts(meta, content_type, opts))
 
       case run_filters(plan, body, spool) do
         {:ok, out, summaries} ->
@@ -320,11 +333,36 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   defp body_size(body), do: Body.size(body)
 
   defp run_rewrite(meta, pipelines, headers, body, opts) do
-    encoding = header_value(headers, "content-encoding")
     content_type = header_value(headers, "content-type")
     # `cap` is the tenant's; a pipeline's body limit raises it
-    # (`BodyRewrite.hold_cap/3`). The mock's whole body is in hand already.
-    hold = BodyRewrite.hold_cap(pipelines, :response, Keyword.fetch!(opts, :cap))
+    # (`BodyRewrite.hold_cap/3`). The mock's whole body is in hand already;
+    # the spool takes a compressed one decoded, so a hold at the ceiling
+    # reaches it (`BodyRewrite.cap_bytes/1`) and the decoded body is on
+    # disk past the threshold, as a codec's is.
+    hold =
+      pipelines
+      |> BodyRewrite.hold_cap(:response, Keyword.fetch!(opts, :cap))
+      |> Map.put(:spool, spool_opts(meta, content_type, opts))
+
+    # The hold claims from the instance's held-bytes budget as a codec's
+    # does (`BodyRewrite.claim_hold/2`): with the spool, at most its
+    # threshold. A refused claim leaves the body not held, as there.
+    case BodyRewrite.claim_hold(hold, body_size(body)) do
+      {:ok, claim} ->
+        try do
+          rewrite_held(meta, pipelines, headers, body, hold, opts)
+        after
+          HeldBytesBudget.release(claim)
+        end
+
+      {:error, :budget_exhausted} ->
+        without_body(meta, pipelines, headers, body, Unheld.budget(), &BodyRewrite.unheld/5)
+    end
+  end
+
+  defp rewrite_held(meta, pipelines, headers, body, hold, opts) do
+    encoding = header_value(headers, "content-encoding")
+    content_type = header_value(headers, "content-type")
     exchange = exchange_of(meta)
     head_opts = [lowercase_names: Keyword.get(opts, :lowercase_names, false)]
 
@@ -360,6 +398,21 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
         {record_outcome(meta, {:skipped, reason}), headers, body}
     end
+  end
+
+  # Where a body the steps get spools (`Proxy.BodySpool`): named for the
+  # exchange the codec records (`:exchange_id`), or for a `hit` id of its
+  # own when the caller has none.
+  defp spool_opts(meta, content_type, opts) do
+    tenant_id = Keyword.get(opts, :tenant_id)
+
+    [
+      exchange_id: Keyword.get(opts, :exchange_id) || "hit#{System.unique_integer([:positive])}",
+      side: "response",
+      threshold: BodySpool.threshold(meta, tenant_id),
+      tenant_id: tenant_id,
+      content_type: content_type
+    ]
   end
 
   defp record_outcome(meta, outcome),

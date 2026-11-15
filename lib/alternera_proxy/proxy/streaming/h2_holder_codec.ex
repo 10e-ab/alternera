@@ -7110,7 +7110,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     # They run in a task the loop does not wait for (`start_phase/7`), on
     # an entry with no upstream (`enter_answer_wait/4`), when a step is
     # there to run.
-    env = %{tenant_id: state.tenant_id, cap: inspection_cap_bytes(state)}
+    env = %{
+      tenant_id: state.tenant_id,
+      cap: inspection_cap_bytes(state),
+      exchange_id: stream_record_id(state, sid)
+    }
+
     steps = fn -> mock_response_steps(env, pending.metadata, request_headers, answer, stop) end
     served = {request_headers, mock_test_meta, stop}
 
@@ -7167,7 +7172,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     } = pending_meta_for(state, sid)
 
     with_body? = answer_body?(h2_header_value(request_headers, ":method"), status)
-    plan = answer_plan(stop, served_body, with_body?)
+    plan = answer_plan(stop, served_body, with_body?, metadata)
 
     h2_response_headers =
       [{":status", Integer.to_string(status)} | regular_headers] ++
@@ -7289,8 +7294,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # paced. A response cache's hit (spec 062 S4), a body in a file or one
   # with trailers goes out paced by the peer's window
   # (`send_body_source/4`), the trailers after it; any other in one write.
-  defp answer_plan(stop, served_body, with_body?) do
-    held = [served_body, answer_body(stop)] |> Enum.filter(&Body.file?/1) |> Enum.uniq()
+  # The files the answer holds (`held_bodies`, released with the stream
+  # after its recording): the body served, the stop's own, and a decoded
+  # copy the response steps left for the recording
+  # (`MockResponseSteps.rewritten_file/2`).
+  defp answer_plan(stop, served_body, with_body?, metadata) do
+    rewritten = MockResponseSteps.rewritten_file(metadata, served_body)
+
+    held =
+      [served_body, answer_body(stop), rewritten] |> Enum.filter(&Body.file?/1) |> Enum.uniq()
+
     body = if with_body?, do: served_body, else: <<>>
     trailers = if with_body?, do: answer_trailers(stop), else: []
     cache_hit? = match?(%{answered_by: "cache"}, stop)
@@ -7372,7 +7385,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         method: h2_header_value(request_headers, ":method"),
         cap: env.cap,
         label: "H2HolderCodec",
-        lowercase_names: true
+        lowercase_names: true,
+        exchange_id: Map.get(env, :exchange_id)
       )
     end
 

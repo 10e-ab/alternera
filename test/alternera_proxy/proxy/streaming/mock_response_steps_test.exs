@@ -19,7 +19,9 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.BodySpoolHelpers
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.Test
@@ -192,6 +194,20 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
     {head, body}
   end
 
+  defp dechunk(data, acc \\ []) do
+    [size_line, rest] = :binary.split(data, "\r\n")
+    {size, _ext} = size_line |> String.split(";") |> hd() |> Integer.parse(16)
+
+    case size do
+      0 ->
+        IO.iodata_to_binary(Enum.reverse(acc))
+
+      size ->
+        <<chunk::binary-size(^size), "\r\n", rest::binary>> = rest
+        dechunk(rest, [chunk | acc])
+    end
+  end
+
   defp recv_all(sock, acc \\ <<>>) do
     case :gen_tcp.recv(sock, 0, 2_000) do
       {:ok, bytes} -> recv_all(sock, acc <> bytes)
@@ -285,6 +301,33 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
   end
 
   @shout ~s|return string.upper(res.body), "text/x-shout"|
+
+  # The spill of this tenant's decoded mock body: the spill handler hears
+  # every spool in the VM, so another test's spill is passed over.
+  defp assert_decoded_spill(tenant_id) do
+    assert_received {:spilled, %{tenant_id: ^tenant_id, path: path}}
+    assert path =~ "-held-response-decoded"
+  end
+
+  defp gzip_mock_past_threshold(ctx) do
+    response_steps(ctx.tenant, [body_op("append", %{"value" => "!"})])
+
+    update_settings(ctx.tenant, %{
+      body_transformations_enabled: true,
+      body_inspect_max_bytes: 1_048_576,
+      spool_threshold_bytes: 65_536
+    })
+
+    text = String.duplicate("a", 200_000)
+
+    create_mock(ctx.tenant, %{
+      response_text_body: text,
+      response_headers: %{"content-type" => "text/plain"},
+      response_content_encoding: "gzip"
+    })
+
+    text
+  end
 
   describe "H1" do
     test "a Script's second value replaces the mock's content type", ctx do
@@ -405,6 +448,74 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
       assert :zlib.gunzip(body) == "hello!"
     end
 
+    # The rewrite holds a mock's body with the spool a codec's hold has: a
+    # compressed body that inflates past the threshold decodes into a file,
+    # not into memory, and the file is gone once the steps are done.
+    test "a compressed mock body that inflates past the threshold decodes into a spool", ctx do
+      %{scratch: scratch} = BodySpoolHelpers.spool_storage()
+      text = gzip_mock_past_threshold(ctx)
+
+      {_head, body} = h1_fetch(ctx.tenant, ctx.authority, "Accept-Encoding: gzip\r\n")
+      assert :zlib.gunzip(body) == text <> "!"
+
+      assert_decoded_spill(ctx.tenant.id)
+      BodySpoolHelpers.assert_no_held_files(scratch)
+    end
+
+    # A step that changes only the content type hands back the decoded
+    # body it was given, which the recording keeps: its file is released
+    # all the same.
+    test "a content type set on a compressed mock past the threshold leaves no held file",
+         ctx do
+      %{scratch: scratch} = BodySpoolHelpers.spool_storage()
+
+      update_settings(ctx.tenant, %{
+        body_transformations_enabled: true,
+        body_inspect_max_bytes: 1_048_576,
+        spool_threshold_bytes: 65_536
+      })
+
+      script_steps(ctx.tenant, ~s|return res.body, "text/x-same"|)
+      text = String.duplicate("a", 200_000)
+
+      create_mock(ctx.tenant, %{
+        response_text_body: text,
+        response_headers: %{"content-type" => "text/plain"},
+        response_content_encoding: "gzip"
+      })
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority, "Accept-Encoding: gzip\r\n")
+      assert head =~ ~r/\r\ncontent-type: text\/x-same/i
+      assert :zlib.gunzip(body) == text
+
+      assert_decoded_spill(ctx.tenant.id)
+      BodySpoolHelpers.assert_no_held_files(scratch)
+    end
+
+    # A pipeline whose body limit is 0 holds up to the instance's ceiling
+    # when the hold spools: a mock body past the 16 MiB a hold without a
+    # spool keeps in memory is still rewritten.
+    test "a mock body past 16 MiB under a body limit of 0 is rewritten", ctx do
+      create_pipeline(ctx.tenant, %{
+        response_transformations: [body_op("append", %{"value" => "!"})],
+        body_max_bytes: 0,
+        over_limit: "refuse"
+      })
+
+      allow_transformations(ctx.tenant)
+      text = String.duplicate("a", 16_777_216 + 1)
+
+      create_mock(ctx.tenant, %{
+        response_text_body: text,
+        response_headers: %{"content-type" => "text/plain"}
+      })
+
+      {head, chunked} = h1_fetch(ctx.tenant, ctx.authority)
+      assert head =~ ~r/\AHTTP\/1.1 200/
+      assert head =~ ~r/\r\ntransfer-encoding: chunked/i
+      assert dechunk(chunked) == text <> "!"
+    end
+
     test "body transformations off, with Refuse: the mock's response body step fails, 502",
          ctx do
       response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])
@@ -413,6 +524,28 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
       {head, body} = h1_fetch(ctx.tenant, ctx.authority)
       assert head =~ ~r/^HTTP\/1.1 502/
       assert ~s({"error":{"code":") <> _ = body
+    end
+
+    # The mock's hold claims from the held-bytes budget as a codec's does:
+    # refused, the body is not held, and a refusing pipeline's step fails.
+    test "a full held-bytes budget: the mock's refusing body step fails, 502", ctx do
+      before = HeldBytesBudget.set_limit(1)
+      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+
+      create_pipeline(ctx.tenant, %{
+        response_transformations: [body_op("json_set", %{"field" => "b", "value" => "2"})],
+        over_limit: "refuse"
+      })
+
+      allow_transformations(ctx.tenant)
+      create_mock(ctx.tenant)
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority)
+      assert head =~ ~r/^HTTP\/1.1 502/
+      assert ~s({"error":{"code":") <> _ = body
+
+      {summary, false} = await_execution(ctx.tenant.id)
+      assert inspect(summary) =~ "held-bytes budget"
     end
 
     test "body transformations off, with Bypass: the mock's body goes out as stored", ctx do
@@ -548,6 +681,17 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
       {"200", headers, body} = h2_fetch(ctx, [{"accept-encoding", "gzip"}])
       assert header(headers, "content-encoding") == "gzip"
       assert :zlib.gunzip(body) == "hello!"
+    end
+
+    test "a compressed mock body that inflates past the threshold decodes into a spool", ctx do
+      %{scratch: scratch} = BodySpoolHelpers.spool_storage()
+      text = gzip_mock_past_threshold(ctx)
+
+      {"200", _headers, body} = h2_fetch(ctx, [{"accept-encoding", "gzip"}])
+      assert :zlib.gunzip(body) == text <> "!"
+
+      assert_decoded_spill(ctx.tenant.id)
+      BodySpoolHelpers.assert_no_held_files(scratch)
     end
 
     test "a mock with no response steps is served unchanged", ctx do

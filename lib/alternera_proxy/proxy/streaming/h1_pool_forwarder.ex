@@ -1447,6 +1447,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       after
         LocalAnswer.release(stop)
         if served_body != stop_body(stop), do: release_if_file(served_body)
+        release_if_file(MockResponseSteps.rewritten_file(meta_of(parsed), served_body))
       end
 
     :telemetry.execute(
@@ -1689,7 +1690,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
               status: answer.status,
               method: parsed.method,
               cap: inspection_buf_cap(state),
-              label: "H1PoolForwarder"
+              label: "H1PoolForwarder",
+              exchange_id: exchange_record_id(parsed)
             )
 
           case LocalAnswer.for_stop(PipelineHook.stop(meta.exchange)) do
@@ -3423,7 +3425,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         status: status,
         method: parsed.method,
         cap: inspection_buf_cap(state),
-        label: "H1PoolForwarder"
+        label: "H1PoolForwarder",
+        exchange_id: exchange_record_id(parsed)
       )
 
     # A response step that answered or failed (a body step refused for a
