@@ -6706,14 +6706,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     # FR-012: record the refused exchange so operators see a row in the
     # monitor, not just `[:bridge, :decided]` telemetry. No upstream was
-    # contacted; `emit_failure_recording` synthesizes the 403 response.
-    # Body names the refusal (parity with the H2 sibling's
-    # `bridge_not_allowed` body) so a policy refusal is distinguishable
-    # from an auth 403 on the wire and in the monitor.
-    failure_body = "bridge_not_allowed"
+    # contacted; `emit_failure_recording` synthesizes the response. Status
+    # and body are the ones every door uses (`BridgePolicy.refusal_status/0`),
+    # the body naming the refusal so it is told apart from an unreachable
+    # upstream on the wire and in the monitor.
+    status = BridgePolicy.refusal_status()
+    failure_body = BridgePolicy.refusal_body(:bridge_not_allowed)
     report_failure(state, "blocked", failure_body)
-    emit_failure_recording(state, parsed, start_recording(state, parsed), 403, failure_body)
-    send_error(state, 403, failure_body)
+
+    emit_failure_recording(state, parsed, start_recording(state, parsed), status, failure_body,
+      termination: BridgePolicy.refusal_termination()
+    )
+
+    send_error(state, status, failure_body)
     {:ok, :close, state}
   end
 
@@ -6723,18 +6728,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         claim_and_forward(state, parsed, bridge_setting, bridging?, outbound_protocol)
 
       {:error, reason} ->
-        # `BridgePolicy` already logged the warning. Mirror legacy
-        # parse-reserialize behaviour (`HttpProxyServer.determine_error_status/1`):
-        # outbound / bridge refusal returns 403, not 502.
+        # `BridgePolicy` already logged the warning.
         emit_bridge_decided(state, parsed, outbound_protocol, {:refused, reason})
         # FR-012: record the refused exchange (row in the monitor, not
-        # just telemetry). No upstream contacted; synthesize the 403.
-        # Body names the policy refusal so it is distinguishable from an
-        # auth 403 on the wire and in the monitor.
-        failure_body = "Forbidden - outbound protocol refused by tenant policy (#{reason})"
+        # just telemetry). No upstream contacted; synthesize the answer
+        # every door gives (`BridgePolicy.refusal_status/0`), the body
+        # naming the refusal so it is told apart from an unreachable
+        # upstream on the wire and in the monitor.
+        status = BridgePolicy.refusal_status()
+        failure_body = BridgePolicy.refusal_body(reason)
         report_failure(state, "blocked", failure_body)
-        emit_failure_recording(state, parsed, start_recording(state, parsed), 403, failure_body)
-        send_error(state, 403, failure_body)
+
+        emit_failure_recording(
+          state,
+          parsed,
+          start_recording(state, parsed),
+          status,
+          failure_body,
+          termination: BridgePolicy.refusal_termination()
+        )
+
+        send_error(state, status, failure_body)
         {:ok, :close, state}
     end
   end
@@ -6843,7 +6857,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   #   3. Allowed-outbound list excludes H1 (`:http1` / `:https1`) — H1→H1
   #      can't serve, only the bridge can
   #
-  # :disabled refuses the bridge (403 + close) without auto-engage.
+  # :disabled refuses the bridge (502 + close) without auto-engage.
   # :auto (default) preserves the original auto-engage semantics (conditions 2–3).
   #
   # Mirrors `H2HolderCodec`'s auto-engage logic so operators don't need separate
@@ -6876,7 +6890,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # `outbound_protocol_preference` and nothing else: the allowed-outbound
   # set, the bridge control and `BridgePolicy` still apply downstream, so an
   # override naming HTTP/2 on a tenant whose outbound set has no H2 variant
-  # is refused with the same 403 the tenant setting would earn, never
+  # is refused with the same 502 the tenant setting would earn, never
   # granted. `:force_on` still bridges over an `http1` override, as it does
   # over the tenant preference.
   defp h2_outbound_preferred?(state, parsed) do

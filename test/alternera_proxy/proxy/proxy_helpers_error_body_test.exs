@@ -107,4 +107,56 @@ defmodule AlterneraProxy.Proxy.ProxyHelpersErrorBodyTest do
       assert body =~ "Certificate signed by unknown authority"
     end
   end
+
+  # F24: every caller closes the socket after an error answer, so the answer
+  # must say so, with a body (a detailed reason) and without one.
+  describe "send_error_response/5 says the connection closes" do
+    test "a bodyless answer" do
+      assert answer_of(&ProxyHelpers.send_error_response(&1, 400, "Bad Request")) =~
+               ~r/\AHTTP\/1\.1 400 Bad Request\r\n.*Connection: close\r\n\r\n\z/s
+    end
+
+    test "an answer with a detailed body" do
+      answer =
+        answer_of(&ProxyHelpers.send_error_response(&1, 502, "Bad Gateway", [], :econnrefused))
+
+      assert answer =~ "HTTP/1.1 502 Bad Gateway\r\n"
+      assert answer =~ "Connection: close\r\n"
+      refute answer =~ "keep-alive"
+    end
+  end
+
+  describe "refuse_inbound_protocol/1" do
+    test "is a 403 naming the refusal, with Connection: close" do
+      answer = answer_of(&ProxyHelpers.refuse_inbound_protocol/1)
+
+      assert answer =~ ~r/\AHTTP\/1\.1 403 Forbidden\r\n/
+      assert answer =~ "Connection: close\r\n"
+
+      assert answer =~
+               ~r/\r\n\r\nInbound protocol not allowed for this tenant \(inbound_protocol_not_allowed\)\z/
+    end
+  end
+
+  defp answer_of(send) do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false])
+    {:ok, port} = :inet.port(listener)
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    {:ok, server} = :gen_tcp.accept(listener)
+
+    send.(server)
+    :ok = :gen_tcp.close(server)
+    :ok = :gen_tcp.close(listener)
+
+    answer = read_all(client, "")
+    :gen_tcp.close(client)
+    answer
+  end
+
+  defp read_all(sock, acc) do
+    case :gen_tcp.recv(sock, 0, 2_000) do
+      {:ok, data} -> read_all(sock, acc <> data)
+      {:error, :closed} -> acc
+    end
+  end
 end

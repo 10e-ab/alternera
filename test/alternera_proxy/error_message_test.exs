@@ -228,7 +228,7 @@ defmodule AlterneraProxy.ErrorMessageTest do
 
     test "with the input, cuts a typed secret out of a free-form message" do
       error =
-        Ash.Error.Unknown.UnknownError.exception(
+        UnknownError.exception(
           error: "boom: %{password: \"hunter2-long\", email: \"a@example.com\"}"
         )
 

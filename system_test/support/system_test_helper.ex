@@ -1207,7 +1207,7 @@ defmodule AlterneraProxy.SystemTest.SystemTestHelper do
   @doc """
   Update tenant's H1→H2 streaming-bridge control (`:auto`, `:force_on`,
   `:disabled`). `:disabled` makes an H2-only-outbound tenant refuse H1
-  inbound (403) instead of bridging.
+  inbound (502) instead of bridging.
 
   Returns the updated tenant.
   """

@@ -55,6 +55,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Proxy.AuthRenewal
+  alias AlterneraProxy.Proxy.BridgePolicy
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
@@ -422,12 +423,12 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   end
 
   defp do_handle_upgrade_error({:error, :ws_not_allowed}, state, parsed, requested_at, started_us) do
-    # Tenant's `allowed_inbound_protocols` excludes ws/wss. Mirrors
-    # BFF's `forwarder.ex:267` 403 — policy-level refusal at the
-    # proxy boundary, not an upstream 502.
-    send_error(state, 403)
+    # Tenant's `allowed_inbound_protocols` excludes ws/wss: a 403 naming
+    # the refusal in the words every door uses for it, recorded as sent.
+    body = BridgePolicy.refusal_body(:inbound_protocol_not_allowed)
+    send_error(state, 403, body)
 
-    safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us, <<>>,
+    safe_record_upgrade_exchange(state, parsed, 403, %{}, requested_at, started_us, body,
       termination: {:proxy_refused, :refused_policy}
     )
 

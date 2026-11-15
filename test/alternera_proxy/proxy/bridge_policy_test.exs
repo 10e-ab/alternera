@@ -133,6 +133,18 @@ defmodule AlterneraProxy.Proxy.BridgePolicyTest do
     end
   end
 
+  describe "refusal_body/1" do
+    # Every door answers a policy refusal with these words, so one refusal
+    # reads the same at the H1 forward server, the H1 pool and the H2 codec.
+    test "names each refusal in words and ends with its reason" do
+      assert BridgePolicy.refusal_body(:protocol_not_allowed) ==
+               "Outbound protocol not allowed for this tenant (protocol_not_allowed)"
+
+      assert BridgePolicy.refusal_body(:bridge_not_allowed) ==
+               "Protocol bridge not allowed for this tenant (bridge_not_allowed)"
+    end
+  end
+
   describe "check_bridge_policy/3 — mode :any" do
     test "accepts every (inbound, outbound) combination" do
       for inbound <- @inbound_strs, outbound <- @outbound_protocols do

@@ -392,9 +392,17 @@ inbound protocols are a row of chips, each on (filled, with a check
 mark) or off: **HTTP/1.1**, **HTTPS/1.1**, **HTTP/2 cleartext (h2c)**,
 **HTTP/2 (h2)**, **WebSocket (ws)** and **WebSocket Secure (wss)**; the
 outbound row has the first four. Neither list may be empty, ws needs
-HTTP/1.1 and wss needs HTTPS/1.1, and a protocol that is off is refused with a 403 "Protocol not allowed
-for this tenant". Saving a change to either list, or to the bridging
-policy, clears the tenant's upstream connection pools at once.
+HTTP/1.1 and wss needs HTTPS/1.1. A request on an inbound protocol
+that is off is refused with a 403 whose body reads "Inbound protocol
+not allowed for this tenant (inbound_protocol_not_allowed)", since the
+client can connect another way. A request that would
+need an outbound protocol that is off gets a 502, since the client does
+not choose that protocol, with the body "Outbound protocol not allowed
+for this tenant (protocol_not_allowed)"; one the bridging policy refuses
+gets a 502 with "Protocol bridge not allowed for this tenant
+(bridge_not_allowed)". The monitor records both as policy refusals, not
+as an unreachable upstream. Saving a change to either list, or to the
+bridging policy, clears the tenant's upstream connection pools at once.
 
 ### Request body matching and inspection
 
@@ -560,9 +568,9 @@ pipelines; decompression stops at the installation's 32 MiB ceiling.
 
 Three bridge selects are always shown: **H2 → H1 Streaming Bridge** and
 **H1 → H2 Streaming Bridge** (Auto, Force On or Disabled) and **Bridge
-Refusal Action** (an error — 403 when the bridging policy refuses, 502
-when a bridge is Disabled — or, for HTTP/2 clients, an `RST_STREAM`
-asking them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
+Refusal Action** (an error, a 502 whether the bridging policy refuses or
+a bridge is Disabled, or, for HTTP/2 clients, an `RST_STREAM` asking
+them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
 **Protocol bridging** policy — allow all, same version only, upgrades
 only, or an explicit list of eight inbound → outbound pairs — appears
 only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2

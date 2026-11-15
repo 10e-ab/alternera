@@ -2112,7 +2112,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTest do
   end
 
   describe "streaming_bridge_h1_to_h2 :disabled" do
-    test "plain H1→H1 traffic is served normally, not refused with 403" do
+    test "plain H1→H1 traffic is served normally, not refused" do
       # :disabled refuses the BRIDGE — it must not refuse traffic that
       # never needed the bridge. Pre-fix every H1 request for a :disabled
       # tenant got 403 + close before the H1→H1 pool path even ran.

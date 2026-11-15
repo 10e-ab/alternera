@@ -65,6 +65,48 @@ defmodule AlterneraProxy.Proxy.BridgePolicy do
     end
   end
 
+  @doc """
+  The status every door answers a refusal from `check_outbound_policy/3`
+  with, a disabled bridge included: 502. The refusal is the tenant's
+  configuration of the proxy's upstream side, and nothing the client can
+  change in its request gets past it (it does not choose the outbound
+  protocol, and a client that could switch HTTP version is told so by
+  `bridge_refusal_action: :retry_on_h1` instead), so it is not a 4xx. The
+  body (`refusal_body/1`) says which refusal it was.
+  """
+  @spec refusal_status() :: 502
+  def refusal_status, do: 502
+
+  @doc """
+  How a refusal is recorded: the proxy refused by policy. A 502 alone would
+  be recorded as an unreachable upstream, so every door passes this with it.
+  """
+  @spec refusal_termination() :: {:proxy_refused, :refused_policy}
+  def refusal_termination, do: {:proxy_refused, :refused_policy}
+
+  @doc """
+  The body a door answers a refusal from `check_outbound_policy/3` with.
+  Every door (the H1 forward server, the H1 pool and the H2 codec) answers
+  with these words, so a client and the monitor read one refusal the same
+  way whichever door it came through. The reason atom ends the body, so it
+  is told apart from an unreachable upstream's 502.
+  """
+  @spec refusal_body(:protocol_not_allowed | :bridge_not_allowed | :inbound_protocol_not_allowed) ::
+          String.t()
+  def refusal_body(:protocol_not_allowed),
+    do: "Outbound protocol not allowed for this tenant (protocol_not_allowed)"
+
+  def refusal_body(:bridge_not_allowed),
+    do: "Protocol bridge not allowed for this tenant (bridge_not_allowed)"
+
+  # Not a `check_outbound_policy/3` refusal: the client spoke a protocol the
+  # tenant's `allowed_inbound_protocols` turns off. It is answered 403, not
+  # `refusal_status/0`, since the client can connect another way
+  # (`ProxyHelpers.refuse_inbound_protocol/1`); the words are kept here with
+  # the others so every protocol refusal reads alike.
+  def refusal_body(:inbound_protocol_not_allowed),
+    do: "Inbound protocol not allowed for this tenant (inbound_protocol_not_allowed)"
+
   defp check_outbound_allowed(outbound_protocol, allowed_set, tenant_id) do
     if MapSet.member?(allowed_set, outbound_protocol) do
       :ok
@@ -120,44 +162,40 @@ defmodule AlterneraProxy.Proxy.BridgePolicy do
     end
   end
 
-  defp enforce_bridge_policy(:same_only, inbound, outbound_protocol, _opts, tenant_id) do
-    if inbound_protocol_version(inbound) == outbound_protocol_version(outbound_protocol) do
-      :ok
-    else
-      Logger.warning(
-        "Protocol bridge not allowed: tenant=#{tenant_id} policy=same_only inbound=#{inbound} outbound=#{outbound_protocol}"
-      )
-
-      {:error, :bridge_not_allowed}
-    end
-  end
-
-  defp enforce_bridge_policy(:upgrade_only, inbound, outbound_protocol, _opts, tenant_id) do
-    if inbound_protocol_version(inbound) <= outbound_protocol_version(outbound_protocol) do
-      :ok
-    else
-      Logger.warning(
-        "Protocol bridge not allowed: tenant=#{tenant_id} policy=upgrade_only inbound=#{inbound} outbound=#{outbound_protocol} (downgrade rejected)"
-      )
-
-      {:error, :bridge_not_allowed}
-    end
-  end
-
-  defp enforce_bridge_policy(:explicit, inbound, outbound_protocol, opts, tenant_id) do
+  defp enforce_bridge_policy(policy, inbound, outbound_protocol, opts, tenant_id) do
     bridges = Keyword.get(opts, :allowed_protocol_bridges, [])
-    bridge_key = bridge_key(inbound, outbound_protocol)
 
-    if bridge_key in bridges do
+    if bridge_permitted?(policy, inbound, outbound_protocol, bridges) do
       :ok
     else
       Logger.warning(
-        "Protocol bridge not allowed: tenant=#{tenant_id} policy=explicit bridge=#{bridge_key} allowed=#{inspect(bridges)}"
+        "Protocol bridge not allowed: tenant=#{tenant_id} policy=#{policy} " <>
+          "inbound=#{inbound} outbound=#{outbound_protocol} bridge=#{bridge_key(inbound, outbound_protocol)} " <>
+          "allowed=#{inspect(bridges)}"
       )
 
       {:error, :bridge_not_allowed}
     end
   end
+
+  @doc """
+  Whether a `protocol_bridging` policy lets `inbound` (a version string,
+  `"HTTP/1.1"` or `"HTTP/2"`) reach `outbound_protocol`: the decision
+  `check_bridge_policy/3` makes, without logging, for a caller that only
+  asks (the MITM ALPN offer, `Connect.compute_alpn_protocols/3`).
+  """
+  @spec bridge_permitted?(policy_mode(), inbound_protocol_str(), outbound_protocol(), [atom()]) ::
+          boolean()
+  def bridge_permitted?(:any, _inbound, _outbound_protocol, _bridges), do: true
+
+  def bridge_permitted?(:same_only, inbound, outbound_protocol, _bridges),
+    do: inbound_protocol_version(inbound) == outbound_protocol_version(outbound_protocol)
+
+  def bridge_permitted?(:upgrade_only, inbound, outbound_protocol, _bridges),
+    do: inbound_protocol_version(inbound) <= outbound_protocol_version(outbound_protocol)
+
+  def bridge_permitted?(:explicit, inbound, outbound_protocol, bridges),
+    do: bridge_key(inbound, outbound_protocol) in bridges
 
   @doc "Map inbound protocol string to version number (1 = HTTP/1.x, 2 = HTTP/2)."
   @spec inbound_protocol_version(inbound_protocol_str()) :: 1 | 2
