@@ -74,6 +74,12 @@ defmodule AlterneraProxy.Plugins.Camel.HostSpec do
   defp written_routes(rules) when is_map(rules),
     do: ["--written-routes", JSON.encode!(Map.new(rules, fn {k, v} -> {to_string(k), v} end))]
 
+  @doc "The project a host entry runs when it names no `root`: this package's `plugin_host`."
+  def default_root, do: @default_root
+
+  @doc "The classpath of an entry that names none, relative to its `root`."
+  def default_classpath, do: @default_classpath
+
   @doc """
   Whether the project at `root` has been built: whether the `classpath` its
   entry runs on (default `["target/lib/*"]`, relative to `root`) holds the

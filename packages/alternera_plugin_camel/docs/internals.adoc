@@ -448,7 +448,10 @@ packaging builds no jar of its own; `mvn package` copies the runtime and
 every dependency to `target/lib` (`maven-dependency-plugin`). The entry's
 `classpath` is the JVM's whole classpath, each entry resolved against
 `root`, default `["target/lib/*"]` (`HostSpec`); a project with Java of
-its own adds its jar there. The project's build empties `target/lib`
+its own adds its jar there. A JVM entry whose classpath holds no
+`alternera-camel-host` jar is logged as a warning naming the entry when
+its command is built (`Plugins.Camel.host_spec/1`), since the JVM itself
+only says it cannot find the main class. The project's build empties `target/lib`
 before it copies (`maven-clean-plugin`), so a changed version leaves no
 older jar beside the new one. `HostSpec.built?/2` asks whether a
 classpath holds the runtime jar. The runtime comes from the local Maven

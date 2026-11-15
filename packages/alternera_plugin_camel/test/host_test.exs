@@ -153,6 +153,19 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
     refute HostSpec.built?(@root, [Path.join(@root, "target/lib/camel-main-*.jar")])
   end
 
+  test "an entry whose classpath leaves out the runtime is warned about by name" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        AlterneraProxy.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root, classpath: ["/opt/x/*"]})
+      end)
+
+    assert log =~ ~s(Camel host "erp": no alternera-camel-host jar on its classpath)
+
+    assert ExUnit.CaptureLog.capture_log(fn ->
+             AlterneraProxy.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root})
+           end) == ""
+  end
+
   defp classpath(spec) do
     [classpath] = for {"-cp", cp} <- Enum.zip(spec.args, tl(spec.args)), do: cp
     classpath

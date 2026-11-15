@@ -58,6 +58,8 @@ defmodule AlterneraProxy.Plugins.Camel do
   alias AlterneraProxy.PluginHosts.StepTools
   alias AlterneraProxy.Plugins.Camel.HostSpec
 
+  require Logger
+
   @step %Step{
     plugin: __MODULE__,
     id: "camel",
@@ -166,6 +168,8 @@ defmodule AlterneraProxy.Plugins.Camel do
 
   @impl PluginHosts.Kind
   def host_spec(entry) do
+    warn_without_runtime(entry)
+
     entry
     |> Map.take([
       :root,
@@ -189,4 +193,23 @@ defmodule AlterneraProxy.Plugins.Camel do
     do: Map.put(spec, :written_routes, rules)
 
   defp put_written_routes(spec, _entry), do: spec
+
+  # The entry's `classpath` is the JVM's whole classpath: one that leaves
+  # out the runtime (written as extra jars, as it once was) starts a JVM
+  # that cannot find its main class. Said here, where the entry is named,
+  # rather than only as a ClassNotFoundException in the host's log.
+  defp warn_without_runtime(%{native: true}), do: :ok
+
+  defp warn_without_runtime(entry) do
+    root = Map.get(entry, :root, HostSpec.default_root())
+    classpath = Map.get(entry, :classpath, HostSpec.default_classpath())
+
+    if not HostSpec.built?(root, classpath) do
+      Logger.warning(
+        "Camel host #{inspect(entry[:name])}: no alternera-camel-host jar on its classpath " <>
+          "#{inspect(classpath)} under root #{inspect(root)}: build the host project " <>
+          "(mvn package), and list target/lib/* when the entry's classpath names other jars"
+      )
+    end
+  end
 end
