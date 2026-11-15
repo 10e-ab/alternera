@@ -229,6 +229,29 @@ defmodule AlterneraProxy.Plugins.SqsElasticMqTest do
       assert {:ok, [{_old, {:error, "sqs_failure", _}}, {_new, :ok}]} =
                Source.settle(session, [{by_body["m3"].handle, :ack}, {m2.handle, :ack}])
     end
+
+    test "an extended hold outlasts the hold it was received with, counted from the extend",
+         %{queue_url: queue, session: session} do
+      for n <- 1..2,
+          do: {200, _} = http_post(base(), "SendMessage", %{"QueueUrl" => queue, "MessageBody" => "e#{n}"})
+
+      [m1, _m2] = receive_all(session, 2, 2_000) |> Enum.sort_by(& &1.body)
+
+      # One second in, m1's hold is extended by 4 s; m2's lapses at 2 s.
+      Process.sleep(1_000)
+      assert {:ok, [{_handle, :ok}]} = Source.extend(session, [{m1.handle, 4_000}])
+
+      Process.sleep(1_500)
+      assert [%{body: "e2", receive_count: 2} = again] = receive_all(session, 2, 30_000)
+
+      # Counted from the extend: back about 5 s after the receive.
+      Process.sleep(3_000)
+      assert [%{body: "e1", receive_count: 2} = back] = receive_all(session, 1, 30_000)
+
+      # A handle whose hold lapsed is refused an extend, as a settle is.
+      assert {:ok, [{_old, {:error, "sqs_failure", _}}]} = Source.extend(session, [{m1.handle, 4_000}])
+      assert {:ok, _settled} = Source.settle(session, [{again.handle, :ack}, {back.handle, :ack}])
+    end
   end
 
   # Up to `count` messages, polling a second at a time until they came or a

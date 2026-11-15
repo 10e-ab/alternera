@@ -195,6 +195,14 @@ and `Client.answer/2`:
   that it was settled, and the message comes back after its hold. A call
   that fails answers its failure for each of its handles. Each call has
   10 000 ms.
+* `extend/2` is a `ChangeMessageVisibilityBatch` too, each entry's
+  `VisibilityTimeout` the new hold in seconds rounded up, answered as a
+  settle's. SQS counts the new timeout from the call, and caps a
+  message's hold at 12 hours from its first receipt whatever is extended;
+  the runner's settler never asks past the hold the message would have had
+  without extends (xref:index.adoc#schedule-consume[Consume mode]). The
+  capabilities say `extend_hold: true`. A handle whose hold lapsed is
+  refused, `sqs_failure`.
 
 `PluginRegistry.proxy_user_plugin_ids/0` lists every plugin whose schema
 has a `proxy_user_id` field, so `ValidateSections`, `Exporter` and

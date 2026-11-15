@@ -467,7 +467,9 @@ changes (`opened_with/1`). A variable changed later reaches the source when it i
 again. `receive/3` takes a positive `max` and hold, asks for at most the
 source's `max_batch`, waits its `max_wait_ms` and holds at most its
 `max_hold_ms`; `settle/2` answers every handle and logs each distinct
-failure once, with how many messages it failed; `close/2` is always `:ok`.
+failure once, with how many messages it failed; `extend/2`, for a source
+whose capabilities say `extend_hold`, lengthens holds and answers and logs
+as `settle/2` does; `close/2` is always `:ok`.
 A failure of `open` or `receive` is logged and answered
 `{:error, type, message}` (`invalid_config` for settings, `source_failed`
 for a source that raised or answered wrongly, which `Plugin.Provisional.Source`
@@ -499,7 +501,7 @@ for a name a pipeline does not declare, so every run would fail.
 The runner (`Schedules.Runner`, with the work in `Schedules.Consumer`)
 holds one poll at a time, a task that opens the source when it is not
 open and receives up to `Consumer.poll_size/2` messages, each held for
-`Consumer.hold_ms/1`. With `batch_size` unset that is the free slots (its
+`Consumer.hold_ms/1` (or for the settler's short hold, below). With `batch_size` unset that is the free slots (its
 share of `max_parallel` less the messages in flight), each held for
 `timeout_ms` and the settle margin, and every message starts at once.
 With it set, a poll asks for `batch_size`, at most the free slots times
@@ -519,6 +521,51 @@ timeout. Each message is a task of its own: `Schedules.MessageRun` runs the
 pipeline, `Schedules.Verdict` finds the verdict, and the task settles the
 message, so a slow settle never holds the runner. An empty poll waits
 `idle_delay_ms` before the next.
+
+Settles go through the runner's settler (`Schedules.Settler`), a
+process the runner starts with its first poll and links to, registered in
+the schedules registry under the runner (`Settler.name/1`). It monitors
+the runner and stops when the runner ends, a normal stop included, which a
+link alone would not pass on. A message task, or a release, reaches it by
+that name and waits up to 45 000 ms for the answer; it
+gathers what is asked of one source for 50 ms, or until the source's
+`max_batch` wait, and sends them in one `Source.settle/2` call in a task
+of its own, then answers each caller its own handles. For SQS ten acks are
+one `DeleteMessageBatch`. A settle call that crashes answers its callers
+`settle_crashed`, and a caller whose settler is gone or slow answers
+`settle_failed`, logged; the runner counts either as a settle that failed,
+and the message comes back after its hold. A settler that crashes is
+logged, and the runner starts another at once under the same name (trying
+again for up to 100 ms while the registry still holds the old one's name)
+and hands it the holds of the messages it still has, running and queued
+(`hold_again/1`). A caller that finds no settler under the name looks
+again every 50 ms for up to 1 000 ms before it answers `settle_failed`.
+
+The settler also keeps short holds alive. A source whose capabilities
+say `extend_hold` (SQS, not Anypoint MQ) is received with a hold of
+60 000 ms (`Settler.short_hold_ms/0`) when `Consumer.hold_ms/1` is longer
+(`Consumer.beats?/2`, `Consumer.receive_hold_ms/2`), and the runner hands
+the messages it receives to `Settler.hold/5` with the end of that full
+hold, kept 5 000 ms inside the source's `max_hold_ms`
+(`Consumer.hold_until/3`): the runner stamps a receipt after the receive
+answered, and SQS rounds a hold up to whole seconds. Every 20 000 ms (`Settler.beat_ms/0`) the settler extends each held
+message by the short hold again, or by what is left of its full hold if
+that is less, in one `Source.extend/2` call per source. No message is
+hidden longer than it would be without the heartbeat, and no extend asks
+past a broker's cap counted from the receipt (SQS's 12 hours). A message
+leaves the holds when its settle is asked, when its task crashed
+(`Settler.forget/2`, so its hold lapses), or when its full hold or last
+hold has ended. An extend that fails keeps the message held while its last
+hold lasts and tries again at the next beat, and is told to the runner
+(`{:settler_failed, text}`), which records it as the last consumer error.
+A settle of a message that the extend in flight names waits for that
+extend to end, while the source's other settles go out, and an extend
+never names a message whose settle was asked, so an extend cannot undo the
+delay a retry set. A node that dies then gives its messages back
+within the short hold instead of after `timeout_ms` times the waves and
+the margin. A settle that fails on a held message is counted due back a
+short hold from then, at most its full hold from its receipt
+(`held_until/2`).
 
 The schedule editor (`Workbench.ScheduleItem`) offers Consume among the
 modes. In consume mode it shows a Source section, the sources of
@@ -607,7 +654,7 @@ A 401 or 403 retries: a credential that expired is fixed by whoever runs
 the consumer, and the messages should survive until then. The delay is the
 `Retry-After`, else `retry_base_ms * 2^(receive_count - 1)`, at most
 `retry_max_ms` and what is left of the source's `max_hold_ms` after the
-time the message has been held (`held_ms`, which `Consumer.message/3`
+time the message has been held (`held_ms`, which `Consumer.message/4`
 measures from the receipt `Consumer.poll/3` stamped, so a wait in the
 runner's queue counts), less 5 000 ms for
 the broker's clock and the source's rounding: a broker counts its longest hold from the

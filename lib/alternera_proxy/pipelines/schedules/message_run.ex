@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.MessageRun do
           required(:message_id) => String.t(),
           required(:receive_count) => pos_integer() | nil,
           required(:unfit) => boolean(),
-          # Set by `Consumer.message/3`: how long the message was held when run.
+          # Set by `Consumer.message/4`: how long the message was held when run.
           optional(:held_ms) => non_neg_integer()
         }
 

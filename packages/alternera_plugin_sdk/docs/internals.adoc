@@ -1065,8 +1065,14 @@ callback `Plugin.Host` declares.
   must delay a retry at the broker), `open/2`, `receive/4` (at most `max`, waiting up to
   `wait_ms`, each held `hold_ms`), `settle/2` (a list of handle and
   verdict, `:ack`, `{:retry, delay_ms}` or `:reject`) and `close/2`, and
-  one optional callback, `empty_receive?/2` (added with the schedule's
-  `record_source_calls`): whether a call's request and answer were a
+  two optional callbacks. `extend/2` takes a list of handle and `hold_ms`
+  and hides each for that long more, counted from the call; a source that
+  implements it says `extend_hold: true` in its capabilities, and
+  `Source.capabilities/2` keeps that `true` only when `extend/2` is
+  exported (a source that declares it without one is logged). The proxy
+  then receives with a short hold and extends it while the message waits
+  and runs. `empty_receive?/2` (added with the schedule's
+  `record_source_calls`) says whether a call's request and answer were a
   receive that brought nothing, which the forward side asks before it
   records the call at the `messages` level; `Source.empty_receive?/3`
   rescues it and answers `false`, record, for a source without it. The
@@ -1078,11 +1084,11 @@ callback `Plugin.Host` declares.
   value or not at all (`Plugin.Secret.reference?/1`): the source reveals
   it itself, as written. The proxy calls a source only through `Source.of/1`,
   `reveal_keys/1`, `init/2`, `capabilities/2`, `open/3`, `receive/5`,
-  `settle/3` and `close/3`, which rescue a raise, throw or exit, check the
+  `settle/3`, `extend/3` and `close/3`, which rescue a raise, throw or exit, check the
   answer's shape and log what is wrong, answering `source_failed`: a
   message whose `check_message/1` fails is dropped, messages past `max`
   are settled `{:retry, 0}` at once, every handle given gets an answer from
-  `settle/3` (an answer entry of the wrong shape is logged and its handle
+  `settle/3` and `extend/3` (an answer entry of the wrong shape is logged and its handle
   left unsettled), and `close/3` is always `:ok`. Opts and messages must
   be plain data (`plain_data?/1`: no pid, port, reference, function or
   compiled regex). A source makes its calls with `Outbound.call/3` on

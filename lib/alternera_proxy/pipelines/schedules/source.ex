@@ -3,7 +3,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
   The proxy's side of a plugin's message source
   (`AlterneraProxy.Plugin.Provisional.Source`), for a schedule that
   consumes a queue: it finds the source by its plugin's id, checks its
-  settings for a save, and opens, receives from, settles on and closes it.
+  settings for a save, and opens, receives from, settles on, extends holds
+  on and closes it.
 
   A source runs outside any exchange. What it would otherwise get from one
   comes from here:
@@ -390,7 +391,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
   @spec settle(opened(), [{term(), Contract.verdict()}]) :: [{term(), Contract.settle_result()}]
   def settle(%{module: module, session: session, label: label}, verdicts) do
     answers = Contract.settle(module, session, verdicts)
+    log_failures(answers, label, "settle")
+    answers
+  end
 
+  defp log_failures(answers, label, what) do
     answers
     |> Enum.flat_map(fn
       {_handle, {:error, type, message}} when type != "source_failed" -> [{type, message}]
@@ -399,11 +404,22 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
     |> Enum.frequencies()
     |> Enum.each(fn {{type, message}, count} ->
       Logger.warning(
-        "[Schedules.Source] #{label} could not settle #{count} " <>
+        "[Schedules.Source] #{label} could not #{what} #{count} " <>
           "#{if count == 1, do: "message", else: "messages"}: #{type}: #{message}"
       )
     end)
+  end
 
+  @doc """
+  Hides each `{handle, hold_ms}` for its `hold_ms` more, counted from now
+  (`Provisional.Source.extend/3`): one answer per handle, in order. Only for
+  a source whose capabilities say `extend_hold`. What failed is logged as
+  `settle/2` logs it.
+  """
+  @spec extend(opened(), [{term(), pos_integer()}]) :: [{term(), Contract.settle_result()}]
+  def extend(%{module: module, session: session, label: label}, holds) do
+    answers = Contract.extend(module, session, holds)
+    log_failures(answers, label, "extend the hold of")
     answers
   end
 

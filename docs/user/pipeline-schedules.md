@@ -339,7 +339,14 @@ the source can keep a message hidden, naming both.
 
 What a larger batch costs: each message is hidden longer. If the instance
 that holds it stops without giving it back (a crash, a lost network), no
-other consumer gets the message until its hold runs out. A schedule that
+other consumer gets the message until its hold runs out.
+
+Amazon SQS keeps that cost small. When the hold above is longer than a
+minute, a message is fetched hidden for one minute only, and the instance
+renews that minute every 20 seconds while the message waits and while
+its run lasts, never past the hold worked out above. The messages of an
+instance that stops come back to the queue within a minute. Anypoint MQ
+messages are hidden for the whole hold from the start. A schedule that
 is switched off or stops normally gives its waiting messages back at once,
 and so does one whose **Messages at once** or share of the instances goes
 down, or whose **Timeout** goes up, while messages wait.
@@ -350,7 +357,8 @@ that moment, so with **Messages at once** at 1 every message takes a
 receive of its own; 10 per poll makes that one receive per ten. That
 matters where the queue bills per request, as SQS does. With many
 messages at once a blank poll already asks for many, and a batch saves
-little. Each message still adds its own delete. While the queue is idle
+little. Deletes and returns that finish together go to the queue in one
+call, up to 10 at a time. While the queue is idle
 there is no difference: an idle consumer makes one long poll at a time
 whatever the batch, waiting up to 20 seconds for a message.
 

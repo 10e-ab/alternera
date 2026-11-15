@@ -26,7 +26,12 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
       `ChangeMessageVisibilityBatch` with the delay in seconds, rounded
       up, at most 43 200; ten entries a call, each handle answered on its
       own from the batch's `Successful` and `Failed`. A handle whose hold
-      lapsed is refused by SQS, and answers `sqs_failure`.
+      lapsed is refused by SQS, and answers `sqs_failure`;
+    * extend: a hold kept alive (`extend_hold`) is a
+      `ChangeMessageVisibilityBatch` with the new hold in seconds, rounded
+      up, which SQS counts from the call. SQS caps a message's hold at
+      12 hours from its first receipt whatever is extended; the proxy never
+      asks past the hold it would have received with.
 
   A message's `id` is its `MessageId`, its `handle` its `ReceiptHandle`,
   `receive_count` its `ApproximateReceiveCount` and `sent_at` its
@@ -177,7 +182,8 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
     do: %{
       max_batch: @max_batch,
       max_wait_ms: @max_wait_s * 1000,
-      max_hold_ms: @max_visibility_s * 1000
+      max_hold_ms: @max_visibility_s * 1000,
+      extend_hold: true
     }
 
   @impl true
@@ -278,6 +284,18 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
 
     # Answered in the order asked.
     {:ok, Enum.map(verdicts, fn {handle, _verdict} -> {handle, Map.fetch!(answers, handle)} end)}
+  end
+
+  # Lengthening a hold is a change of visibility, as a retry's delay is.
+  @impl true
+  def extend(session, holds) do
+    answers =
+      holds
+      |> Enum.map(fn {handle, hold_ms} -> {handle, {:retry, hold_ms}} end)
+      |> Enum.chunk_every(@max_batch)
+      |> Enum.flat_map(&settle_batch(session, :change, &1))
+
+    {:ok, answers}
   end
 
   defp kind({_handle, :ack}), do: :delete
