@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
 
   @log "[Workbench.SchemaItem]"
 
@@ -184,6 +185,18 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       </button>
     </div>
     <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
+      <%!-- The schema's versions in a tab of their own
+         (`Workbench.SchemaHistoryItem`), as the pipeline editor's
+         History opens. --%>
+      <button
+        :if={@state.schema && AlterneraProxy.Licensing.feature_enabled?(:version_history)}
+        type="button"
+        id={@id_prefix <> "-history"}
+        data-workbench-open={SchemaHistoryItem.key(@state.tenant_id, @state.schema.id)}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
+      </button>
       <span
         :if={@dirty?}
         id={@id_prefix <> "-unsaved"}

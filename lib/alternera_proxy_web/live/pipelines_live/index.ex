@@ -52,6 +52,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.BodySteps
   alias AlterneraProxy.Pipelines.Calculations.NeedsRecompile
   alias AlterneraProxy.Pipelines.CompilationStatus
@@ -77,6 +78,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Live.Shared.TreePaths
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.Periods
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
@@ -147,6 +149,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           # A schema saved or deleted anywhere (the Workbench, the MCP
           # tools, an import) refreshes the Schemas tab.
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(tenant_id))
+          # An API definition saved or deleted anywhere refreshes the APIs tab.
+          Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ApiDefinitions.topic(tenant_id))
 
           # Live pipeline-execution updates for the Executions tab (batched via
           # StreamBuffer). handle_params activates/deactivates the stream
@@ -355,7 +359,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
     socket = track_shown_list(socket, params)
 
-    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "schedules" | "schemas" | "releases"
+    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "schedules" | "schemas" | "apis" | "releases"
     new_tab = parse_pipelines_tab(params["pipelines_tab"])
     tab_changed = new_tab != socket.assigns.active_tab
 
@@ -621,7 +625,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp not_released?(_pipeline), do: true
 
   defp parse_pipelines_tab(tab)
-       when tab in ["executions", "stores", "schedules", "schemas", "releases"],
+       when tab in ["executions", "stores", "schedules", "schemas", "apis", "releases"],
        do: tab
 
   defp parse_pipelines_tab(_tab), do: "pipelines"
@@ -2278,7 +2282,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # The list is not drawn on the Executions or Stores tab: the batch waits,
   # and handle_params applies it when the Pipelines tab is shown again.
   def handle_info(:apply_list_changes, %{assigns: %{active_tab: tab}} = socket)
-      when tab in ["executions", "stores", "schedules", "schemas", "releases"],
+      when tab in ["executions", "stores", "schedules", "schemas", "apis", "releases"],
       do: {:noreply, ListChanges.defer(socket)}
 
   def handle_info(:apply_list_changes, socket) do
@@ -2332,6 +2336,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_info({:pipeline_schemas_changed, tenant_id}, socket) do
     if tenant_id == socket.assigns.tenant_id and socket.assigns.active_tab == "schemas",
       do: send_update(SchemasTab, id: "pipelines-schemas-tab-component", reload: true)
+
+    {:noreply, socket}
+  end
+
+  # An API definition saved or deleted anywhere: the APIs tab reads its
+  # list again. The tenant is compared, as for the schema writes above.
+  def handle_info({:api_definitions_changed, tenant_id}, socket) do
+    if tenant_id == socket.assigns.tenant_id and socket.assigns.active_tab == "apis",
+      do: send_update(ApiDefinitionsTab, id: "pipelines-apis-tab-component", reload: true)
 
     {:noreply, socket}
   end
@@ -5475,7 +5488,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # The tenant's topics (see mount): the old tenant's left, when there was
   # one, and the new one's joined.
   defp switch_tenant_topics(old_tenant_id, new_tenant_id) do
-    for topic <- [&"pipelines:#{&1}", &"pipeline_tests:#{&1}", &SchemaRegistry.topic/1] do
+    for topic <- [
+          &"pipelines:#{&1}",
+          &"pipeline_tests:#{&1}",
+          &SchemaRegistry.topic/1,
+          &ApiDefinitions.topic/1
+        ] do
       if old_tenant_id,
         do: Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, topic.(old_tenant_id))
 

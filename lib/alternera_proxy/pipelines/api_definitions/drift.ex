@@ -1,0 +1,264 @@
+defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
+  @moduledoc """
+  The drift report of an API definition: per operation, which pipelines
+  handle it (`ApiDefinitions.Links`) and each fact on which the definition
+  and the endpoint pipeline disagree. Read-only: nothing here changes a
+  pipeline or the definition (the apply actions are a later step).
+
+  Two sides can be compared (`side:`):
+
+    * `:saved` (the default): the stored definition against the stored
+      (candidate) pipelines, what the editors show;
+    * `:live`: what release control serves, the active release's revision
+      of the definition (`ApiDefinitions.pinned/1`, the stored one without
+      release control or a pin) against the released pipelines
+      (`Releases.served/2`).
+
+  The facts, for an operation with an endpoint:
+
+    * `:path_params`: the operation's `in: path` names against the
+      endpoint's template variables;
+    * `:request_body`, `:responses`: the JSON schema of the request body,
+      and of each response status, against the endpoint's body contract
+      (`ApiDefinitions.Contract`); a Validate JSON that is not the contract
+      is said why;
+    * `:name`: the `operationId` against the pipeline's name, and
+      `:summary` against its description, each only when the definition
+      states one;
+    * `:security`: the scopes the operation's security requirements name
+      against the pipeline's access scopes; it can only be applied to the
+      definition (OpenAPI's any-of sets, sign-in methods per site and caller
+      conditions have no pipeline form).
+
+  A fact is `:same`, `:differs`, `:definition_only` or `:pipeline_only`.
+  Two schemas are the same when they are equal as JSON, a `registry:`
+  reference included: the report compares what each side says, not what
+  the names resolve to.
+
+  `undocumented` lists the pipelines under the definition's hosts that no
+  operation's chain reaches.
+  """
+
+  alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Links
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.SiteUpstream
+
+  @type status :: :same | :differs | :definition_only | :pipeline_only
+  @type fact :: %{
+          fact: atom(),
+          label: String.t(),
+          definition: term(),
+          pipeline: term(),
+          status: status(),
+          note: String.t() | nil,
+          to_definition_only: boolean()
+        }
+
+  @doc """
+  The report of `definition` (an `ApiDefinition`): `{:ok, report}` or
+  `{:error, message}` (logged).
+  """
+  @spec report(map(), keyword()) :: {:ok, map()} | {:error, String.t()}
+  def report(definition, opts \\ []) do
+    side = Keyword.get(opts, :side, :saved)
+    tenant_id = definition.tenant_id
+
+    with {:ok, hosts} <- hosts(definition),
+         {:ok, document, revision} <- document(definition, side),
+         {:ok, pipelines} <- pipelines(tenant_id, side) do
+      {:ok, build(definition, side, hosts, document, revision, pipelines)}
+    end
+  end
+
+  defp hosts(definition) do
+    case ApiDefinitions.hosts(definition) do
+      {:ok, hosts} -> {:ok, hosts}
+      :error -> {:error, "The hosts of its reverse site could not be read"}
+    end
+  end
+
+  defp document(definition, :saved), do: {:ok, definition.document, definition.revision}
+
+  defp document(definition, :live) do
+    with {:ok, pins} when is_map(pins) <- ApiDefinitions.pinned(definition.tenant_id),
+         {:ok, revision} <- Map.fetch(pins, definition.id),
+         {:ok, snapshot} <-
+           ApiDefinitions.revision_snapshot(definition.tenant_id, definition.id, revision) do
+      {:ok, snapshot["document"], revision}
+    else
+      {:ok, nil} -> {:ok, definition.document, definition.revision}
+      # Made after the active release: it has no released revision yet.
+      :error -> {:ok, nil, nil}
+    end
+  end
+
+  defp pipelines(tenant_id, side) do
+    case Releases.served(tenant_id, if(side == :live, do: :live, else: :saved)) do
+      {:ok, pipelines, _unreadable} -> {:ok, pipelines}
+      :error -> {:error, "The pipelines could not be read"}
+    end
+  end
+
+  defp build(definition, side, hosts, document, revision, pipelines) do
+    host = Links.request_host(hosts)
+    contracts = Map.new(pipelines, &{&1.id, Contract.of(&1)})
+    operations = if document, do: Operations.list(document), else: []
+
+    rows =
+      Enum.map(operations, fn operation ->
+        link = Links.link(operation, host, pipelines, contracts, definition.tenant_id)
+        endpoint = link.endpoint
+        facts = if endpoint, do: facts(operation, Map.fetch!(contracts, endpoint.id)), else: []
+
+        %{
+          operation: operation,
+          link: link,
+          facts: facts,
+          drift?: link.kind == :not_implemented or Enum.any?(facts, &(&1.status != :same))
+        }
+      end)
+
+    reached = for row <- rows, pipeline <- row.link.chain, into: MapSet.new(), do: pipeline.id
+
+    %{
+      side: side,
+      revision: revision,
+      released?: side == :live and not is_nil(document),
+      hosts: hosts,
+      request_host: host,
+      operations: rows,
+      undocumented:
+        Enum.filter(pipelines, fn pipeline ->
+          not MapSet.member?(reached, pipeline.id) and not Private.private?(pipeline) and
+            under?(pipeline, hosts)
+        end)
+    }
+  end
+
+  @doc "Whether `pipeline` matches a request to one of `hosts` (a `*.suffix` by a name below it)."
+  @spec under?(map(), [String.t()]) :: boolean()
+  def under?(pipeline, hosts) do
+    Enum.any?(hosts, &HostPattern.match?(pipeline.host_pattern, SiteUpstream.probe_host(&1)))
+  end
+
+  # ---- Facts --------------------------------------------------------------------
+
+  defp facts(operation, contract) do
+    [
+      path_params(operation, contract),
+      body(:request_body, "Request body", operation.request_schema, contract.request),
+      responses(operation, contract.response),
+      text_fact(:name, "Name", operation.operation_id, contract.name),
+      text_fact(:summary, "Summary", operation.summary, contract.description),
+      security(operation, contract)
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp fact(fact, label, definition, pipeline, opts \\ []) do
+    %{
+      fact: fact,
+      label: label,
+      definition: definition,
+      pipeline: pipeline,
+      status: Keyword.get_lazy(opts, :status, fn -> status(definition, pipeline) end),
+      note: Keyword.get(opts, :note),
+      to_definition_only: Keyword.get(opts, :to_definition_only, false)
+    }
+  end
+
+  defp status(nil, nil), do: :same
+  defp status(_definition, nil), do: :definition_only
+  defp status(nil, _pipeline), do: :pipeline_only
+  defp status(same, same), do: :same
+  defp status(_definition, _pipeline), do: :differs
+
+  defp path_params(_operation, %{template: nil}), do: nil
+
+  defp path_params(operation, contract),
+    do: fact(:path_params, "Path parameters", operation.path_params, contract.path_params)
+
+  defp body(key, label, schema, side) do
+    case side do
+      {:contract, %{"by_status" => _}} ->
+        fact(key, label, schema, nil,
+          note: "the pipeline's Validate JSON checks the response, not this"
+        )
+
+      {:contract, contract} ->
+        fact(key, label, schema, contract)
+
+      {:not_contract, reason} ->
+        fact(key, label, schema, nil, note: "a Validate JSON is there, but #{reason}")
+
+      :none ->
+        if schema, do: fact(key, label, schema, nil), else: nil
+    end
+  end
+
+  defp responses(operation, side) do
+    defined = for {status, %{} = schema} <- operation.responses, into: %{}, do: {status, schema}
+
+    case side do
+      {:contract, %{"by_status" => by_status}} ->
+        fact(:responses, "Responses", empty_nil(defined), empty_nil(by_status))
+
+      {:contract, schema} ->
+        fact(:responses, "Responses", empty_nil(defined), %{"default" => schema},
+          note: "the pipeline checks every status against one schema"
+        )
+
+      {:not_contract, reason} ->
+        fact(:responses, "Responses", empty_nil(defined), nil,
+          note: "a Validate JSON is there, but #{reason}"
+        )
+
+      :none ->
+        if defined != %{}, do: fact(:responses, "Responses", defined, nil), else: nil
+    end
+  end
+
+  defp empty_nil(map) when map == %{}, do: nil
+  defp empty_nil(map), do: map
+
+  # Only what the definition states is compared: a pipeline always has a
+  # name, and a definition need not give one.
+  defp text_fact(_key, _label, nil, _pipeline), do: nil
+
+  defp text_fact(key, label, definition, pipeline),
+    do: fact(key, label, definition, blank_nil(pipeline))
+
+  defp blank_nil(text) when is_binary(text), do: if(String.trim(text) == "", do: nil, else: text)
+  defp blank_nil(_text), do: nil
+
+  defp security(operation, contract) do
+    defined =
+      case operation.security do
+        nil -> nil
+        requirements -> requirements |> Enum.flat_map(&scopes/1) |> Enum.uniq() |> Enum.sort()
+      end
+
+    scopes = contract.access_scopes |> Enum.uniq() |> Enum.sort()
+
+    if is_nil(defined) and scopes == [] do
+      nil
+    else
+      fact(:security, "Scopes", defined, if(scopes == [], do: nil, else: scopes),
+        to_definition_only: true,
+        note:
+          "OpenAPI security is any-of over sets; a pipeline's access scopes are all required. " <>
+            "This is applied to the definition only."
+      )
+    end
+  end
+
+  defp scopes(%{} = requirement),
+    do: requirement |> Map.values() |> Enum.flat_map(&List.wrap/1) |> Enum.filter(&is_binary/1)
+
+  defp scopes(_requirement), do: []
+end

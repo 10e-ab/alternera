@@ -40,7 +40,12 @@ defmodule AlterneraProxyWeb.Workbench do
   pipeline schedule's editor, `"pipeline-schedule:<tenant id>:<schedule id>"`
   or `"pipeline-schedule:<tenant id>:new"` (`Workbench.ScheduleItem`), and
   a stored JSON Schema's editor, `"schema:<tenant id>:<schema id>"` or
-  `"schema:<tenant id>:new"` (`Workbench.SchemaItem`).
+  `"schema:<tenant id>:new"` (`Workbench.SchemaItem`), and its history,
+  `"schema-history:<tenant id>:<schema id>"` (`Workbench.SchemaHistoryItem`),
+  an API definition, `"api-definition:<tenant id>:<definition id>"`
+  (`Workbench.ApiDefinitionItem`), and its history,
+  `"api-definition-history:<tenant id>:<definition id>"`
+  (`Workbench.ApiDefinitionHistoryItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -61,6 +66,8 @@ defmodule AlterneraProxyWeb.Workbench do
 
   require Logger
 
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.ExchangeItem
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.PipelineExecutionsItem
@@ -72,6 +79,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.ReverseSiteItem
   alias AlterneraProxyWeb.Workbench.ScheduleItem
+  alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.Workbench.TestExecutionItem
@@ -169,7 +177,8 @@ defmodule AlterneraProxyWeb.Workbench do
   With `tenant: :key` the Workbench keeps its tenant: for an item whose key
   names its own tenant (`Workbench.ProxyUserItem`,
   `Workbench.ReverseSiteItem`, `Workbench.ScheduleItem`,
-  `Workbench.SchemaItem`), opened from a page that
+  `Workbench.SchemaItem`, `Workbench.SchemaHistoryItem`,
+  `Workbench.ApiDefinitionItem`, `Workbench.ApiDefinitionHistoryItem`), opened from a page that
   shows a tenant other than the Workbench's (the tenant admin pages).
   """
   @spec open(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: :ok | {:error, :not_running}
@@ -286,7 +295,10 @@ defmodule AlterneraProxyWeb.Workbench do
           ProxyUserItem,
           ReverseSiteItem,
           ScheduleItem,
-          SchemaItem
+          SchemaItem,
+          SchemaHistoryItem,
+          ApiDefinitionItem,
+          ApiDefinitionHistoryItem
         ],
         &{&1.type(), &1}
       )

@@ -6461,6 +6461,89 @@ the reason, never the value, since an input may be a body or a secret.
 `SchemaRegistry.UsedBy` counts a parameter's reference as a use, so it
 holds a delete as a step's does.
 
+[[api-definitions]]
+==== API definitions
+
+`Pipelines.ApiDefinition` (table `api_definitions`) is an OpenAPI 3.1
+document a tenant keeps for an API it runs through the proxy: `name` and
+`namespace` (each unique in the tenant, the namespace a registry name),
+`description`, `labels`, the hosts it covers and the `document`. Nothing
+on the request path reads it: it is compared with the pipelines, never
+applied to them. The hosts are either a reverse site's
+(`reverse_site_id`, the site's hostnames as they are now,
+`SiteUpstream.site_hostnames/3`, nilified when the site is deleted) or a
+list of exact hosts and `*.suffix` patterns, at most 50, never both
+(`ApiDefinitions.Validate`, which also holds the document to `openapi`
+3.1.x with `info.title`, `info.version` and a `paths` object, at most
+2,097,152 bytes as JSON, every `registry:` reference naming a stored
+schema).
+
+`ApiDefinitions.Import.run/4` reads an OpenAPI 3.0 or 3.1 file (JSON, else
+YAML, at most 4,194,304 bytes), converts 3.0 to 3.1 in its schema objects
+(`nullable`, boolean `exclusiveMinimum`/`exclusiveMaximum`, `example`;
+`ApiDefinitions.OpenApi.to_31/1`) and moves `components.schemas` into the
+registry under the namespace, rewriting `#/components/schemas/X` to
+`registry:<namespace>/X` (`OpenApi.split/2`). In one transaction it
+creates or updates each schema whose body differs, lending the batch's
+bodies to the save check (`lent_schemas` in the changeset context,
+read by `SchemaRegistry.Validate`) so schemas that refer to each other
+save in any order, then creates the definition or replaces its document.
+A re-import never deletes: a schema under the namespace that the file no
+longer has is kept and returned as `dropped`. `OpenApi.merge/3` writes
+the stored document out whole again, the referenced schemas back under
+`components.schemas`. `SchemaRegistry.UsedBy` counts a definition's
+reference as a use (kind `:definition`), so it holds a schema's delete.
+
+A save is locked as a schema's is (`LockedSave` with
+`versioned: [:document, :hosts, :reverse_site_id, :namespace]`): one of
+those changing counts a revision, a name, description or label change
+keeps it, and `expected_updated_at` refuses a stale editor's save. Every
+save and the delete are kept in `api_definitions_versions` (snapshots),
+and each save records in `schema_revisions` the revision of every
+registry schema the document reaches, transitively
+(`ApiDefinitions.record_schema_revisions/2`). `Changes.ApplyRelease` pins
+every definition's revision in `PipelineRelease.pinned_definitions`
+(`ApiDefinitions.current_revisions/1`, or a rollback's release's pins),
+as it pins schemas; `ApiDefinitions.pinned/1` reads the active release's,
+and `revision_snapshot/3` the pinned revision's row from the versions.
+A write broadcasts `{:api_definitions_changed, tenant_id}` on
+`ApiDefinitions.topic/1` (`ApiDefinitions.saved/1`); no pipeline cache is
+cleared, since none reads a definition.
+
+The drift report (`ApiDefinitions.Drift.report/2`) compares a definition
+with the pipelines, `side: :saved` (the stored definition and the stored
+pipelines) or `:live` (the pinned revision and `Releases.served(tenant,
+:live)`). Per operation (`ApiDefinitions.Operations.list/1`, local `#/`
+references followed), `ApiDefinitions.Links.link/5` runs
+`Matcher.matches?/2` over the pipelines in evaluation order on a made-up
+request: the definition's first exact host (else a name under its first
+suffix, `SiteUpstream.probe_host/1`), the method, the path with each
+`{name}` as `sample`, no headers, query or body, from `127.0.0.1`. The
+chain is every pipeline that matches, up to the first whose pivot is not
+a Continue; its last is the endpoint. The link is `:one_to_one` when the
+endpoint has one method condition naming that method, a `template` path
+condition of the same shape and no other enabled condition, `:covered`
+otherwise (with the reasons), and `:not_implemented` with no chain.
+`ApiDefinitions.Contract.of/1` reads what the endpoint states: its
+template's names, its name and description, its access scopes, and each
+side's body contract, the first enabled top-level Validate JSON of Before
+(or of an answering Implementation) and of After that fails on a mismatch
+and comes before any step that changes the body (Transform, Set, Script,
+Map); one that does not count is reported with why. The facts compared
+are the path parameters, the request body, the responses, the name and
+summary (only when the definition states them) and the scopes, each
+`:same`, `:differs`, `:definition_only` or `:pipeline_only`, schemas
+equal as JSON (a `registry:` reference is compared as written).
+`undocumented` lists the pipelines under the hosts (`Drift.under?/2`, not
+private) that no chain reaches. `ApiDefinitions.Generate.document/4`
+writes a document the other way, an operation per method of every
+pipeline with a method condition and a template, its facts from that
+operation's endpoint. `ApiDefinitions.PipelineSeed` builds the unsaved
+pipeline the editor opens for a not-implemented operation
+(`from_operation`): the host, method and template conditions, the
+`operationId` as its name and the default Implementation for where the
+host comes in.
+
 [[body-transformations]]
 === Body transformations
 

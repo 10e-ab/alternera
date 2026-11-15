@@ -1235,6 +1235,41 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a stored JSON Schema nothing refers to."
     end
 
+    tool :list_api_definitions, AlterneraProxy.Mcp.ApiDefinitionTools, :list_api_definitions do
+      description "List the tenant's API definitions (OpenAPI 3.1 documents)."
+    end
+
+    tool :get_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :get_api_definition do
+      description "Read one API definition by name, with its OpenAPI document."
+    end
+
+    tool :save_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :save_api_definition do
+      description "Create or change an API definition: an OpenAPI 3.1 document over hosts or a reverse site."
+    end
+
+    tool :import_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :import_api_definition do
+      description """
+      Import an OpenAPI 3.0 or 3.1 file as an API definition; its
+      components.schemas become registry schemas.
+      """
+    end
+
+    tool :generate_api_definition,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :generate_api_definition do
+      description "Write an OpenAPI 3.1 document from the pipelines under some hosts, without saving it."
+    end
+
+    tool :get_api_definition_drift,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :get_api_definition_drift do
+      description "Compare an API definition with the pipelines that handle its operations."
+    end
+
+    tool :delete_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :delete_api_definition do
+      description "Delete an API definition; its registry schemas are kept."
+    end
+
     tool :list_usage_plans, AlterneraProxy.Mcp.UsagePlanTools, :list_usage_plans do
       description "List the tenant's usage plans: the rate and quota each lets one caller send."
     end
@@ -2180,12 +2215,22 @@ defmodule AlterneraProxy.Mcp do
       description "List version history for a pipeline."
     end
 
+    tool :list_schema_versions, AlterneraProxy.Mcp.VersionTools, :list_schema_versions do
+      description "List version history for a registry schema: each save with its revision, when and by whom."
+    end
+
+    tool :list_api_definition_versions,
+         AlterneraProxy.Mcp.VersionTools,
+         :list_api_definition_versions do
+      description "List version history for an API definition: each save with its revision, when and by whom."
+    end
+
     tool :list_settings_versions, AlterneraProxy.Mcp.VersionTools, :list_settings_versions do
       description "List version history for the current tenant's settings."
     end
 
     tool :compare_versions, AlterneraProxy.Mcp.VersionTools, :compare_versions do
-      description "Compare two version records and return their diff. Use resource_type: test, pipeline, or settings."
+      description "Compare two version records and return their diff; resource_type names their kind."
     end
 
     tool :export_test, AlterneraProxy.Mcp.VersionTools, :export_test do
@@ -2283,6 +2328,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.AdminTools
     resource AlterneraProxy.Mcp.UsagePlanTools
     resource AlterneraProxy.Mcp.SchemaTools
+    resource AlterneraProxy.Mcp.ApiDefinitionTools
     resource AlterneraProxy.Mcp.ScheduleTools
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools

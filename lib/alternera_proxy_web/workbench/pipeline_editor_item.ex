@@ -103,7 +103,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
   # exchange (`exchange`) and choice (`preview`), and a step to bring into
   # view (`step`). And what a new pipeline's may carry: its seed.
   @edit_params ["exchange", "preview", "step"]
-  @seed_params ["from_exchange"]
+  @seed_params ["from_exchange", "from_operation"]
 
   @preview_choices ["opened", "source", "last"]
 
@@ -118,7 +118,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
 
   @doc """
   The key that opens a new pipeline seeded as `params` say
-  (`"from_exchange"`; anything else is left out).
+  (`"from_exchange"`, or `"from_operation"`, an API definition's operation
+  as `ApiDefinitions.PipelineSeed.seed_value/2` writes it; anything else
+  is left out).
   """
   @spec new_key(map()) :: String.t()
   def new_key(params), do: "pipeline:new" <> query(take(params, @seed_params))

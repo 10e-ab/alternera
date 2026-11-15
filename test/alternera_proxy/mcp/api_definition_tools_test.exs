@@ -1,0 +1,152 @@
+defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
+  @moduledoc "The MCP tools of API definitions (`Mcp.ApiDefinitionTools`)."
+
+  use AlterneraProxy.DataCase, async: true
+
+  alias AlterneraProxy.Mcp.ApiDefinitionTools
+  alias AlterneraProxy.Mcp.VersionTools
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.TestHelpers
+
+  @host "shop.example.com"
+
+  @openapi_30 """
+  openapi: 3.0.3
+  info: {title: Shop, version: "1"}
+  paths:
+    /orders/{id}:
+      get:
+        operationId: Get order
+        parameters:
+          - {name: id, in: path, required: true, schema: {type: string}}
+        responses:
+          "200":
+            description: ok
+            content:
+              application/json:
+                schema: {$ref: "#/components/schemas/Order"}
+  components:
+    schemas:
+      Order:
+        type: object
+        properties:
+          note: {type: string, nullable: true}
+  """
+
+  setup do
+    tenant = TestHelpers.create_tenant()
+    {:ok, tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
+  end
+
+  defp run(module \\ ApiDefinitionTools, action, args, ctx) do
+    module
+    |> Ash.ActionInput.for_action(action, args, actor: ctx.actor, tenant: ctx.tenant.id)
+    |> Ash.run_action()
+  end
+
+  test "an OpenAPI 3.0 file is imported, listed, read whole, re-imported and deleted", ctx do
+    assert {:ok, imported} =
+             run(
+               :import_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], text: @openapi_30},
+               ctx
+             )
+
+    assert imported.openapi_version == "3.0"
+    assert imported.schemas_created == ["shop/Order"]
+    assert imported.api_definition.operations == 1
+
+    assert {:ok, %{count: 1, api_definitions: [%{name: "Shop", hosts: [@host]}]}} =
+             run(:list_api_definitions, %{}, ctx)
+
+    assert {:ok, %{document: stored}} = run(:get_api_definition, %{name: "Shop"}, ctx)
+    refute Map.has_key?(stored, "components")
+
+    assert {:ok, %{document: whole, missing_schemas: []}} =
+             run(:get_api_definition, %{name: "Shop", whole: true}, ctx)
+
+    assert whole["components"]["schemas"]["Order"]["properties"]["note"]["type"] ==
+             ["string", "null"]
+
+    # The re-import no longer has Order: it is kept and named.
+    without = String.replace(@openapi_30, ~r/components:.*\z/s, "")
+    without = String.replace(without, ~s({$ref: "#/components/schemas/Order"}), "{type: object}")
+
+    assert {:ok, %{schemas_no_longer_in_file: ["shop/Order"]}} =
+             run(:import_api_definition, %{name: "Shop", text: without}, ctx)
+
+    assert {:ok, %{deleted: true}} = run(:delete_api_definition, %{name: "Shop"}, ctx)
+    assert {:error, error} = run(:get_api_definition, %{name: "Shop"}, ctx)
+    assert Exception.message(error) =~ "No API definition named"
+  end
+
+  test "a refused import says why and saves nothing", ctx do
+    assert {:error, error} =
+             run(
+               :import_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], text: "openapi: 2.0"},
+               ctx
+             )
+
+    assert Exception.message(error) =~ "not OpenAPI 3.0 or 3.1"
+    assert {:ok, %{count: 0}} = run(:list_api_definitions, %{}, ctx)
+  end
+
+  test "generate, save, drift and versions", ctx do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: ctx.tenant.id,
+        name: "Get order",
+        host_pattern: @host,
+        priority: 100,
+        conditions: [
+          %{"type" => "method", "operator" => "equals", "value" => "GET"},
+          %{"type" => "path", "operator" => "template", "pattern" => "/orders/{id}"}
+        ],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
+      },
+      tenant: ctx.tenant.id,
+      authorize?: false
+    )
+    |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+    assert {:ok, %{document: document, skipped: []}} =
+             run(:generate_api_definition, %{title: "Shop", hosts: [@host]}, ctx)
+
+    assert document["paths"]["/orders/{id}"]["get"]["operationId"] == "Get order"
+
+    assert {:ok, %{created: true, id: id, revision: 1}} =
+             run(
+               :save_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], document: document},
+               ctx
+             )
+
+    assert {:ok, %{operations: [operation], undocumented: []}} =
+             run(:get_api_definition_drift, %{name: "Shop"}, ctx)
+
+    assert operation.operation == "GET /orders/{id}"
+    assert operation.link == :one_to_one
+    refute operation.drift
+
+    changed = put_in(document, ["info", "version"], "2")
+
+    assert {:ok, %{created: false, revision: 2}} =
+             run(:save_api_definition, %{name: "Shop", document: changed}, ctx)
+
+    assert {:ok, %{count: 2, versions: [newer, older]}} =
+             run(VersionTools, :list_api_definition_versions, %{api_definition_id: id}, ctx)
+
+    assert {:ok, %{changed: diff}} =
+             run(
+               VersionTools,
+               :compare_versions,
+               %{version_a_id: older.id, version_b_id: newer.id, resource_type: "api_definition"},
+               ctx
+             )
+
+    assert inspect(diff) =~ "document"
+  end
+end

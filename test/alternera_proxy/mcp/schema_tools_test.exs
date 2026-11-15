@@ -4,6 +4,7 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Mcp.SchemaTools
+  alias AlterneraProxy.Mcp.VersionTools
   alias AlterneraProxy.TestHelpers
 
   setup do
@@ -66,5 +67,35 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
     assert {:ok, %{used_by: ["schema Order"]}} = run(:get_schema, %{name: "Line"}, ctx)
     assert {:error, error} = run(:delete_schema, %{name: "Line"}, ctx)
     assert Exception.message(error) =~ "in use by schema Order"
+  end
+
+  test "a schema's versions are listed and compared", ctx do
+    {:ok, %{id: id}} =
+      run(:save_schema, %{name: "Order", body: %{"type" => "object"}}, ctx)
+
+    {:ok, _} = run(:save_schema, %{name: "Order", body: %{"type" => "array"}}, ctx)
+
+    assert {:ok, %{count: 2, versions: [newer, older]}} =
+             VersionTools
+             |> Ash.ActionInput.for_action(:list_schema_versions, %{schema_id: id},
+               actor: ctx.actor,
+               tenant: ctx.tenant.id
+             )
+             |> Ash.run_action()
+
+    assert newer.changes["body"] == %{"type" => "array"}
+    assert older.changes["body"] == %{"type" => "object"}
+
+    assert {:ok, %{changed: diff}} =
+             VersionTools
+             |> Ash.ActionInput.for_action(
+               :compare_versions,
+               %{version_a_id: older.id, version_b_id: newer.id, resource_type: "schema"},
+               actor: ctx.actor,
+               tenant: ctx.tenant.id
+             )
+             |> Ash.run_action()
+
+    assert inspect(diff) =~ "body"
   end
 end

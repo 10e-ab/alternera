@@ -90,7 +90,14 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert [%{"resource_type" => "schema", "name" => "orders/Order"}] = contents.schemas
 
     assert contents.meta["resource_counts"] ==
-             %{"tests" => 1, "pipelines" => 1, "recipes" => 1, "schemas" => 1, "settings" => 1}
+             %{
+               "tests" => 1,
+               "pipelines" => 1,
+               "recipes" => 1,
+               "schemas" => 1,
+               "api_definitions" => 0,
+               "settings" => 1
+             }
   end
 
   test "the tests export carries no settings", %{conn: conn, tenant: tenant} do
@@ -102,7 +109,14 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert contents.recipes == []
 
     assert contents.meta["resource_counts"] ==
-             %{"tests" => 1, "pipelines" => 0, "recipes" => 0, "schemas" => 0, "settings" => 0}
+             %{
+               "tests" => 1,
+               "pipelines" => 0,
+               "recipes" => 0,
+               "schemas" => 0,
+               "api_definitions" => 0,
+               "settings" => 0
+             }
   end
 
   test "the pipelines export carries no settings", %{conn: conn, tenant: tenant} do
@@ -114,6 +128,13 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert contents.recipes == []
 
     assert contents.meta["resource_counts"] ==
-             %{"tests" => 0, "pipelines" => 1, "recipes" => 0, "schemas" => 0, "settings" => 0}
+             %{
+               "tests" => 0,
+               "pipelines" => 1,
+               "recipes" => 0,
+               "schemas" => 0,
+               "api_definitions" => 0,
+               "settings" => 0
+             }
   end
 end

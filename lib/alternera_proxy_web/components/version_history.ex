@@ -24,6 +24,11 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
   before it, as one tracked as changes only does; restoring a version
   writes the whole state it holds.
 
+  `restore_details` (optional) is a function of a version that renders
+  what its Restore should be read with, drawn above the button in the
+  version's changes: an API definition's history lists there the schemas
+  that differ from the version (`Workbench.ApiDefinitionHistoryItem`).
+
   `can_restore` (default `true`) is whether the viewer may write the resource.
   With `false` the Restore button is not rendered and a `restore_version`
   event is refused: the parent gets `{:version_restore_refused, resource_id}`
@@ -63,6 +68,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
       socket
       |> assign(assigns)
       |> assign_new(:can_restore, fn -> true end)
+      |> assign_new(:restore_details, fn -> nil end)
       |> assign_masking_scope()
       |> focus_version(assigns[:focus_version])
 
@@ -265,6 +271,13 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
                     </span>
                   </div>
                 </div>
+
+                <%!-- What the parent shows before a restore (`restore_details`) --%>
+                <%= if @restore_details && version.version_action_type != :destroy do %>
+                  <div class="mt-3 pt-3 border-t border-gray-200 dark:border-gray-700">
+                    {@restore_details.(version)}
+                  </div>
+                <% end %>
 
                 <%!-- Restore button --%>
                 <%= if @can_restore and version.version_action_type != :destroy do %>
@@ -471,6 +484,22 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
   # A pipeline's revision names a save; the restore is a save of its own
   # and takes the next one (`Pipelines.Changes.BumpRevision`).
   defp restore_skips?(AlterneraProxy.Pipelines.Pipeline, "revision"), do: true
+  # A schema's name and format cannot change (its `:update` takes neither),
+  # and its revision is the restore's own (`SchemaRegistry.LockedSave`).
+  defp restore_skips?(AlterneraProxy.Pipelines.Schema, key)
+       when key in ["name", "format", "revision"],
+       do: true
+
+  # Restoring an API definition's version restores its document only (a
+  # decision): its name, description and labels are the definition's
+  # settings, its hosts or site and namespace say where it applies (a site
+  # since deleted, or a namespace another definition took, would refuse the
+  # whole restore), and its revision and schema revisions are the save's own
+  # (`SchemaRegistry.LockedSave`, `ApiDefinitions.record_schema_revisions/2`).
+  # The schemas that differ are restored one by one
+  # (`Workbench.ApiDefinitionHistoryItem`).
+  defp restore_skips?(AlterneraProxy.Pipelines.ApiDefinition, key), do: key != "document"
+
   defp restore_skips?(_resource_module, _key), do: false
 
   defp apply_restore(socket, changes) do

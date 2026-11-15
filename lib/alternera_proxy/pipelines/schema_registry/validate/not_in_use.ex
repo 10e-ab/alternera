@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse do
   @moduledoc """
-  Refuses deleting a registry schema that a stored step or another stored
-  schema refers to (`SchemaRegistry.UsedBy`), naming the first few.
+  Refuses deleting a registry schema that a stored step, another stored
+  schema or an API definition refers to (`SchemaRegistry.UsedBy`), naming the first few.
   """
 
   use Ash.Resource.Validation
@@ -41,6 +41,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse do
 
         %{kind: :schema, name: name} ->
           "schema #{name}"
+
+        %{kind: :definition, definition_name: name} ->
+          "API definition #{name}"
       end)
 
     case length(uses) - @shown do

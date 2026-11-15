@@ -86,6 +86,11 @@ before the last `/` is a namespace, so two sets of definitions that both
 have an `Error` keep them apart as `orders/Error` and `billing/Error`. A
 name is unique in its tenant.
 
+An [API definition](api-definitions.md) keeps the schemas of its OpenAPI
+document under its own namespace: importing a file with an `Order`
+component into a definition whose namespace is `orders` stores the schema
+`orders/Order`, and the definition shows in the schema's **Used by**.
+
 ## Referring to a schema from a step
 
 A Validate JSON step refers to a stored schema with a `$ref` whose value
@@ -152,6 +157,16 @@ schemas, directly and through each other.
 A schema's revision counts the saves that changed its body, from 1. A
 save that changes only the description keeps the revision. Every save is
 kept, with who made it.
+
+**History**, on a schema's row in the list and in the footer of its
+Workbench tab, opens the schema's saves in a Workbench tab of their own,
+newest first, each with who made it and what it changed since the save
+before. Tick two saves and press **Compare Selected** to see what differs
+between them. Tenant admins can **Restore** a save: its body, description
+and labels become the schema's again, as a save of their own, so the
+restore is in the history too and a changed body takes the next revision.
+The name stays. Everyone else sees the history without Restore. History
+needs the Workbench and version history.
 
 A saved body reaches the steps that refer to it on their next request.
 With [release control](pipelines.md#releases) on, live traffic reads the

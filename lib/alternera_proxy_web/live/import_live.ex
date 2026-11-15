@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:include_settings, true)
       |> assign(:include_recipes, true)
       |> assign(:include_schemas, true)
+      |> assign(:include_api_definitions, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -111,6 +112,10 @@ defmodule AlterneraProxyWeb.ImportLive do
     |> assign(:include_pipelines, can_import_pipelines and socket.assigns.include_pipelines)
     |> assign(:include_recipes, can_import_pipelines and socket.assigns.include_recipes)
     |> assign(:include_schemas, can_import_pipelines and socket.assigns.include_schemas)
+    |> assign(
+      :include_api_definitions,
+      can_import_pipelines and socket.assigns.include_api_definitions
+    )
   end
 
   defp refuse_pipeline_import(socket, event, access) do
@@ -122,6 +127,7 @@ defmodule AlterneraProxyWeb.ImportLive do
     |> assign(:include_pipelines, false)
     |> assign(:include_recipes, false)
     |> assign(:include_schemas, false)
+    |> assign(:include_api_definitions, false)
     |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
   end
 
@@ -329,21 +335,25 @@ defmodule AlterneraProxyWeb.ImportLive do
             <%!-- Summary --%>
             <% recipe_summary = Map.get(@preview.summary, :recipes, %{}) %>
             <% schema_summary = Map.get(@preview.summary, :schemas, %{}) %>
+            <% definition_summary = Map.get(@preview.summary, :api_definitions, %{}) %>
             <% total_create =
               Map.get(@preview.summary.tests, :create, 0) +
                 Map.get(@preview.summary.pipelines, :create, 0) +
                 Map.get(recipe_summary, :create, 0) +
-                Map.get(schema_summary, :create, 0) %>
+                Map.get(schema_summary, :create, 0) +
+                Map.get(definition_summary, :create, 0) %>
             <% total_update =
               Map.get(@preview.summary.tests, :update, 0) +
                 Map.get(@preview.summary.pipelines, :update, 0) +
                 Map.get(recipe_summary, :replace, 0) +
-                Map.get(schema_summary, :update, 0) %>
+                Map.get(schema_summary, :update, 0) +
+                Map.get(definition_summary, :update, 0) %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) +
                 Map.get(@preview.summary.pipelines, :skip, 0) +
                 Map.get(recipe_summary, :skip, 0) +
-                Map.get(schema_summary, :skip, 0) %>
+                Map.get(schema_summary, :skip, 0) +
+                Map.get(definition_summary, :skip, 0) %>
             <%!-- The settings the import changes, those left out not
                   counted; listed under the tiles. --%>
             <% total_settings = settings_count(@preview, @settings_left_out) %>
@@ -433,7 +443,15 @@ defmodule AlterneraProxyWeb.ImportLive do
                 (@preview[:settings_changes] || []) != [] %>
             <% has_recipes = recipe_summary |> Map.values() |> Enum.sum() > 0 %>
             <% has_schemas = schema_summary |> Map.values() |> Enum.sum() > 0 %>
-            <%= if Enum.any?([has_tests, has_pipelines, has_settings, has_recipes, has_schemas]) do %>
+            <% has_definitions = definition_summary |> Map.values() |> Enum.sum() > 0 %>
+            <%= if Enum.any?([
+                     has_tests,
+                     has_pipelines,
+                     has_settings,
+                     has_recipes,
+                     has_schemas,
+                     has_definitions
+                   ]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label
@@ -584,6 +602,34 @@ defmodule AlterneraProxyWeb.ImportLive do
                     (needs the tenant admin role)
                   </span>
                 </label>
+                <%!-- Written after the schemas their documents refer to. --%>
+                <label
+                  :if={has_definitions}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_pipelines,
+                      do: "cursor-pointer",
+                      else: "cursor-not-allowed opacity-60"
+                    )
+                  ]}
+                  title={
+                    if(@can_import_pipelines,
+                      do: nil,
+                      else: "Importing API definitions needs the tenant admin role"
+                    )
+                  }
+                >
+                  <input
+                    id="import-include-api-definitions"
+                    type="checkbox"
+                    checked={@include_api_definitions}
+                    disabled={not @can_import_pipelines}
+                    phx-click="toggle_include"
+                    phx-value-group="api_definitions"
+                    class="alternera-check"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">API definitions</span>
+                </label>
               </div>
             <% end %>
 
@@ -616,6 +662,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                   "test" -> false
                   "recipe" -> false
                   "schema" -> @include_schemas
+                  "api_definition" -> @include_api_definitions
                   "pipeline" -> @include_pipelines and is_nil(@pipeline_pick)
                   _ -> true
                 end
@@ -924,6 +971,34 @@ defmodule AlterneraProxyWeb.ImportLive do
                   <li :for={error <- Map.get(schema_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
+              <% definition_results = @results[:api_definitions] || %{} %>
+              <div
+                :if={
+                  Enum.any?([:created, :updated, :unchanged, :skipped, :failed], fn key ->
+                    Map.get(definition_results, key, 0) > 0
+                  end)
+                }
+                id="import-results-api-definitions"
+                class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4"
+              >
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  API definitions
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created: {Map.get(definition_results, :created, 0)}</p>
+                  <p>Updated: {Map.get(definition_results, :updated, 0)}</p>
+                  <p>Unchanged: {Map.get(definition_results, :unchanged, 0)}</p>
+                  <p>Skipped: {Map.get(definition_results, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(definition_results, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(definition_results, :errors, []) != []}
+                  id="import-results-api-definitions-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(definition_results, :errors, [])}>{error}</li>
+                </ul>
+              </div>
               <%!-- Only a file whose pipelines carry schedules writes any. --%>
               <div
                 :if={schedule_results = @results[:schedules]}
@@ -1167,6 +1242,19 @@ defmodule AlterneraProxyWeb.ImportLive do
     end
   end
 
+  def handle_event("toggle_include", %{"group" => "api_definitions"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    case PipelineWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply,
+         assign(socket, :include_api_definitions, !socket.assigns.include_api_definitions)}
+
+      access ->
+        {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
+    end
+  end
+
   def handle_event("toggle_include", %{"group" => "schemas"}, socket) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
@@ -1282,9 +1370,7 @@ defmodule AlterneraProxyWeb.ImportLive do
     # refusal unticks Pipelines (and Recipes, the same role) or Tests, so
     # applying once more imports the rest.
     pipeline_access =
-      if socket.assigns.include_pipelines or socket.assigns.include_recipes or
-           socket.assigns.include_schemas,
-         do: PipelineWriteAccess.check(user, tenant_id)
+      if pipeline_role_needed?(socket.assigns), do: PipelineWriteAccess.check(user, tenant_id)
 
     test_access = if socket.assigns.include_tests, do: TestWriteAccess.check(user, tenant_id)
 
@@ -1311,6 +1397,12 @@ defmodule AlterneraProxyWeb.ImportLive do
     end
   end
 
+  # The groups whose write needs the pipelines' tenant admin role.
+  defp pipeline_role_needed?(assigns) do
+    assigns.include_pipelines or assigns.include_recipes or assigns.include_schemas or
+      assigns.include_api_definitions
+  end
+
   defp apply_import(socket, variables) do
     tenant_id = socket.assigns.import_tenant_id
     data = socket.assigns[:import_data]
@@ -1321,7 +1413,8 @@ defmodule AlterneraProxyWeb.ImportLive do
       include_pipelines: socket.assigns.include_pipelines,
       include_settings: socket.assigns.include_settings,
       include_recipes: socket.assigns.include_recipes,
-      include_schemas: socket.assigns.include_schemas
+      include_schemas: socket.assigns.include_schemas,
+      include_api_definitions: socket.assigns.include_api_definitions
     ]
 
     opts = opts ++ pick_opts(socket.assigns)

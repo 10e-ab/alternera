@@ -1,0 +1,154 @@
+defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
+  @moduledoc """
+  The save check of an `ApiDefinition`:
+
+    * a name and a namespace, the namespace a registry name
+      (`SchemaRegistry.Closure.valid_name?/1`: `orders`, `shop/orders`);
+    * labels as a schema's (`SchemaRegistry.Validate.check_labels/1`);
+    * either a reverse site or a list of hosts, not both, each host exact
+      or `*.suffix` (`HostPattern.validate_match_host/1`, which also takes
+      the any-host `*`; a definition refuses it), at most
+      `ApiDefinition.max_hosts/0`, none twice;
+    * a document that is an OpenAPI 3.1 object (`openapi` 3.1.x, `info`
+      with a `title` and a `version`, `paths` an object if present), within
+      `ApiDefinition.max_document_bytes/0` as JSON, whose `registry:`
+      references all name schemas of the tenant. A 3.0 document is
+      converted on import (`ApiDefinitions.OpenApi`), not here.
+  """
+
+  use Ash.Resource.Validation
+
+  alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Validate, as: SchemaValidate
+
+  @impl true
+  def validate(changeset, _opts, _context) do
+    get = &Ash.Changeset.get_attribute(changeset, &1)
+
+    with :ok <- name(get.(:name)),
+         :ok <- namespace(get.(:namespace)),
+         :ok <- SchemaValidate.check_labels(get.(:labels)),
+         :ok <- hosts(get.(:reverse_site_id), get.(:hosts) || []),
+         :ok <- document(get.(:document)) do
+      references(get.(:tenant_id), get.(:document))
+    end
+  end
+
+  defp name(name) when is_binary(name) do
+    if String.trim(name) == "",
+      do: {:error, field: :name, message: "is required"},
+      else: :ok
+  end
+
+  defp name(_name), do: {:error, field: :name, message: "is required"}
+
+  defp namespace(namespace) do
+    if Closure.valid_name?(namespace),
+      do: :ok,
+      else:
+        {:error,
+         field: :namespace,
+         message: "use letters, digits, _, . and -, with / between levels (orders, shop/orders)"}
+  end
+
+  defp hosts(site_id, hosts) when is_binary(site_id) and hosts != [],
+    do: {:error, field: :hosts, message: "name a reverse site or list hosts, not both"}
+
+  defp hosts(site_id, []) when is_binary(site_id), do: :ok
+
+  defp hosts(_site_id, []),
+    do: {:error, field: :hosts, message: "name a reverse site or list at least one host"}
+
+  defp hosts(_site_id, hosts) do
+    cond do
+      length(hosts) > ApiDefinition.max_hosts() ->
+        {:error, field: :hosts, message: "at most #{ApiDefinition.max_hosts()} hosts"}
+
+      length(Enum.uniq(hosts)) != length(hosts) ->
+        {:error, field: :hosts, message: "lists a host twice"}
+
+      bad = Enum.find(hosts, &(not host?(&1))) ->
+        {:error,
+         field: :hosts,
+         message: "#{inspect(bad)} is not a host: use an exact host or *.suffix, without a port"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp host?(host) when is_binary(host),
+    do: String.trim(host) not in ["", "*"] and HostPattern.validate_match_host(host) == :ok
+
+  defp host?(_host), do: false
+
+  defp document(document) when is_map(document) do
+    with :ok <- size(document),
+         :ok <- version(document["openapi"]),
+         :ok <- info(document["info"]) do
+      paths(document["paths"])
+    end
+  end
+
+  defp document(_document), do: {:error, field: :document, message: "must be a JSON object"}
+
+  defp size(document) do
+    max = ApiDefinition.max_document_bytes()
+
+    case Jason.encode(document) do
+      {:ok, json} when byte_size(json) > max ->
+        {:error, field: :document, message: "is #{byte_size(json)} bytes as JSON, over #{max}"}
+
+      {:ok, _json} ->
+        :ok
+
+      {:error, _reason} ->
+        {:error, field: :document, message: "is not JSON"}
+    end
+  end
+
+  defp version("3.1." <> _rest), do: :ok
+  defp version("3.1"), do: :ok
+
+  defp version("3.0" <> _rest),
+    do:
+      {:error,
+       field: :document,
+       message: "is OpenAPI 3.0; import it to convert it to 3.1, or change it to 3.1"}
+
+  defp version(_other),
+    do: {:error, field: :document, message: ~s(must say "openapi": "3.1.x")}
+
+  defp info(%{"title" => title, "version" => version})
+       when is_binary(title) and is_binary(version),
+       do: :ok
+
+  defp info(_info),
+    do:
+      {:error,
+       field: :document, message: "needs an info object with a title and a version (text)"}
+
+  defp paths(nil), do: :ok
+  defp paths(paths) when is_map(paths), do: :ok
+  defp paths(_paths), do: {:error, field: :document, message: "paths must be an object"}
+
+  defp references(tenant_id, document) do
+    missing =
+      document
+      |> Closure.references()
+      |> Enum.reject(&match?({:ok, _body}, SchemaRegistry.newest_body(tenant_id, &1)))
+
+    case missing do
+      [] ->
+        :ok
+
+      names ->
+        {:error,
+         field: :document,
+         message: "refers to schemas that do not exist: " <> Enum.join(names, ", ")}
+    end
+  end
+end

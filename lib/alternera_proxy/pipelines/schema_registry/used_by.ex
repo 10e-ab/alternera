@@ -3,8 +3,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   What refers to a registry schema: the steps of the tenant's stored
   pipelines whose schema fields (`SchemaRegistry.schema_fields/1`) name it,
   the `json` parameters they declare with it as their schema
-  (`Declarations.schema_of/1`), and the other stored schemas whose bodies
-  do. A delete is refused while
+  (`Declarations.schema_of/1`), the other stored schemas whose bodies
+  do, and the API definitions whose documents do (`ApiDefinition`). A
+  delete is refused while
   the list is not empty (`SchemaRegistry.Validate.NotInUse`); the Schemas
   tab shows it.
 
@@ -16,6 +17,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
@@ -36,6 +38,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
               parameter: String.t()
             }
           | %{kind: :schema, name: String.t()}
+          | %{kind: :definition, definition_id: String.t(), definition_name: String.t()}
 
   @doc """
   Every use of each name in `tenant_id`, `%{name => [use]}`: `{:ok, uses}`
@@ -44,7 +47,8 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   @spec all(String.t()) :: {:ok, %{String.t() => [use()]}} | {:error, term()}
   def all(tenant_id) do
     with {:ok, pipelines} <- pipelines(tenant_id),
-         {:ok, schemas} <- schemas(tenant_id) do
+         {:ok, schemas} <- schemas(tenant_id),
+         {:ok, definitions} <- definitions(tenant_id) do
       step_uses =
         for pipeline <- pipelines,
             {name, step} <- pipeline_references(pipeline),
@@ -70,7 +74,19 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
             name != schema.name,
             do: {name, %{kind: :schema, name: schema.name}}
 
-      {:ok, Enum.group_by(step_uses ++ parameter_uses ++ schema_uses, &elem(&1, 0), &elem(&1, 1))}
+      definition_uses =
+        for definition <- definitions,
+            name <- Closure.references(definition.document),
+            do:
+              {name,
+               %{
+                 kind: :definition,
+                 definition_id: definition.id,
+                 definition_name: definition.name
+               }}
+
+      uses = step_uses ++ parameter_uses ++ schema_uses ++ definition_uses
+      {:ok, Enum.group_by(uses, &elem(&1, 0), &elem(&1, 1))}
     end
   end
 
@@ -138,6 +154,12 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
     tenant_id
     |> Schema.list_for_tenant(actor: SystemActor.new(), tenant: tenant_id)
     |> logged("schemas", tenant_id)
+  end
+
+  defp definitions(tenant_id) do
+    tenant_id
+    |> ApiDefinition.list_for_tenant(actor: SystemActor.new(), tenant: tenant_id)
+    |> logged("API definitions", tenant_id)
   end
 
   defp logged({:ok, rows}, _what, _tenant_id), do: {:ok, rows}

@@ -1,0 +1,199 @@
+defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
+  @moduledoc """
+  A tenant's API definitions travel in an archive (format version 14):
+  under `api_definitions/`, a reverse site by its name; an import writes
+  them after the schemas they refer to, matches them by name (created,
+  Unchanged, updated, skipped under Create only), finds a reverse site by
+  its name here and refuses one this tenant has not got. An older
+  document carries none.
+  """
+  use AlterneraProxy.DataCase, async: true
+
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer}
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.TestHelpers
+
+  @order %{"type" => "object", "required" => ["id"]}
+
+  setup do
+    source = TestHelpers.create_tenant()
+    target = TestHelpers.create_tenant()
+    SettingsCache.update_tenant_settings_sync(source.id, source)
+    SettingsCache.update_tenant_settings_sync(target.id, target)
+
+    {:ok, _schema} =
+      Schema.create(%{tenant_id: source.id, name: "shop/Order", body: @order},
+        authorize?: false,
+        tenant: source.id
+      )
+
+    %{source: source, target: target}
+  end
+
+  defp document(version \\ "1") do
+    %{
+      "openapi" => "3.1.0",
+      "info" => %{"title" => "Shop", "version" => version},
+      "paths" => %{
+        "/orders/{id}" => %{
+          "get" => %{
+            "responses" => %{
+              "200" => %{
+                "description" => "ok",
+                "content" => %{
+                  "application/json" => %{"schema" => %{"$ref" => "registry:shop/Order"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  end
+
+  defp definition!(tenant, attrs \\ %{}) do
+    {:ok, definition} =
+      %{
+        tenant_id: tenant.id,
+        name: "Shop",
+        namespace: "shop",
+        hosts: ["shop.example.com"],
+        document: document()
+      }
+      |> Map.merge(attrs)
+      |> ApiDefinition.create(authorize?: false, tenant: tenant.id)
+
+    definition
+  end
+
+  defp list(model, tenant) do
+    {:ok, rows} = model.list_for_tenant(tenant.id, authorize?: false, tenant: tenant.id)
+    Map.new(rows, &{&1.name, &1})
+  end
+
+  defp export!(tenant) do
+    {:ok, zip} =
+      Archive.create_archive([], [], tenant,
+        include_settings: false,
+        schemas: Map.values(list(Schema, tenant)),
+        api_definitions: Map.values(list(ApiDefinition, tenant))
+      )
+
+    zip
+  end
+
+  defp import!(zip, ctx, mode) do
+    {:ok, results} = Importer.apply_import(zip, ctx.target.id, mode)
+    results
+  end
+
+  test "the archive carries each definition under api_definitions/", ctx do
+    definition!(ctx.source, %{description: "The shop", labels: %{"area" => "shop"}})
+    {:ok, contents} = ctx.source |> export!() |> Archive.extract_archive()
+
+    assert [doc] = contents.api_definitions
+    assert doc["resource_type"] == "api_definition"
+    assert doc["name"] == "Shop"
+    assert doc["namespace"] == "shop"
+    assert doc["hosts"] == ["shop.example.com"]
+    assert doc["document"] == document()
+    assert doc["labels"] == %{"area" => "shop"}
+    refute Map.has_key?(doc, "revision")
+    refute Map.has_key?(doc, "reverse_site")
+    assert contents.meta["resource_counts"]["api_definitions"] == 1
+    assert contents.meta["format_version"] == 14
+  end
+
+  test "a round trip writes the schema first, then is unchanged, then updates", ctx do
+    definition!(ctx.source)
+    zip = export!(ctx.source)
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id)
+    assert preview.valid, inspect(preview.errors)
+    assert preview.summary.api_definitions == %{create: 1, update: 0, skip: 0}
+
+    results = import!(zip, ctx, :create_only)
+    assert results.schemas.created == 1
+    assert %{created: 1, failed: 0} = results.api_definitions
+    assert %{"Shop" => %{revision: 1}} = list(ApiDefinition, ctx.target)
+
+    assert %{unchanged: 1, created: 0} = import!(zip, ctx, :update_existing).api_definitions
+
+    {:ok, _changed} =
+      ApiDefinition
+      |> list(ctx.source)
+      |> Map.fetch!("Shop")
+      |> ApiDefinition.update(%{document: document("2")},
+        authorize?: false,
+        tenant: ctx.source.id
+      )
+
+    zip = export!(ctx.source)
+    assert %{skipped: 1} = import!(zip, ctx, :create_only).api_definitions
+    assert %{updated: 1} = import!(zip, ctx, :update_existing).api_definitions
+    assert %{"Shop" => %{revision: 2}} = list(ApiDefinition, ctx.target)
+  end
+
+  test "a reference to a schema neither side has is refused in the preview", ctx do
+    definition!(ctx.source)
+
+    {:ok, zip} =
+      Archive.create_archive([], [], ctx.source,
+        include_settings: false,
+        api_definitions: Map.values(list(ApiDefinition, ctx.source))
+      )
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id)
+    refute preview.valid
+    assert Enum.any?(preview.errors, &(&1 =~ "refers to the schema shop/Order"))
+  end
+
+  test "a reverse site is written by name and found by name; a missing one is refused", ctx do
+    {:ok, zip} =
+      Archive.create_archive([], [], ctx.source, include_settings: false)
+
+    {:ok, entries} = :zip.unzip(zip, [:memory])
+
+    doc =
+      Exporter.to_yaml(%{
+        "format_version" => 14,
+        "resource_type" => "api_definition",
+        "name" => "Shop",
+        "namespace" => "shop",
+        "reverse_site" => "Storefront",
+        "document" => %{
+          "openapi" => "3.1.0",
+          "info" => %{"title" => "Shop", "version" => "1"},
+          "paths" => %{}
+        }
+      })
+
+    {:ok, {_name, zip}} =
+      :zip.create(~c"x.zip", [{~c"api_definitions/Shop.yaml", doc} | entries], [:memory])
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id)
+    assert Enum.any?(preview.errors, &(&1 =~ "no reverse site named Storefront"))
+  end
+
+  test "a version 13 document carries no API definitions", ctx do
+    definition!(ctx.source)
+    zip = export!(ctx.source)
+    {:ok, entries} = :zip.unzip(zip, [:memory])
+
+    entries =
+      Enum.map(entries, fn
+        {~c"meta.yaml", content} ->
+          {~c"meta.yaml", String.replace(content, ~r/format_version: \d+/, "format_version: 13")}
+
+        other ->
+          other
+      end)
+
+    {:ok, {_name, old}} = :zip.create(~c"old.zip", entries, [:memory])
+    {:ok, preview} = Importer.validate(old, ctx.target.id)
+    assert preview.summary.api_definitions == %{create: 0, update: 0, skip: 0}
+    assert list(ApiDefinition, ctx.target) == %{}
+  end
+end

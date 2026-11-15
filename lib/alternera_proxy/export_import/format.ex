@@ -81,11 +81,17 @@ defmodule AlterneraProxy.ExportImport.Format do
       version 12 document has none: the importer's document gets an empty
       `:schemas` list (`no_schemas/1`), whatever entries an older archive
       happened to hold.
+    * 14 — an archive carries the tenant's API definitions
+      (`Pipelines.ApiDefinition`) under `api_definitions/`: each one's
+      name, description, labels, namespace, document and hosts or reverse
+      site by name, not its revision (`ExportImport.ApiDefinitionImport`).
+      A version 13 document has none: the importer's document gets an
+      empty `:api_definitions` list (`no_api_definitions/1`).
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 13
+  @current_version 14
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -142,6 +148,8 @@ defmodule AlterneraProxy.ExportImport.Format do
 
   def migrate(data, 12), do: data |> no_schemas() |> migrate(13)
 
+  def migrate(data, 13), do: data |> no_api_definitions() |> migrate(14)
+
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
   end
@@ -161,6 +169,11 @@ defmodule AlterneraProxy.ExportImport.Format do
   # document has no registry schemas. Any other map comes back as it is.
   defp no_schemas(%{schemas: _} = data), do: %{data | schemas: []}
   defp no_schemas(data), do: data
+
+  # Version 13 → 14, on the importer's parsed document: a version 13
+  # document has no API definitions. Any other map comes back as it is.
+  defp no_api_definitions(%{api_definitions: _} = data), do: %{data | api_definitions: []}
+  defp no_api_definitions(data), do: data
 
   @twinned_lists ["ignored_hosts", "recorded_hosts", "save_large_payload_to_file_domains"]
 

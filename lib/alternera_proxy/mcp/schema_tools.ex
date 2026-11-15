@@ -224,6 +224,8 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
 
   defp summary(schema, uses) do
     base = %{
+      # list_schema_versions takes it.
+      id: schema.id,
       name: schema.name,
       description: schema.description,
       labels: schema.labels,
@@ -242,4 +244,6 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
     do: "pipeline #{pipeline}, parameter #{name}"
 
   defp use_text(%{kind: :schema, name: name}), do: "schema #{name}"
+
+  defp use_text(%{kind: :definition, definition_name: name}), do: "API definition #{name}"
 end

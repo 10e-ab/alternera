@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Mcp.VersionToolsPolicyTest do
   @reads [
     {:list_test_versions, %{test_id: Ecto.UUID.generate()}},
     {:list_pipeline_versions, %{pipeline_id: Ecto.UUID.generate()}},
+    {:list_schema_versions, %{schema_id: Ecto.UUID.generate()}},
     {:list_settings_versions, %{}},
     {:compare_versions,
      %{

@@ -13,6 +13,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.ExportImport.ApiDefinitionImport
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
@@ -993,7 +994,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   Returns `{:ok, results}` or `{:error, reason}`. `results` counts what
   happened per group (`:tests`, `:pipelines`, `:settings`, `:recipes`,
-  `:schemas`), and each group's
+  `:schemas`, `:api_definitions`), and each group's
   `:errors` lists one `"<name>: <reason>"` line per failed entry, in the
   order the file has them.
 
@@ -1012,8 +1013,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are.
 
   `:include_tests`, `:include_pipelines`, `:include_settings`,
-  `:include_recipes` and `:include_schemas` (each `true` by default) leave
-  a whole group out.
+  `:include_recipes`, `:include_schemas` and `:include_api_definitions`
+  (each `true` by default) leave a whole group out.
 
   `:variables` fills in the tenant variables the pipelines need (the
   preview's `:variables`, `Pipelines.VariableManifest`): `%{name =>
@@ -1036,6 +1037,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
   one, Unchanged when it holds the file's description and body, updated
   otherwise. Schemas that are all new here and refer to each other in a
   cycle are refused, each with that reason.
+
+  An API definition (format version 14) is written after the schemas its
+  document refers to (`ApiDefinitionImport.apply/5`), matched by its name
+  as a schema is; one whose reverse site this tenant has not got is
+  refused with that reason.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -1073,7 +1079,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
           errors: [],
           landed_stale: []
         },
-        schemas: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
+        schemas: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
+        api_definitions: ApiDefinitionImport.empty_results()
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
@@ -1081,12 +1088,26 @@ defmodule AlterneraProxy.ExportImport.Importer do
       include_settings = Keyword.get(opts, :include_settings, true)
       include_recipes = Keyword.get(opts, :include_recipes, true)
       include_schemas = Keyword.get(opts, :include_schemas, true)
+      include_api_definitions = Keyword.get(opts, :include_api_definitions, true)
 
       # First: a pipeline's save refuses a reference to a schema the tenant
       # does not have, and a test's schema assertion reads them too.
       results =
         if include_schemas,
           do: import_schemas(parsed, tenant_id, mode, actor, results),
+          else: results
+
+      # After the schemas their documents refer to.
+      results =
+        if include_api_definitions,
+          do:
+            ApiDefinitionImport.apply(
+              results,
+              Map.get(parsed, :api_definitions, []),
+              tenant_id,
+              mode,
+              actor
+            ),
           else: results
 
       results =
@@ -1576,6 +1597,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {recipes, recipe_errors} = archive |> Map.get(:recipes, []) |> documents("recipe")
     {schemas, schema_errors} = archive |> Map.get(:schemas, []) |> documents("schema")
 
+    {api_definitions, definition_errors} =
+      archive |> Map.get(:api_definitions, []) |> documents("API definition")
+
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
 
@@ -1592,10 +1616,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
       tests: resolved_tests,
       recipes: recipes,
       schemas: schemas,
+      api_definitions: api_definitions,
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++
-          test_errors ++ pipeline_errors ++ recipe_errors ++ schema_errors ++ settings_errors
+          test_errors ++
+          pipeline_errors ++
+          recipe_errors ++ schema_errors ++ definition_errors ++ settings_errors
     }
   end
 
@@ -1852,13 +1879,23 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {schema_summary, schema_changes, schema_errors, schema_warnings} =
       preview_schemas(Map.get(parsed, :schemas, []), tenant_id, mode)
 
+    {definition_summary, definition_changes, definition_errors, definition_warnings} =
+      ApiDefinitionImport.preview(
+        Map.get(parsed, :api_definitions, []),
+        parsed |> Map.get(:schemas, []) |> Enum.map(&schema_name/1),
+        tenant_id,
+        mode
+      )
+
     errors =
       errors ++
         parsed.errors ++
         schema_errors ++
+        definition_errors ++
         test_errors ++ pipeline_errors ++ recipe_errors ++ context_read_errors(refused)
 
-    changes = schema_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
+    changes =
+      schema_changes ++ definition_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
 
     warnings =
       warnings ++
@@ -1873,6 +1910,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         landing_warnings(pipeline_changes) ++
         recipe_warnings ++
         schema_warnings ++
+        definition_warnings ++
         switch_warnings(parsed.settings)
 
     preview = %{
@@ -1886,6 +1924,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         pipelines: pipeline_summary,
         recipes: recipe_summary,
         schemas: schema_summary,
+        api_definitions: definition_summary,
         settings: settings_summary
       },
       changes: changes,

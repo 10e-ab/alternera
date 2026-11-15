@@ -118,7 +118,15 @@ document.addEventListener("alpine:init", () => {
 // Download hook to handle file downloads from LiveView
 const DownloadHook = {
   mounted() {
-    this.handleEvent("download", ({ content, filename, content_type }) => {
+    this.handleEvent("download", (payload) => {
+      // Every Download hook on the page hears every "download" (LiveView
+      // dispatches it on the window, with one payload object for all the
+      // listeners): the page's own and the Workbench's (an API
+      // definition's Download) may both be mounted, and the first saves the
+      // file.
+      if (payload.__downloaded) return;
+      payload.__downloaded = true;
+      const { content, filename, content_type } = payload;
       // Decode the base64 content
       const binaryString = atob(content);
       const bytes = new Uint8Array(binaryString.length);

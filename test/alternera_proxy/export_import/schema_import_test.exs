@@ -109,7 +109,7 @@ defmodule AlterneraProxy.ExportImport.SchemaImportTest do
 
     assert Exporter.export_schema(%{name: "a", description: nil, format: :json_schema, body: %{}})[
              "format_version"
-           ] == 13
+           ] == 14
   end
 
   test "a round trip creates references first, then is unchanged, then updates", ctx do

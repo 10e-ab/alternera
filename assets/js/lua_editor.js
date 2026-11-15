@@ -857,6 +857,19 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
     ];
   }
 
+  // A plain JSON document (an API definition's OpenAPI document in the
+  // Workbench): JSON's colouring only, with no lint of its own (the
+  // server checks it on save). With `fill` it takes its container's
+  // height, as "json_schema" does.
+  if (language === "json") {
+    return [
+      StreamLanguage.define(json),
+      fill
+        ? EditorView.theme({ "&": { height: "100%" } })
+        : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),
+    ];
+  }
+
   if (language === "json_template") {
     return [
       StreamLanguage.define(json),
@@ -884,7 +897,7 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
 // the focus, only when they change, and is not told when the focus goes:
 // the assistant's place (assets/js/assistant_place.js) keeps the last
 // lines. `language` is "lua" (the default), "lua_mock", "json_template",
-// "json_schema", "pipeline_yaml", "test_yaml" or "camel_yaml".
+// "json_schema", "json", "pipeline_yaml", "test_yaml" or "camel_yaml".
 function create({
   parent,
   doc,
