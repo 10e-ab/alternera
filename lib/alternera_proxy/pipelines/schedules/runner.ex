@@ -747,6 +747,15 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       {:error, {:already_registered, _old}} when tries > 0 ->
         Process.sleep(5)
         start_settler(schedule_id, tries - 1)
+
+      # A runner that cannot settle cannot consume: it ends, and the
+      # coordinator starts the schedule again.
+      {:error, reason} ->
+        Logger.error(
+          "[Schedules.Runner] Schedule #{schedule_id}'s settler could not start: #{inspect(reason)}"
+        )
+
+        exit({:settler_not_started, reason})
     end
   end
 
