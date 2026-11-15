@@ -233,7 +233,7 @@ defmodule AlterneraProxy.Plugins.CamelWrittenBeansTest do
   end
 
   # A check creates the beans (and connects to nothing): every setter it
-  # calls must be callable, in a native image too (native-image-kept).
+  # calls must be callable, in a native image too (plugin_host/native-image).
   test "any property a step may set is set, beyond those the tests recorded", %{tenant: tenant} do
     text =
       """

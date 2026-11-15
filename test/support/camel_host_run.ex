@@ -8,8 +8,8 @@ defmodule AlterneraProxy.CamelHostRun do
       database tests, which need H2 in the image);
     * `PLUGIN_HOST_RECORD=1`: on GraalVM's `java` under its tracing agent,
       each host process writing what it reached to
-      `target/native-agent/<pid>`, which `record_native_metadata.sh` merges
-      into `src/main/native-image`.
+      `target/native-agent/<pid>`, which the runtime's
+      `record_native_metadata.sh` merges into the runtime jar's metadata.
 
   `entry/1` puts the matching keys on a host entry.
   """

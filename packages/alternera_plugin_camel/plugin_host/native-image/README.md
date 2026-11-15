@@ -1,7 +1,8 @@
-# Kept native-image metadata
+# This host's native-image metadata
 
-Written by hand, never by `record_native_metadata.sh` (which merges into
-`../native-image`). `build_native.sh` reads both.
+Written by hand, for what this host's own dependencies need that the
+runtime jar's recorded metadata (`../host_runtime/record_native_metadata.sh`)
+does not cover. `build_native.sh` reads it.
 
 It registers every public constructor and method of the bean types a
 written route's `beans:` may create (`written_routes.bean_types`), so

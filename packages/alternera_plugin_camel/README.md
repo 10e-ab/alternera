@@ -31,8 +31,10 @@ native image. Each member opens its own database pools, so a data source
 can hold `max` × its pool size connections.
 
 The package's application starts a `PluginHosts.Supervisor` for the Camel
-kind. The Camel host itself is the Java project in `plugin_host`
-(`mvn package`; see its README), and `Plugins.Camel.HostSpec` builds its
+kind. The Camel host's code is the Java library in `host_runtime`
+(`mvn install`); a host is a Maven project that depends on it and lists
+its own components, and `plugin_host` is one to start from (`mvn
+package`; see its README). `Plugins.Camel.HostSpec` builds a host's
 command line. The step editor is `Plugins.Camel.Editor`.
 
 `test/` here checks the contract with the SDK's kit and runs the hosts'
