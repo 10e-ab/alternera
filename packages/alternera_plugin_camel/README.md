@@ -12,8 +12,14 @@ application; each belongs to one tenant, named by its slug:
     config :alternera_plugin_camel,
       hosts: [
         %{name: "erp", routes: ["file:…/*.yaml"], protocol: :http2, tenant: "acme",
-          pool: %{min: 0, max: 8, idle_minutes: 30}}
+          pool: %{min: 0, max: 8, idle_minutes: 30},
+          variables: ["ERP_SCHEMA", "secret.ERP_PASSWORD"]}
       ]
+
+`variables` names the tenant variables the host's routes read as
+`{{ERP_SCHEMA}}` and `{{secret.ERP_PASSWORD}}`: the proxy sends their
+values to each member before its hello, never in its environment, and
+restarts the members when one is saved.
 
 Each host is a pool of Camel hosts (defaults `min: 1, max: 4,
 idle_minutes: 10`): `min` run always, more start up to `max` while every

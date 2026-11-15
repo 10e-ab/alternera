@@ -55,9 +55,12 @@ final class CamelRuntime {
     private volatile Map<String, Map<String, Object>> operations = Map.of();
     // The routes the proxy sends, or null for a host that takes none.
     private final WrittenRoutes written;
+    // The secrets of the tenant variables the host's files read.
+    private final Scrubber diskScrubber;
 
-    private CamelRuntime(Main main, List<String> routes, WrittenGuard.Rules writtenRules) {
+    private CamelRuntime(Main main, List<String> routes, WrittenGuard.Rules writtenRules, Scrubber diskScrubber) {
         this.main = main;
+        this.diskScrubber = diskScrubber;
         this.context = main.getCamelContext();
         this.producer = context.createProducerTemplate();
         this.routes = List.copyOf(routes);
@@ -264,11 +267,23 @@ final class CamelRuntime {
 
     static final int RELOAD_WAIT_S = 30;
 
-    static CamelRuntime start(List<String> routes, String properties, WrittenGuard.Rules writtenRules)
-            throws Exception {
+    /**
+     * Starts Camel with the routes of {@code routes}, the properties of
+     * {@code properties} and the tenant variables of {@code variables}
+     * ({@link DiskVariables}), whose secrets the log and every call of a
+     * route of the files lose ({@link Scrubber}).
+     */
+    static CamelRuntime start(List<String> routes, String properties, WrittenGuard.Rules writtenRules,
+            Map<String, String> variables) throws Exception {
         Main main = new Main();
         if (!routes.isEmpty()) main.configure().withRoutesIncludePattern(String.join(",", routes));
         if (properties != null) main.setPropertyPlaceholderLocations(properties);
+        Scrubber diskScrubber = Scrubber.of(variables);
+        if (!variables.isEmpty()) {
+            // Before Camel starts: a route may log a URI as it loads.
+            LogScrub.put(DiskVariables.class, diskScrubber);
+            main.setInitialProperties(DiskVariables.properties(variables));
+        }
         // Every exchange keeps the steps it passed: each call's trace
         // (RouteOutcome), and where a failed one stopped.
         main.configure().withMessageHistory(true);
@@ -297,7 +312,7 @@ final class CamelRuntime {
 
         if (!started.await(120, TimeUnit.SECONDS)) throw new IllegalStateException("Camel did not start in 120 s");
         if (failure[0] != null) throw new IllegalStateException("Camel failed to start", failure[0]);
-        return new CamelRuntime(main, routes, writtenRules);
+        return new CamelRuntime(main, routes, writtenRules, diskScrubber);
     }
 
     List<Map<String, Object>> operations() {
@@ -329,8 +344,8 @@ final class CamelRuntime {
 
     /**
      * A call's exchange, and what to take out of what it says about itself:
-     * a written definition's secret values ({@link Scrubber}), none for a
-     * route of the host's files.
+     * a written definition's secret values ({@link Scrubber}), or for a
+     * route of the host's files the secrets of the variables it reads.
      */
     record Called(Scrubber scrubber, Exchange exchange) {}
 
@@ -348,7 +363,7 @@ final class CamelRuntime {
         lock.readLock().lock();
         try {
             String endpoint;
-            Scrubber scrubber = Scrubber.NONE;
+            Scrubber scrubber = diskScrubber;
             if (definition == null) {
                 if (!operations.containsKey(op)) throw new UnknownOperation(op);
                 endpoint = "direct:" + op;

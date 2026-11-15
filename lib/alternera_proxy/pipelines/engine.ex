@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.StepVars
+  alias AlterneraProxy.Pipelines.VariableReaders
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Proxy.CallerGroups
   alias AlterneraProxy.Proxy.RecordingRetry
@@ -1092,10 +1093,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # InvalidateVariableCache`): the variables pipeline steps resolve are read
   # from `Testing.VariableSubstitutor`'s cache, which is per node, so every
   # node drops the tenant's entries. The writing node did already; doing
-  # it twice is harmless.
+  # it twice is harmless. Then the plugins that hold values outside a run
+  # (a plugin host's members) take the new ones (`VariableReaders`).
   @impl true
   def handle_info({:variables_changed, tenant_id}, state) do
     Hooks.invalidate_variable_cache(tenant_id)
+    VariableReaders.changed(tenant_id)
     {:noreply, state}
   end
 

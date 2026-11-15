@@ -80,9 +80,27 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   # whose text goes out whole with its values (`Plugin.Secret.values/4`):
   # in the scope a step of the tenant resolves in, secrets decrypted.
   @impl true
-  def tenant_var_values(tenant_id, %{plain: plain, secret: secret}) do
-    scope = TenantVars.scope(tenant_id, TenantVars.environment(nil))
+  def tenant_var_values(tenant_id, refs),
+    do: values_in(TenantVars.scope(tenant_id, TenantVars.environment(nil)), refs)
 
+  # The same for a plugin host's own routes (`PluginHosts.variable_values/2`),
+  # which stops a host whose variable is gone: a read that failed says so
+  # rather than look like no variables.
+  @impl true
+  def read_tenant_vars(tenant_id, refs) do
+    case TenantVars.fetch_scope(tenant_id, TenantVars.environment(nil)) do
+      {:ok, scope} ->
+        case values_in(scope, refs) do
+          {values, []} -> {:ok, values}
+          {_values, reasons} -> {:error, reasons}
+        end
+
+      :error ->
+        :unreadable
+    end
+  end
+
+  defp values_in(scope, %{plain: plain, secret: secret}) do
     plain_values =
       Enum.map(plain, fn name -> {name, TenantVars.value(:plain, name, scope)} end)
 

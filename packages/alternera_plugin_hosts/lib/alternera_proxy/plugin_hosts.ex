@@ -22,6 +22,7 @@ defmodule AlterneraProxy.PluginHosts do
           %{name: "erp", pool: %{min: 0, max: 8, idle_minutes: 30},
             routes: ["file:/etc/alternera/routes/erp/*.yaml"],
             properties: "file:/etc/alternera/routes/erp/erp.properties",
+            variables: ["ERP_SCHEMA", "secret.ERP_PASSWORD"],
             tenant: "acme"}
         ]
 
@@ -77,6 +78,16 @@ defmodule AlterneraProxy.PluginHosts do
   looked up again, so creating the tenant, or giving it that slug, brings
   the host up. `host_opts` passes `Host` tunables.
 
+  `variables` lists the tenant variables the host's own routes read, as a
+  route writes them (`["ERP_SCHEMA", "secret.ERP_PASSWORD"]`): the tenant's
+  global variables of those names go to each member in a `variables`
+  frame before its hello (`PluginHosts.Host`), never in its environment
+  or arguments. A name that does not resolve keeps the member from
+  starting, and the backoff tries again; saving one restarts the host's
+  members one at a time, and deleting one stops them until it is defined
+  again (`PluginHosts.Refresher`). Anything but a list of
+  such names, each once, is logged at boot and is no host at all.
+
   `reload` lets the step editor reload the host (`reload/3`), for writing
   its operations: `false` (the default), `true` (a Reload button beside the
   host), or, for a Camel host, `:watch` (the button, and the host reloads
@@ -110,16 +121,21 @@ defmodule AlterneraProxy.PluginHosts do
 
   require Logger
 
-  alias AlterneraProxy.PluginHosts.{Cluster, Endpoint, Host, Pool}
+  alias AlterneraProxy.Plugin.Host, as: SdkHost
+  alias AlterneraProxy.PluginHosts.{Cluster, Endpoint, Host, Pool, Refresher}
 
   @name ~r/\A[a-z0-9][a-z0-9._-]{0,62}\z/
   # `Accounts.TenantSlug.valid?/1`'s rule; the package names no module of
   # the proxy.
   @slug ~r/\A[a-z0-9][a-z0-9-]{0,62}\z/
+  # A tenant variable as a route writes it: `NAME` or `secret.NAME`
+  # (`Plugin.Secret`'s references).
+  @variable ~r/\A(secret\.)?[A-Z0-9_]+\z/
   @http_protocols [:http1, :http2, :https1, :https2]
   @protocols [:frames, :msgpack | @http_protocols]
   @pool_defaults %{min: 1, max: 4, idle_minutes: 10, grow_at: 8}
   @pool_max 64
+  @secrets_ttl_ms 60_000
   @labels %{
     frames: "JSON frames over Ports",
     msgpack: "MessagePack over Ports",
@@ -229,9 +245,9 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc """
   What this node tells another of `kind`'s host `key` (`key/2`) when it
-  runs it: the `name`, `tenant` (the slug), `protocol`, `written_routes`
-  and `reload` of its entry, defaults filled in, and the `tenant_id`; never
-  its command, paths or credentials. Nil when this node has no such pool.
+  runs it: the `name`, `tenant` (the slug), `protocol`, `written_routes`,
+  `reload` and `variables` (the names) of its entry, defaults filled in,
+  and the `tenant_id`; never its command, paths, credentials or values. Nil when this node has no such pool.
   """
   @spec shared_entry(module(), {String.t(), String.t()}) :: map() | nil
   def shared_entry(kind, {tenant_id, name} = key) do
@@ -245,6 +261,7 @@ defmodule AlterneraProxy.PluginHosts do
           tenant_id: tenant_id,
           written_routes: Map.get(entry, :written_routes),
           reload: Map.get(entry, :reload, false),
+          variables: variables(entry),
           remote?: true
         }
 
@@ -296,6 +313,11 @@ defmodule AlterneraProxy.PluginHosts do
         "`tenant` #{inspect(Map.get(entry, :tenant))} is not a tenant's slug: " <>
           "every host belongs to one tenant, say `tenant: \"<its slug>\"`"
 
+      not variables?(Map.get(entry, :variables, [])) ->
+        "`variables` #{inspect(entry.variables)} is not a list of tenant variables as a " <>
+          ~s(route writes them, each once: `"NAME"` or `"secret.NAME"`, NAME in upper-case ) <>
+          "letters, digits and `_`"
+
       true ->
         pool_problem(Map.get(entry, :pool, %{}))
     end
@@ -328,6 +350,140 @@ defmodule AlterneraProxy.PluginHosts do
   defp pool_problem(other), do: "`pool` #{inspect(other)} is not a map"
 
   defp slug?(slug), do: is_binary(slug) and Regex.match?(@slug, slug)
+
+  defp variables?(names) when is_list(names),
+    do:
+      Enum.all?(names, &(is_binary(&1) and Regex.match?(@variable, &1))) and
+        Enum.uniq(names) == names
+
+  defp variables?(_other), do: false
+
+  @doc """
+  The tenant variables a host entry reads (its `variables`, as a route
+  writes them: `NAME`, `secret.NAME`), none when it lists none.
+  """
+  @spec variables(map()) :: [String.t()]
+  def variables(entry), do: Map.get(entry, :variables, [])
+
+  @doc """
+  The values of the tenant's variables `names` (`variables/1`), for a
+  member's `variables` frame (`PluginHosts.Host`): `{:ok, %{name => value}}`,
+  each `secret.NAME` decrypted, `{:error, reasons}` when one is not
+  defined, is of the other kind or does not decrypt (each reason names
+  the variable, never a value), or `{:error, :unreadable}` when the
+  tenant's variables could not be read at all, which says nothing of
+  whether they are defined. The tenant's global variables, as a step reads
+  them (`Plugin.Host.read_tenant_vars/2`).
+  """
+  @spec variable_values(String.t(), [String.t()]) ::
+          {:ok, %{String.t() => String.t()}} | {:error, [String.t()] | :unreadable}
+  def variable_values(tenant_id, names) do
+    refs =
+      Enum.reduce(names, %{plain: [], secret: []}, fn
+        "secret." <> name, refs -> Map.update!(refs, :secret, &(&1 ++ [name]))
+        name, refs -> Map.update!(refs, :plain, &(&1 ++ [name]))
+      end)
+
+    case SdkHost.impl().read_tenant_vars(tenant_id, refs) do
+      :unreadable -> {:error, :unreadable}
+      other -> other
+    end
+  end
+
+  @doc """
+  The secrets the tenant's host `name` of `kind` reads (its entry's
+  `secret.` variables, `variables/1`) with their values, `%{}` for none:
+  what a step takes out of a call's answer to a route of the host's own
+  files (`PluginHosts.Step`). Kept per host for #{div(@secrets_ttl_ms, 1000)} s in the
+  kind's `Refresher.secrets_table/1`, which a change of the tenant's
+  variables clears (`variables_changed/2`), so a busy step does not read
+  them on every call. A read that fails is logged and gives none: the host
+  scrubs what it says itself, this is the proxy's second guard.
+  """
+  @spec host_secrets(module(), String.t(), String.t() | nil) :: %{String.t() => String.t()}
+  def host_secrets(_kind, _name, nil), do: %{}
+
+  def host_secrets(kind, name, tenant_id) do
+    table = Refresher.secrets_table(kind)
+    key = key(tenant_id, name)
+    now = System.monotonic_time(:millisecond)
+
+    case :ets.whereis(table) != :undefined && :ets.lookup(table, key) do
+      [{^key, values, at}] when now - at < @secrets_ttl_ms ->
+        values
+
+      false ->
+        read_host_secrets(kind, name, tenant_id)
+
+      _stale_or_none ->
+        values = read_host_secrets(kind, name, tenant_id)
+        :ets.insert(table, {key, values, now})
+        values
+    end
+  rescue
+    # The table went with a Refresher that restarted between the lookup
+    # and the insert.
+    ArgumentError -> read_host_secrets(kind, name, tenant_id)
+  end
+
+  defp read_host_secrets(kind, name, tenant_id) do
+    with %{} = entry <- host(kind, name, tenant_id),
+         [_ | _] = names <- Enum.filter(variables(entry), &String.starts_with?(&1, "secret.")),
+         {:ok, values} <- variable_values(tenant_id, names) do
+      values
+    else
+      {:error, reasons} ->
+        Logger.warning(
+          "#{kind.host_label()} plugin host #{name}: its secrets could not be read to scrub " <>
+            "an answer (#{inspect(reasons)}); the host's own scrub stands alone"
+        )
+
+        %{}
+
+      _no_host_or_no_secret ->
+        %{}
+    end
+  end
+
+  @doc """
+  The tenant's hosts of `kind` that read tenant variables (`variables/1`),
+  on this node or another, each `%{name, variables}`, sorted by name: what
+  the Variables page marks.
+  """
+  @spec variable_readers(module(), String.t() | nil) :: [
+          %{name: String.t(), variables: [String.t()]}
+        ]
+  def variable_readers(kind, tenant_id) do
+    for name <- names_for(kind, tenant_id),
+        entry = host(kind, name, tenant_id),
+        entry != nil,
+        (names = variables(entry)) != [],
+        do: %{name: name, variables: names}
+  end
+
+  @doc """
+  The tenant's variables changed (one was saved or deleted): each of the
+  tenant's hosts of `kind` on this node that reads variables restarts its
+  members one at a time when what they started with is no longer what
+  the variables say (`PluginHosts.Refresher`). Returns at once; every
+  node does this for its own pools.
+  """
+  @spec variables_changed(module(), String.t()) :: :ok
+  def variables_changed(kind, tenant_id), do: Refresher.variables_changed(kind, tenant_id)
+
+  @doc """
+  The keys (`key/2`) of the tenant's pools of `kind` on this node whose
+  entry reads variables.
+  """
+  @spec variable_pools(module(), String.t()) :: [{String.t(), String.t()}]
+  def variable_pools(kind, tenant_id) do
+    for {name, entry} <-
+          Registry.select(registry(kind), [
+            {{{:pool_sup, {tenant_id, :"$1"}}, :_, :"$2"}, [], [{{:"$1", :"$2"}}]}
+          ]),
+        variables(entry) != [],
+        do: key(tenant_id, name)
+  end
 
   defp count?(value, least), do: is_integer(value) and value >= least
 
@@ -894,10 +1050,22 @@ defmodule AlterneraProxy.PluginHosts do
        max: pool.max,
        idle_ms: :timer.minutes(pool.idle_minutes),
        grow_at: pool.grow_at,
-       spec: entry |> kind.host_spec() |> Map.merge(channel(kind, entry, tenant_id)),
+       spec:
+         entry
+         |> kind.host_spec()
+         |> Map.merge(channel(kind, entry, tenant_id))
+         |> Map.merge(variables_spec(entry, tenant_id)),
        registry: pool_registry(kind),
        supervisor_name: {:via, Registry, {registry(kind), {:pool_sup, key}, entry}}
      ] ++ Map.get(entry, :host_opts, [])}
+  end
+
+  # How the Host reads the values it sends before each start's hello.
+  defp variables_spec(entry, tenant_id) do
+    case variables(entry) do
+      [] -> %{}
+      names -> %{variables: {__MODULE__, :variable_values, [tenant_id, names]}}
+    end
   end
 
   # What the Host hands the process (`ALTERNERA_HOST_PROTOCOL`), and the

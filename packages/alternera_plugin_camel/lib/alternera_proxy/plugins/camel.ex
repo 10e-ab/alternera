@@ -113,6 +113,17 @@ defmodule AlterneraProxy.Plugins.Camel do
   @impl true
   def describe(settings), do: Step.describe(@step, settings)
 
+  # The tenant's hosts of this kind that read its variables (their entries'
+  # `variables`), for the Variables page; a change restarts them.
+  @impl true
+  def variable_readers(tenant_id) do
+    for %{name: name, variables: names} <- PluginHosts.variable_readers(__MODULE__, tenant_id),
+        do: %{label: "Camel host #{name}", variables: names}
+  end
+
+  @impl true
+  def variables_changed(tenant_id), do: PluginHosts.variables_changed(__MODULE__, tenant_id)
+
   @impl true
   def settings_schema, do: Step.settings_schema(@step)
 

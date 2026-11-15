@@ -25,6 +25,14 @@ under **Host**: only this tenant's hosts are offered, and a step that
 names a host this tenant does not have fails `unavailable` when it runs. In a cluster a host may run on some nodes
 only: a step on another node calls it there.
 
+A host's own routes may read the tenant's global variables that its
+configuration lists, as `{{NAME}}` and `{{secret.NAME}}`. The
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) page marks
+each of them with the host's name; saving one restarts the host with the
+new value, and a listed variable that is not defined keeps the host from
+starting until it is (see
+[Variables and auth profiles](variables-and-auth-profiles.md#global-and-environment-variables)).
+
 The label beside the host says whether its calls are **Recorded**. A host
 that serves calls over HTTP has each call recorded as an exchange of its
 own on the monitor; one that serves them over its port does not.

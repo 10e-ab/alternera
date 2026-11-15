@@ -38,6 +38,8 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback tenant_var_values(String.t() | nil, %{plain: [String.t()], secret: [String.t()]}) ::
               {%{String.t() => String.t()}, [String.t()]}
   @callback tenant_var_names(String.t() | nil) :: %{plain: [String.t()], secret: [String.t()]}
+  @callback read_tenant_vars(String.t(), %{plain: [String.t()], secret: [String.t()]}) ::
+              {:ok, %{String.t() => String.t()}} | {:error, [String.t()]} | :unreadable
   @callback tenant_id_for_slug(String.t()) ::
               {:ok, String.t()} | {:error, :not_found | :disabled | :not_started | term()}
   @callback read_timeout_ms(String.t() | nil) :: pos_integer()

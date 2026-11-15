@@ -33,6 +33,10 @@ import org.msgpack.jackson.dataformat.MessagePackFactory;
  * --written-routes <json>} (take routes the proxy writes, under these rules,
  * {@link WrittenRoutes} and {@link WrittenGuard.Rules}).
  *
+ * <p>When the host's entry lists tenant variables, a {@code variables}
+ * frame comes before the hello with their values, which become Camel
+ * properties before the routes load ({@link DiskVariables}).
+ *
  * <p>A {@code define} frame carries a written document, {@code {"definition",
  * "tenant", "text", "values"}}; the host answers with a reply of the same
  * id, {@code {"ok": true, "values": {"routes", "inputs"}}} or an error
@@ -84,8 +88,22 @@ public final class PluginHost {
         }
 
         Channel channel = new Channel(maxFrame);
+        // The proxy's first frame: the variables the routes read, when the
+        // entry lists any, else the hello, answered once Camel runs.
+        Channel.Frame first = channel.read();
+        if (first == null) {
+            System.err.println("plugin host: the proxy closed the channel before the hello, exiting");
+            System.exit(0);
+        }
+        Map<String, String> variables = Map.of();
+        if (first.type() == Channel.VARIABLES) {
+            variables = DiskVariables.parse(first.payload());
+            DiskVariables.refuseClashes(variables, properties);
+            err.printf("plugin host: variables %s%n", DiskVariables.names(variables));
+            first = null;
+        }
         long started = System.nanoTime();
-        CamelRuntime camel = CamelRuntime.start(routes, properties, written);
+        CamelRuntime camel = CamelRuntime.start(routes, properties, written, variables);
         err.printf("plugin host: Camel started in %d ms, %d operation(s)%n",
                 (System.nanoTime() - started) / 1_000_000, camel.operations().size());
 
@@ -97,7 +115,7 @@ public final class PluginHost {
             err.printf("plugin host: HTTP channel on 127.0.0.1:%d%n", host.http.port());
         }
         if (watch) RouteWatch.start(routes, () -> host.reload(0));
-        host.serve();
+        host.serve(first);
     }
 
     private final Channel channel;
@@ -117,10 +135,11 @@ public final class PluginHost {
         this.debug = debugOps ? new DebugOps(channel) : null;
     }
 
-    private void serve() {
+    /** Answers {@code first}, a frame read before Camel started, when not null, then every frame after. */
+    private void serve(Channel.Frame first) {
         try {
-            Channel.Frame frame;
-            while ((frame = channel.read()) != null) {
+            Channel.Frame frame = first != null ? first : channel.read();
+            for (; frame != null; frame = channel.read()) {
                 switch (frame.type()) {
                     case Channel.HELLO -> channel.write(Channel.HELLO, frame.id(), hello());
                     case Channel.PING -> channel.write(Channel.PONG, frame.id(), new byte[0]);

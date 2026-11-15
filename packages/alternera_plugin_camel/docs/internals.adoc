@@ -12,6 +12,22 @@ entry's `root` (default the package's `plugin_host`), `routes`,
 `classpath`, `reload` (`:watch` adds `--watch`) and `log_path` (default
 `logs/plugin-host-camel-<tenant slug>-<name>.log`).
 
+The routes of the host's files read the tenant variables the entry lists
+(`variables`, <<plugin-hosts-variables>>) as `{{NAME}}` and
+`{{secret.NAME}}`, as a written route reads its values. The host reads
+the proxy's first frame before it starts Camel (`PluginHost.main`): a
+`variables` frame's values (`DiskVariables`) become Camel's initial
+properties (`Main.setInitialProperties`), and the hello that follows is
+answered once Camel runs; a first frame that is the hello is answered
+then. A listed name that the `properties` file also defines (with no
+`properties`, the `application.properties` Camel Main reads from the class
+path, when there is one) is refused at start, the process exiting with the names (never the values) in its
+log, since which of the two won would be a rule nobody should need. The
+secrets go into `LogScrub` before Camel starts, and every call of a
+route of the files scrubs its trace, headers and error with them
+(`CamelRuntime.call`, the `Called` scrubber), as a written document's
+call does with its own.
+
 A host entry's `pool` (<<plugin-hosts>>) sets how many of these JVMs, or
 native processes, run: each member is a host process of its own, with its
 own `CamelContext`, so it loads the routes, takes `define` documents and

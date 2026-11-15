@@ -18,6 +18,16 @@ defmodule AlterneraProxy.Pipelines.Hooks do
               environment_id :: String.t() | nil
             ) :: {map(), [String.t()]}
 
+  @doc "`Testing.VariableSubstitutor.fetch_variables_with_secrets/2`: `:error` when the read failed."
+  @callback fetch_variables_with_secrets(
+              tenant_id :: String.t(),
+              environment_id :: String.t() | nil
+            ) :: {:ok, {map(), [String.t()]}} | :error
+
+  @doc "See `c:fetch_variables_with_secrets/2`."
+  def fetch_variables_with_secrets(tenant_id, environment_id),
+    do: impl().fetch_variables_with_secrets(tenant_id, environment_id)
+
   @doc "`Testing.VariableSubstitutor.variable_names/2`: names only, no value read."
   @callback variable_names(tenant_id :: String.t() | nil, environment_id :: String.t() | nil) ::
               %{plain: [String.t()], secret: [String.t()]}

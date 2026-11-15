@@ -41,6 +41,7 @@ else between double braces is not a reference and is left alone.
 | Mock response status, headers and bodies | No — served as stored          |
 | Recorded traffic and replay             | No                             |
 | Pipeline steps and conditions           | Yes, global variables only; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
+| A plugin host's own routes              | Yes, the global variables the host's configuration lists, read when each of its processes starts |
 
 Substitution is one pass: a value that itself contains `{{X}}` is
 inserted as it is. A reference with no variable behind it is left as
@@ -77,6 +78,18 @@ the global list and **Add Variable** to the environment list; a
 variable's scope is fixed when it is created. Both lists show **Key**,
 **Value**, **Description** and **Actions** (**Edit**, **Delete**),
 sorted by key, ten rows per page.
+
+A global variable that one of the tenant's plugin hosts reads (its
+configuration lists it, as `NAME` or `secret.NAME`) carries a badge
+naming the host, such as **Camel host erp**. Saving a new value restarts the
+host's processes one at a time with it, and the notice says so (a new
+description alone restarts nothing); renaming it, or making it secret or
+plain, takes it from the host, which stops as on a delete, and the notice
+says that instead; deleting it first asks, naming the host, and stops the host: each
+process finishes the calls it has in hand, and none starts again until
+the variable is defined once more. A name a host lists that the tenant does not
+define is listed above the table, under **Read but not defined**: the
+host does not start until it is.
 
 ### Adding a variable
 

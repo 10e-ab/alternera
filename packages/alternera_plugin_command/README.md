@@ -23,6 +23,12 @@ call. At `min: 0` nothing runs until a call, or the step editor, needs a
 copy. A call goes to any copy, so the program keeps no state between
 calls that another copy would need.
 
+An entry's `variables` (`["PRICING_URL", "secret.PRICING_KEY"]`) sends the
+values of those tenant variables to each copy in a `variables` frame
+before its hello, never in its environment: a wrapper around a program
+configured by its environment reads the frame and sets its child's
+environment itself.
+
 The package's application starts a `PluginHosts.Supervisor` for the
 Command kind. The step editor is `Plugins.Command.Editor`. `test/` here
 checks the contract with the SDK's kit; the proxy's

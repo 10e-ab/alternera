@@ -7,6 +7,11 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
   hides the tab, whatever rows the tenant still holds. Every write handler
   checks the gate itself as well, for a licence that lapses under an open
   page.
+
+  A global variable something outside a step reads (a plugin host's entry,
+  `Pipelines.VariableReaders`) carries a badge per reader; deleting it asks
+  first, naming them, and saving it says they take the new value. A name
+  a reader lists that the tenant does not define is shown above the table.
   """
 
   use AlterneraProxyWeb, :live_component
@@ -17,6 +22,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
 
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Pipelines.Conventions
+  alias AlterneraProxy.Pipelines.VariableReaders
   alias AlterneraProxy.Testing.{Environment, Variable}
   alias AlterneraProxyWeb.Live.Shared.Pagination
 
@@ -28,6 +34,8 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
       |> assign(:environments_list, [])
       |> Pagination.assign_page(:environments, [], 1)
       |> assign(:all_global_variables, [])
+      |> assign(:variable_readers, [])
+      |> assign(:missing_variables, [])
       |> assign(:global_variables, [])
       |> assign(:global_variables_page, 1)
       |> assign(:global_variables_total_pages, 1)
@@ -330,10 +338,89 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
   # A saved key that breaks one of the tenant's warning conventions
   # (`Pipelines.Conventions`; a refusing one refused the save) is saved,
   # and the notice says which rule.
-  defp saved_notice(done, var) do
+  # What a save means to the readers of the tenant's global variables (a
+  # plugin host): `{before, after, value_changed?}`, `before` nil for a new
+  # variable. A reader of the name the variable had loses it when the key,
+  # the kind or the scope changed, and stops until it is defined again; a
+  # reader of the name it has now takes the new value, its members
+  # restarting one at a time, when the name is new to it or the value
+  # changed. A description alone changes nothing for them.
+  defp saved_notice(done, {before, var, value_changed?}, readers) do
+    old_name = reader_name(before)
+    new_name = reader_name(var)
+
+    lost = if old_name && old_name != new_name, do: readers_named(readers, old_name), else: []
+
+    taking =
+      if new_name && (old_name != new_name or value_changed?),
+        do: readers_named(readers, new_name),
+        else: []
+
+    done =
+      [
+        done,
+        lost != [] &&
+          "#{Enum.join(lost, ", ")} no longer find#{plural_s(lost)} #{old_name} and " <>
+            "stop#{plural_s(lost)} until it is defined again",
+        taking != [] &&
+          "#{Enum.join(taking, ", ")} restart#{plural_s(taking)} with the new value, " <>
+            "one member at a time"
+      ]
+      |> Enum.filter(& &1)
+      |> Enum.join(". ")
+
     case Conventions.check(:variable_key, var.key, var.tenant_id) do
       [] -> {:success, done}
       warnings -> {:warning, "#{done}. " <> Enum.map_join(warnings, " ", &elem(&1, 1))}
+    end
+  end
+
+  # The name a reader lists for a global variable (`secret.KEY` for a
+  # secret); nil for none or a variable of an environment, which no reader
+  # reads.
+  defp reader_name(%{is_global: true, key: key, is_secret: true}), do: "secret." <> key
+  defp reader_name(%{is_global: true, key: key}), do: key
+  defp reader_name(_other), do: nil
+
+  defp readers_named(readers, name),
+    do: for(%{label: label, variables: names} <- readers, name in names, do: label)
+
+  defp plural_s([_one]), do: "s"
+  defp plural_s(_many), do: ""
+
+  # A secret's field is blank unless a new value was typed; a plain one
+  # always holds the value.
+  defp value_changed?(%{is_secret: true}, %{"value" => ""}), do: false
+  defp value_changed?(%{is_secret: true}, _params), do: true
+  defp value_changed?(var, params), do: Map.get(params, "value") != var.value
+
+  # What reads the tenant's global variables outside a step, and the names
+  # they list that the tenant does not define.
+  defp assign_readers(socket) do
+    readers = VariableReaders.for_tenant(socket.assigns.tenant.id)
+
+    defined =
+      MapSet.new(socket.assigns.all_global_variables, fn var ->
+        if var.is_secret, do: "secret." <> var.key, else: var.key
+      end)
+
+    socket
+    |> assign(:variable_readers, readers)
+    |> assign(:missing_variables, VariableReaders.missing(readers, defined))
+  end
+
+  @doc false
+  def readers_of(readers, var), do: VariableReaders.of(readers, var.key, var.is_secret)
+
+  @doc false
+  def delete_confirmation(readers, var) do
+    case readers_of(readers, var) do
+      [] ->
+        "Are you sure you want to delete this variable?"
+
+      labels ->
+        "#{Enum.join(labels, ", ")} read#{if length(labels) == 1, do: "s"} this variable, " <>
+          "and stop#{if length(labels) == 1, do: "s"} until it is defined again. Delete it?"
     end
   end
 
@@ -438,7 +525,10 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
           |> assign(:show_variable_modal, false)
           |> reload_variables()
 
-        notify_parent(saved_notice("Variable created", var))
+        notify_parent(
+          saved_notice("Variable created", {nil, var, true}, socket.assigns.variable_readers)
+        )
+
         {:noreply, socket}
 
       {:error, error} ->
@@ -481,7 +571,14 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
           |> assign(:show_variable_modal, false)
           |> reload_variables()
 
-        notify_parent(saved_notice("Variable updated", updated_var))
+        notify_parent(
+          saved_notice(
+            "Variable updated",
+            {var, updated_var, value_changed?(var, params)},
+            socket.assigns.variable_readers
+          )
+        )
+
         {:noreply, socket}
 
       {:error, error} ->
@@ -500,6 +597,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
 
     socket
     |> assign(:all_global_variables, global_variables)
+    |> assign_readers()
     |> paginate_global_variables(socket.assigns.global_variables_page)
     |> assign(:all_env_variables, env_variables)
     |> paginate_env_variables(socket.assigns.env_variables_page)
@@ -526,6 +624,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
     |> assign(:environments_list, environments)
     |> Pagination.assign_page(:environments, environments, 1)
     |> assign(:all_global_variables, global_variables)
+    |> assign_readers()
     |> paginate_global_variables(1)
     |> assign(:all_env_variables, env_variables)
     |> paginate_env_variables(1)

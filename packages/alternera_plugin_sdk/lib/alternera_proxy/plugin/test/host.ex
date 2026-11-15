@@ -285,6 +285,16 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     end)
   end
 
+  # `tenant_var_values/2` as a plugin host reads them: every reference
+  # resolved, or why not. The stub is never unreadable.
+  @impl true
+  def read_tenant_vars(tenant_id, refs) do
+    case tenant_var_values(tenant_id, refs) do
+      {values, []} -> {:ok, values}
+      {_values, reasons} -> {:error, reasons}
+    end
+  end
+
   # The names of what `Plugin.Test.stub_tenant_vars/1` set in the calling
   # process (`Plugin.Secret.names/1`), whatever the tenant.
   @impl true

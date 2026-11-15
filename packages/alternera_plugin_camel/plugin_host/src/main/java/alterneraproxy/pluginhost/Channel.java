@@ -55,6 +55,12 @@ final class Channel {
      * with a {@link #REPLY}.
      */
     static final byte DESCRIBE = 12;
+    /**
+     * Proxy to host, before the hello and only when the host's entry lists
+     * tenant variables: their values, {@code {"values": {…}}}, which the
+     * host's own routes read ({@link DiskVariables}). Not answered.
+     */
+    static final byte VARIABLES = 13;
 
     record Frame(byte type, long id, byte[] payload) {}
 

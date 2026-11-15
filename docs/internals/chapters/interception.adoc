@@ -4442,7 +4442,11 @@ step text. The recorder unstamps the response's headers as well
 
 *Cache.* `Testing.Changes.InvalidateVariableCache` clears the local
 entries and broadcasts `{:variables_changed, tenant_id}` on
-`"pipelines:changes"`; every node's `Pipelines.Engine` clears its own.
+`"pipelines:changes"`; every node's `Pipelines.Engine` clears its own,
+then calls each plugin's `variables_changed/1`
+(`Pipelines.VariableReaders.changed/1`): a plugin host whose entry lists
+the tenant's variables restarts its members on that node
+(xref:plugins.adoc#plugin-hosts-variables[Tenant variables a host reads]).
 
 [[pipeline-store]]
 ==== The pipeline store

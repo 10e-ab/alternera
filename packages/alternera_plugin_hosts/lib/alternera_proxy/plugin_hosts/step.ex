@@ -36,7 +36,9 @@ defmodule AlterneraProxy.PluginHosts.Step do
   Camel properties, and both the host and the step take the secrets out of
   the trace, the headers and the errors that come back
   (`Plugin.Secret.scrub/2`). A reference that does not resolve fails the
-  step `unresolved_variable` before anything is sent.
+  step `unresolved_variable` before anything is sent. A call of a route
+  of the host's own files has the secrets the host's entry lists
+  (`PluginHosts.variables/1`) taken out the same way.
 
   A step with `answer_headers?` (Camel) also has a keyed `headers` output,
   the answer's headers (`outputs/1`): over the port the reply's
@@ -526,7 +528,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
                 definition: definition
               )
 
-            result = scrubbed(result, definition)
+            result = scrubbed(result, secrets(kind, opts.host, context, definition))
 
             answered_http(
               step,
@@ -554,7 +556,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
               definition: definition,
               tenant_id: Map.get(context, :tenant_id)
             )
-            |> scrubbed(definition)
+            |> scrubbed(secrets(kind, opts.host, context, definition))
 
           answered(step, result, {inputs, opts}, context, input, elapsed(started))
       end
@@ -598,7 +600,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
           definition: definition,
           tenant_id: tenant_id
         )
-        |> scrubbed(definition)
+        |> scrubbed(secrets(step.plugin, opts.host, %{tenant_id: tenant_id}, definition))
 
       ms = div(elapsed(started), 1000)
 
@@ -894,18 +896,27 @@ defmodule AlterneraProxy.PluginHosts.Step do
   # which a route that puts a secret there means to): the trace, the
   # headers, an error's message and details. The host scrubs them before
   # they leave it; this is the proxy's own guard. Nil passes.
-  defp scrubbed(result, nil), do: result
+  # A route of the host's files: the secrets its entry lists (none when
+  # they do not resolve: the members then hold none newer).
+  defp scrubbed(result, secrets) when secrets == %{}, do: result
 
-  defp scrubbed({:ok, %{} = values}, definition) do
+  defp scrubbed({:ok, %{} = values}, secrets) do
     {:ok,
      Map.new(values, fn
        {"body", body} -> {"body", body}
-       {key, value} -> {key, Definition.scrub(value, definition)}
+       {key, value} -> {key, Secret.scrub(value, secrets)}
      end)}
   end
 
-  defp scrubbed({:ok, _body, _content_type} = answered, _definition), do: answered
-  defp scrubbed(failed, definition), do: Definition.scrub(failed, definition)
+  defp scrubbed({:ok, _body, _content_type} = answered, _secrets), do: answered
+  defp scrubbed(failed, secrets), do: Secret.scrub(failed, secrets)
+
+  # What to take out of what the host answered: a written document's values,
+  # or for a route of the host's own files the secrets its entry lists.
+  defp secrets(_kind, _host, _context, %Definition{values: values}), do: values
+
+  defp secrets(kind, host, context, nil),
+    do: PluginHosts.host_secrets(kind, host, Map.get(context, :tenant_id))
 
   defp try_body(nil), do: ""
 

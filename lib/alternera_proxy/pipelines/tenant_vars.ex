@@ -93,6 +93,26 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   end
 
   @doc """
+  `scope/2` that says when the variables could not be read: `{:ok,
+  scope}`, or `:error` rather than a scope with none. For a caller that
+  acts on a variable being gone (a plugin host stopped when one it reads
+  is deleted), which a failed read must not look like.
+  """
+  @spec fetch_scope(String.t(), String.t() | nil) :: {:ok, scope()} | :error
+  def fetch_scope(tenant_id, environment) do
+    with {:ok, {values, secret_keys}} <-
+           Hooks.fetch_variables_with_secrets(tenant_id, environment) do
+      {:ok,
+       %{
+         tenant_id: tenant_id,
+         environment: environment,
+         values: values,
+         secret_keys: MapSet.new(secret_keys)
+       }}
+    end
+  end
+
+  @doc """
   `scope` for the exchange whose token is `token`
   (`Pipelines.WireSecrets.new_token/0`): a secret reference then resolves
   to the reference stamped with it (`value/4`). Without a token it

@@ -126,6 +126,29 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
     end
   end
 
+  @doc """
+  `load_variables_with_secrets/2` that says when the read failed:
+  `{:ok, {variables_map, secret_keys}}`, or `:error` (logged where it
+  failed) rather than no variables. For a caller that acts on a variable
+  being gone, which a failed read must not look like.
+  """
+  @spec fetch_variables_with_secrets(String.t(), String.t() | nil) ::
+          {:ok, {map(), [String.t()]}} | :error
+  def fetch_variables_with_secrets(tenant_id, environment_id) do
+    cache_key = {tenant_id, environment_id}
+
+    case lookup_cache(cache_key) do
+      {:ok, cached} ->
+        {:ok, cached}
+
+      :miss ->
+        with {:ok, result} <- do_load_variables_with_secrets(tenant_id, environment_id) do
+          cache_put(cache_key, result)
+          {:ok, result}
+        end
+    end
+  end
+
   defp lookup_cache(cache_key) do
     case :ets.info(@cache_table) do
       :undefined ->

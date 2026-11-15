@@ -43,7 +43,7 @@ name `erp` for two tenants, and each is a host of its own; a second entry
 with the name and tenant of an earlier one is refused the same way
 (`PluginHosts.invalid_hosts/1` gives each refused entry with its reason).
 The Starter waits on each entry by its slug and name. The slug becomes the tenant's id when the host
-starts, not at each call: `PluginHosts.Starter`, the last child of the
+starts, not at each call: `PluginHosts.Starter`, a child of the
 kind's supervisor, asks `Plugin.Host.tenant_id_for_slug/1` for each
 configured entry and starts its pool (`PluginHosts.pool_child/3`) under
 the kind's `DynamicSupervisor` of pools, `<Kind>.HostPools`, under the
@@ -82,6 +82,77 @@ tenant never reaches another tenant's `erp`: asking for it finds no host
 (`:not_found`, a call `:no_ready_host`), here and on the node a request
 is forwarded to. A configured host whose slug is not looked up belongs to
 no tenant.
+
+[[plugin-hosts-variables]]
+=== Tenant variables a host reads
+
+An entry may list the tenant variables its own routes read,
+`variables: ["ERP_SCHEMA", "secret.ERP_PASSWORD"]`, as a route writes
+them; `problem/1` refuses anything but a list of such names, each once.
+The proxy cannot read a host's routes before the host loads them, so the
+entry says which names, and a host gets those and no other of the
+tenant's values. They are the tenant's global variables, where a step
+reads them (`Plugin.Host.tenant_var_values/2`, `PluginHosts.variable_values/2`).
+
+`pool_child/3` puts `variables: {PluginHosts, :variable_values,
+[tenant_id, names]}` in the spec, and the Host calls it before every start
+of its process, in a monitored process of its own so that a slow database
+holds no `Host.status/1` or call (the read is given the entry's boot
+timeout). It reads through `Plugin.Host.read_tenant_vars/2`, which tells a
+database that could not be read (`:unreadable`) from a name that is not
+defined. The values go in a `variables` frame (type 13, JSON
+`{"values": {...}}`, id 0, not answered) ahead of the hello, never in the
+environment or the arguments, which the node's other processes of the same
+user may read and children inherit. A name that is not defined, is of the
+other kind, or a secret that does not decrypt, is logged with the
+variable's name and counts as a failed start: the Host's backoff tries
+again (<<plugin-hosts-supervision>>), and a later change of the tenant's
+variables (below) has a member waiting out that backoff start at once
+(`Host.retry_now/1`), so defining the variable brings the host up. A
+member that read the values as it started reads them again once it is
+ready and restarts itself when they changed meanwhile: a change that
+arrives while it starts would otherwise find no ready member to compare. An entry that lists none sends no frame, so a host that does not
+know it is not affected. `Host.status/1` carries a fingerprint of the
+values a member started with (`Host.fingerprint/1`, SHA-256 of the
+values with a per-node random salt), never the values.
+
+A variable write broadcasts `{:variables_changed, tenant_id}` on every
+node, and `Pipelines.Engine` there, after dropping the node's variable
+cache, calls each plugin's `variables_changed/1`
+(`Pipelines.VariableReaders.changed/1`); Camel and Command pass it to
+`PluginHosts.variables_changed/2`, which casts to the kind's
+`PluginHosts.Refresher`, a child of the supervisor, which also drops the
+tenant's rows of the kind's cache of host secrets (below). For each of the
+tenant's pools on this node whose entry lists variables, the Refresher
+runs `Refresher.refresh/2` in a monitored process of its own: it reads the
+values now and compares their fingerprint with every ready member's, and
+when one differs restarts the members one at a time
+(`Pool.rolling_restart/2`), so no call fails; a member that is not ready
+when its turn comes (starting, or down) is passed over, as it reads the
+values when it starts. A read of the tenant's variables that fails changes
+nothing: the members keep the values they started with, and a warning
+says so, since a database that does not answer is no sign the variables
+are gone. A change that arrives while
+a pool's refresh runs runs it again once it ends. When the values no
+longer resolve (a listed variable was deleted), every member is
+restarted at once (`Host.restart/1`, each draining its calls first) and a
+warning says so: the next start fails until the values resolve, and the
+Host's backoff tries again, so the host runs with the values its tenant
+defines or not at all. A rolling restart would wait for a member that
+cannot start.
+
+What the host says back is scrubbed of the listed secrets twice: the host
+scrubs its replies and its log (the Camel host's `DiskVariables` and
+`Scrubber`), and the step (`PluginHosts.Step`), for a route of the host's
+files, reads the values of the entry's `secret.` names
+(`PluginHosts.host_secrets/3`, kept a minute per host in the kind's ETS
+table `<Kind>.HostSecrets` so a call does not read the database; a failed
+read logs a warning and scrubs with none) and scrubs the trace, the
+headers and an error with them, as it does a written document's
+(`Plugin.Secret.scrub/2`). `shared_entry/2` carries the names, never the
+values, so `variable_readers/2` lists a host another node runs too; the
+plugins' `variable_readers/1` give it to the Variables page
+(`Pipelines.VariableReaders`), which marks the variables each host reads.
 
 [[plugin-hosts-supervision]]
 === Supervision

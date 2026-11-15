@@ -543,7 +543,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   @doc """
   Restarts the members one at a time, each drained first, waiting for each
   to be ready again (with a new OS process) before the next. The others
-  serve meanwhile. A lone member would leave none to serve, so when `max`
+  serve meanwhile. A member that is not ready (starting, waiting to
+  start again, draining) is passed over: its next process starts anew. A lone member would leave none to serve, so when `max`
   allows the pool first starts one more (`Pool.Manager.add/1`), waits for
   it to be ready, and stops it (`Host.retire/1`) once the restart is done.
   Option: `:timeout_ms` per member (default 120000).
@@ -615,6 +616,14 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
           {:cont, :ok}
 
+        {:not_ready, {name, status}} ->
+          Logger.info(
+            "Plugin host pool: rolling restart passed over #{name}, #{status}: " <>
+              "its next process starts anew"
+          )
+
+          {:cont, :ok}
+
         {:error, {name, error}} = halted ->
           Logger.error("Plugin host pool: rolling restart stopped at #{name}: #{inspect(error)}")
           {:halt, halted}
@@ -625,11 +634,21 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   defp restart_one(member, timeout) do
     %{name: name, os_pid: old_pid} = Host.status(member)
 
-    with :ok <- Host.restart(member),
-         :ok <- await_replaced(member, old_pid, now() + timeout) do
-      :ok
-    else
-      error -> {:error, {name, error}}
+    case Host.restart(member) do
+      :ok ->
+        case await_replaced(member, old_pid, now() + timeout) do
+          :ok -> :ok
+          error -> {:error, {name, error}}
+        end
+
+      # Starting, waiting to, or draining already: its next process starts
+      # from what is there now, so there is nothing to restart, and halting
+      # here would leave the members after it as they were.
+      {:error, status} when status in [:starting, :down, :unavailable, :draining] ->
+        {:not_ready, {name, status}}
+
+      error ->
+        {:error, {name, error}}
     end
   catch
     :exit, {reason, _call} = exit when reason in [:noproc, :normal, :shutdown] -> {:gone, exit}

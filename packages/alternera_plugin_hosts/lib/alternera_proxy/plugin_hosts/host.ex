@@ -15,6 +15,17 @@ defmodule AlterneraProxy.PluginHosts.Host do
   An answer that does not come within `:boot_timeout_ms` counts as a
   failed start.
 
+  A spec with `:variables` (an `{m, f, a}` answering `{:ok, values}` or
+  `{:error, reasons}`, `PluginHosts.variable_values/2`) is read before
+  every start, and the values go to the process in a `variables` frame
+  ahead of the hello, never in its environment or arguments: the
+  tenant variables the host's own routes read. A value that does not
+  resolve is logged and counts as a failed start, so the backoff below
+  tries again and defining the variable brings the host up. `status/1`
+  says what the values were as `:variables`, a fingerprint
+  (`fingerprint/1`), so the pool can tell a member that started with
+  older values (`PluginHosts.Refresher`).
+
   While ready, the Host pings every `:ping_interval_ms`. A pong is answered
   by the host's reader, so a host that misses one by `:ping_timeout_ms` is
   stuck, and is killed. Whenever the process ends (it exited, it was
@@ -156,7 +167,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
           required(:args) => [String.t()],
           required(:log_path) => String.t(),
           optional(:cd) => String.t(),
-          optional(:env) => [{String.t(), String.t()}]
+          optional(:env) => [{String.t(), String.t()}],
+          optional(:variables) => {module(), atom(), [term()]}
         }
 
   ## API
@@ -305,6 +317,48 @@ defmodule AlterneraProxy.PluginHosts.Host do
   def status(host), do: GenServer.call(host, :status)
 
   @doc """
+  Starts the process now if it is waiting to start again after a failure
+  (`:down`, `:unavailable`) rather than at the end of its backoff: what a
+  start failed on (a tenant variable) may be fixed. Ignored in any other
+  state.
+  """
+  @spec retry_now(GenServer.server()) :: :ok
+  def retry_now(host), do: GenServer.cast(host, :retry_now)
+
+  @doc """
+  A fingerprint of a member's variable values (`status/1`'s `:variables`),
+  to compare with what they read now; nil for none. Salted per node, so
+  it says nothing of the values anywhere else.
+  """
+  @spec fingerprint(map() | nil) :: binary() | nil
+  def fingerprint(nil), do: nil
+
+  def fingerprint(values) when is_map(values),
+    do: :crypto.hash(:sha256, [salt(), :erlang.term_to_binary(Enum.sort(values))])
+
+  # Drawn once per node. Two members starting at once must not each store
+  # their own (the first's fingerprints would then match nothing), so the
+  # draw runs under a lock of this node alone.
+  defp salt do
+    case :persistent_term.get({__MODULE__, :salt}, nil) do
+      nil -> :global.trans({{__MODULE__, :salt}, self()}, &draw_salt/0, [node()])
+      salt -> salt
+    end
+  end
+
+  defp draw_salt do
+    case :persistent_term.get({__MODULE__, :salt}, nil) do
+      nil ->
+        salt = :crypto.strong_rand_bytes(32)
+        :persistent_term.put({__MODULE__, :salt}, salt)
+        salt
+
+      salt ->
+        salt
+    end
+  end
+
+  @doc """
   Drains the host and starts a new process (see the moduledoc). Returns at
   once; `status/1` shows `:draining`, then `:starting`, then `:ready`.
   """
@@ -409,6 +463,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
         token: nil,
         tls: nil,
         http_calls: MapSet.new(),
+        variables: nil,
+        resolving: nil,
         tracked: 0,
         retiring: false,
         pool: Keyword.get(opts, :pool)
@@ -484,7 +540,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   def handle_call(:status, _from, state) do
     reply =
-      Map.take(state, [:name, :status, :os_pid, :catalogue, :failures])
+      Map.take(state, [:name, :status, :os_pid, :catalogue, :failures, :variables])
       |> Map.put(:in_flight, in_flight(state))
       |> Map.put(:http_port, state.http && state.http.port)
 
@@ -531,6 +587,19 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   def handle_cast({:vocabulary_cached, _old_gen, _reply}, state), do: {:noreply, state}
 
+  # The pending {:respawn, gen} is for this generation, which spawn_host
+  # leaves, so it is dropped when it comes.
+  def handle_cast(
+        :retry_now,
+        %{status: status, port: nil, resolving: nil, retiring: false} = state
+      )
+      when status in [:down, :unavailable] do
+    Logger.info("Plugin host #{state.name}: starting again now (was #{status})")
+    {:noreply, spawn_host(state)}
+  end
+
+  def handle_cast(:retry_now, state), do: {:noreply, state}
+
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do
     {:noreply, read_frames(%{state | buffer: state.buffer <> data})}
@@ -576,6 +645,30 @@ defmodule AlterneraProxy.PluginHosts.Host do
         {:noreply, %{state | reloads: reloads}}
     end
   end
+
+  def handle_info(
+        {:DOWN, ref, :process, _pid, reason},
+        %{resolving: %{ref: ref} = resolving} = state
+      ) do
+    Process.cancel_timer(resolving.timer)
+
+    result =
+      case reason do
+        {:resolved, result} -> result
+        other -> {:error, ["reading them crashed: #{inspect(other, limit: 3)}"]}
+      end
+
+    {:noreply, resolved_now(resolving, result, %{state | resolving: nil})}
+  end
+
+  def handle_info({:resolve_timeout, ref}, %{resolving: %{ref: ref} = resolving} = state) do
+    Process.demonitor(ref, [:flush])
+    Process.exit(resolving.pid, :kill)
+    result = {:error, ["reading them took over #{state.boot_timeout_ms} ms"]}
+    {:noreply, resolved_now(resolving, result, %{state | resolving: nil})}
+  end
+
+  def handle_info({:resolve_timeout, _ref}, state), do: {:noreply, state}
 
   def handle_info({:DOWN, mref, :process, _pid, _reason}, state) do
     if MapSet.member?(state.http_calls, mref),
@@ -672,16 +765,105 @@ defmodule AlterneraProxy.PluginHosts.Host do
         tls: tls
     }
 
-    case open_port(state.spec, token, tls) do
+    case state.spec do
+      %{variables: resolver} -> resolve(state, resolver, :start)
+      _none -> open(state, nil)
+    end
+  end
+
+  # The values of the spec's `:variables` are read in a process of its own,
+  # monitored, so a slow read never keeps this one from answering its
+  # status, a restart or a retire; it has the boot timeout to answer.
+  # `purpose` is `:start` (open the process with them) or `:check` (a
+  # ready member making sure it holds what the tenant defines now).
+  defp resolve(state, {m, f, a}, purpose) do
+    {pid, ref} = spawn_monitor(fn -> exit({:resolved, resolved(m, f, a)}) end)
+    timer = Process.send_after(self(), {:resolve_timeout, ref}, state.boot_timeout_ms)
+    %{state | resolving: %{ref: ref, pid: pid, timer: timer, gen: state.gen, purpose: purpose}}
+  end
+
+  defp resolved(m, f, a) do
+    case apply(m, f, a) do
+      {:ok, values} when is_map(values) -> {:ok, values}
+      {:error, reasons} when is_list(reasons) -> {:error, reasons}
+      {:error, :unreadable} -> {:error, ["the tenant's variables could not be read"]}
+      other -> {:error, ["unexpected answer #{inspect(other, limit: 3)}"]}
+    end
+  rescue
+    error -> {:error, [Exception.message(error)]}
+  end
+
+  # What a resolver answered, for the start or the check of the generation
+  # it was asked for; one of an earlier generation is dropped.
+  defp resolved_now(%{purpose: :start, gen: gen}, result, %{gen: gen, status: :starting} = state) do
+    case result do
+      {:ok, values} ->
+        open(state, values)
+
+      {:error, reasons} ->
+        Logger.error(
+          "Plugin host #{state.name}: not started, its variables do not resolve: " <>
+            Enum.join(reasons, "; ")
+        )
+
+        host_died(state, :variables_unresolved)
+    end
+  end
+
+  defp resolved_now(
+         %{purpose: :check, gen: gen},
+         {:ok, values},
+         %{gen: gen, status: :ready} = state
+       ) do
+    if fingerprint(values) == state.variables do
+      state
+    else
+      Logger.info(
+        "Plugin host #{state.name}: its variables changed while it started; restarting, " <>
+          "draining #{in_flight(state)} call(s)"
+      )
+
+      drain(state)
+    end
+  end
+
+  # A check that could not read them: the Refresher acts on a variable
+  # gone (`PluginHosts.Refresher`); a member keeps what it started with.
+  defp resolved_now(%{purpose: :check}, {:error, reasons}, state) do
+    Logger.warning(
+      "Plugin host #{state.name}: could not check its variables once ready: " <>
+        Enum.join(reasons, "; ")
+    )
+
+    state
+  end
+
+  defp resolved_now(_resolving, _result, state), do: state
+
+  # Opens the process, the values (nil for none) going to it ahead of the
+  # hello.
+  defp open(state, values) do
+    case open_port(state.spec, state.token, state.tls) do
       {:ok, port} ->
         {:os_pid, os_pid} = Port.info(port, :os_pid)
         Logger.info("Plugin host #{state.name}: started (os pid #{os_pid})")
-        timer = Process.send_after(self(), {:boot_timeout, gen}, state.boot_timeout_ms)
-        state = %{state | port: port, os_pid: os_pid, boot_timer: timer, started_at: now()}
+        timer = Process.send_after(self(), {:boot_timeout, state.gen}, state.boot_timeout_ms)
+
+        state = %{
+          state
+          | port: port,
+            os_pid: os_pid,
+            boot_timer: timer,
+            started_at: now(),
+            variables: fingerprint(values)
+        }
+
         hello = JSON.encode!(%{"v" => @protocol})
 
-        case send_frame(state, :hello, 0, hello) do
-          :ok -> state
+        with :ok <- send_variables(state, values),
+             :ok <- send_frame(state, :hello, 0, hello) do
+          state
+        else
           {:error, reason} -> host_died(state, {:write_failed, reason})
         end
 
@@ -690,6 +872,20 @@ defmodule AlterneraProxy.PluginHosts.Host do
         host_died(state, {:spawn_failed, reason})
     end
   end
+
+  # Ready: the values it was given were read when it started, maybe a
+  # while ago (a JVM takes seconds), and a change in between reached a
+  # Refresher that skipped a member not ready yet. So it reads them once
+  # more and restarts itself when they differ.
+  defp check_variables(%{spec: %{variables: resolver}, resolving: nil} = state),
+    do: resolve(state, resolver, :check)
+
+  defp check_variables(state), do: state
+
+  defp send_variables(_state, nil), do: :ok
+
+  defp send_variables(state, values),
+    do: send_frame(state, :variables, 0, JSON.encode!(%{"values" => values}))
 
   defp channel_env(spec, tls) do
     protocol = if spec[:protocol], do: [{"ALTERNERA_HOST_PROTOCOL", to_string(spec.protocol)}]
@@ -796,7 +992,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
             http: endpoint(hello, state)
         }
 
-        {:ok, join_pool(state)}
+        {:ok, state |> join_pool() |> check_variables()}
 
       other ->
         Logger.error("Plugin host #{state.name}: bad hello: #{inspect(other)}")

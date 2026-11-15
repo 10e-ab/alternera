@@ -758,6 +758,24 @@ defmodule AlterneraProxy.Plugin do
   """
   @callback save_warnings(settings(), %{tenant_id: term()}) :: [String.t()]
   @doc """
+  What of the plugin's own, outside any step, reads the tenant's variables:
+  each `%{label, variables}`, `label` naming it for a person ("Camel host
+  erp") and `variables` the names it reads as a template writes them
+  (`NAME`, `secret.NAME`). The tenant's Variables page marks them, and
+  asks before deleting one. A plugin host's entry is one such reader.
+  """
+  @callback variable_readers(tenant_id :: String.t()) :: [
+              %{label: String.t(), variables: [String.t()]}
+            ]
+  @doc """
+  The tenant's variables changed (one was saved or deleted), on any node:
+  called on every node, after the change committed, with the node's
+  variable cache already dropped. A plugin that holds values outside a
+  step's run (a plugin host started with them) takes the new ones. Must
+  return at once.
+  """
+  @callback variables_changed(tenant_id :: String.t()) :: :ok
+  @doc """
   The step's work, inputs in and writes out (`Plugin.CallAdapter`): it reads
   through `Plugin.Inputs` and returns the `{location, value}` pairs the
   runner writes, an answer, a hold (a plugin with `leave/3`) or a refusal
@@ -825,7 +843,9 @@ defmodule AlterneraProxy.Plugin do
                       raises: 1,
                       output_keys: 1,
                       on_error: 0,
-                      save_warnings: 2
+                      save_warnings: 2,
+                      variable_readers: 1,
+                      variables_changed: 1
 
   require Logger
 
@@ -1006,6 +1026,37 @@ defmodule AlterneraProxy.Plugin do
     error ->
       Logger.error("#{inspect(module)}.save_warnings/2 raised: #{Exception.message(error)}")
       []
+  end
+
+  @doc """
+  `module`'s `c:variable_readers/1` for the tenant, `[]` when it has none.
+  A plugin that raises is logged and gives none.
+  """
+  @spec variable_readers(module(), String.t()) :: [%{label: String.t(), variables: [String.t()]}]
+  def variable_readers(module, tenant_id) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :variable_readers, 1),
+      do: module.variable_readers(tenant_id),
+      else: []
+  rescue
+    error ->
+      Logger.error("#{inspect(module)}.variable_readers/1 raised: #{Exception.message(error)}")
+      []
+  end
+
+  @doc """
+  Tells `module` the tenant's variables changed (`c:variables_changed/1`),
+  when it wants to know. A plugin that raises is logged.
+  """
+  @spec variables_changed(module(), String.t()) :: :ok
+  def variables_changed(module, tenant_id) do
+    if Code.ensure_loaded?(module) and function_exported?(module, :variables_changed, 1),
+      do: module.variables_changed(tenant_id)
+
+    :ok
+  rescue
+    error ->
+      Logger.error("#{inspect(module)}.variables_changed/1 raised: #{Exception.message(error)}")
+      :ok
   end
 
   @doc "Whether a Configuration step may set `key` of `module`'s settings."
