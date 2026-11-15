@@ -70,8 +70,9 @@ The selector has two `:refuse` outcomes, for a deferred h2c
 upgrade and for an inbound protocol the tenant's outbound set cannot
 serve. There is no other forwarding path, so the front door
 answers such a decision with 502 and a log line. In practice the tenant
-protocol checks in <<inbound-lifecycle>> refuse those cases with 403
-before the selector runs. The `Upgrade: h2c` case is handled inside the
+protocol checks in <<inbound-lifecycle>> refuse those cases (403 for an
+inbound protocol, 502 for an unreachable outbound) before the selector
+runs. The `Upgrade: h2c` case is handled inside the
 H1 codec instead, by `Streaming.H2cUpgrade`, which answers 101, reads the
 preface, turns the upgrading request into stream 1 and hands the socket to
 the H2 codec. From there the connection is an h2c one like any other: the
@@ -229,7 +230,11 @@ checks the result against `allowed_outbound_protocols`,
 and the single policy gate for both codecs, evaluated before an upstream
 is contacted: for every request on this codec, for every stream on the
 HTTP/2 one. A
-refusal from either gate is a 403 with a recorded exchange, not a 502.
+refusal from either gate is answered `BridgePolicy.refusal_status/0`,
+502, with a body naming the refusal and a recorded exchange whose
+termination is `refused_policy`, so neither the monitor nor the body
+reads it as an unreachable upstream. It is a 5xx because nothing the
+client can change in its request gets past it.
 
 ==== The pool
 
@@ -505,8 +510,12 @@ termination beside the answer (<<interception>>).
   an unsupported version, 400 otherwise. An empty `Host` is 400. These are
   answered and logged but leave no exchange row: there is no parsed request
   to record.
-* A bridge or outbound-protocol refusal: 403, naming the policy in the
-  body so it is distinguishable from an auth 403.
+* A bridge or outbound-protocol refusal: 502, naming the policy in the
+  body so it is distinguishable from an unreachable upstream, recorded as
+  `refused_policy`. Status, body and termination come from `BridgePolicy`
+  at every door (the H1 forward server's
+  pre-dispatch check, `H1PoolForwarder` and `H2HolderCodec`, which adds
+  CRLF), so one refusal reads the same whichever door answered it.
 * Capacity: 503 with `Retry-After: 2`, and the specific gate named in the
   body: the tenant stream budget, the pool checkout, or the node's
   outbound TLS-handshake concurrency limit.
@@ -707,10 +716,11 @@ without sockets.
 inbound side entirely: the socket, an HPACK codec pair, flow-control
 windows, and the stream map. For each stream it decides between an
 upstream HTTP/2 stream and a bridge to HTTP/1.1, evaluated through the
-same `BridgePolicy` gate at connect time. A refusal on this side does not
-take the H1 403 shape. The default is a synthesized error response on the
-stream, 403 from the policy gate and 502 from the `:disabled` kill switch
-or from an ALPN fallback the policy forbids, and a tenant that set
+same `BridgePolicy` gate at connect time. The default refusal is a
+synthesized error response on the stream, the 502 the H1 pool answers,
+from the policy gate wherever it runs (an auto-engaged bridge or an ALPN
+fallback the policy forbids included) and from the `:disabled` kill
+switch alike, and a tenant that set
 `bridge_refusal_action` to `:retry_on_h1` gets
 `RST_STREAM(HTTP_1_1_REQUIRED)` instead, so a conforming client retries
 the request over HTTP/1.1 (<<reverse-ingress>>). Every one of them

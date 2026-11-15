@@ -405,10 +405,13 @@ will be evaluated against.
 
 With a tenant known, two protocol checks run before any forwarding:
 
-* the tenant's `allowed_inbound_protocols` must contain `http1`, else 403;
+* the tenant's `allowed_inbound_protocols` must contain `http1`, else 403
+  (`ProxyHelpers.refuse_inbound_protocol/1`, a body naming
+  `inbound_protocol_not_allowed`; the client can connect another way);
 * HTTP/1.1 must be *reachable* outbound: the tenant allows `http1` or
   `https1`, or allows an HTTP/2 variant and has H1-to-H2 bridging enabled.
-  Otherwise 403.
+  Otherwise 502 (`BridgePolicy.refusal_status/0`, a body naming
+  `protocol_not_allowed`), since nothing the client changes gets past it.
 
 Then the tenant's connection quota is claimed
 (`ConnectionAdmission.claim_tenant_slot/1`); a tenant at its
@@ -761,16 +764,22 @@ TLS at all, because `ws://` and plain `http://` through a `CONNECT` open
 with a request head, and cleartext is handed straight to the HTTP/1.1
 front door with the tunnel's identity as `:pre_auth`. A TLS ClientHello
 gets the server handshake with the minted certificate. The ALPN list is
-computed by `Connect.compute_alpn_protocols/2` from the tenant's allowed
+computed by `Connect.compute_alpn_protocols/3` from the tenant's allowed
 inbound set intersected with "has any HTTP outbound at all": `h2` is
 advertised when inbound allows `:h2`, and `http/1.1` when inbound allows
 `:https1`, in either case as long as some outbound protocol is permitted.
 The asymmetry with an h1-only or h2-only outbound is left to the holder
-bridges, which serve across protocols in both directions. This gate does
-not read the per-tenant bridge settings: a tenant with an h1-only outbound
-that has disabled the H2-to-H1 bridge is still offered `h2` here, and the
-refusal surfaces later, per request, from the codec. When neither protocol
-qualifies no ALPN is advertised at all. After the handshake, an `h2` negotiation dispatches to
+bridges, which serve across protocols in both directions. The bridge
+settings decide only the order, which is the server's preference: `h2`
+leads unless an HTTP/2 request would be refused (no `h2` outbound, and the
+H2-to-H1 bridge disabled or forbidden by `protocol_bridging`, asked
+through `BridgePolicy.bridge_permitted?/4`) while an HTTP/1.1 one would be
+served, and then `http/1.1` leads, so a client offering both negotiates the
+version that works. Nothing is dropped from the offer: a client that
+offers only the refused version still negotiates it, and the refusal
+surfaces per request from the codec as the 502 naming it, not as a
+handshake that fails with `no_application_protocol`. When neither
+protocol qualifies no ALPN is advertised at all. After the handshake, an `h2` negotiation dispatches to
 `Http2Handler`, and `http/1.1` to `Forwarder`, exactly as on the front door.
 
 The codec that served the decrypted stream is also the one writer of the

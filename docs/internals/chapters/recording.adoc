@@ -1490,8 +1490,9 @@ that module first, never at an emit site:
 
 | `refused_policy`
 | `proxy_refused`
-| A policy refusal: a protocol the tenant does not allow, a `403` the
-  proxy answered, a reverse site whose upstream is the proxy's own
+| A policy refusal: a protocol the tenant does not allow or a bridge it
+  refuses (answered 502, `BridgePolicy.refusal_termination/0`), a `403`
+  the proxy answered, a reverse site whose upstream is the proxy's own
   listener (`{:self_loop, host, port}`), a port out of range.
 
 | `refused_address`

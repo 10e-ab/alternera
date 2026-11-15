@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
   """
   require Logger
   alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Proxy.BridgePolicy
   alias AlterneraProxy.Proxy.ConnectionAdmission
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
@@ -199,16 +200,26 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
     :inet.peername(socket)
   end
 
+  @doc """
+  Answers an error the proxy produced itself, with `Connection: close`: every
+  caller closes the socket right after it (a head it could not parse, a
+  refusal, a failed dial), and RFC 9112 §9.6 asks a server that cannot find
+  the next message boundary to say so. A caller that means to keep the
+  connection must not use this. The 407 has a builder of its own
+  (`Authenticator.build_auth_required_response/0`).
+
+  `headers` (the request's, for its `Accept`) and `error_reason` give the
+  answer a body naming the failure, for the statuses in
+  `detailed_error_codes`; otherwise it has none.
+  """
   def send_error_response(socket, status_code, status_text) do
     send_error_response(socket, status_code, status_text, %{})
   end
 
-  # New function with headers support
   def send_error_response(socket, status_code, status_text, headers) do
     send_error_response(socket, status_code, status_text, headers, nil)
   end
 
-  # Full function with error details
   def send_error_response(socket, status_code, status_text, headers, error_reason) do
     # Send detailed error body for client and server errors that we handle
     detailed_error_codes = [400, 413, 414, 431, 408, 502, 504, 507]
@@ -223,7 +234,7 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Type: #{content_type}; charset=utf-8\r\n" <>
           "Content-Length: #{body_size}\r\n" <>
-          "Connection: keep-alive\r\n" <>
+          "Connection: close\r\n" <>
           "\r\n" <>
           body
 
@@ -233,11 +244,49 @@ defmodule AlterneraProxy.Proxy.ProxyHelpers do
       response =
         "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
           "Content-Length: 0\r\n" <>
-          "Connection: keep-alive\r\n" <>
+          "Connection: close\r\n" <>
           "\r\n"
 
       send_to_socket(socket, response)
     end
+  end
+
+  @doc """
+  Answers `status_code` with a plain-text `body` and `Connection: close`, for
+  a refusal after which the caller closes the socket. Like
+  `send_error_response/5`, it always closes: no error writer here keeps the
+  connection, so a caller that means to answer and go on reading needs a
+  helper of its own.
+  """
+  def send_closing_text_error(socket, status_code, body) do
+    do_send_closing_text_error(socket, status_code, body)
+  end
+
+  @doc """
+  Refuses a request on a protocol the tenant's `allowed_inbound_protocols`
+  turns off: a 403 naming the refusal, in the words every door uses
+  (`BridgePolicy.refusal_body/1`), with `Connection: close`. The caller
+  closes the socket. A 4xx, unlike an outbound refusal, because the client
+  can connect another way.
+  """
+  def refuse_inbound_protocol(socket),
+    do:
+      do_send_closing_text_error(
+        socket,
+        403,
+        BridgePolicy.refusal_body(:inbound_protocol_not_allowed)
+      )
+
+  defp do_send_closing_text_error(socket, status_code, body) do
+    response =
+      "HTTP/1.1 #{status_code} #{get_status_text(status_code)}\r\n" <>
+        "Content-Type: text/plain; charset=utf-8\r\n" <>
+        "Content-Length: #{byte_size(body)}\r\n" <>
+        "Connection: close\r\n" <>
+        "\r\n" <>
+        body
+
+    send_to_socket(socket, response)
   end
 
   def get_client_ip(socket) do

@@ -112,10 +112,10 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(to: "http://#{@proxy_host}:4000/test-outbound-reject")
 
-      assert response.status == 403,
-             "Expected 403 when outbound :http1 not allowed, got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 when outbound :http1 not allowed, got #{response.status}"
 
-      Logger.info("Outbound :http1 correctly rejected (403) when not in allowed list")
+      Logger.info("Outbound :http1 correctly rejected (502) when not in allowed list")
     end
   end
 
@@ -214,8 +214,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
       case result do
         {:ok, %{status: status}} ->
-          assert status == 403,
-                 "Expected 403 for cross-version bridge with :same_only, got #{status}"
+          assert status == 502,
+                 "Expected 502 for cross-version bridge with :same_only, got #{status}"
 
           Logger.info("Bridge :same_only correctly blocks h2c → http1 (version mismatch)")
 
@@ -285,8 +285,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
       case result do
         {:ok, %{status: status}} ->
-          assert status == 403,
-                 "Expected 403 for downgrade with :upgrade_only, got #{status}"
+          assert status == 502,
+                 "Expected 502 for downgrade with :upgrade_only, got #{status}"
 
           Logger.info("Bridge :upgrade_only correctly blocks h2c → http1 (downgrade)")
 
@@ -400,8 +400,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
           to: "http://#{@proxy_host}:4000/test-explicit-blocked"
         )
 
-      assert response.status == 403,
-             "Expected 403 when bridge not in explicit list, got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 when bridge not in explicit list, got #{response.status}"
 
       Logger.info("Bridge :explicit correctly blocks http1_http1 when not in bridges list")
     end
@@ -415,16 +415,16 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
       Process.sleep(500)
 
-      # HTTP/1.1 cleartext → outbound :http1 → not in [:https1] → 403
+      # HTTP/1.1 cleartext → outbound :http1 → not in [:https1] → 502
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: "http://#{@proxy_host}:4000/test-outbound-https1-only"
         )
 
-      assert response.status == 403,
-             "Expected 403 when outbound :http1 not in allowed list, got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 when outbound :http1 not in allowed list, got #{response.status}"
 
-      Logger.info("Outbound :https1 only correctly rejects HTTP/1.1 cleartext (403)")
+      Logger.info("Outbound :https1 only correctly rejects HTTP/1.1 cleartext (502)")
     end
 
     test "rejects HTTP/1.1 cleartext when outbound only allows :h2 and bridge disabled", %{
@@ -432,7 +432,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
     } do
       # Restrict outbound to only :h2. With the H1→H2 bridge at :auto this
       # is bridgeable (same shape the TLS ALPN gate serves), so disable the
-      # bridge to pin the refusal: no H1 outbound + no bridge → 403.
+      # bridge to pin the refusal: no H1 outbound + no bridge → 502.
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           allowed_outbound_protocols: [:h2],
@@ -441,16 +441,16 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
       Process.sleep(500)
 
-      # HTTP/1.1 cleartext → outbound :http1 → not in [:h2], bridge off → 403
+      # HTTP/1.1 cleartext → outbound :http1 → not in [:h2], bridge off → 502
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(
           to: "http://#{@proxy_host}:4000/test-outbound-h2-only"
         )
 
-      assert response.status == 403,
-             "Expected 403 when outbound :http1 not in allowed list, got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 when outbound :http1 not in allowed list, got #{response.status}"
 
-      Logger.info("Outbound :h2 only correctly rejects HTTP/1.1 cleartext (403)")
+      Logger.info("Outbound :h2 only correctly rejects HTTP/1.1 cleartext (502)")
     end
   end
 
@@ -501,7 +501,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
     # h2c prior-knowledge has no credential path (see identity-inventory.md)
     @tag :requires_ip_auth
     test "rejects h2c when only h2c_h2c bridge allowed", %{tenant: tenant} do
-      # h2c inbound → http1 outbound → bridge_key :h2c_http1 → not in [:h2c_h2c] → 403
+      # h2c inbound → http1 outbound → bridge_key :h2c_http1 → not in [:h2c_h2c] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           protocol_bridging: :explicit,
@@ -522,8 +522,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
       case result do
         {:ok, %{status: status}} ->
-          assert status == 403,
-                 "Expected 403 for h2c_http1 not in explicit list [:h2c_h2c], got #{status}"
+          assert status == 502,
+                 "Expected 502 for h2c_http1 not in explicit list [:h2c_h2c], got #{status}"
 
           Logger.info("Explicit bridge correctly rejects h2c→http1 when only :h2c_h2c allowed")
 
@@ -535,7 +535,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
   describe "Explicit bridge - rejection for non-matching bridges" do
     test "rejects HTTP/1.1 when only http1_h2c bridge allowed", %{tenant: tenant} do
-      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:http1_h2c] → 403
+      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:http1_h2c] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           protocol_bridging: :explicit,
@@ -549,14 +549,14 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
           to: "http://#{@proxy_host}:4000/test-http1-h2c-reject"
         )
 
-      assert response.status == 403,
-             "Expected 403 for http1_http1 not in [:http1_h2c], got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 for http1_http1 not in [:http1_h2c], got #{response.status}"
 
       Logger.info("Explicit bridge correctly rejects HTTP/1.1→http1 when only :http1_h2c allowed")
     end
 
     test "rejects HTTP/1.1 when only https1_h2 bridge allowed", %{tenant: tenant} do
-      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:https1_h2] → 403
+      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:https1_h2] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           protocol_bridging: :explicit,
@@ -570,14 +570,14 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
           to: "http://#{@proxy_host}:4000/test-https1-h2-reject"
         )
 
-      assert response.status == 403,
-             "Expected 403 for http1_http1 not in [:https1_h2], got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 for http1_http1 not in [:https1_h2], got #{response.status}"
 
       Logger.info("Explicit bridge correctly rejects HTTP/1.1→http1 when only :https1_h2 allowed")
     end
 
     test "rejects HTTP/1.1 when only h2_https1 bridge allowed", %{tenant: tenant} do
-      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:h2_https1] → 403
+      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:h2_https1] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           protocol_bridging: :explicit,
@@ -591,14 +591,14 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
           to: "http://#{@proxy_host}:4000/test-h2-https1-reject"
         )
 
-      assert response.status == 403,
-             "Expected 403 for http1_http1 not in [:h2_https1], got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 for http1_http1 not in [:h2_https1], got #{response.status}"
 
       Logger.info("Explicit bridge correctly rejects HTTP/1.1→http1 when only :h2_https1 allowed")
     end
 
     test "rejects HTTP/1.1 when only h2_h2 bridge allowed", %{tenant: tenant} do
-      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:h2_h2] → 403
+      # HTTP/1.1 → http1 → bridge_key :http1_http1 → not in [:h2_h2] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           protocol_bridging: :explicit,
@@ -610,8 +610,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(to: "http://#{@proxy_host}:4000/test-h2-h2-reject")
 
-      assert response.status == 403,
-             "Expected 403 for http1_http1 not in [:h2_h2], got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 for http1_http1 not in [:h2_h2], got #{response.status}"
 
       Logger.info("Explicit bridge correctly rejects HTTP/1.1→http1 when only :h2_h2 allowed")
     end
@@ -619,7 +619,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
     # h2c prior-knowledge has no credential path (see identity-inventory.md)
     @tag :requires_ip_auth
     test "rejects h2c when only https1_https1 bridge allowed", %{tenant: tenant} do
-      # h2c → http1 → bridge_key :h2c_http1 → not in [:https1_https1] → 403
+      # h2c → http1 → bridge_key :h2c_http1 → not in [:https1_https1] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           protocol_bridging: :explicit,
@@ -639,8 +639,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
 
       case result do
         {:ok, %{status: status}} ->
-          assert status == 403,
-                 "Expected 403 for h2c_http1 not in [:https1_https1], got #{status}"
+          assert status == 502,
+                 "Expected 502 for h2c_http1 not in [:https1_https1], got #{status}"
 
           Logger.info(
             "Explicit bridge correctly rejects h2c→http1 when only :https1_https1 allowed"
@@ -659,7 +659,7 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
       # - outbound: [:https1, :h2] (no http1, h2c)
       # - bridging: :upgrade_only
       #
-      # HTTP/1.1 cleartext → outbound :http1 → :http1 NOT in allowed_outbound [:https1, :h2] → 403
+      # HTTP/1.1 cleartext → outbound :http1 → :http1 NOT in allowed_outbound [:https1, :h2] → 502
       {:ok, _} =
         SystemTestHelper.update_tenant_via_api(tenant.id, %{
           allowed_inbound_protocols: [:http1, :https1],
@@ -674,8 +674,8 @@ defmodule AlterneraProxy.SystemTest.ProtocolBridgeTest do
       {response, _test_id} =
         SystemTestHelper.make_proxy_request(to: "http://#{@proxy_host}:4000/test-combined-block")
 
-      assert response.status == 403,
-             "Expected 403 with combined restrictions (outbound :http1 blocked), got #{response.status}"
+      assert response.status == 502,
+             "Expected 502 with combined restrictions (outbound :http1 blocked), got #{response.status}"
 
       Logger.info(
         "Combined restriction correctly blocks HTTP/1.1 cleartext (outbound :http1 not allowed)"

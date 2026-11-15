@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   entry, to avoid a `Connect` -> `HttpProxyServer` module cycle).
   """
   require Logger
+  alias AlterneraProxy.Proxy.BridgePolicy
   alias AlterneraProxy.Proxy.CertificateError
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ConnectionRecorder
@@ -1356,7 +1357,14 @@ defmodule AlterneraProxy.Proxy.Connect do
     inbound_set = AlterneraProxy.Settings.get_allowed_inbound_protocols_set(tenant_id)
     outbound_set = AlterneraProxy.Settings.get_allowed_outbound_protocols_set(tenant_id)
 
-    alpn_protocols = compute_alpn_protocols(inbound_set, outbound_set)
+    bridging = %{
+      h2_to_h1: AlterneraProxy.Settings.get_bridge_setting(tenant_id, :h2_to_h1),
+      h1_to_h2: AlterneraProxy.Settings.get_bridge_setting(tenant_id, :h1_to_h2),
+      protocol_bridging: AlterneraProxy.Settings.get_protocol_bridging(tenant_id),
+      allowed_protocol_bridges: AlterneraProxy.Settings.get_allowed_protocol_bridges(tenant_id)
+    }
+
+    alpn_protocols = compute_alpn_protocols(inbound_set, outbound_set, bridging)
 
     Logger.debug(
       "[ALPN] Tenant #{tenant_id} MITM ALPN (inbound ∩ outbound-serviceable, holder bridge included): #{inspect(alpn_protocols)}"
@@ -1389,34 +1397,71 @@ defmodule AlterneraProxy.Proxy.Connect do
     outbound, which broke WebSocket (an h1-inbound TLS upgrade) for
     h2-only-outbound tenants: the handshake failed with `no_application_protocol`
     before any HTTP. Symmetric to the T099 `h2` bug.
+
+  ## Order
+
+  The server picks the first protocol of this list that the client offers
+  too, so the order is a preference. `h2` comes first, unless `bridging`
+  (the tenant's bridge settings: `h2_to_h1`, `h1_to_h2`,
+  `protocol_bridging`, `allowed_protocol_bridges`) says an HTTP/2 request
+  would be refused (no `h2` outbound, and the H2→H1 bridge disabled or
+  forbidden by the policy) while an HTTP/1.1 one would be served. Then
+  `http/1.1` comes first, so a client offering both reaches the version that
+  works. Nothing is dropped from the list: a client that offers only the
+  refused version still gets the refusal's 502 naming it, rather than a TLS
+  handshake that fails with `no_application_protocol`. A `bridging` key left
+  out is the permissive default (`:auto`, `:any`).
   """
 
-  @spec compute_alpn_protocols(MapSet.t(), MapSet.t()) :: [String.t()] | nil
-  def compute_alpn_protocols(inbound_set, outbound_set) do
-    h2_capable_outbound? =
-      MapSet.member?(outbound_set, :h2) or MapSet.member?(outbound_set, :h2c)
+  @spec compute_alpn_protocols(MapSet.t(), MapSet.t(), map()) :: [String.t()] | nil
+  def compute_alpn_protocols(inbound_set, outbound_set, bridging \\ %{}) do
+    any_http_outbound? =
+      Enum.any?([:h2, :h2c, :https1, :http1], &MapSet.member?(outbound_set, &1))
 
-    h1_capable_outbound? =
-      MapSet.member?(outbound_set, :https1) or MapSet.member?(outbound_set, :http1)
+    offered =
+      for {protocol, alpn} <- [h2: "h2", https1: "http/1.1"],
+          any_http_outbound? and MapSet.member?(inbound_set, protocol),
+          do: alpn
 
-    any_http_outbound? = h2_capable_outbound? or h1_capable_outbound?
-
-    []
-    |> then(fn acc ->
-      if MapSet.member?(inbound_set, :https1) and any_http_outbound?,
-        do: ["http/1.1" | acc],
-        else: acc
-    end)
-    |> then(fn acc ->
-      if MapSet.member?(inbound_set, :h2) and any_http_outbound?,
-        do: ["h2" | acc],
-        else: acc
-    end)
-    |> case do
-      [] -> nil
-      list -> list
-    end
+    order_alpn(offered, outbound_set, bridging)
   end
+
+  defp order_alpn([], _outbound_set, _bridging), do: nil
+
+  defp order_alpn(["h2", "http/1.1"] = offered, outbound_set, bridging) do
+    if h2_served?(outbound_set, bridging) or not h1_served?(outbound_set, bridging),
+      do: offered,
+      else: ["http/1.1", "h2"]
+  end
+
+  defp order_alpn(offered, _outbound_set, _bridging), do: offered
+
+  # Inside an intercepted tunnel the upstream is TLS: HTTP/2 there is `:h2`,
+  # HTTP/1.1 is `:https1`. Each is served directly when allowed outbound, or
+  # through the bridge to the other when that bridge is not disabled and the
+  # bridging policy permits it (`BridgePolicy.bridge_permitted?/4`).
+  defp h2_served?(outbound_set, bridging) do
+    MapSet.member?(outbound_set, :h2) or
+      (MapSet.member?(outbound_set, :https1) and
+         Map.get(bridging, :h2_to_h1, :auto) != :disabled and
+         bridge_permitted?(bridging, "HTTP/2", :https1))
+  end
+
+  defp h1_served?(outbound_set, bridging) do
+    MapSet.member?(outbound_set, :https1) or
+      (MapSet.member?(outbound_set, :h2) and
+         Map.get(bridging, :h1_to_h2, :auto) != :disabled and
+         bridge_permitted?(bridging, "HTTP/1.1", :h2))
+  end
+
+  defp bridge_permitted?(bridging, inbound, outbound),
+    do:
+      BridgePolicy.bridge_permitted?(
+        Map.get(bridging, :protocol_bridging, :any),
+        inbound,
+        outbound,
+        Map.get(bridging, :allowed_protocol_bridges, [])
+      )
 
   defp handle_ssl_requests(ssl_socket, host, port, client_ip, user_id, auth_info, conn_stats) do
     # Update last activity timestamp for this connection
@@ -1474,7 +1519,7 @@ defmodule AlterneraProxy.Proxy.Connect do
             "Protocol not allowed: tenant=#{tenant_id} protocol=h2 client_ip=#{client_ip}"
           )
 
-          send_ssl_error_response(ssl_socket, 403, "Protocol not allowed for this tenant")
+          ProxyHelpers.refuse_inbound_protocol(ssl_socket)
           ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal, conn_stats)
         end
 
@@ -1494,7 +1539,7 @@ defmodule AlterneraProxy.Proxy.Connect do
             "Protocol not allowed: tenant=#{tenant_id} protocol=https1 client_ip=#{client_ip}"
           )
 
-          send_ssl_error_response(ssl_socket, 403, "Protocol not allowed for this tenant")
+          ProxyHelpers.refuse_inbound_protocol(ssl_socket)
           ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal, conn_stats)
         end
     end
@@ -2744,11 +2789,12 @@ defmodule AlterneraProxy.Proxy.Connect do
   # this used to carry were only ever reached with a nil reason, so the
   # formatting branch was dead. Detailed 502 bodies for a failed dial are
   # built by `ProxyHelpers.send_error_response/5` on the plaintext path.
+  # Every call site closes the tunnel after it, so the answer says so (F24).
   defp send_ssl_error_response(ssl_socket, status_code, status_text) do
     response =
       "HTTP/1.1 #{status_code} #{status_text}\r\n" <>
         "Content-Length: 0\r\n" <>
-        "Connection: keep-alive\r\n" <>
+        "Connection: close\r\n" <>
         "\r\n"
 
     :ssl.send(ssl_socket, response)

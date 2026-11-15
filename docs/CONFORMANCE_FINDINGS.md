@@ -1,9 +1,8 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23, last updated 2026-10-16. **Fixed so far: F1–F13,
-F15–F23, F25–F38. Open, in the proxy: F14 (h2c prior knowledge on a
-cleartext upstream) and F24 (`Connection: keep-alive` on a closing error
-response). Nothing is open in
+Date: 2026-08-23, last updated 2026-11-15. **Fixed so far: F1–F13,
+F15–F38. Open, in the proxy: F14 (h2c prior knowledge on a cleartext
+upstream). Nothing is open in
 the CONFORMANCE HARNESS: F29, F31, F32 and F33 were all FIXED 2026-08-25,
 the day the first unattended sweep of all ten suites found all five — see
 [2026-08-25](#sweep-2026-08-25) — and F30 (the forward garden needed host
@@ -188,7 +187,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [N10](#n10) | `testssl` `fs/FS_KEMs` cannot see our hybrid ML-KEM: the probe only sends an ML-KEM key share when that group is FIRST in `supported_groups`, and we answer a classical key share instead of forcing a HelloRetryRequest — **WAIVED 2026-08-24** (both testssl suites) | 1 × 2 suites | Not a bug |
 | [N9](#n9) | Autobahn `6.1.2` is red because the Bandit echo fixture behind the relay closes 1008 on a zero-byte continuation frame — the relay forwarded every byte — **WAIVED 2026-08-24** (server suite only) | 1 | Not a bug |
 | [N11](#n11) | `testssl-reverse` `cert_revocation` grades the certificate the SUITE minted, which can never carry revocation URIs — **WAIVED 2026-08-25** (reverse suite only; still scored on the ingress) | 1 | Not a bug |
-| [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` | 0 — no suite measures it | Low |
+| [F24](#f24) | **Forward door:** error responses claim `Connection: keep-alive` and then close the socket; the reverse door says `close` — **FIXED 2026-11-15** | 0 — no suite measures it | was Low |
 | [F25](#f25) | **Both doors:** a trailer section that is not the RFC grammar (a bare LF after the last chunk) is buffered forever instead of refused — the client times out — **FIXED 2026-08-24** | 1 (+1 already green) | was Medium |
 | [F28](#f28) | **Both TLS listeners:** no post-quantum key exchange is offered — the container's BEAM links OpenSSL 3.0, which has no ML-KEM, so `ssl:groups(:default)` has no `x25519mlkem768`. Carried a WRONG `[scanner]` label until 2026-08-24 — **FIXED 2026-08-24** (base image bookworm → trixie; red until each instance rebuilds) | 1 (`FS_KEMs`, both suites) | was Low |
 | [F27](#f27) | **Both TLS listeners:** OTP's default suite list includes four static-ECDH suites, which do key agreement with the certificate's own key — no forward secrecy, and contrary to `keyUsage: digitalSignature` on any public-CA EC certificate; invisible while the listeners served RSA certificates — **FIXED 2026-08-24** | 1 (`cert_keyUsage`, only with an EC certificate) | was Medium |
@@ -236,7 +235,7 @@ of the counts in the rest of the table.
 | ~~19~~ | ~~`Transfer-Encoding` list parsing~~ **DONE 2026-08-23** | F2 | 2 garden | small |
 | ~~20~~ | ~~Version and request-target syntax (`HTTP/1.32`, `HTTP/01.01`, `GET *`)~~ **DONE 2026-08-23** | F5 | 3 probe + 1 garden | small |
 | ~~21~~ | ~~**Forward door:** map the router's `{:frame_parse, reason}` and `{:hpack_decode, _}` to their RFC codes in `Http2Handler.goaway_error_code/1`~~ **DONE 2026-08-24** — `{:frame_parse, :frame_size_error}` → `0x6`, every other `{:frame_parse, _}` → `0x1`, `{:hpack_decode, _}` → `0x9`, everything else still `0x0D`. `:header_block_too_large` deliberately maps to `0x1`, not `ENHANCE_YOUR_CALM`: the codec answers every router error with `GOAWAY(PROTOCOL_ERROR)` from one site, and lockstep is the point | F20, F21 (forward door) | 0 new — keeps the doors in lockstep | four clauses (plan step 2) |
-| 22 | Give `ProxyHelpers.send_error_response/5` an explicit `Connection` value and send `close` from the paths that close (NOT a blanket flip — `407` must stay alive) | F24 | 0 cases — no suite measures it | small, but audit the call sites |
+| ~~22~~ | ~~Give `ProxyHelpers.send_error_response/5` an explicit `Connection` value and send `close` from the paths that close~~ **DONE 2026-11-15** — the audit found every caller closes, so both error writers say `close` (see F24) | F24 | 0 cases — no suite measures it | small, but audit the call sites |
 | ~~23~~ | ~~Parse the chunk-ext grammar in full — reverses the F1 decision~~ **DONE 2026-08-24** — `H1Grammar.chunk_ext?/1`; `http11probe` **+2 at each door** (`SMUG-CHUNK-BARE-SEMICOLON`, `SMUG-CHUNK-EXT-INVALID-TOKEN`) | F1 | 2 probe × 2 doors | one scanner |
 | ~~24~~ | ~~Refuse a trailer section that cannot become valid, instead of buffering it~~ **DONE 2026-08-24** — `scan_trailer_section/1`; closed the last non-deliberate red the H1 probes had | F25 | 1 probe × 2 doors | small |
 
@@ -1968,7 +1967,19 @@ case should not be read as one.
   (`TEST_TENANT_ID`); its uuid is in the tenants table, and the API key is
   `.system_test_api_key` at the repo root.
 
-## F24 — The forward door's error responses claim `Connection: keep-alive`, then close {#f24}
+## F24 — The forward door's error responses claim `Connection: keep-alive`, then close — FIXED {#f24}
+
+**Fixed 2026-11-15.** The audit the fix below asks for found no caller that
+keeps the connection: all 27 calls of `ProxyHelpers.send_error_response`
+in `HttpProxyServer` and `Connect` close the socket right after it, and so
+do the six of `Connect.send_ssl_error_response/3` inside a CONNECT tunnel.
+The `407` does not go through either: `Authenticator.build_auth_required_response/0`
+builds it, already with `Connection: close`, and the door closes after it
+too. So both writers now say `Connection: close`, and
+`send_error_response`'s documentation says a caller that keeps the
+connection must not use it. Pinned by `proxy_helpers_error_body_test.exs`
+(both branches) and `forward_proxy_error_answers_test.exs` (the
+head below, end to end). The rest of this entry is the finding as found.
 
 **Found 2026-08-24**, while establishing [N7](#n7) — no conformance case
 measures it, which is why it survived the H1 pass.

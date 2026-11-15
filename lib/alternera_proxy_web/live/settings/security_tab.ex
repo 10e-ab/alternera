@@ -110,14 +110,14 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
             if Enum.any?(errors, &is_struct(&1, AshAuthentication.Errors.AuthenticationFailed)) do
               Logger.warning(
                 "Failed password change attempt for user #{current_user.id}: " <>
-                  ErrorMessage.loggable(error)
+                  ErrorMessage.loggable(error, params)
               )
 
               {:noreply, password_toast(socket, :error, "Current password is incorrect")}
             else
               Logger.error(
                 "Password change refused for user #{current_user.id}: " <>
-                  ErrorMessage.loggable(error)
+                  ErrorMessage.loggable(error, params)
               )
 
               {:noreply, password_toast(socket, :error, ErrorMessage.human(error))}
@@ -126,7 +126,7 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
           {:error, error} ->
             Logger.error(
               "Password change error for user #{current_user.id}: " <>
-                ErrorMessage.loggable(error)
+                ErrorMessage.loggable(error, params)
             )
 
             {:noreply,

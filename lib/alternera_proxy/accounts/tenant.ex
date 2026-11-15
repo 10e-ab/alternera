@@ -1098,7 +1098,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       description """
       How an HTTP/1.1 request reaches an HTTP/2 upstream. auto (the default) bridges when
       outbound_protocol_preference and allowed_outbound_protocols call for it; force_on always bridges
-      when the protocols differ; disabled refuses the request with 403 and closes the connection.
+      when the protocols differ; disabled refuses the request with 502 and closes the connection.
       """
     end
 
@@ -1110,7 +1110,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
       description """
       What an HTTP/2 client gets when the bridging policy or a disabled bridge refuses its request.
-      error (the default) answers 403 for a policy refusal and 502 for a disabled bridge; retry_on_h1
+      error (the default) answers 502, for a policy refusal and a disabled bridge alike; retry_on_h1
       resets the stream with HTTP_1_1_REQUIRED so a client that supports it retries over HTTP/1.1
       (most libraries do not; use it only with clients known to). An HTTP/1.1 client always gets error.
       """

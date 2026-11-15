@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
   alias AlterneraProxy.Proxy.AcceptWorkerSupervisor
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.BridgePolicy
   alias AlterneraProxy.Proxy.Connect
   alias AlterneraProxy.Proxy.ConnectionAdmission
   alias AlterneraProxy.Proxy.ConnectionProtocolDetector
@@ -1825,7 +1826,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
           "Protocol not allowed: tenant=#{tenant_id} protocol=http1 client_ip=#{real_client_ip}"
         )
 
-        ProxyHelpers.send_error_response(socket, 403, "Protocol not allowed for this tenant")
+        ProxyHelpers.refuse_inbound_protocol(socket)
         ProxyHelpers.close_socket(socket)
         :handled
 
@@ -1837,12 +1838,11 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
         # side, which advertises http/1.1 for h2-only outbound because the
         # bridge serves it. Fine-grained scheme matching (cleartext → :h2c,
         # TLS → :h2) is the forwarder's job: `H1PoolForwarder.forward/2`
-        # runs `BridgePolicy.check_outbound_policy/3` per request and 403s
-        # mismatches there. Reject 403 here only when NO outbound could
-        # ever serve, so callers get a clear policy refusal instead of a
-        # 502/404 from a forced upstream attempt. Mirrors
-        # `BridgePolicy.check_outbound_policy/3` (`:protocol_not_allowed`)
-        # which `HttpProxyServer.determine_error_status/1` maps to 403.
+        # runs `BridgePolicy.check_outbound_policy/3` per request and refuses
+        # mismatches there. Refuse here only when NO outbound could ever
+        # serve, with the same status and body as that refusal
+        # (`BridgePolicy.refusal_status/0`), instead of a failed upstream
+        # attempt.
         outbound = Settings.get_allowed_outbound_protocols_set(tenant_id)
 
         Logger.warning(
@@ -1850,10 +1850,10 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
             "allowed=#{inspect(MapSet.to_list(outbound))}"
         )
 
-        ProxyHelpers.send_error_response(
+        ProxyHelpers.send_closing_text_error(
           socket,
-          403,
-          "Outbound protocol not allowed for this tenant"
+          BridgePolicy.refusal_status(),
+          BridgePolicy.refusal_body(:protocol_not_allowed)
         )
 
         ProxyHelpers.close_socket(socket)
@@ -2673,7 +2673,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
         "Protocol not allowed: tenant=#{tenant_id} protocol=http1 client_ip=#{request_data.client_ip}"
       )
 
-      ProxyHelpers.send_error_response(socket, 403, "Protocol not allowed for this tenant")
+      ProxyHelpers.refuse_inbound_protocol(socket)
       ProxyHelpers.close_connection(socket, nil, :normal)
     end
   end

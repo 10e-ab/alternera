@@ -1332,7 +1332,7 @@ refusing a trailer section that cannot become valid instead of buffering it
 until the client gives up ([F25](CONFORMANCE_FINDINGS.md#f25)).
 
 ⚠️ **A run of this suite immediately after another suite can show a block of
-`COMP-*` cases failing with `403 protocol_not_allowed`.** That is the
+`COMP-*` cases failing with `502 protocol_not_allowed`.** That is the
 previous run's tenant-settings restore not yet visible to the proxy, not a
 regression — re-run and it clears. It is worth knowing because the failures
 land on ~20 unrelated compliance cases and look alarming.

@@ -9194,8 +9194,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     {h1_atom, policy_atom}
   end
 
-  # BridgePolicy already logged. Default refusal mirrors H1's 403 (legacy
-  # parity — see the 403/502 reconciliation note in the handoff doc). FR-013:
+  # BridgePolicy already logged. The default refusal is the status and body
+  # every door answers (`BridgePolicy.refusal_status/0`). FR-013:
   # tenants who opted into :retry_on_h1 still get RST_STREAM(HTTP_1_1_REQUIRED)
   # here — the action is honored on the policy-refusal path, not only on the
   # :disabled kill-switch.
@@ -9230,7 +9230,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       port: port,
       scheme: scheme,
       upstream_protocol: upstream_protocol_for(policy_atom),
-      error_status: 403,
+      error_status: BridgePolicy.refusal_status(),
+      termination: BridgePolicy.refusal_termination(),
       error_body: refused_body(reason)
     })
   end
@@ -9307,8 +9308,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           port: port,
           scheme: scheme,
           upstream_protocol: upstream_protocol_for(outbound_atom),
-          error_status: 502,
-          error_body: "bridge_not_allowed\r\n"
+          error_status: BridgePolicy.refusal_status(),
+          termination: BridgePolicy.refusal_termination(),
+          error_body: refused_body(:bridge_not_allowed)
         })
 
       # T110: :force_on → always bridge regardless of auto-engage conditions.
@@ -9383,7 +9385,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   #   * When the tenant's allowed_outbound_protocols has NO H2 variant,
   #     the holder would fail trying to speak H2 to an H1 upstream.
   #     PathSelector accepts the H2 inbound connection (so requests with
-  #     mocks/rules can be served and so we can return clean 403s on policy
+  #     mocks/rules can be served and so we can return clean answers on policy
   #     refusal); the bridge is the only viable serving path here.
   #
   # A matched rule's `protocol_preference` override decides ahead of those:
@@ -9490,7 +9492,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         # `BridgePolicy` keys on is "HTTP/2" for both. Producing `:h2_http1` /
         # `:h2c_https1` here (the inbound-aware names) could never match a stored
         # key, so `bridge_will_fire?` and `check_h2_outbound_policy` disagreed —
-        # greenlighting a bridge one check then 403-ing it in the other.
+        # greenlighting a bridge one check then refusing it in the other.
         key =
           case outbound do
             :http1 -> :h2c_http1
@@ -9502,8 +9504,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp refused_body(:protocol_not_allowed), do: "outbound protocol not allowed\r\n"
-  defp refused_body(:bridge_not_allowed), do: "bridge_not_allowed\r\n"
+  # The words every door uses (`BridgePolicy.refusal_body/1`), ended by
+  # CRLF like the codec's other synthesized bodies.
+  defp refused_body(reason), do: BridgePolicy.refusal_body(reason) <> "\r\n"
 
   defp do_open_holder_stream(
          state,
@@ -10341,8 +10344,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           port: port,
           scheme: scheme,
           upstream_protocol: upstream_protocol_for(outbound_protocol),
-          error_status: 502,
-          error_body: "bridge_not_allowed\r\n"
+          # The answer every door gives, naming the reason
+          # `check_outbound_policy/3` gave: the allowed set refuses before
+          # the bridge policy is asked.
+          error_status: BridgePolicy.refusal_status(),
+          termination: BridgePolicy.refusal_termination(),
+          error_body: refused_body(reason)
         })
     end
   end
@@ -10519,9 +10526,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   #   %{decoded_headers, host, port, scheme, upstream_protocol,
   #     error_status, error_body}
   # `error_status`/`error_body` are what the `:error` (default) action puts
-  # on the wire — 403 for a BridgePolicy refusal (legacy parity), 502 for a
-  # `:disabled`/auto-engage refusal. `:retry_on_h1` (H2 inbound only, FR-013)
-  # ignores them and emits RST_STREAM(HTTP_1_1_REQUIRED) instead.
+  # on the wire: `BridgePolicy.refusal_status/0` and the body naming the
+  # refusal, for a policy refusal and a `:disabled` bridge alike, recorded
+  # with the `termination` the refusal carries. `:retry_on_h1` (H2 inbound
+  # only, FR-013) ignores them and emits RST_STREAM(HTTP_1_1_REQUIRED)
+  # instead.
   defp send_bridge_refused_by_action(state, inbound_sid, refusal) do
     action = tenant_setting(state.tenant_id, :bridge_refusal_action) || :error
 

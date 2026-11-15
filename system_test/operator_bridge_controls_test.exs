@@ -38,7 +38,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
     4. `streaming_bridge_h1_to_h2: :disabled` — H1 inbound + H2 outbound
        preference (auto would engage the bridge). :disabled refuses with
-       HTTP/1.1 403 and closes the connection (h1_pool_forwarder.ex:976).
+       HTTP/1.1 502 and closes the connection (h1_pool_forwarder.ex:976).
 
     5. `bridge_refusal_action: :retry_on_h1` on H2 inbound — drives a
        refusal via `streaming_bridge_h2_to_h1: :disabled` and captures the
@@ -48,7 +48,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
     6. `bridge_refusal_action: :retry_on_h1` on H1 inbound — verifies the
        asymmetry: the H1 forwarder logs a warning and silently downgrades
-       to `:error` (403 + close). No RST_STREAM mechanism exists on H1.
+       to `:error` (502 + close). No RST_STREAM mechanism exists on H1.
 
   Each test resets the setting it touched to its default in `on_exit`
   so cross-test pollution is impossible. The pattern is the same one
@@ -339,7 +339,7 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
   end
 
   describe "streaming_bridge_h1_to_h2: :disabled" do
-    test "H1 inbound + H2 outbound preference is refused with 403",
+    test "H1 inbound + H2 outbound preference is refused with 502",
          %{tenant: tenant} do
       # Tenant prefers H2 upstream — auto-engage WOULD fire. :disabled
       # refuses without auto-engage.
@@ -367,10 +367,10 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
 
       {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
 
-      # h1_pool_forwarder.ex:976 — `send_error(socket, transport, 403)`
+      # h1_pool_forwarder.ex:976 — `send_error(socket, transport, 502)`
       # then `{:ok, :close, state}`.
-      assert response.status == 403,
-             "H1 inbound refusal path returns 403 (see h1_pool_forwarder.ex:976); got #{response.status}"
+      assert response.status == 502,
+             "H1 inbound refusal path returns 502 (see h1_pool_forwarder.ex:976); got #{response.status}"
     end
   end
 
@@ -443,13 +443,13 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
   end
 
   describe "bridge_refusal_action: :retry_on_h1 (H1 inbound asymmetry)" do
-    test "setting silently downgrades to :error on H1 inbound (403 + close)",
+    test "setting silently downgrades to :error on H1 inbound (502 + close)",
          %{tenant: tenant} do
       # On H1 inbound there is no RST_STREAM mechanism — the H1 forwarder
       # logs a warning and falls through to the default :error path
       # (h1_pool_forwarder.ex:962-968). Combine :retry_on_h1 with
       # streaming_bridge_h1_to_h2: :disabled and verify the H1 client
-      # still gets 403, not anything HTTP/2-specific.
+      # still gets 502, not anything HTTP/2-specific.
       {:ok, _} = SystemTestHelper.update_tenant_inbound_protocol(tenant, :http1)
       {:ok, _} = SystemTestHelper.update_tenant_outbound_protocol(tenant, :http2)
 
@@ -469,19 +469,19 @@ defmodule AlterneraProxy.SystemTest.OperatorBridgeControlsTest do
       {:ok, _pid} = TestServer.start(scheme: :http)
 
       # No route added on purpose: bridge :disabled + :retry_on_h1 must
-      # silently downgrade to :error (403) on H1 inbound. Proxy refuses
+      # silently downgrade to :error (502) on H1 inbound. Proxy refuses
       # before touching upstream; adding a route trips verify_routes!.
       url = TestServer.url("/retry-on-h1-asymmetry")
 
       {response, _test_id} = SystemTestHelper.make_proxy_request(to: url)
 
-      # Same path as test 4 — the H1 forwarder writes 403 and closes.
+      # Same path as test 4 — the H1 forwarder writes 502 and closes.
       # The :retry_on_h1 setting is silently downgraded with a warning log;
       # we can't observe the log line from the test harness (the warning
       # fires on the proxy node), but the absence of any HTTP/2-style
       # response (no upgrade, no RST equivalent) is what matters here.
-      assert response.status == 403,
-             "H1 inbound :retry_on_h1 must silently downgrade to :error (403); got #{response.status}"
+      assert response.status == 502,
+             "H1 inbound :retry_on_h1 must silently downgrade to :error (502); got #{response.status}"
     end
   end
 end

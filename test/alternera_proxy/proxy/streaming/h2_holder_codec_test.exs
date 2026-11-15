@@ -1132,6 +1132,46 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecTest do
     :gen_tcp.close(test_sock)
   end
 
+  # A disabled bridge answers what every policy refusal answers
+  # (`BridgePolicy.refusal_status/0`): 502 naming it, as the H1 pool answers
+  # the same setting, recorded as a policy refusal. A reverse site
+  # with a plaintext upstream is a condition the bridge engages on, so
+  # `:disabled` turns it into the refusal; nothing is dialled.
+  test "a disabled bridge refuses with 502 bridge_not_allowed" do
+    put_bridge_setting(:disabled)
+    Process.flag(:trap_exit, true)
+
+    tenant_id = "bridge-disabled-#{System.unique_integer([:positive])}"
+
+    {test_sock, ps} =
+      start_codec(:http, tenant_id,
+        reverse: %{
+          site_id: Ecto.UUID.generate(),
+          fixed_upstream: %{scheme: :http, host: "127.0.0.1", port: 9},
+          host_header_policy: :preserve,
+          forward_headers: true
+        }
+      )
+
+    {:ok, hb, _client_hpack} =
+      H2HpackCodecPair.encode(H2HpackCodecPair.new(4096, 4096), [
+        {":method", "GET"},
+        {":scheme", "http"},
+        # No `:authority`: the stream is routed by the connection's pinned site.
+        {":path", "/disabled"}
+      ])
+
+    :ok = :gen_tcp.send(test_sock, encode_frame(0x1, 0x5, 1, hb))
+
+    {{:headers, 1, false, true, block}, ps} = recv_content_frame(test_sock, ps)
+    assert response_status(block) == "502"
+
+    {body, _ps} = drain_body_keep_state(test_sock, ps, 1, "")
+    assert body =~ "Protocol bridge not allowed for this tenant (bridge_not_allowed)"
+
+    :gen_tcp.close(test_sock)
+  end
+
   test "BUG 2: :disabled bridge setting does not refuse the H2→H2 holder path" do
     # `:disabled` is a bridge kill-switch — it must only refuse streams for
     # which the bridge would actually be the selected path. With H2 outbound

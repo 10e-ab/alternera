@@ -28,8 +28,9 @@ defmodule AlterneraProxy.ErrorMessage do
   Ash keeps the value in an `InvalidAttribute` or `InvalidArgument` even
   for a `sensitive?` argument: a mismatched password confirmation carries
   the confirmation, a short password the password. For the same reason a
-  log line about an action that takes a secret uses `loggable/1`, never
-  `inspect/1`, which prints every value and the changeset's errors again.
+  log line about an action that takes a secret uses `loggable/2` with the
+  action's input, never `inspect/1`, which prints every value and the
+  changeset's errors again.
   """
 
   @denied "You don't have permission to perform this action"
@@ -64,6 +65,24 @@ defmodule AlterneraProxy.ErrorMessage do
   def loggable(%module{}), do: "#{inspect(module)} (not shown)"
   def loggable(error) when is_atom(error), do: inspect(error)
   def loggable(_error), do: "(not shown)"
+
+  @doc """
+  `loggable/1` for an action whose input is at hand, with the value of every
+  secret-named key of `input` (`secret_field?/1`; a form's params or an
+  action's arguments) cut out of the line wherever it stands. `loggable/1`
+  leaves the values out of the errors it knows, but an error it does not
+  know (an `Ash.Error.Unknown`) prints its own free-form message, which can
+  hold an inspected value; this removes the typed secret from that as well.
+  """
+  @spec loggable(term(), map()) :: String.t()
+  def loggable(error, input) when is_map(input) do
+    input
+    |> Enum.filter(fn {key, value} -> secret_field?(key) and is_binary(value) and value != "" end)
+    |> Enum.map(fn {_key, value} -> value end)
+    # Longest first, so a secret that holds a shorter one is cut whole.
+    |> Enum.sort_by(&byte_size/1, :desc)
+    |> Enum.reduce(loggable(error), &String.replace(&2, &1, "[redacted]"))
+  end
 
   defp field_part(%{field: field}) when not is_nil(field), do: "#{field}: "
   defp field_part(_error), do: ""

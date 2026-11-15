@@ -226,6 +226,24 @@ defmodule AlterneraProxy.ErrorMessageTest do
       refute line =~ "Changeset"
     end
 
+    test "with the input, cuts a typed secret out of a free-form message" do
+      error =
+        UnknownError.exception(
+          error: "boom: %{password: \"hunter2-long\", email: \"a@example.com\"}"
+        )
+
+      line =
+        ErrorMessage.loggable(error, %{
+          "password" => "hunter2-long",
+          "password_confirmation" => "hunter2",
+          "email" => "a@example.com"
+        })
+
+      refute line =~ "hunter2"
+      assert line =~ "[redacted]"
+      assert line =~ "a@example.com"
+    end
+
     test "shows no field of a struct that is not an error" do
       assert ErrorMessage.loggable(%URI{host: "secret.example"}) == "URI (not shown)"
       assert ErrorMessage.loggable(:timeout) == ":timeout"
