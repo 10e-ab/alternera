@@ -13,7 +13,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.{Cluster, ClusterPeer, Definition, HttpCall}
+  alias AlterneraProxy.PluginHosts.{Cluster, ClusterPeer, Definition, HttpCall, Pool}
   alias AlterneraProxy.Plugins.Camel
   alias AlterneraProxy.Plugins.Camel.HostSpec
 
@@ -294,6 +294,156 @@ defmodule AlterneraProxy.PluginHosts.ClusterTwoNodesTest do
 
     assert {:error, :not_ready} =
              at(peer, PluginHosts, :check, [Camel, "camel-here", tenant.id, @written, "main", []])
+  end
+
+  test "a node that configures a host at min 0 is known while none runs, and starts one for a forwarded call",
+       %{tenant: tenant, peer: peer, tmp_dir: tmp_dir} do
+    cold = %{
+      name: "camel-cold",
+      pool: %{min: 0, max: 1},
+      root: @root,
+      routes: [@routes],
+      tenants: [tenant.id],
+      reload: true,
+      written_routes: %{calls: ["greet"]},
+      log_path: Path.join(tmp_dir, "cold.log")
+    }
+
+    cold_http =
+      Map.merge(cold, %{
+        name: "camel-cold-http",
+        protocol: :http2,
+        log_path: Path.join(tmp_dir, "cold-http.log")
+      })
+
+    Application.put_env(
+      :alternera_plugin_camel,
+      :hosts,
+      Application.get_env(:alternera_plugin_camel, :hosts) ++ [cold, cold_http]
+    )
+
+    # The last member stops 300 ms after its last call. A call may reach it
+    # as it stops: it then waits for the next member (`Pool.call/4`).
+    for entry <- [cold, cold_http] do
+      {Pool, opts} = PluginHosts.pool_child(Camel, entry)
+      start_supervised!({Pool, Keyword.put(opts, :idle_ms, 300)})
+    end
+
+    for name <- ["camel-cold", "camel-cold-http"] do
+      assert wait_until(fn -> at(peer, Cluster, :nodes, [Camel, name]) == [node()] end),
+             "#{name} was not announced to the peer while it runs nothing"
+
+      assert {:ok, %{running: 0}} = PluginHosts.pool_status(Camel, name)
+    end
+
+    assert at(peer, PluginHosts, :names_for, [Camel, tenant.id]) ==
+             ["camel-cold", "camel-cold-http", "camel-here", "camel-here-http"]
+
+    # The catalogue of a host no member ever ran: the node starts one.
+    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-cold-http"])
+    assert "greet" in Enum.map(ops, & &1["name"])
+    assert {:ok, %{running: 1}} = PluginHosts.pool_status(Camel, "camel-cold-http")
+
+    # The forwarded call waits here for the member it starts.
+    assert {:ok, %{"body" => "Hello Ada"}} =
+             at(peer, PluginHosts, :call, [
+               Camel,
+               "camel-cold",
+               "greet",
+               %{"name" => "Ada"},
+               [tenant_id: tenant.id, deadline_ms: 20_000]
+             ])
+
+    context = %{tenant_id: tenant.id, plugin: Camel, time_left_ms: 20_000}
+
+    answered =
+      at(peer, HttpCall, :call, [
+        Camel,
+        "camel-cold-http",
+        "greet",
+        {%{"name" => "Ada"}, %{}},
+        nil,
+        context,
+        20_000
+      ])
+
+    assert match?({{:ok, "Hello Ada", _type}, [%{}], _meta}, answered), inspect(answered)
+
+    # Once its member stopped idle the host is still this node's, and the
+    # peer still forwards to it: the catalogue is the last one it had.
+    assert wait_until(fn ->
+             match?(
+               {:ok, %{running: 0, catalogue: [_ | _]}},
+               PluginHosts.pool_status(Camel, "camel-cold")
+             )
+           end)
+
+    assert at(peer, Cluster, :nodes, [Camel, "camel-cold"]) == [node()]
+    assert {:ok, ops} = at(peer, PluginHosts, :catalogue, [Camel, "camel-cold"])
+    assert "greet" in Enum.map(ops, & &1["name"])
+    assert {:ok, %{running: 0}} = PluginHosts.pool_status(Camel, "camel-cold")
+
+    # A reload reaches a node that runs nothing: it reads the files at its
+    # next start, so no node ran one.
+    assert {:error, :not_running} = at(peer, PluginHosts, :reload, [Camel, "camel-cold"])
+
+    # A check needs a member: the forwarded one starts it.
+    assert {:ok, %{"routes" => ["main"], "diagnostics" => []}} =
+             at(peer, PluginHosts, :check, [
+               Camel,
+               "camel-cold",
+               tenant.id,
+               @written,
+               "main",
+               [deadline_ms: 20_000]
+             ])
+
+    assert {:ok, %{running: 1}} = PluginHosts.pool_status(Camel, "camel-cold")
+  end
+
+  test "nodes with a ready member come first, then those that run none, those in an outage last",
+       %{tenant: tenant, peer: peer} do
+    second = start_peer()
+
+    far = %{
+      name: "camel-far",
+      tenants: [tenant.id],
+      pool: %{min: 0, max: 1},
+      root: @root,
+      routes: [@routes],
+      written_routes: %{}
+    }
+
+    for node <- [peer, second],
+        do: :ok = at(node, ClusterPeer, :down_pool, [far, [announce: true]])
+
+    both = Enum.sort([peer, second])
+
+    assert wait_until(fn -> Enum.sort(Cluster.nodes(Camel, "camel-far")) == both end),
+           "the two nodes that configure the host were not both announced"
+
+    assert Cluster.nodes(Camel, "camel-far", Ecto.UUID.generate()) == []
+
+    # Both run none: the same order every time, so a burst starts one.
+    cold = Cluster.nodes(Camel, "camel-far")
+    for _ <- 1..20, do: assert(Cluster.nodes(Camel, "camel-far", tenant.id) == cold)
+
+    # The first of them in an outage: it goes last.
+    [first, other] = cold
+    outage = at(first, ClusterPeer, :stand_in_outage, ["camel-far"])
+    assert wait_until(fn -> Cluster.nodes(Camel, "camel-far") == [other, first] end)
+
+    # Its outage over, the order is the shared one again.
+    true = at(first, Process, :exit, [outage, :kill])
+    assert wait_until(fn -> Cluster.nodes(Camel, "camel-far") == cold end)
+
+    for node <- cold, do: at(node, ClusterPeer, :stand_in_ready, ["camel-far"])
+
+    # Both with a ready member: in random order.
+    assert wait_until(fn ->
+             orders = for _ <- 1..40, into: MapSet.new(), do: Cluster.nodes(Camel, "camel-far")
+             MapSet.size(orders) == 2
+           end)
   end
 
   test "an HTTP call goes only to a node whose host serves HTTP", %{tenant: tenant, peer: peer} do

@@ -1,22 +1,28 @@
 defmodule AlterneraProxy.PluginHosts.Cluster do
   @moduledoc """
   A plugin host on some nodes of a cluster. A node runs the hosts its own
-  configuration lists (`PluginHosts`); no node is named anywhere. Each
-  ready member of a pool joins the `:pg` group `{:pool, name}` of its
-  kind's scope (`scope/1`), and leaves it when it stops being ready or
-  dies, so the group is the cluster's ready members of that host.
+  configuration lists (`PluginHosts`); no node is named anywhere. Two
+  `:pg` groups of its kind's scope (`scope/1`) say where a host is:
+
+    * `{:host, name}`: the pool's manager joins it for as long as the pool
+      lives (`announce/3`), so the group is the nodes that configure the
+      host, whether a member runs there or not (`min: 0`);
+    * `{:pool, name}`: each ready member joins it, and leaves when it stops
+      being ready or dies, so the group is the cluster's ready members;
+    * `{:outage, name}`: the manager joins it while no member of its pool
+      can serve and none is on its way (`outage/4`).
 
   ## The directory
 
-  This process monitors the scope. When a member on another node joins a
-  group, it asks that node what the host is (`PluginHosts.shared_entry/2`:
-  name, protocol, tenants, written-route rules, reload; never the entry's
-  command, paths or credentials) and writes the answer to an ETS table, by
-  host name and node; when a node's last member of a host leaves, its row
-  goes. A node that does not answer is asked again 2 seconds later. So
-  reading what other nodes run (`entry/2`, `names/1`, `nodes/3`) is an ETS
-  lookup in the caller, with no call, and the table holds only hosts some
-  other node runs now.
+  This process monitors the scope. When a manager on another node joins
+  `{:host, name}`, it asks that node what the host is
+  (`PluginHosts.shared_entry/2`: name, protocol, tenants, written-route
+  rules, reload; never the entry's command, paths or credentials) and
+  writes the answer to an ETS table, by host name and node; when it leaves
+  (its pool stopped), the row goes. A node that does not answer is asked
+  again 2 seconds later. So reading what other nodes configure
+  (`entry/2`, `names/1`, `nodes/3`) is an ETS lookup in the caller, with no
+  call, and the table holds only hosts some other node configures now.
 
   Nodes may describe the same name differently. `entry/2` merges them for
   this node's view: the tenants of all of them (`:all` when any says so),
@@ -27,12 +33,22 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
 
   ## Forwarding
 
-  A node without a pool of a host forwards to one with a ready member,
-  with one `:erpc` call (`forward/5`): a step's call, a written document's
-  check, the editor's catalogue and Try. Of the nodes `nodes/3` gives it
-  tries one at random; a node that cannot be reached or fails the call is
-  logged and passed over for the next. A node that does not answer in time
-  ends it with `:timeout`, since the call may have run.
+  A node without a pool of a host forwards to one that configures it, with
+  one `:erpc` call (`forward/5`): a step's call, a written document's
+  check, the editor's catalogue and Try. `nodes/3` gives the nodes with a
+  ready member first, in random order; then those that run none, in an
+  order that is the same on every node for a host (by a hash of host and
+  node), so that while no node has a member ready the calls of the whole
+  cluster start one on one node, not one on each; then the nodes in an
+  outage, in random order. It tries them in that order, so a node that
+  must start a member is asked only when no node has one ready, and a node
+  in an outage only when no other can take the call. A node that cannot be
+  reached or fails the call is logged and passed over for the next. A node
+  that does not answer in time ends it with `:timeout`, since the call may
+  have run. The receiving node waits for its start within the call's own
+  deadline, as for a call of its own, so the forward allows that deadline
+  plus a hop: a start slower than the deadline is that node's refusal
+  (`:no_ready_host`, `:not_ready`), not a `:timeout` here.
   """
 
   use GenServer
@@ -63,6 +79,36 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
 
   ## Members
 
+  @doc """
+  Joins `pid`, the manager of a pool of host `name`, to `{:host, name}`:
+  this node configures the host. It leaves the group when it dies. A no-op
+  without the scope.
+  """
+  @spec announce(atom() | nil, String.t(), pid()) :: :ok
+  def announce(nil, _name, _pid), do: :ok
+
+  def announce(scope, name, pid) do
+    if Process.whereis(scope), do: :pg.join(scope, {:host, name}, pid)
+    :ok
+  end
+
+  @doc """
+  Puts `pid`, the manager of a pool of host `name`, in `{:outage, name}`
+  (`true`) or takes it out (`false`). A no-op without the scope.
+  """
+  @spec outage(atom() | nil, String.t(), pid(), boolean()) :: :ok
+  def outage(nil, _name, _pid, _outage), do: :ok
+
+  def outage(scope, name, pid, outage) do
+    cond do
+      Process.whereis(scope) == nil -> :ok
+      outage -> :pg.join(scope, {:outage, name}, pid)
+      true -> :pg.leave(scope, {:outage, name}, pid)
+    end
+
+    :ok
+  end
+
   @doc "Joins `pid`, a ready member of host `name`, to its group; a no-op without the scope."
   @spec join(atom() | nil, String.t(), pid()) :: :ok
   def join(nil, _name, _pid), do: :ok
@@ -84,25 +130,41 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
   ## Reading the directory
 
   @doc """
-  The other nodes with a ready member of `kind`'s host `name`, in random
-  order: those whose own entry lets `tenant_id` call it (any, for nil),
-  and, with `accept`, whose entry it accepts.
+  The other nodes that configure `kind`'s host `name`: those whose own
+  entry lets `tenant_id` call it (any, for nil) and, with `accept`, whose
+  entry it accepts. The nodes with a ready member come first, in random
+  order; then those that run none (they start one when called), in an
+  order by host and node that every node shares; then those in an outage,
+  in random order (see the moduledoc).
   """
   @spec nodes(module(), String.t(), String.t() | nil, (map() -> boolean()) | nil) :: [node()]
   def nodes(kind, name, tenant_id \\ nil, accept \\ nil) do
-    live = kind |> members(name) |> MapSet.new(&node/1)
+    configuring = kind |> members({:host, name}) |> MapSet.new(&node/1)
+    ready = kind |> members({:pool, name}) |> MapSet.new(&node/1)
+    outage = kind |> members({:outage, name}) |> MapSet.new(&node/1)
 
-    for {node, entry} <- described(kind, name),
-        MapSet.member?(live, node),
-        tenant_id == nil or allows?(entry, tenant_id),
-        accept == nil or accept.(entry) do
-      node
-    end
-    |> Enum.shuffle()
+    by_tier =
+      for {node, entry} <- described(kind, name),
+          MapSet.member?(configuring, node),
+          tenant_id == nil or allows?(entry, tenant_id),
+          accept == nil or accept.(entry) do
+        node
+      end
+      |> Enum.group_by(fn node ->
+        cond do
+          MapSet.member?(ready, node) -> :ready
+          MapSet.member?(outage, node) -> :outage
+          true -> :cold
+        end
+      end)
+
+    Enum.shuffle(Map.get(by_tier, :ready, [])) ++
+      Enum.sort_by(Map.get(by_tier, :cold, []), &:erlang.phash2({name, &1})) ++
+      Enum.shuffle(Map.get(by_tier, :outage, []))
   end
 
-  defp members(kind, name) do
-    if Process.whereis(scope(kind)), do: :pg.get_members(scope(kind), {:pool, name}), else: []
+  defp members(kind, group) do
+    if Process.whereis(scope(kind)), do: :pg.get_members(scope(kind), group), else: []
   end
 
   @doc "Whether a node's entry lets `tenant_id` call its host."
@@ -111,7 +173,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
   def allows?(%{tenants: ids}, tenant_id) when is_list(ids), do: tenant_id in ids
   def allows?(_entry, _tenant_id), do: false
 
-  @doc "The names of `kind`'s hosts another node runs."
+  @doc "The names of `kind`'s hosts another node configures."
   @spec names(module()) :: [String.t()]
   def names(kind) do
     kind |> table() |> :ets.select([{{:"$1", :_}, [], [:"$1"]}]) |> Enum.sort()
@@ -121,7 +183,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
 
   @doc """
   `kind`'s host `name` as other nodes describe it, merged (see the
-  moduledoc), or nil when no other node runs it.
+  moduledoc), or nil when no other node configures it.
   """
   @spec entry(module(), String.t()) :: map() | nil
   def entry(kind, name) do
@@ -193,7 +255,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     {ref, groups} = :pg.monitor_scope(scope(kind))
     state = %{kind: kind, ref: ref}
 
-    for({{:pool, name}, pids} <- groups, pid <- pids, node(pid) != node(), do: {name, node(pid)})
+    for({{:host, name}, pids} <- groups, pid <- pids, node(pid) != node(), do: {name, node(pid)})
     |> Enum.uniq()
     |> Enum.each(fn {name, node} -> send(self(), {:describe, name, node}) end)
 
@@ -201,7 +263,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
   end
 
   @impl true
-  def handle_info({ref, :join, {:pool, name}, pids}, %{ref: ref} = state) do
+  def handle_info({ref, :join, {:host, name}, pids}, %{ref: ref} = state) do
     for node <- Enum.uniq(Enum.map(pids, &node/1)),
         node != node(),
         do: send(self(), {:describe, name, node})
@@ -209,8 +271,8 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     {:noreply, state}
   end
 
-  def handle_info({ref, :leave, {:pool, name}, pids}, %{ref: ref} = state) do
-    left = members(state.kind, name) |> MapSet.new(&node/1)
+  def handle_info({ref, :leave, {:host, name}, pids}, %{ref: ref} = state) do
+    left = members(state.kind, {:host, name}) |> MapSet.new(&node/1)
 
     for node <- Enum.uniq(Enum.map(pids, &node/1)),
         not MapSet.member?(left, node),
@@ -219,9 +281,15 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
     {:noreply, state}
   end
 
+  # Ready members and outages come and go; `nodes/3` reads those groups
+  # when asked.
+  def handle_info({ref, _join_or_leave, {tag, _name}, _pids}, %{ref: ref} = state)
+      when tag in [:pool, :outage],
+      do: {:noreply, state}
+
   def handle_info({:describe, name, node}, state) do
-    # Still a member there: the join may be old by now.
-    if Enum.any?(members(state.kind, name), &(node(&1) == node)),
+    # Still configured there: the join may be old by now.
+    if Enum.any?(members(state.kind, {:host, name}), &(node(&1) == node)),
       do: describe(state.kind, name, node)
 
     {:noreply, state}
@@ -244,7 +312,7 @@ defmodule AlterneraProxy.PluginHosts.Cluster do
         put(kind, name, node, entry)
 
       nil ->
-        # Its pool is not up yet, or its members are leaving.
+        # Its pool is not registered yet, or is stopping.
         Process.send_after(self(), {:describe, name, node}, @retry_ms)
     end
   catch

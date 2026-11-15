@@ -40,8 +40,9 @@ defmodule AlterneraProxy.PluginHosts.Supervisor do
         {Registry, keys: :unique, name: PluginHosts.registry(kind)},
         # Pool members, under {:pool, name}, while they are ready.
         {Registry, keys: :duplicate, name: PluginHosts.pool_registry(kind)},
-        # Ready members across the cluster, and what this node knows of
-        # hosts it does not run.
+        # The nodes that configure each host, their ready members and
+        # outages across the cluster, and what this node knows of hosts it
+        # does not configure.
         Cluster.pg_child_spec(kind),
         Cluster.child_spec(kind)
       ] ++ pools

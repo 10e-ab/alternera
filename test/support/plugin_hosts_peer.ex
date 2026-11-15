@@ -8,7 +8,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
   """
 
   alias AlterneraProxy.PluginHosts
-  alias AlterneraProxy.PluginHosts.Pool
+  alias AlterneraProxy.PluginHosts.{Cluster, Pool}
   alias AlterneraProxy.Plugins.Camel
 
   def boot(test_node) do
@@ -37,15 +37,17 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
   Makes this node run a pool of Camel host `entry` whose members are all
   down: its entry configured and a `Pool` of `min: 0` registered as its
   pool, which starts no member. `PluginHosts.local?/2` is then true and a
-  call finds no ready member.
+  call finds no ready member. With `announce: true` it announces the host
+  to the cluster (`Cluster.announce/3`), as a configured pool does; a
+  member it starts fails, its spec being empty.
   """
-  def down_pool(entry) do
+  def down_pool(entry, opts \\ []) do
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
     caller = self()
 
-    # A pool that starts no member (`min: 0`, which a configured entry may
-    # not say yet), as a pool whose members have all stopped is to its
-    # callers. Its spec is read only when a member starts.
+    # A pool that starts no member (`min: 0`), as a pool whose members have
+    # all stopped is to its callers. Its spec is read only when a member
+    # starts.
     spawn(fn ->
       {:ok, _} =
         Pool.start_link(
@@ -53,6 +55,7 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
           min: 0,
           max: 1,
           spec: %{},
+          scope: if(Keyword.get(opts, :announce, false), do: Cluster.scope(Camel)),
           registry: PluginHosts.pool_registry(Camel),
           supervisor_name:
             {:via, Registry, {PluginHosts.registry(Camel), {:pool_sup, entry.name}}}
@@ -67,5 +70,27 @@ defmodule AlterneraProxy.PluginHosts.ClusterPeer do
     after
       5_000 -> raise "pool not registered"
     end
+  end
+
+  @doc """
+  Puts a process of this node in the `{:pool, name}` group of the Camel
+  scope, as a ready member joins it: other nodes then count this node as
+  one with a ready member of host `name`.
+  """
+  def stand_in_ready(name) do
+    pid = spawn(fn -> Process.sleep(:infinity) end)
+    :ok = Cluster.join(Cluster.scope(Camel), name, pid)
+    pid
+  end
+
+  @doc """
+  Puts a process of this node in the `{:outage, name}` group of the Camel
+  scope, as a manager whose members cannot start does: other nodes then
+  forward to this node last. It leaves the group when it is killed.
+  """
+  def stand_in_outage(name) do
+    pid = spawn(fn -> Process.sleep(:infinity) end)
+    :ok = Cluster.outage(Cluster.scope(Camel), name, pid, true)
+    pid
   end
 end

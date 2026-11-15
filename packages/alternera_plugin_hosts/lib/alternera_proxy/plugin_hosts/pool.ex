@@ -37,11 +37,16 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   at all waits for one within its deadline (`Pool.Manager.await_ready/2`),
   which starts a member when none is running: so a pool of `min: 0` runs
   nothing until it is called. It waits only while a member starts (or
-  drains for a restart) or none runs; members all down between crashes or
+  drains for a restart, or is being retired idle) or none runs; members
+  all down between crashes or
   `:unavailable` answer at once, so a host in an outage fails fast. The
   wait ends at the deadline, or when every member has become
   `:unavailable`; the call then fails with `:no_ready_host`, never sent. A
-  call whose ready members all refused it fails at once, as before.
+  call whose ready members all refused it because they were stopping (a
+  member retired idle, or draining for a restart, between the caller's
+  lookup and its call) waits again, as if it had found none, at most twice
+  within its deadline; one whose members refused it for another reason
+  (busy, unavailable) fails at once.
 
   ## Definitions
 
@@ -61,6 +66,12 @@ defmodule AlterneraProxy.PluginHosts.Pool do
 
   @registry AlterneraProxy.PluginHosts.PoolRegistry
 
+  # What a member answers while it stops (drains for a retirement or a
+  # restart, or has gone): a caller whose members all refused so waits for
+  # another, at most this many times, within its deadline.
+  @stopping [:host_restarting, :host_gone]
+  @rewaits 2
+
   @doc """
   Starts a pool. Options: `:name` (the pool's name: the key calls use),
   `:min` (members started at boot, default 1; 0 starts none) and `:max`
@@ -68,11 +79,12 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   and `max >= 1`), `:spec` (`t:Host.spec/0`; each member's log file gets its
   slot, `host.log` → `host-1.log`), `:registry` (a registry
   with duplicate keys, default `#{inspect(@registry)}`), `:supervisor_name`,
-  `:scope` (the `:pg` scope each ready member joins, `PluginHosts.Cluster`;
-  none by default), `:idle_ms` (how long a member beyond `:min` may go
-  without a call before it is stopped, default 600000), `:grow_at` (the
-  calls in flight on every ready member at which one more starts, default
-  8) and the `Host` tunables, passed to every member.
+  `:scope` (the `:pg` scope the manager announces the host and its
+  outages in and each ready member joins, `PluginHosts.Cluster`; none by
+  default), `:idle_ms` (how long a member beyond `:min` may go without a
+  call before it is stopped, default 600000), `:grow_at` (the calls in
+  flight on every ready member at which one more starts, default 8) and
+  the `Host` tunables, passed to every member.
   """
   def start_link(opts) do
     case Keyword.fetch(opts, :supervisor_name) do
@@ -161,7 +173,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
        member: member,
        counters: counters,
        registry: registry,
-       last_use: last_use}
+       last_use: last_use,
+       scope: scope}
     ]
 
     Supervisor.init(children, strategy: :one_for_all)
@@ -187,12 +200,6 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     registry = Keyword.get(opts, :registry, @registry)
     deadline = now() + Keyword.get(opts, :deadline_ms, 5_000)
 
-    {members, waited} =
-      case await_members(name, registry, deadline) do
-        {:ok, members} -> {members, nil}
-        {:error, reason} -> {[], reason}
-      end
-
     opts =
       case Keyword.get(opts, :definition) do
         %Definition{hash: hash} ->
@@ -202,7 +209,40 @@ defmodule AlterneraProxy.PluginHosts.Pool do
           opts
       end
 
-    attempt(members, name, op, input, opts, deadline, waited)
+    call_within(name, registry, {op, input, opts}, deadline, @rewaits)
+  end
+
+  defp call_within(name, registry, {op, input, opts} = call, deadline, rewaits) do
+    case await_members(name, registry, deadline) do
+      {:ok, members} ->
+        case attempt(members, name, op, input, opts, deadline, nil) do
+          {:refused, reason} when reason in @stopping and rewaits > 0 ->
+            Logger.info(
+              "Plugin host pool #{inspect(name)}: every member #{op} found was stopping " <>
+                "(#{inspect(reason)}); waiting for another"
+            )
+
+            call_within(name, registry, call, deadline, rewaits - 1)
+
+          {:refused, reason} ->
+            no_member(name, op, reason)
+
+          reply ->
+            reply
+        end
+
+      {:error, reason} ->
+        no_member(name, op, reason)
+    end
+  end
+
+  defp no_member(name, op, last) do
+    Logger.warning(
+      "Plugin host pool #{inspect(name)}: no ready member for #{op}" <>
+        if(last, do: " (last refusal: #{inspect(last)})", else: "")
+    )
+
+    {:error, :no_ready_host}
   end
 
   # The ready members, or, when there are none, the ones there are once a
@@ -277,14 +317,8 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     end
   end
 
-  defp attempt([], name, op, _input, _opts, _deadline, last) do
-    Logger.warning(
-      "Plugin host pool #{inspect(name)}: no ready member for #{op}" <>
-        if(last, do: " (last refusal: #{inspect(last)})", else: "")
-    )
-
-    {:error, :no_ready_host}
-  end
+  # `{:refused, last}` once every member refused the call unsent.
+  defp attempt([], _name, _op, _input, _opts, _deadline, last), do: {:refused, last}
 
   defp attempt(members, name, op, input, opts, deadline, _last) do
     left = deadline - now()
@@ -357,7 +391,10 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   def checkout(name, opts \\ []) do
     registry = Keyword.get(opts, :registry, @registry)
     deadline = now() + Keyword.get(opts, :deadline_ms, 5_000)
+    checkout_within(name, registry, deadline, @rewaits)
+  end
 
+  defp checkout_within(name, registry, deadline, rewaits) do
     members =
       case await_members(name, registry, deadline) do
         {:ok, members} ->
@@ -372,16 +409,27 @@ defmodule AlterneraProxy.PluginHosts.Pool do
           []
       end
 
-    with {:ok, member} <- claim(members, name),
-         do: {:ok, Map.put(member, :left_ms, max(deadline - now(), 1))}
+    case claim(members, name, nil) do
+      {:ok, member} ->
+        {:ok, Map.put(member, :left_ms, max(deadline - now(), 1))}
+
+      {:refused, reason} when reason in @stopping and rewaits > 0 ->
+        Logger.info(
+          "Plugin host pool #{inspect(name)}: every member an HTTP call found was stopping " <>
+            "(#{inspect(reason)}); waiting for another"
+        )
+
+        checkout_within(name, registry, deadline, rewaits - 1)
+
+      {:refused, _reason} ->
+        Logger.warning("Plugin host pool #{inspect(name)}: no ready member serves HTTP")
+        {:error, :no_ready_host}
+    end
   end
 
-  defp claim([], name) do
-    Logger.warning("Plugin host pool #{inspect(name)}: no ready member serves HTTP")
-    {:error, :no_ready_host}
-  end
+  defp claim([], _name, last), do: {:refused, last}
 
-  defp claim(members, name) do
+  defp claim(members, name, _last) do
     {pid, {_index, _counters, endpoint}} = member = pick(members)
 
     case Host.begin_http(pid) do
@@ -391,7 +439,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
       {:error, reason} ->
         Logger.warning("Plugin host pool #{inspect(name)}: member refused: #{inspect(reason)}")
 
-        claim(List.delete(members, member), name)
+        claim(List.delete(members, member), name, reason)
     end
   end
 

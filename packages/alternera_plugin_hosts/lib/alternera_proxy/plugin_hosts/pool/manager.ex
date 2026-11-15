@@ -43,7 +43,8 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   With `min: 0` no member starts at boot, and the last one stops once
   idle. A caller that finds no ready member asks `await_ready/2`. It
   waits only when a start is under way or due: no member runs (the
-  manager starts one), or one is starting or draining for a restart.
+  manager starts one), or one is starting, draining for a restart, or
+  being retired (idle), which a waiting caller has replaced on its stop.
   Members that are all down between crashes (`:down`, in their Host's
   backoff) or `:unavailable` (a start that failed the Host's
   `max_failures` times; the member stays and keeps retrying at its
@@ -78,6 +79,16 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   idle sweep stops the extra members once the load is gone. With `max ==
   min` the pool cannot grow, and its members send no `:busy`.
 
+  ## In a cluster
+
+  The manager joins the `:pg` group `{:host, name}` of the pool's
+  `:scope` for as long as it lives (`Cluster.announce/3`), so other nodes
+  know this one configures the host even while no member runs, and forward
+  to it; a forwarded call waits for a start as a call of this node's own.
+  While no member can serve and none is on its way (every one that runs is
+  unavailable, or none runs and a start waits out a crash backoff) it is
+  also in `{:outage, name}`, and other nodes forward here last.
+
   The members tell the manager when they become ready, unavailable,
   busy or reload (`Host`), and it keeps the last catalogue a member had:
   `summary/1` and `catalogue/1` answer it while none runs, without
@@ -88,7 +99,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
 
   require Logger
 
-  alias AlterneraProxy.PluginHosts.Host
+  alias AlterneraProxy.PluginHosts.{Cluster, Host}
 
   # How long after a failed start or a crash the manager starts another,
   # doubling with each crash within @crash_window_ms.
@@ -162,10 +173,16 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       waiters: %{},
       # Slots whose member said it is :unavailable, until it is ready.
       unavailable: MapSet.new(),
+      scope: Keyword.get(opts, :scope),
+      # Whether this pool is in `Cluster`'s `{:outage, name}` group.
+      outage: false,
       catalogue: nil
     }
 
     {:ok, _owner} = Registry.register(state.registry, {:manager, state.name}, nil)
+    # This node configures the host, whether a member runs or not: other
+    # nodes forward to it, and it starts one (`PluginHosts.Cluster`).
+    :ok = Cluster.announce(state.scope, state.name, self())
 
     # With max == min there is never a member to stop.
     if state.max > state.min, do: schedule_sweep(state)
@@ -182,7 +199,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       |> Supervisor.which_children()
       |> List.keyfind(:members, 0)
 
-    {:noreply, fill(%{state | members: members}, :boot)}
+    {:noreply, %{state | members: members} |> fill(:boot) |> publish_outage()}
   end
 
   @impl true
@@ -228,7 +245,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
         state = %{state | waiters: Map.put(state.waiters, ref, {from, timer, now()})}
         # A retry already due starts the member, after its backoff.
         state = if state.retry, do: state, else: fill(state, :demand)
-        {:noreply, state}
+        {:noreply, publish_outage(state)}
     end
   end
 
@@ -237,14 +254,20 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
       {:reply, {:error, :full}, state}
     else
       case start_member(state, :surge) do
-        {:ok, state, pid} -> {:reply, {:ok, pid}, state}
+        {:ok, state, pid} -> {:reply, {:ok, pid}, publish_outage(state)}
         {:error, reason} -> {:reply, {:error, reason}, state}
       end
     end
   end
 
+  # Every message may change whether the host is in an outage here.
   @impl true
-  def handle_info({:DOWN, ref, :process, _pid, reason}, state) do
+  def handle_info(message, state) do
+    {:noreply, state} = info(message, state)
+    {:noreply, publish_outage(state)}
+  end
+
+  defp info({:DOWN, ref, :process, _pid, reason}, state) do
     case Map.pop(state.monitors, ref) do
       {nil, _monitors} ->
         {:noreply, state}
@@ -283,17 +306,17 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     end
   end
 
-  def handle_info(:retry, state),
+  defp info(:retry, state),
     do: {:noreply, %{state | retry: nil} |> fill(:replace) |> grow()}
 
   # From a member (`Host`); one that has left its slot since is ignored.
-  def handle_info({:member, slot, pid, event}, state) do
+  defp info({:member, slot, pid, event}, state) do
     if Map.get(state.slots, slot) == pid,
       do: {:noreply, member_event(state, slot, event)},
       else: {:noreply, state}
   end
 
-  def handle_info({:waited, ref}, state) do
+  defp info({:waited, ref}, state) do
     case Map.pop(state.waiters, ref) do
       {nil, _waiters} ->
         {:noreply, state}
@@ -309,7 +332,7 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     end
   end
 
-  def handle_info(:sweep, state) do
+  defp info(:sweep, state) do
     schedule_sweep(state)
     {:noreply, state |> grow() |> shrink()}
   end
@@ -355,7 +378,8 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
   end
 
   # Whether a caller with no ready member should wait: only when a start
-  # is under way or due (none runs; one starts, or drains for a restart).
+  # is under way or due (none runs; one starts, drains for a restart, or
+  # is being retired, its replacement due on its :DOWN).
   defp readiness(state) do
     cond do
       Registry.lookup(state.registry, {:pool, state.name}) != [] ->
@@ -365,10 +389,17 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
         :wait
 
       true ->
-        statuses = Enum.map(state.slots, fn {_slot, pid} -> member_status(pid) end)
+        # The member being retired is on its way out and its slot to a
+        # replacement, started on its :DOWN while anyone waits: whatever
+        # it answers by now (:draining, :down, or nothing, being gone).
+        statuses =
+          Enum.map(state.slots, fn
+            {slot, _pid} when slot == state.retiring -> :retiring
+            {_slot, pid} -> member_status(pid)
+          end)
 
         cond do
-          Enum.any?(statuses, &(&1 in [:starting, :draining, :ready])) -> :wait
+          Enum.any?(statuses, &(&1 in [:starting, :draining, :ready, :retiring])) -> :wait
           Enum.all?(statuses, &(&1 == :unavailable)) -> {:error, :host_unavailable}
           true -> {:error, :host_restarting}
         end
@@ -381,6 +412,21 @@ defmodule AlterneraProxy.PluginHosts.Pool.Manager do
     Host.status(pid).status
   catch
     :exit, _reason -> :gone
+  end
+
+  # In an outage no member can serve and none is on its way: every one
+  # that runs is :unavailable, or none runs and a start waits out the
+  # backoff after a crash or a failed start. Other nodes then forward here
+  # only when no other node can take the call (`Cluster.nodes/4`). Members
+  # down between crashes in their own Host's backoff are not seen here:
+  # the Host does not tell the manager of each crash.
+  defp publish_outage(state) do
+    outage = all_unavailable?(state) or (state.slots == %{} and state.retry != nil)
+
+    if outage != state.outage,
+      do: :ok = Cluster.outage(state.scope, state.name, self(), outage)
+
+    %{state | outage: outage}
   end
 
   defp all_unavailable?(state),

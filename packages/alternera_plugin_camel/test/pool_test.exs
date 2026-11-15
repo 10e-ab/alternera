@@ -206,6 +206,32 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     assert now() - started < 500
   end
 
+  test "the manager announces the host, and is in the outage group while none can start",
+       %{tmp_dir: tmp_dir} do
+    scope = __MODULE__.Scope
+    start_supervised!(%{id: :pg, start: {:pg, :start_link, [scope]}})
+    # The groups with a member.
+    groups = fn ->
+      for group <- :pg.which_groups(scope), :pg.get_members(scope, group) != [], do: group
+    end
+
+    # Nothing runs at min 0: announced, no outage.
+    _pool = start_pool(tmp_dir, min: 0, max: 1, scope: scope)
+    assert wait_until(fn -> groups.() == [{:host, "p"}] end, 5_000)
+    [{manager, _}] = Registry.lookup(@registry, {:manager, "p"})
+    assert :pg.get_members(scope, {:host, "p"}) == [manager]
+
+    stop_supervised!({Pool, "p"})
+    assert wait_until(fn -> groups.() == [] end, 5_000)
+
+    # Every member unavailable: in an outage.
+    spec = %{executable: "/usr/bin/false", args: [], log_path: Path.join(tmp_dir, "host.log")}
+    _pool = start_pool(tmp_dir, min: 1, max: 1, spec: spec, scope: scope)
+
+    assert wait_until(fn -> Enum.sort(groups.()) == [{:host, "p"}, {:outage, "p"}] end, 15_000),
+           "the pool did not report its outage: #{inspect(groups.())}"
+  end
+
   test "members down between crashes fail a call at once, not at its deadline",
        %{tmp_dir: tmp_dir} do
     spec = %{executable: "/usr/bin/false", args: [], log_path: Path.join(tmp_dir, "host.log")}
@@ -311,6 +337,82 @@ defmodule AlterneraProxy.PluginHosts.PoolTest do
     assert left > 0 and left < 30_000
     assert Pool.members(pool) == [member.pid]
     assert :ok = Pool.checkin(member)
+  end
+
+  # A member as a caller finds it the moment it starts to stop: still in
+  # the registry, it refuses the call unsent (`:host_restarting`, as a
+  # draining Host does) and leaves the registry. `endpoint` is nil for a
+  # frames member, a map for one serving HTTP.
+  defp stopping_member(endpoint) do
+    test = self()
+
+    pid =
+      spawn(fn ->
+        {:ok, _owner} =
+          Registry.register(@registry, {:pool, "p"}, {1, :counters.new(1, []), endpoint})
+
+        send(test, :registered)
+        stopping_loop()
+      end)
+
+    assert_receive :registered
+    pid
+  end
+
+  defp stopping_loop do
+    receive do
+      {:"$gen_call", from, request} when request == :begin_http or elem(request, 0) == :call ->
+        Registry.unregister(@registry, {:pool, "p"})
+        GenServer.reply(from, {:error, :host_restarting})
+        stopping_loop()
+    end
+  end
+
+  test "a call whose only member was stopping waits for another, at min 0",
+       %{tmp_dir: tmp_dir} do
+    pool = start_pool(tmp_dir, min: 0, max: 1)
+    stopping = stopping_member(nil)
+
+    assert {:ok, %{"body" => "Hello x"}} = call("greet", %{"name" => "x"}, deadline_ms: 30_000)
+    assert Registry.lookup(@registry, {:pool, "p"}) |> Enum.map(&elem(&1, 0)) == Pool.members(pool)
+    Process.exit(stopping, :kill)
+  end
+
+  test "at min 0 a call made as the last member retires waits for the next", %{tmp_dir: tmp_dir} do
+    # Idle 50 ms: calls spaced around it often land while the lone member
+    # is being retired, between its drain and its stop.
+    _pool = start_pool(tmp_dir, min: 0, max: 1, idle_ms: 50)
+
+    results =
+      for i <- 1..30 do
+        Process.sleep(35 + rem(i * 7, 40))
+        call("greet", %{"name" => "x"}, deadline_ms: 30_000)
+      end
+
+    failed = Enum.reject(results, &match?({:ok, %{"body" => "Hello x"}}, &1))
+    assert failed == [], "#{length(failed)} of 30 failed: #{inspect(Enum.uniq(failed))}"
+  end
+
+  test "a checkout over HTTP whose only member was stopping waits for another",
+       %{tmp_dir: tmp_dir} do
+    spec =
+      HostSpec.spec(
+        native: @native,
+        root: @root,
+        routes: [@routes],
+        log_path: Path.join(tmp_dir, "host.log")
+      )
+      |> Map.put(:protocol, :http1)
+
+    pool = start_pool(tmp_dir, min: 0, max: 1, spec: spec)
+    stopping = stopping_member(%{port: 1, protocols: [:http1], token: "t", cert: nil})
+
+    assert {:ok, %{pid: pid} = member} =
+             Pool.checkout("p", registry: @registry, deadline_ms: 30_000)
+
+    assert Pool.members(pool) == [pid]
+    assert :ok = Pool.checkin(member)
+    Process.exit(stopping, :kill)
   end
 
   test "a restart drains: the call in flight is answered first", %{tmp_dir: tmp_dir} do

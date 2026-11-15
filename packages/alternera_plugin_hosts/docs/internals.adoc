@@ -107,8 +107,10 @@ registered in the pool registry under `{:manager, name}`, to wait
 (`Pool.Manager.await_ready/2`), within the caller's deadline; the wait
 comes out of that deadline, and `ready_member/2` and `checkout/2` hand
 back what is left of it. A caller waits only when a start is under way or
-due: no member runs, or one is starting or draining for a restart.
-Members that are all down between crashes (in their Host's backoff) or
+due: no member runs, or one is starting, draining for a restart, or
+being retired idle (the manager counts that slot as on its way whatever
+the member answers by now, `:down` or nothing: its replacement starts on
+its `:DOWN` while anyone waits). Members that are all down between crashes (in their Host's backoff) or
 unavailable answer at once, `{:error, :host_restarting}` or `{:error,
 :host_unavailable}`, so a host in an outage fails each call fast instead
 of holding it for its whole deadline. With no member running and no crash
@@ -123,7 +125,13 @@ and retries at its longest backoff until the idle sweep stops it), or
 `{:error, :timeout}` at the waiter's own deadline, logged; the start goes
 on. A call or checkout that did not get a member fails `:no_ready_host`,
 never sent, and an editor request `:not_ready` or `:host_unavailable`. A
-call whose ready members all refused it fails at once. The manager keeps
+call or checkout whose members all refused it because they were stopping
+(`:host_restarting` from a member that started to drain, for an idle
+retirement or a restart, after the caller found it; `:host_gone`) waits
+again as if it had found none, at most twice within its deadline
+(`Pool`'s `@rewaits`): at `min: 0` the last member can retire just as a
+call picks it. One whose members refused it for any other reason (busy,
+unavailable) fails at once. The manager keeps
 the last catalogue a member had: `PluginHosts.catalogue/2` with no member
 ready answers it, so the step editor, which reads the catalogue as it
 renders and, for a `:watch` host, on every event, never waits on a start
@@ -161,23 +169,33 @@ listens on a port and, over HTTPS, which certificates to trust.
 
 A node starts the hosts its own application env lists
 (`PluginHosts.configured/1`); no config names a node, so a host runs on
-the nodes whose env lists it. While a member is ready it joins the `:pg`
-group `{:pool, name}` of its kind's scope, `<Kind>.HostScope`, beside its
-pool registry entry, and leaves both when it stops being ready; a member
-that dies leaves with its process. The group is the cluster's ready
-members of that host.
+the nodes whose env lists it. Two `:pg` groups of its kind's scope,
+`<Kind>.HostScope`, say where a host is. A pool's manager joins
+`{:host, name}` as it starts (`Cluster.announce/3`) and leaves it with its
+process, so that group is the nodes that configure the host, whether a
+member runs there or not (`min: 0`). While a member is ready it joins
+`{:pool, name}` beside its pool registry entry, and leaves both when it
+stops being ready; a member that dies leaves with its process. That group
+is the cluster's ready members of the host. The manager is also in
+`{:outage, name}` while no member can serve and none is on its way:
+every member that runs is `:unavailable`, or none runs and a start waits
+out the backoff after a crash or a failed start (it checks after every
+message it handles). A member down between crashes in its own Host's
+backoff is not seen there: the Host does not tell the manager of each
+crash.
 
-A host only another node runs is a host on this one too.
+A host only another node configures is a host on this one too.
 `PluginHosts.Cluster` monitors the scope (`:pg.monitor_scope/1`): when a
-member on another node joins a group it asks that node, with an `:erpc`
-call of 1 second, what the host is (`PluginHosts.shared_entry/2`: its
-`name`, `protocol`, `tenants`, `written_routes` and `reload`, defaults
-filled in, marked `remote?`; never its command, paths or credentials),
-and keeps the answer in an ETS table by host and node, asking again 2
-seconds later when the node does not answer. When a node's last member of
-a host leaves, its row goes. Reading it is an ETS lookup in the caller,
-never a call. `PluginHosts.hosts/1` and `host/2` add the hosts only other
-nodes run, merged: the tenants of every node's entry (`:all` when one says
+manager on another node joins `{:host, name}` it asks that node, with an
+`:erpc` call of 1 second, what the host is (`PluginHosts.shared_entry/2`:
+its `name`, `protocol`, `tenants`, `written_routes` and `reload`,
+defaults filled in, marked `remote?`; never its command, paths or
+credentials), and keeps the answer in an ETS table by host and node,
+asking again 2 seconds later when the node does not answer. When the
+manager leaves (the pool stopped), the row goes; members joining and
+leaving `{:pool, name}` change no row. Reading it is an ETS lookup in the
+caller, never a call. `PluginHosts.hosts/1` and `host/2` add the hosts
+only other nodes configure, merged: the tenants of every node's entry (`:all` when one says
 so), the rest from the first node by name. So the step editor lists the
 host, and `allowed?/3`, `http?/2`, `written_routes?/2` and
 `reloadable?/2` answer as on its own node.
@@ -187,19 +205,29 @@ pool of it (`PluginHosts.here?/2`): its calls, checks and catalogue go to
 its own pool, waiting for a member to start when none runs, so a host
 another node runs under the same name is never taken for it. Any other
 node forwards with one `:erpc` call (`Cluster.forward/5`), within the
-call's deadline plus 1 second, to a node picked at random among those
-with a ready member whose own entry lets the step's tenant call the host
-(`Cluster.nodes/4`): `PluginHosts.call/5` (and Try), which take the
-tenant as `:tenant_id`, `check/6`, `vocabulary/4`, `describe/6` and `catalogue/2` run
-their `_here` variant there. That node checks its own entry again (`allowed_here?/3`)
+call's deadline plus 1 second, to one of the nodes that configure the host
+and whose own entry lets the step's tenant call it (`Cluster.nodes/4`):
+those with a ready member first, in random order; then those that run
+none, in an order by a hash of host and node that every node shares, so
+that while no member is ready anywhere a burst of calls from the whole
+cluster starts one member on one node, not one on each; then the nodes in
+an outage, in random order. They are tried in that order, so a node in an
+outage, which refuses at once, is asked only when no other node can take
+the call. A node that runs none waits for the
+member it starts within the call's own deadline, as for a call of its own,
+and answers its refusal (`:no_ready_host`, a check's `:not_ready`) when
+the start takes longer; the extra second is only the hop. The calls
+forwarded, `PluginHosts.call/5` (and Try), which take the tenant as
+`:tenant_id`, `check/6`, `vocabulary/4`, `describe/6` and `catalogue/2`,
+run their `_here` variant there. That node checks its own entry again (`allowed_here?/3`)
 and refuses a tenant it does not list, `:not_allowed`. A node that cannot
 be reached, or that fails the call, is logged and passed over for the
 next; one that does not answer in time ends it `:timeout`, since the
-call may have run. With no node that runs the host the caller gets
+call may have run. With no node that configures the host the caller gets
 `:no_ready_host` (a check or catalogue `:not_found`), with none that lets
 the tenant `:not_allowed`, and when every node tried failed it
 `:remote_failed`; a step fails `unavailable` with that reason.
-`reload/2` reloads the host on every node with a ready member, this one
+`reload/2` reloads the host on every node that configures it, this one
 too, and answers with the first error or else this node's catalogue; a
 node running no member (`min: 0`) answers `:not_running`, which counts
 only when no node ran one.

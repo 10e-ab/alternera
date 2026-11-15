@@ -77,10 +77,12 @@ defmodule AlterneraProxy.PluginHosts do
   ## A cluster
 
   Each node starts the hosts its own environment lists (`configured/1`).
-  A host another node runs is a host here too (`hosts/1`, `host/2`), as
-  that node describes it (`shared_entry/2`), and a call, a check, a
-  catalogue or a reload of it goes to a node with a ready member
-  (`PluginHosts.Cluster`) that lets the tenant call it. A node that
+  A host another node configures is a host here too (`hosts/1`,
+  `host/2`), as that node describes it (`shared_entry/2`), whether a
+  member runs there or not (`min: 0`). A call, a check, a catalogue or a
+  reload of it goes to a node that lets the tenant call it
+  (`PluginHosts.Cluster`), one with a ready member first, else one that
+  runs none and starts one within the call's deadline. A node that
   configures a host calls only its own pool, so a host another node runs
   under the same name is never taken for it; and the node that runs a
   forwarded call or check refuses it, `:not_allowed`, when its own entry
@@ -120,7 +122,7 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc """
   `kind`'s hosts a step on this node can call: those it configures, and
-  those only another node runs, as that node describes them
+  those only another node configures, as that node describes them
   (`shared_entry/2`).
   """
   @spec hosts(module()) :: [map()]
@@ -346,8 +348,8 @@ defmodule AlterneraProxy.PluginHosts do
 
   @doc """
   Reloads `kind`'s host `name` (see the moduledoc) on every node that
-  runs it: in place on every member, or by a rolling restart. `{:ok, catalogue}`, or `{:error,
-  reason}`: `:not_found`, `:not_reloadable` (its `reload` is off),
+  configures it: in place on every member, or by a rolling restart.
+  `{:ok, catalogue}`, or `{:error, reason}`: `:not_found`, `:not_reloadable` (its `reload` is off),
   `:not_running` (no node runs a member of it, `min: 0`: none is started,
   and the next one reads the files as it starts),
   `{:reload_failed, message}` (the host kept its old operations) or a
@@ -725,9 +727,10 @@ defmodule AlterneraProxy.PluginHosts do
     end
   end
 
-  # Forwards to a node with a ready member that lets `tenant_id` (nil: any)
-  # call the host. `none` when no node runs it, `:not_allowed` when none
-  # that runs it lets the tenant.
+  # Forwards to a node that configures the host and lets `tenant_id` (nil:
+  # any) call it, one with a ready member first (`Cluster.nodes/4`). `none`
+  # when no node configures it, `:not_allowed` when none that does lets the
+  # tenant.
   defp forwarded(kind, name, tenant_id, fun, args, timeout_ms, none) do
     nodes = Cluster.nodes(kind, name, tenant_id)
 
@@ -740,7 +743,7 @@ defmodule AlterneraProxy.PluginHosts do
 
       Cluster.nodes(kind, name) != [] ->
         Logger.warning(
-          "#{kind.host_label()} plugin host #{name}: no node that runs it lets the tenant call it"
+          "#{kind.host_label()} plugin host #{name}: no node that has it lets the tenant call it"
         )
 
         {:error, :not_allowed}

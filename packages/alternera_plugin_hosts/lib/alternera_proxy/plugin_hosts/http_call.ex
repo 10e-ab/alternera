@@ -42,11 +42,12 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   ## Another node
 
   When this node runs no pool of the host, the call goes whole to a node
-  with a ready member serving HTTP whose entry lets the tenant call it
-  (`PluginHosts.Cluster`); that node checks its own entry again and makes
-  the call, so the exchange is recorded there. The step's context goes
-  without the bodies its requests and responses hold (the call reads none
-  of them). A body spooled to a file here travels as its bytes, up to
+  whose host serves HTTP and whose entry lets the tenant call it
+  (`PluginHosts.Cluster`), one with a ready member first, else one that
+  starts a member within the call's deadline; that node checks its own
+  entry again and makes the call, so the exchange is recorded there. The
+  step's context goes without the bodies its requests and responses hold
+  (the call reads none of them). A body spooled to a file here travels as its bytes, up to
   8 MiB; a larger one is refused as `invalid_input`. A forwarded call is
   not forwarded again, and a node that runs the host never forwards.
 
@@ -149,10 +150,9 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
     end
   end
 
-  # The call goes to a node with a ready member serving HTTP that lets the
-  # tenant call the host; that node makes it, so it is recorded there. A
-  # spooled body is a file on this node: it travels as its bytes, up to
-  # 8 MiB.
+  # The call goes to a node whose host serves HTTP and lets the tenant
+  # call it; that node makes it, so it is recorded there. A spooled body
+  # is a file on this node: it travels as its bytes, up to 8 MiB.
   defp forward({kind, name, op}, input, body, context, deadline_ms, opts) do
     tenant_id = Map.get(context, :tenant_id)
     nodes = Cluster.nodes(kind, name, tenant_id, &(&1.protocol in @http_protocols))
@@ -170,7 +170,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
 
         {:error, :remote_failed} ->
           {{:error, "unavailable",
-            "the node that runs plugin host #{name} failed the call; its log says why"}, [], nil}
+            "the node that has plugin host #{name} failed the call; its log says why"}, [], nil}
 
         {:error, :no_ready_host} ->
           unavailable(name)
@@ -183,7 +183,7 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
       unavailable(name)
     else
       Logger.warning(
-        "Plugin host #{name}: no node that runs it serves HTTP and lets the tenant call it"
+        "Plugin host #{name}: no node that has it serves HTTP and lets the tenant call it"
       )
 
       {{:error, "unavailable",
@@ -193,8 +193,11 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
 
   defp forward_nodes(nodes, _kind, _name), do: {:ok, nodes}
 
+  # No node has the host serving HTTP, or none that has it could be reached.
   defp unavailable(name),
-    do: {{:error, "unavailable", "plugin host #{name} has no ready member serving HTTP"}, [], nil}
+    do:
+      {{:error, "unavailable",
+        "no node that could be reached has plugin host #{name} serving HTTP"}, [], nil}
 
   @doc false
   # What the other node needs of the step's context to make the call
