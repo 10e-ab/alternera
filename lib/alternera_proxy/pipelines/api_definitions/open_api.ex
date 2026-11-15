@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   """
 
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.YamlSource
 
   @components_prefix "#/components/schemas/"
 
@@ -36,7 +37,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
 
   @doc """
   Reads `text` as JSON, or as YAML when it is not JSON: `{:ok, document}`
-  (a map) or `{:error, message}`.
+  (a map) or `{:error, message}`. YAML with a key that is a list, a map
+  or an alias, or a key written twice, is refused
+  (`YamlSource.keys_problem/1`).
   """
   @spec parse(String.t()) :: {:ok, map()} | {:error, String.t()}
   def parse(text) when is_binary(text) do
@@ -48,18 +51,31 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
         {:error, "the file is JSON but not an object"}
 
       {:error, _json_error} ->
-        case YamlElixir.read_from_string(text) do
-          {:ok, %{} = document} -> {:ok, stringify(document)}
-          {:ok, _other} -> {:error, "the file is neither a JSON nor a YAML object"}
-          {:error, error} -> {:error, "the file is neither JSON nor YAML: #{yaml_message(error)}"}
+        parse_yaml(text)
+    end
+  end
+
+  defp parse_yaml(text) do
+    case YamlElixir.read_from_string(text) do
+      {:ok, %{} = document} ->
+        case YamlSource.keys_problem(text) do
+          nil -> {:ok, stringify(document)}
+          {line, message} -> {:error, "the YAML is refused at line #{line}: #{message}"}
         end
+
+      {:ok, _other} ->
+        {:error, "the file is neither a JSON nor a YAML object"}
+
+      {:error, error} ->
+        {:error, "the file is neither JSON nor YAML: #{yaml_message(error)}"}
     end
   end
 
   defp yaml_message(%{message: message}) when is_binary(message), do: message
   defp yaml_message(error), do: inspect(error)
 
-  # YAML keys may be numbers (`200:` under responses); OpenAPI's are text.
+  # YAML keys may be numbers (`200:` under responses) or booleans;
+  # OpenAPI's are text. A list or a map as a key was refused before.
   defp stringify(%{} = map), do: Map.new(map, fn {k, v} -> {to_string(k), stringify(v)} end)
   defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
   defp stringify(other), do: other

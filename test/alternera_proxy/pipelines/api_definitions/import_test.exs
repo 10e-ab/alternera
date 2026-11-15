@@ -326,6 +326,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
     assert {:error, [message]} = import_new(ctx, "[1, 2")
     assert message =~ "neither JSON nor YAML" or message =~ "not an object"
 
+    for text <- ["openapi: 3.1.0\n? [a, b]\n: 1\n", "openapi: 3.1.0\n? {x: 1}\n: 2\n"] do
+      assert {:error, [message]} = import_new(ctx, text)
+      assert message =~ "line 2"
+    end
+
     assert {:error, [message]} = import_new(ctx, @v30, %{namespace: "bad name"})
     assert message =~ "Namespace"
   end
