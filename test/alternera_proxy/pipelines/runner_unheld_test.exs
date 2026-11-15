@@ -373,6 +373,19 @@ defmodule AlterneraProxy.Pipelines.RunnerUnheldTest do
                Runner.stop(exchange)
     end
 
+    # A coded body that decodes past the instance's ceiling is refused as
+    # one read past it is: the codec's 413 stands over On error's 200.
+    test "past the ceiling the body is refused whatever On error answers" do
+      pipeline = prepared_as("p", %{on_receive: [@append], on_error: [@respond]})
+      unheld = Unheld.over_hold(%{ceiling?: true, cap: 100}, :request)
+
+      assert {:unchanged, [[%{outcome: :failed, error_type: "body_too_large"} | _]], exchange} =
+               BodyRewrite.unheld([pipeline], :request, unheld)
+
+      assert %{status: :error, error: %{type: "body_too_large", status: 413}} =
+               Runner.stop(exchange)
+    end
+
     test "a bypassing handler's body step is skipped and its Respond answers" do
       pipelines = [handling("bypass", [@append, @fail], [@append, @respond])]
       result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal([]))

@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   `"held-bytes budget"`. The hold is released when the codec drops the
   buffer (`release/1`).
 
-  The limit is the `:held_bytes_budget_bytes` proxy setting
-  (`ALTERNERA_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
+  The limit is the `:held_memory_budget_bytes` proxy setting
+  (`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
   system's memory when the instance starts (`default_limit_bytes/1`). 0
   turns the budget off: every claim succeeds and nothing is counted.
 
@@ -84,7 +84,7 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   Replaces the limit of a running budget; the bytes already held stay
   counted. The returned value is the limit before. Meant for tests (a sync
   test that needs a small budget) and for an operator's remote shell; the
-  setting at start is `:held_bytes_budget_bytes`. Unlike `claim/2`,
+  setting at start is `:held_memory_budget_bytes`. Unlike `claim/2`,
   `release/1` and `stats/1`, it raises (`ArgumentError`) when the budget
   is not running: there is no limit to replace. Each call rewrites a
   `:persistent_term`, which costs a global GC; `claim/2` only reads it.
@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   end
 
   @doc """
-  The limit the instance starts with: `:held_bytes_budget_bytes`, or 25 %
+  The limit the instance starts with: `:held_memory_budget_bytes`, or 25 %
   of system memory when it is unset (`default_limit_bytes/1`). What
   `set_limit/2` is put back to.
   """
@@ -143,7 +143,7 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
 
   @doc """
   The limit when none is given at start: `configured` (the
-  `:held_bytes_budget_bytes` setting) when set, else a quarter of
+  `:held_memory_budget_bytes` setting) when set, else a quarter of
   `total_memory`, else 1 GiB when the system's memory is unknown.
   """
   @spec default_limit_bytes(keyword()) :: non_neg_integer()
@@ -263,8 +263,8 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
     configured =
       Keyword.get(
         proxy,
-        :held_bytes_budget_bytes,
-        Keyword.get(defaults, :held_bytes_budget_bytes)
+        :held_memory_budget_bytes,
+        Keyword.get(defaults, :held_memory_budget_bytes)
       )
 
     default_limit_bytes(configured: configured, total_memory: system_memory())

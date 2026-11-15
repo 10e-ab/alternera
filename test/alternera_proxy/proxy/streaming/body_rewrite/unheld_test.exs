@@ -24,7 +24,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.UnheldTest do
     Unheld.event_stream("text/event-stream; charset=utf-8"),
     Unheld.partial(),
     Unheld.budget(),
-    Unheld.spool_failed()
+    Unheld.disk_budget(),
+    Unheld.spool_failed(),
+    Unheld.over_hold(%{cap: 8, source: {:pipeline, "p"}, ceiling?: true}, :request)
   ]
 
   test "each produced reason classifies back to its kind and cause" do
@@ -52,6 +54,25 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.UnheldTest do
     assert Unheld.status(Unheld.over_hold(8, :request), :request) == 413
     assert Unheld.status(Unheld.over_hold(8, :response), :response) == 502
     assert Unheld.status(Unheld.transformations_off(), :request) == 502
+  end
+
+  test "a request refused because a budget is full asks for 503 with Retry-After" do
+    for unheld <- [Unheld.budget(), Unheld.disk_budget()] do
+      assert Unheld.status(unheld, :request) == 503
+      assert Unheld.retry_after_ms(unheld, :request) == 2_000
+      assert Unheld.status(unheld, :response) == 502
+      assert Unheld.retry_after_ms(unheld, :response) == nil
+    end
+
+    assert Unheld.retry_after_ms(Unheld.spool_failed(), :request) == nil
+    assert Unheld.spool(:disk_budget) == Unheld.disk_budget()
+    assert Unheld.spool(:spool_failed) == Unheld.spool_failed()
+  end
+
+  test "a body over the ceiling is a size, whoever's hold it is" do
+    unheld = Unheld.over_hold(%{cap: 8, source: {:pipeline, "p"}, ceiling?: true}, :request)
+    assert %Unheld{kind: :size, cause: :ceiling} = unheld
+    assert Unheld.status(unheld, :request) == 413
   end
 
   test "both wordings of a message without a body are absent, on either side" do

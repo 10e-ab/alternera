@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.{Test, TestMatcher}
@@ -799,6 +800,40 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
+    test "with Bypass, a chunked body over the limit goes on from its spool's file", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"}), @holds],
+        %{body_max_bytes: 100_000, over_limit: "bypass"}
+      )
+
+      tenant =
+        allow_transformations(tenant, %{
+          spool_threshold_bytes: 65_536,
+          body_inspect_max_bytes: 1024
+        })
+
+      chunks = for c <- ~w(a b c d), do: :binary.copy(c, 40_000)
+      framed = Enum.map_join(chunks, &("9C40\r\n" <> &1 <> "\r\n")) <> "0\r\n\r\n"
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+                 "Connection: close\r\n\r\n" <> framed
+             ) == "upstream"
+
+      # The held start (spilled to a file) went first, then the rest from
+      # the socket, in order and unchanged.
+      {_head, forwarded} = split(upstream_request())
+      assert dechunk(forwarded) == Enum.join(chunks)
+      assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+    end
+
     test "a gzip body is decoded into a spool of its own", %{tenant: tenant, scratch: scratch} do
       tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
       plain = :binary.copy("abcdefgh", 25_000)
@@ -907,6 +942,133 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
       assert {%{"status" => "skipped", "reason" => "spool failed"}, _summary, _} =
                await_body_outcome(tenant.id, :request)
+    end
+  end
+
+  # No hold is larger than the instance's ceiling on one held body
+  # (`HeldDiskBudget.body_max_bytes/0`): a pipeline's limit of 0 holds up
+  # to it, and a body past it is refused whatever On error answers.
+  describe "the instance's ceiling on a held body" do
+    setup do
+      before = Application.get_env(:alternera_proxy, :proxy, [])
+
+      Application.put_env(
+        :alternera_proxy,
+        :proxy,
+        Keyword.put(before, :held_body_max_bytes, 100_000)
+      )
+
+      on_exit(fn -> Application.put_env(:alternera_proxy, :proxy, before) end)
+      spool_storage()
+    end
+
+    defp ceiling_pipeline(tenant, extra) do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("json_remove", %{"field" => "missing"})],
+        Map.merge(%{body_max_bytes: 0}, extra)
+      )
+
+      allow_transformations(tenant, %{spool_threshold_bytes: 65_536, body_inspect_max_bytes: 1024})
+    end
+
+    test "a declared body past it is answered 413, even when On error answers 200", %{
+      tenant: tenant
+    } do
+      tenant =
+        ceiling_pipeline(tenant, %{
+          on_error: [%{"plugin" => "respond", "settings" => %{"status" => "200", "body" => "ok"}}]
+        })
+
+      {head, _answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 150000\r\n" <>
+            "Connection: close\r\n\r\n" <> :binary.copy("x", 150_000),
+          full: true
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      refute_receive {:upstream_request, _}, 100
+    end
+
+    test "a chunked body that crosses it is answered 413 and its spool removed", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = ceiling_pipeline(tenant, %{})
+      chunk = :binary.copy("x", 40_000)
+      chunked = "9C40\r\n" <> chunk <> "\r\n"
+
+      {head, _answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+            "Connection: close\r\n\r\n" <> chunked <> chunked <> chunked <> "0\r\n\r\n",
+          full: true
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 413/
+      assert head =~ ~r/\r\nconnection: close/i
+      refute_receive {:upstream_request, _}, 100
+      assert_no_held_files(scratch)
+    end
+
+    test "a body under it is held as before", %{tenant: tenant, scratch: scratch} do
+      tenant = ceiling_pipeline(tenant, %{})
+      body = ~s({"a":") <> :binary.copy("u", 80_000) <> ~s("})
+
+      assert post(tenant, "/orders", body) == "upstream"
+      assert {_head, ^body} = split(upstream_request())
+      assert_no_held_files(scratch)
+    end
+  end
+
+  # Spool files claim the instance's disk budget (`HeldDiskBudget`) as they
+  # grow; a full budget is the instance's load, so a request refused for it
+  # is answered 503 with a Retry-After.
+  describe "the disk budget for held bodies" do
+    setup do
+      before = HeldDiskBudget.set_limit(1)
+      on_exit(fn -> HeldDiskBudget.set_limit(before) end)
+      spool_storage()
+    end
+
+    test "with Refuse, a body the budget cannot take is answered 503 with Retry-After", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+
+      {head, _answer} =
+        request(
+          tenant,
+          "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Length: 200000\r\n" <>
+            "Connection: close\r\n\r\n" <> :binary.copy("x", 200_000),
+          full: true
+        )
+
+      assert head =~ ~r/^HTTP\/1.1 503/
+      assert head =~ ~r/\r\nretry-after: 2\r\n/i
+      refute_receive {:upstream_request, _}, 100
+      assert_no_held_files(scratch)
+    end
+
+    test "with Bypass, the body goes through untouched, recorded as such", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})], "bypass")
+      body = :binary.copy("x", 200_000)
+
+      assert post(tenant, "/orders", body) == "upstream"
+      assert {_head, ^body} = split(upstream_request())
+
+      assert {%{"status" => "skipped", "reason" => "held-disk budget"}, _summary, _} =
+               await_body_outcome(tenant.id, :request)
+
+      assert_no_held_files(scratch)
     end
   end
 

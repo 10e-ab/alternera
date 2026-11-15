@@ -464,6 +464,21 @@ defmodule AlterneraProxy.Proxy.BodyTee do
   end
 
   @doc """
+  Stops a spilled tee's file where it is, as if it had reached `:max_size`
+  there: the file is closed, later bytes are only counted, and `finalize/1`
+  gives the file cut at what it holds (`{:file_truncated, path, total}`).
+  For a tee whose file may not grow (a disk budget that is full). A tee
+  not writing a file is returned as it is.
+  """
+  @spec stop_here(t()) :: t()
+  def stop_here(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee) do
+    _ = File.close(fd)
+    %{tee | mode: :capped, fd: nil, max_size: total}
+  end
+
+  def stop_here(%__MODULE__{} = tee), do: tee
+
+  @doc """
   Release any open file descriptor and remove the partial file. Use on
   crash / abort paths where `finalize/1` is not reached.
   """

@@ -497,16 +497,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   end
 
   # Bypass sends the held body on untouched, so it is held in memory: a
-  # limit above the in-memory hold must refuse.
+  # limit above the in-memory hold, or 0 (the instance's ceiling), must
+  # refuse.
   defp validate_bypass_limit(changeset) do
     limit = Ecto.Changeset.get_field(changeset, :body_max_bytes)
 
     if Ecto.Changeset.get_field(changeset, :over_limit) == "bypass" and is_integer(limit) and
-         limit > in_memory_hold_max_bytes() do
+         (limit == 0 or limit > in_memory_hold_max_bytes()) do
       Ecto.Changeset.add_error(
         changeset,
         :over_limit,
-        "must be refuse for a limit above 16 MiB"
+        "must be refuse for a limit of 0 or above 16 MiB"
       )
     else
       changeset

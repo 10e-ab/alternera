@@ -105,9 +105,11 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   `circuit_open`, 504 for `cache_miss`), when it can carry the answer's
   body (not 1xx, 204, 205 or 304); for `http_status`, an upstream 4xx as
   it is and anything else 502; for `body_too_large`, 413 for a request
-  body and 502 for a response body; for `pipelines_unavailable`, 503 (the
-  proxy could not read the tenant's pipelines, and the client may retry);
-  for `forbidden`, 403 (a pipeline's access block refused the caller,
+  body and 502 for a response body; 503 for `body_unavailable` when a
+  full budget refused a request body (`Unheld.status/2`, with its
+  `Retry-After`); for `pipelines_unavailable`, 503 (the proxy could not
+  read the tenant's pipelines, and the client may retry); for
+  `forbidden`, 403 (a pipeline's access block refused the caller,
   `Pipelines.Access`). Otherwise the type's own (`default_status/1`): 500
   when the pipeline failed itself (a script, a step's settings or result,
   a store, an error raised on purpose without a status that can carry the
@@ -162,6 +164,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   defp keeps_status?(%Error{type: "http_status"}, status), do: status in 400..499
   defp keeps_status?(%Error{type: "body_too_large"}, status), do: status in [413, 502]
+  defp keeps_status?(%Error{type: "body_unavailable"}, status), do: status == 503
 
   defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403

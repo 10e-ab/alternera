@@ -71,19 +71,24 @@ defmodule AlterneraProxy.Pipelines.PipelineBodyLimitTest do
   end
 
   # Bypassing a body over the limit sends on what was read of it, from
-  # memory: a limit that large only refuses.
-  test "a limit above 16 MiB refuses; bypass is refused with it", %{
+  # memory: a limit that large only refuses. 0 holds up to the instance's
+  # ceiling, larger still.
+  test "a limit of 0 or above 16 MiB refuses; bypass is refused with it", %{
     tenant: tenant,
     pipeline: pipeline
   } do
     assert {:ok, _} = make(tenant, %{body_max_bytes: @in_memory, over_limit: "bypass"})
-    assert {:ok, _} = make(tenant, %{body_max_bytes: 0, over_limit: "bypass"})
+    assert {:error, error} = make(tenant, %{body_max_bytes: 0, over_limit: "bypass"})
+    assert Exception.message(error) =~ "refuse"
 
     assert {:error, error} = make(tenant, %{body_max_bytes: @in_memory + 1, over_limit: "bypass"})
     assert Exception.message(error) =~ "refuse"
 
     {:ok, large} = change(pipeline, tenant, %{body_max_bytes: @in_memory + 1})
     assert {:error, _} = change(large, tenant, %{over_limit: "bypass"})
+
+    {:ok, unlimited} = change(pipeline, tenant, %{body_max_bytes: 0})
+    assert {:error, _} = change(unlimited, tenant, %{over_limit: "bypass"})
   end
 
   test "over_limit accepts bypass and refuses drop, on create and update", %{

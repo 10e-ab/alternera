@@ -81,6 +81,9 @@ defmodule AlterneraProxy.Proxy.Supervisor do
           # (`body_max_bytes` lets a pipeline raise the tenant cap). Its
           # tables are recreated empty on a restart, like StreamBudget's.
           AlterneraProxy.Proxy.HeldBytesBudget,
+          # The bytes of held bodies' spool files on disk, instance-wide;
+          # its claims are recreated empty on a restart too.
+          AlterneraProxy.Proxy.HeldDiskBudget,
           # Settings cache MUST come before proxy server (server depends on it)
           AlterneraProxy.SettingsCache,
           # Connection admission controller for overload protection

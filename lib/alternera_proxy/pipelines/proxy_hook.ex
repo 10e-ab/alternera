@@ -104,6 +104,12 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
     failed_exchange(exchange, &Runner.fail_closed_stop(Error.new(type, message), &1))
   end
 
+  @impl true
+  def refused_phase(exchange, type, message, status, opts) do
+    error = Error.new(type, message, status: status, retry_after_ms: opts[:retry_after_ms])
+    failed_exchange(exchange, &Runner.fail_closed_stop(error, &1))
+  end
+
   # The exchange with the stop a phase that could not run leaves, built
   # from the exchange's request (the answer's content type and id).
   defp failed_exchange(exchange, stop) do

@@ -1338,18 +1338,20 @@ long-running node leaked one slot per such kill.
 [[held-bytes-budget]]
 `HeldBytesBudget` bounds the bodies held in memory for pipelines' body
 steps, summed over the instance rather than per tenant: a pipeline's
-`body_max_bytes` raises a hold past the tenant's cap, without a maximum,
-so the tenant caps alone no longer bound a burst (<<body-hold>>). A codec
+`body_max_bytes` raises a hold past the tenant's cap, up to the
+instance's ceiling on one held body (1 GiB by default), so the tenant
+caps alone no longer bound a burst (<<body-hold>>). A codec
 claims the bytes a hold may keep in memory before it holds the body
 (`BodyRewrite.claim_hold/2`): the declared length or the cap, and for a
 hold that spools no more than its spool threshold, since the rest of the
 body goes to a file; a claim that would pass the
-limit is refused, the body goes through untouched and the pipelines
-record "held-bytes budget";
+limit is refused and the pipelines record "held-bytes budget": a
+bypassing pipeline's body goes through untouched, a refusing pipeline's
+request is answered 503 with `Retry-After: 2` and its response 502;
 `[:alternera_proxy, :held_bytes_budget, :exhausted]` is emitted for every
 refusal and a warning is logged for at most one a second. The limit
-is the proxy setting `held_bytes_budget_bytes`
-(`ALTERNERA_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
+is the proxy setting `held_memory_budget_bytes`
+(`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
 system's memory read from `:memsup` when the process starts, 1 GiB when
 that reads zero; 0 turns it off. Claims are counted by the claiming
 process, the sum in an `:atomics` counter for the reason the stream
@@ -1361,6 +1363,40 @@ given back once. `set_limit/2` replaces the limit of a running instance.
 A restart recreates the tables empty, and until it is up a claim succeeds
 uncounted rather than raising in the codec. MCP `get_stream_budget` and
 the metrics tab show the limit, the bytes held and the open holds.
+
+[[held-disk-budget]]
+`HeldDiskBudget` bounds the bytes of held bodies on disk the same way:
+every `Proxy.BodySpool` file claims its bytes as it grows (`grow/3`):
+at the spill what the file then holds, after that what the next write
+will make it hold, before the write; the body's declared length at once
+when it is known, else `step_bytes/0` (4 MiB) at a time. Only the spill
+writes before it claims (the file has no name before it), at most the
+spool threshold and one chunk. A claim past the limit fails the
+spool (<<body-hold>>): a body the steps read is not held ("held-disk
+budget", a refusing pipeline's request answered 503 with `Retry-After:
+2`, a response 502, a bypassing pipeline's body untouched), and a spool
+kept for the recording alone stops writing and keeps its start.
+`[:alternera_proxy, :held_disk_budget, :exhausted]` is emitted for every
+refusal and a warning is logged for at most one a second. The limit is
+the proxy setting `held_disk_budget_bytes`
+(`ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES`), by default half the free
+space of the body storage directory read from `:disksup` when the
+process starts, off when that cannot be read; 0 turns it off. A claim is
+keyed by its file's path, the sum in an `:atomics` counter and each
+file's bytes a row of an ETS ledger; the sum is checked before the row
+is written, so a refused claim never touches the ledger. It goes back
+when the spool is discarded, and when the codecs release the files an
+exchange held (`BodySpool.release_body/2`); a held body's file removed
+anywhere else (by a step, or renamed by the recorder, which keeps it) is
+found by a sweep that every 2 seconds gives back the claims of files
+that are gone. The recording's own files (`Proxy.BodyTee` captures
+outside a spool) and a response cache's copies are stored bodies, kept
+until retention removes them, and are not counted. `set_limit/2`
+replaces the limit of a running instance; a restart recreates the tables
+empty.
+`HeldDiskBudget.body_max_bytes/0` is the ceiling on one held body
+(`held_body_max_bytes`, `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`, 1 GiB by
+default), which bounds every hold.
 
 `MemoryPressure` polls available RAM every five seconds and publishes an
 HTTP/2 receive-window size in a `persistent_term`, from 4 MiB with more

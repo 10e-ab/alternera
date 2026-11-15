@@ -844,7 +844,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
             way_out_result(result)
         end
 
-      hold.cap == :infinity ->
+      Map.get(hold, :ceiling?) == true ->
         without_body_way_out(cascade, type, shared, over_hold(hold, "recorded body is"))
 
       hold.over_limit == :refuse ->
@@ -2630,7 +2630,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
         {result, shared} = held_body(prepared, phase, body, content_type, hold, shared)
         {with_sampled(result, sampled), shared}
 
-      hold.cap == :infinity ->
+      Map.get(hold, :ceiling?) == true ->
         reason = over_hold(hold, "recorded body is")
         without_body(prepared, phase, reason, content_type, opts, shared)
 
@@ -2707,10 +2707,10 @@ defmodule AlterneraProxy.Pipelines.Preview do
     end
   end
 
-  defp over_hold(%{source: :tenant, cap: cap}, what), do: "the #{what} over the #{cap}-byte cap"
-
-  defp over_hold(%{cap: :infinity} = hold, what),
+  defp over_hold(%{ceiling?: true} = hold, what),
     do: "the #{what} over the preview's #{BodyRewrite.cap_bytes(hold)}-byte bound"
+
+  defp over_hold(%{source: :tenant, cap: cap}, what), do: "the #{what} over the #{cap}-byte cap"
 
   defp over_hold(%{cap: cap}, what),
     do: "the #{what} over the pipeline's #{cap}-byte limit"

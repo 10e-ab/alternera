@@ -35,6 +35,19 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   logged, its partial file removed; the caller bypasses the phase with
   reason `"spool failed"` and sends the bytes on untouched, which it can
   when the failure came at the spill (`recovered` holds them).
+
+  Its file claims its bytes from the instance's disk budget
+  (`Proxy.HeldDiskBudget.grow/3`) as it grows: at the spill what the file
+  holds then, else before each write what it will hold, the body's
+  declared length (`:declared`) at once when it is known, else a step at a
+  time. Only the spill writes before it claims, at most the spill
+  threshold and one chunk, since the file has no name before it. A claim
+  that does not fit fails a spool the steps read with `{:error,
+  :disk_budget, recovered}`, the file removed as for a failed write; a
+  spool that keeps a body for the recording alone (`:recording`) stops
+  writing there instead and keeps the start it has, as at its cap. The
+  claim goes back when the spool is discarded or its body released
+  (`release_body/2`), or once its file is gone.
   """
 
   require Logger
@@ -42,16 +55,29 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Settings
 
   @enforce_keys [:tee, :record_id]
-  defstruct [:tee, :record_id, :touched_at]
+  defstruct [
+    :tee,
+    :record_id,
+    :touched_at,
+    :declared,
+    :disk_budget,
+    claimed: 0,
+    recording?: false
+  ]
 
   @type side :: :request | :response | :call
   @type t :: %__MODULE__{
           tee: BodyTee.t(),
           record_id: String.t(),
-          touched_at: integer() | nil
+          touched_at: integer() | nil,
+          declared: non_neg_integer() | nil,
+          claimed: non_neg_integer(),
+          recording?: boolean(),
+          disk_budget: atom()
         }
 
   @doc """
@@ -88,8 +114,12 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   A new, empty spool. Options: `:exchange_id` and `:side` (the record id
   `"<exchange_id>-held-<side>"`), `:threshold` (bytes kept in memory),
   `:tenant_id`, `:url` and `:content_type` (the file's directory, name and
-  extension), and `:max_size` (the most bytes kept, nil or 0 for all of
-  them). An `:exchange_id` with a `_`, or a `:side` that is not one of
+  extension), `:max_size` (the most bytes kept, nil or 0 for all of
+  them), `:declared` (the body's declared length, claimed from the disk
+  budget at once when the spool spills) and `:recording` (true for a spool
+  that keeps a body for the recording alone: a full disk budget stops it
+  instead of failing it). `:disk_budget` names the budget it claims from,
+  `Proxy.HeldDiskBudget` by default (a test's own instance). An `:exchange_id` with a `_`, or a `:side` that is not one of
   the sides `BodyStorage.held_file?/1` names, raises `ArgumentError`: the
   sweep could never match its file.
   """
@@ -121,7 +151,20 @@ defmodule AlterneraProxy.Proxy.BodySpool do
         file_mode: 0o600
       )
 
-    %__MODULE__{tee: tee, record_id: record_id}
+    %__MODULE__{
+      tee: tee,
+      record_id: record_id,
+      declared: declared(opts),
+      recording?: Keyword.get(opts, :recording, false) == true,
+      disk_budget: Keyword.get(opts, :disk_budget, HeldDiskBudget)
+    }
+  end
+
+  defp declared(opts) do
+    case Keyword.get(opts, :declared) do
+      n when is_integer(n) and n > 0 -> n
+      _none -> nil
+    end
   end
 
   defp sweepable_side?(side) when is_atom(side) and not is_nil(side),
@@ -140,8 +183,16 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   the caller can send them on untouched; nil when a write to an open file
   failed and the bytes already written are lost.
   """
-  @spec feed(t(), iodata()) :: {:ok, t()} | {:error, :spool_failed, binary() | nil}
+  @spec feed(t(), iodata()) ::
+          {:ok, t()} | {:error, :spool_failed | :disk_budget, binary() | nil}
   def feed(%__MODULE__{tee: before} = spool, bytes) do
+    case claim_ahead(spool, bytes) do
+      {:ok, spool} -> write(spool, before, bytes)
+      :refused -> over_budget(spool, before, bytes)
+    end
+  end
+
+  defp write(spool, before, bytes) do
     tee = BodyTee.capture(before, bytes)
 
     # A spill-to-file tee is truncated only when its file failed: it
@@ -155,11 +206,66 @@ defmodule AlterneraProxy.Proxy.BodySpool do
       )
 
       BodyTee.discard(tee)
+      HeldDiskBudget.release(tee.file_path, spool.disk_budget)
       {:error, :spool_failed, recovered(before, bytes)}
     else
-      if tee.mode == :file and before.mode != :file, do: spilled(spool, tee)
-      {:ok, %{spool | tee: tee}}
+      spool = %{spool | tee: tee}
+
+      if tee.mode == :file and before.mode != :file do
+        spilled(spool, tee)
+
+        case claim_to(spool, tee.total_size) do
+          {:ok, spool} -> {:ok, spool}
+          :refused -> over_budget(spool, before, bytes)
+        end
+      else
+        {:ok, spool}
+      end
     end
+  end
+
+  # A file already open: what it will hold after this write, claimed
+  # before the write.
+  defp claim_ahead(%__MODULE__{tee: %BodyTee{mode: :file, total_size: total}} = spool, bytes),
+    do: claim_to(spool, total + IO.iodata_length(bytes))
+
+  defp claim_ahead(spool, _bytes), do: {:ok, spool}
+
+  # Claims up to `need` bytes: a step past what is claimed when the length
+  # is unknown, all of a declared one at once.
+  defp claim_to(%__MODULE__{claimed: claimed} = spool, need) when need <= claimed,
+    do: {:ok, spool}
+
+  defp claim_to(%__MODULE__{tee: tee} = spool, need) do
+    want = max(need - spool.claimed, HeldDiskBudget.step_bytes())
+    want = if spool.declared, do: max(want, spool.declared - spool.claimed), else: want
+
+    case HeldDiskBudget.grow(tee.file_path, want, spool.disk_budget) do
+      :ok -> {:ok, %{spool | claimed: spool.claimed + want}}
+      {:error, :budget_exhausted} -> :refused
+    end
+  end
+
+  # A spool kept for the recording alone stops where it is, as at its cap,
+  # the bytes refused not written; one the steps read gives up.
+  defp over_budget(%__MODULE__{recording?: true, tee: tee} = spool, _before, _bytes) do
+    Logger.warning(
+      "Body spool #{spool.record_id} stopped at #{tee.total_size} bytes: the disk " <>
+        "budget for held bodies is full; the recording keeps the start"
+    )
+
+    {:ok, %{spool | tee: BodyTee.stop_here(tee)}}
+  end
+
+  defp over_budget(%__MODULE__{tee: tee} = spool, before, bytes) do
+    Logger.error(
+      "Body spool failed for #{spool.record_id}: the disk budget for held bodies " <>
+        "is full; the body is not held"
+    )
+
+    BodyTee.discard(tee)
+    HeldDiskBudget.release(tee.file_path, spool.disk_budget)
+    {:error, :disk_budget, recovered(before, bytes)}
   end
 
   defp recovered(%BodyTee{mode: :memory, acc: acc}, bytes), do: IO.iodata_to_binary([acc, bytes])
@@ -235,7 +341,25 @@ defmodule AlterneraProxy.Proxy.BodySpool do
     end
   end
 
-  @doc "Gives the spool up: closes and removes its file, if it has one."
+  @doc "Gives the spool up: closes and removes its file, if it has one, and its disk claim."
   @spec discard(t()) :: :ok
-  def discard(%__MODULE__{tee: tee}), do: BodyTee.discard(tee)
+  def discard(%__MODULE__{tee: tee} = spool) do
+    BodyTee.discard(tee)
+    HeldDiskBudget.release(tee.file_path, spool.disk_budget)
+  end
+
+  @doc """
+  Releases a body a spool gave (`to_body/1`): a file's removed and its
+  claim on the disk budget given back at once (`Proxy.HeldDiskBudget`),
+  where the budget's sweep would find it gone only on its next pass.
+  """
+  @spec release_body(Body.t(), atom()) :: :ok
+  def release_body(body, budget \\ HeldDiskBudget)
+
+  def release_body({:file, path, _size} = body, budget) do
+    Body.release(body)
+    HeldDiskBudget.release(path, budget)
+  end
+
+  def release_body(body, _budget), do: Body.release(body)
 end

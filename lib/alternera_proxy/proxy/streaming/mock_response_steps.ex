@@ -196,7 +196,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
     content_type = header_value(headers, "content-type")
     exchange = exchange_of(meta)
 
-    with true <- hold.cap != :infinity and size > hold.cap,
+    with true <- size > hold.cap,
          {:stream, plan} <-
            BodyRewrite.stream_or_hold(
              pipelines,

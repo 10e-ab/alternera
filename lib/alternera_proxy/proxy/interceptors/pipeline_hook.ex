@@ -35,6 +35,8 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback decision_failed(map(), String.t(), String.t()) :: map()
   @callback stopped_phase(pid(), exchange() | nil) :: {:ok, exchange()} | :none
   @callback phase_failed(exchange() | nil, String.t(), String.t()) :: exchange()
+  @callback refused_phase(exchange() | nil, String.t(), String.t(), 100..599, keyword()) ::
+              exchange()
 
   # The response.
   @callback run_response([map()], map(), exchange() | nil) :: map()
@@ -201,6 +203,15 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   fails it closed with an error of `type` and `message`.
   """
   def phase_failed(exchange, type, message), do: impl().phase_failed(exchange, type, message)
+
+  @doc """
+  The exchange a body the codec refuses itself answers with (one over the
+  instance's ceiling, one whose spool lost bytes to a full disk budget):
+  the stop that fails it closed with an error of `type`, `message` and
+  `status`, and `retry_after_ms:` for its `Retry-After`.
+  """
+  def refused_phase(exchange, type, message, status, opts),
+    do: impl().refused_phase(exchange, type, message, status, opts)
 
   def run_response(pipelines, response, exchange),
     do: impl().run_response(pipelines, response, exchange)

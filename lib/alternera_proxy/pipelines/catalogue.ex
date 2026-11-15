@@ -461,7 +461,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
       max_var_bytes: Location.max_var_bytes(),
       timeout_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_timeout_ms()},
       deadline_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_deadline_ms()},
-      # 0 is no limit; above `bypass_max` only "refuse" may be chosen.
+      # 0 is the instance's ceiling (`HeldDiskBudget.body_max_bytes/0`);
+      # at 0 or above `bypass_max` only "refuse" may be chosen.
       body_max_bytes: %{
         min: 0,
         max: nil,

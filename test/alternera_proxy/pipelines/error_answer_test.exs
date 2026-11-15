@@ -234,6 +234,15 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       # A status the type does not keep gives way to the type's own.
       assert ErrorAnswer.status(Error.new("timeout", "x", status: 400)) == 504
     end
+
+    test "body_unavailable keeps 503, the answer to a full budget, and carries Retry-After" do
+      error = Error.new("body_unavailable", "x", status: 503, retry_after_ms: 2_000)
+      assert ErrorAnswer.status(error) == 503
+      assert ErrorAnswer.status(Error.new("body_unavailable", "x", status: 413)) == 502
+
+      answer = ErrorAnswer.build(error, :none, "req-1", "application/json")
+      assert {"Retry-After", "2"} in answer.headers
+    end
   end
 
   describe "the upstream's code (FR-008, D7)" do

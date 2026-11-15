@@ -838,7 +838,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       public? true
       constraints min: 0
 
-      description "The largest request or response body, in bytes, this pipeline's body steps take; 0 is no limit. Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange (0 above all). Past the tenant's spool threshold a held body is written to the body storage directory while the steps run. Over the limit, over_limit decides; a limit above 16777216 bytes (16 MiB) must refuse."
+      description "The largest request or response body, in bytes, this pipeline's body steps take; 0 is the instance's ceiling on a held body (1 GiB by default), past which a body is always refused. Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange (0 above all). Past the tenant's spool threshold a held body is written to the body storage directory while the steps run. Over the limit, over_limit decides; 0 or a limit above 16777216 bytes (16 MiB) must refuse."
     end
 
     attribute :over_limit, :string do
@@ -846,7 +846,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       default "refuse"
       public? true
 
-      description "What this pipeline's body steps do with a body the proxy cannot hold: one over body_max_bytes or the tenant's body inspection cap, or one it cannot hold for another reason (body transformations off for the tenant, a coding it cannot decode, an event stream, a 206, the held-bytes budget, a failed spool). refuse (default) fails the first body step the walk reaches, with body_too_large for a size (413 for a request body, 502 for a response body) and body_unavailable otherwise (502), which a catch or On error can answer; bypass skips the body steps and sends the body on untouched. A message without a body (a request without one, a HEAD, 204 or 304 response) is never refused. bypass is only allowed with a body_max_bytes of at most 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
+      description "What this pipeline's body steps do with a body the proxy cannot hold: one over body_max_bytes or the tenant's body inspection cap, or one it cannot hold for another reason (body transformations off for the tenant, a coding it cannot decode, an event stream, a 206, the held-bytes or held-disk budget, a failed spool). refuse (default) fails the first body step the walk reaches, with body_too_large for a size (413 for a request body, 502 for a response body) and body_unavailable otherwise (502; 503 when a budget is full), which a catch or On error can answer; bypass skips the body steps and sends the body on untouched. A message without a body (a request without one, a HEAD, 204 or 304 response) is never refused. bypass is only allowed with a body_max_bytes from 1 to 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
     end
 
     attribute :failure_log_level, :string do

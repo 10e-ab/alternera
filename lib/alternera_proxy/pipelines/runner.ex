@@ -1678,12 +1678,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   run, since there is no body for a step that requires one
   to check.
 
-  `refused: %{type:, message:, status:, pipelines: ids}` with `unheld:` runs
+  `refused: %{type:, message:, status:, retry_after_ms:, pipelines: ids}`
+  with `unheld:` runs
   the phase for a body the codec could not hold, in pipelines that refuse
   that (`over_limit` not `"bypass"`, `Streaming.BodyRewrite.unheld/5`): in
   each pipeline whose id is in `ids`, every step that holds the body
   (`holds_body?/2`) fails with that error (`body_too_large`, 413 or 502,
-  for a size; `body_unavailable`, 502, for any other reason), so its
+  for a size; `body_unavailable`, 502, for any other reason, or 503 with
+  `Retry-After` for a request refused because a budget is full), so its
   policy, a try or On error decides what the client gets; the other steps,
   and every other pipeline, run as for `unheld:`.
 
@@ -5214,12 +5216,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp with_error_detail(%Error{} = error, _frame), do: error
 
-  defp step_error(step, frame, type, message, status \\ nil) do
+  defp step_error(step, frame, type, message, status \\ nil, opts \\ []) do
     Error.new(type, message,
       step_id: Map.get(step, :id),
       pipeline_id: pipeline_id(frame.pipeline),
       status: status,
-      step: failed_step(step, frame)
+      step: failed_step(step, frame),
+      retry_after_ms: Keyword.get(opts, :retry_after_ms)
     )
   end
 
@@ -6396,7 +6399,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
     if refusing?(frame, refused) and
          holds_body?(step, frame.phase, frame_callees(frame), Map.get(frame.ex, :directives)),
        do:
-         {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
+         {:failed,
+          step_error(step, frame, refused.type, refused.message, refused.status,
+            retry_after_ms: Map.get(refused, :retry_after_ms)
+          ), frame},
        else: call_unheld(step, context, frame, Map.get(frame, :unheld))
   end
 
@@ -6558,7 +6564,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
                frame,
                Unheld.error_type(unheld),
                unheld.message,
-               Unheld.status(unheld, side)
+               Unheld.status(unheld, side),
+               retry_after_ms: Unheld.retry_after_ms(unheld, side)
              )
     end
   end

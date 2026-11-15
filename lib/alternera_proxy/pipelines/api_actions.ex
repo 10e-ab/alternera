@@ -198,10 +198,12 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         {:error, invalid(:over_limit, "must be refuse or bypass")}
 
       not (is_nil(limit) or (is_integer(limit) and limit >= 0)) ->
-        {:error, invalid(:body_max_bytes, "must be 0 (no limit) or a number of bytes")}
+        {:error,
+         invalid(:body_max_bytes, "must be 0 (up to the instance's ceiling) or a number of bytes")}
 
-      over_limit == "bypass" and is_integer(limit) and limit > in_memory ->
-        {:error, invalid(:over_limit, "a limit above #{in_memory} bytes must refuse, not bypass")}
+      over_limit == "bypass" and is_integer(limit) and (limit == 0 or limit > in_memory) ->
+        {:error,
+         invalid(:over_limit, "a limit of 0 or above #{in_memory} bytes must refuse, not bypass")}
 
       true ->
         :ok

@@ -5,12 +5,15 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
   cap applies unless a pipeline that takes that side's body phase sets a
   larger `body_max_bytes`; the largest such limit wins, and a body over a
   pipeline's limit is refused unless every limit-setting pipeline says
-  bypass. Over the tenant's own cap a body always goes through.
+  bypass. Over the tenant's own cap a body always goes through. No hold is
+  larger than the instance's ceiling (`HeldDiskBudget.body_max_bytes/0`),
+  which always refuses.
   """
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
 
   @tenant_cap 1_048_576
@@ -120,7 +123,9 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
              BodyRewrite.hold_cap([pipeline], :request, @tenant_cap)
   end
 
-  test "a limit of 0 is no limit: the hold has no cap and wins over every other" do
+  test "a limit of 0 holds up to the ceiling, refuses past it, and wins over every other" do
+    ceiling = HeldDiskBudget.body_max_bytes()
+
     hold =
       BodyRewrite.hold_cap(
         [
@@ -131,11 +136,42 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
         @tenant_cap
       )
 
-    assert hold == %{cap: :infinity, over_limit: :refuse, source: {:pipeline, "unlimited"}}
+    assert hold == %{
+             cap: ceiling,
+             over_limit: :refuse,
+             source: {:pipeline, "unlimited"},
+             ceiling?: true
+           }
 
-    # An unlimited hold spools: it claims its threshold from the budget.
+    # A hold at the ceiling spools: it claims its threshold from the budget.
     assert {:ok, claim} = BodyRewrite.claim_hold(Map.put(hold, :spool, threshold: 65_536), nil)
     HeldBytesBudget.release(claim)
+  end
+
+  test "a limit past the ceiling holds up to it and refuses, even when it bypasses" do
+    ceiling = HeldDiskBudget.body_max_bytes()
+
+    hold =
+      BodyRewrite.hold_cap(
+        [body_pipeline("huge", %{body_max_bytes: 2 * ceiling, over_limit: "bypass"})],
+        :request,
+        @tenant_cap
+      )
+
+    assert %{cap: ^ceiling, over_limit: :refuse, ceiling?: true} = hold
+  end
+
+  test "a limit just under the ceiling is the pipeline's own" do
+    ceiling = HeldDiskBudget.body_max_bytes()
+
+    hold =
+      BodyRewrite.hold_cap(
+        [body_pipeline("near", %{body_max_bytes: ceiling - 1})],
+        :request,
+        @tenant_cap
+      )
+
+    assert hold == %{cap: ceiling - 1, over_limit: :refuse, source: {:pipeline, "near"}}
   end
 
   test "non-list input is the tenant's cap" do

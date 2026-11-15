@@ -586,7 +586,7 @@ its time. Each failure has a **type**:
 | `crashed` | a plugin that raised |
 | `memory_limit` | a body step that passed its [memory limit](#body-size) |
 | `body_too_large` | a body step whose body is over the tenant's cap or the pipeline's [body limit](#body-size), or that left one over it, when the pipeline refuses (status 413 for a request body, 502 for a response body) |
-| `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206) when the pipeline refuses; see [When the body cannot be held](#when-the-body-cannot-be-held) |
+| `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206, no room) when the pipeline refuses (status 503 for a request body the proxy had no room for, 502 otherwise); see [When the body cannot be held](#when-the-body-cannot-be-held) |
 | `malformed_body` | a [streamed](#streaming-the-body) Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](plugin-call.md) step (a pipeline that does not exist or is disabled, calls nested too deep), or a [Request](plugin-request.md) step |
 | `input_error` | a Call step's input that could not be read or converted, or a wrapper's [inner parameter](#inner-parameters) an endpoint left missing or of the wrong type |
@@ -682,7 +682,9 @@ The status is the one a Fail step or `fail(...)` sets (one that gives
 none, or a 1xx, 204, 205 or 304, which cannot carry the answer, gives
 500); for `http_status`, the upstream's status when it is a 4xx (404
 stays 404, the client's problem), else 502; 413 for a request body over
-a [body limit](#body-size) and 502 for a response body over one; 429 for
+a [body limit](#body-size) and 502 for a response body over one; 503 for
+a request body the proxy had no room to hold, with a `Retry-After`
+header; 429 for
 `throttled` and 503 for `circuit_open`, with a `Retry-After` header; 503
 for `pipelines_unavailable`; for `validation`, a Validate JSON or Validate
 API step's own status (400 on a request, 404 or 405 for a path or method
@@ -2053,8 +2055,9 @@ marks the pipeline. The proxy cannot hold a body when:
   decode;
 - it is an event stream (`text/event-stream`) or a `206` partial
   response;
-- the proxy has no room left to hold bodies (its held-bytes budget), or
-  could not write the body to disk.
+- the proxy has no room left to hold bodies, in memory or on disk (its
+  held-bytes and held-disk budgets), or could not write the body to
+  disk.
 
 With **Refuse** (the default), the first body step the walk reaches
 fails: with `body_too_large` when the body is too big, and with
@@ -2062,7 +2065,8 @@ fails: with `body_too_large` when the body is too big, and with
 ("body transformations are off for this tenant"), so a
 [catch](#choice-and-try) or [On error](#on-error) can answer, or tell a
 size problem (raise a limit) from a configuration one. Nothing
-answering, the client gets 413 for a request body too large and 502
+answering, the client gets 413 for a request body too large, 503 with a
+`Retry-After` for a request body the proxy had no room for, and 502
 otherwise. A step in a branch the request does not take does not fail,
 and a Respond or Fail after the body step still runs where the walk
 reaches it. A step set to **on failure: go on** lets the walk go on and
@@ -2104,11 +2108,12 @@ skipped and why.
 
 A pipeline's **Body limit (bytes)** (`body_max_bytes`) raises the
 tenant's Body inspection cap for the exchanges the pipeline matches: its
-body steps take a request or response body up to that size. It has no
-maximum, and 0 means no limit at all. Left empty, the tenant's cap
-applies. When several matched pipelines set a limit, the largest applies
-to the exchange, and 0 is larger than any number; a limit below the
-tenant's cap changes nothing.
+body steps take a request or response body up to that size. 0 means as
+much as the proxy allows any held body, 1 GiB unless the operator set
+another ceiling, and a limit above that ceiling means the ceiling too.
+Left empty, the tenant's cap applies. When several matched pipelines set
+a limit, the largest applies to the exchange, and 0 is larger than any
+number; a limit below the tenant's cap changes nothing.
 
 A body the steps hold stays in memory up to the tenant's
 [**Spool threshold (bytes)**](tenant-settings.md) (1 MiB unless changed;
@@ -2119,11 +2124,12 @@ steps run, and the file is removed when the exchange is done. That
 lets a limit go beyond what the proxy would want in memory: the steps
 still read the whole body, each in a process of its own (below), and a
 step that changes the body produces it in memory, but the held body
-waits on disk. Nothing bounds the disk those files take together: each
-holds up to the pipeline's limit (with 0, the whole body), so a large
-or unlimited limit needs room in the body storage directory. An HTTP/2
-client or upstream gets a large held body in pieces as it takes them
-in.
+waits on disk. Those files take disk together: each holds up to the
+pipeline's limit (with 0, up to the ceiling), so a large limit needs
+room in the body storage directory, and the proxy bounds what they take
+across all tenants (half the free space it found at start unless the
+operator sets another limit). An HTTP/2 client or upstream gets a large
+held body in pieces as it takes them in.
 
 **Over the limit** (`over_limit`) says what the pipeline's body steps do
 with a body the proxy cannot hold: one over its limit or the tenant's
@@ -2138,10 +2144,16 @@ cap, and every other case in
   why (`body over the limit`, `body over the cap`, `body transformations
   are off for this tenant`, …). Bypass is allowed only for a limit up to
   16 MiB (16,777,216 bytes), since what was read of the body before it
-  crossed the limit is sent on from memory; saving a larger limit with
-  **Bypass** is refused. A limit of 0 is never crossed, and since the
-  largest limit applies, a pipeline at 0 lifts the limit of every other
-  pipeline the exchange matches.
+  crossed the limit is sent on from memory; saving a larger limit, or 0,
+  with **Bypass** is refused. Since the largest limit applies, a
+  pipeline at 0 lifts the limit of every other pipeline the exchange
+  matches.
+
+A body past the ceiling is always refused: 413 for a request body, 502
+for a response body, whatever **Over the limit** says. An
+[On error](#on-error) still runs and may answer with an error status of
+its own, but an answer of 2xx or 3xx, or none, gives the refusal's
+status, since what was read of the body is gone.
 
 The editor shows **Over the limit** whether or not the pipeline sets a
 limit, since it also decides the other cases; the ⓘ beside it says so.
@@ -2157,11 +2169,16 @@ memory unless the operator sets another limit); a body written to disk
 counts only up to the spool threshold. A body that would pass it is not
 held: a pipeline set to Refuse fails its body step with
 `body_unavailable`, one set to Bypass lets the body through untouched,
-and the execution records `held-bytes budget`. If the body cannot be
-written to disk (a full disk, a folder the proxy may not write), the same
-holds with `spool failed`. When the disk fails after part of the body was
-already written, the exchange fails instead (the client gets 503 for a
-request body, 502 for a response body, or its HTTP/2 stream is reset).
+and the execution records `held-bytes budget`. The proxy is busy rather
+than the request wrong, so a request refused this way gets 503 with a
+`Retry-After` of 2 seconds (a response, 502). A body that would pass the
+bound on disk is not held the same way, recorded as `held-disk budget`.
+If the body cannot be written to disk (a full disk, a folder the proxy
+may not write), it is not held either, recorded as `spool failed`. When
+the disk fails after part of the body was already written, the exchange
+fails instead (the client gets 503 for a request body, with a
+`Retry-After` when the bound on disk was reached, 502 for a response
+body, or its HTTP/2 stream is reset).
 A spy on an exchange whose pipeline raised the limit sees the whole
 body the pipeline held, or its first spool-threshold bytes when the
 body was written to disk.
@@ -3142,9 +3159,9 @@ The editor has three columns:
   1000); one row of **Priority** (1 to 1000, default 100; lower runs
   first), **Deadline (ms)** (1 to 600000, default 10000;
   [timeouts and the deadline](#timeouts-and-the-deadline)) and **Body
-  limit (bytes)** (empty for the tenant's cap, 0 for no limit), each
+  limit (bytes)** (empty for the tenant's cap, 0 for the proxy's ceiling), each
   with its help behind the ⓘ; **Over the limit** ([body
-  size](#body-size); **Bypass** only up to 16,777,216); **Labels**;
+  size](#body-size); **Bypass** only from 1 to 16,777,216); **Labels**;
   **Parameters** and **Context** ([how pipelines nest](#how-pipelines-nest));
   and **Match Conditions**: the **Host** (**Any host**, or **Specific
   hosts** with a pattern of up to 255 characters;

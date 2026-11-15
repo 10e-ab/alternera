@@ -398,8 +398,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteTest do
                )
     end
 
-    test "an unlimited refusing hold streams: no body is over it" do
-      hold = %{cap: :infinity, over_limit: :refuse, source: {:pipeline, "p"}}
+    test "a hold at the ceiling streams: the ceiling bounds only what is held" do
+      hold = %{cap: 1_073_741_824, over_limit: :refuse, source: {:pipeline, "p"}, ceiling?: true}
 
       assert {:stream, %{outcomes: [[%{outcome: :streamed}]]}} =
                BodyRewrite.stream_or_hold(pipelines(@append), :request, nil, nil, nil, hold: hold)
@@ -419,7 +419,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteTest do
         Map.merge(limited, %{name: "limited", body_max_bytes: 4_194_304, over_limit: "refuse"})
 
       hold = BodyRewrite.hold_cap([unlimited, limited], :request, 1024)
-      assert %{cap: :infinity, over_limit: :refuse} = hold
+      assert %{over_limit: :refuse, ceiling?: true} = hold
 
       assert {:stream, _plan} =
                BodyRewrite.stream_or_hold([unlimited, limited], :request, nil, nil, nil,
