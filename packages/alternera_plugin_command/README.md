@@ -10,7 +10,17 @@ The hosts are the installation's, configured under the package's own
 application, with the program as given:
 
     config :alternera_plugin_command,
-      hosts: [%{name: "pricing", executable: "/opt/pricing/bin/host", protocol: :msgpack, tenants: ["…"]}]
+      hosts: [
+        %{name: "pricing", executable: "/opt/pricing/bin/host", protocol: :msgpack, tenants: ["…"],
+          pool: %{min: 0, max: 8, idle_minutes: 30}}
+      ]
+
+Each host is a pool of copies of the program (defaults `min: 1, max: 4,
+idle_minutes: 10`): `min` run always, more start up to `max` while every
+one is busy, and one beyond `min` stops after `idle_minutes` without a
+call. At `min: 0` nothing runs until a call, or the step editor, needs a
+copy. A call goes to any copy, so the program keeps no state between
+calls that another copy would need.
 
 The package's application starts a `PluginHosts.Supervisor` for the
 Command kind. The step editor is `Plugins.Command.Editor`. `test/` here

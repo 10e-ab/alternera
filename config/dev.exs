@@ -244,9 +244,11 @@ config :swoosh, :api_client, false
 
 # The plugin host examples, for the experimental Camel and Command steps:
 # EXTERNAL_PLUGINS_EXAMPLE=1 installs the experimental plugins and starts,
-# for every tenant, a pool of two Camel hosts serving the example routes
-# (packages/alternera_plugin_camel/plugin_host) and a command host that runs
-# the same program as a plain command over MessagePack frames. Build the
+# for every tenant, a pool of Camel hosts serving the example routes
+# (packages/alternera_plugin_camel/plugin_host): one runs always, a second
+# starts while the first has 8 calls in flight (`grow_at`) and stops after
+# ten idle minutes. And a command host that runs the same program as a
+# plain command over MessagePack frames. Build the
 # host first (`mvn package` in that directory); the SQL Server routes need
 # examples/sqlserver/run_local.sh.
 if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
@@ -259,7 +261,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
     hosts: [
       %{
         name: "camel-example",
-        pool: %{min: 2, max: 2},
+        pool: %{min: 1, max: 2},
         root: camel,
         routes: ["file:#{examples}/routes/*.yaml", "file:#{examples}/sqlserver/local.yaml"],
         properties: "file:#{examples}/sqlserver/local.properties",

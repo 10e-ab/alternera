@@ -10,7 +10,19 @@ The hosts are the installation's, configured under the package's own
 application:
 
     config :alternera_plugin_camel,
-      hosts: [%{name: "erp", routes: ["file:…/*.yaml"], protocol: :http2, tenants: ["…"]}]
+      hosts: [
+        %{name: "erp", routes: ["file:…/*.yaml"], protocol: :http2, tenants: ["…"],
+          pool: %{min: 0, max: 8, idle_minutes: 30}}
+      ]
+
+Each host is a pool of Camel hosts (defaults `min: 1, max: 4,
+idle_minutes: 10`): `min` run always, more start up to `max` while every
+one is busy, and one beyond `min` stops after `idle_minutes` without a
+call. At `min: 0` nothing runs until a call, or the step editor, needs a
+member, and that start comes out of the caller's deadline (see the
+`PluginHosts` moduledoc); a host on a hot path keeps `min: 1` or runs the
+native image. Each member opens its own database pools, so a data source
+can hold `max` × its pool size connections.
 
 The package's application starts a `PluginHosts.Supervisor` for the Camel
 kind. The Camel host itself is the Java project in `plugin_host`

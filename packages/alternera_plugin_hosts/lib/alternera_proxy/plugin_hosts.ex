@@ -18,7 +18,7 @@ defmodule AlterneraProxy.PluginHosts do
 
       config :alternera_plugin_camel,
         hosts: [
-          %{name: "erp", pool: %{min: 2, max: 2},
+          %{name: "erp", pool: %{min: 0, max: 8, idle_minutes: 30},
             routes: ["file:/etc/alternera/routes/erp/*.yaml"],
             properties: "file:/etc/alternera/routes/erp/erp.properties",
             tenants: :all}
@@ -40,7 +40,15 @@ defmodule AlterneraProxy.PluginHosts do
   ("Starting on demand" in `PluginHosts.Pool`), and the last member stops
   after `idle_minutes` without a call. A catalogue starts one only before
   any member was ever ready; after that it answers the last one.
-  `status/2`, `pool_status/2` and a reload start none. An entry that says `size`, or a `pool` outside those bounds, is
+  `status/2`, `pool_status/2` and a reload start none. A start on demand
+  comes out of the caller's deadline: a step's call has what is left of
+  the step's time (5 s when the runner gives none), Try 15 s, a check, a
+  vocabulary or a catalogue 5 s, a describe 11 s. How long a JVM with a
+  heavy route set takes to start has not been measured, so a host on a hot
+  path keeps `min` at 1 or more. Each member is an OS process of its own,
+  with its own state and its own connections: a pool at `max` holds `max`
+  times what one member holds.
+  An entry that says `size`, or a `pool` outside those bounds, is
   logged at boot and is no host at all, like an unknown `protocol`. The kind builds the
   command from the rest of the entry (`c:PluginHosts.Kind.host_spec/1`).
   `protocol` says how calls reach the host, and so whether they are

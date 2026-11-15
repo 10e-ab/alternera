@@ -12,6 +12,19 @@ entry's `root` (default the package's `plugin_host`), `routes`,
 `classpath`, `reload` (`:watch` adds `--watch`) and `log_path` (default
 `logs/plugin-host-camel-<name>.log`).
 
+A host entry's `pool` (<<plugin-hosts>>) sets how many of these JVMs, or
+native processes, run: each member is a host process of its own, with its
+own `CamelContext`, so it loads the routes, takes `define` documents and
+opens database pools apart from the others. A route set's connections are
+therefore per member: a data source the routes or a written bean declare
+holds up to its pool size on every member, so a host that grows to `max`
+members can hold `max` × that size, and written beans `max` ×
+`max_pool_size` each. A member started on demand starts within the
+caller's deadline (the `PluginHosts` moduledoc lists them); how long a JVM
+takes with a heavy route set (a database driver, a connection pool, many
+routes) has not been measured, so a host on a hot path keeps `min` at 1
+or more, or runs the native image.
+
 The step names the route in `route`: a route whose `from` is
 `direct:<route>` is the operation the host lists in its catalogue, with the
 route's `description`. A call is one exchange on either channel
