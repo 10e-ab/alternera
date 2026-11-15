@@ -203,13 +203,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
   # A `paths:` block key to write under: the document's, its empty flow
   # `paths: {}` opened, or a new one at the end.
   defp open_paths(lines) do
-    empty = ~r/\Apaths\s*:\s*\{\s*\}\s*(#.*)?\z/
-
     cond do
       top_key(lines, "paths") != :error ->
         lines
 
-      index = Enum.find_index(lines, &Regex.match?(empty, &1)) ->
+      index = Enum.find_index(lines, &Regex.match?(~r/\Apaths\s*:\s*\{\s*\}\s*(#.*)?\z/, &1)) ->
         List.replace_at(lines, index, "paths:")
 
       true ->

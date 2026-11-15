@@ -6575,8 +6575,8 @@ schema fields use. A reference to a missing component or registry schema
 fails the preparation with the operation's key. `editor_list/1` gives the
 step editors the tenant's names, base paths and operation keys
 (`api_definitions`, `AlterneraProxy.Plugin.Editor`); since it reads every
-document, the pipeline editor reads it once a `validate_api` step is in
-its sections (at mount, after an event, or after another editor's
+document, the pipeline editor reads it once a step whose plugin has an
+`api_definition: true` field (`names_definition?/1`) is in its sections (at mount, after an event, or after another editor's
 change), the flow step editor when the step it edits is one.
 
 The drift report (`ApiDefinitions.Drift.report/2`) compares a definition

@@ -50,6 +50,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
     end
   end
 
+  @doc "Whether the plugin `id` has a setting that names an API definition."
+  @spec names_definition?(term()) :: boolean()
+  def names_definition?(id) do
+    case PluginRegistry.fetch(id) do
+      {:ok, module} -> fields(module) != []
+      :error -> false
+    end
+  end
+
   @doc """
   `settings` with each field that names a definition replaced by the
   definition compiled (see the moduledoc), for `tenant_id`'s `source`

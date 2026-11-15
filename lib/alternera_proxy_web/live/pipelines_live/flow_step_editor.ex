@@ -638,7 +638,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         else: socket
 
     socket =
-      if is_nil(assigns.api_definitions) and assigns.node.plugin == "validate_api",
+      if is_nil(assigns.api_definitions) and StepSettings.names_definition?(assigns.node.plugin),
         do:
           assign(
             socket,
