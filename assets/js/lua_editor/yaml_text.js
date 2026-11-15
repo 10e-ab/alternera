@@ -86,13 +86,15 @@ export function luaLinesFor(lines, luaKey) {
 
 // The keys and list items that hold a key at column `col` on line
 // `index`, outermost first: `{key, line}` for a key, `{item: true, line}`
-// for a list item (its dash's line).
-export function yamlPath(lines, index, col) {
+// for a list item (its dash's line). `parse` reads a line (`parseLine`
+// unless a dialect's keys need more: a JSON Schema's `$ref`, a quoted
+// property name).
+export function yamlPath(lines, index, col, parse = parseLine) {
   const path = [];
   let at = col;
 
   for (let i = index - 1; i >= 0 && at > 0; i -= 1) {
-    const p = parseLine(lines[i]);
+    const p = parse(lines[i]);
     if (p.blank) continue;
 
     if (p.dash !== null && p.dash < at && p.keyCol >= at) {
@@ -115,9 +117,9 @@ export function yamlPath(lines, index, col) {
 // list item's dash there is an item of its own, so the path is found from
 // the dash's column (from the key's, a sibling item above would be taken
 // for it) and the line's item added.
-export function linePath(lines, index, indent, dash) {
-  if (!dash) return yamlPath(lines, index, indent);
-  return [...yamlPath(lines, index, indent), { item: true, line: index }];
+export function linePath(lines, index, indent, dash, parse = parseLine) {
+  if (!dash) return yamlPath(lines, index, indent, parse);
+  return [...yamlPath(lines, index, indent, parse), { item: true, line: index }];
 }
 
 // The path's steps as names: a key's name, "[]" for a list item.

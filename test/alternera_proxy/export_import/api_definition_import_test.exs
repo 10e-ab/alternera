@@ -98,7 +98,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     assert doc["name"] == "Shop"
     assert doc["namespace"] == "shop"
     assert doc["hosts"] == ["shop.example.com"]
-    assert doc["document"] == document()
+    assert YamlElixir.read_from_string!(doc["source"]) == document()
     assert doc["labels"] == %{"area" => "shop"}
     refute Map.has_key?(doc, "revision")
     refute Map.has_key?(doc, "reverse_site")
@@ -134,6 +134,53 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     assert %{skipped: 1} = import!(zip, ctx, :create_only).api_definitions
     assert %{updated: 1} = import!(zip, ctx, :update_existing).api_definitions
     assert %{"Shop" => %{revision: 2}} = list(ApiDefinition, ctx.target)
+  end
+
+  test "a base path travels, and a changed one updates", ctx do
+    definition = definition!(ctx.source, %{base_path: "/v1"})
+    {:ok, contents} = ctx.source |> export!() |> Archive.extract_archive()
+    assert [%{"base_path" => "/v1"}] = contents.api_definitions
+
+    assert %{created: 1} = import!(export!(ctx.source), ctx, :create_only).api_definitions
+    assert %{"Shop" => %{base_path: "/v1"}} = list(ApiDefinition, ctx.target)
+
+    {:ok, _moved} =
+      ApiDefinition.update(definition, %{base_path: "/v2"},
+        authorize?: false,
+        tenant: ctx.source.id
+      )
+
+    assert %{updated: 1} = import!(export!(ctx.source), ctx, :update_existing).api_definitions
+    assert %{"Shop" => %{base_path: "/v2"}} = list(ApiDefinition, ctx.target)
+
+    # Written without one, the definition has none.
+    {:ok, _cleared} =
+      ApiDefinition.update(definition, %{base_path: nil},
+        authorize?: false,
+        tenant: ctx.source.id
+      )
+
+    {:ok, contents} = ctx.source |> export!() |> Archive.extract_archive()
+    refute Map.has_key?(hd(contents.api_definitions), "base_path")
+    assert %{updated: 1} = import!(export!(ctx.source), ctx, :update_existing).api_definitions
+    assert %{"Shop" => %{base_path: nil}} = list(ApiDefinition, ctx.target)
+  end
+
+  test "the texts travel as written, comments included", ctx do
+    source = """
+    # The shop's API
+    openapi: 3.1.0
+    info: {title: Shop, version: '1'}   # flow style kept
+    paths: {}
+    """
+
+    definition!(ctx.source, %{source: source})
+    import!(export!(ctx.source), ctx, :create_only)
+
+    assert %{"Shop" => %{source: ^source}} = list(ApiDefinition, ctx.target)
+
+    assert list(Schema, ctx.target)["shop/Order"].source ==
+             list(Schema, ctx.source)["shop/Order"].source
   end
 
   test "a reference to a schema neither side has is refused in the preview", ctx do

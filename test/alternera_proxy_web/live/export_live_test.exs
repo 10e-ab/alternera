@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.ExportLiveTest do
       |> post("/export/selection", %{"tenant_id" => ctx.tenant.id, "schemas" => [schema.id]})
 
     {:ok, contents} = Archive.extract_archive(response(conn, 200))
-    assert [%{"name" => "orders/Order", "body" => %{"type" => "object"}}] = contents.schemas
+    assert [%{"name" => "orders/Order", "source" => "type: object\n"}] = contents.schemas
   end
 
   test "no settings ticked writes no settings, and values stay by default", %{conn: conn} = ctx do

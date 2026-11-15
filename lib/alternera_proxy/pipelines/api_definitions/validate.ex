@@ -9,6 +9,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
       or `*.suffix` (`HostPattern.validate_match_host/1`, which also takes
       the any-host `*`; a definition refuses it), at most
       `ApiDefinition.max_hosts/0`, none twice;
+    * a base path, when there is one, of plain segments
+      (`ApiDefinitions.BasePath.valid?/1`);
     * a document that is an OpenAPI 3.1 object (`openapi` 3.1.x, `info`
       with a `title` and a `version`, `paths` an object if present), within
       `ApiDefinition.max_document_bytes/0` as JSON, whose `registry:`
@@ -20,6 +22,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
 
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.Validate, as: SchemaValidate
@@ -32,9 +35,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
          :ok <- namespace(get.(:namespace)),
          :ok <- SchemaValidate.check_labels(get.(:labels)),
          :ok <- hosts(get.(:reverse_site_id), get.(:hosts) || []),
+         :ok <- base_path(get.(:base_path)),
          :ok <- document(get.(:document)) do
       references(get.(:tenant_id), get.(:document))
     end
+  end
+
+  defp base_path(path) do
+    if BasePath.valid?(path),
+      do: :ok,
+      else:
+        {:error,
+         field: :base_path,
+         message:
+           "write a path of plain segments, without {parameters} or a query (/v1, /shop/v1)"}
   end
 
   defp name(name) when is_binary(name) do

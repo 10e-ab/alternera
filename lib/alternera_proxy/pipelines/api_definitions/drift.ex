@@ -35,12 +35,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   reference included: the report compares what each side says, not what
   the names resolve to.
 
-  `undocumented` lists the pipelines under the definition's hosts that no
+  With a base path (`ApiDefinition.base_path`, the released revision's on
+  the live side) each operation is tried at the base path followed by its
+  path (`ApiDefinitions.BasePath.join/2`).
+
+  `undocumented` lists the pipelines under the definition's hosts, and
+  under its base path when it has one (`BasePath.under?/2`), that no
   operation's chain reaches.
   """
 
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Links
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
@@ -69,9 +75,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     tenant_id = definition.tenant_id
 
     with {:ok, hosts} <- hosts(definition),
-         {:ok, document, revision} <- document(definition, side),
+         {:ok, document, revision, base_path} <- document(definition, side),
          {:ok, pipelines} <- pipelines(tenant_id, side) do
-      {:ok, build(definition, side, hosts, document, revision, pipelines)}
+      {:ok, build(definition, side, {hosts, base_path}, document, revision, pipelines)}
     end
   end
 
@@ -82,18 +88,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     end
   end
 
-  defp document(definition, :saved), do: {:ok, definition.document, definition.revision}
+  defp document(definition, :saved),
+    do: {:ok, definition.document, definition.revision, definition.base_path}
 
   defp document(definition, :live) do
     with {:ok, pins} when is_map(pins) <- ApiDefinitions.pinned(definition.tenant_id),
          {:ok, revision} <- Map.fetch(pins, definition.id),
          {:ok, snapshot} <-
            ApiDefinitions.revision_snapshot(definition.tenant_id, definition.id, revision) do
-      {:ok, snapshot["document"], revision}
+      {:ok, snapshot["document"], revision, snapshot["base_path"]}
     else
-      {:ok, nil} -> {:ok, definition.document, definition.revision}
+      {:ok, nil} -> {:ok, definition.document, definition.revision, definition.base_path}
       # Made after the active release: it has no released revision yet.
-      :error -> {:ok, nil, nil}
+      :error -> {:ok, nil, nil, nil}
     end
   end
 
@@ -104,14 +111,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     end
   end
 
-  defp build(definition, side, hosts, document, revision, pipelines) do
+  defp build(definition, side, {hosts, base_path}, document, revision, pipelines) do
     host = Links.request_host(hosts)
     contracts = Map.new(pipelines, &{&1.id, Contract.of(&1)})
     operations = if document, do: Operations.list(document), else: []
 
     rows =
       Enum.map(operations, fn operation ->
-        link = Links.link(operation, host, pipelines, contracts, definition.tenant_id)
+        # The request goes to the base path's path; the row shows the
+        # operation as the document writes it.
+        request_operation = %{operation | path: BasePath.join(base_path, operation.path)}
+        link = Links.link(request_operation, host, pipelines, contracts, definition.tenant_id)
         endpoint = link.endpoint
         facts = if endpoint, do: facts(operation, Map.fetch!(contracts, endpoint.id)), else: []
 
@@ -130,12 +140,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       revision: revision,
       released?: side == :live and not is_nil(document),
       hosts: hosts,
+      base_path: base_path,
       request_host: host,
       operations: rows,
       undocumented:
         Enum.filter(pipelines, fn pipeline ->
           not MapSet.member?(reached, pipeline.id) and not Private.private?(pipeline) and
-            under?(pipeline, hosts)
+            under?(pipeline, hosts) and BasePath.under?(pipeline, base_path)
         end)
     }
   end

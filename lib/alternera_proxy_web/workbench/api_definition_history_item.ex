@@ -12,7 +12,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
   The tenant is in the key, and the tab opens with `tenant: :key`. Behind
   the `version_history` feature, as the schema's History is.
 
-  Restoring a version restores the document only (a decision): the
+  Restoring a version restores the document (its text) only (a decision): the
   definition's name, description, labels, namespace and hosts stay as they
   are, and the revision is the restore's own (`VersionHistory` skips every
   other field for an `ApiDefinition`). The document refers to registry
@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
   (`schema_revisions`). So before the Restore button, an opened version
   lists the schemas whose body today differs from the one at the recorded
   revision, or that are gone, each with a Restore of its own: the
-  schema's body at that revision saved again (a new revision of the
+  schema's text at that revision saved again (a new revision of the
   schema, as a schema's own History restores), or the schema created
   again with it. The list is read again after each of those restores.
 
@@ -201,8 +201,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
 
     with :granted <- access,
          {revision, ""} <- Integer.parse(revision),
-         {:ok, body} <- revision_body(state.tenant_id, name, revision) do
-      case restore_schema(state.tenant_id, name, body, user) do
+         {:ok, source} <- revision_source(state.tenant_id, name, revision) do
+      case restore_schema(state.tenant_id, name, source, user) do
         {:ok, schema} ->
           Logger.info(
             "#{@log} schema #{name} of tenant #{state.tenant_id} restored to revision " <>
@@ -255,21 +255,21 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
   defp notify(socket, kind, message),
     do: send(self(), {:api_definition_history_notify, socket.assigns.key, kind, message})
 
-  defp revision_body(tenant_id, name, revision) do
-    case SchemaRegistry.revision_body(tenant_id, name, revision) do
-      {:ok, body} -> {:ok, body}
+  defp revision_source(tenant_id, name, revision) do
+    case SchemaRegistry.revision_source(tenant_id, name, revision) do
+      {:ok, source} -> {:ok, source}
       :error -> :missing
     end
   end
 
-  # The schema's body at the revision saved again, or the schema created
+  # The schema's text at the revision saved again, or the schema created
   # again with it when it is gone.
-  defp restore_schema(tenant_id, name, body, user) do
+  defp restore_schema(tenant_id, name, source, user) do
     opts = [actor: user, tenant: tenant_id]
 
     case Schema.get_by_name(tenant_id, name, opts) do
-      {:ok, %Schema{} = schema} -> Schema.update(schema, %{body: body}, opts)
-      {:ok, nil} -> Schema.create(%{tenant_id: tenant_id, name: name, body: body}, opts)
+      {:ok, %Schema{} = schema} -> Schema.update(schema, %{source: source}, opts)
+      {:ok, nil} -> Schema.create(%{tenant_id: tenant_id, name: name, source: source}, opts)
       {:error, error} -> {:error, error}
     end
   end

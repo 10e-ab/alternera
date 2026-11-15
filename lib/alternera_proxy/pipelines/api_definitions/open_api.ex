@@ -271,6 +271,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   """
   @spec merge(map(), String.t(), Closure.lookup()) :: {map(), [String.t()]}
   def merge(document, namespace, lookup) do
+    {document, missing, _reached} = merge_reached(document, namespace, lookup)
+    {document, missing}
+  end
+
+  @doc """
+  `merge/3` with the registry names it put under `components.schemas`:
+  `{document, missing, reached}`, for a caller that writes the schemas
+  out itself (`SourceText.merge/4`).
+  """
+  @spec merge_reached(map(), String.t(), Closure.lookup()) ::
+          {map(), [String.t()], [String.t()]}
+  def merge_reached(document, namespace, lookup) do
     {bodies, missing} = gather(Closure.references(document), lookup, %{}, [])
     key = &component_key(&1, namespace)
 
@@ -303,7 +315,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
         )
       end
 
-    {document, Enum.sort(missing)}
+    {document, Enum.sort(missing), Map.keys(bodies)}
   end
 
   @doc "The component name `name` takes in a document of `namespace`."

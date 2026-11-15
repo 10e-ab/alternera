@@ -103,11 +103,16 @@ defmodule AlterneraProxy.ExportImport.SchemaImportTest do
     assert doc["description"] == "A line"
     assert doc["labels"] == %{"area" => "orders"}
     assert doc["format"] == "json_schema"
-    assert doc["body"] == @line
+    assert YamlElixir.read_from_string!(doc["source"]) == @line
     refute Map.has_key?(doc, "revision")
     assert contents.meta["resource_counts"]["schemas"] == 1
 
-    assert Exporter.export_schema(%{name: "a", description: nil, format: :json_schema, body: %{}})[
+    assert Exporter.export_schema(%{
+             name: "a",
+             description: nil,
+             format: :json_schema,
+             source: "{}"
+           })[
              "format_version"
            ] == 14
   end

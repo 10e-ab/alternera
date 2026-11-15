@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
   @log "[PipelinesLive.ApiDefinitionForm]"
 
   # The attributes the form's fields show their errors under.
-  @form_fields ~w(name description namespace labels hosts reverse_site_id document)a
+  @form_fields ~w(name description namespace labels hosts reverse_site_id base_path document source)a
 
   ## Params
 
@@ -40,7 +40,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       "namespace" => "",
       "hosts_mode" => "site",
       "reverse_site_id" => "",
-      "hosts" => ""
+      "hosts" => "",
+      "base_path" => ""
     }
   end
 
@@ -52,7 +53,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       "namespace" => definition.namespace,
       "hosts_mode" => if(definition.reverse_site_id, do: "site", else: "hosts"),
       "reverse_site_id" => definition.reverse_site_id || "",
-      "hosts" => Enum.join(definition.hosts || [], "\n")
+      "hosts" => Enum.join(definition.hosts || [], "\n"),
+      "base_path" => definition.base_path || ""
     }
   end
 
@@ -74,7 +76,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       namespace: String.trim(params["namespace"] || ""),
       labels: labels,
       reverse_site_id: site_id,
-      hosts: hosts
+      hosts: hosts,
+      base_path: blank_nil(params["base_path"])
     }
   end
 
@@ -268,13 +271,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
 
   attr :result, :map,
     required: true,
-    doc: "`ApiDefinitions.Import.run/4`'s result: `created`, `updated`, `unchanged`, `dropped`"
+    doc:
+      "`ApiDefinitions.Import.run/4`'s result: `created`, `updated`, `unchanged`, " <>
+        "`dropped`, `rewritten`"
+
+  @doc """
+  The callout kind an import's outcome shows in: a warning when it left
+  something for the user to look at (schemas no longer in the file, parts
+  written without their comments), else a success.
+  """
+  def import_result_kind(result) do
+    if Map.get(result, :dropped, []) == [] and Map.get(result, :rewritten, []) == [],
+      do: :success,
+      else: :warning
+  end
 
   @doc """
   What an import did to the registry: the schemas it created, updated and
-  left unchanged, and the ones under the namespace that the file no longer
-  has. Those are kept (an import never deletes), for the user to delete
-  by hand once nothing uses them.
+  left unchanged, the ones under the namespace that the file no longer
+  has, and the parts it wrote fresh, without their comments, because they
+  could not be cut from the file as written (`rewritten`). The dropped
+  schemas are kept (an import never deletes), for the user to delete by
+  hand once nothing uses them.
   """
   def import_summary(assigns) do
     ~H"""
@@ -292,6 +310,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       </p>
       <p :if={@result.updated != []} id={@id <> "-updated"} class="text-xs">
         Updated: <span class="font-mono">{Enum.join(@result.updated, ", ")}</span>
+      </p>
+      <p :if={Map.get(@result, :rewritten, []) != []} id={@id <> "-rewritten"} class="text-xs">
+        Written without their comments: <span class="font-mono">{Enum.join(@result.rewritten, ", ")}</span>. They could not be cut from the file as written (an anchor shared with another part, flow style, or a 3.0 schema converted to 3.1), so they were written out fresh.
       </p>
       <div :if={@result.dropped != []} id={@id <> "-dropped"}>
         <p class="font-medium">No longer in the file</p>
@@ -322,9 +343,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
 
   @doc """
   The form's inputs: the error callout, the name, the namespace, the
-  description, the labels rows (when `labels` is given) and the hosts, a
+  description, the labels rows (when `labels` is given), the hosts, a
   segmented "Reverse site / Hosts" control over a site picker or a host
-  list. The control sends `set_hosts_mode` (`mode`) to `target`, the
+  list, and the base path. The control sends `set_hosts_mode` (`mode`) to `target`, the
   labels rows `add_label` and `remove_label`.
   """
   def fields(assigns) do
@@ -450,6 +471,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
         </p>
       <% end %>
       <.error :for={message <- extra_messages(@form, @hosts_mode)}>{message}</.error>
+    </div>
+
+    <div id={@dom_prefix <> "api-definition-base-path-field"}>
+      <.input
+        field={@form[:base_path]}
+        id={@dom_prefix <> "api-definition-base-path"}
+        type="text"
+        label="Base path"
+        placeholder="/v1"
+        class="mt-2 block w-full font-mono"
+        autocomplete="off"
+      />
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        The path the document's paths come after, as OpenAPI's <code class="font-mono">servers</code>
+        url: under <code class="font-mono">/v1</code>
+        the document's <code class="font-mono">/orders</code>
+        is a request to <code class="font-mono">/v1/orders</code>. Only pipelines under it belong
+        to the API. Leave it empty when the paths are written in full.
+      </p>
     </div>
 
     <div

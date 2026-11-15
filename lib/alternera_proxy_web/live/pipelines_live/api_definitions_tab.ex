@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   import AlterneraProxyWeb.AlterneraEmptyState
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.Releases
@@ -122,6 +123,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   ## Events
 
   @impl true
+  def handle_event("cancel_upload", %{"ref" => ref}, socket),
+    do: {:noreply, cancel_upload(socket, :openapi, ref)}
+
   def handle_event("dismiss_error", _params, socket), do: {:noreply, assign(socket, :error, nil)}
 
   def handle_event("dismiss_result", _params, socket),
@@ -256,7 +260,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     with {:ok, hosts} <- hosts_of(attrs, tenant_id),
          {:ok, pipelines} <- served(tenant_id) do
       title = blank_default(params["title"], attrs.name)
-      {document, skipped} = Generate.document(title, hosts, pipelines, tenant_id)
+
+      {document, skipped} =
+        Generate.document(title, hosts, pipelines, tenant_id, BasePath.normalize(attrs.base_path))
+
       attrs = Map.put(attrs, :document, document)
 
       case ApiDefinitionForm.create(attrs, tenant_id, user, "ApiDefinitionsTab generate") do
@@ -534,7 +541,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       <.callout
         :if={@import_result}
         id="pipelines-apis-import-result"
-        kind={if(@import_result.dropped == [], do: :success, else: :warning)}
+        kind={ApiDefinitionForm.import_result_kind(@import_result)}
         size={:sm}
       >
         <:title>Imported {@import_result.definition.name}</:title>
@@ -639,6 +646,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                     <span class={definition.reverse_site_id == nil && "font-mono text-xs"}>
                       {ApiDefinitionForm.hosts_text(definition, @sites)}
                     </span>
+                    <span
+                      :if={definition.base_path}
+                      class="block font-mono text-xs text-gray-500 dark:text-gray-300"
+                    >
+                      {definition.base_path}
+                    </span>
                   </td>
                   <td
                     id={"pipelines-api-operations-#{definition.id}"}
@@ -740,10 +753,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                 <code class="font-mono">components.schemas</code>
                 become schemas under the namespace.
               </p>
-              <.live_file_input upload={@uploads.openapi} class="mt-2 block text-sm" />
-              <p :for={entry <- @uploads.openapi.entries} class="mt-1 text-xs font-mono">
-                {entry.client_name}
-              </p>
+              <%!-- The browser's own input is hidden: its "Choose File No
+                   file chosen" does not look like a control. --%>
+              <.live_file_input upload={@uploads.openapi} class="hidden" />
+              <div class="mt-2 flex flex-wrap items-center gap-2">
+                <label
+                  :if={@uploads.openapi.entries == []}
+                  for={@uploads.openapi.ref}
+                  id="pipelines-apis-upload-choose"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
+                >
+                  <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-1" /> Choose a file…
+                </label>
+                <span
+                  :for={entry <- @uploads.openapi.entries}
+                  id="pipelines-apis-upload-file"
+                  class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-200"
+                >
+                  <.icon name="hero-document" class="w-3.5 h-3.5 text-gray-400" />
+                  <span class="font-mono">{entry.client_name}</span>
+                  <button
+                    type="button"
+                    phx-click="cancel_upload"
+                    phx-value-ref={entry.ref}
+                    phx-target={@myself}
+                    aria-label="Choose another file"
+                    title="Choose another file"
+                    class="alternera-icon-btn"
+                  >
+                    <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+                  </button>
+                </span>
+                <span
+                  :if={@uploads.openapi.entries == []}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  No file chosen
+                </span>
+              </div>
               <.error :for={error <- upload_errors(@uploads.openapi)}>
                 {upload_error_text(error)}
               </.error>

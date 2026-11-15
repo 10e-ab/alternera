@@ -20,16 +20,19 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
-  alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.Releases
-  alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.YamlSource
 
   @hosts_description "Exact hosts or *.suffix patterns the API is served on; give these or reverse_site_id, not both"
   @site_description "The id of a reverse site whose hostnames the API follows; give this or hosts, not both"
+  @base_path_description "The path the document's paths come after, as OpenAPI's servers url " <>
+                           "(/v1: the document's /orders is a request to /v1/orders); only " <>
+                           "pipelines under it belong to the API. An empty text clears it"
 
   actions do
     action :list_api_definitions, :map do
@@ -55,10 +58,10 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
 
     action :get_api_definition, :map do
       description """
-      Read one API definition by name with its document. The stored document
-      refers to its schemas as {"$ref": "registry:<namespace>/<Name>"};
-      whole: true writes them back into components.schemas, the form an
-      OpenAPI tool reads.
+      Read one API definition by name with its document as YAML text (source),
+      comments and key order as written. The stored document refers to its
+      schemas as $ref: registry:<namespace>/<Name>; whole: true writes their
+      texts back into components.schemas, the form an OpenAPI tool reads.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
@@ -70,12 +73,16 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       run fn input, context ->
         with_context(context, "get_api_definition", fn tenant_id, opts ->
           with_definition(tenant_id, input.arguments.name, opts, fn definition ->
-            {document, missing} = document(definition, input.arguments.whole)
+            case source(definition, input.arguments.whole) do
+              {:ok, {source, missing}} ->
+                {:ok,
+                 definition
+                 |> summary()
+                 |> Map.merge(%{source: source, missing_schemas: missing})}
 
-            {:ok,
-             definition
-             |> summary()
-             |> Map.merge(%{document: document, missing_schemas: missing})}
+              :error ->
+                {:error, "The registry schemas could not be read"}
+            end
           end)
         end)
       end
@@ -84,10 +91,11 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     action :save_api_definition, :map do
       description """
       Create an API definition, or change the one with that name. The
-      document is OpenAPI 3.1 (import_api_definition converts a 3.0 file and
-      moves its components.schemas into the registry); its schemas are
-      registry references {"$ref": "registry:<name>"} to stored schemas.
-      A change to the document, hosts, site or namespace makes a new
+      document is OpenAPI 3.1 as YAML text, kept as written (JSON is kept as
+      YAML); import_api_definition converts a 3.0 file and moves its
+      components.schemas into the registry. Its schemas are registry
+      references ($ref: registry:<name>) to stored schemas.
+      A change to the document, hosts, site, base path or namespace makes a new
       revision; with release control on, the live drift report reads it only
       after a release.
       """
@@ -98,11 +106,17 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
         description:
           "The registry namespace its schemas live under (shop, shop/orders); required for a new definition"
 
-      argument :document, :map,
-        description: "The OpenAPI 3.1 document; required for a new definition"
+      argument :source, :string,
+        constraints: [trim?: false],
+        description: "The OpenAPI 3.1 document as YAML (or JSON); required for a new definition"
 
       argument :hosts, {:array, :string}, description: @hosts_description
       argument :reverse_site_id, :uuid, description: @site_description
+
+      argument :base_path, :string,
+        constraints: [allow_empty?: true, trim?: false],
+        description: @base_path_description
+
       argument :description, :string, description: "A note for the tenant"
 
       argument :labels, :map,
@@ -131,19 +145,31 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       Import an OpenAPI 3.0 or 3.1 file (JSON or YAML text) as a new API
       definition, or over the one with that name (a re-import). A 3.0 file is
       converted to 3.1. Its components.schemas become registry schemas under
-      the namespace: created, or updated when they differ. A schema under the
-      namespace that the file no longer has is kept and listed in dropped,
+      the namespace: created, or updated when they differ, each saved as its
+      part of the file's text. written_without_comments names the parts that
+      could not be cut as they were (shared anchors, flow style, converted
+      3.0 schemas) and were written fresh. A schema under the namespace that
+      the file no longer has is kept and listed in schemas_no_longer_in_file,
       to delete by hand. All of it is rolled back if anything is refused.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
-      argument :text, :string, allow_nil?: false, description: "The OpenAPI file's text"
+
+      argument :text, :string,
+        allow_nil?: false,
+        constraints: [trim?: false],
+        description: "The OpenAPI file's text"
 
       argument :namespace, :string,
         description: "The registry namespace for its schemas; required for a new definition"
 
       argument :hosts, {:array, :string}, description: @hosts_description <> " (new definition)"
       argument :reverse_site_id, :uuid, description: @site_description <> " (new definition)"
+
+      argument :base_path, :string,
+        description:
+          @base_path_description <>
+            " (new definition; left out, the path the file's servers agree on)"
 
       run fn input, context ->
         with_context(context, "import_api_definition", fn tenant_id, opts ->
@@ -155,7 +181,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                 {:ok,
                  {:new,
                   args
-                  |> Map.take([:name, :namespace, :hosts, :reverse_site_id])
+                  |> Map.take([:name, :namespace, :hosts, :reverse_site_id, :base_path])
                   |> Map.reject(fn {_key, value} -> is_nil(value) end)
                   |> Map.put(:tenant_id, tenant_id)}}
 
@@ -175,7 +201,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                schemas_created: result.created,
                schemas_updated: result.updated,
                schemas_unchanged: result.unchanged,
-               schemas_no_longer_in_file: result.dropped
+               schemas_no_longer_in_file: result.dropped,
+               written_without_comments: result.rewritten
              }}
           else
             {:error, messages} when is_list(messages) ->
@@ -194,13 +221,19 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       Write an OpenAPI 3.1 document from the stored pipelines under some hosts
       (or a reverse site's): an operation per method of every pipeline with a
       method condition and a path template, its schemas from its Validate
-      JSON steps. Nothing is saved; save_api_definition saves the result.
+      JSON steps, as YAML text (source). Nothing is saved; save_api_definition
+      saves the result.
       skipped lists the pipelines left out and why.
       """
 
       argument :title, :string, allow_nil?: false, description: "The document's info.title"
       argument :hosts, {:array, :string}, description: @hosts_description
       argument :reverse_site_id, :uuid, description: @site_description
+
+      argument :base_path, :string,
+        description:
+          "Only pipelines under this path, their paths written after it (/v1: the pipeline " <>
+            "/v1/orders is the document's /orders); save it as the definition's base_path"
 
       run fn input, context ->
         with_context(context, "generate_api_definition", fn tenant_id, _opts ->
@@ -214,8 +247,18 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
 
           with {:ok, [_ | _] = hosts} <- ApiDefinitions.hosts(stub),
                {:ok, pipelines, _unreadable} <- Releases.served(tenant_id, :saved) do
-            {document, skipped} = Generate.document(args.title, hosts, pipelines, tenant_id)
-            {:ok, %{document: document, skipped: skipped, hosts: hosts}}
+            base_path = BasePath.normalize(args[:base_path])
+
+            {document, skipped} =
+              Generate.document(args.title, hosts, pipelines, tenant_id, base_path)
+
+            {:ok,
+             %{
+               source: YamlSource.write(document),
+               skipped: skipped,
+               hosts: hosts,
+               base_path: base_path
+             }}
           else
             {:ok, []} ->
               {:error, "Give hosts or a reverse_site_id with hostnames"}
@@ -349,17 +392,22 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     end
   end
 
-  defp document(definition, false), do: {definition.document, []}
-
-  defp document(definition, true) do
-    lookup = SchemaRegistry.lookup(definition.tenant_id, :newest)
-    OpenApi.merge(definition.document, definition.namespace, lookup)
-  end
+  defp source(definition, false), do: {:ok, {definition.source, []}}
+  defp source(definition, true), do: ApiDefinitions.whole_source(definition)
 
   defp create(tenant_id, args, opts) do
     attrs =
       args
-      |> Map.take([:name, :namespace, :document, :hosts, :reverse_site_id, :description, :labels])
+      |> Map.take([
+        :name,
+        :namespace,
+        :source,
+        :hosts,
+        :reverse_site_id,
+        :base_path,
+        :description,
+        :labels
+      ])
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.put(:tenant_id, tenant_id)
 
@@ -376,7 +424,15 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   defp update(definition, args, opts) do
     attrs =
       args
-      |> Map.take([:namespace, :document, :hosts, :reverse_site_id, :description, :labels])
+      |> Map.take([
+        :namespace,
+        :source,
+        :hosts,
+        :reverse_site_id,
+        :base_path,
+        :description,
+        :labels
+      ])
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> switch_hosts()
 
@@ -409,6 +465,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       namespace: definition.namespace,
       hosts: definition.hosts,
       reverse_site_id: definition.reverse_site_id,
+      base_path: definition.base_path,
       revision: definition.revision,
       title: get_in(definition.document, ["info", "title"]),
       operations: length(Operations.list(definition.document)),
@@ -422,6 +479,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       revision: report.revision,
       released: report.released?,
       hosts: report.hosts,
+      base_path: report.base_path,
       request_host: report.request_host,
       operations:
         Enum.map(report.operations, fn row ->

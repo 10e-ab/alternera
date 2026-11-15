@@ -437,7 +437,7 @@ export function completions(text, pos, { names = [], tree = null } = {}) {
   return null;
 }
 
-function kindLabel(kind) {
+export function kindLabel(kind) {
   return (
     {
       map: "names → schemas",

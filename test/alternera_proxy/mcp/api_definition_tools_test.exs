@@ -59,11 +59,13 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert {:ok, %{count: 1, api_definitions: [%{name: "Shop", hosts: [@host]}]}} =
              run(:list_api_definitions, %{}, ctx)
 
-    assert {:ok, %{document: stored}} = run(:get_api_definition, %{name: "Shop"}, ctx)
-    refute Map.has_key?(stored, "components")
+    assert {:ok, %{source: stored}} = run(:get_api_definition, %{name: "Shop"}, ctx)
+    refute stored =~ "components:"
 
-    assert {:ok, %{document: whole, missing_schemas: []}} =
+    assert {:ok, %{source: whole, missing_schemas: []}} =
              run(:get_api_definition, %{name: "Shop", whole: true}, ctx)
+
+    whole = YamlElixir.read_from_string!(whole)
 
     assert whole["components"]["schemas"]["Order"]["properties"]["note"]["type"] ==
              ["string", "null"]
@@ -92,6 +94,61 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert {:ok, %{count: 0}} = run(:list_api_definitions, %{}, ctx)
   end
 
+  test "a base path: generate strips it, save and drift keep it, an empty text clears it",
+       ctx do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: ctx.tenant.id,
+        name: "Get order",
+        host_pattern: @host,
+        priority: 100,
+        conditions: [
+          %{"type" => "method", "operator" => "equals", "value" => "GET"},
+          %{"type" => "path", "operator" => "template", "pattern" => "/v1/orders/{id}"}
+        ],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
+      },
+      tenant: ctx.tenant.id,
+      authorize?: false
+    )
+    |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+    assert {:ok, %{source: source, skipped: [], base_path: "/v1"}} =
+             run(
+               :generate_api_definition,
+               %{title: "Shop", hosts: [@host], base_path: "v1/"},
+               ctx
+             )
+
+    assert Map.keys(YamlElixir.read_from_string!(source)["paths"]) == ["/orders/{id}"]
+
+    assert {:ok, %{created: true, base_path: "/v1"}} =
+             run(
+               :save_api_definition,
+               %{
+                 name: "Shop",
+                 namespace: "shop",
+                 hosts: [@host],
+                 base_path: "v1/",
+                 source: source
+               },
+               ctx
+             )
+
+    assert {:ok, %{base_path: "/v1", operations: [%{link: :one_to_one}]}} =
+             run(:get_api_definition_drift, %{name: "Shop"}, ctx)
+
+    assert {:error, error} =
+             run(:save_api_definition, %{name: "Shop", base_path: "/v1/{version}"}, ctx)
+
+    assert inspect(error) =~ "plain segments"
+
+    assert {:ok, %{base_path: nil}} =
+             run(:save_api_definition, %{name: "Shop", base_path: ""}, ctx)
+  end
+
   test "generate, save, drift and versions", ctx do
     Pipeline
     |> Ash.Changeset.for_create(
@@ -112,15 +169,16 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     )
     |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
 
-    assert {:ok, %{document: document, skipped: []}} =
+    assert {:ok, %{source: source, skipped: []}} =
              run(:generate_api_definition, %{title: "Shop", hosts: [@host]}, ctx)
 
+    document = YamlElixir.read_from_string!(source)
     assert document["paths"]["/orders/{id}"]["get"]["operationId"] == "Get order"
 
     assert {:ok, %{created: true, id: id, revision: 1}} =
              run(
                :save_api_definition,
-               %{name: "Shop", namespace: "shop", hosts: [@host], document: document},
+               %{name: "Shop", namespace: "shop", hosts: [@host], source: source},
                ctx
              )
 
@@ -131,10 +189,11 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert operation.link == :one_to_one
     refute operation.drift
 
-    changed = put_in(document, ["info", "version"], "2")
+    changed = String.replace(source, "version: '1'", "version: '2'")
+    assert changed != source
 
     assert {:ok, %{created: false, revision: 2}} =
-             run(:save_api_definition, %{name: "Shop", document: changed}, ctx)
+             run(:save_api_definition, %{name: "Shop", source: changed}, ctx)
 
     assert {:ok, %{count: 2, versions: [newer, older]}} =
              run(VersionTools, :list_api_definition_versions, %{api_definition_id: id}, ctx)

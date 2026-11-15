@@ -15,11 +15,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
   hands it here as `reload: true`. With the Workbench off they open the
   form in a modal. Both draw `PipelinesLive.SchemaForm.fields/1`: the name
   (on New only: a name cannot change), the description, the labels and the
-  body in a code editor. The body is parsed there; text that is not JSON,
-  or JSON that is not an object, is a field error before anything is
-  saved. A refused save shows the resource's field errors under the fields
-  (a bad name, a body that does not build, a reference to a missing
-  schema, a body too large).
+  schema's YAML text in a code editor, kept as written (JSON pasted in
+  comes back as YAML, `"convert_json"`). The resource reads the text on
+  save; a refused save shows its field errors under the fields (a bad
+  name, a text that does not read as YAML, a body that does not build, a
+  reference to a missing schema, a body too large).
 
   With the Workbench on and version history licensed, every row has a
   History that opens the schema's versions in a Workbench tab
@@ -208,9 +208,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
   def handle_event("validate", %{"schema" => params} = form_params, socket) do
     {:noreply,
      socket
+     |> push_diagnostics(params)
      |> assign(:labels, SchemaForm.labels_from_params(form_params, socket.assigns.labels))
      |> assign(:new_label, SchemaForm.new_label_from_params(form_params))
      |> assign_form(params, [])}
+  end
+
+  # JSON pasted into the text's editor, as YAML (`data-paste-json`).
+  def handle_event("convert_json", %{"text" => text}, socket) do
+    {:reply, SchemaForm.convert_json(text, "SchemasTab"), socket}
   end
 
   def handle_event("save", %{"schema" => params} = form_params, socket) do
@@ -305,6 +311,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
       with_schema(socket, id, "delete", fn schema -> delete(socket, schema) end)
     end)
   end
+
+  # The editor's YAML problems, read in a task (`SchemaForm.check_source/4`).
+  @impl true
+  def handle_async({:source_diagnostics, id}, result, socket),
+    do: {:noreply, SchemaForm.push_diagnostics(socket, id, result)}
 
   ## Loading
 
@@ -584,6 +595,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
   end
 
   ## Forms
+
+  # The text's YAML problems marked in its editor when the text changed.
+  defp push_diagnostics(socket, %{"source" => text}) do
+    if text == socket.assigns.form[:source].value,
+      do: socket,
+      else: SchemaForm.check_source(socket, "pipelines-schema-body", text)
+  end
+
+  defp push_diagnostics(socket, _params), do: socket
 
   defp assign_form(socket, params, errors) do
     assign(socket, :form, to_form(params, as: :schema, errors: errors))

@@ -18,25 +18,34 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       With release control on, a segmented Candidates / Live control picks
       the side (`:saved`, the stored definition against the stored
       pipelines; `:live`, the released revision against the released
-      pipelines); without it there is only the stored side. Per operation:
-      its method and path, the link kind (one-to-one, covered, not
-      implemented) and whether it drifts, each a pill that says it in words
-      in colours safe for red-green colour blindness (sky for agreement,
-      orange for a difference, as `ObservatoryLive.StatusColours`); the
-      chain of pipelines, each opening its editor; the facts with their
-      status, values and notes; and the reasons a link only covers it. A
-      not-implemented operation has Create pipeline for writers, which
-      opens a new pipeline editor seeded for it
-      (`ApiDefinitions.PipelineSeed`, the editor's `from_operation`). The
-      pipelines under the hosts that no operation reaches are listed last.
-    * **Document**: the stored OpenAPI document as JSON in the shared code
-      editor (the LuaEditor hook in its plain `json` language), filling
-      the tab's height. **Re-import** reads an uploaded file into the
+      pipelines); without it there is only the stored side. A segmented
+      All / Drift / Not implemented filter, with counts, picks the
+      operations shown. Per operation, one line: its method and path, the
+      link kind (one-to-one, covered, not implemented) and whether it
+      drifts (with how many facts differ), each a pill that says it in
+      words in colours safe for red-green colour blindness (sky for
+      agreement, orange for a difference, as `ObservatoryLive.StatusColours`).
+      The line opens and closes its details, closed until opened: the chain of pipelines, each opening its editor; the reasons
+      a link only covers it; and the facts that differ, with their status,
+      values and notes, the ones that agree on request (a `:same` value
+      once, across both columns). A value of words is cut to one line and
+      unfolds on a click (`JS.toggle_class`). A not-implemented operation
+      has Create pipeline on its line for writers, which opens a new
+      pipeline editor seeded for it (`ApiDefinitions.PipelineSeed`, the
+      editor's `from_operation`). The pipelines under the hosts that no
+      operation reaches come last, folded with their count. The filter and
+      what is open are the tab's state, kept across a save.
+    * **Document**: the stored OpenAPI document's YAML text, as written
+      (`source`), in the shared code editor (the LuaEditor hook in its
+      `yaml` language), filling the tab's height; JSON pasted in comes
+      back as YAML (`"convert_json"`), and YAML that does not read is
+      marked as it is typed. **Re-import** reads an uploaded file into the
       definition (`ApiDefinitions.Import.run/4` with `{:existing, def}`)
       and shows what it did to the registry, the schemas no longer in the
-      file among it (kept); **Download** writes the saved document out
-      whole, its registry schemas back under `components.schemas`
-      (`ApiDefinitions.OpenApi.merge/3`), through the `Download` hook,
+      file and the parts written without their comments among it;
+      **Download** writes the saved text out whole as YAML, its registry
+      schemas' texts back under `components.schemas`
+      (`ApiDefinitions.whole_source/1`), through the `Download` hook,
       which the item mounts itself so the file comes on any page.
     * **Settings**: `PipelinesLive.ApiDefinitionForm.fields/1` (name,
       namespace, description, labels, a reverse site or a host list).
@@ -60,12 +69,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
-  alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.Releases
-  alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.PipelineWriteAccess
@@ -76,7 +85,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   @log "[Workbench.ApiDefinitionItem]"
 
   @views ~w(drift document settings)
-  @form_keys ~w(name description namespace hosts_mode reverse_site_id hosts)
+
+  @drift_filters [{"all", "All"}, {"drift", "Drift"}, {"not_implemented", "Not implemented"}]
+  @drift_filter_values Enum.map(@drift_filters, &elem(&1, 0))
+  @form_keys ~w(name description namespace hosts_mode reverse_site_id hosts base_path)
 
   # ---- Keys ------------------------------------------------------------------
 
@@ -252,7 +264,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     access = PipelineWriteAccess.check(user, tenant_id)
     params = ApiDefinitionForm.params_of(definition)
     labels = definition.labels || %{}
-    document = pretty(definition.document)
+    document = definition.source
     release_control? = Releases.control?(tenant_id)
     side = if release_control?, do: Map.get(keep, :side, :saved), else: :saved
 
@@ -260,6 +272,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       tenant_id: tenant_id,
       definition: definition,
       view: Map.get(keep, :view, "drift"),
+      drift_filter: Map.get(keep, :drift_filter, "all"),
+      operations_open: Map.get(keep, :operations_open, %{}),
+      all_facts: Map.get(keep, :all_facts, MapSet.new()),
+      undocumented_open: Map.get(keep, :undocumented_open, false),
       side: side,
       release_control?: release_control?,
       report: report(definition, side),
@@ -280,8 +296,6 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       close_warning: false
     }
   end
-
-  defp pretty(document), do: Jason.encode!(document, pretty: true)
 
   # The drift report, or why there is none (`Drift.report/2` logged it).
   defp report(definition, side) do
@@ -341,6 +355,39 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     push_state(socket, %{state | side: side, report: report(state.definition, side)})
   end
 
+  def handle_event("drift_filter", %{"filter" => filter}, socket)
+      when filter in @drift_filter_values,
+      do: push_state(socket, Map.put(socket.assigns.state, :drift_filter, filter))
+
+  def handle_event("toggle_operation", %{"operation" => key}, socket) do
+    state = socket.assigns.state
+
+    open =
+      case state.report do
+        {:ok, report} ->
+          row = Enum.find(report.operations, &(&1.operation.key == key))
+          row != nil and operation_open?(state, row)
+
+        {:error, _message} ->
+          false
+      end
+
+    open_map = Map.put(Map.get(state, :operations_open, %{}), key, not open)
+    push_state(socket, Map.put(state, :operations_open, open_map))
+  end
+
+  def handle_event("toggle_facts", %{"operation" => key}, socket) do
+    state = socket.assigns.state
+    all = Map.get(state, :all_facts, MapSet.new())
+    all = if MapSet.member?(all, key), do: MapSet.delete(all, key), else: MapSet.put(all, key)
+    push_state(socket, Map.put(state, :all_facts, all))
+  end
+
+  def handle_event("toggle_undocumented", _params, socket) do
+    state = socket.assigns.state
+    push_state(socket, Map.put(state, :undocumented_open, not undocumented_open?(state)))
+  end
+
   def handle_event("refresh", _params, socket) do
     state = socket.assigns.state
     push_state(socket, %{state | report: report(state.definition, state.side)})
@@ -365,7 +412,24 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # The code editor's text (the hook's input on the textarea).
   def handle_event("document_change", %{"document" => text}, socket) do
     state = socket.assigns.state
+
+    socket =
+      if text == state.document,
+        do: socket,
+        else:
+          SchemaForm.check_source(
+            socket,
+            socket.assigns.dom_prefix <> "api-definition-document-text",
+            text,
+            "document"
+          )
+
     push_state(socket, %{state | document: text, field_errors: [], error: nil})
+  end
+
+  # JSON pasted into the document's editor, as YAML (`data-paste-json`).
+  def handle_event("convert_json", %{"text" => text}, socket) do
+    {:reply, SchemaForm.convert_json(text, "ApiDefinitionItem"), socket}
   end
 
   def handle_event("set_hosts_mode", %{"mode" => mode}, socket) when mode in ["site", "hosts"] do
@@ -481,6 +545,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # The re-import form: its upload needs a change event.
   def handle_event("reimport_validate", _params, socket), do: {:noreply, socket}
 
+  def handle_event("reimport_cancel", %{"ref" => ref}, socket),
+    do: {:noreply, cancel_upload(socket, :openapi, ref)}
+
   def handle_event("reimport", _params, socket) do
     with_write(socket, "re-import an API definition", &reimport/1)
   end
@@ -488,16 +555,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def handle_event("download", _params, socket) do
     state = socket.assigns.state
     definition = state.definition
-    lookup = SchemaRegistry.snapshot(state.tenant_id, :newest)
-    {document, missing} = OpenApi.merge(definition.document, definition.namespace, lookup)
 
-    case Jason.encode(document, pretty: true) do
-      {:ok, json} ->
+    case ApiDefinitions.whole_source(definition) do
+      {:ok, {yaml, missing}} ->
         socket =
           push_event(socket, "download", %{
             filename: file_name(definition.name),
-            content: Base.encode64(json),
-            content_type: "application/json"
+            content: Base.encode64(yaml),
+            content_type: "application/yaml"
           })
 
         effects =
@@ -510,9 +575,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
         push_state(socket, state, effects)
 
-      {:error, error} ->
+      :error ->
         Logger.error(
-          "#{@log} API definition #{definition.id} not written out for download: #{inspect(error)}"
+          "#{@log} API definition #{definition.id} not written out for download: its " <>
+            "schemas could not be read"
         )
 
         push_state(socket, state, [{:notify, :error, "The document could not be written out."}])
@@ -528,13 +594,28 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     {:noreply, socket}
   end
 
+  # The editor's YAML problems, read in a task (`SchemaForm.check_source/4`).
+  @impl true
+  def handle_async({:source_diagnostics, id}, result, socket),
+    do: {:noreply, SchemaForm.push_diagnostics(socket, id, result)}
+
   # The tab's next state, and what the Workbench does with it.
   defp push_state(socket, state, effects \\ []) do
     send(self(), {:api_definition_item, socket.assigns.key, state, effects})
     {:noreply, assign(socket, :state, state)}
   end
 
-  defp keep(state), do: Map.take(state, [:view, :side, :reimport])
+  defp keep(state),
+    do:
+      Map.take(state, [
+        :view,
+        :side,
+        :reimport,
+        :drift_filter,
+        :operations_open,
+        :all_facts,
+        :undocumented_open
+      ])
 
   defp with_write(socket, action, fun) do
     %{state: state, current_user: user} = socket.assigns
@@ -568,7 +649,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       |> String.replace(~r/[^a-z0-9]+/, "-")
       |> String.trim("-")
 
-    if(slug == "", do: "api", else: slug) <> ".openapi.json"
+    if(slug == "", do: "api", else: slug) <> ".yaml"
   end
 
   # ---- Save ----
@@ -578,64 +659,41 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     # A pair typed into the new row and not yet added goes with the save.
     labels = SchemaForm.put_label(state.labels, state.new_label)
 
-    case Jason.decode(state.document) do
-      {:ok, %{} = document} ->
-        attrs =
-          state.params
-          |> ApiDefinitionForm.attrs(labels)
-          |> Map.put(:document, document)
+    attrs =
+      state.params
+      |> ApiDefinitionForm.attrs(labels)
+      |> Map.put(:source, state.document)
 
-        case ApiDefinitionForm.update(
-               state.definition,
-               attrs,
-               state.tenant_id,
-               user,
-               "ApiDefinitionItem"
-             ) do
-          {:ok, definition} ->
-            fresh = new_state(state.tenant_id, definition, user, keep(state))
+    case ApiDefinitionForm.update(
+           state.definition,
+           attrs,
+           state.tenant_id,
+           user,
+           "ApiDefinitionItem"
+         ) do
+      {:ok, definition} ->
+        fresh = new_state(state.tenant_id, definition, user, keep(state))
 
-            push_state(socket, fresh, [
-              {:notify, :success, "API definition #{definition.name} saved"}
-            ])
+        push_state(socket, fresh, [
+          {:notify, :success, "API definition #{definition.name} saved"}
+        ])
 
-          {:error, field_errors, other} ->
-            push_state(socket, %{
-              state
-              | labels: labels,
-                new_label: SchemaForm.empty_new_label(),
-                field_errors: field_errors,
-                error: other,
-                view: view_of_errors(field_errors, state.view)
-            })
-        end
-
-      {:ok, _other} ->
-        document_refused(socket, state, "must be a JSON object")
-
-      {:error, %Jason.DecodeError{} = error} ->
-        document_refused(socket, state, "is not JSON: " <> Exception.message(error))
+      {:error, field_errors, other} ->
+        push_state(socket, %{
+          state
+          | labels: labels,
+            new_label: SchemaForm.empty_new_label(),
+            field_errors: field_errors,
+            error: other,
+            view: view_of_errors(field_errors, state.view)
+        })
     end
-  end
-
-  defp document_refused(socket, state, message) do
-    Logger.warning(
-      "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} not saved: " <>
-        "its document #{message}"
-    )
-
-    push_state(socket, %{
-      state
-      | field_errors: [document: {message, []}],
-        error: nil,
-        view: "document"
-    })
   end
 
   # A refusal under a field shows the sub-tab that holds the field.
   defp view_of_errors(field_errors, view) do
     cond do
-      Keyword.has_key?(field_errors, :document) -> "document"
+      document_messages(field_errors) != [] -> "document"
       field_errors != [] -> "settings"
       true -> view
     end
@@ -741,9 +799,48 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp drift_count(report), do: Enum.count(report.operations, & &1.drift?)
 
+  defp drift_filters, do: @drift_filters
+
+  # The view's choices live in the tab's state; a tab opened before they
+  # existed has none, so each is read with its default.
+  defp drift_filter(state), do: Map.get(state, :drift_filter, "all")
+  defp undocumented_open?(state), do: Map.get(state, :undocumented_open, false)
+
+  defp filter_count(report, filter), do: Enum.count(report.operations, &shown?(&1, filter))
+
+  defp shown?(_row, "all"), do: true
+  defp shown?(row, "drift"), do: row.drift?
+  defp shown?(row, "not_implemented"), do: row.link.kind == :not_implemented
+
+  defp filter_noun("drift"), do: "drifting"
+  defp filter_noun("not_implemented"), do: "without a pipeline"
+  defp filter_noun(_all), do: "listed"
+
+  # The rows the filter keeps, with their place in the whole report (the
+  # DOM ids stay put when the filter changes).
+  defp shown_rows(report, state) do
+    filter = drift_filter(state)
+
+    report.operations
+    |> Enum.with_index()
+    |> Enum.filter(fn {row, _index} -> shown?(row, filter) end)
+  end
+
+  # Open by default when it drifts; a click flips that, per operation.
+  defp operation_open?(state, row),
+    do: Map.get(Map.get(state, :operations_open, %{}), row.operation.key, false)
+
+  defp all_facts?(state, row),
+    do: MapSet.member?(Map.get(state, :all_facts, MapSet.new()), row.operation.key)
+
+  defp drift_label(%{drift?: false}, _differ), do: "In step"
+  defp drift_label(%{link: %{kind: :not_implemented}}, _differ), do: "Drift"
+  defp drift_label(_row, 1), do: "Drift · 1 fact"
+  defp drift_label(_row, differ), do: "Drift · #{differ} facts"
+
   defp operation_dom_id(dom_prefix, index), do: dom_prefix <> "api-definition-op-#{index}"
 
-  # A fact's value: nothing, words, a list of words, or JSON.
+  # A fact's value: nothing, words, a list of words, or YAML.
   defp short_value(nil), do: nil
   defp short_value(value) when is_binary(value), do: value
 
@@ -753,11 +850,27 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp short_value(_value), do: nil
 
-  defp json_value(value), do: Jason.encode!(value, pretty: true)
+  # A value that is neither words nor a list of words, as YAML: a map as
+  # the document writes it, a list of anything else as a list.
+  defp yaml_value(value) when is_map(value), do: YamlSource.write(value)
 
-  # A field's errors as text, as `<.input>` shows them.
+  defp yaml_value(values) when is_list(values) do
+    case Ymlr.document(values) do
+      {:ok, yaml} ->
+        String.replace_prefix(yaml, "---\n", "")
+
+      {:error, reason} ->
+        Logger.error("#{@log} a fact's list not written as YAML: #{inspect(reason)}")
+        inspect(values)
+    end
+  end
+
+  defp yaml_value(value), do: to_string(value)
+
+  # The document's errors as text: on the text (`source`, YAML that does
+  # not read) or on the map read from it (`document`).
   defp document_messages(field_errors) do
-    for {:document, {message, _opts}} <- field_errors, do: message
+    for {field, {message, _opts}} <- field_errors, field in [:source, :document], do: message
   end
 
   # ---- Render ----------------------------------------------------------------
@@ -797,6 +910,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           class="text-gray-500 dark:text-gray-300"
         >
           {ApiDefinitionForm.hosts_text(@state.definition, @state.sites)}
+        </span>
+        <span
+          :if={@state.definition.base_path}
+          id={@dom_prefix <> "api-definition-base-path-summary"}
+          class="text-gray-500 dark:text-gray-300"
+        >
+          base path <span class="font-mono">{@state.definition.base_path}</span>
         </span>
       </div>
 
@@ -951,7 +1071,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             :if={report.request_host}
             class="text-xs text-gray-500 dark:text-gray-300"
           >
-            Each operation is tried as a request to <span class="font-mono">{report.request_host}</span>.
+            Each operation is tried as a request to
+            <span class="font-mono">{report.request_host}{report.base_path}</span><span :if={
+              report.base_path
+            }>, followed by its path</span>.
           </p>
 
           <p
@@ -963,125 +1086,54 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           </p>
 
           <div
-            :for={{row, index} <- Enum.with_index(report.operations)}
-            id={operation_dom_id(@dom_prefix, index)}
-            data-operation={row.operation.key}
-            class="alternera-card p-3 space-y-2"
+            :if={report.operations != []}
+            id={@dom_prefix <> "api-definition-filter"}
+            role="radiogroup"
+            aria-label="Which operations to show"
+            class="alternera-segmented"
           >
-            <div class="flex flex-wrap items-center gap-2">
-              <.alternera_badge color={method_colour(row.operation.method)} class="font-mono">
-                {row.operation.method}
-              </.alternera_badge>
-              <span class="font-mono text-gray-900 dark:text-white break-all">
-                {row.operation.path}
-              </span>
-              <span
-                :if={row.operation.operation_id || row.operation.summary}
-                class="text-xs text-gray-500 dark:text-gray-300"
-              >
-                {row.operation.operation_id || row.operation.summary}
-              </span>
-              <span class="flex-1"></span>
-              <.alternera_badge
-                id={operation_dom_id(@dom_prefix, index) <> "-kind"}
-                color={kind_colour(row.link.kind)}
-                title={kind_title(row.link.kind)}
-              >
-                {kind_label(row.link.kind)}
-              </.alternera_badge>
-              <.alternera_badge
-                id={operation_dom_id(@dom_prefix, index) <> "-drift"}
-                color={if(row.drift?, do: "orange", else: "sky")}
-              >
-                {if row.drift?, do: "Drift", else: "In step"}
-              </.alternera_badge>
-            </div>
-
-            <div :if={row.link.chain != []} class="flex flex-wrap items-center gap-1 text-xs">
-              <span class="text-gray-500 dark:text-gray-300">Pipelines</span>
-              <%= for {pipeline, position} <- Enum.with_index(row.link.chain) do %>
-                <.icon
-                  :if={position > 0}
-                  name="hero-chevron-right"
-                  class="w-3 h-3 text-gray-400"
-                />
-                <button
-                  type="button"
-                  id={operation_dom_id(@dom_prefix, index) <> "-pipeline-#{position}"}
-                  phx-click="open_pipeline"
-                  phx-value-id={pipeline.id}
-                  phx-target={@myself}
-                  title={
-                    if row.link.endpoint && pipeline.id == row.link.endpoint.id,
-                      do: "The endpoint: its Implementation answers",
-                      else: "Continues to the next pipeline"
-                  }
-                  class="text-blue-700 dark:text-blue-300 hover:underline"
-                >
-                  {pipeline.name}
-                </button>
-              <% end %>
-            </div>
-
-            <ul
-              :if={row.link.reasons != []}
-              id={operation_dom_id(@dom_prefix, index) <> "-reasons"}
-              class="list-disc pl-5 text-xs text-gray-600 dark:text-gray-300"
+            <button
+              :for={{filter, label} <- drift_filters()}
+              type="button"
+              id={@dom_prefix <> "api-definition-filter-" <> filter}
+              role="radio"
+              aria-checked={to_string(drift_filter(@state) == filter)}
+              phx-click="drift_filter"
+              phx-value-filter={filter}
+              phx-target={@myself}
+              class="alternera-segment px-3"
             >
-              <li :for={reason <- row.link.reasons}>{reason}</li>
-            </ul>
+              {label} ({filter_count(report, filter)})
+            </button>
+          </div>
 
+          <p
+            :if={report.operations != [] and shown_rows(report, @state) == []}
+            id={@dom_prefix <> "api-definition-filter-empty"}
+            class="text-gray-500 dark:text-gray-300"
+          >
+            No operation is {filter_noun(drift_filter(@state))}.
+          </p>
+
+          <div
+            :if={shown_rows(report, @state) != []}
+            id={@dom_prefix <> "api-definition-operations"}
+            class="alternera-card divide-y divide-gray-200 dark:divide-gray-700"
+          >
             <div
-              :if={row.link.kind == :not_implemented}
-              class="flex flex-wrap items-center gap-2 text-xs"
+              :for={{row, index} <- shown_rows(report, @state)}
+              id={operation_dom_id(@dom_prefix, index)}
+              data-operation={row.operation.key}
             >
-              <span class="text-gray-600 dark:text-gray-300">
-                No pipeline answers it.
-              </span>
-              <button
-                :if={@state.can_write?}
-                type="button"
-                id={operation_dom_id(@dom_prefix, index) <> "-create-pipeline"}
-                phx-click="create_pipeline"
-                phx-value-operation={row.operation.key}
-                phx-target={@myself}
-                class="alternera-btn alternera-btn-primary alternera-btn-xs"
-              >
-                <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Create pipeline
-              </button>
-            </div>
-
-            <div :if={row.facts != []} class="overflow-x-auto">
-              <table
-                id={operation_dom_id(@dom_prefix, index) <> "-facts"}
-                class="alternera-table alternera-table-compact text-xs"
-              >
-                <thead>
-                  <tr>
-                    <th>Fact</th>
-                    <th>Status</th>
-                    <th>Definition</th>
-                    <th>Pipeline</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr :for={fact <- row.facts} data-fact={fact.fact}>
-                    <td class="whitespace-nowrap align-top">{fact.label}</td>
-                    <td class="align-top">
-                      <.alternera_badge color={status_colour(fact.status)} class="whitespace-nowrap">
-                        {status_label(fact.status)}
-                      </.alternera_badge>
-                    </td>
-                    <td class="align-top"><.fact_value value={fact.definition} /></td>
-                    <td class="align-top">
-                      <.fact_value value={fact.pipeline} />
-                      <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">
-                        {fact.note}
-                      </p>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              <.operation_row
+                row={row}
+                index={index}
+                open={operation_open?(@state, row)}
+                all_facts={all_facts?(@state, row)}
+                can_write?={@state.can_write?}
+                dom_prefix={@dom_prefix}
+                myself={@myself}
+              />
             </div>
           </div>
 
@@ -1090,28 +1142,206 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             id={@dom_prefix <> "api-definition-undocumented"}
             class="space-y-1"
           >
-            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
-              Pipelines the definition does not describe
-            </h3>
-            <p class="text-xs text-gray-500 dark:text-gray-300">
-              Under the definition's hosts, but no operation reaches them.
-            </p>
-            <ul class="space-y-0.5 text-xs">
-              <li :for={pipeline <- report.undocumented}>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "api-definition-undocumented-#{pipeline.id}"}
-                  phx-click="open_pipeline"
-                  phx-value-id={pipeline.id}
-                  phx-target={@myself}
-                  class="text-blue-700 dark:text-blue-300 hover:underline"
-                >
-                  {pipeline.name}
-                </button>
-              </li>
-            </ul>
+            <button
+              type="button"
+              id={@dom_prefix <> "api-definition-undocumented-toggle"}
+              phx-click="toggle_undocumented"
+              phx-target={@myself}
+              aria-expanded={to_string(undocumented_open?(@state))}
+              class="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              <.disclosure_chevron open={undocumented_open?(@state)} size={:sm} spin={false} />
+              Pipelines the definition does not describe ({length(report.undocumented)})
+            </button>
+            <div :if={undocumented_open?(@state)} class="pl-5 space-y-1">
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                They answer requests to the definition's hosts<span :if={report.base_path}>
+                  under <span class="font-mono">{report.base_path}</span></span>, but no
+                operation in the document reaches them: an endpoint the document leaves
+                out, or a pipeline that matches any host or path.
+              </p>
+              <ul class="space-y-0.5 text-xs">
+                <li :for={pipeline <- report.undocumented}>
+                  <button
+                    type="button"
+                    id={@dom_prefix <> "api-definition-undocumented-#{pipeline.id}"}
+                    phx-click="open_pipeline"
+                    phx-value-id={pipeline.id}
+                    phx-target={@myself}
+                    class="text-blue-700 dark:text-blue-300 hover:underline"
+                  >
+                    {pipeline.name}
+                  </button>
+                </li>
+              </ul>
+            </div>
           </section>
       <% end %>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :index, :integer, required: true
+  attr :open, :boolean, required: true
+  attr :all_facts, :boolean, required: true
+  attr :can_write?, :boolean, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  # One operation: a line that says what it is and whether it drifts, and,
+  # opened, its pipelines and the facts that differ (all of them on
+  # request).
+  defp operation_row(assigns) do
+    id = operation_dom_id(assigns.dom_prefix, assigns.index)
+    {differ, same} = Enum.split_with(assigns.row.facts, &(&1.status != :same))
+    facts = if assigns.all_facts, do: assigns.row.facts, else: differ
+
+    assigns = assign(assigns, id: id, differ: differ, same: same, facts: facts)
+
+    ~H"""
+    <div class="flex items-center gap-2 px-3 py-1.5">
+      <button
+        type="button"
+        id={@id <> "-toggle"}
+        phx-click="toggle_operation"
+        phx-value-operation={@row.operation.key}
+        phx-target={@myself}
+        aria-expanded={to_string(@open)}
+        class="flex min-w-0 flex-1 items-center gap-2 text-left"
+      >
+        <.disclosure_chevron open={@open} size={:sm} spin={false} class="shrink-0 text-gray-400" />
+        <.alternera_badge
+          color={method_colour(@row.operation.method)}
+          class="font-mono w-16 justify-center shrink-0"
+        >
+          {@row.operation.method}
+        </.alternera_badge>
+        <span class="font-mono text-gray-900 dark:text-white truncate">
+          {@row.operation.path}
+        </span>
+        <span
+          :if={@row.operation.operation_id || @row.operation.summary}
+          class="text-xs text-gray-500 dark:text-gray-300 truncate"
+        >
+          {@row.operation.operation_id || @row.operation.summary}
+        </span>
+      </button>
+      <button
+        :if={@row.link.kind == :not_implemented and @can_write?}
+        type="button"
+        id={@id <> "-create-pipeline"}
+        phx-click="create_pipeline"
+        phx-value-operation={@row.operation.key}
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-primary alternera-btn-xs shrink-0"
+      >
+        <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Create pipeline
+      </button>
+      <.alternera_badge
+        id={@id <> "-kind"}
+        color={kind_colour(@row.link.kind)}
+        title={kind_title(@row.link.kind)}
+        class="shrink-0"
+      >
+        {kind_label(@row.link.kind)}
+      </.alternera_badge>
+      <.alternera_badge
+        id={@id <> "-drift"}
+        color={if(@row.drift?, do: "orange", else: "sky")}
+        class="shrink-0"
+      >
+        {drift_label(@row, length(@differ))}
+      </.alternera_badge>
+    </div>
+
+    <div :if={@open} id={@id <> "-details"} class="space-y-2 px-3 pb-3 pl-9">
+      <div :if={@row.link.chain != []} class="flex flex-wrap items-center gap-1 text-xs">
+        <span class="text-gray-500 dark:text-gray-300">Pipelines</span>
+        <%= for {pipeline, position} <- Enum.with_index(@row.link.chain) do %>
+          <.icon :if={position > 0} name="hero-chevron-right" class="w-3 h-3 text-gray-400" />
+          <button
+            type="button"
+            id={@id <> "-pipeline-#{position}"}
+            phx-click="open_pipeline"
+            phx-value-id={pipeline.id}
+            phx-target={@myself}
+            title={
+              if @row.link.endpoint && pipeline.id == @row.link.endpoint.id,
+                do: "The endpoint: its Implementation answers",
+                else: "Continues to the next pipeline"
+            }
+            class="text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            {pipeline.name}
+          </button>
+        <% end %>
+      </div>
+
+      <ul
+        :if={@row.link.reasons != []}
+        id={@id <> "-reasons"}
+        class="list-disc pl-5 text-xs text-gray-600 dark:text-gray-300"
+      >
+        <li :for={reason <- @row.link.reasons}>{reason}</li>
+      </ul>
+
+      <p :if={@row.link.kind == :not_implemented} class="text-xs text-gray-600 dark:text-gray-300">
+        No pipeline answers it.
+      </p>
+
+      <div :if={@facts != []} class="overflow-x-auto">
+        <table id={@id <> "-facts"} class="alternera-table alternera-table-compact text-xs">
+          <thead>
+            <tr>
+              <th class="w-32">Fact</th>
+              <th class="w-28">Status</th>
+              <th>Definition</th>
+              <th>Pipeline</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={fact <- @facts} data-fact={fact.fact}>
+              <td class="whitespace-nowrap align-top">{fact.label}</td>
+              <td class="align-top">
+                <.alternera_badge color={status_colour(fact.status)} class="whitespace-nowrap">
+                  {status_label(fact.status)}
+                </.alternera_badge>
+              </td>
+              <%= if fact.status == :same do %>
+                <td colspan="2" class="align-top">
+                  <.fact_value value={fact.definition} />
+                  <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">{fact.note}</p>
+                </td>
+              <% else %>
+                <td class="align-top"><.fact_value value={fact.definition} /></td>
+                <td class="align-top">
+                  <.fact_value value={fact.pipeline} />
+                  <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">{fact.note}</p>
+                </td>
+              <% end %>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p :if={@row.facts != [] and @differ == []} class="text-xs text-gray-600 dark:text-gray-300">
+        The definition and the pipeline agree on every fact.
+      </p>
+
+      <button
+        :if={@same != []}
+        type="button"
+        id={@id <> "-all-facts"}
+        phx-click="toggle_facts"
+        phx-value-operation={@row.operation.key}
+        phx-target={@myself}
+        class="text-xs text-blue-700 dark:text-blue-300 hover:underline"
+      >
+        {if @all_facts,
+          do: "Hide the facts that agree",
+          else: "Show the #{length(@same)} facts that agree"}
+      </button>
     </div>
     """
   end
@@ -1128,9 +1358,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <% is_nil(@value) -> %>
         <span class="text-gray-400 dark:text-gray-500">none</span>
       <% @short -> %>
-        <span class="font-mono break-all">{@short}</span>
+        <%!-- Cut to one line; a click shows it whole (and cuts it again). --%>
+        <div
+          class="max-w-md font-mono break-all line-clamp-1 cursor-pointer"
+          title="Click to show it whole"
+          phx-click={JS.toggle_class("line-clamp-1")}
+        >
+          {@short}
+        </div>
       <% true -> %>
-        <pre class="max-h-40 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">{json_value(@value)}</pre>
+        <pre class="max-h-40 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">{yaml_value(@value)}</pre>
     <% end %>
     """
   end
@@ -1156,20 +1393,49 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           phx-target={@myself}
           class="flex flex-wrap items-center gap-2"
         >
-          <label for={@uploads.openapi.ref} class="text-gray-600 dark:text-gray-300">
-            Re-import from
+          <%!-- The browser's own file input says "Choose File No file
+               chosen" in plain text that does not look like a control: it
+               is hidden, and a button-styled label opens it. Re-import
+               shows once a file is chosen. --%>
+          <.live_file_input upload={@uploads.openapi} class="hidden" />
+          <label
+            :if={@uploads.openapi.entries == []}
+            for={@uploads.openapi.ref}
+            id={@dom_prefix <> "api-definition-reimport-choose"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs cursor-pointer"
+          >
+            <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Re-import from a file…
           </label>
-          <.live_file_input upload={@uploads.openapi} class="text-xs" />
+          <span
+            :for={entry <- @uploads.openapi.entries}
+            id={@dom_prefix <> "api-definition-reimport-file"}
+            class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-200"
+          >
+            <.icon name="hero-document" class="w-3.5 h-3.5 text-gray-400" />
+            <span class="font-mono">{entry.client_name}</span>
+            <button
+              type="button"
+              phx-click="reimport_cancel"
+              phx-value-ref={entry.ref}
+              phx-target={@myself}
+              aria-label="Choose another file"
+              title="Choose another file"
+              class="alternera-icon-btn"
+            >
+              <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+            </button>
+          </span>
           <button
+            :if={@uploads.openapi.entries != []}
             type="submit"
             id={@dom_prefix <> "api-definition-reimport"}
             data-confirm={
               if @state.document != @state.saved_document,
                 do: "Re-import replaces the document; your unsaved edits to it are lost."
             }
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
           >
-            <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Re-import
+            Re-import
           </button>
         </.form>
         <span class="flex-1"></span>
@@ -1178,7 +1444,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           id={@dom_prefix <> "api-definition-download-button"}
           phx-click="download"
           phx-target={@myself}
-          title="The saved document, its schemas written back under components.schemas"
+          title="The saved document as YAML, its schemas written back under components.schemas"
           class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Download
@@ -1197,7 +1463,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <.callout
         :if={@state.reimport}
         id={@dom_prefix <> "api-definition-reimport-result"}
-        kind={if(@state.reimport.dropped == [], do: :success, else: :warning)}
+        kind={ApiDefinitionForm.import_result_kind(@state.reimport)}
         size={:sm}
       >
         <:title>Re-imported</:title>
@@ -1216,32 +1482,19 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         phx-target={@myself}
         class="flex flex-1 flex-col"
       >
-        <div class="flex items-center justify-between">
-          <label
-            id={@dom_prefix <> "api-definition-document-label"}
-            for={@dom_prefix <> "api-definition-document-text"}
-            class="block text-sm font-medium text-gray-700 dark:text-gray-200"
-          >
-            OpenAPI document
-          </label>
-          <button
-            :if={@state.can_write?}
-            type="button"
-            id={@dom_prefix <> "api-definition-document-format"}
-            phx-click={
-              JS.dispatch("code-editor:format",
-                to: "#" <> @dom_prefix <> "api-definition-document-text"
-              )
-            }
-            title="Format the document"
-            class="text-xs px-2 py-0.5 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-          >
-            <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
-          </button>
-        </div>
+        <label
+          id={@dom_prefix <> "api-definition-document-label"}
+          for={@dom_prefix <> "api-definition-document-text"}
+          class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+        >
+          OpenAPI document (YAML)
+        </label>
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Schemas are referred to as <code class="font-mono">{"registry:<name>"}</code>; Download writes them back as components.
+          Kept as written, comments included; JSON pasted in is turned into YAML. Schemas are referred to as <code class="font-mono">{"$ref: registry:<name>"}</code>; Download writes them back as components.
         </p>
+        <%!-- data-paste-json: JSON pasted in goes to "convert_json" and
+          comes back as YAML; YAML that does not read is marked as it is
+          typed ("lua_editor:diagnostics"). --%>
         <div
           id={@dom_prefix <> "api-definition-document-cm"}
           class="mt-2 min-h-64 flex-1 basis-0"
@@ -1254,25 +1507,18 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           rows="20"
           spellcheck="false"
           phx-hook="LuaEditor"
-          data-language="json"
+          data-language="yaml"
+          data-paste-json="convert_json"
           data-editor-parent={@dom_prefix <> "api-definition-document-cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}
           data-labelled-by={@dom_prefix <> "api-definition-document-label"}
           data-read-only={to_string(not @state.can_write?)}
-          data-format-error={@dom_prefix <> "api-definition-document-format-error"}
           data-fill="true"
           class={[
             "alternera-input mt-2 block w-full font-mono text-xs",
             document_messages(@state.field_errors) != [] && "alternera-input-error"
           ]}
         >{Phoenix.HTML.Form.normalize_value("textarea", @state.document)}</textarea>
-        <p
-          id={@dom_prefix <> "api-definition-document-format-error"}
-          hidden
-          class="mt-1 text-xs text-amber-700 dark:text-amber-300"
-        >
-          Not JSON, so it was left as it is.
-        </p>
         <.error :for={message <- document_messages(@state.field_errors)}>{message}</.error>
       </.form>
     </div>

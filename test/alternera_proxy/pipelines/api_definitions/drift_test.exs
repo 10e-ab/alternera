@@ -223,4 +223,77 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
     assert {:error, _} =
              PipelineSeed.pipeline("#{definition.id} POST /nope", ctx.tenant.id, ctx.user)
   end
+
+  describe "a base path" do
+    test "puts the operations' paths after it and keeps the API to the pipelines under it",
+         ctx do
+      endpoint = pipeline!(ctx, "Get order", [method("GET"), template("/v1/orders/{id}")])
+      # Matches any path: it can answer under /v1 too.
+      catch_all = pipeline!(ctx, "Not found", [], %{priority: 900})
+      _other_api = pipeline!(ctx, "Other API", [method("GET"), template("/v2/orders/{id}")])
+      _outside = pipeline!(ctx, "Health", [method("GET"), template("/health")])
+      under = pipeline!(ctx, "Ping", [method("GET"), template("/v1/ping")])
+
+      definition = definition!(ctx, %{"/orders/{id}" => @get_order}, %{base_path: "v1/"})
+      assert definition.base_path == "/v1"
+
+      {:ok, report} = Drift.report(definition)
+      assert report.base_path == "/v1"
+
+      row = row(report, "GET /orders/{id}")
+      assert row.link.kind == :one_to_one
+      assert row.link.endpoint.id == endpoint.id
+
+      assert Enum.map(report.undocumented, & &1.id) |> Enum.sort() ==
+               Enum.sort([catch_all.id, under.id])
+    end
+
+    test "is refused when it is not a plain path", ctx do
+      assert {:error, error} =
+               ApiDefinition.create(
+                 %{
+                   tenant_id: ctx.tenant.id,
+                   name: "Shop",
+                   namespace: "shop",
+                   hosts: [@host],
+                   base_path: "/v1/{version}",
+                   document: %{
+                     "openapi" => "3.1.0",
+                     "info" => %{"title" => "S", "version" => "1"}
+                   }
+                 },
+                 actor: ctx.user,
+                 tenant: ctx.tenant.id
+               )
+
+      assert Exception.message(error) =~ "plain segments"
+    end
+
+    test "generate writes the paths under it without it and skips the rest", ctx do
+      pipeline!(ctx, "Get order", [method("GET"), template("/v1/orders/{id}")])
+      pipeline!(ctx, "Root", [method("GET"), template("/v1")])
+      pipeline!(ctx, "Other API", [method("GET"), template("/v2/orders")])
+      pipeline!(ctx, "Wide", [method("GET"), template("/{api}/status")])
+
+      {:ok, pipelines, []} = Releases.served(ctx.tenant.id, :saved)
+      {document, skipped} = Generate.document("Shop", [@host], pipelines, ctx.tenant.id, "/v1")
+
+      assert Map.keys(document["paths"]) |> Enum.sort() == ["/", "/orders/{id}"]
+
+      assert [%{name: "Wide", reason: "its path template /{api}/status is not under /v1"}] =
+               skipped
+    end
+
+    test "a pipeline seeded from an operation matches the path after it", ctx do
+      definition = definition!(ctx, %{"/orders/{id}" => @get_order}, %{base_path: "/v1"})
+      {:ok, report} = Drift.report(definition)
+      operation = row(report, "GET /orders/{id}").operation
+
+      value = PipelineSeed.seed_value(definition.id, operation)
+      {:ok, seeded} = PipelineSeed.pipeline(value, ctx.tenant.id, ctx.user)
+
+      assert %{"pattern" => "/v1/orders/{id}"} =
+               Enum.find(seeded.conditions, &(&1["type"] == "path"))
+    end
+  end
 end

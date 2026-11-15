@@ -25,6 +25,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
 
   alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Repo
@@ -48,8 +49,11 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
       "description" => definition.description,
       "labels" => definition.labels || %{},
       "namespace" => definition.namespace,
-      "document" => definition.document
+      "source" => definition.source
     }
+
+    base =
+      if definition.base_path, do: Map.put(base, "base_path", definition.base_path), else: base
 
     case definition.reverse_site_id do
       nil -> Map.put(base, "hosts", definition.hosts || [])
@@ -240,14 +244,20 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
       not is_binary(name) or name == "" ->
         {:error, "An API definition in the file has no name"}
 
+      is_binary(data["source_error"]) ->
+        {:error, "API definition #{name}: the source #{data["source_error"]}"}
+
       not is_map(data["document"]) ->
-        {:error, "API definition #{name}: the document must be an object"}
+        {:error, "API definition #{name}: the source must be an OpenAPI document as YAML"}
 
       not is_binary(data["namespace"]) ->
         {:error, "API definition #{name}: it has no namespace"}
 
       data["labels"] != nil and not is_map(data["labels"]) ->
         {:error, "API definition #{name}: the labels must be an object of key to value"}
+
+      data["base_path"] != nil and not is_binary(data["base_path"]) ->
+        {:error, "API definition #{name}: the base path must be text"}
 
       true ->
         with {:ok, place} <- place(data, sites) do
@@ -256,9 +266,14 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
               name: name,
               description: data["description"],
               namespace: data["namespace"],
-              document: data["document"]
+              document: data["document"],
+              # A file without one stands for a definition without one.
+              base_path: BasePath.normalize(data["base_path"])
             }
             |> Map.merge(place)
+            |> then(
+              &if(is_binary(data["source"]), do: Map.put(&1, :source, data["source"]), else: &1)
+            )
 
           {:ok,
            if(is_map(data["labels"]), do: Map.put(attrs, :labels, data["labels"]), else: attrs)}
@@ -290,7 +305,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
 
   # What an update changes, field by field (`%{from:, to:}`).
   defp diff(attrs, existing) do
-    [:description, :namespace, :document, :hosts, :reverse_site_id, :labels]
+    [:description, :namespace, :source, :document, :hosts, :reverse_site_id, :base_path, :labels]
     |> Enum.filter(&Map.has_key?(attrs, &1))
     |> Enum.reduce(%{}, fn key, acc ->
       from = Map.get(existing, key)

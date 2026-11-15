@@ -6,8 +6,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed do
 
   It matches the operation one-to-one (`ApiDefinitions.Links`): the
   definition's first host (an exact one if it has one, else its
-  `*.suffix`) as its host pattern, the operation's method, and its path as
-  a `template` path condition. Its name is the operation's `operationId`,
+  `*.suffix`) as its host pattern, the operation's method, and its path
+  after the definition's base path (`ApiDefinitions.BasePath.join/2`) as a
+  `template` path condition. Its name is the operation's `operationId`,
   else `METHOD path`, and its description the `summary`. Its
   Implementation is the default for where the host comes in
   (`Flow.default_implementation/1` by `SiteUpstream.site/3`). Nothing is
@@ -17,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
@@ -41,6 +43,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed do
          %{} = operation <- operation(definition, method, path),
          {:ok, [_ | _] = hosts} <- ApiDefinitions.hosts(definition) do
       host = Enum.find(hosts, &(not String.starts_with?(&1, "*."))) || hd(hosts)
+      path = BasePath.join(definition.base_path, operation.path)
 
       {:ok,
        %Pipeline{
@@ -52,7 +55,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed do
          enabled: true,
          conditions: [
            %{"type" => "method", "operator" => "equals", "value" => operation.method},
-           %{"type" => "path", "operator" => "template", "pattern" => operation.path}
+           %{"type" => "path", "operator" => "template", "pattern" => path}
          ],
          before: [],
          implementation: Flow.default_implementation(SiteUpstream.site(tenant_id, host)),

@@ -19,18 +19,18 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
   end
 
   test "a schema is saved, listed, read, changed and deleted", ctx do
-    body = %{"type" => "object", "required" => ["id"]}
+    source = "# an order\ntype: object\nrequired: [id]\n"
 
     assert {:ok, %{created: true, revision: 1, reference: %{"$ref" => "registry:orders/Order"}}} =
-             run(:save_schema, %{name: "orders/Order", body: body}, ctx)
+             run(:save_schema, %{name: "orders/Order", source: source}, ctx)
 
     assert {:ok, %{count: 1, schemas: [%{name: "orders/Order", used_by: []}]}} =
              run(:list_schemas, %{}, ctx)
 
-    assert {:ok, %{body: ^body}} = run(:get_schema, %{name: "orders/Order"}, ctx)
+    assert {:ok, %{source: ^source}} = run(:get_schema, %{name: "orders/Order"}, ctx)
 
     assert {:ok, %{created: false, revision: 2}} =
-             run(:save_schema, %{name: "orders/Order", body: %{"type" => "array"}}, ctx)
+             run(:save_schema, %{name: "orders/Order", source: "type: array\n"}, ctx)
 
     assert {:ok, %{created: false, revision: 2, description: "Orders"}} =
              run(:save_schema, %{name: "orders/Order", description: "Orders"}, ctx)
@@ -50,19 +50,21 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
     assert Exception.message(error) =~ "No schema named"
   end
 
-  test "a new schema needs a body, and a bad one is refused with its reason", ctx do
+  test "a new schema needs a source, and a bad one is refused with its reason", ctx do
     assert {:error, error} = run(:save_schema, %{name: "Order"}, ctx)
-    assert Exception.message(error) =~ "needs a body"
+    assert Exception.message(error) =~ "needs a source"
 
-    assert {:error, error} = run(:save_schema, %{name: "Order", body: %{"type" => "nope"}}, ctx)
+    assert {:error, error} =
+             run(:save_schema, %{name: "Order", source: ~s({"type": "nope"})}, ctx)
+
     assert Exception.message(error) =~ "is not a type"
   end
 
   test "a delete is refused while another schema refers to it", ctx do
-    {:ok, _line} = run(:save_schema, %{name: "Line", body: %{"type" => "object"}}, ctx)
+    {:ok, _line} = run(:save_schema, %{name: "Line", source: "type: object\n"}, ctx)
 
     {:ok, _order} =
-      run(:save_schema, %{name: "Order", body: %{"items" => %{"$ref" => "registry:Line"}}}, ctx)
+      run(:save_schema, %{name: "Order", source: "items:\n  $ref: registry:Line\n"}, ctx)
 
     assert {:ok, %{used_by: ["schema Order"]}} = run(:get_schema, %{name: "Line"}, ctx)
     assert {:error, error} = run(:delete_schema, %{name: "Line"}, ctx)
@@ -71,9 +73,9 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
 
   test "a schema's versions are listed and compared", ctx do
     {:ok, %{id: id}} =
-      run(:save_schema, %{name: "Order", body: %{"type" => "object"}}, ctx)
+      run(:save_schema, %{name: "Order", source: "type: object\n"}, ctx)
 
-    {:ok, _} = run(:save_schema, %{name: "Order", body: %{"type" => "array"}}, ctx)
+    {:ok, _} = run(:save_schema, %{name: "Order", source: "type: array\n"}, ctx)
 
     assert {:ok, %{count: 2, versions: [newer, older]}} =
              VersionTools

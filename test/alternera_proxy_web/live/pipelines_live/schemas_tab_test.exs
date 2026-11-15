@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
   @moduledoc """
   The Schemas tab of the Pipelines page (`/pipelines?pipelines_tab=schemas`,
   `PipelinesLive.SchemasTab`): the list with what uses each schema, creating
-  and editing a schema in the modal form, a body that is not JSON, and
+  and editing a schema's YAML text in the modal form, a text that is not
+  YAML, and
   deleting a schema, refused while a step refers to it; labels edited in the
   form and shown in the list, and the Tree view grouping by label keys (the
   Tests list's) beside the Table, both kept in the URL.
@@ -107,7 +108,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
       schema: %{
         name: "orders/Order",
         description: "An order",
-        body: Jason.encode!(@order)
+        source: Jason.encode!(@order)
       }
     )
     |> render_submit()
@@ -124,23 +125,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
     assert has_element?(view, "#pipelines-schema-#{schema.id}", "orders/Order")
   end
 
-  test "a body that is not JSON, or not an object, is a field error", ctx do
+  test "a text that is not YAML, or not a map, is an error at the editor", ctx do
     {:ok, view, _html} = live(ctx.conn, @tab_path)
 
     view |> element("#pipelines-schemas-new") |> render_click()
+    assert has_element?(view, "#pipelines-schema-body[data-language=json_schema_yaml]")
+    refute has_element?(view, "#pipelines-schema-body-format")
 
     view
-    |> form("#pipelines-schema-form", schema: %{name: "Order", body: "{not json"})
+    |> form("#pipelines-schema-form", schema: %{name: "Order", source: "type: [object\n"})
+    |> render_change()
+
+    # Marked in the editor as it is typed.
+    assert_push_event(view, "lua_editor:diagnostics", %{
+      id: "pipelines-schema-body",
+      diagnostics: [%{severity: "error"}]
+    })
+
+    view
+    |> form("#pipelines-schema-form", schema: %{name: "Order", source: "type: [object\n"})
     |> render_submit()
 
-    assert has_element?(view, "#pipelines-schema-form", "is not JSON")
+    assert has_element?(view, "#pipelines-schema-body-block", "is not YAML")
+    assert has_element?(view, "#pipelines-schema-body.alternera-input-error")
     assert has_element?(view, "#pipelines-schema-form")
 
     view
-    |> form("#pipelines-schema-form", schema: %{name: "Order", body: "[1, 2]"})
+    |> form("#pipelines-schema-form", schema: %{name: "Order", source: "- 1\n- 2\n"})
     |> render_submit()
 
-    assert has_element?(view, "#pipelines-schema-form", "must be a JSON object")
+    assert has_element?(view, "#pipelines-schema-body-block", "must be a YAML map")
 
     assert {:ok, nil} =
              Schema.get_by_name(ctx.tenant.id, "Order", actor: ctx.user, tenant: ctx.tenant.id)
@@ -153,7 +167,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
 
     view
     |> form("#pipelines-schema-form",
-      schema: %{name: "Order", body: Jason.encode!(%{"$ref" => "registry:Missing"})}
+      schema: %{name: "Order", source: "$ref: registry:Missing\n"}
     )
     |> render_submit()
 
@@ -161,7 +175,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
     assert has_element?(view, "#pipelines-schema-form")
   end
 
-  test "editing the body bumps the revision", ctx do
+  test "editing the text keeps it as written and bumps the revision", ctx do
     schema = schema!(ctx, "Order")
     {:ok, view, _html} = live(ctx.conn, @tab_path)
 
@@ -171,11 +185,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
 
     view
     |> form("#pipelines-schema-form",
-      schema: %{description: "", body: Jason.encode!(%{"type" => "object"})}
+      schema: %{description: "", source: "# Any object\ntype: object\n"}
     )
     |> render_submit()
 
-    assert {:ok, %Schema{revision: 2, body: %{"type" => "object"}}} = reload(ctx, schema)
+    assert {:ok,
+            %Schema{
+              revision: 2,
+              body: %{"type" => "object"},
+              source: "# Any object\ntype: object\n"
+            }} =
+             reload(ctx, schema)
+
     assert has_element?(view, "#pipelines-schema-revision-#{schema.id}", "2")
   end
 
@@ -228,7 +249,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
       # A pair left in the new row goes with the save.
       view
       |> form("#pipelines-schema-form",
-        schema: %{name: "orders/Order", body: Jason.encode!(@order)},
+        schema: %{name: "orders/Order", source: Jason.encode!(@order)},
         new_label: %{key: "env", value: "prod"}
       )
       |> render_submit()
@@ -268,7 +289,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTabTest do
 
       view
       |> form("#pipelines-schema-form",
-        schema: %{name: "Order", body: Jason.encode!(@order)},
+        schema: %{name: "Order", source: Jason.encode!(@order)},
         new_label: %{key: "team", value: String.duplicate("x", 101)}
       )
       |> render_submit()

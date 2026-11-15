@@ -266,9 +266,12 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
                     <span class="font-mono font-semibold text-gray-600 dark:text-gray-300 min-w-[120px]">
                       {field}:
                     </span>
-                    <span class="font-mono text-gray-800 dark:text-gray-200 break-all">
-                      {format_change_value(value)}
-                    </span>
+                    <%!-- A text (a schema's YAML source) and a map's JSON
+                         keep their lines; a long one scrolls. --%>
+                    <span
+                      class="font-mono text-gray-800 dark:text-gray-200 break-all whitespace-pre-wrap max-h-80 overflow-y-auto"
+                      phx-no-format
+                    >{format_change_value(value)}</span>
                   </div>
                 </div>
 
@@ -359,11 +362,12 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
       # The diff is rendered, so it is taken between what the viewer may see
       # of each version.
       scope = socket.assigns.masking_scope
+      resource = version_to_resource_module(socket.assigns.version_module)
 
       diff =
         VersionCompare.compare(
-          %{va | changes: shown_changes(va, scope)},
-          %{vb | changes: shown_changes(vb, scope)}
+          %{va | changes: va |> shown_changes(scope) |> without_derived(resource)},
+          %{vb | changes: vb |> shown_changes(scope) |> without_derived(resource)}
         )
 
       {:noreply, socket |> assign(:comparing, true) |> assign(:comparison_diff, diff)}
@@ -490,15 +494,16 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
        when key in ["name", "format", "revision"],
        do: true
 
-  # Restoring an API definition's version restores its document only (a
-  # decision): its name, description and labels are the definition's
+  # Restoring an API definition's version restores its document only, its
+  # text and the map read from it (a decision): its name, description and labels are the definition's
   # settings, its hosts or site and namespace say where it applies (a site
   # since deleted, or a namespace another definition took, would refuse the
   # whole restore), and its revision and schema revisions are the save's own
   # (`SchemaRegistry.LockedSave`, `ApiDefinitions.record_schema_revisions/2`).
   # The schemas that differ are restored one by one
   # (`Workbench.ApiDefinitionHistoryItem`).
-  defp restore_skips?(AlterneraProxy.Pipelines.ApiDefinition, key), do: key != "document"
+  defp restore_skips?(AlterneraProxy.Pipelines.ApiDefinition, key),
+    do: key not in ["source", "document"]
 
   defp restore_skips?(_resource_module, _key), do: false
 
@@ -620,12 +625,26 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
       versions
       |> Enum.zip(Enum.drop(versions, 1) ++ [before_page])
       |> Map.new(fn {version, previous} ->
-        {version.id, snapshot_diff(version.changes || %{}, previous && previous.changes)}
+        {version.id,
+         (version.changes || %{})
+         |> snapshot_diff(previous && previous.changes)
+         |> without_derived(resource)}
       end)
     else
       Map.new(versions, &{&1.id, &1.changes || %{}})
     end
   end
+
+  # A stored schema's body and an API definition's document are read from
+  # their text (`source`, `Pipelines.YamlSource`): where a version has the
+  # text, it alone is shown and compared, line by line.
+  defp without_derived(%{"source" => _source} = changes, AlterneraProxy.Pipelines.Schema),
+    do: Map.delete(changes, "body")
+
+  defp without_derived(%{"source" => _source} = changes, AlterneraProxy.Pipelines.ApiDefinition),
+    do: Map.delete(changes, "document")
+
+  defp without_derived(changes, _resource), do: changes
 
   defp snapshot_diff(changes, nil), do: changes
 
@@ -654,8 +673,10 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
     end
   end
 
+  # A one-line value is cut; a text of several lines (a stored YAML source)
+  # is what the version holds, shown whole as a map's JSON is.
   defp format_change_value(value) when is_binary(value) do
-    if String.length(value) > 200 do
+    if String.length(value) > 200 and not String.contains?(value, "\n") do
       String.slice(value, 0, 200) <> "..."
     else
       value

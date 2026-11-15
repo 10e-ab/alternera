@@ -702,7 +702,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "description" => schema.description,
       "labels" => Map.get(schema, :labels) || %{},
       "format" => atom_to_string(schema.format),
-      "body" => schema.body
+      "source" => schema.source
     }
   end
 

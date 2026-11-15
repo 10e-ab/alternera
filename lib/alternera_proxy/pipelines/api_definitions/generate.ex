@@ -18,11 +18,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
       document is in the form a definition stores
       (`ApiDefinitions.OpenApi.merge/3` writes it out whole).
 
-  A pipeline with no template or no method under the hosts is listed in
-  `skipped` with the reason. Security is left out: a pipeline's access
+  With a base path, only the pipelines that can match a path under it
+  count (`ApiDefinitions.BasePath.under?/2`), and each template is written
+  without it (`BasePath.strip/2`), as OpenAPI paths after a `servers` url.
+
+  A pipeline with no template or no method under the hosts, or a template
+  outside the base path, is listed in `skipped` with the reason. Security is left out: a pipeline's access
   scopes name no OpenAPI security scheme.
   """
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Links
@@ -34,21 +39,26 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
   `pipelines` in evaluation order (`Releases.served/2`'s). `skipped` is
   `[%{id, name, reason}]`.
   """
-  @spec document(String.t(), [String.t()], [map()], String.t()) :: {map(), [map()]}
-  def document(title, hosts, pipelines, tenant_id) do
+  @spec document(String.t(), [String.t()], [map()], String.t(), String.t() | nil) ::
+          {map(), [map()]}
+  def document(title, hosts, pipelines, tenant_id, base_path \\ nil) do
     host = Links.request_host(hosts)
     contracts = Map.new(pipelines, &{&1.id, Contract.of(&1)})
 
     under =
-      Enum.filter(pipelines, &(not Private.private?(&1) and Drift.under?(&1, hosts)))
+      Enum.filter(
+        pipelines,
+        &(not Private.private?(&1) and Drift.under?(&1, hosts) and
+            BasePath.under?(&1, base_path))
+      )
 
     {operations, skipped} =
       Enum.reduce(under, {[], []}, fn pipeline, {operations, skipped} ->
         contract = Map.fetch!(contracts, pipeline.id)
 
-        case shape(contract) do
-          {:ok, methods} ->
-            ops = for method <- methods, do: %{method: method, path: contract.template}
+        case shape(contract, base_path) do
+          {:ok, methods, path} ->
+            ops = for method <- methods, do: %{method: method, path: path}
             {operations ++ ops, skipped}
 
           {:skip, reason} ->
@@ -60,7 +70,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
       operations
       |> Enum.uniq()
       |> Enum.reduce(%{}, fn %{method: method, path: path} = operation, paths ->
-        stub = Map.merge(operation, %{key: method <> " " <> path})
+        stub =
+          Map.merge(operation, %{key: method <> " " <> path, path: BasePath.join(base_path, path)})
 
         case host && Links.link(stub, host, pipelines, contracts, tenant_id) do
           %{endpoint: %{} = endpoint} ->
@@ -87,14 +98,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
     {document, Enum.reverse(skipped)}
   end
 
-  defp shape(%{template: nil}), do: {:skip, "it has no path template"}
+  defp shape(%{template: nil}, _base_path), do: {:skip, "it has no path template"}
 
-  defp shape(%{methods: methods}) when methods in [nil, []],
+  defp shape(%{methods: methods}, _base_path) when methods in [nil, []],
     do: {:skip, "it has no method condition"}
 
-  defp shape(%{methods: methods}) do
+  defp shape(%{methods: methods, template: template}, base_path) do
     known = Enum.filter(methods, &(String.downcase(&1) in Operations.methods()))
-    if known == [], do: {:skip, "it names no OpenAPI method"}, else: {:ok, known}
+
+    case {known, BasePath.strip(base_path, template)} do
+      {[], _path} -> {:skip, "it names no OpenAPI method"}
+      {_known, :outside} -> {:skip, "its path template #{template} is not under #{base_path}"}
+      {known, {:ok, path}} -> {:ok, known, path}
+    end
   end
 
   defp operation(_path, contract) do

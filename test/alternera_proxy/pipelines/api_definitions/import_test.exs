@@ -79,6 +79,43 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
   defp schema(ctx, name),
     do: Schema.get_by_name!(ctx.tenant.id, name, actor: ctx.user, tenant: ctx.tenant.id)
 
+  test "a 3.1 file is stored as written: comments kept, a comment-only change is a revision",
+       ctx do
+    text =
+      @v30
+      |> String.replace("openapi: 3.0.3", "openapi: 3.1.0 # current")
+      |> String.replace("          nullable: true\n", "")
+      |> String.replace("          exclusiveMinimum: true\n          example: 12.5\n", "")
+      |> String.replace("    Line:\n", "    # One line of an order\n    Line:\n")
+
+    assert {:ok, result} = import_new(ctx, text)
+    assert result.rewritten == []
+    assert result.definition.source =~ "openapi: 3.1.0 # current\n"
+    assert result.definition.source =~ ~s($ref: "registry:orders/Order")
+
+    line = schema(ctx, "orders/Line")
+
+    assert line.source ==
+             "# One line of an order\ntype: object\nproperties:\n  order:\n    $ref: \"registry:orders/Order\"\n"
+
+    changed = String.replace(text, "# One line of an order", "# A line")
+
+    assert {:ok, again} =
+             Import.run(ctx.tenant.id, ctx.user, changed, {:existing, result.definition})
+
+    assert again.updated == ["orders/Line"]
+    assert again.unchanged == ["orders/Order"]
+    assert schema(ctx, "orders/Line").revision == 2
+  end
+
+  test "a 3.0 file's converted schemas are written from their maps and named", ctx do
+    assert {:ok, result} = import_new(ctx, @v30)
+    # The document's openapi line is rewritten in place; Order's schemas changed.
+    assert result.rewritten == ["orders/Order"]
+    assert result.definition.source =~ "openapi: 3.1.0\n"
+    refute schema(ctx, "orders/Line").source =~ "nullable"
+  end
+
   test "a 3.0 file imports as 3.1 with its schemas in the registry", ctx do
     assert {:ok, result} = import_new(ctx, @v30)
     assert result.version == :v30
@@ -146,6 +183,129 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
     assert result.definition.revision == 2
     assert result.definition.schema_revisions["orders/Order"] == 2
     assert schema(ctx, "orders/Old").body == %{"type" => "string"}
+  end
+
+  test "a new definition takes the base path its file's servers agree on; Download writes it back",
+       ctx do
+    text = """
+    openapi: 3.1.0
+    info:
+      title: Orders
+      version: "1"
+    servers:
+      - url: https://api.example.com/shop/v1/
+      - url: /shop/v1
+    paths:
+      /orders:
+        get:
+          responses:
+            default:
+              description: ok
+    """
+
+    {:ok, result} = import_new(ctx, text)
+    assert result.definition.base_path == "/shop/v1"
+
+    # One the form gives wins; servers that disagree give none.
+    {:ok, given} = import_new(ctx, text, %{name: "Given", namespace: "given", base_path: "/x"})
+    assert given.definition.base_path == "/x"
+
+    disagree = String.replace(text, "  - url: /shop/v1\n", "  - url: /shop/v2\n")
+    {:ok, none} = import_new(ctx, disagree, %{name: "None", namespace: "none"})
+    assert none.definition.base_path == nil
+
+    # The file's own servers are kept as written; a document without
+    # servers gets the base path as one.
+    {:ok, {whole, []}} = ApiDefinitions.whole_source(result.definition)
+    assert whole =~ "servers:\n  - url: https://api.example.com/shop/v1/\n"
+
+    {:ok, bare} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Bare",
+          namespace: "bare",
+          hosts: ["api.example.com"],
+          base_path: "/v1",
+          source: "openapi: 3.1.0\ninfo:\n  title: Bare\n  version: '1'\npaths: {}\n"
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, {whole, []}} = ApiDefinitions.whole_source(bare)
+
+    assert whole ==
+             "openapi: 3.1.0\ninfo:\n  title: Bare\n  version: '1'\nservers:\n  - url: /v1\n" <>
+               "paths: {}\n"
+
+    assert YamlElixir.read_from_string!(whole)["servers"] == [%{"url" => "/v1"}]
+  end
+
+  test "Download writes servers that say the base path, as it is now", ctx do
+    text = """
+    openapi: 3.1.0
+    info:
+      title: Orders
+      version: "1"
+    servers:
+      # The production gateway.
+      - url: https://api.example.com/shop/v1
+    paths: {}
+    """
+
+    {:ok, %{definition: definition}} = import_new(ctx, text)
+    assert definition.base_path == "/shop/v1"
+
+    # Moved: the file's servers would say the old one, so they go.
+    {:ok, moved} =
+      ApiDefinition.update(definition, %{base_path: "/shop/v2"},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, {whole, []}} = ApiDefinitions.whole_source(moved)
+    refute whole =~ "production gateway"
+    assert YamlElixir.read_from_string!(whole)["servers"] == [%{"url" => "/shop/v2"}]
+    {:ok, again} = import_new(ctx, whole, %{name: "Again", namespace: "again"})
+    assert again.definition.base_path == "/shop/v2"
+
+    # Cleared: no servers, so the paths are the request paths again.
+    {:ok, cleared} =
+      ApiDefinition.update(moved, %{base_path: ""}, actor: ctx.user, tenant: ctx.tenant.id)
+
+    assert cleared.base_path == nil
+    {:ok, {whole, []}} = ApiDefinitions.whole_source(cleared)
+    refute Map.has_key?(YamlElixir.read_from_string!(whole), "servers")
+    assert whole =~ "paths: {}"
+  end
+
+  test "a re-import gives a definition without a base path the file's", ctx do
+    bare = """
+    openapi: 3.1.0
+    info:
+      title: Orders
+      version: "1"
+    paths: {}
+    """
+
+    {:ok, %{definition: definition}} = import_new(ctx, bare)
+    assert definition.base_path == nil
+
+    with_servers = String.replace(bare, "paths: {}", "servers:\n  - url: /v1\npaths: {}")
+
+    {:ok, %{definition: definition}} =
+      Import.run(ctx.tenant.id, ctx.user, with_servers, {:existing, definition})
+
+    assert definition.base_path == "/v1"
+
+    # One it has stays: Download writes it as the file's servers.
+    other = String.replace(with_servers, "/v1", "/v2")
+
+    {:ok, %{definition: definition}} =
+      Import.run(ctx.tenant.id, ctx.user, other, {:existing, definition})
+
+    assert definition.base_path == "/v1"
   end
 
   test "a refused schema rolls the whole import back", ctx do

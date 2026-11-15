@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
 
   @tab_path "/pipelines?pipelines_tab=apis"
   @host "shop.example.com"
@@ -205,6 +206,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(view, "#pipelines-apis-import-summary-converted")
     assert has_element?(view, "#pipelines-apis-import-summary-created", "orders/Order")
     assert has_element?(view, "#pipelines-api-operations-#{definition.id}", "1")
+  end
+
+  test "the import summary names the parts written without their comments" do
+    result = %{
+      version: :v31,
+      created: ["orders/Order"],
+      updated: [],
+      unchanged: [],
+      dropped: [],
+      rewritten: ["document", "orders/Order"]
+    }
+
+    html = render_component(&ApiDefinitionForm.import_summary/1, id: "summary", result: result)
+    rewritten = html |> LazyHTML.from_fragment() |> LazyHTML.query("#summary-rewritten")
+    assert LazyHTML.text(rewritten) =~ "Written without their comments"
+    assert LazyHTML.text(rewritten) =~ "document, orders/Order"
+    assert ApiDefinitionForm.import_result_kind(result) == :warning
+
+    clean = %{result | rewritten: []}
+    html = render_component(&ApiDefinitionForm.import_summary/1, id: "summary", result: clean)
+
+    assert html
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.query("#summary-rewritten")
+           |> Enum.empty?()
+
+    assert ApiDefinitionForm.import_result_kind(clean) == :success
+    assert ApiDefinitionForm.import_result_kind(%{clean | dropped: ["orders/Line"]}) == :warning
   end
 
   test "Import without a file says so", ctx do

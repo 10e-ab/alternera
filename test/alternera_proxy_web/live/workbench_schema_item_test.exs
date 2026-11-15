@@ -117,24 +117,91 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     assert {:ok, %Schema{description: "Mine"}} = by_name(ctx, "orders/Order")
   end
 
-  test "the body's code editor takes the pane's ids", ctx do
+  test "the text's code editor takes the pane's ids and edits YAML", ctx do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, ctx.schema.id))
 
     assert has_element?(
              view,
              "#p0-pipelines-schema-body[data-editor-parent=p0-pipelines-schema-body-cm]" <>
                "[data-labelled-by=p0-pipelines-schema-body-label]" <>
-               "[data-format-error=p0-pipelines-schema-body-format-error]"
+               "[data-language=json_schema_yaml][data-paste-json=convert_json]"
            )
 
     assert has_element?(view, "#p0-pipelines-schema-body-cm")
     # It fills the tab's height.
     assert has_element?(view, "[data-schema-fill] #p0-pipelines-schema-body[data-fill=true]")
+    # YAML has no formatter that keeps comments: no Format button.
+    refute has_element?(view, "#p0-pipelines-schema-body-format")
+    # The saved schema's text, as YAML.
+    assert has_element?(view, "#p0-pipelines-schema-body", "type: object")
+  end
+
+  test "a new schema starts from a YAML starter", ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, :new))
 
     assert has_element?(
              view,
-             ~s(#p0-pipelines-schema-body-format[phx-click*="#p0-pipelines-schema-body"])
+             "#p0-pipelines-schema-body",
+             "$schema: https://json-schema.org/draft/2020-12/schema"
            )
+  end
+
+  test "saving keeps the YAML as written, comments included", %{schema: schema} = ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+    text = "# An order\ntype: object # always\nrequired:\n  - id\n"
+
+    change(view, %{"schema" => %{"source" => text}})
+    view |> element("#wb-schema-save") |> render_click()
+
+    assert {:ok, %Schema{source: ^text, body: @order}} = by_name(ctx, "orders/Order")
+    # Saved, so nothing is unsaved: Close does not ask.
+    view |> element("#workbench-close") |> render_click()
+    refute has_element?(view, "#wb-schema-close-question")
+  end
+
+  test "a text that does not read is marked in the editor as it is typed", ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, ctx.schema.id))
+
+    change(view, %{"schema" => %{"source" => "type: object\nproperties: [\n"}})
+
+    assert_push_event(view, "lua_editor:diagnostics", %{
+      id: "p0-pipelines-schema-body",
+      diagnostics: [%{line: _, severity: "error", message: _}]
+    })
+
+    change(view, %{"schema" => %{"source" => "type: string\n"}})
+    assert_push_event(view, "lua_editor:diagnostics", %{diagnostics: []})
+
+    # A key written twice deeper down: the save would refuse it.
+    change(view, %{
+      "schema" => %{"source" => "type: object\nproperties:\n  id: {}\n  id: {}\n"}
+    })
+
+    assert_push_event(view, "lua_editor:diagnostics", %{
+      diagnostics: [
+        %{line: 4, severity: "error", message: "the key \"id\" is written twice" <> _}
+      ]
+    })
+  end
+
+  test "pasted JSON comes back as YAML, keys in the JSON's order", ctx do
+    key = SchemaItem.key(ctx.tenant.id, ctx.schema.id)
+    view = mount_workbench(ctx.conn, key)
+    # The hook pushes to the component its textarea is in.
+    item = with_target(view, "#" <> Workbench.item_dom_id(key))
+
+    json =
+      ~s({"type": "object", "properties": {"b": {"type": "string"}, "200": {"type": "integer"}}})
+
+    render_hook(item, "convert_json", %{"text" => json})
+
+    assert_reply(view, %{yaml: yaml})
+
+    assert yaml ==
+             "type: object\nproperties:\n  b:\n    type: string\n  '200':\n    type: integer\n"
+
+    render_hook(item, "convert_json", %{"text" => "{nope"})
+    assert_reply(view, %{error: _message})
   end
 
   test "creates a schema and takes its key", ctx do
@@ -144,7 +211,7 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     refute has_element?(view, "#p0-pipelines-schema-delete")
 
     change(view, %{
-      "schema" => %{"name" => "orders/Line", "body" => Jason.encode!(@order)},
+      "schema" => %{"name" => "orders/Line", "source" => Jason.encode!(@order)},
       "new_label" => %{"key" => "team", "value" => "orders"}
     })
 
@@ -155,6 +222,8 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
 
     assert {:ok, %Schema{} = created} = by_name(ctx, "orders/Line")
     assert created.body == @order
+    # JSON given as the text is kept as YAML.
+    refute String.starts_with?(created.source, "{")
     assert created.labels == %{"team" => "orders"}
     assert has_element?(view, "#workbench-tab-0-select", "orders/Line")
 
@@ -167,14 +236,14 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
   test "a refused save shows the error under its field", ctx do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, :new))
 
-    change(view, %{"schema" => %{"name" => "Broken", "body" => "{not json"}})
+    change(view, %{"schema" => %{"name" => "Broken", "source" => "type: [object\n"}})
     view |> element("#wb-schema-save") |> render_click()
 
-    assert has_element?(view, "#p0-pipelines-schema-form", "is not JSON")
+    assert has_element?(view, "#p0-pipelines-schema-body-block", "is not YAML")
     assert {:ok, nil} = by_name(ctx, "Broken")
 
     change(view, %{
-      "schema" => %{"name" => "Broken", "body" => Jason.encode!(%{"$ref" => "registry:Missing"})}
+      "schema" => %{"name" => "Broken", "source" => "$ref: registry:Missing\n"}
     })
 
     view |> element("#wb-schema-save") |> render_click()

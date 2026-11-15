@@ -3,9 +3,11 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
   An API definition as a Workbench tab (`Workbench.ApiDefinitionItem`): the
   drift report per operation (link kind, chain, facts, undocumented
   pipelines) and Create pipeline on a not-implemented operation; the
-  document edited and saved, a document that is not JSON refused under the
-  editor; Re-import showing the schemas no longer in the file; Settings
-  saved; and the APIs tab's Edit opening it.
+  document's YAML text edited and saved as written, a text that is not YAML
+  refused under the editor, pasted JSON turned into YAML, Download writing
+  YAML; Re-import showing the schemas no longer in the file and the parts
+  written without their comments; Settings saved; and the APIs tab's Edit
+  opening it.
 
   As in `workbench_schema_item_test.exs`, the hook's events are pushed with
   `render_hook/3`.
@@ -19,6 +21,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.WorkbenchLive
@@ -152,16 +155,41 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert has_element?(view, ~s(#{get}[data-operation="GET /orders/{id}"]))
     assert has_element?(view, "#{get}-kind", "One-to-one")
     assert has_element?(view, "#{get}-drift", "In step")
-    assert has_element?(view, "#{get}-pipeline-0", "Get order")
-    assert has_element?(view, "#{get}-facts tr[data-fact=path_params]", "Same")
-    assert has_element?(view, "#{get}-facts tr[data-fact=name]", "Same")
     refute has_element?(view, "#{get}-create-pipeline")
+
+    # Closed until opened: opened, it says the facts agree and shows them
+    # on request, a Same value once across both columns.
+    refute has_element?(view, "#{get}-details")
+    view |> element("#{get}-toggle") |> render_click()
+    assert has_element?(view, "#{get}-pipeline-0", "Get order")
+    refute has_element?(view, "#{get}-facts")
+    assert has_element?(view, "#{get}-details", "agree on every fact")
+
+    view |> element("#{get}-all-facts") |> render_click()
+    assert has_element?(view, "#{get}-facts tr[data-fact=path_params]", "Same")
+    assert has_element?(view, "#{get}-facts tr[data-fact=name] td[colspan='2']")
 
     post = "#p0-api-definition-op-#{@post}"
     assert has_element?(view, "#{post}-kind", "Not implemented")
     assert has_element?(view, "#{post}-drift", "Drift")
     assert has_element?(view, "#{post}-create-pipeline")
+    # Drifting, and still closed until opened.
+    refute has_element?(view, "#{post}-details")
+    view |> element("#{post}-toggle") |> render_click()
+    assert has_element?(view, "#{post}-details", "No pipeline answers it.")
 
+    # The filter keeps the drifting ones, its counts in its buttons.
+    assert has_element?(view, "#p0-api-definition-filter-drift", "Drift (1)")
+    view |> element("#p0-api-definition-filter-drift") |> render_click()
+    refute has_element?(view, get)
+    assert has_element?(view, post)
+    view |> element("#p0-api-definition-filter-all") |> render_click()
+    assert has_element?(view, get)
+
+    # The pipelines no operation reaches, folded with their count.
+    assert has_element?(view, "#p0-api-definition-undocumented-toggle", "(1)")
+    refute has_element?(view, "#p0-api-definition-undocumented-#{stray.id}")
+    view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
     assert has_element?(view, "#p0-api-definition-undocumented-#{stray.id}", "Stray")
 
     # A pipeline of a chain opens its editor.
@@ -193,42 +221,94 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert has_element?(view, "#p0-api-definition-op-#{@get}-kind", "One-to-one")
   end
 
-  test "edits and saves the document; text that is not JSON is refused", ctx do
+  test "edits and saves the document as YAML; text that is not YAML is refused", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     select_view(view, "document")
 
     assert has_element?(
              view,
-             "[data-schema-fill] #p0-api-definition-document-text[data-language=json][data-fill=true]"
+             "[data-schema-fill] #p0-api-definition-document-text" <>
+               "[data-language=yaml][data-paste-json=convert_json][data-fill=true]"
            )
 
+    refute has_element?(view, "#p0-api-definition-document-format")
+    assert has_element?(view, "#p0-api-definition-document-label", "OpenAPI document (YAML)")
+    assert has_element?(view, "#p0-api-definition-document-text", "openapi: 3.1.0")
+
     view
-    |> form("#p0-api-definition-document-form", %{"document" => "{not json"})
+    |> form("#p0-api-definition-document-form", %{"document" => "openapi: [3.1.0\n"})
     |> render_change()
+
+    assert_push_event(view, "lua_editor:diagnostics", %{
+      id: "p0-api-definition-document-text",
+      diagnostics: [%{severity: "error"}]
+    })
 
     assert has_element?(view, "#wb-api-definition-unsaved")
     view |> element("#wb-api-definition-save") |> render_click()
-    assert has_element?(view, "#p0-api-definition-document-form", "is not JSON")
+    assert has_element?(view, "#p0-api-definition-document-form", "is not YAML")
     assert reload(ctx, ctx.definition).revision == 1
 
-    document = %{
-      "openapi" => "3.1.0",
-      "info" => %{"title" => "Shop", "version" => "2"},
-      "paths" => Map.take(@paths, ["/orders"])
-    }
+    text = """
+    # The shop's API
+    openapi: 3.1.0
+    info:
+      title: Shop
+      version: "2" # bumped
+    paths:
+      /orders:
+        post:
+          operationId: createOrder
+          responses: {}
+    """
 
     view
-    |> form("#p0-api-definition-document-form", %{"document" => Jason.encode!(document)})
+    |> form("#p0-api-definition-document-form", %{"document" => text})
     |> render_change()
 
     view |> element("#wb-api-definition-save") |> render_click()
 
     saved = reload(ctx, ctx.definition)
-    assert saved.document == document
+    assert saved.source == text
+    assert saved.document["info"] == %{"title" => "Shop", "version" => "2"}
     assert saved.revision == 2
     refute has_element?(view, "#wb-api-definition-unsaved")
     select_view(view, "drift")
     assert has_element?(view, "#p0-api-definition-drift-summary", "1 operations")
+  end
+
+  test "pasted JSON comes back as YAML, keys in the JSON's order", ctx do
+    key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+    view = mount_workbench(ctx.conn, key)
+    select_view(view, "document")
+    # The hook pushes to the component its textarea is in.
+    item = with_target(view, "#" <> Workbench.item_dom_id(key))
+
+    json = ~s({"responses": {"404": {"description": "Gone"}, "200": {"description": "OK"}}})
+
+    render_hook(item, "convert_json", %{"text" => json})
+
+    assert_reply(view, %{yaml: yaml})
+    assert {first, _} = :binary.match(yaml, "404")
+    assert {second, _} = :binary.match(yaml, "200")
+    assert first < second
+  end
+
+  test "Download writes the document out as YAML", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "document")
+
+    view |> element("#p0-api-definition-download-button") |> render_click()
+
+    assert_push_event(view, "download", %{
+      filename: "shop.yaml",
+      content: content,
+      content_type: "application/yaml"
+    })
+
+    yaml = Base.decode64!(content)
+    assert yaml =~ "openapi: 3.1.0"
+    assert {:ok, %{"info" => %{"title" => "Shop"}}} = YamlElixir.read_from_string(yaml)
   end
 
   test "a save made elsewhere since the tab opened is refused", ctx do
@@ -270,6 +350,27 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert saved.name == "Shop API"
     assert saved.hosts == [@host, "*.shop.example.com"]
     assert saved.labels == %{"team" => "shop"}
+  end
+
+  test "saves the base path; one with a parameter is refused under its field", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "settings")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{base_path: "/v1/{version}"})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert has_element?(view, "#p0-api-definition-settings-form", "plain segments")
+    assert reload(ctx, ctx.definition).base_path == nil
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{base_path: "v1/"})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert reload(ctx, ctx.definition).base_path == "/v1"
+    assert has_element?(view, "#p0-api-definition-base-path-summary", "/v1")
   end
 
   test "Re-import replaces the document and lists the schemas no longer in the file", ctx do

@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
     end
 
     action :get_schema, :map do
-      description "Read one stored JSON Schema by name, with its body and what refers to it."
+      description "Read one stored JSON Schema by name: its YAML text (source), as written, and what refers to it."
 
       argument :name, :string,
         allow_nil?: false,
@@ -59,7 +59,7 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
             {:ok, schema} ->
               case UsedBy.of(tenant_id, schema.name) do
                 {:ok, uses} ->
-                  {:ok, schema |> summary(uses) |> Map.put(:body, schema.body)}
+                  {:ok, schema |> summary(uses) |> Map.put(:source, schema.source)}
 
                 {:error, error} ->
                   {:error, "Failed to read its uses: #{ErrorMessage.detailed(error)}"}
@@ -74,12 +74,13 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
 
     action :save_schema, :map do
       description """
-      Create a stored JSON Schema, or change the body or description of the
-      one with that name. The body is a JSON Schema in 2020-12 (give
-      "$schema") or draft 7 (no "$schema"); it may refer to other stored
-      schemas with {"$ref": "registry:<name>"}, itself included. A step
-      refers to it the same way, in a Validate JSON step's schema. A body
-      change makes a new revision; with release control on, live traffic
+      Create a stored JSON Schema, or change the text or description of the
+      one with that name. The source is the schema as YAML, kept as written,
+      comments included (JSON is kept as YAML): a JSON Schema in 2020-12
+      (give $schema) or draft 7 (no $schema). It may refer to other stored
+      schemas with $ref: registry:<name>, itself included. A step refers to
+      it the same way, in a Validate JSON step's schema. A change of the
+      text makes a new revision; with release control on, live traffic
       reads it only after a release.
       """
 
@@ -89,7 +90,10 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
         description "Letters, digits, _, . and -, with / between a namespace and a name (orders/Order); a name cannot be changed"
       end
 
-      argument :body, :map, description: "The JSON Schema; required for a new schema"
+      argument :source, :string,
+        constraints: [trim?: false],
+        description: "The JSON Schema as YAML (or JSON); required for a new schema"
+
       argument :description, :string, description: "A note for the tenant (up to 1000)"
 
       argument :labels, :map,
@@ -184,15 +188,15 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
     end
   end
 
-  defp create(_tenant_id, %{body: nil}, _opts), do: {:error, "A new schema needs a body"}
+  defp create(_tenant_id, %{source: nil}, _opts), do: {:error, "A new schema needs a source"}
 
-  defp create(_tenant_id, args, _opts) when not is_map_key(args, :body),
-    do: {:error, "A new schema needs a body"}
+  defp create(_tenant_id, args, _opts) when not is_map_key(args, :source),
+    do: {:error, "A new schema needs a source"}
 
   defp create(tenant_id, args, opts) do
     attrs =
       args
-      |> Map.take([:name, :body, :description, :labels])
+      |> Map.take([:name, :source, :description, :labels])
       |> Map.reject(fn {key, value} -> key == :labels and is_nil(value) end)
       |> Map.put(:tenant_id, tenant_id)
 
@@ -209,8 +213,8 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
   defp update(schema, args, opts) do
     attrs =
       args
-      |> Map.take([:body, :description, :labels])
-      |> Map.reject(fn {key, value} -> key in [:body, :labels] and is_nil(value) end)
+      |> Map.take([:source, :description, :labels])
+      |> Map.reject(fn {key, value} -> key in [:source, :labels] and is_nil(value) end)
 
     case Schema.update(schema, attrs, opts) do
       {:ok, schema} ->

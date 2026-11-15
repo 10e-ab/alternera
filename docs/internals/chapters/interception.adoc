@@ -6358,11 +6358,20 @@ request head is visible, so the token cannot affect that decision.
 `pipeline_schemas`): `name`, unique in the tenant, of segments of letters,
 digits, `_`, `.` and `-` joined by `/` for a namespace (`orders/Order`,
 `SchemaRegistry.Closure.valid_name?/1`), `description`, `format`
-(`json_schema` alone), `body` and `revision`. `revision` starts at one past
+(`json_schema` alone), `source`, `body` and `revision`. `source` is the
+schema as the user wrote it, in YAML, comments and key order kept, and
+`body` the map read from it: `Pipelines.YamlSource.Change` reads a save's
+`source` (`YamlSource.read/1`, YAML, or JSON turned into YAML with its key
+order through `Jason`'s ordered objects; at most 524,288 bytes) and sets
+`body` from it, refusing a text that does not read under `source`, and a
+save that gives only `body` writes `source` from it
+(`YamlSource.write/1`: the keys that shape a schema first, names
+alphabetically). Everything that validates reads `body`. `revision` starts at one past
 the highest any earlier schema of that name reached
 (`SchemaRegistry.first_revision/2`, read from the versions), so a name
 deleted and created again never repeats a revision, and goes up by one on a
-save that changes the body. The update reads the row again under a lock
+save that changes the source or the body (`LockedSave` with
+`versioned: [:body, :source]`), a comment included. The update reads the row again under a lock
 (`SchemaRegistry.LockedSave`, a `before_action` inside the transaction)
 and takes the next revision from it, not from the copy the caller read,
 so two saves from the same read never share a revision; an editor names
@@ -6467,9 +6476,14 @@ holds a delete as a step's does.
 `Pipelines.ApiDefinition` (table `api_definitions`) is an OpenAPI 3.1
 document a tenant keeps for an API it runs through the proxy: `name` and
 `namespace` (each unique in the tenant, the namespace a registry name),
-`description`, `labels`, the hosts it covers and the `document`. Nothing
+`description`, `labels`, the hosts it covers, `source` (the document in
+YAML as the user wrote it, at most 4,194,304 bytes) and `document`, the
+map read from it, as a schema's `body` is (`YamlSource.Change`). Nothing
 on the request path reads it: it is compared with the pipelines, never
-applied to them. The hosts are either a reverse site's
+applied to them. `base_path` (nil, or `/` and literal segments, no
+`{parameter}` or query; `ApiDefinitions.BasePath.normalize/1` on every
+save) is OpenAPI's `servers[].url` path: the document's paths are
+written after it. The hosts are either a reverse site's
 (`reverse_site_id`, the site's hostnames as they are now,
 `SiteUpstream.site_hostnames/3`, nilified when the site is deleted) or a
 list of exact hosts and `*.suffix` patterns, at most 50, never both
@@ -6483,19 +6497,43 @@ YAML, at most 4,194,304 bytes), converts 3.0 to 3.1 in its schema objects
 (`nullable`, boolean `exclusiveMinimum`/`exclusiveMaximum`, `example`;
 `ApiDefinitions.OpenApi.to_31/1`) and moves `components.schemas` into the
 registry under the namespace, rewriting `#/components/schemas/X` to
-`registry:<namespace>/X` (`OpenApi.split/2`). In one transaction it
-creates or updates each schema whose body differs, lending the batch's
-bodies to the save check (`lent_schemas` in the changeset context,
-read by `SchemaRegistry.Validate`) so schemas that refer to each other
-save in any order, then creates the definition or replaces its document.
-A re-import never deletes: a schema under the namespace that the file no
-longer has is kept and returned as `dropped`. `OpenApi.merge/3` writes
-the stored document out whole again, the referenced schemas back under
-`components.schemas`. `SchemaRegistry.UsedBy` counts a definition's
+`registry:<namespace>/X` (`OpenApi.split/2`). A new definition with no
+base path given takes the one its `servers` agree on
+(`BasePath.from_servers/1`: one path for every URL, none with a
+variable in its path, one in the host does not count), and so does a
+re-import into a definition without one; a re-import keeps a base path
+the definition has. The same split is made on
+the text (`ApiDefinitions.SourceText.split/3`, the file as YAML first):
+the `components.schemas` block is cut out by indentation, each schema's
+lines, with the comment lines right above its name, unindented into its
+`source`, the rest the definition's, `$ref` values rewritten in place
+and a 3.0 file's `openapi:` line set to 3.1.0. Each text is read back and
+compared with the map the split gave; one that differs (an anchor shared
+between schemas, a schema in flow style, a schema the 3.0 conversion
+changed) is written from its map instead and returned in `rewritten`. In
+one transaction it creates or updates each schema whose source or body
+differs, lending the batch's bodies to the save check (`lent_schemas` in
+the changeset context, read by `SchemaRegistry.Validate`) so schemas that
+refer to each other save in any order, then creates the definition or
+replaces its source. A re-import never deletes: a schema under the
+namespace that the file no longer has is kept and returned as `dropped`.
+`OpenApi.merge/3` writes the stored document out whole again, the
+referenced schemas back under `components.schemas`;
+`ApiDefinitions.whole_source/1` does it on the text
+(`SourceText.merge/4`, every schema's `source` from
+`SchemaRegistry.newest_sources/1`): the texts go under the document's
+`components:` (or a new one at its end), indented by the document's own
+step, their `registry:` references rewritten to components, and a result
+that does not read back as `merge/3`'s map is written from that map.
+Its servers then say the base path (`SourceText.put_servers/3`): a
+document whose `servers` give the same one (`from_servers/1`, nil for
+none) keeps them as written, any other loses its top-level `servers`
+block and, with a base path, gets `servers: [{url: base_path}]` after
+its `info` block. `SchemaRegistry.UsedBy` counts a definition's
 reference as a use (kind `:definition`), so it holds a schema's delete.
 
 A save is locked as a schema's is (`LockedSave` with
-`versioned: [:document, :hosts, :reverse_site_id, :namespace]`): one of
+`versioned: [:source, :document, :hosts, :reverse_site_id, :base_path, :namespace]`): one of
 those changing counts a revision, a name, description or label change
 keeps it, and `expected_updated_at` refuses a stale editor's save. Every
 save and the delete are kept in `api_definitions_versions` (snapshots),
@@ -6517,8 +6555,9 @@ pipelines) or `:live` (the pinned revision and `Releases.served(tenant,
 references followed), `ApiDefinitions.Links.link/5` runs
 `Matcher.matches?/2` over the pipelines in evaluation order on a made-up
 request: the definition's first exact host (else a name under its first
-suffix, `SiteUpstream.probe_host/1`), the method, the path with each
-`{name}` as `sample`, no headers, query or body, from `127.0.0.1`. The
+suffix, `SiteUpstream.probe_host/1`), the method, the base path joined
+before the operation's path (`BasePath.join/2`) with each `{name}` as
+`sample`, no headers, query or body, from `127.0.0.1`. The
 chain is every pipeline that matches, up to the first whose pivot is not
 a Continue; its last is the endpoint. The link is `:one_to_one` when the
 endpoint has one method condition naming that method, a `template` path
@@ -6535,12 +6574,17 @@ summary (only when the definition states them) and the scopes, each
 `:same`, `:differs`, `:definition_only` or `:pipeline_only`, schemas
 equal as JSON (a `registry:` reference is compared as written).
 `undocumented` lists the pipelines under the hosts (`Drift.under?/2`, not
-private) that no chain reaches. `ApiDefinitions.Generate.document/4`
-writes a document the other way, an operation per method of every
-pipeline with a method condition and a template, its facts from that
-operation's endpoint. `ApiDefinitions.PipelineSeed` builds the unsaved
+private) and under the base path (`BasePath.under?/2`, from the path facts
+`Matching.Heads` takes from the conditions: none, a prefix on either side
+of the base path, an exact path under it) that no chain reaches.
+`ApiDefinitions.Generate.document/5` writes a document the other way, an
+operation per method of every pipeline with a method condition and a
+template under the base path, the base path stripped from the template
+(`BasePath.strip/2`; a template outside it is skipped with the reason),
+its facts from that operation's endpoint. `ApiDefinitions.PipelineSeed` builds the unsaved
 pipeline the editor opens for a not-implemented operation
-(`from_operation`): the host, method and template conditions, the
+(`from_operation`): the host, method and template conditions (the base
+path joined before the operation's path), the
 `operationId` as its name and the default Implementation for where the
 host comes in.
 

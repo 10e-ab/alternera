@@ -18,6 +18,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry
@@ -108,6 +110,40 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
         end
 
       reach(more ++ rest, lookup, MapSet.put(seen, name))
+    end
+  end
+
+  @doc false
+  # A save's change: the base path stored as `BasePath.normalize/1` gives it.
+  def normalize_base_path(changeset, _context) do
+    if Ash.Changeset.changing_attribute?(changeset, :base_path) do
+      Ash.Changeset.force_change_attribute(
+        changeset,
+        :base_path,
+        BasePath.normalize(Ash.Changeset.get_attribute(changeset, :base_path))
+      )
+    else
+      changeset
+    end
+  end
+
+  # ---- Writing out -------------------------------------------------------------
+
+  @doc """
+  The definition's text written out whole: its YAML with the text of every
+  registry schema it reaches, as it is now, under `components.schemas`
+  (`SourceText.merge/4`), and its base path as `servers` when the document
+  names none (`SourceText.put_servers/3`). `{:ok, {text, missing}}`,
+  `missing` the names not found (left as `registry:` references); `:error`
+  when the schemas could not be read (logged).
+  """
+  @spec whole_source(ApiDefinition.t()) :: {:ok, {String.t(), [String.t()]}} | :error
+  def whole_source(definition) do
+    with {:ok, schemas} <- SchemaRegistry.newest_sources(definition.tenant_id) do
+      {text, missing} =
+        SourceText.merge(definition.source, definition.document, definition.namespace, schemas)
+
+      {:ok, {SourceText.put_servers(text, definition.document, definition.base_path), missing}}
     end
   end
 

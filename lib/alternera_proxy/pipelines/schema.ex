@@ -9,7 +9,12 @@ defmodule AlterneraProxy.Pipelines.Schema do
   with another's. `format` is `:json_schema` alone today; it is there so
   another format can come without reshaping the rows.
 
-  `revision` counts the saves that changed the body, from 1. Every save is
+  `source` is the schema as the user wrote it, in YAML (`YamlSource`): its
+  comments and key order are kept, and `body`, the map every validator
+  reads, is read from it at every save. A save that gives only `body`
+  writes the source from it.
+
+  `revision` counts the saves that changed the source or the body, from 1. Every save is
   kept as a version (`Schema.Version`, a snapshot with who made it), and a
   pipeline release records the revision of each schema its pipelines
   reach, so live traffic under release control keeps the body it was
@@ -32,8 +37,10 @@ defmodule AlterneraProxy.Pipelines.Schema do
     extensions: [AshPaperTrail.Resource]
 
   alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.YamlSource
 
   @max_body_bytes 262_144
+  @max_source_bytes 2 * @max_body_bytes
 
   @doc "The largest body, in bytes as JSON."
   @spec max_body_bytes() :: pos_integer()
@@ -99,7 +106,8 @@ defmodule AlterneraProxy.Pipelines.Schema do
 
     create :create do
       primary? true
-      accept [:tenant_id, :name, :description, :format, :body, :labels]
+      accept [:tenant_id, :name, :description, :format, :source, :body, :labels]
+      change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
       validate {SchemaRegistry.Validate, []}, before_action?: true
       change before_action(&__MODULE__.first_revision/2)
       change after_transaction(&__MODULE__.saved/3)
@@ -108,7 +116,7 @@ defmodule AlterneraProxy.Pipelines.Schema do
     update :update do
       primary? true
       require_atomic? false
-      accept [:description, :body, :labels]
+      accept [:description, :source, :body, :labels]
 
       argument :expected_updated_at, :utc_datetime_usec do
         allow_nil? true
@@ -117,8 +125,9 @@ defmodule AlterneraProxy.Pipelines.Schema do
                       "the schema was saved since."
       end
 
+      change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
       validate {SchemaRegistry.Validate, []}, before_action?: true
-      change SchemaRegistry.LockedSave
+      change {SchemaRegistry.LockedSave, versioned: [:body, :source]}
       change after_transaction(&__MODULE__.saved/3)
     end
 
@@ -203,17 +212,26 @@ defmodule AlterneraProxy.Pipelines.Schema do
       description "json_schema: a JSON Schema in 2020-12 (the default) or draft 7, by its $schema."
     end
 
+    attribute :source, :string do
+      allow_nil? false
+      public? true
+      constraints trim?: false, allow_empty?: false
+
+      description "The schema as YAML, as written (comments and key order kept), at most " <>
+                    "#{@max_source_bytes} bytes; JSON given here is kept as YAML."
+    end
+
     attribute :body, :map do
       allow_nil? false
       public? true
-      description "The schema, at most #{@max_body_bytes} bytes as JSON."
+      description "The schema read from source, at most #{@max_body_bytes} bytes as JSON."
     end
 
     attribute :revision, :integer do
       allow_nil? false
       default 1
       public? true
-      description "Counts the saves that changed the body, from 1."
+      description "Counts the saves that changed the text, a comment included, from 1."
     end
 
     timestamps()

@@ -38,6 +38,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VariableManifest
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.ManifestVariables
@@ -1596,9 +1597,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {pipelines, pipeline_errors} = documents(pipelines, "pipeline")
     {recipes, recipe_errors} = archive |> Map.get(:recipes, []) |> documents("recipe")
     {schemas, schema_errors} = archive |> Map.get(:schemas, []) |> documents("schema")
+    schemas = Enum.map(schemas, &read_source(&1, "body"))
 
     {api_definitions, definition_errors} =
       archive |> Map.get(:api_definitions, []) |> documents("API definition")
+
+    api_definitions = Enum.map(api_definitions, &read_source(&1, "document"))
 
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
@@ -1647,6 +1651,18 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp documents(entries, kind), do: {[], [malformed_error("#{kind} list", entries)]}
+
+  # A schema's or definition's text (`source`, format 14) read into the map
+  # beside it (`body`, `document`), which the checks and the lent schemas
+  # read; a text that does not read leaves `source_error` for them.
+  defp read_source(%{"source" => source} = data, field) when is_binary(source) do
+    case YamlSource.read(source) do
+      {:ok, value, yaml} -> data |> Map.put(field, value) |> Map.put("source", yaml)
+      {:error, message} -> data |> Map.delete(field) |> Map.put("source_error", message)
+    end
+  end
+
+  defp read_source(data, _field), do: data
 
   defp settings_document(nil), do: {nil, []}
   defp settings_document(settings) when is_map(settings), do: {settings, []}
@@ -2810,6 +2826,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # when the file has them, so a file without keeps the labels here.
   defp schema_attrs(data) do
     attrs = %{name: data["name"], description: data["description"], body: data["body"]}
+    attrs = if is_binary(data["source"]), do: Map.put(attrs, :source, data["source"]), else: attrs
     if is_map(data["labels"]), do: Map.put(attrs, :labels, data["labels"]), else: attrs
   end
 
@@ -2836,8 +2853,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
       data["format"] not in [nil, "json_schema"] ->
         "Schema #{data["name"]}: unknown format #{inspect(data["format"])}"
 
+      is_binary(data["source_error"]) ->
+        "Schema #{data["name"]}: the source #{data["source_error"]}"
+
       not is_map(data["body"]) ->
-        "Schema #{data["name"]}: the body must be a JSON object"
+        "Schema #{data["name"]}: the source must be a JSON Schema as YAML"
 
       data["labels"] != nil and not is_map(data["labels"]) ->
         "Schema #{data["name"]}: the labels must be an object of key to value"
@@ -2863,6 +2883,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
       if comparable(data["body"]) == comparable(existing.body),
         do: acc,
         else: Map.put(acc, "body", %{from: existing.body, to: data["body"]})
+    end)
+    |> then(fn acc ->
+      if is_binary(data["source"]) and data["source"] != existing.source,
+        do: Map.put(acc, "source", %{from: existing.source, to: data["source"]}),
+        else: acc
     end)
   end
 
@@ -3096,7 +3121,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp import_schema({data, existing}, tenant_id, actor, acc) do
     existing
     |> Schema.update(
-      Map.take(schema_attrs(data), [:description, :body, :labels]),
+      Map.take(schema_attrs(data), [:description, :source, :body, :labels]),
       build_ash_opts(tenant_id, actor)
     )
     |> count_schema_write(:updated, data, acc)

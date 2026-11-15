@@ -86,6 +86,28 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
     end
   end
 
+  @doc """
+  Every schema of the tenant as it is now, by name: its body and its text
+  (`Schema.source`), for writing a document out with its schemas
+  (`ApiDefinitions.SourceText.merge/4`). A failed read is logged.
+  """
+  @spec newest_sources(String.t()) ::
+          {:ok, %{String.t() => %{body: map(), source: String.t()}}} | :error
+  def newest_sources(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT name, body, source FROM pipeline_schemas WHERE tenant_id = $1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, Map.new(rows, fn [name, body, source] -> {name, %{body: body, source: source}} end)}
+
+      {:error, error} ->
+        Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
+        :error
+    end
+  end
+
   defp newest_bodies(tenant_id) do
     case SQL.query(
            Repo,
@@ -212,24 +234,38 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
   the schema is deleted): `{:ok, body}` or `:error`.
   """
   @spec revision_body(String.t(), String.t(), pos_integer()) :: {:ok, map()} | :error
-  def revision_body(tenant_id, name, revision) do
+  def revision_body(tenant_id, name, revision),
+    do: revision_field(tenant_id, name, revision, "body")
+
+  @doc """
+  The text (`Schema.source`) `name` had at `revision`, as `revision_body/3`
+  reads its body: `{:ok, source}` or `:error`.
+  """
+  @spec revision_source(String.t(), String.t(), pos_integer()) :: {:ok, String.t()} | :error
+  def revision_source(tenant_id, name, revision),
+    do: revision_field(tenant_id, name, revision, "source")
+
+  defp revision_field(tenant_id, name, revision, field) do
     case SQL.query(
            Repo,
            """
-           SELECT changes -> 'body' FROM pipeline_schemas_versions
+           SELECT changes -> $4 FROM pipeline_schemas_versions
            WHERE tenant_id = $1 AND changes ->> 'name' = $2
              AND (changes ->> 'revision')::bigint = $3
              AND version_action_type <> 'destroy'
            ORDER BY version_inserted_at DESC
            LIMIT 1
            """,
-           [Ecto.UUID.dump!(tenant_id), name, revision]
+           [Ecto.UUID.dump!(tenant_id), name, revision, field]
          ) do
-      {:ok, %{rows: [[%{} = body]]}} ->
-        {:ok, body}
+      {:ok, %{rows: [[value]]}} when is_map(value) or is_binary(value) ->
+        {:ok, value}
 
       {:ok, %{rows: _none}} ->
-        Logger.error("No revision #{revision} of schema #{name} of tenant #{tenant_id}")
+        Logger.error(
+          "No #{field} at revision #{revision} of schema #{name} of tenant #{tenant_id}"
+        )
+
         :error
 
       {:error, error} ->

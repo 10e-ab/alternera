@@ -4,13 +4,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
   through the proxy, the hosts it covers and the namespace its schemas live
   under in the registry (`Pipelines.Schema`). A pipeline is under a
   definition when its `host_pattern` matches one of the definition's hosts
-  (`ApiDefinitions.hosts/2`, `ApiDefinitions.Drift.under?/2`); the definition and those pipelines are compared
-  in a drift report (`ApiDefinitions.Drift`), never synced.
+  (`ApiDefinitions.hosts/2`, `ApiDefinitions.Drift.under?/2`) and, with a
+  `base_path`, its path conditions can match a path under it
+  (`ApiDefinitions.BasePath`); the definition and those pipelines are
+  compared in a drift report (`ApiDefinitions.Drift`), never synced.
+
+  `base_path` is OpenAPI's `servers[].url` path: the document's paths are
+  written after it, so `/orders` under `/v1` is the request path
+  `/v1/orders`.
 
   The hosts are either a reverse site's (`reverse_site_id`, followed as the
   site's hostnames change) or a typed list (`hosts`, each an exact host or
   `*.suffix`, as a pipeline's host pattern takes); one of the two, not
   both. A site deleted since leaves the definition with no hosts.
+
+  `source` is the document as the user wrote it, in YAML
+  (`Pipelines.YamlSource`): its comments and key order are kept, and
+  `document`, the map the drift report and the generator read, is read from
+  it at every save. A save that gives only `document` writes the source
+  from it.
 
   The document is stored with its schemas in the registry: an import puts
   `components.schemas` there under `namespace` and rewrites
@@ -20,7 +32,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
   back into components.
 
   `revision` counts the saves that changed what the definition says (the
-  document, its hosts or its namespace), from 1; a change of name,
+  document, its hosts, its base path or its namespace), from 1; a change of name,
   description or labels keeps it. Every save is a version (a snapshot with
   who made it), and each records the revision of every registry schema its
   document reaches (`schema_revisions`), so an old revision reads back with
@@ -43,10 +55,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.SchemaRegistry.LockedSave
+  alias AlterneraProxy.Pipelines.YamlSource
 
   @max_document_bytes 2_097_152
+  @max_source_bytes 2 * @max_document_bytes
   @max_hosts 50
-  @versioned_attributes [:document, :hosts, :reverse_site_id, :namespace]
+  @versioned_attributes [:source, :document, :hosts, :reverse_site_id, :base_path, :namespace]
 
   @doc "The largest document, in bytes as JSON."
   @spec max_document_bytes() :: pos_integer()
@@ -130,9 +144,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
         :namespace,
         :hosts,
         :reverse_site_id,
+        :base_path,
+        :source,
         :document
       ]
 
+      change &ApiDefinitions.normalize_base_path/2
+      change {YamlSource.Change, value: :document, max_bytes: @max_source_bytes}
       validate {ApiDefinitions.Validate, []}, before_action?: true
       change before_action(&ApiDefinitions.record_schema_revisions/2)
       change after_transaction(&__MODULE__.saved/3)
@@ -142,7 +160,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       primary? true
       require_atomic? false
 
-      accept [:name, :description, :labels, :namespace, :hosts, :reverse_site_id, :document]
+      accept [
+        :name,
+        :description,
+        :labels,
+        :namespace,
+        :hosts,
+        :reverse_site_id,
+        :base_path,
+        :source,
+        :document
+      ]
 
       argument :expected_updated_at, :utc_datetime_usec do
         allow_nil? true
@@ -151,6 +179,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
                       "if the definition was saved since."
       end
 
+      change &ApiDefinitions.normalize_base_path/2
+      change {YamlSource.Change, value: :document, max_bytes: @max_source_bytes}
       validate {ApiDefinitions.Validate, []}, before_action?: true
       change {LockedSave, versioned: @versioned_attributes, noun: "API definition"}
       change before_action(&ApiDefinitions.record_schema_revisions/2)
@@ -243,6 +273,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
                     "reverse site; at most #{@max_hosts}."
     end
 
+    attribute :base_path, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 500
+
+      description "The path the document's paths are written after, as OpenAPI's servers " <>
+                    "url (/v1: the document's /orders is the request path /v1/orders); none " <>
+                    "when its paths are the request paths."
+    end
+
+    attribute :source, :string do
+      allow_nil? false
+      public? true
+      constraints trim?: false, allow_empty?: false
+
+      description "The OpenAPI document as YAML, as written (comments and key order kept), " <>
+                    "at most #{@max_source_bytes} bytes; JSON given here is kept as YAML."
+    end
+
     attribute :document, :map do
       allow_nil? false
       public? true
@@ -264,7 +313,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       allow_nil? false
       default 1
       public? true
-      description "Counts the saves that changed the document, the hosts or the namespace."
+
+      description "Counts the saves that changed the text (a comment included), the hosts, " <>
+                    "the reverse site, the base path or the namespace."
     end
 
     timestamps()

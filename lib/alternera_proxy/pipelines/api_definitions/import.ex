@@ -6,15 +6,22 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   The file is read (`OpenApi.parse/1`), converted to 3.1 (`OpenApi.to_31/1`)
   and split (`OpenApi.split/2`): its `components.schemas` become registry
   schemas under the definition's namespace and its references point at
-  them. In one transaction, as the importing user:
+  them. The split is made on the text too (`SourceText.split/3`), so each
+  schema and the document are saved as their part of the file, comments
+  and key order kept; a part whose text could not be cut as it was (an
+  anchor shared between schemas, flow style, a 3.0 schema converted) is
+  written from its map, and named in the result's `rewritten`. In one
+  transaction, as the importing user:
 
-    * each schema of the file is created, or updated when its body differs
-      from the stored one (a new revision); one whose body is the same is
+    * each schema of the file is created, or updated when its text differs
+      from the stored one (a new revision); one whose text is the same is
       left alone. The batch lends its bodies to the save check
       (`lent_schemas`), so schemas that refer to each other, in a cycle
       too, save in any order;
     * the definition is created, or its document replaced (a new revision
-      when it changed).
+      when it changed). A new one given no base path takes the path the
+      file's `servers` agree on (`BasePath.from_servers/1`); a re-import
+      keeps the definition's.
 
   Anything refused rolls all of it back. A schema under the namespace that
   the file no longer has is kept, and named in the result's `dropped`, for
@@ -29,7 +36,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
+  alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Repo
@@ -46,7 +55,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
           created: [String.t()],
           updated: [String.t()],
           unchanged: [String.t()],
-          dropped: [String.t()]
+          dropped: [String.t()],
+          rewritten: [String.t()]
         }
 
   @doc "The largest file read, in bytes."
@@ -68,7 +78,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
          {:ok, namespace} <- given_namespace(namespace),
          {document, schemas} = parsed |> OpenApi.to_31() |> OpenApi.split(namespace),
          :ok <- schema_names(schemas) do
-      transaction(tenant_id, actor, target, document, schemas, version)
+      texts = SourceText.split(text, namespace, {document, schemas})
+      target = base_path_from_servers(target, parsed)
+      transaction(tenant_id, actor, target, texts, schemas, version)
     end
   end
 
@@ -96,7 +108,31 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
     end
   end
 
+  # A definition with no base path, new and given none or re-imported
+  # without one, takes the one the file's `servers` agree on
+  # (`BasePath.from_servers/1`). A re-import keeps a base path the
+  # definition has: Download writes it as the file's servers.
+  defp base_path_from_servers({:new, attrs}, parsed) do
+    if BasePath.normalize(attrs[:base_path] || attrs["base_path"]) do
+      {:new, attrs}
+    else
+      {:new,
+       attrs |> Map.delete("base_path") |> Map.put(:base_path, BasePath.from_servers(parsed))}
+    end
+  end
+
+  defp base_path_from_servers({:existing, %{base_path: nil} = definition}, parsed) do
+    case BasePath.from_servers(parsed) do
+      nil -> {:existing, definition, %{}}
+      base_path -> {:existing, definition, %{base_path: base_path}}
+    end
+  end
+
+  defp base_path_from_servers({:existing, definition}, _parsed),
+    do: {:existing, definition, %{}}
+
   defp namespace({:existing, definition}), do: definition.namespace
+  defp namespace({:existing, definition, _attrs}), do: definition.namespace
   defp namespace({:new, attrs}), do: attrs[:namespace] || attrs["namespace"]
 
   defp given_namespace(namespace) do
@@ -120,16 +156,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
     end
   end
 
-  defp transaction(tenant_id, actor, target, document, schemas, version) do
+  defp transaction(tenant_id, actor, target, texts, schemas, version) do
     opts = [actor: actor, tenant: tenant_id]
 
     Repo.transaction(fn ->
       with {:ok, stored} <- stored_schemas(tenant_id, namespace(target), opts),
-           {:ok, written} <- write_schemas(tenant_id, schemas, stored, opts),
-           {:ok, definition} <- write_definition(tenant_id, target, document, opts) do
+           {:ok, written} <- write_schemas(tenant_id, schemas, texts.schemas, stored, opts),
+           {:ok, definition} <- write_definition(tenant_id, target, texts.document, opts) do
         Map.merge(written, %{
           definition: definition,
           version: version,
+          rewritten: texts.rewritten,
           dropped: stored |> Map.keys() |> Enum.reject(&Map.has_key?(schemas, &1)) |> Enum.sort()
         })
       else
@@ -174,14 +211,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
     end
   end
 
-  defp write_schemas(tenant_id, schemas, stored, opts) do
+  defp write_schemas(tenant_id, schemas, sources, stored, opts) do
     opts = Keyword.put(opts, :context, %{lent_schemas: schemas})
     acc = %{created: [], updated: [], unchanged: []}
 
     schemas
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.reduce_while({:ok, acc}, fn {name, body}, {:ok, acc} ->
-      case write_schema(tenant_id, name, body, Map.get(stored, name), opts) do
+      source = Map.fetch!(sources, name)
+
+      case write_schema(tenant_id, name, {body, source}, Map.get(stored, name), opts) do
         {:ok, kind} -> {:cont, {:ok, Map.update!(acc, kind, &[name | &1])}}
         {:error, message} -> {:halt, {:error, [message]}}
       end
@@ -192,17 +231,24 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
     end
   end
 
-  defp write_schema(tenant_id, name, body, nil, opts) do
-    %{tenant_id: tenant_id, name: name, body: body}
+  defp write_schema(tenant_id, name, {_body, source}, nil, opts) do
+    %{tenant_id: tenant_id, name: name, source: source}
     |> Schema.create(opts)
     |> written(name, :created)
   end
 
-  defp write_schema(_tenant_id, _name, body, %Schema{body: body}, _opts), do: {:ok, :unchanged}
+  defp write_schema(
+         _tenant_id,
+         _name,
+         {body, source},
+         %Schema{body: body, source: source},
+         _opts
+       ),
+       do: {:ok, :unchanged}
 
-  defp write_schema(_tenant_id, name, body, schema, opts) do
+  defp write_schema(_tenant_id, name, {_body, source}, schema, opts) do
     schema
-    |> Schema.update(%{body: body}, opts)
+    |> Schema.update(%{source: source}, opts)
     |> written(name, :updated)
   end
 
@@ -211,17 +257,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   defp written({:error, error}, name, _kind),
     do: {:error, "Schema #{name}: #{error_text(error)}"}
 
-  defp write_definition(tenant_id, {:new, attrs}, document, opts) do
+  defp write_definition(tenant_id, {:new, attrs}, source, opts) do
     attrs
     |> Map.new(fn {key, value} -> {to_string(key), value} end)
-    |> Map.merge(%{"tenant_id" => tenant_id, "document" => document})
+    |> Map.merge(%{"tenant_id" => tenant_id, "source" => source})
     |> ApiDefinition.create(opts)
     |> definition_written()
   end
 
-  defp write_definition(_tenant_id, {:existing, definition}, document, opts) do
+  defp write_definition(_tenant_id, {:existing, definition, attrs}, source, opts) do
     definition
-    |> ApiDefinition.update(%{document: document}, opts)
+    |> ApiDefinition.update(Map.put(attrs, :source, source), opts)
     |> definition_written()
   end
 
