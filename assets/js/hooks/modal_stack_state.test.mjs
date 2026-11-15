@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as S from "./modal_stack_state.js";
 
-const A = { key: "pipeline:1", title: "Edit · one", url: "/pipelines/1/edit?return_to=%2Fpipelines" };
-const B = { key: "pipeline:2", title: "Edit · two", url: "/pipelines/2/edit?return_to=%2Fpipelines%2F1%2Fedit" };
+const A = { key: "test:1", title: "Edit · one", url: "/tests/1/edit?return_to=%2Ftests" };
+const B = { key: "test:2", title: "Edit · two", url: "/tests/2/edit?return_to=%2Ftests%2F1%2Fedit" };
 const C = { key: "executions:x", title: "Executions · x", url: "/monitor?pipeline_executions=x" };
 
 const keys = (s) => s.entries.map((e) => e.key);
@@ -32,9 +32,9 @@ test("pushing a modal already in the stack moves it to the top", () => {
   let s = S.start("/p", A);
   s = S.push(s, B);
   s = S.markPush(s, B.key, 10);
-  s = S.mounted(s, { ...A, url: "/pipelines/1/edit?x=1" }, "/p", 20);
+  s = S.mounted(s, { ...A, url: "/tests/1/edit?x=1" }, "/p", 20);
   assert.deepEqual(keys(s), [B.key, A.key]);
-  assert.equal(s.entries[1].url, "/pipelines/1/edit?x=1");
+  assert.equal(s.entries[1].url, "/tests/1/edit?x=1");
 });
 
 test("switching to an entry keeps the order and marks it current", () => {
@@ -216,16 +216,16 @@ test("normalize keeps an entry's size", () => {
 });
 
 test("servedBy matches a URL's path against the LiveView's route patterns", () => {
-  const routes = "/pipelines /pipelines/new /pipelines/:id/edit";
-  assert.equal(S.servedBy(routes, "/pipelines/2/edit?return_to=%2Fpipelines%2F1%2Fedit"), true);
-  assert.equal(S.servedBy(routes, "/pipelines?pipelines_view=table"), true);
-  assert.equal(S.servedBy(routes, "/pipelines/new"), true);
-  assert.equal(S.servedBy(routes, "/pipelines/2"), false);
-  assert.equal(S.servedBy(routes, "/pipelines//edit"), false);
-  assert.equal(S.servedBy(routes, "/pipelines-old"), false);
+  const routes = "/tests /tests/new /tests/:id/edit";
+  assert.equal(S.servedBy(routes, "/tests/2/edit?return_to=%2Ftests%2F1%2Fedit"), true);
+  assert.equal(S.servedBy(routes, "/tests?tests_tab=executions"), true);
+  assert.equal(S.servedBy(routes, "/tests/new"), true);
+  assert.equal(S.servedBy(routes, "/tests/2"), false);
+  assert.equal(S.servedBy(routes, "/tests//edit"), false);
+  assert.equal(S.servedBy(routes, "/tests-old"), false);
   assert.equal(S.servedBy(routes, "/monitor?pipeline_executions=x"), false);
-  assert.equal(S.servedBy(routes, "http://localhost/pipelines/2/edit"), true);
-  assert.equal(S.servedBy(routes, "https://elsewhere.example/pipelines/2/edit"), false);
+  assert.equal(S.servedBy(routes, "http://localhost/tests/2/edit"), true);
+  assert.equal(S.servedBy(routes, "https://elsewhere.example/tests/2/edit"), false);
   assert.equal(S.servedBy("", "/pipelines"), false);
   assert.equal(S.servedBy(undefined, "/pipelines"), false);
   assert.equal(S.servedBy(routes, ""), false);
