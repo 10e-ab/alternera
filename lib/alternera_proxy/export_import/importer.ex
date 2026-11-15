@@ -46,6 +46,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.Testing.Validations.StatusCode
+  alias AlterneraProxy.YamlValues
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
 
@@ -1562,7 +1563,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp parse_input(data) when is_binary(data) do
-    case YamlElixir.read_from_string(data) do
+    case YamlValues.parse(data) do
       {:ok, parsed} ->
         {:ok, parsed |> normalize_single() |> check_documents()}
 

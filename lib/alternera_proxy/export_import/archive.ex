@@ -12,6 +12,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
   alias AlterneraProxy.ExportImport.{Exporter, Format}
   alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxy.YamlValues
 
   Record.defrecordp(:zip_file, Record.extract(:zip_file, from_lib: "stdlib/include/zip.hrl"))
   Record.defrecordp(:file_info, Record.extract(:file_info, from_lib: "kernel/include/file.hrl"))
@@ -493,7 +494,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   end
 
   defp parse_yaml_into(content, acc, key) do
-    case YamlElixir.read_from_string(content) do
+    case YamlValues.parse(content) do
       {:ok, parsed} ->
         Map.put(acc, key, parsed)
 
@@ -504,7 +505,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   end
 
   defp parse_yaml_into_list(content, acc, key) do
-    case YamlElixir.read_from_string(content) do
+    case YamlValues.parse(content) do
       {:ok, parsed} ->
         Map.update!(acc, key, &[parsed | &1])
 
