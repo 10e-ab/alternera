@@ -40,6 +40,12 @@ defmodule AlterneraProxy.ExportImport.Archive do
   (`Exporter.export_recipe/1`); only Export All passes them. A recipe the
   exporter leaves out (it holds a masked value) is not counted.
 
+  `schemas:` (default none) are the tenant's registry schemas
+  (`Pipelines.Schema`, format version 13), written to
+  `schemas/<name>.yaml` (`Exporter.export_schema/1`), a namespace's `/`
+  written `__` in the entry name; the document keeps the real name. Export
+  All passes every one, the Export page the ticked ones.
+
   `settings_sections:` (default all) names the sections of `settings.yaml`
   to write (the keys `Exporter.export_settings/1` writes): the Export page's choice. A section
   left out is one the import leaves as it is.
@@ -76,6 +82,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
         end
       end)
 
+    schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
+
     # Each pipeline as its file holds it, with its schedules: the
     # manifest in `meta.yaml` reads their variables too.
     names = Exporter.pipeline_names(pipelines)
@@ -96,6 +104,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
           "tests" => length(tests),
           "pipelines" => length(pipelines),
           "recipes" => length(recipes),
+          "schemas" => length(schemas),
           "settings" => if(include_settings, do: 1, else: 0)
         }
       }
@@ -139,6 +148,15 @@ defmodule AlterneraProxy.ExportImport.Archive do
       Enum.reduce(recipes, {files, used}, fn recipe, {acc_files, used} ->
         filename = unique_filename("recipes/#{sanitize_filename(recipe["slug"])}.yaml", used)
         {[{filename, Exporter.to_yaml(recipe)} | acc_files], MapSet.put(used, filename)}
+      end)
+
+    # Schemas. A name's `/` is a namespace: written `__` so that the entry
+    # stays one file under `schemas/`.
+    {files, used} =
+      Enum.reduce(schemas, {files, used}, fn schema, {acc_files, used} ->
+        entry = schema["name"] |> to_string() |> String.replace("/", "__") |> sanitize_filename()
+        filename = unique_filename("schemas/#{entry}.yaml", used)
+        {[{filename, Exporter.to_yaml(schema)} | acc_files], MapSet.put(used, filename)}
       end)
 
     # Tests (organized by type)
@@ -196,6 +214,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     pipelines: [map],
     tests: [map],
     recipes: [map],
+    schemas: [map],
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     bodies: %{hash => binary}
   }
@@ -294,7 +313,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   defp yaml_entry?(filename) do
     (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
-       String.starts_with?(filename, "recipes/")) and String.ends_with?(filename, ".yaml")
+       String.starts_with?(filename, "recipes/") or String.starts_with?(filename, "schemas/")) and
+      String.ends_with?(filename, ".yaml")
   end
 
   defp read_entries(zip_binary, entries) do
@@ -380,7 +400,15 @@ defmodule AlterneraProxy.ExportImport.Archive do
   end
 
   defp parse_entries(entries) do
-    result = %{meta: nil, settings: nil, pipelines: [], tests: [], recipes: [], bodies: %{}}
+    result = %{
+      meta: nil,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      recipes: [],
+      schemas: [],
+      bodies: %{}
+    }
 
     result =
       Enum.reduce(entries, result, fn {filename_charlist, content}, acc ->
@@ -403,23 +431,26 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   # A name that parses YAML here must also be one `yaml_entry?/1` knows, or
   # its size goes unchecked.
-  defp classify_and_parse(filename, content, acc) do
-    cond do
-      String.starts_with?(filename, "pipelines/") and String.ends_with?(filename, ".yaml") ->
-        parse_yaml_into_list(content, acc, :pipelines)
+  @listed_dirs %{
+    "pipelines" => :pipelines,
+    "tests" => :tests,
+    "recipes" => :recipes,
+    "schemas" => :schemas
+  }
 
+  defp classify_and_parse(filename, content, acc) do
+    case String.split(filename, "/", parts: 2) do
       # An archive written before pipelines replaced routing rules. The
       # importer refuses it; its entries are not read.
-      String.starts_with?(filename, "rules/") ->
+      ["rules", _rest] ->
         Map.put(acc, :routing_rules?, true)
 
-      String.starts_with?(filename, "tests/") and String.ends_with?(filename, ".yaml") ->
-        parse_yaml_into_list(content, acc, :tests)
+      [dir, _rest] when is_map_key(@listed_dirs, dir) ->
+        if String.ends_with?(filename, ".yaml"),
+          do: parse_yaml_into_list(content, acc, Map.fetch!(@listed_dirs, dir)),
+          else: acc
 
-      String.starts_with?(filename, "recipes/") and String.ends_with?(filename, ".yaml") ->
-        parse_yaml_into_list(content, acc, :recipes)
-
-      true ->
+      _other ->
         acc
     end
   end

@@ -115,6 +115,12 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # Pipeline schedules: not offered until the tool budget
     # (`Assistant.ContextBudget`) is raised for them. External MCP clients
     # have them.
+    # The schema registry stays with MCP clients and the Schemas tab: the
+    # assistant's tool list is at its budget (`ContextBudget`).
+    :list_schemas,
+    :get_schema,
+    :save_schema,
+    :delete_schema,
     :list_pipeline_schedules,
     :get_pipeline_schedule,
     :save_pipeline_schedule,

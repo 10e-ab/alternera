@@ -34,6 +34,52 @@ does not know is ignored. A `$ref` must point inside the schema: the proxy
 never fetches one. The step's section gives it its side; the stored step
 names none.
 
+## Stored schemas
+
+A schema kept on the [**Schemas**](app:/pipelines?pipelines_tab=schemas)
+tab is referred to by its name, in place of the schema or anywhere inside
+one:
+
+```yaml
+- plugin: validate
+  configuration:
+    schema:
+      $ref: registry:orders/Order
+```
+
+The step reads the stored schema when its pipeline is prepared, together
+with every stored schema that one refers to. A save refuses a name the
+tenant has no schema of. A schema in draft 4 or 6 cannot refer to a
+stored one. With release control on, live traffic reads the version the
+active release holds, and preview traffic and pipeline tests the newest.
+
+## Schemas by status
+
+A response often has a different shape per status: an order on `200`, a
+problem report on `4XX`. On a response (a step in After), **Schemas**
+switches from **One schema** to **By status**, a list of statuses each
+with its own schema (`schemas`):
+
+```yaml
+- plugin: validate
+  configuration:
+    schemas:
+      "200":
+        type: object
+        required: [id]
+      4XX:
+        type: object
+        required: [title]
+      default: {}
+```
+
+A status is exact (`200`), a class (`4XX`, `4xx` alike) or `default`. The
+step checks the body against the exact status's schema, else its class's,
+else `default`'s. A response whose status none of them covers is not
+checked: the step writes **Valid** true and its record says which status
+went unchecked. Switching to **By status** puts the one schema under
+`default`; switching back keeps `default`'s schema, or the first row's.
+
 When the body does not match, or is not JSON, the step fails with type
 `validation`, and its message says where and why
 (`$.texts[1]: type must be string`) without quoting the body. The

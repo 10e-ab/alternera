@@ -27,6 +27,21 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
   No `$ref` is fetched: a reference resolves inside the schema or the
   schema is refused.
 
+  ## Registry references
+
+  `{"$ref": "registry:<name>"}` names a schema the tenant stores. The host
+  resolves it before a plugin sees the settings of a field marked
+  `json_schema:` (`Plugin.schema_field`): every schema the references
+  reach is embedded under the root's `$defs` (`definitions` in draft 7)
+  with `"$id": "registry:<name>"`, and the reference resolves to it. A
+  root in draft 4 or 6 cannot hold one.
+
+  `check/1` reads a reference nothing embeds as a schema that allows
+  everything, so a step whose stored settings name the registry is checked
+  for everything else where no tenant is at hand (a save's checks, the
+  editor). `validate/2` and `run/2` never do: a reference left unresolved
+  when the value is checked refuses the schema.
+
   ## Errors
 
   An error names where in the value a constraint failed and what the schema
@@ -65,13 +80,97 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
   # left as written.
   @data_keywords ~w(const enum default examples)
 
-  @doc "`:ok` when `schema` builds, or `{:error, reason}`."
+  @registry "registry:"
+
+  # Keyed by a member or definition name, which may itself be "const" or
+  # "enum": every value is a schema.
+  @named_keywords ~w(properties patternProperties $defs definitions dependentSchemas dependencies)
+
+  @doc """
+  `:ok` when `schema` builds, or `{:error, reason}`. A registry reference
+  nothing in the schema embeds stands for a schema that allows everything
+  (see "Registry references").
+  """
   @spec check(map()) :: :ok | {:error, String.t()}
   def check(schema) when is_map(schema) do
-    case compiled(schema) do
-      {:ok, _compiled} -> :ok
-      {:error, reason} -> {:error, reason}
+    with {:ok, schema} <- with_stand_ins(schema),
+         {:ok, _compiled} <- compiled(schema) do
+      :ok
     end
+  end
+
+  @doc """
+  The registry names `schema` refers to with `{"$ref": "registry:<name>"}`,
+  sorted, without the prefix. A `$ref` inside `const`, `enum`, `default` or
+  `examples` is data, not a reference.
+  """
+  @spec registry_references(term()) :: [String.t()]
+  def registry_references(schema),
+    do: schema |> collect_refs([]) |> Enum.uniq() |> Enum.sort()
+
+  @doc """
+  The registry names `schema` refers to that it does not embed (no
+  `"$id": "registry:<name>"` in it): what the host still has to resolve.
+  """
+  @spec unresolved_references(term()) :: [String.t()]
+  def unresolved_references(schema) do
+    embedded = schema |> collect_ids([]) |> MapSet.new()
+    Enum.reject(registry_references(schema), &MapSet.member?(embedded, &1))
+  end
+
+  defp with_stand_ins(schema) do
+    case unresolved_references(schema) do
+      [] ->
+        {:ok, schema}
+
+      names ->
+        case dialect(schema) do
+          :xema ->
+            {:error, "a schema in draft 4 or 6 cannot refer to the registry"}
+
+          _jsv ->
+            key = if draft_07?(schema), do: "definitions", else: "$defs"
+            stand_ins = Map.new(names, &{@registry <> &1, %{"$id" => @registry <> &1}})
+
+            {:ok,
+             Map.update(schema, key, stand_ins, fn
+               existing when is_map(existing) -> Map.merge(existing, stand_ins)
+               _other -> stand_ins
+             end)}
+        end
+    end
+  end
+
+  defp draft_07?(%{"$schema" => uri}) when is_binary(uri),
+    do: Map.get(@dialects, dialect_key(uri)) == {:jsv, @draft_07}
+
+  defp draft_07?(_schema), do: true
+
+  defp collect_refs(%{"$ref" => @registry <> name} = map, acc),
+    do: map |> Map.delete("$ref") |> collect_refs([name | acc])
+
+  defp collect_refs(map, acc) when is_map(map), do: walk(map, acc, &collect_refs/2)
+  defp collect_refs(list, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_refs/2)
+  defp collect_refs(_other, acc), do: acc
+
+  defp collect_ids(%{"$id" => @registry <> name} = map, acc),
+    do: map |> Map.delete("$id") |> collect_ids([name | acc])
+
+  defp collect_ids(map, acc) when is_map(map), do: walk(map, acc, &collect_ids/2)
+  defp collect_ids(list, acc) when is_list(list), do: Enum.reduce(list, acc, &collect_ids/2)
+  defp collect_ids(_other, acc), do: acc
+
+  defp walk(map, acc, fun) do
+    Enum.reduce(map, acc, fn
+      {key, _value}, acc when key in @data_keywords ->
+        acc
+
+      {key, named}, acc when key in @named_keywords and is_map(named) ->
+        named |> Map.values() |> Enum.reduce(acc, fun)
+
+      {_key, value}, acc ->
+        fun.(value, acc)
+    end)
   end
 
   @doc """

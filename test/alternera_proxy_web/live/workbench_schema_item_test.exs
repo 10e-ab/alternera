@@ -1,0 +1,255 @@
+defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
+  @moduledoc """
+  A stored JSON Schema's editor as a Workbench tab (`Workbench.SchemaItem`):
+  it edits and saves the schema with its labels, creates one from
+  `schema:<tenant>:new` and takes the saved schema's key, shows a refused
+  save under its field, asks before closing over unsaved changes and
+  deletes the schema. With the Workbench on, the Schemas tab's New and Edit
+  open it instead of the modal, and a write in it reloads the tab's list.
+
+  As in `workbench_reverse_site_item_test.exs`, the hook's events are
+  pushed with `render_hook/3`.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+  import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
+
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.SchemaItem
+  alias AlterneraProxyWeb.WorkbenchLive
+
+  @order %{"type" => "object", "required" => ["id"]}
+
+  setup %{conn: conn} do
+    set_feature_flag(:workbench_enabled, true)
+    raise_module_level(WorkbenchLive, :info)
+
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+
+    {:ok, schema} =
+      Schema.create(
+        %{
+          tenant_id: tenant.id,
+          name: "orders/Order",
+          body: @order,
+          labels: %{"team" => "orders"}
+        },
+        actor: user,
+        tenant: tenant.id
+      )
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user, schema: schema}
+  end
+
+  defp mount_workbench(conn, key) do
+    {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+    render_hook(view, "open", %{"item" => key})
+    view
+  end
+
+  defp change(view, params) do
+    view
+    |> form("#p0-pipelines-schema-form", params)
+    |> render_change()
+  end
+
+  defp by_name(ctx, name),
+    do: Schema.get_by_name(ctx.tenant.id, name, actor: ctx.user, tenant: ctx.tenant.id)
+
+  test "edits a schema and its labels and saves it", %{schema: schema} = ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+
+    assert has_element?(view, "#workbench-tab-0-select", "orders/Order")
+    assert has_element?(view, "#p0-pipelines-schema-form-name", "orders/Order")
+    refute has_element?(view, "#wb-schema-unsaved")
+
+    change(view, %{
+      "schema" => %{"description" => "An order"},
+      "label_values" => %{"0" => "billing"},
+      "new_label" => %{"key" => "env", "value" => "prod"}
+    })
+
+    assert has_element?(view, "#wb-schema-unsaved")
+    view |> element("#p0-pipelines-schema-add-label") |> render_click()
+    assert has_element?(view, "#p0-pipelines-schema-label-0 label", "env:")
+
+    view |> element("#wb-schema-save") |> render_click()
+
+    assert {:ok, %Schema{} = saved} = by_name(ctx, "orders/Order")
+    assert saved.description == "An order"
+    assert saved.labels == %{"team" => "billing", "env" => "prod"}
+    refute has_element?(view, "#wb-schema-unsaved")
+  end
+
+  test "a save made elsewhere since the tab opened refuses its save; Discard loads it",
+       %{schema: schema} = ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+
+    {:ok, _elsewhere} =
+      Schema.update(schema, %{description: "Saved elsewhere"},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    change(view, %{"schema" => %{"description" => "Mine"}})
+    view |> element("#wb-schema-save") |> render_click()
+
+    assert has_element?(view, "#p0-pipelines-schema-form-error", "saved elsewhere")
+    assert {:ok, %Schema{description: "Saved elsewhere"}} = by_name(ctx, "orders/Order")
+
+    view |> element("#wb-schema-discard") |> render_click()
+
+    assert has_element?(
+             view,
+             ~s(#p0-pipelines-schema-description[value="Saved elsewhere"])
+           )
+
+    refute has_element?(view, "#p0-pipelines-schema-form-error")
+
+    # Saved from what it now holds, the change goes through.
+    change(view, %{"schema" => %{"description" => "Mine"}})
+    view |> element("#wb-schema-save") |> render_click()
+    assert {:ok, %Schema{description: "Mine"}} = by_name(ctx, "orders/Order")
+  end
+
+  test "the body's code editor takes the pane's ids", ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, ctx.schema.id))
+
+    assert has_element?(
+             view,
+             "#p0-pipelines-schema-body[data-editor-parent=p0-pipelines-schema-body-cm]" <>
+               "[data-labelled-by=p0-pipelines-schema-body-label]" <>
+               "[data-format-error=p0-pipelines-schema-body-format-error]"
+           )
+
+    assert has_element?(view, "#p0-pipelines-schema-body-cm")
+    # It fills the tab's height.
+    assert has_element?(view, "[data-schema-fill] #p0-pipelines-schema-body[data-fill=true]")
+
+    assert has_element?(
+             view,
+             ~s(#p0-pipelines-schema-body-format[phx-click*="#p0-pipelines-schema-body"])
+           )
+  end
+
+  test "creates a schema and takes its key", ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, :new))
+
+    assert has_element?(view, "#workbench-tab-0-select", "New schema")
+    refute has_element?(view, "#p0-pipelines-schema-delete")
+
+    change(view, %{
+      "schema" => %{"name" => "orders/Line", "body" => Jason.encode!(@order)},
+      "new_label" => %{"key" => "team", "value" => "orders"}
+    })
+
+    assert has_element?(view, "#p0-pipelines-schema-ref", "registry:orders/Line")
+
+    # The pair left in the new row goes with the save.
+    view |> element("#wb-schema-save") |> render_click()
+
+    assert {:ok, %Schema{} = created} = by_name(ctx, "orders/Line")
+    assert created.body == @order
+    assert created.labels == %{"team" => "orders"}
+    assert has_element?(view, "#workbench-tab-0-select", "orders/Line")
+
+    assert has_element?(
+             view,
+             "#" <> Workbench.item_dom_id(SchemaItem.key(ctx.tenant.id, created.id))
+           )
+  end
+
+  test "a refused save shows the error under its field", ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, :new))
+
+    change(view, %{"schema" => %{"name" => "Broken", "body" => "{not json"}})
+    view |> element("#wb-schema-save") |> render_click()
+
+    assert has_element?(view, "#p0-pipelines-schema-form", "is not JSON")
+    assert {:ok, nil} = by_name(ctx, "Broken")
+
+    change(view, %{
+      "schema" => %{"name" => "Broken", "body" => Jason.encode!(%{"$ref" => "registry:Missing"})}
+    })
+
+    view |> element("#wb-schema-save") |> render_click()
+
+    assert has_element?(view, "#p0-pipelines-schema-form", "Missing")
+    assert has_element?(view, "#workbench-tab-0-select", "New schema")
+    assert {:ok, nil} = by_name(ctx, "Broken")
+  end
+
+  test "Close asks first over unsaved changes", %{schema: schema} = ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+
+    change(view, %{"schema" => %{"description" => "Changed"}})
+
+    view |> element("#workbench-close") |> render_click()
+    assert has_element?(view, "#wb-schema-close-question")
+
+    view |> element("#wb-schema-keep-editing") |> render_click()
+    refute has_element?(view, "#wb-schema-close-question")
+
+    view |> element("#workbench-close") |> render_click()
+    view |> element("#wb-schema-discard-close") |> render_click()
+
+    refute has_element?(view, "#workbench-tab-0-select")
+    assert {:ok, %Schema{description: nil}} = by_name(ctx, "orders/Order")
+  end
+
+  test "Delete removes the schema and closes the tab", %{schema: schema} = ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+
+    view |> element("#p0-pipelines-schema-delete-button") |> render_click()
+
+    assert {:ok, nil} = by_name(ctx, "orders/Order")
+    refute has_element?(view, "#workbench-tab-0-select")
+  end
+
+  test "a key for another tenant's schema does not open", %{schema: schema} = ctx do
+    other = create_tenant()
+    view = mount_workbench(ctx.conn, SchemaItem.key(other.id, schema.id))
+
+    refute has_element?(view, "#workbench-tab-0-select")
+  end
+
+  test "the Schemas tab opens the editor for New and Edit", %{schema: schema} = ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=schemas&schemas_view=table")
+
+    # No Workbench runs beside a page under test: the open is queued for
+    # the Workbench hook, in the page's tenant's key.
+    view |> element("#pipelines-schema-edit-#{schema.id}") |> render_click()
+    assert_push_event(view, "workbench:open", %{item: key})
+    assert key == SchemaItem.key(ctx.tenant.id, schema.id)
+
+    view |> element("#pipelines-schemas-new") |> render_click()
+    assert_push_event(view, "workbench:open", %{item: new_key})
+    assert new_key == SchemaItem.key(ctx.tenant.id, :new)
+
+    refute has_element?(view, "#pipelines-schema-modal")
+    refute has_element?(view, "#pipelines-schema-form")
+  end
+
+  test "a write by any writer reloads the Schemas tab", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=schemas&schemas_view=table")
+
+    # Written as the MCP tools or an import write: the resource tells the
+    # page (`SchemaRegistry.saved/1`), no page of its own involved.
+    {:ok, line} =
+      Schema.create(%{tenant_id: ctx.tenant.id, name: "orders/Line", body: @order},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert_eventually(fn -> assert has_element?(view, "#pipelines-schema-#{line.id}") end)
+
+    :ok = Schema.destroy(line, actor: ctx.user, tenant: ctx.tenant.id)
+
+    assert_eventually(fn -> refute has_element?(view, "#pipelines-schema-#{line.id}") end)
+  end
+end

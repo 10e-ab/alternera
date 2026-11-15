@@ -7,6 +7,14 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
       parses as a JSON object is the step's `schema`; any other text is
       kept as typed, shown with the parse problem under the field, and
       refused by name on save.
+    * On a response, **Schemas** chooses One schema or By status
+      (`schemas`): one row per status, each a status (`200`, `4XX` or
+      `default`) and a schema textarea parsed the same way, listed exact
+      statuses first, then classes, then default. A status renamed to one
+      already listed is not taken and says so; Add status adds a row with
+      no status, which save refuses until one is typed. Switching to By
+      status puts the one schema under `default`; switching back keeps
+      `default`'s schema, or the first row's.
     * **On mismatch**, Fail or Continue (`on_invalid`): stored only as
       `"continue"`, the key left out for the default, Fail. While a
       Configuration step may set it (`Editor.ByMatch`), a first choice
@@ -53,6 +61,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:parse_error, fn -> nil end)
+     |> assign_new(:status_errors, fn -> %{} end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -75,6 +84,9 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
         settings = Map.put(settings(socket.assigns.settings), "schema", schema)
         socket |> assign(:parse_error, parse_error) |> put_settings(settings)
 
+      {"status-" <> rest, value} when is_binary(value) ->
+        status_change(socket, rest, value)
+
       {"on-invalid", "continue"} ->
         put_settings(socket, Map.put(settings(socket.assigns.settings), "on_invalid", "continue"))
 
@@ -93,6 +105,75 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   def handle_event("change", params, socket) do
     Logger.warning("ValidateEditor ignored a change of #{inspect(Map.keys(params))}")
     {:noreply, socket}
+  end
+
+  # One schema, or a schema per status (a response only).
+  def handle_event("schema_mode", %{"mode" => mode}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case {mode, settings} do
+      {"status", %{"schemas" => _}} ->
+        {:noreply, socket}
+
+      {"status", _one} ->
+        schema = Map.get(settings, "schema", %{"type" => "object"})
+
+        settings
+        |> Map.delete("schema")
+        |> Map.put("schemas", %{"default" => schema})
+        |> then(&put_settings(assign(socket, :status_errors, %{}), &1))
+
+      {"one", %{"schemas" => by_status}} ->
+        schema = Map.get(by_status, "default") || by_status |> status_rows() |> first_schema()
+
+        settings
+        |> Map.delete("schemas")
+        |> Map.put("schema", schema)
+        |> then(&put_settings(assign(socket, :status_errors, %{}), &1))
+
+      {"one", _one} ->
+        {:noreply, socket}
+
+      {other, _settings} ->
+        Logger.warning("ValidateEditor ignored schema_mode #{inspect(other)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_status", _params, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case settings do
+      %{"schemas" => %{"" => _}} ->
+        {:noreply, socket}
+
+      %{"schemas" => by_status} ->
+        put_settings(
+          socket,
+          Map.put(settings, "schemas", Map.put(by_status, "", %{"type" => "object"}))
+        )
+
+      _one ->
+        Logger.warning("ValidateEditor ignored add_status: the step has one schema")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove_status", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    with %{"schemas" => by_status} <- settings,
+         {index, ""} <- Integer.parse(row),
+         {key, _schema} <- Enum.at(status_rows(by_status), index),
+         true <- map_size(by_status) > 1 do
+      socket
+      |> assign(:status_errors, Map.delete(socket.assigns.status_errors, key))
+      |> put_settings(Map.put(settings, "schemas", Map.delete(by_status, key)))
+    else
+      _not_removable ->
+        Logger.warning("ValidateEditor ignored remove_status #{inspect(row)}")
+        {:noreply, socket}
+    end
   end
 
   # A To row's output or location.
@@ -143,6 +224,74 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
     end
   end
 
+  # `<row>-key` renames a row's status; `<row>-schema` replaces its schema.
+  defp status_change(socket, rest, value) do
+    settings = settings(socket.assigns.settings)
+
+    with %{"schemas" => by_status} <- settings,
+         [_, row, field] <- Regex.run(~r/^(\d+)-(key|schema)$/, rest),
+         {key, _schema} <- Enum.at(status_rows(by_status), String.to_integer(row)) do
+      case field do
+        "schema" ->
+          {schema, parse_error} = parse(value)
+
+          socket
+          |> assign(:status_errors, put_error(socket.assigns.status_errors, key, parse_error))
+          |> put_settings(Map.put(settings, "schemas", Map.put(by_status, key, schema)))
+
+        "key" ->
+          rename_status(socket, settings, by_status, key, String.trim(value))
+      end
+    else
+      _other ->
+        Logger.warning("ValidateEditor ignored a change of status-#{rest}")
+        {:noreply, socket}
+    end
+  end
+
+  defp rename_status(socket, _settings, _by_status, key, key), do: {:noreply, socket}
+
+  defp rename_status(socket, settings, by_status, key, new_key) do
+    if Map.has_key?(by_status, new_key) do
+      errors = Map.put(socket.assigns.status_errors, key, "#{new_key} is already listed")
+      {:noreply, assign(socket, :status_errors, errors)}
+    else
+      {schema, by_status} = Map.pop(by_status, key)
+      {error, errors} = Map.pop(socket.assigns.status_errors, key)
+
+      socket
+      |> assign(:status_errors, put_error(errors, new_key, keep_parse_error(error)))
+      |> put_settings(Map.put(settings, "schemas", Map.put(by_status, new_key, schema)))
+    end
+  end
+
+  # A rename keeps a row's parse problem, not its "already listed".
+  defp keep_parse_error("not JSON" <> _ = error), do: error
+  defp keep_parse_error("the schema must be" <> _ = error), do: error
+  defp keep_parse_error(_other), do: nil
+
+  defp put_error(errors, key, nil), do: Map.delete(errors, key)
+  defp put_error(errors, key, error), do: Map.put(errors, key, error)
+
+  # Exact statuses, then classes, then `default`, then anything else (the
+  # empty status of a new row last).
+  defp status_rows(by_status) when is_map(by_status) do
+    Enum.sort_by(by_status, fn {key, _schema} ->
+      cond do
+        key =~ ~r/^\d{3}$/ -> {0, key}
+        key =~ ~r/^\dXX$/i -> {1, String.upcase(key)}
+        String.downcase(key) == "default" -> {2, key}
+        key == "" -> {4, key}
+        true -> {3, key}
+      end
+    end)
+  end
+
+  defp status_rows(_other), do: []
+
+  defp first_schema([{_key, schema} | _rest]), do: schema
+  defp first_schema([]), do: %{"type" => "object"}
+
   # The schema as typed: a JSON object, or the text with what is wrong.
   defp parse(text) do
     case Jason.decode(text) do
@@ -158,7 +307,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
     settings
-    |> Map.take(["direction", "schema", "on_invalid", "targets"])
+    |> Map.take(["direction", "schema", "schemas", "on_invalid", "targets"])
     |> then(&if(&1["on_invalid"] == "fail", do: put_fail(&1), else: &1))
     |> put_rows(TargetList.rows(settings, Validate.outputs()))
   end
@@ -197,6 +346,10 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   defp schema_text(%{"schema" => text}) when is_binary(text), do: text
   defp schema_text(_settings), do: ""
 
+  defp text(%{} = schema), do: Jason.encode!(schema, pretty: true)
+  defp text(text) when is_binary(text), do: text
+  defp text(_other), do: ""
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -204,6 +357,8 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
     assigns =
       assign(assigns,
         text: schema_text(settings),
+        by_status?: Map.has_key?(settings, "schemas"),
+        status_rows: status_rows(Map.get(settings, "schemas")),
         on_invalid: Map.get(settings, "on_invalid", on_invalid_default()),
         on_invalid_options: on_invalid_options(),
         rows: rows(settings),
@@ -222,15 +377,117 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
       <.section_toggle id={@id}>Configuration</.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Checks the body of this section's message against a JSON Schema (draft 4, 6 or 7). A body that does not match, is not JSON or could not be held fails with type validation and status 400 on a request, 502 on a response, which On error can answer with.
+          Checks the body of this section's message against a JSON Schema (2020-12 or draft 7, named by its $schema; none means draft 7). A body that does not match, is not JSON or could not be held fails with type validation and status 400 on a request, 502 on a response, which On error can answer with.
         </p>
+        <div :if={@side == "response"}>
+          <span
+            id={"#{@prefix}-schema-mode-label"}
+            class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Schemas
+          </span>
+          <div
+            class="alternera-segmented mt-1"
+            role="radiogroup"
+            aria-labelledby={"#{@prefix}-schema-mode-label"}
+          >
+            <button
+              :for={{mode, label} <- [{"one", "One schema"}, {"status", "By status"}]}
+              type="button"
+              id={"#{@prefix}-schema-mode-#{mode}"}
+              role="radio"
+              aria-checked={to_string(@by_status? == (mode == "status"))}
+              phx-click="schema_mode"
+              phx-value-mode={mode}
+              phx-target={@myself}
+              disabled={@read_only}
+              class="alternera-segment px-3"
+            >
+              {label}
+            </button>
+          </div>
+          <p :if={@by_status?} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            A status is exact (200), a class (4XX) or default. The exact status wins over its class, a class over default; a response whose status none covers is not checked.
+          </p>
+        </div>
+        <div :if={@by_status?} id={"#{@prefix}-status-rows"} class="space-y-3">
+          <div
+            :for={{{key, schema}, row} <- Enum.with_index(@status_rows)}
+            id={"#{@prefix}-status-#{row}"}
+            class="space-y-1"
+          >
+            <div class="flex items-center gap-2">
+              <label for={"#{@prefix}-status-#{row}-key"} class="sr-only">
+                Status of row {row + 1}
+              </label>
+              <input
+                type="text"
+                id={"#{@prefix}-status-#{row}-key"}
+                name={"#{@prefix}-status-#{row}-key"}
+                value={key}
+                placeholder="200, 4XX or default"
+                phx-change="change"
+                phx-debounce="400"
+                phx-target={@myself}
+                disabled={@read_only}
+                class="alternera-input-sm w-40 font-mono"
+              />
+              <button
+                :if={length(@status_rows) > 1 and not @read_only}
+                type="button"
+                id={"#{@prefix}-status-#{row}-remove"}
+                phx-click="remove_status"
+                phx-value-row={row}
+                phx-target={@myself}
+                aria-label={"Remove status #{key}"}
+                class="ml-auto p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="h-3 w-3" />
+              </button>
+            </div>
+            <label for={"#{@prefix}-status-#{row}-schema"} class="sr-only">
+              Schema for status {key}
+            </label>
+            <textarea
+              id={"#{@prefix}-status-#{row}-schema"}
+              name={"#{@prefix}-status-#{row}-schema"}
+              rows="6"
+              spellcheck="false"
+              placeholder={@placeholder}
+              phx-change="change"
+              phx-debounce="400"
+              phx-target={@myself}
+              disabled={@read_only}
+              class={@input_class}
+            >{text(schema)}</textarea>
+            <p
+              :if={@status_errors[key]}
+              id={"#{@prefix}-status-#{row}-error"}
+              class="text-xs text-red-600 dark:text-red-400"
+            >
+              {@status_errors[key]}
+            </p>
+          </div>
+          <button
+            :if={not @read_only}
+            type="button"
+            id={"#{@prefix}-add-status"}
+            phx-click="add_status"
+            phx-target={@myself}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+          >
+            <.icon name="hero-plus" class="w-3 h-3" /> Add status
+          </button>
+        </div>
         <label
+          :if={not @by_status?}
           for={"#{@prefix}-schema"}
           class="block text-xs font-medium text-gray-700 dark:text-gray-300"
         >
           JSON Schema
         </label>
         <textarea
+          :if={not @by_status?}
           id={"#{@prefix}-schema"}
           name={"#{@prefix}-schema"}
           rows="8"
@@ -243,7 +500,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
           class={@input_class}
         >{@text}</textarea>
         <p
-          :if={@parse_error}
+          :if={@parse_error && not @by_status?}
           id={"#{@prefix}-schema-error"}
           class="text-xs text-red-600 dark:text-red-400"
         >

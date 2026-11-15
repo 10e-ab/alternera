@@ -2229,6 +2229,13 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   height: 100dvh;
 }
 
+/* A schema's editor (`Workbench.SchemaItem`) the same way: its JSON Schema
+   code editor fills what the fields above it leave (`data-fill` on the
+   LuaEditor textarea), which needs a body with a height to share out. */
+#workbench:not([data-split]) [data-modal-panel]:has([data-schema-fill]) {
+  height: 100dvh;
+}
+
 /* A pipeline flow on the canvas in the Workbench (one pane, Horizontal or
    Vertical): the panel takes all the height it may and the canvas fills
    what the rows above it leave, instead of its own 70vh, which overflowed

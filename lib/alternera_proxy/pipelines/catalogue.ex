@@ -268,6 +268,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
     |> maybe_update(:item, &item/1)
     # A licence feature that gates this field alone; `configurable: :only`.
     |> maybe_update(:feature, &Atom.to_string/1)
+    # A field that holds a JSON Schema (`one`) or names to them (`by_key`).
+    |> maybe_update(:json_schema, &Atom.to_string/1)
     |> maybe_update(:configurable, fn
       :only -> "only"
       other -> other

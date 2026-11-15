@@ -29,6 +29,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schedules.Transfer
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Validate
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
@@ -51,6 +54,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
   @kept_nil_key "__kept_nil"
   @place_key "__place"
   @unplaced_key "__unplaced"
+
+  # Kept on a document pipeline while the preview and the pick check run,
+  # never written: the file's schemas an import would write, by name, so
+  # that the save check of a pipeline referring to one of them reads the
+  # file's body rather than refusing a name the tenant does not have yet
+  # (`ValidateSections.import_schemas_key/0`). Taken off before anything
+  # is written (`return_schemas/1`): the schemas are stored by then, and one
+  # that failed to import must fail the pipelines that refer to it.
+  @file_schemas_key "__file_schemas"
 
   # Largest YAML file that is parsed. The YAML parser holds some forty times a
   # document's size in memory, and a single-file export inlines bodies of any
@@ -112,6 +124,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       parsed =
         parsed
+        |> lend_schemas(tenant_id, mode)
         |> preview_access(tenant_id, opts)
         |> preview_picks(tenant_id, mode, opts)
         |> then(&Map.put(&1, :all_settings, &1.settings))
@@ -979,7 +992,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   Applies an import with the specified mode.
 
   Returns `{:ok, results}` or `{:error, reason}`. `results` counts what
-  happened per group (`:tests`, `:pipelines`, `:settings`, `:recipes`), and each group's
+  happened per group (`:tests`, `:pipelines`, `:settings`, `:recipes`,
+  `:schemas`), and each group's
   `:errors` lists one `"<name>: <reason>"` line per failed entry, in the
   order the file has them.
 
@@ -997,8 +1011,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   the tests not to import, `:leave_out_settings` the settings sections
   (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are.
 
-  `:include_tests`, `:include_pipelines`, `:include_settings` and
-  `:include_recipes` (each `true` by default) leave a whole group out.
+  `:include_tests`, `:include_pipelines`, `:include_settings`,
+  `:include_recipes` and `:include_schemas` (each `true` by default) leave
+  a whole group out.
 
   `:variables` fills in the tenant variables the pipelines need (the
   preview's `:variables`, `Pipelines.VariableManifest`): `%{name =>
@@ -1013,6 +1028,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
   replaced otherwise (`import_recipes/5`). Its check runs again here and a
   recipe that fails it lands `stale` with the reason, listed under the
   group's `:landed_stale`; it is never refused for that.
+
+  A registry schema (format version 13) is matched by its name and written
+  before anything else, references first, since a pipeline's save refuses
+  a reference to a schema the tenant does not have (`import_schemas/5`):
+  created when the tenant has none, skipped under Create only when it has
+  one, Unchanged when it holds the file's description and body, updated
+  otherwise. Schemas that are all new here and refer to each other in a
+  cycle are refused, each with that reason.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -1024,9 +1047,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
          :ok <- refuse_unrecognised(parsed),
          {:ok, parsed} <- keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)),
          mode = release_mode(parsed, mode),
+         parsed = lend_schemas(parsed, tenant_id, mode),
          {:ok, parsed} <- pick_pipelines(parsed, tenant_id, actor, mode, opts),
          {:ok, parsed} <- drop_tests(parsed, tenant_id, opts) do
-      parsed = drop_settings(parsed, opts)
+      parsed = parsed |> drop_settings(opts) |> return_schemas()
 
       results = %{
         tests: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
@@ -1048,13 +1072,22 @@ defmodule AlterneraProxy.ExportImport.Importer do
           failed: 0,
           errors: [],
           landed_stale: []
-        }
+        },
+        schemas: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
       include_pipelines = Keyword.get(opts, :include_pipelines, true)
       include_settings = Keyword.get(opts, :include_settings, true)
       include_recipes = Keyword.get(opts, :include_recipes, true)
+      include_schemas = Keyword.get(opts, :include_schemas, true)
+
+      # First: a pipeline's save refuses a reference to a schema the tenant
+      # does not have, and a test's schema assertion reads them too.
+      results =
+        if include_schemas,
+          do: import_schemas(parsed, tenant_id, mode, actor, results),
+          else: results
 
       results =
         if include_pipelines,
@@ -1541,6 +1574,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {tests, test_errors} = documents(tests, "test")
     {pipelines, pipeline_errors} = documents(pipelines, "pipeline")
     {recipes, recipe_errors} = archive |> Map.get(:recipes, []) |> documents("recipe")
+    {schemas, schema_errors} = archive |> Map.get(:schemas, []) |> documents("schema")
 
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
@@ -1557,9 +1591,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: pipelines,
       tests: resolved_tests,
       recipes: recipes,
+      schemas: schemas,
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
-        old_rule_errors ++ test_errors ++ pipeline_errors ++ recipe_errors ++ settings_errors
+        old_rule_errors ++
+          test_errors ++ pipeline_errors ++ recipe_errors ++ schema_errors ++ settings_errors
     }
   end
 
@@ -1677,6 +1713,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: [],
       tests: [decode_inline_bodies(data)],
       recipes: [],
+      schemas: [],
       errors: []
     }
   end
@@ -1688,6 +1725,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: [Map.delete(data, "requires")],
       tests: [],
       recipes: [],
+      schemas: [],
       requires: data["requires"],
       errors: []
     }
@@ -1700,6 +1738,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: List.wrap(data["pipelines"]),
       tests: [],
       recipes: [],
+      schemas: [],
       release: Map.take(data, ["name", "note", "number", "exported_at"]),
       requires: data["requires"],
       errors: []
@@ -1718,6 +1757,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: [],
       tests: [],
       recipes: [],
+      schemas: [],
       errors: [@routing_rules_refusal]
     }
   end
@@ -1729,6 +1769,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: [],
       tests: [],
       recipes: [],
+      schemas: [],
       errors: []
     }
   end
@@ -1743,6 +1784,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: [],
       tests: [],
       recipes: [],
+      schemas: [],
       errors: [unrecognised_error(data["resource_type"])]
     }
   end
@@ -1754,6 +1796,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       pipelines: [],
       tests: [],
       recipes: [],
+      schemas: [],
       errors: [unrecognised_error(nil)]
     }
   end
@@ -1806,12 +1849,16 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {recipe_summary, recipe_changes, recipe_errors, recipe_warnings} =
       preview_recipes(Map.get(parsed, :recipes, []), tenant_id, mode)
 
+    {schema_summary, schema_changes, schema_errors, schema_warnings} =
+      preview_schemas(Map.get(parsed, :schemas, []), tenant_id, mode)
+
     errors =
       errors ++
         parsed.errors ++
+        schema_errors ++
         test_errors ++ pipeline_errors ++ recipe_errors ++ context_read_errors(refused)
 
-    changes = test_changes ++ pipeline_changes ++ recipe_changes
+    changes = schema_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
 
     warnings =
       warnings ++
@@ -1825,6 +1872,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
         landing_warnings(pipeline_changes) ++
         recipe_warnings ++
+        schema_warnings ++
         switch_warnings(parsed.settings)
 
     preview = %{
@@ -1837,6 +1885,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         tests: test_summary,
         pipelines: pipeline_summary,
         recipes: recipe_summary,
+        schemas: schema_summary,
         settings: settings_summary
       },
       changes: changes,
@@ -2698,6 +2747,329 @@ defmodule AlterneraProxy.ExportImport.Importer do
     name = recipe_name(data)
     Logger.warning("Failed to import recipe #{inspect(name)}: #{inspect(error)}")
     count_failure(acc, :recipes, name, one_line(error))
+  end
+
+  # ---- Registry schemas (format 13) ------------------------------------------
+
+  # A schema of the file is matched by name: created when the tenant has
+  # none, skipped under Create only when it has one, left as it is when it
+  # holds the file's description and body (Unchanged), and updated
+  # otherwise, which counts a revision when the body changes. The file's
+  # revision is never read: it is the source tenant's count.
+  #
+  # A create checks that every `registry:` reference names a schema the
+  # tenant has, so the schemas are written references first
+  # (`schema_order/2`). A schema of the file that the tenant has already
+  # satisfies a reference by its stored body, and an update of it then
+  # follows in the same order. Schemas that are all new here and refer to
+  # each other in a cycle cannot be created in any order: each is refused
+  # with that reason, in the preview and by Apply, rather than created
+  # with its references cut out, which would leave a revision of a body
+  # nobody wrote.
+
+  # The schema fields a file states and an import writes; `labels` only
+  # when the file has them, so a file without keeps the labels here.
+  defp schema_attrs(data) do
+    attrs = %{name: data["name"], description: data["description"], body: data["body"]}
+    if is_map(data["labels"]), do: Map.put(attrs, :labels, data["labels"]), else: attrs
+  end
+
+  defp schema_name(data), do: data["name"]
+
+  defp tenant_schemas(tenant_id) do
+    case Schema.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        {:ok, Map.new(rows, &{&1.name, &1})}
+
+      {:error, error} ->
+        Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, "The schemas here could not be read."}
+    end
+  end
+
+  # What a file's schema is refused for before anything is compared.
+  defp schema_document_error(data) do
+    cond do
+      not Closure.valid_name?(data["name"]) ->
+        "Schema #{inspect(data["name"])}: the name must be letters, digits, _, . and -, " <>
+          "with / between a namespace and a name"
+
+      data["format"] not in [nil, "json_schema"] ->
+        "Schema #{data["name"]}: unknown format #{inspect(data["format"])}"
+
+      not is_map(data["body"]) ->
+        "Schema #{data["name"]}: the body must be a JSON object"
+
+      data["labels"] != nil and not is_map(data["labels"]) ->
+        "Schema #{data["name"]}: the labels must be an object of key to value"
+
+      true ->
+        nil
+    end
+  end
+
+  # What an update would change, field by field (`%{from:, to:}`); empty
+  # when the schema here holds what the file does.
+  defp schema_diff(data, existing) do
+    %{}
+    |> put_change("description", data["description"], existing.description)
+    |> then(fn acc ->
+      labels = data["labels"]
+
+      if is_map(labels) and labels != (existing.labels || %{}),
+        do: Map.put(acc, "labels", %{from: existing.labels, to: labels}),
+        else: acc
+    end)
+    |> then(fn acc ->
+      if comparable(data["body"]) == comparable(existing.body),
+        do: acc,
+        else: Map.put(acc, "body", %{from: existing.body, to: data["body"]})
+    end)
+  end
+
+  # The file's schemas, one per name (the first: only a hand-edited file
+  # holds two), sorted into what an import does with each under `mode`:
+  # `{written, unchanged, skipped, errors}`, `written` as
+  # `{data, existing | nil}` in the order they are written, and the cycle
+  # among new schemas refused (see above).
+  defp plan_schemas(schemas, by_name, mode) do
+    {valid, errors} =
+      schemas
+      |> Enum.uniq_by(&schema_name/1)
+      |> Enum.reduce({[], []}, fn data, {valid, errors} ->
+        case schema_document_error(data) do
+          nil -> {[data | valid], errors}
+          message -> {valid, [message | errors]}
+        end
+      end)
+
+    {written, unchanged, skipped} =
+      valid
+      |> Enum.reverse()
+      |> Enum.reduce({[], [], []}, fn data, {written, unchanged, skipped} ->
+        case Map.get(by_name, data["name"]) do
+          nil ->
+            {[{data, nil} | written], unchanged, skipped}
+
+          _existing when mode == :create_only ->
+            {written, unchanged, [data | skipped]}
+
+          existing ->
+            if schema_diff(data, existing) == %{},
+              do: {written, [data | unchanged], skipped},
+              else: {[{data, existing} | written], unchanged, skipped}
+        end
+      end)
+
+    {ordered, cyclic} = schema_order(Enum.reverse(written))
+
+    cycle_errors =
+      Enum.map(cyclic, fn {data, _existing} ->
+        "Schema #{data["name"]}: it and the schemas it refers to are new here and refer to " <>
+          "each other in a cycle, so an import cannot create them in any order. Create one " <>
+          "of them here first, then import again"
+      end)
+
+    {ordered, Enum.reverse(unchanged), Enum.reverse(skipped),
+     Enum.reverse(errors) ++ cycle_errors}
+  end
+
+  # The written schemas, references first: a schema waits for the new
+  # schemas of the file it refers to (a stored one is there already).
+  # `{ordered, cyclic}`, `cyclic` the ones no order can create.
+  defp schema_order(written) do
+    new = for {data, nil} <- written, into: MapSet.new(), do: data["name"]
+
+    waits =
+      Map.new(written, fn {data, _existing} = entry ->
+        refs =
+          data["body"]
+          |> Closure.references()
+          |> Enum.filter(&(MapSet.member?(new, &1) and &1 != data["name"]))
+
+        {data["name"], {entry, refs}}
+      end)
+
+    order_schemas(written, waits, MapSet.new(), [])
+  end
+
+  defp order_schemas([], _waits, _placed, acc), do: {Enum.reverse(acc), []}
+
+  defp order_schemas(pending, waits, placed, acc) do
+    {ready, waiting} =
+      Enum.split_with(pending, fn {data, _existing} ->
+        {_entry, refs} = Map.fetch!(waits, data["name"])
+        Enum.all?(refs, &MapSet.member?(placed, &1))
+      end)
+
+    case ready do
+      [] ->
+        {Enum.reverse(acc), waiting}
+
+      _ ->
+        placed =
+          Enum.reduce(ready, placed, fn {data, _}, acc -> MapSet.put(acc, data["name"]) end)
+
+        order_schemas(waiting, waits, placed, Enum.reverse(ready, acc))
+    end
+  end
+
+  # What each name stands for once the file's schemas are written: the
+  # file's body for a written one, else the stored body.
+  defp schema_lookup(written, by_name) do
+    file = Map.new(written, fn {data, _existing} -> {data["name"], data["body"]} end)
+
+    fn name ->
+      case Map.fetch(file, name) do
+        {:ok, body} ->
+          {:ok, body}
+
+        :error ->
+          case Map.get(by_name, name) do
+            %{body: body} -> {:ok, body}
+            nil -> :error
+          end
+      end
+    end
+  end
+
+  defp preview_schemas([], _tenant_id, _mode),
+    do: {%{create: 0, update: 0, skip: 0}, [], [], []}
+
+  defp preview_schemas(schemas, tenant_id, mode) do
+    case tenant_schemas(tenant_id) do
+      {:ok, by_name} ->
+        {written, unchanged, skipped, errors} = plan_schemas(schemas, by_name, mode)
+        lookup = schema_lookup(written, by_name)
+
+        check_errors =
+          for {data, _existing} <- written,
+              {:error, reason} <- [Validate.check_body(data["name"], data["body"], lookup)],
+              do: "Schema #{data["name"]}: #{reason}"
+
+        changes =
+          Enum.map(written, fn
+            {data, nil} ->
+              %{resource_type: "schema", name: data["name"], action: :create, diff: %{}}
+
+            {data, existing} ->
+              %{
+                resource_type: "schema",
+                name: data["name"],
+                action: :update,
+                diff: schema_diff(data, existing)
+              }
+          end)
+
+        summary = %{
+          create: Enum.count(written, &match?({_, nil}, &1)),
+          update: Enum.count(written, &match?({_, %{}}, &1)),
+          skip: length(unchanged) + length(skipped)
+        }
+
+        {summary, changes, errors ++ check_errors, duplicate_name_warnings(schemas)}
+
+      {:error, message} ->
+        {%{create: 0, update: 0, skip: 0}, [], [message], []}
+    end
+  end
+
+  defp duplicate_name_warnings(schemas) do
+    schemas
+    |> Enum.frequencies_by(&schema_name/1)
+    |> Enum.filter(fn {_name, count} -> count > 1 end)
+    |> Enum.map(fn {name, count} ->
+      "The file holds #{count} schemas named #{name}: the first is imported, the others are not"
+    end)
+  end
+
+  # The file's schemas an import would write, lent to its pipelines for
+  # the save check of the preview and of the picks (`@file_schemas_key`).
+  # Without schemas in the file, or when they cannot be read here, nothing
+  # is lent and the save check reads the stored schemas alone.
+  defp lend_schemas(%{schemas: [_ | _] = schemas, pipelines: [_ | _]} = parsed, tenant_id, mode) do
+    case tenant_schemas(tenant_id) do
+      {:ok, by_name} ->
+        {written, _unchanged, _skipped, _errors} = plan_schemas(schemas, by_name, mode)
+        bodies = Map.new(written, fn {data, _existing} -> {data["name"], data["body"]} end)
+
+        if bodies == %{},
+          do: parsed,
+          else: %{parsed | pipelines: Enum.map(parsed.pipelines, &lend_to(&1, bodies))}
+
+      # Logged by `tenant_schemas/1`.
+      {:error, _message} ->
+        parsed
+    end
+  end
+
+  defp lend_schemas(parsed, _tenant_id, _mode), do: parsed
+
+  defp lend_to(%{} = data, bodies), do: Map.put(data, @file_schemas_key, bodies)
+  defp lend_to(other, _bodies), do: other
+
+  # Before anything is written: the stored schemas answer from here on.
+  defp return_schemas(%{pipelines: pipelines} = parsed),
+    do: %{parsed | pipelines: Enum.map(pipelines, &return_from/1)}
+
+  defp return_from(%{} = data), do: Map.delete(data, @file_schemas_key)
+  defp return_from(other), do: other
+
+  defp import_schemas(parsed, tenant_id, mode, actor, results) do
+    case Map.get(parsed, :schemas, []) do
+      [] ->
+        results
+
+      schemas ->
+        case tenant_schemas(tenant_id) do
+          {:ok, by_name} ->
+            {written, unchanged, skipped, errors} = plan_schemas(schemas, by_name, mode)
+
+            results =
+              results
+              |> update_in([:schemas, :unchanged], &(&1 + length(unchanged)))
+              |> update_in([:schemas, :skipped], &(&1 + length(skipped)))
+              |> update_in([:schemas, :failed], &(&1 + length(errors)))
+              |> update_in([:schemas, :errors], &(&1 ++ errors))
+
+            if errors != [],
+              do: Logger.warning("Import: schemas refused: #{Enum.join(errors, "; ")}")
+
+            Enum.reduce(written, results, fn entry, acc ->
+              import_schema(entry, tenant_id, actor, acc)
+            end)
+
+          # Logged by `tenant_schemas/1`.
+          {:error, message} ->
+            Enum.reduce(schemas, results, &count_failure(&2, :schemas, schema_name(&1), message))
+        end
+    end
+  end
+
+  defp import_schema({data, nil}, tenant_id, actor, acc) do
+    data
+    |> schema_attrs()
+    |> Map.merge(%{tenant_id: tenant_id, format: :json_schema})
+    |> Schema.create(build_ash_opts(tenant_id, actor))
+    |> count_schema_write(:created, data, acc)
+  end
+
+  defp import_schema({data, existing}, tenant_id, actor, acc) do
+    existing
+    |> Schema.update(
+      Map.take(schema_attrs(data), [:description, :body, :labels]),
+      build_ash_opts(tenant_id, actor)
+    )
+    |> count_schema_write(:updated, data, acc)
+  end
+
+  defp count_schema_write({:ok, _schema}, count, _data, acc),
+    do: update_in(acc, [:schemas, count], &(&1 + 1))
+
+  defp count_schema_write({:error, error}, _count, data, acc) do
+    name = schema_name(data)
+    Logger.warning("Failed to import schema #{inspect(name)}: #{inspect(error)}")
+    count_failure(acc, :schemas, name, one_line(error))
   end
 
   # Import execution
@@ -3590,7 +3962,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       |> Map.put(:tenant_id, tenant_id)
 
     opts = build_ash_opts(tenant_id, actor)
-    Ash.Changeset.for_create(Pipeline, :create, params, pipeline_import_opts(opts))
+    Ash.Changeset.for_create(Pipeline, :create, params, pipeline_import_opts(opts, data))
   end
 
   defp pipeline_changeset(existing, data, tenant_id, actor, mode) do
@@ -3605,7 +3977,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       |> Map.merge(Map.new(Map.get(data, @kept_nil_key, []), &{&1, nil}))
 
     opts = build_ash_opts(tenant_id, actor)
-    Ash.Changeset.for_update(existing, :update, params, pipeline_import_opts(opts))
+    Ash.Changeset.for_update(existing, :update, params, pipeline_import_opts(opts, data))
   end
 
   # An imported step naming a plugin this installation does not have is
@@ -3616,6 +3988,16 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # pipeline of the document has landed (`remap_calls/2`).
   defp pipeline_import_opts(opts),
     do: Keyword.put(opts, :context, ValidateSections.import_context())
+
+  # The file's schemas lent to the save check (`@file_schemas_key`).
+  defp pipeline_import_opts(opts, %{@file_schemas_key => bodies}) do
+    context =
+      Map.put(ValidateSections.import_context(), ValidateSections.import_schemas_key(), bodies)
+
+    Keyword.put(opts, :context, context)
+  end
+
+  defp pipeline_import_opts(opts, _data), do: pipeline_import_opts(opts)
 
   # nil means "the document does not say"; a default fills it where there is
   # one, and a stated value (false and %{} included) wins over the default.

@@ -12,9 +12,19 @@ pipelines name, so neither changed when it was renamed and moved.
 === The step
 
 `init/1` refuses a setting it does not know (`direction`, `schema`,
-`on_invalid`, `targets`), a schema that is not a JSON object, one over
-262,144 bytes as JSON and one `JsonSchema.check/1` cannot build, each with
-a message that names the step. The schema is kept in the prepared settings
+`schemas`, `on_invalid`, `targets`), a schema that is not a JSON object,
+one over 262,144 bytes as JSON and one `JsonSchema.check/1` cannot build,
+each with a message that names the step. On the response side `schemas`
+may take `schema`'s place (both is refused, and so is `schemas` on the
+request): an object of a status to a schema, the key an exact status
+(`200`), a class (`4XX`, kept upper case) or `default`, the whole at most
+262,144 bytes as JSON, each schema checked as `schema` is and a key
+listed twice in two cases refused. Its `signature/2` then reads the
+response status as well, and `outcome/4` picks the exact status's schema,
+else the class's, else `default`'s, before it reads the body; a status
+none covers answers `{:ok, [], %{validated: false,
+no_schema_for_status: status}, …}` with `valid: true`, even when the body
+was not held. The schema is kept in the prepared settings
 as given, plain data the compiler can embed. It is a `call/3` step
 (xref:plugins.adoc#plugin-sdk-adapters[The plugin model]): its
 `signature/2` adds a read of its side's own body, which puts it in that
@@ -62,7 +72,11 @@ in the failure's message.
 (xref:plugins.adoc#plugin-editor-package[The editor package]). It edits
 the schema as JSON text: text that parses as a JSON object is the step's
 `schema`, any other text is kept as typed with the parse problem under the
-field and refused by name on save. On mismatch is stored only as
+field and refused by name on save. On a response a segmented Schemas
+control switches to `schemas`, rows of a status and a schema textarea
+parsed the same way, sorted exact statuses, classes, `default`, then a new
+row's empty status; a rename to a status already listed is not taken and
+shows under its row. On mismatch is stored only as
 `"continue"`, the key left out for the default, and the To list is the
 editor package's `TargetList` over `outputs/0`, left out of the settings
 while it is empty. `configuration_toggle?/0` is true, so the step may move

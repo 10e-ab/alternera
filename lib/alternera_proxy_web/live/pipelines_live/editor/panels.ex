@@ -369,6 +369,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
             </div>
           </div>
           <div class="flex items-end gap-2">
+            <label :if={row["type"] == "json"} class="flex flex-col gap-0.5 w-1/3 min-w-[6rem]">
+              <span class={@caption_class}>Schema</span>
+              <input
+                type="text"
+                id={"#{@dom_prefix}pipeline-parameter-#{index}-schema"}
+                name={"parameters[#{index}][schema]"}
+                value={schema_text(row)}
+                placeholder="orders/Order"
+                title="The name of a schema on the Schemas tab; the value must match it"
+                aria-label="Parameter schema"
+                autocomplete="off"
+                spellcheck="false"
+                disabled={is_map(row["schema"])}
+                phx-change="parameter_change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class="alternera-input-sm w-full min-w-0 font-mono"
+              />
+            </label>
             <label
               :if={row["required"] != true}
               class="flex flex-col gap-0.5 w-1/3 min-w-[5rem]"
@@ -982,6 +1001,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   end
 
   defp default_text(_row), do: ""
+
+  # A json parameter's schema as its field shows it: a registry name, or a
+  # note for one written in (kept, and the field read-only).
+  defp schema_text(%{"schema" => name}) when is_binary(name), do: name
+  defp schema_text(%{"schema" => schema}) when is_map(schema), do: "(inline schema)"
+  defp schema_text(_row), do: ""
 
   # What an empty Default says: none, so an omitted parameter reads as
   # missing; a boolean or number names what it takes.

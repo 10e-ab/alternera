@@ -1,0 +1,462 @@
+defmodule AlterneraProxyWeb.Workbench.SchemaItem do
+  @moduledoc """
+  A stored JSON Schema's editor as a Workbench item
+  (`AlterneraProxyWeb.Workbench.Item`): one schema in one tab, where the
+  Pipelines page's Schemas tab (`PipelinesLive.SchemasTab`) had a modal.
+
+  ## Keys
+
+    * `"schema:<tenant id>:<schema id>"`: a saved schema;
+    * `"schema:<tenant id>:new"`: a schema not created yet, which becomes
+      the saved schema's key in place when it is created (`{:rekey, key}`).
+
+  The tenant is in the key, as in `Workbench.ReverseSiteItem`, and the tab
+  opens with `tenant: :key`; `load/2` reads the schema and the names of the
+  tenant's schemas (which a body's `$ref` may take) as the signed-in user,
+  so the resource policies decide what it may see and write.
+
+  ## The tab
+
+  The form's params, its labels and the new label row are the tab's state,
+  kept by the component, which sends `{:schema_item, key, state, effects}`
+  to the Workbench after every change (`handle_info/3`); switching to
+  another tab and back keeps unsaved edits. The inputs are the modal's
+  (`PipelinesLive.SchemaForm.fields/1`), their ids under the pane's
+  `Workbench.dom_prefix/1`. The JSON Schema code editor fills the tab's
+  height (`fill`): a flex column from the item's root down hands it what
+  the fields above leave, and `app.css` gives the frame all the height it
+  may have (`data-schema-fill`), as it does for Replay. Save (the footer,
+  or Enter in a field) writes
+  through `SchemaForm.save/6`; a refusal shows each field's message under
+  its field and any other in the error callout. Delete acts at once and
+  closes the tab; the resource's refusal (the schema is in use) is a toast.
+
+  Close with unsaved changes asks first (`request_close/1`). Every write
+  tells the pages listing the tenant's schemas
+  (`SchemaRegistry.saved/1`, which the resource calls).
+  """
+
+  use AlterneraProxyWeb, :live_component
+
+  @behaviour AlterneraProxyWeb.Workbench.Item
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxyWeb.PipelinesLive.SchemaForm
+  alias AlterneraProxyWeb.Workbench
+
+  @log "[Workbench.SchemaItem]"
+
+  # ---- Keys ------------------------------------------------------------------
+
+  @doc "The key of `schema_id`'s tab in `tenant_id`; `:new` for a schema not created yet."
+  @spec key(String.t(), String.t() | :new) :: String.t()
+  def key(tenant_id, :new), do: "schema:#{tenant_id}:new"
+  def key(tenant_id, schema_id), do: "schema:#{tenant_id}:#{schema_id}"
+
+  # ---- Item ------------------------------------------------------------------
+
+  @impl Workbench.Item
+  def type, do: "schema"
+
+  # An editor: its frame is pinned from the first tab (`Tabs`).
+  @impl Workbench.Item
+  def pins_frame?, do: true
+
+  @impl Workbench.Item
+  def valid_id?(id), do: parse_id(id) != :error
+
+  defp parse_id(id) do
+    case String.split(id, ":") do
+      [tenant_id, "new"] ->
+        if uuid?(tenant_id), do: {tenant_id, :new}, else: :error
+
+      [tenant_id, schema_id] ->
+        if uuid?(tenant_id) and uuid?(schema_id), do: {tenant_id, schema_id}, else: :error
+
+      _other ->
+        :error
+    end
+  end
+
+  defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  @impl Workbench.Item
+  def load(id, %{current_user: current_user}) do
+    {tenant_id, schema_id} = parse_id(id)
+
+    case read_schema(schema_id, tenant_id, current_user) do
+      {:ok, schema} ->
+        {:ok, new_state(tenant_id, schema, current_user)}
+
+      {:error, :not_found} ->
+        {:error, "schema #{schema_id} not found in tenant #{tenant_id}"}
+
+      {:error, error} ->
+        {:error, "schema #{schema_id} not readable in tenant #{tenant_id} (#{inspect(error)})"}
+    end
+  end
+
+  defp read_schema(:new, _tenant_id, _current_user), do: {:ok, nil}
+
+  defp read_schema(schema_id, tenant_id, current_user),
+    do: SchemaForm.get(schema_id, tenant_id, current_user)
+
+  @impl Workbench.Item
+  def key(%{tenant_id: tenant_id, schema: nil}), do: key(tenant_id, :new)
+  def key(%{tenant_id: tenant_id, schema: schema}), do: key(tenant_id, schema.id)
+
+  @impl Workbench.Item
+  def title(%{schema: nil}), do: "New schema"
+  def title(%{schema: schema}), do: schema.name
+
+  @impl Workbench.Item
+  def heading(%{schema: nil}), do: "New schema"
+  def heading(%{schema: schema}), do: "Schema · " <> schema.name
+
+  @impl Workbench.Item
+  def request_close(%{state: state}) do
+    if dirty?(state), do: {:ask, %{state | close_warning: true}}, else: :close
+  end
+
+  @impl Workbench.Item
+  def closing?(state), do: state.close_warning
+
+  @impl Workbench.Item
+  def deactivate(%{state: state}), do: %{state | close_warning: false}
+
+  # The component's change: the tab's next state and what the Workbench does.
+  @impl Workbench.Item
+  def handle_info({:schema_item, key, state, effects}, %{key: key}, _ctx),
+    do: {:ok, state, effects}
+
+  def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  @doc """
+  The footer: Save (with Discard while there are unsaved changes), or the
+  question Close asks while the tab has unsaved changes. The frame's Close
+  is beside it.
+  """
+  attr :state, :map, required: true
+  attr :target, :string, required: true
+  attr :pane, :integer, required: true
+
+  @impl Workbench.Item
+  def actions(assigns) do
+    # Called as a function with a plain map (`WorkbenchLive`), not as a
+    # component: no change tracking to keep.
+    assigns =
+      Map.merge(assigns, %{
+        id_prefix: Workbench.pane_id("wb-schema", assigns.pane),
+        dirty?: dirty?(assigns.state)
+      })
+
+    # One row: the footer lays its children out right to left
+    # (`flex-row-reverse`), with Close after them.
+    ~H"""
+    <div
+      :if={@state.close_warning}
+      id={@id_prefix <> "-close-warning"}
+      role="alertdialog"
+      class="flex flex-wrap items-center gap-2"
+    >
+      <span id={@id_prefix <> "-close-question"} class="text-sm text-gray-700 dark:text-gray-300">
+        Discard your unsaved changes?
+      </span>
+      <button
+        type="button"
+        id={@id_prefix <> "-keep-editing"}
+        phx-click="keep_editing"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Keep editing
+      </button>
+      <button
+        type="button"
+        id={@id_prefix <> "-discard-close"}
+        phx-click="discard_and_close"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-danger w-full sm:w-auto"
+      >
+        Discard and close
+      </button>
+    </div>
+    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
+      <span
+        :if={@dirty?}
+        id={@id_prefix <> "-unsaved"}
+        class="text-sm text-gray-500 dark:text-gray-300"
+      >
+        Unsaved changes
+      </span>
+      <button
+        :if={@dirty? and @state.schema}
+        type="button"
+        id={@id_prefix <> "-discard"}
+        phx-click="discard"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Discard
+      </button>
+      <button
+        type="button"
+        id={@id_prefix <> "-save"}
+        phx-click="save"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
+      >
+        {if @state.schema, do: "Save", else: "Create schema"}
+      </button>
+    </div>
+    """
+  end
+
+  # ---- State -----------------------------------------------------------------
+
+  # Everything the editor shows, read as `current_user` in `tenant_id`.
+  defp new_state(tenant_id, schema, current_user) do
+    params = if schema, do: SchemaForm.params_of(schema), else: SchemaForm.blank_params()
+    labels = if schema, do: schema.labels || %{}, else: %{}
+
+    %{
+      tenant_id: tenant_id,
+      schema: schema,
+      params: params,
+      labels: labels,
+      new_label: SchemaForm.empty_new_label(),
+      saved_params: params,
+      saved_labels: labels,
+      field_errors: [],
+      error: nil,
+      close_warning: false,
+      names: SchemaForm.names(tenant_id, current_user)
+    }
+  end
+
+  @form_keys ~w(name description body)
+
+  defp dirty?(state) do
+    Map.take(state.params, @form_keys) != Map.take(state.saved_params, @form_keys) or
+      state.labels != state.saved_labels or
+      String.trim(state.new_label["key"]) != ""
+  end
+
+  # ---- Component -------------------------------------------------------------
+
+  @impl Phoenix.LiveComponent
+  def update(assigns, socket) do
+    %{tab: tab, current_user: current_user} = assigns
+
+    {:ok,
+     socket
+     |> assign(:key, tab.key)
+     |> assign(:state, tab.state)
+     |> assign(:current_user, current_user)
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
+  end
+
+  @impl Phoenix.LiveComponent
+  def handle_event("change", %{"schema" => params} = form_params, socket) do
+    push_state(socket, take_form(socket.assigns.state, params, form_params))
+  end
+
+  # Enter in a field submits the form, with what it holds.
+  def handle_event("save", %{"schema" => params} = form_params, socket) do
+    save(socket, take_form(socket.assigns.state, params, form_params))
+  end
+
+  # The footer's Save: what the form last posted.
+  def handle_event("save", _params, socket), do: save(socket, socket.assigns.state)
+
+  def handle_event("add_label", _params, socket) do
+    state = socket.assigns.state
+
+    case String.trim(state.new_label["key"]) do
+      "" ->
+        {:noreply, socket}
+
+      _key ->
+        push_state(socket, %{
+          state
+          | labels: SchemaForm.put_label(state.labels, state.new_label),
+            new_label: SchemaForm.empty_new_label()
+        })
+    end
+  end
+
+  def handle_event("remove_label", %{"key" => key}, socket) do
+    state = socket.assigns.state
+    push_state(socket, %{state | labels: Map.delete(state.labels, key)})
+  end
+
+  # Discard loads the schema as it is saved now, which may be a save made
+  # elsewhere since the tab opened (the refusal of a stale save says so).
+  def handle_event("discard", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    case SchemaForm.get(state.schema.id, state.tenant_id, user) do
+      {:ok, schema} ->
+        push_state(socket, new_state(state.tenant_id, schema, user))
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} schema #{state.schema.id} of tenant #{state.tenant_id} not reloaded: " <>
+            inspect(error)
+        )
+
+        push_state(socket, %{
+          state
+          | params: state.saved_params,
+            labels: state.saved_labels,
+            new_label: SchemaForm.empty_new_label(),
+            field_errors: [],
+            error: "The saved schema could not be read again; this shows it as the tab opened it."
+        })
+    end
+  end
+
+  def handle_event("keep_editing", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | close_warning: false})
+
+  def handle_event("discard_and_close", _params, socket),
+    do: push_state(socket, socket.assigns.state, [:close])
+
+  def handle_event("delete", _params, socket) do
+    %{state: %{schema: %Schema{} = schema, tenant_id: tenant_id} = state, current_user: user} =
+      socket.assigns
+
+    case SchemaForm.delete(schema, tenant_id, user, "SchemaItem") do
+      :ok ->
+        push_state(socket, state, [{:notify, :success, "Schema #{schema.name} deleted"}, :close])
+
+      {:error, message} ->
+        push_state(socket, state, [{:notify, :error, message}])
+    end
+  end
+
+  def handle_event(event, params, socket) do
+    Logger.warning(
+      "#{@log} Ignoring #{inspect(event)} (#{inspect(params)}): the schema tab does not offer it"
+    )
+
+    {:noreply, socket}
+  end
+
+  # The posted form into the state; a change clears the last refusal.
+  defp take_form(state, params, form_params) do
+    %{
+      state
+      | params: Map.merge(state.params, Map.take(params, @form_keys)),
+        labels: SchemaForm.labels_from_params(form_params, state.labels),
+        new_label: SchemaForm.new_label_from_params(form_params),
+        field_errors: [],
+        error: nil
+    }
+  end
+
+  # The tab's next state, and what the Workbench does with it.
+  defp push_state(socket, state, effects \\ []) do
+    send(self(), {:schema_item, socket.assigns.key, state, effects})
+    {:noreply, assign(socket, :state, state)}
+  end
+
+  # ---- Save ----
+
+  defp save(socket, state) do
+    %{current_user: user} = socket.assigns
+    # A pair typed into the new row and not yet added goes with the save.
+    labels = SchemaForm.put_label(state.labels, state.new_label)
+    editing = state.schema || :new
+
+    case SchemaForm.save(editing, state.params, labels, state.tenant_id, user, "SchemaItem") do
+      {:ok, schema} ->
+        fresh = new_state(state.tenant_id, schema, user)
+
+        effects =
+          [{:notify, :success, "Schema #{schema.name} saved"}] ++
+            if(is_nil(state.schema), do: [{:rekey, key(fresh)}], else: [])
+
+        push_state(socket, fresh, effects)
+
+      {:error, field_errors, other} ->
+        push_state(socket, %{
+          state
+          | labels: labels,
+            new_label: SchemaForm.empty_new_label(),
+            field_errors: field_errors,
+            error: other
+        })
+    end
+  end
+
+  # ---- Render ----------------------------------------------------------------
+
+  @impl Phoenix.LiveComponent
+  def render(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :form,
+        to_form(assigns.state.params, as: :schema, errors: assigns.state.field_errors)
+      )
+
+    ~H"""
+    <%!-- data-schema-fill: app.css gives the frame all the height it may
+         have, as for Replay, and the column below hands what the fields
+         leave to the JSON Schema editor. --%>
+    <div
+      id={Workbench.item_dom_id(@key)}
+      data-workbench-item={@key}
+      data-schema-fill
+      class="flex min-h-full flex-col text-sm"
+    >
+      <.form
+        for={@form}
+        id={@dom_prefix <> "pipelines-schema-form"}
+        phx-change="change"
+        phx-submit="save"
+        phx-target={@myself}
+        class="flex flex-1 flex-col gap-4"
+      >
+        <SchemaForm.fields
+          form={@form}
+          editing={@state.schema || :new}
+          labels={@state.labels}
+          new_label={@state.new_label}
+          names={@state.names}
+          form_error={@state.error}
+          dom_prefix={@dom_prefix}
+          target={@myself}
+          fill
+        />
+
+        <section
+          :if={@state.schema}
+          id={@dom_prefix <> "pipelines-schema-delete"}
+          class="shrink-0 pt-5 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-3"
+        >
+          <div class="flex-1 min-w-[14rem]">
+            <h3 class="text-sm font-medium text-red-700 dark:text-red-300">Delete</h3>
+            <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
+              Refused while a step or another schema refers to it. Its revisions stay readable for the releases that pinned them.
+            </p>
+          </div>
+          <button
+            type="button"
+            id={@dom_prefix <> "pipelines-schema-delete-button"}
+            phx-click="delete"
+            phx-target={@myself}
+            data-confirm={"Delete the schema #{@state.schema.name}? Its revisions stay readable for the releases that pinned them."}
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+          >
+            Delete schema
+          </button>
+        </section>
+      </.form>
+    </div>
+    """
+  end
+end

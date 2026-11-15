@@ -346,6 +346,18 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
     end
   end
 
+  describe "validate_config/1 for json_schema operator" do
+    test "refuses a registry reference, which a test does not resolve yet" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => %{"type" => "object", "properties" => %{"a" => %{"$ref" => "registry:A"}}}
+      }
+
+      assert {:error, reason} = ResponseBodyAssertion.validate_config(config)
+      assert reason =~ "cannot refer to the registry"
+    end
+  end
+
   describe "validate_config/1 for contains operator" do
     test "accepts valid contains configuration" do
       config = %{"operator" => "contains", "value" => "substring"}

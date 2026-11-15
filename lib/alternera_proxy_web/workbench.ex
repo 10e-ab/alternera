@@ -38,7 +38,9 @@ defmodule AlterneraProxyWeb.Workbench do
   site's editor, `"reverse-site:<tenant id>:<site id>"` or
   `"reverse-site:<tenant id>:new"` (`Workbench.ReverseSiteItem`), and a
   pipeline schedule's editor, `"pipeline-schedule:<tenant id>:<schedule id>"`
-  or `"pipeline-schedule:<tenant id>:new"` (`Workbench.ScheduleItem`).
+  or `"pipeline-schedule:<tenant id>:new"` (`Workbench.ScheduleItem`), and
+  a stored JSON Schema's editor, `"schema:<tenant id>:<schema id>"` or
+  `"schema:<tenant id>:new"` (`Workbench.SchemaItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -70,6 +72,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.ReverseSiteItem
   alias AlterneraProxyWeb.Workbench.ScheduleItem
+  alias AlterneraProxyWeb.Workbench.SchemaItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.Workbench.TestExecutionItem
   alias AlterneraProxyWeb.Workbench.TraceItem
@@ -165,7 +168,8 @@ defmodule AlterneraProxyWeb.Workbench do
 
   With `tenant: :key` the Workbench keeps its tenant: for an item whose key
   names its own tenant (`Workbench.ProxyUserItem`,
-  `Workbench.ReverseSiteItem`, `Workbench.ScheduleItem`), opened from a page that
+  `Workbench.ReverseSiteItem`, `Workbench.ScheduleItem`,
+  `Workbench.SchemaItem`), opened from a page that
   shows a tenant other than the Workbench's (the tenant admin pages).
   """
   @spec open(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: :ok | {:error, :not_running}
@@ -281,7 +285,8 @@ defmodule AlterneraProxyWeb.Workbench do
           ReleaseCompareItem,
           ProxyUserItem,
           ReverseSiteItem,
-          ScheduleItem
+          ScheduleItem,
+          SchemaItem
         ],
         &{&1.type(), &1}
       )

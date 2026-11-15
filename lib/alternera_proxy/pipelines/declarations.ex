@@ -41,7 +41,9 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Refs.Ref
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Plugin.ValueType
 
   @max 32
@@ -49,7 +51,8 @@ defmodule AlterneraProxy.Pipelines.Declarations do
   @kinds ~w(input inner)
   # Spec 059's kinds, refused with the name that replaced them (spec 063).
   @renamed %{"call" => "input", "wrapper" => "inner"}
-  @keys ~w(name required type kind default description)
+  @keys ~w(name required type kind default description schema)
+  @max_schema_bytes 65_536
 
   @typedoc "A stored parameter (string keys), as `normalize/1` leaves it."
   @type parameter :: %{required(String.t()) => term()}
@@ -126,6 +129,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
       kind_error(get(entry, "kind") || "input"),
       flag_error(required),
       description_error(get(entry, "description")),
+      schema_error(entry, type),
       default_error(entry, required, type)
     ]
     |> Enum.reject(&is_nil/1)
@@ -148,6 +152,38 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
   defp description_error(_description), do: "the description is text"
 
+  # A `json` parameter's `schema`: a registry name, or a schema written in.
+  defp schema_error(entry, type) do
+    case get(entry, "schema") do
+      nil ->
+        nil
+
+      _schema when type != "json" ->
+        "only a json parameter has a schema"
+
+      name when is_binary(name) ->
+        if Closure.valid_name?(name),
+          do: nil,
+          else: "the schema #{inspect(name)} is no schema name"
+
+      schema when is_map(schema) ->
+        cond do
+          json_size(schema) > @max_schema_bytes ->
+            "the schema holds more than #{@max_schema_bytes} bytes"
+
+          match?({:error, _}, JsonSchema.check(schema)) ->
+            {:error, reason} = JsonSchema.check(schema)
+            "the schema is not valid: #{reason}"
+
+          true ->
+            nil
+        end
+
+      _other ->
+        "the schema is a schema name or a JSON Schema object"
+    end
+  end
+
   defp default_error(entry, required, type) do
     cond do
       not has?(entry, "default") ->
@@ -163,7 +199,74 @@ defmodule AlterneraProxy.Pipelines.Declarations do
         "the default holds more than #{Location.max_var_bytes()} bytes"
 
       true ->
-        nil
+        inline_default_error(entry, type)
+    end
+  end
+
+  # A default against a schema written in that names no stored one; one
+  # that does is checked with the tenant's schemas
+  # (`Changes.ValidateDeclarations`).
+  defp inline_default_error(entry, "json") do
+    with schema when is_map(schema) <- get(entry, "schema"),
+         [] <- JsonSchema.registry_references(schema),
+         :ok <- JsonSchema.check(schema),
+         {:ok, value} <- convert(get(entry, "default"), "json"),
+         {:error, errors} <- JsonSchema.validate(schema, value) do
+      "the default does not match the schema: #{JsonSchema.summary(errors, 3)}"
+    else
+      _fits_or_not_checked_here -> nil
+    end
+  end
+
+  defp inline_default_error(_entry, _type), do: nil
+
+  @doc """
+  `value` (converted to the parameter's type) held to the schema of
+  `parameter`, a `json` parameter's, as preparing resolved it
+  (`Runner.Prepare.prepare_parameters/2`): `:ok` or `{:error, message}`
+  that names where and why, never a value.
+  """
+  @spec schema_check(map(), term()) :: :ok | {:error, String.t()}
+  def schema_check(parameter, value) do
+    case {get(parameter, "schema"), get(parameter, "schema_error")} do
+      {nil, _} ->
+        :ok
+
+      {_schema, reason} when is_binary(reason) ->
+        {:error, "its schema could not be read: #{reason}"}
+
+      {schema, nil} when is_map(schema) ->
+        if JsonSchema.unresolved_references(schema) != [] do
+          {:error, "its schema was not read from the registry"}
+        else
+          case JsonSchema.run(schema, value) do
+            :ok ->
+              :ok
+
+            {:error, errors} ->
+              {:error, "does not match its schema: #{JsonSchema.summary(errors, 3)}"}
+
+            {:invalid_schema, reason} ->
+              {:error, "its schema is not valid: #{reason}"}
+          end
+        end
+
+      {name, nil} when is_binary(name) ->
+        {:error, "its schema #{name} was not read from the registry"}
+    end
+  end
+
+  @doc """
+  The schema a parameter's `schema` stands for before it is resolved: a
+  stored name as `{"$ref": "registry:<name>"}`, a schema as written; nil
+  for none.
+  """
+  @spec schema_of(map()) :: map() | nil
+  def schema_of(parameter) do
+    case get(parameter, "schema") do
+      name when is_binary(name) -> %{"$ref" => Closure.ref(name)}
+      schema when is_map(schema) -> schema
+      _none -> nil
     end
   end
 
@@ -184,7 +287,12 @@ defmodule AlterneraProxy.Pipelines.Declarations do
         "description" => get(entry, "description") || ""
       }
 
-      if has?(entry, "default"), do: Map.put(base, "default", get(entry, "default")), else: base
+      base =
+        if has?(entry, "default"), do: Map.put(base, "default", get(entry, "default")), else: base
+
+      if get(entry, "schema") != nil,
+        do: Map.put(base, "schema", get(entry, "schema")),
+        else: base
     end)
   end
 
@@ -312,13 +420,18 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
     case Map.fetch(inputs, name) do
       {:ok, value} ->
-        converted(name, value, type, callee)
+        converted(parameter, name, value, type, callee)
 
       :error ->
         cond do
-          has?(parameter, "default") -> converted(name, get(parameter, "default"), type, callee)
-          get(parameter, "required") == true -> {:error, "#{name} is required by #{callee}"}
-          true -> :omitted
+          has?(parameter, "default") ->
+            converted(parameter, name, get(parameter, "default"), type, callee)
+
+          get(parameter, "required") == true ->
+            {:error, "#{name} is required by #{callee}"}
+
+          true ->
+            :omitted
         end
     end
   end
@@ -340,14 +453,15 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
       case Map.fetch(written, name) do
         {:ok, value} ->
-          case convert(value, type) do
-            {:ok, _converted} ->
-              {:cont, :ok}
-
+          with {:ok, converted} <- convert(value, type),
+               :ok <- schema_check(entry, converted) do
+            {:cont, :ok}
+          else
             :error ->
-              {:halt,
-               {:error,
-                "#{name} must be a #{type} for #{wrapper}, got #{shown(value)} from #{endpoint}"}}
+              {:halt, {:error, "#{name} must be a #{type} for #{wrapper}, from #{endpoint}"}}
+
+            {:error, why} ->
+              {:halt, {:error, "#{name} for #{wrapper}, from #{endpoint}: #{why}"}}
           end
 
         :error ->
@@ -404,10 +518,15 @@ defmodule AlterneraProxy.Pipelines.Declarations do
     end
   end
 
-  defp converted(name, value, type, callee) do
-    case convert(value, type) do
-      {:ok, converted} -> {:ok, name, converted}
-      :error -> {:error, "#{name} must be a #{type} for #{callee}, got #{shown(value)}"}
+  # The message names the parameter and the callee, never the value: an
+  # input may be a request's body or a secret.
+  defp converted(parameter, name, value, type, callee) do
+    with {:ok, converted} <- convert(value, type),
+         :ok <- schema_check(parameter, converted) do
+      {:ok, name, converted}
+    else
+      :error -> {:error, "#{name} must be a #{type} for #{callee}"}
+      {:error, why} -> {:error, "#{name} for #{callee}: #{why}"}
     end
   end
 

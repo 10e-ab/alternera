@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.ExportLive do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Pipelines.Schedules.Transfer
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxyWeb.Components.PickTree
@@ -38,6 +39,7 @@ defmodule AlterneraProxyWeb.ExportLive do
   @events ~w(pick_pipeline pick_pipeline_group pick_pipelines_all pipeline_view
              pipeline_group_toggle pipeline_groups_open pick_test pick_test_group pick_tests_all
              test_view test_group_toggle test_groups_open pick_recipe pick_recipes_all
+             pick_schema pick_schemas_all
              pick_section pick_sections_all variable_values select_everything select_nothing)
 
   @impl true
@@ -88,7 +90,8 @@ defmodule AlterneraProxyWeb.ExportLive do
   defp load(socket, %Tenant{} = tenant, user, select) do
     with {:ok, pipelines} <- read(Pipeline, user, tenant.id),
          {:ok, tests} <- read_tests(user, tenant.id),
-         {:ok, recipes} <- Recipes.list(tenant.id) do
+         {:ok, recipes} <- Recipes.list(tenant.id),
+         {:ok, schemas} <- Schema.list_for_tenant(tenant.id, actor: user, tenant: tenant.id) do
       # Each pipeline with its schedules' documents, whose variables the
       # selection's manifest lists as the download's does. The manifest
       # reads no proxy user, so their names are not read (`%{}`).
@@ -102,6 +105,7 @@ defmodule AlterneraProxyWeb.ExportLive do
           pipelines: Enum.sort_by(pipelines, &{&1.priority, &1.name}),
           tests: Enum.sort_by(tests, & &1.name),
           recipes: Enum.sort_by(recipes, & &1.title),
+          schemas: schemas,
           sections: settings_sections(tenant)
         }
         |> Selection.new(
@@ -242,6 +246,7 @@ defmodule AlterneraProxyWeb.ExportLive do
           <.variables_section selection={@selection} manifest={@manifest} />
           <.tests_section selection={@selection} />
           <.recipes_section selection={@selection} />
+          <.schemas_section selection={@selection} />
           <.settings_section selection={@selection} />
         </div>
 
@@ -276,6 +281,12 @@ defmodule AlterneraProxyWeb.ExportLive do
               value={id}
             />
             <input
+              :for={id <- Enum.sort(@selection.schemas_picked)}
+              type="hidden"
+              name="schemas[]"
+              value={id}
+            />
+            <input
               :for={section <- Enum.sort(@selection.sections_picked)}
               type="hidden"
               name="settings[]"
@@ -302,6 +313,7 @@ defmodule AlterneraProxyWeb.ExportLive do
         {MapSet.size(included), "pipeline(s)"},
         {MapSet.size(selection.tests_picked), "test(s)"},
         {MapSet.size(selection.recipes_picked), "recipe(s)"},
+        {MapSet.size(selection.schemas_picked), "schema(s)"},
         {MapSet.size(selection.sections_picked), "settings section(s)"}
       ]
       |> Enum.reject(fn {count, _noun} -> count == 0 end)
@@ -662,6 +674,50 @@ defmodule AlterneraProxyWeb.ExportLive do
             <span class="font-medium text-gray-900 dark:text-gray-100">{recipe.title}</span>
             <.alternera_badge :if={recipe.category} color="gray">{recipe.category}</.alternera_badge>
             <.alternera_badge :if={recipe.stale} color="amber">stale</.alternera_badge>
+          </label>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :selection, :map, required: true
+
+  defp schemas_section(assigns) do
+    ~H"""
+    <div :if={@selection.schemas != []} id="export-schemas">
+      <.alternera_section
+        title="Schemas"
+        description="The import writes them before the pipelines that refer to them."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-schemas-all"
+            checked={MapSet.size(@selection.schemas_picked) == length(@selection.schemas)}
+            phx-click="pick_schemas_all"
+            class="alternera-check"
+          /> Tick the schemas to export.
+        </label>
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <label
+            :for={schema <- @selection.schemas}
+            id={"export-schema-#{schema.id}"}
+            class="flex flex-wrap items-center gap-2 py-2 text-sm cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              id={"export-schema-#{schema.id}-pick"}
+              checked={MapSet.member?(@selection.schemas_picked, Selection.id(schema))}
+              phx-click="pick_schema"
+              phx-value-id={schema.id}
+              class="alternera-check"
+            />
+            <span class="font-mono font-medium text-gray-900 dark:text-gray-100">{schema.name}</span>
+            <span :if={schema.description} class="text-gray-500 dark:text-gray-400">
+              {schema.description}
+            </span>
           </label>
         </div>
       </.alternera_section>

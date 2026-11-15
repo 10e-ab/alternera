@@ -891,8 +891,8 @@ session must stick to one node.
   `ScenarioExecution` row the run creates (one per environment), minted
   by the controller and handed to `ScenarioExecutor`, so a caller can poll
   them.
-* `ExportController` and `ImportController` move tests, pipelines, recipes
-  and tenant settings as YAML, or as a ZIP archive for bulk operations, through
+* `ExportController` and `ImportController` move tests, pipelines, recipes,
+  registry schemas and tenant settings as YAML, or as a ZIP archive for bulk operations, through
   `ExportImport.Exporter` and `Importer`. The Export page
   (`ExportLive`, its ticks in `ExportLive.Selection`) posts the ids it
   ticked to `ExportController.export_selection/2`, which reads each as
@@ -948,10 +948,41 @@ session must stick to one node.
   leaves them out. Versions 9 and 10 add the settings' `assistant` and
   `assistant_switches` sections, the tenant's own texts and items turned
   off for the assistant (<<assistant-context-overrides>>,
-  <<assistant-context-switches>>). A `routing_rule`
+  <<assistant-context-switches>>). Version 13 adds the tenant's
+  registry schemas (`Pipelines.Schema`), which Export All passes to
+  `Archive.create_archive/4` (`schemas:`, every one the actor may read)
+  and the Export page's download the ticked ones of: one
+  `schemas/<name>.yaml` each, a namespace's `/` written `__` in the entry
+  name while the document keeps the real name
+  (`Exporter.export_schema/1`: name, description, labels, format and body, not the
+  id nor the revision), counted in `meta.yaml`'s `resource_counts`.
+  `Format.migrate/2` from 12 empties the document's `:schemas`. Apply
+  writes them first, before the tests and pipelines, since a pipeline's
+  save refuses a reference to a schema the tenant does not have
+  (`SchemaRegistry.step_errors/3`). The importer matches one by name:
+  `create_only` skips one the tenant has, the other modes update it when
+  its description, labels or body differs (a body change counts a
+  revision, the file's revision is never read; a file without `labels`
+  keeps the ones here) and count it `unchanged` otherwise. A
+  create checks every `registry:` reference against the stored schemas,
+  so the written ones are ordered references first; a reference to one
+  the tenant already has needs no order. Schemas that are all new here
+  and refer to each other in a cycle cannot be created in any order and
+  are refused, each with that reason, in the preview and by Apply; with
+  one member already in the tenant the cycle imports. The preview checks
+  each written body with `SchemaRegistry.Validate.check_body/3` against
+  the file's bodies laid over the stored ones, and lends the file's
+  bodies to the pipelines' save check: they ride on each pipeline
+  document under a private key that `pipeline_changeset/5` puts in the
+  changeset context (`ValidateSections.import_schemas_key/0`), and are
+  taken off before Apply writes anything, so a schema that fails to
+  import fails the pipelines that refer to it. `include_schemas` (API,
+  MCP `import_apply`, the page's Schemas tick, which follows the
+  pipelines' tenant admin role) leaves them out. A release export
+  (`Exporter.export_release/2`) carries no schemas. A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. The exporter covers
-  tests, pipelines, recipes and settings only; certificate material is
+  tests, pipelines, recipes, registry schemas and settings only; certificate material is
   deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
@@ -963,7 +994,7 @@ session must stick to one node.
   some forty times a document's size in memory, so what reaches it is
   bounded too: `Importer` refuses a YAML file over 10 MB without parsing
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
-  `settings.yaml`, anything under `pipelines/`, `tests/` or `recipes/`) declared over
+  `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/` or `schemas/`) declared over
   1 MB. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`. Both mount
   `Plugs.AuthorizeTenant`, which answers through

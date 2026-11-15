@@ -1,0 +1,474 @@
+defmodule AlterneraProxy.Pipelines.SchemaRegistry do
+  @moduledoc """
+  The tenant's stored schemas (`Pipelines.Schema`) as a pipeline reads
+  them: a step field marked `json_schema:` in its plugin's
+  `settings_schema/0` has its `{"$ref": "registry:<name>"}` references
+  resolved here, when the pipeline is prepared (`Runner.Prepare`), so the
+  plugin sees one self-contained schema (`SchemaRegistry.Closure`) and the
+  request path looks nothing up.
+
+  Which body a name stands for depends on who the pipeline is prepared
+  for (`lookup/2`):
+
+  * `:newest`: the stored row. Preview traffic, pipeline tests and the
+    save checks read it, and so does live traffic without release control.
+  * `:live`: with release control on, the revision the active release
+    pinned (`PipelineRelease.pinned_schemas`, every schema of the tenant at
+    the moment the release was made), read from the schema's versions, so
+    a schema edit reaches live traffic only with a release, and a rollback
+    brings back the bodies its release was made with. A release made
+    before schemas were pinned pins none; the stored rows stand in.
+
+  A save drops the tenant's prepared pipelines on every node (`saved/1`),
+  so the next request prepares them with the new body.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
+  alias AlterneraProxy.Pipelines.PipelineRelease
+  alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.SystemActor
+  alias Ecto.Adapters.SQL
+
+  require Ash.Query
+
+  @type source :: :newest | :live
+
+  @doc """
+  A lookup from a name to its body for `Closure.resolve/2`, for a pipeline
+  prepared for `source` traffic of `tenant_id`. Without a tenant every name
+  is missing.
+  """
+  @spec lookup(String.t() | nil, source()) :: Closure.lookup()
+  def lookup(nil, _source), do: fn _name -> :error end
+
+  def lookup(tenant_id, :newest), do: &newest_body(tenant_id, &1)
+
+  def lookup(tenant_id, :live) do
+    case pinned(tenant_id) do
+      {:ok, nil} -> &newest_body(tenant_id, &1)
+      {:ok, by_name} -> &pinned_body(tenant_id, by_name, &1)
+      # Logged by `pinned/1`. Every name is missing: the steps that refer to
+      # the registry do not run, rather than run a body nobody released.
+      :error -> fn _name -> :error end
+    end
+  end
+
+  @doc """
+  `lookup/2` read ahead: every body a name may stand for, read at once (one
+  query, and one for the active release's pins under release control), so
+  a lookup is a map read. For preparing a tenant's whole list, where a
+  lookup per step would read the release and each body again for every
+  step; `Runner.Prepare` takes it as the identity's `:schema_lookup`. A
+  failed read is logged and every name is missing, as in `lookup/2`.
+  """
+  @spec snapshot(String.t() | nil, source()) :: Closure.lookup()
+  def snapshot(nil, _source), do: fn _name -> :error end
+
+  def snapshot(tenant_id, :newest) do
+    case newest_bodies(tenant_id) do
+      {:ok, bodies} -> &Map.fetch(bodies, &1)
+      :error -> fn _name -> :error end
+    end
+  end
+
+  def snapshot(tenant_id, :live) do
+    case pinned(tenant_id) do
+      {:ok, nil} -> snapshot(tenant_id, :newest)
+      {:ok, pins} -> pinned_snapshot(tenant_id, pins)
+      :error -> fn _name -> :error end
+    end
+  end
+
+  defp newest_bodies(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT name, body FROM pipeline_schemas WHERE tenant_id = $1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, Map.new(rows, fn [name, body] -> {name, body} end)}
+
+      {:error, error} ->
+        Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
+        :error
+    end
+  end
+
+  defp pinned_snapshot(_tenant_id, pins) when map_size(pins) == 0, do: fn _name -> :error end
+
+  defp pinned_snapshot(tenant_id, pins) do
+    {names, revisions} = pins |> Enum.to_list() |> Enum.unzip()
+
+    case SQL.query(
+           Repo,
+           """
+           SELECT DISTINCT ON (p.name) p.name, v.changes -> 'body'
+           FROM unnest($2::text[], $3::bigint[]) AS p(name, revision)
+           JOIN pipeline_schemas_versions v
+             ON v.tenant_id = $1 AND v.changes ->> 'name' = p.name
+            AND (v.changes ->> 'revision')::bigint = p.revision
+            AND v.version_action_type <> 'destroy'
+           ORDER BY p.name, v.version_inserted_at DESC
+           """,
+           [Ecto.UUID.dump!(tenant_id), names, revisions]
+         ) do
+      {:ok, %{rows: rows}} ->
+        bodies = Map.new(rows, fn [name, body] -> {name, body} end)
+        &pinned_from(tenant_id, pins, bodies, &1)
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the released schema revisions of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        fn _name -> :error end
+    end
+  end
+
+  # A name the release did not pin is missing; one it pinned whose revision
+  # has no version is an error worth a log line.
+  defp pinned_from(tenant_id, pins, bodies, name) do
+    case {Map.fetch(bodies, name), Map.fetch(pins, name)} do
+      {{:ok, %{} = body}, _pinned} ->
+        {:ok, body}
+
+      {_none, {:ok, revision}} ->
+        Logger.error("No revision #{revision} of schema #{name} of tenant #{tenant_id}")
+        :error
+
+      {_none, :error} ->
+        :error
+    end
+  end
+
+  @doc """
+  The stored body of `name` in `tenant_id`: `{:ok, body}` or `:error`.
+  """
+  @spec newest_body(String.t(), String.t()) :: {:ok, map()} | :error
+  def newest_body(tenant_id, name) do
+    case Schema.get_by_name(tenant_id, name, actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, %Schema{body: body}} ->
+        {:ok, body}
+
+      {:ok, nil} ->
+        :error
+
+      {:error, error} ->
+        Logger.error("Failed to read schema #{name} of tenant #{tenant_id}: #{inspect(error)}")
+        :error
+    end
+  end
+
+  @doc """
+  What live traffic reads with release control on: `{:ok, %{name =>
+  revision}}` from the active release, `{:ok, nil}` without release control
+  or with an active release that pinned no schemas, or `:error` (logged).
+  """
+  @spec pinned(String.t()) :: {:ok, %{String.t() => pos_integer()} | nil} | :error
+  def pinned(tenant_id) do
+    if Releases.control?(tenant_id), do: active_pins(tenant_id), else: {:ok, nil}
+  end
+
+  defp active_pins(tenant_id) do
+    PipelineRelease
+    |> Ash.Query.filter(tenant_id == ^tenant_id and not is_nil(activated_at))
+    |> Ash.Query.sort(activated_at: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.Query.select([:pinned_schemas])
+    |> Ash.read_one(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, nil} ->
+        {:ok, nil}
+
+      {:ok, %PipelineRelease{pinned_schemas: pins}} ->
+        {:ok, pins}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the active release of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  defp pinned_body(tenant_id, by_name, name) do
+    case Map.fetch(by_name, name) do
+      {:ok, revision} -> revision_body(tenant_id, name, revision)
+      :error -> :error
+    end
+  end
+
+  @doc """
+  The body `name` had at `revision`, from the schema's versions (kept after
+  the schema is deleted): `{:ok, body}` or `:error`.
+  """
+  @spec revision_body(String.t(), String.t(), pos_integer()) :: {:ok, map()} | :error
+  def revision_body(tenant_id, name, revision) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT changes -> 'body' FROM pipeline_schemas_versions
+           WHERE tenant_id = $1 AND changes ->> 'name' = $2
+             AND (changes ->> 'revision')::bigint = $3
+             AND version_action_type <> 'destroy'
+           ORDER BY version_inserted_at DESC
+           LIMIT 1
+           """,
+           [Ecto.UUID.dump!(tenant_id), name, revision]
+         ) do
+      {:ok, %{rows: [[%{} = body]]}} ->
+        {:ok, body}
+
+      {:ok, %{rows: _none}} ->
+        Logger.error("No revision #{revision} of schema #{name} of tenant #{tenant_id}")
+        :error
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read revision #{revision} of schema #{name} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
+
+  @doc """
+  Every schema of the tenant at its revision now, `%{name => revision}`:
+  what a release pins. `{:ok, pins}` or `{:error, error}` (logged).
+  """
+  @spec current_revisions(String.t()) :: {:ok, %{String.t() => pos_integer()}} | {:error, term()}
+  def current_revisions(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT name, revision FROM pipeline_schemas WHERE tenant_id = $1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, Map.new(rows, fn [name, revision] -> {name, revision} end)}
+
+      {:error, error} ->
+        Logger.error("Failed to read the schemas of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  The revision a new schema called `name` starts at: one past the highest
+  any earlier schema of that name reached, so a name deleted and created
+  again never repeats a revision a release pinned.
+  """
+  @spec first_revision(String.t(), String.t()) :: pos_integer()
+  def first_revision(tenant_id, name) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT max((changes ->> 'revision')::bigint) FROM pipeline_schemas_versions
+           WHERE tenant_id = $1 AND changes ->> 'name' = $2
+           """,
+           [Ecto.UUID.dump!(tenant_id), name]
+         ) do
+      {:ok, %{rows: [[nil]]}} ->
+        1
+
+      {:ok, %{rows: [[max]]}} ->
+        max + 1
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the revisions of schema #{name} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        raise "the revisions of schema #{name} could not be read"
+    end
+  end
+
+  @doc """
+  `settings` with every schema in a field `module` marks `json_schema:`
+  resolved through `lookup`: `{:ok, settings}`, or `{:error, messages}`
+  naming the field and why, as a plugin's `init/1` refuses.
+  """
+  @spec resolve_settings(module(), map(), Closure.lookup()) ::
+          {:ok, map()} | {:error, [String.t()]}
+  def resolve_settings(module, settings, lookup) when is_map(settings) do
+    module
+    |> schema_fields()
+    |> Enum.reduce_while({:ok, settings}, fn {key, kind}, {:ok, acc} ->
+      case resolve_field(Map.get(acc, key), kind, lookup) do
+        {:ok, nil} -> {:cont, {:ok, acc}}
+        {:ok, value} -> {:cont, {:ok, Map.put(acc, key, value)}}
+        {:error, reason} -> {:halt, {:error, ["#{key}: #{reason}"]}}
+      end
+    end)
+  end
+
+  def resolve_settings(_module, settings, _lookup), do: {:ok, settings}
+
+  @doc """
+  The fields of `module` that hold JSON Schemas: `[{key, :one | :by_key}]`.
+  """
+  @spec schema_fields(module()) :: [{String.t(), :one | :by_key}]
+  def schema_fields(module) do
+    if function_exported?(module, :settings_schema, 0) do
+      for %{key: key, json_schema: kind} <- module.settings_schema(),
+          kind in [:one, :by_key],
+          do: {key, kind}
+    else
+      []
+    end
+  end
+
+  @doc """
+  The registry names the settings' schema fields refer to directly.
+  """
+  @spec settings_references(module(), map()) :: [String.t()]
+  def settings_references(module, settings) when is_map(settings) do
+    module
+    |> schema_fields()
+    |> Enum.flat_map(fn
+      {key, :one} -> Closure.references(Map.get(settings, key))
+      {key, :by_key} -> by_key_references(Map.get(settings, key))
+    end)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  def settings_references(_module, _settings), do: []
+
+  defp by_key_references(schemas) when is_map(schemas),
+    do: schemas |> Map.values() |> Enum.flat_map(&Closure.references/1)
+
+  defp by_key_references(_other), do: []
+
+  defp resolve_field(schema, :one, lookup) when is_map(schema),
+    do: Closure.resolve(schema, lookup)
+
+  defp resolve_field(schemas, :by_key, lookup) when is_map(schemas) do
+    Enum.reduce_while(schemas, {:ok, %{}}, fn
+      {key, schema}, {:ok, acc} when is_map(schema) ->
+        case Closure.resolve(schema, lookup) do
+          {:ok, resolved} -> {:cont, {:ok, Map.put(acc, key, resolved)}}
+          {:error, reason} -> {:halt, {:error, "#{key}: #{reason}"}}
+        end
+
+      {key, other}, {:ok, acc} ->
+        {:cont, {:ok, Map.put(acc, key, other)}}
+    end)
+  end
+
+  # Not a schema: left for the plugin to refuse.
+  defp resolve_field(_other, _kind, _lookup), do: {:ok, nil}
+
+  @doc """
+  The save check of a pipeline's steps that refer to the registry: each
+  such schema resolves against the tenant's stored schemas and builds.
+  `[{section, message}]`, empty when all do.
+
+  `lent` (`%{name => body}`) answers for those names before the stored
+  schemas: an import's preview checks its pipelines against the schemas
+  the same file brings.
+  """
+  @spec step_errors(map(), String.t() | nil, %{String.t() => map()}) :: [{atom(), String.t()}]
+  def step_errors(lists, tenant_id, lent \\ %{}) do
+    lookup = lent_lookup(tenant_id, lent)
+
+    for {entry, module, settings} <- UsedBy.schema_steps(lists),
+        message <- step_error(module, settings, lookup),
+        do: {entry.section, "step #{entry.label}: #{message}"}
+  end
+
+  @doc """
+  The newest stored bodies of `tenant_id`, with `lent` (`%{name =>
+  body}`, the schemas an import brings) answering first.
+  """
+  @spec lent_lookup(String.t() | nil, %{String.t() => map()}) :: Closure.lookup()
+  def lent_lookup(tenant_id, lent) do
+    stored = lookup(tenant_id, :newest)
+
+    fn name ->
+      case Map.fetch(lent, name) do
+        {:ok, body} -> {:ok, body}
+        :error -> stored.(name)
+      end
+    end
+  end
+
+  defp step_error(module, settings, lookup) do
+    with {:ok, resolved} <- resolve_settings(module, settings, lookup),
+         [] <- build_errors(module, resolved) do
+      []
+    else
+      {:error, messages} -> messages
+      messages when is_list(messages) -> messages
+    end
+  end
+
+  defp build_errors(module, settings) do
+    Enum.flat_map(schema_fields(module), fn
+      {key, :one} -> schema_error(key, Map.get(settings, key))
+      {key, :by_key} -> by_key_errors(key, Map.get(settings, key))
+    end)
+  end
+
+  defp by_key_errors(key, schemas) when is_map(schemas),
+    do: Enum.flat_map(schemas, fn {sub, schema} -> schema_error("#{key}: #{sub}", schema) end)
+
+  defp by_key_errors(_key, _other), do: []
+
+  defp schema_error(key, schema) when is_map(schema) do
+    case JsonSchema.check(schema) do
+      :ok -> []
+      {:error, reason} -> ["#{key}: #{reason}"]
+    end
+  end
+
+  defp schema_error(_key, _other), do: []
+
+  @doc """
+  After a schema is saved or deleted, by any writer (a page, the MCP tools,
+  the JSON:API, an import): the tenant's pipelines are prepared again on
+  every node, and the pages listing its schemas told (`topic/1`).
+  """
+  @spec saved(String.t()) :: :ok
+  def saved(tenant_id) do
+    ClearCacheAfterChange.announce(tenant_id)
+    broadcast_changed(tenant_id)
+  end
+
+  @doc """
+  The PubSub topic of `tenant_id`'s schema changes:
+  `{:pipeline_schemas_changed, tenant_id}` after every write (`saved/1`).
+  """
+  @spec topic(String.t()) :: String.t()
+  def topic(tenant_id), do: "pipeline_schemas:" <> tenant_id
+
+  @doc "Tells the pages listing `tenant_id`'s schemas that one changed."
+  @spec broadcast_changed(String.t()) :: :ok
+  def broadcast_changed(tenant_id) do
+    case Phoenix.PubSub.broadcast(
+           AlterneraProxy.PubSub,
+           topic(tenant_id),
+           {:pipeline_schemas_changed, tenant_id}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to announce a schema change in tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        :ok
+    end
+  end
+end

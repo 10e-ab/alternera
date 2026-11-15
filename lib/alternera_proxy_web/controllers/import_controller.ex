@@ -65,8 +65,9 @@ defmodule AlterneraProxyWeb.ImportController do
     field the file does not state is reset to its default or cleared, bodies
     included.
 
-  `include_tests`, `include_pipelines`, `include_settings` and
-  `include_recipes` (`true`/`false`, each defaulting to `true`) pick which
+  `include_tests`, `include_pipelines`, `include_settings`,
+  `include_recipes` and `include_schemas` (`true`/`false`, each defaulting
+  to `true`) pick which
   parts of the file are applied. The
   default applies whatever the file contains — a tests-only archive carries
   no `settings.yaml`, so it changes no tenant setting either way.
@@ -134,7 +135,8 @@ defmodule AlterneraProxyWeb.ImportController do
     {"include_tests", :include_tests},
     {"include_pipelines", :include_pipelines},
     {"include_settings", :include_settings},
-    {"include_recipes", :include_recipes}
+    {"include_recipes", :include_recipes},
+    {"include_schemas", :include_schemas}
   ]
 
   # Absent means yes: the endpoint applies what the file contains, which is

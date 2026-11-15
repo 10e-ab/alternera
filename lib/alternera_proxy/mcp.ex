@@ -1216,6 +1216,25 @@ defmodule AlterneraProxy.Mcp do
       description "Start one run of an enabled pipeline schedule now."
     end
 
+    tool :list_schemas, AlterneraProxy.Mcp.SchemaTools, :list_schemas do
+      description "List the tenant's stored JSON Schemas and what refers to each."
+    end
+
+    tool :get_schema, AlterneraProxy.Mcp.SchemaTools, :get_schema do
+      description "Read one stored JSON Schema by name, with its body."
+    end
+
+    tool :save_schema, AlterneraProxy.Mcp.SchemaTools, :save_schema do
+      description """
+      Create or change a stored JSON Schema, which a Validate JSON step refers
+      to as {"$ref": "registry:<name>"}.
+      """
+    end
+
+    tool :delete_schema, AlterneraProxy.Mcp.SchemaTools, :delete_schema do
+      description "Delete a stored JSON Schema nothing refers to."
+    end
+
     tool :list_usage_plans, AlterneraProxy.Mcp.UsagePlanTools, :list_usage_plans do
       description "List the tenant's usage plans: the rate and quota each lets one caller send."
     end
@@ -2255,6 +2274,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.SettingsTools
     resource AlterneraProxy.Mcp.AdminTools
     resource AlterneraProxy.Mcp.UsagePlanTools
+    resource AlterneraProxy.Mcp.SchemaTools
     resource AlterneraProxy.Mcp.ScheduleTools
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools

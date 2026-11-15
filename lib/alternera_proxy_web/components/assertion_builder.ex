@@ -1222,7 +1222,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             class="alternera-input-sm w-full font-mono"
           >{if is_map(@schema), do: Jason.encode!(@schema, pretty: true), else: @schema || ""}</textarea>
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Enter a JSON Schema definition (draft-04, draft-06, or draft-07). The $schema field is optional and will be ignored if unsupported.
+            Enter a JSON Schema. Its $schema names the version: 2020-12 or draft 7 (also 2019-09, 6 and 4); without one it is read as draft 7.
           </p>
         </div>
       <% true -> %>

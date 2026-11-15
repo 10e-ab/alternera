@@ -283,6 +283,12 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
                     "documents (`Pipelines.Schedules.Transfer`), written when it is activated."
     end
 
+    attribute :pinned_schemas, :map do
+      description "Every registry schema of the tenant when it was made: name => revision " <>
+                    "(`SchemaRegistry`), what live traffic reads while it is active. Nil " <>
+                    "for a release made before schemas were pinned."
+    end
+
     attribute :activated_at, :utc_datetime_usec do
       public? true
       description "When it went live; nil while it is ready."

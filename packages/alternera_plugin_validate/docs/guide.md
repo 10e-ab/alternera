@@ -7,4 +7,7 @@ the failure, add an on_error respond step with status ${error.status}
 and body ${error.message}; without one the exchange fails closed with
 502. "on_invalid": "continue" writes the outcome to the To rows
 ("targets": valid, errors) instead of failing, for a pipeline that logs
-or tags rather than refuses.
+or tags rather than refuses. In after, "schemas" may replace "schema":
+{"200": {...}, "4XX": {...}, "default": {...}}, a schema per status; the
+exact status wins over its class, a class over default, and a status none
+covers is not checked.

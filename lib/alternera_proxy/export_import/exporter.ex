@@ -684,6 +684,28 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     end
   end
 
+  @doc """
+  Export a tenant's registry schema (`Pipelines.Schema`, format version 13)
+  to a YAML-ready map: its name, description, format and body. Not its id
+  nor its revision: an import matches it by name, and the revision is the
+  importing tenant's own count of the saves that changed the body.
+
+  A schema holds no recorded value, so the reader's masking scope does
+  not change it.
+  """
+  @spec export_schema(map()) :: map()
+  def export_schema(%{} = schema) do
+    %{
+      "format_version" => Format.current_version(),
+      "resource_type" => "schema",
+      "name" => schema.name,
+      "description" => schema.description,
+      "labels" => Map.get(schema, :labels) || %{},
+      "format" => atom_to_string(schema.format),
+      "body" => schema.body
+    }
+  end
+
   # The order a pipeline document's keys are written in (`OrderedMap`),
   # following the editor at every level: what it is (id, description,
   # type), when it runs (match conditions, a branch's or catch's `when`),

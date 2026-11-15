@@ -46,7 +46,7 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
         "description" => "User email should match"
       }
 
-      # JSON Schema validation (supports draft-04, draft-06, draft-07)
+      # JSON Schema validation (2020-12 and drafts 7, 6 and 4; Plugin.Provisional.JsonSchema)
       %{
         "type" => "response_body",
         "operator" => "json_schema",
@@ -478,6 +478,11 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
 
       not Map.has_key?(schema, "type") ->
         {:error, "schema must have a 'type' property"}
+
+      # A test runs no tenant lookup yet: a reference would only fail when
+      # the test runs (`Pipelines.SchemaRegistry`).
+      JsonSchema.registry_references(schema) != [] ->
+        {:error, "a test assertion's schema cannot refer to the registry yet; write it inline"}
 
       true ->
         case JsonSchema.check(schema) do

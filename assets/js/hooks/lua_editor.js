@@ -143,6 +143,8 @@ export default {
       labelledBy: this.el.dataset.labelledBy,
       language: this.el.dataset.language || "lua",
       formatWorkerSrc: this.el.dataset.formatWorkerSrc,
+      // data-fill="true": the editor takes its container's height.
+      fill: this.el.dataset.fill === "true",
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;

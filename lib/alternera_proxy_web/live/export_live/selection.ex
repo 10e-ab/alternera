@@ -27,12 +27,16 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
   @shown_fields [:id, :name, :host_pattern, :labels, :priority, :private, :enabled]
 
   @doc """
-  The state for the tenant's `pipelines`, `tests`, `recipes` and settings
-  `sections`, nothing ticked; `opts`: `:pipeline_keys` and `:test_keys`,
+  The state for the tenant's `pipelines`, `tests`, `recipes`, registry
+  `schemas` (optional, none by default) and settings `sections`, nothing
+  ticked; `opts`: `:pipeline_keys` and `:test_keys`,
   the tenant's default grouping keys for each tree.
   """
   @spec new(map(), keyword()) :: t()
-  def new(%{pipelines: pipelines, tests: tests, recipes: recipes, sections: sections}, opts) do
+  def new(
+        %{pipelines: pipelines, tests: tests, recipes: recipes, sections: sections} = records,
+        opts
+      ) do
     ids = MapSet.new(pipelines, &id/1)
 
     %{
@@ -54,6 +58,8 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
       test_keys: Keyword.get(opts, :test_keys, []),
       recipes: recipes,
       recipes_picked: MapSet.new(),
+      schemas: Map.get(records, :schemas, []),
+      schemas_picked: MapSet.new(),
       sections: sections,
       sections_picked: MapSet.new(),
       variable_values: true
@@ -73,6 +79,7 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
        |> select(:pipelines)
        |> select(:tests))
       | recipes_picked: MapSet.new(state.recipes, &id/1),
+        schemas_picked: MapSet.new(state.schemas, &id/1),
         sections_picked: MapSet.new(state.sections)
     }
   end
@@ -321,6 +328,18 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
              PickTree.flip_group(state.recipes_picked, Enum.map(state.recipes, &id/1))
        }}
 
+  def handle("pick_schema", %{"id" => id}, state),
+    do: {:ok, %{state | schemas_picked: RecordPick.flip(state.schemas_picked, id)}}
+
+  def handle("pick_schemas_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | schemas_picked:
+             PickTree.flip_group(state.schemas_picked, Enum.map(state.schemas, &id/1))
+       }}
+
   def handle("pick_section", %{"section" => section}, state),
     do: {:ok, %{state | sections_picked: RecordPick.flip(state.sections_picked, section)}}
 
@@ -342,6 +361,7 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
          dropped: MapSet.new(),
          tests_picked: MapSet.new(),
          recipes_picked: MapSet.new(),
+         schemas_picked: MapSet.new(),
          sections_picked: MapSet.new()
      }}
   end
@@ -352,6 +372,7 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
   @spec empty?(t()) :: boolean()
   def empty?(state) do
     MapSet.size(state.picked) == 0 and MapSet.size(state.tests_picked) == 0 and
-      MapSet.size(state.recipes_picked) == 0 and MapSet.size(state.sections_picked) == 0
+      MapSet.size(state.recipes_picked) == 0 and MapSet.size(state.schemas_picked) == 0 and
+      MapSet.size(state.sections_picked) == 0
   end
 end

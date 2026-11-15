@@ -539,7 +539,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     """,
     "validate" => """
     settings: {"schema": {...}}. Checks the side's body against a JSON
-    Schema (draft 4, 6 or 7) and fails with type validation (error.status
+    Schema (2020-12 or draft 7 by its "$schema", none meaning draft 7; also
+    2019-09, 6 and 4). On a response, "schemas": {"200": {...}, "4XX":
+    {...}, "default": {...}} may replace "schema": the exact status wins
+    over its class, a class over default, and a status none covers is not
+    checked. {"$ref": "registry:<name>"} anywhere in a schema names a
+    stored schema (list_schemas, save_schema); a save refuses a name the
+    tenant has none of. It fails with type validation (error.status
     400 on a request, 502 on a response, for On error to answer with) when
     it does not match or is not JSON; the message names where it failed,
     never a value. A body the proxy could not hold (body transformations

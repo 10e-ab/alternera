@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.ExportLiveTest do
   alias AlterneraProxy.ExportImport.Archive
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.Test, as: TestResource
 
@@ -125,6 +126,28 @@ defmodule AlterneraProxyWeb.ExportLiveTest do
     [variable] = contents.meta["requires"]["variables"]
     assert variable["name"] == "BASE_URL"
     refute Map.has_key?(variable, "value")
+  end
+
+  test "a ticked schema is listed, posted and exported", %{conn: conn} = ctx do
+    {:ok, schema} =
+      Schema.create(
+        %{tenant_id: ctx.tenant.id, name: "orders/Order", body: %{"type" => "object"}},
+        tenant: ctx.tenant.id,
+        authorize?: false
+      )
+
+    {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")
+
+    view |> element("#export-schema-#{schema.id}-pick") |> render_click()
+    assert has_element?(view, "input[name='schemas[]'][value='#{schema.id}']")
+
+    conn =
+      build_conn()
+      |> log_in_user(ctx.admin)
+      |> post("/export/selection", %{"tenant_id" => ctx.tenant.id, "schemas" => [schema.id]})
+
+    {:ok, contents} = Archive.extract_archive(response(conn, 200))
+    assert [%{"name" => "orders/Order", "body" => %{"type" => "object"}}] = contents.schemas
   end
 
   test "no settings ticked writes no settings, and values stay by default", %{conn: conn} = ctx do

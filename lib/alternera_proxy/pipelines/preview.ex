@@ -1885,13 +1885,22 @@ defmodule AlterneraProxy.Pipelines.Preview do
         # The hold a body phase takes (`BodyRewrite.hold_cap/3`).
         body_max_bytes: Map.get(pipeline, :body_max_bytes),
         over_limit: Map.get(pipeline, :over_limit),
-        # What a call binds when the preview runs it as one (`as_call/3`).
-        parameters: Map.get(pipeline, :parameters) || [],
+        # What a call binds when the preview runs it as one (`as_call/3`),
+        # and a wrapper's inner parameters, with each json parameter's
+        # schema resolved from the newest stored schemas, as a test's are.
+        parameters:
+          Runner.prepare_parameters(Map.get(pipeline, :parameters) || [], %{
+            tenant_id: tenant_id,
+            schemas: :newest,
+            pipeline_id: Map.get(pipeline, :id),
+            pipeline_name: Map.get(pipeline, :name)
+          }),
         # The context its steps may write (spec 063).
         context: Map.get(pipeline, :context) || []
       },
       Runner.prepare(sections, %{
         tenant_id: tenant_id,
+        schemas: :newest,
         pipeline_id: Map.get(pipeline, :id),
         pipeline_name: Map.get(pipeline, :name),
         # Nothing leaves the proxy from a preview: a Request step says what
