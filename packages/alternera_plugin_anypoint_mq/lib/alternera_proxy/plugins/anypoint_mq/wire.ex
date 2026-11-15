@@ -9,9 +9,17 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Wire do
 
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Provisional.Credentials
+  alias AlterneraProxy.Plugin.Provisional.Outbound
 
   @shown_error_chars 300
   @max_segment 256
+  # The broker's largest message, 10 MB, as MiB to be safe.
+  @max_message_bytes 10 * 1_048_576
+  # A receive's answer holding one of the broker's largest messages: its
+  # text escaped in the JSON (a `"` or `\` doubles, a character written as
+  # `\uXXXX` triples), its headers and properties' names, and the
+  # answer's own JSON around it.
+  @receive_cap 3 * @max_message_bytes + 16_384 + 65_536
 
   @doc """
   `url` as a broker URL: `http` or `https`, a host, no query or fragment,
@@ -29,6 +37,18 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Wire do
          "broker_url #{inspect(url)} is not a broker URL, such as https://mq-us-east-1.anypoint.mulesoft.com/api/v1"}
     end
   end
+
+  @doc """
+  The most bytes of a receive's answer a call reads (`Outbound.call/3`'s
+  `cap`), whatever the batch: room for one of the broker's largest
+  messages, escaped, about 30 MiB, more than the 16 MiB default
+  (`Outbound.max_response_bytes/0`). A batch whose answer is larger fails
+  `response_too_large`: a consume schedule then asks for fewer messages,
+  a consume step's author lowers its `batch_size`. Sized for the batch
+  instead, ten messages would be read whole at about 300 MiB.
+  """
+  @spec receive_cap() :: pos_integer()
+  def receive_cap, do: max(@receive_cap, Outbound.max_response_bytes())
 
   @doc "The longest a value that goes into the URL as one path segment may be, in bytes."
   @spec max_segment() :: pos_integer()

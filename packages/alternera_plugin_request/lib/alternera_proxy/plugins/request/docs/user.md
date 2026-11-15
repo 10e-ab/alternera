@@ -114,7 +114,7 @@ the headers still runs the call; without a Response body row the body
 is read and dropped.
 
 The response may be up to 16 MiB (a larger one fails the step with
-`connection`). A whole-body To takes up to the pipeline's
+`response_too_large`, and **Retry** does not send it again). A whole-body To takes up to the pipeline's
 [body limit](pipelines.md#body-size) instead when that is larger, with
 no limit for 0; a JSON path or a variable To stays at 16 MiB, since its
 response is read into memory. A response over the tenant's
@@ -234,7 +234,8 @@ included, go with the error as `${error.request.…}` and
 ([the error's details](pipelines.md#the-errors-details)), so an On error
 elsewhere can answer with what the service said. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
-not allow), `connection`, `tls`, `timeout`, `unavailable`,
+not allow), `connection`, `response_too_large` (the response was larger
+than the step reads), `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),
 `not_found` (the grant is gone), `depth_exceeded`, `invalid_request`
 (a header value resolved to text with a line break, or a URL value with a
@@ -244,7 +245,7 @@ header lines to the call nor move it to another path) and `auth_failed`
 step's On failure, a catch and On error like any step's error, with
 `${error.status}` the status the proxy would have answered (`403` for
 `blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
-`connection`, `tls` and `forward_pipeline_failed`). `not_found`,
+`connection`, `response_too_large`, `tls` and `forward_pipeline_failed`). `not_found`,
 `depth_exceeded`, `invalid_request` and `auth_failed` have no status:
 `${error.status}` is empty for them, so an On error that answers them names its own.
 

@@ -260,6 +260,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
         "The upstream could not be reached, refused the connection, reset or closed it before a response head."
     },
     %{
+      type: "response_too_large",
+      source: "upstream",
+      description:
+        "A step's call to an upstream was answered with a body larger than the call reads (16 MiB unless the step reads more, such as a Request step whose target is a whole body), so the step failed without its response."
+    },
+    %{
       type: "tls",
       source: "upstream",
       description: "The TLS handshake with the upstream failed."

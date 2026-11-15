@@ -1003,7 +1003,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
         timeout_ms: 5_000
       }
 
-      assert {:error, "connection", message, %{exchange_id: _}} =
+      assert {:error, "response_too_large", message, %{exchange_id: _}} =
                ForwardCall.request(call, cap: 100_000)
 
       assert message =~ "larger than 100000"

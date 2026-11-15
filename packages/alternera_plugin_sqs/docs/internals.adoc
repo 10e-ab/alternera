@@ -172,12 +172,17 @@ and `Client.answer/2`:
   `StringValue` (String and Number ones); a Binary one is left out.
   `Client.raw_messages/1` is the step's receive's check of the answer.
   A message is at most 1 MiB, SQS's largest `MaximumMessageSize` and a
-  new queue's default. Ten of them, their bodies escaped in the JSON
-  answer, can come near the 16 MiB an outbound call reads
-  (`Outbound.max_response_bytes/0`): an answer larger than that fails
-  `connection`, the runner counts a failed poll, and its messages come
-  back after their hold. A schedule's `batch_size` below 10 bounds the
-  answer with it.
+  new queue's default, its body and attributes together. Escaped in the
+  JSON answer its text can take up to three times that (a `"` or `\`
+  doubles, a character written as `\uXXXX` triples), so one message
+  always fits the 16 MiB an outbound call reads
+  (`Outbound.max_response_bytes/0`), which the receive keeps, and ten
+  may not. A larger answer fails `response_too_large`; the runner counts
+  a failed poll and asks for fewer messages from then on
+  (xref:index.adoc#schedule-consume[Consume mode]), and the messages it
+  held come back after their hold. A receive step's
+  `response_too_large` names `max_messages` to lower
+  (`Client.too_large/2`).
 * `settle/2` groups the verdicts: acks are `DeleteMessageBatch`, retries
   and rejects `ChangeMessageVisibilityBatch` with `VisibilityTimeout`
   the delay in seconds rounded up (a reject 0, though the runner settles

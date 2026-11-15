@@ -290,6 +290,7 @@ changes nothing on the queue.
 | `invalid_response` | The answer is not the JSON it should be, a receive's holds an entry that is not a message with an id and a receipt handle, or a counts answer carries no `Attributes`. |
 | `invalid_source` | A send's body has no value or is not text. |
 | `invalid_config` | The queue URL is not one, the region is not set and the URL names none, the access key id or the receipt handle resolves to nothing, a release's delay resolves to no whole number of seconds in range, or a send sets a delay for a FIFO queue. |
+| `response_too_large` | A receive's answer was larger than the 16 MiB the step reads: ten of SQS's largest messages can be. Lower **Batch size** (`max_messages`). |
 | `connection`, `timeout`, `tls`, … | The call failed as a [Request](plugin-request.md#statuses-errors-and-retries) step's does. |
 
 A step whose access key id or secret access key is set neither by the

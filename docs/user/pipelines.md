@@ -592,6 +592,7 @@ its time. Each failure has a **type**:
 | `validation` | a [Validate JSON](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `store_…` | a [Store](plugin-store.md) step (`store_key_not_found`, `store_key_exists`, `store_unavailable` and others) |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
+| `response_too_large` | a step's call to a service answered with more than the step reads, 16 MiB unless the step says otherwise (a [Request](plugin-request.md) step, a queue step's receive) |
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `invalid_request` | a Request step whose call was refused before sending (a line break in a header, a `..` segment or userinfo in the URL) |
 | `throttled`, `circuit_open` | a call or an exchange that a [throttle or circuit breaker](#throttle-and-circuit-breaker) refused; nothing was sent (status 429 for `throttled`, 503 for `circuit_open`, each with `Retry-After`) |

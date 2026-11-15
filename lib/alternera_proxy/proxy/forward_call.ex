@@ -682,7 +682,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # The head is allowed 64 KiB past the body's cap.
   defp read_more(socket, spool, data, deadline, cap) do
     if cap != :infinity and BodySpool.size(spool) + byte_size(data) > cap + 65_536 do
-      {:error, "connection", "the response is larger than #{cap} bytes", spool}
+      {:error, "response_too_large", "the response is larger than #{cap} bytes", spool}
     else
       case BodySpool.feed(spool, data) do
         {:ok, spool} ->
@@ -904,7 +904,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       {:ok, {:inline, bytes}} ->
         case parse_response(bytes, exchange_id, method) do
           {:ok, %{body: body}} when byte_size(body) > read.cap ->
-            {:error, "connection", "the response is larger than #{read.cap} bytes"}
+            {:error, "response_too_large", "the response is larger than #{read.cap} bytes"}
 
           result ->
             result
@@ -960,7 +960,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
       {:error, :too_large} ->
         BodySpool.discard(spool)
-        {:error, "connection", "the response is larger than #{read.cap} bytes"}
+        {:error, "response_too_large", "the response is larger than #{read.cap} bytes"}
 
       {:error, reason} ->
         BodySpool.discard(spool)

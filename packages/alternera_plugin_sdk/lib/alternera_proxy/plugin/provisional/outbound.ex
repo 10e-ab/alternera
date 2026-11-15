@@ -31,7 +31,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
 
   Other options: `timeout_ms` (default: the step's time left), `cap` (the
   most bytes of the response read, default `max_response_bytes/0`,
-  `:infinity` for none), `send_traceparent` (`true`, `false`, or `:tenant`,
+  `:infinity` for none; a larger response fails `response_too_large`), `send_traceparent` (`true`, `false`, or `:tenant`,
   the default: the tenant's setting or an earlier Configuration step's),
   `redact_credentials?` (the call's recording redacts its credentials) and
   `references` (`%{url: text, header_values: [text], source: location |
@@ -99,7 +99,8 @@ defmodule AlterneraProxy.Plugin.Provisional.Outbound do
   Why a call failed: `connection`, `timeout`, `tls`, `unavailable` (nothing
   was sent), `not_found` (the proxy user is not granted), `invalid_request`
   (the call itself is refused: a method, a header, a URL), `depth_exceeded`
-  (calls nest too deep), `blocked` (the tenant's policy), or `throttled` or
+  (calls nest too deep), `blocked` (the tenant's policy),
+  `response_too_large` (the response was larger than the call's `cap`), or `throttled` or
   `circuit_open` (a Throttle or Circuit breaker container around the step
   refused the call, which was not sent).
   """

@@ -679,6 +679,72 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert {state.received, state.acked, state.retried} == {2, 1, 1}
     end
 
+    test "an answer too large to read halves what the polls ask for, until polls work", ctx do
+      for n <- 1..8, do: MemorySource.push(ctx.queue, "#{n}")
+      MemorySource.fail_next(ctx.queue, :receive, "response_too_large", "larger than 1 bytes")
+      {schedule, pid} = start(ctx, %{max_parallel: 1, batch_size: 10})
+
+      # The second poll asks for half: one runs, four wait on this node.
+      assert_receive {:run, _first, run}, 5_000
+      wait_until(fn -> :queue.len(runner_state(pid).queued) == 4 end)
+      assert runner_state(pid).poll_limit == 5
+
+      # Ten polls that work raise the limit by one; at the source's batch
+      # it is lifted.
+      :sys.replace_state(pid, &%{&1 | poll_limit: 9, polls_at_limit: 9})
+      answer(run, 200)
+
+      for _n <- 1..4 do
+        assert_receive {:run, _id, run}, 5_000
+        answer(run, 200)
+      end
+
+      # The next poll brings the last three and lifts the limit.
+      assert_receive {:run, _id, run}, 5_000
+      assert runner_state(pid).poll_limit == nil
+      answer(run, 200)
+
+      for _n <- 1..2 do
+        assert_receive {:run, _id, run}, 5_000
+        answer(run, 200)
+      end
+
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 8 end)
+      stop(pid)
+
+      state = stored(schedule.id)
+      assert state.last_consumer_error =~ "could not receive: response_too_large"
+      assert {state.received, state.acked} == {8, 8}
+    end
+
+    test "empty polls leave a lowered limit; a poll that brings messages counts", ctx do
+      {_schedule, pid} = start(ctx, %{max_parallel: 1, batch_size: 10})
+      :sys.replace_state(pid, &%{&1 | poll_limit: 3, polls_at_limit: 9})
+
+      # The in-memory queue waits a second a poll: three empty ones.
+      Process.sleep(3_500)
+      assert %{poll_limit: 3, polls_at_limit: 9} = runner_state(pid)
+
+      MemorySource.push(ctx.queue, "1")
+      assert_receive {:run, _id, run}, 5_000
+      assert %{poll_limit: 4, polls_at_limit: 0} = runner_state(pid)
+      answer(run, 200)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 1 end)
+      stop(pid)
+    end
+
+    test "an answer too large at one message a poll keeps asking for one", ctx do
+      MemorySource.push(ctx.queue, "1")
+      MemorySource.fail_next(ctx.queue, :receive, "response_too_large", "larger than 1 bytes")
+      {_schedule, pid} = start(ctx, %{max_parallel: 1})
+
+      assert_receive {:run, _id, run}, 5_000
+      assert runner_state(pid).poll_limit == nil
+      answer(run, 200)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 1 end)
+      stop(pid)
+    end
+
     test "a batch of 10 at one at a time runs them one after another from one poll", ctx do
       ids = for n <- 1..3, do: MemorySource.push(ctx.queue, "#{n}")
       # A long idle delay: after the batch, one empty poll and no more.

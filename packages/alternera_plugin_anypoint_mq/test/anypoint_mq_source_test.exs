@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.AnypointMqSourceTest do
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.AnypointMq
   alias AlterneraProxy.Plugins.AnypointMq.Source
+  alias AlterneraProxy.Plugins.AnypointMq.Wire
 
   @broker "https://mq-us-east-1.anypoint.mulesoft.com/api/v1"
   @messages "#{@broker}/organizations/org-1/environments/env-1/destinations/orders/messages"
@@ -173,6 +174,9 @@ defmodule AlterneraProxy.Plugins.AnypointMqSourceTest do
       assert opts[:as] == {:proxy_user, context.proxy_user_id}
       assert opts[:redact_credentials?] == true
       assert opts[:timeout_ms] == 25_000
+      # Room for one of the broker's 10 MB messages, escaped, whatever the batch.
+      assert opts[:cap] == Wire.receive_cap()
+      assert opts[:cap] > 3 * 10 * 1_048_576
     end
 
     test "keeps each ask within the broker's limits" do

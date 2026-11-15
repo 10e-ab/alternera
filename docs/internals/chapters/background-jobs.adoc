@@ -598,6 +598,23 @@ its `received_at`): it was not deleted. A message task that
 crashes leaves its message unsettled, back when its hold lapses. The
 runner keeps of a message in flight only its id and `receive_count`.
 
+A receive whose answer was larger than the source's call reads fails
+`response_too_large` (`Proxy.ForwardCall` names it so), which
+`Consumer.poll/3` answers as `:poll_too_large`. The runner counts it as
+a failed poll and halves what it asks for from then on: `poll_limit` is
+half of what the poll asked, clipped to the source's `max_batch`, at
+least 1, so a poll of one message that was too large changes nothing.
+Every 10 polls that bring messages (`@grow_after_polls`) raise the limit
+by one, and it is lifted once it reaches `max_batch`; an empty poll does
+not count, since the polls during the failed poll's hold come back empty
+and would raise the limit before its messages are seen again. The messages of the poll
+that failed stay hidden for their hold, which the source started when it
+answered, and come back in the smaller polls. The limit lives in the
+runner's state only: a restart, or another node's runner, starts without
+it. The sources keep their answers small enough for one message each
+(SQS 16 MiB, Anypoint MQ `Wire.receive_cap/0`), rather than sizing them
+for a batch, so a poll's memory has a fixed bound.
+
 The poll timer is armed for a block (`:block`) or an idle delay
 (`:idle`), and its message carries a token of its own: one that fires
 after it was cancelled or replaced is dropped. Lifting a block cancels

@@ -31,6 +31,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   @type poll_result ::
           {:polled, Source.opened(), [map()]}
           | {:poll_failed, Source.opened() | nil, String.t()}
+          | {:poll_too_large, Source.opened(), String.t()}
 
   @type message_result :: %{
           run: MessageRun.result(),
@@ -73,6 +74,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
       {:ok, messages} ->
         received_at = System.monotonic_time(:millisecond)
         {:polled, opened, Enum.map(messages, &Map.put(&1, :received_at, received_at))}
+
+      # The answer was larger than the source's call reads: the runner
+      # asks for fewer messages next time (`Runner`).
+      {:error, "response_too_large" = type, message} ->
+        {:poll_too_large, opened, "could not receive: #{type}: #{message}"}
 
       {:error, type, message} ->
         {:poll_failed, opened, "could not receive: #{type}: #{message}"}

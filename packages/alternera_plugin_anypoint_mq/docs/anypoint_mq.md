@@ -242,6 +242,7 @@ the step fails with `mq_failure`.
 | `invalid_response` | The answer to a consume is not a list of messages, or holds an entry that is not one with an id and a lock. |
 | `invalid_source` | A publish's body has no value or is not text. |
 | `invalid_config` | The broker URL, organization or environment is not set, by the step or a Configuration step, or resolves to nothing. |
+| `response_too_large` | A consume's answer was larger than the step reads, about 30 MiB, room for one of the broker's largest (10 MB) messages. Lower **Batch size**. |
 | `connection`, `timeout`, `tls`, … | The call failed as a [Request](plugin-request.md#statuses-errors-and-retries) step's does. |
 
 ## In the preview
