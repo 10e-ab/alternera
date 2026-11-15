@@ -233,13 +233,16 @@ defmodule AlterneraProxyWeb.Admin.UsersTab do
       {:error, %Ash.Error.Forbidden{} = error} ->
         Logger.warning(
           "Unauthorized user creation attempt by #{current_user.id}: " <>
-            AlterneraProxy.ErrorMessage.loggable(error)
+            AlterneraProxy.ErrorMessage.loggable(error, args)
         )
 
         {:noreply, notify_error(socket, "You don't have permission to create users")}
 
       {:error, error} ->
-        Logger.error("Failed to create user: " <> AlterneraProxy.ErrorMessage.loggable(error))
+        Logger.error(
+          "Failed to create user: " <> AlterneraProxy.ErrorMessage.loggable(error, args)
+        )
+
         error_message = format_user_creation_error(error)
         {:noreply, assign(socket, :user_error, error_message)}
     end

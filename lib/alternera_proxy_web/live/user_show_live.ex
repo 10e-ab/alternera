@@ -410,7 +410,7 @@ defmodule AlterneraProxyWeb.UserShowLive do
       {:error, %Ash.Error.Forbidden{} = error} ->
         Logger.warning(
           "Unauthorized set_password for user #{user.id} by #{viewer.id}: " <>
-            AlterneraProxy.ErrorMessage.loggable(error)
+            AlterneraProxy.ErrorMessage.loggable(error, args)
         )
 
         {:noreply,
@@ -420,11 +420,11 @@ defmodule AlterneraProxyWeb.UserShowLive do
 
       # A mismatch or a short password is ordinary input, not a fault. The
       # error structs carry the refused value although both arguments are
-      # `sensitive?`, so the line is `ErrorMessage.loggable/1`'s.
+      # `sensitive?`, so the line is `ErrorMessage.loggable/2`'s.
       {:error, %Ash.Error.Invalid{errors: errors} = error} ->
         Logger.warning(
           "set_password for user #{user.id} by #{viewer.id} rejected: " <>
-            AlterneraProxy.ErrorMessage.loggable(error)
+            AlterneraProxy.ErrorMessage.loggable(error, args)
         )
 
         {:noreply, assign(socket, :set_password_errors, set_password_errors(error, errors))}
@@ -432,7 +432,7 @@ defmodule AlterneraProxyWeb.UserShowLive do
       {:error, error} ->
         Logger.error(
           "Failed to set password for user #{user.id} by #{viewer.id}: " <>
-            AlterneraProxy.ErrorMessage.loggable(error)
+            AlterneraProxy.ErrorMessage.loggable(error, args)
         )
 
         {:noreply,

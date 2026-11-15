@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.ChangePasswordLive do
       {:error, error} ->
         Logger.warning(
           "Password change failed for user #{current_user.id}: " <>
-            AlterneraProxy.ErrorMessage.loggable(error)
+            AlterneraProxy.ErrorMessage.loggable(error, params)
         )
 
         {:noreply, assign(socket, :error_message, error_message(error))}
