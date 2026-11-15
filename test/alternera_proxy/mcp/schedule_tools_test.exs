@@ -73,6 +73,26 @@ defmodule AlterneraProxy.Mcp.ScheduleToolsTest do
              })
   end
 
+  test "save sets a consumer's messages per poll, and null clears it", ctx do
+    saved =
+      create!(ctx, %{
+        mode: :consume,
+        source: "memory_queue",
+        source_settings: %{"queue" => "orders"},
+        batch_size: 10
+      })
+
+    assert saved.batch_size == 10
+
+    assert {:ok, %{batch_size: nil}} =
+             run(ctx, :save_pipeline_schedule, %{schedule_id: saved.id, batch_size: nil})
+
+    assert {:error, error} =
+             run(ctx, :save_pipeline_schedule, %{schedule_id: saved.id, batch_size: 11})
+
+    assert Exception.message(error) =~ "at most 10 messages a poll"
+  end
+
   test "a refused save says why", ctx do
     assert {:error, error} =
              run(ctx, :save_pipeline_schedule, %{

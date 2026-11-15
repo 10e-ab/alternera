@@ -32,7 +32,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   In consume mode a Source section picks a message source
   (`Schedules.Source.available/0`) and draws its settings from the
   source's schema (`Schedules.Source.schema/1`), one field per entry, with
-  the message retry delays (`retry_base_ms`, `retry_max_ms`); the failed-run
+  the message retry delays (`retry_base_ms`, `retry_max_ms`), and Limits
+  gets "Messages per poll" (`batch_size`, blank for the free slots) beside
+  "Messages at once"; the failed-run
   backoff is labelled the poll pause there. Save stores the non-blank
   settings the schema names, each of its type; in any other mode it clears
   the source and its settings.
@@ -58,8 +60,10 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.Consumer
   alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.Timing
+  alias AlterneraProxy.Pipelines.Schedules.Validate
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsGroup
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
@@ -117,7 +121,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     "source" => "",
     "source_settings" => %{},
     "retry_base_ms" => "5000",
-    "retry_max_ms" => "900000"
+    "retry_max_ms" => "900000",
+    "batch_size" => ""
   }
 
   # ---- Keys ------------------------------------------------------------------
@@ -399,7 +404,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       "source" => schedule.source || "",
       "source_settings" => shown_settings(schedule.source, schedule.source_settings),
       "retry_base_ms" => to_string(schedule.retry_base_ms),
-      "retry_max_ms" => to_string(schedule.retry_max_ms)
+      "retry_max_ms" => to_string(schedule.retry_max_ms),
+      "batch_size" => if(schedule.batch_size, do: to_string(schedule.batch_size), else: "")
     }
   end
 
@@ -756,7 +762,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
          record_runs: form["record_runs"] == "true",
          inputs: inputs
        })
-       |> Map.merge(source_attrs(state, mode))}
+       |> Map.merge(source_attrs(state, mode))
+       # Always sent, so a blanked field (or another mode) clears it.
+       |> Map.put(:batch_size, Map.get(parsed, :batch_size))}
     else
       {:error, errors}
     end
@@ -818,6 +826,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   # The form's numbers as attributes, and the field errors of those that
   # are not one (or are missing where one is needed).
   defp form_numbers(form, mode) do
+    # Blank, a poll receives as many as there are free slots.
+    batch = if mode == :consume, do: [{:batch_size, "batch_size", :integer, false}], else: []
+
     numbers = [
       {:interval_ms, "interval_s", :seconds, mode == :interval},
       {:max_parallel, "max_parallel", :integer, true},
@@ -828,6 +839,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       {:notify_after_failures, "notify_after_failures", :integer, true},
       {:retry_base_ms, "retry_base_ms", :integer, mode == :consume},
       {:retry_max_ms, "retry_max_ms", :integer, mode == :consume}
+      | batch
     ]
 
     Enum.reduce(numbers, {%{}, %{}}, fn {attr, field, kind, required?}, {acc, errs} ->
@@ -972,6 +984,40 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
 
   # ---- Render ----------------------------------------------------------------
 
+  # A consumer's hold from the form as typed (`Consumer.hold_ms/3`), worked
+  # out: "10 min 30 s (60 s × 10 runs, and 30 s to settle)"; nil in another
+  # mode or while a number does not read.
+  defp hold_text(%{form: form} = state) do
+    with :consume <- form_mode(state),
+         {:ok, timeout} when is_integer(timeout) and timeout > 0 <-
+           parse_number(form["timeout_s"], :seconds),
+         {:ok, parallel} when is_integer(parallel) and parallel > 0 <-
+           parse_number(form["max_parallel"], :integer),
+         {:ok, batch} when is_nil(batch) or (is_integer(batch) and batch > 0) <-
+           parse_number(form["batch_size"], :integer) do
+      waves = Consumer.waves(batch, parallel)
+      runs = if waves == 1, do: "1 run", else: "#{waves} runs"
+
+      "#{hold_duration(Consumer.hold_ms(timeout, batch, parallel))} " <>
+        "(#{hold_duration(timeout)} × #{runs}, and " <>
+        "#{hold_duration(Validate.settle_margin_ms())} to settle)"
+    else
+      _other -> nil
+    end
+  end
+
+  defp hold_duration(ms) do
+    total = div(ms + 500, 1000)
+    {h, m, s} = {div(total, 3600), div(rem(total, 3600), 60), rem(total, 60)}
+
+    [{h, "h"}, {m, "min"}, {s, "s"}]
+    |> Enum.reject(fn {n, _unit} -> n == 0 end)
+    |> case do
+      [] -> "0 s"
+      parts -> Enum.map_join(parts, " ", fn {n, unit} -> "#{n} #{unit}" end)
+    end
+  end
+
   defp max_parallel_label("continuous"), do: "Loops"
   defp max_parallel_label("consume"), do: "Messages at once"
   defp max_parallel_label(_mode), do: "Parallel runs"
@@ -989,6 +1035,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
         source_view: state.source_view,
         source_options: source_options(state),
         source_problem: source_problem(state),
+        hold: hold_text(state),
         inputs: declared_inputs(state),
         pipeline_suggestions: pipeline_suggestions(state.pipelines),
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
@@ -1273,7 +1320,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 Source <.help_link topic={:pipeline_schedule_consume} />
               </h3>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
-                The queue the schedule reads. Its pipeline runs once per message, which arrives as the call input message; the run's status settles it.
+                The queue the schedule reads. Its pipeline runs once per message: the body arrives as the run's request body and the rest as the call input message; the run's status settles it.
               </p>
             </div>
             <.alternera_select
@@ -1360,7 +1407,27 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
           </section>
 
           <section id={@dom_prefix <> "limits"} class="py-5 space-y-4">
-            <h3 class="text-sm font-medium text-gray-900 dark:text-white">Limits and failures</h3>
+            <div>
+              <h3 class="flex items-center gap-1 text-sm font-medium text-gray-900 dark:text-white">
+                Limits and failures
+                <.help_link :if={@mode == "consume"} topic={:pipeline_schedule_consume_limits} />
+              </h3>
+              <div
+                :if={@mode == "consume"}
+                id={@dom_prefix <> "consume-limits"}
+                class="text-xs text-gray-500 dark:text-gray-300 mt-0.5 space-y-1"
+              >
+                <p>
+                  Messages at once is how many run together; Messages per poll is how many one poll fetches. Those that cannot start at once wait here, hidden from other consumers, so a larger batch holds every message longer, and an instance that dies keeps them hidden that long. The Timeout bounds one run and is part of that hold.
+                </p>
+                <p>
+                  Message retry decides when a failed message comes back; the poll pause stops polling after failures in a row; the wait after an empty poll follows a poll that brought nothing.
+                </p>
+                <p :if={@hold} id={@dom_prefix <> "hold"} class="text-gray-700 dark:text-gray-200">
+                  Each message is hidden for up to {@hold}.
+                </p>
+              </div>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <.alternera_input
                 id={@dom_prefix <> "max-parallel"}
@@ -1372,6 +1439,25 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 max="100"
                 phx-debounce="300"
                 error={first_error(@errors, "max_parallel")}
+                help={
+                  if @mode == "consume",
+                    do: "The most messages whose runs are in flight at once.",
+                    else: nil
+                }
+              />
+              <.alternera_input
+                :if={@mode == "consume"}
+                id={@dom_prefix <> "batch-size"}
+                label="Messages per poll"
+                type="number"
+                name="schedule_form[batch_size]"
+                value={@form["batch_size"]}
+                min="1"
+                max="100"
+                placeholder="As many as are free"
+                phx-debounce="300"
+                error={first_error(@errors, "batch_size")}
+                help="At most the source's batch; blank asks for as many as are free. The next poll waits until all have started."
               />
               <.alternera_input
                 id={@dom_prefix <> "timeout"}
@@ -1387,7 +1473,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 help={
                   if @mode == "consume",
                     do:
-                      "A message's run. The message stays hidden from other consumers this long and 30 seconds more.",
+                      "One message's run. The hold counts it once for each run a message may wait behind.",
                     else: nil
                 }
               />

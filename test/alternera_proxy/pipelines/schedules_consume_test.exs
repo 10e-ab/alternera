@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
   alias AlterneraProxy.Monitoring.SystemNotifications
   alias AlterneraProxy.Pipelines.Schedule
   alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.Schedules.Consumer
   alias AlterneraProxy.Pipelines.Schedules.Coordinator
   alias AlterneraProxy.Pipelines.Schedules.Lease
   alias AlterneraProxy.Pipelines.Schedules.Runner
@@ -169,6 +170,58 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
                  timeout_ms: 50_000,
                  source_settings: %{"queue" => "q", "max_hold_ms" => 80_000}
                })
+    end
+
+    test "refuses a batch past the source's batch, or whose hold does not fit", ctx do
+      work = pipeline(ctx)
+
+      assert error_text(consumer(ctx, work, %{batch_size: 11})) =~
+               "the source receives at most 10 messages a poll; 11 do not fit"
+
+      # 4 messages at 1 at once wait through 4 runs of 50 000 ms: 230 000 ms.
+      result =
+        consumer(ctx, work, %{
+          timeout_ms: 50_000,
+          batch_size: 4,
+          source_settings: %{"queue" => "q", "max_hold_ms" => 200_000}
+        })
+
+      assert error_text(result) =~ "holds a message for at most 200000 ms"
+      assert error_text(result) =~ "a hold of 230000 ms"
+
+      # Two at once halve the waves: 2 runs, 130 000 ms.
+      assert {:ok, schedule} =
+               consumer(ctx, work, %{
+                 timeout_ms: 50_000,
+                 batch_size: 4,
+                 max_parallel: 2,
+                 source_settings: %{"queue" => "q", "max_hold_ms" => 200_000}
+               })
+
+      assert schedule.batch_size == 4
+
+      # Lowering the parallelism alone is checked too.
+      result =
+        schedule
+        |> Ash.Changeset.for_update(:update, %{max_parallel: 1}, authorize?: false)
+        |> Ash.update(authorize?: false)
+
+      assert error_text(result) =~ "a hold of 230000 ms"
+    end
+
+    test "an unset batch keeps the hold of one run, and no other mode takes one", ctx do
+      work = pipeline(ctx)
+      assert {:ok, %{batch_size: nil}} = consumer(ctx, work)
+
+      result =
+        consumer(ctx, work, %{
+          mode: :continuous,
+          source: nil,
+          source_settings: %{},
+          batch_size: 5
+        })
+
+      assert error_text(result) =~ "only a consume schedule polls in batches"
     end
 
     test "refuses a retry cap below its base", ctx do
@@ -626,6 +679,179 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert {state.received, state.acked, state.retried} == {2, 1, 1}
     end
 
+    test "a batch of 10 at one at a time runs them one after another from one poll", ctx do
+      ids = for n <- 1..3, do: MemorySource.push(ctx.queue, "#{n}")
+      # A long idle delay: after the batch, one empty poll and no more.
+      {schedule, pid} = start(ctx, %{max_parallel: 1, batch_size: 10, idle_delay_ms: 60_000})
+
+      assert_receive {:run, first, run_a}, 5_000
+      # One poll brought all three; two wait on this node, held by the queue.
+      wait_until(fn -> :queue.len(runner_state(pid).queued) == 2 end)
+      assert MemorySource.pending(ctx.queue) |> length() == 3
+      refute_receive {:run, _id, _pid}, 300
+      assert runner_state(pid).poll == nil
+
+      answer(run_a, 200)
+      assert_receive {:run, second, run_b}, 5_000
+      refute_receive {:run, _id, _pid}, 200
+      answer(run_b, 200)
+      assert_receive {:run, third, run_c}, 5_000
+      answer(run_c, 200)
+
+      # Run in the order received.
+      assert [first, second, third] == ids
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 3 end)
+      # The poll after the batch: it comes back empty, then the idle delay.
+      wait_until(fn -> runner_state(pid).poll_timer != nil end)
+      stop(pid)
+
+      # One poll brought all three; the second was the empty one.
+      state = stored(schedule.id)
+      assert {state.received, state.acked, state.polls} == {3, 3, 2}
+    end
+
+    test "an update with fewer slots gives the queued messages back at once", ctx do
+      ids = for n <- 1..3, do: MemorySource.push(ctx.queue, "#{n}")
+      {schedule, pid} = start(ctx, %{max_parallel: 2, batch_size: 6}, 2)
+      [first, second, third] = ids
+
+      assert_receive {:run, ^first, run_a}, 5_000
+      assert_receive {:run, ^second, run_b}, 5_000
+      wait_until(fn -> :queue.len(runner_state(pid).queued) == 1 end)
+
+      # A smaller share: the third was held for two slots, not one.
+      Runner.update(pid, schedule, 1)
+      wait_until(fn -> {third, {:retry, 0}} in MemorySource.settled(ctx.queue) end)
+      assert :queue.is_empty(runner_state(pid).queued)
+
+      answer(run_a, 200)
+      answer(run_b, 200)
+      # Back on the queue, it is polled again and runs.
+      assert_receive {:run, ^third, run_c}, 5_000
+      answer(run_c, 200)
+      wait_until(fn -> {third, :ack} in MemorySource.settled(ctx.queue) end)
+      stop(pid)
+    end
+
+    test "a queued message whose settle fails is due back from its receipt", ctx do
+      first = MemorySource.push(ctx.queue, "1")
+      second = MemorySource.push(ctx.queue, "2")
+      {schedule, pid} = start(ctx, %{max_parallel: 1, batch_size: 2, idle_delay_ms: 60_000})
+
+      assert_receive {:run, ^first, run_a}, 5_000
+      Process.sleep(1_000)
+      answer(run_a, 200)
+      assert_receive {:run, ^second, run_b}, 5_000
+
+      MemorySource.fail_next(ctx.queue, :settle, "connection", "away")
+      answer(run_b, 200)
+      wait_until(fn -> runner_state(pid).message_failures_in_row == 1 end)
+
+      # It waited a second in the queue: due back a second before a whole
+      # hold from now.
+      due = runner_state(pid).retries_due_at
+      whole = System.monotonic_time(:millisecond) + Consumer.hold_ms(schedule)
+      assert due <= whole - 900
+      stop(pid)
+    end
+
+    test "an update that only adds slots keeps the queue", ctx do
+      for n <- 1..3, do: MemorySource.push(ctx.queue, "#{n}")
+      {schedule, pid} = start(ctx, %{max_parallel: 1, batch_size: 3})
+
+      assert_receive {:run, _first, run_a}, 5_000
+      wait_until(fn -> :queue.len(runner_state(pid).queued) == 2 end)
+
+      Runner.update(pid, %{schedule | max_parallel: 3}, 3)
+      assert_receive {:run, _second, run_b}, 5_000
+      assert_receive {:run, _third, run_c}, 5_000
+      refute Enum.any?(MemorySource.settled(ctx.queue), &match?({_id, {:retry, 0}}, &1))
+
+      for run <- [run_a, run_b, run_c], do: answer(run, 200)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 3 end)
+      stop(pid)
+    end
+
+    test "a batch of 1 at four at a time runs four at once and queues nothing", ctx do
+      ids = for n <- 1..5, do: MemorySource.push(ctx.queue, "#{n}")
+      {_schedule, pid} = start(ctx, %{max_parallel: 4, batch_size: 1})
+
+      runs =
+        for _n <- 1..4 do
+          assert_receive {:run, id, run}, 5_000
+          {id, run}
+        end
+
+      refute_receive {:run, _id, _pid}, 300
+      assert :queue.is_empty(runner_state(pid).queued)
+      # The fifth is still in the source, not held here.
+      assert ids -- Enum.map(runs, &elem(&1, 0)) == [List.last(ids)]
+
+      for {_id, run} <- runs, do: answer(run, 200)
+      assert_receive {:run, fifth, run_e}, 5_000
+      assert fifth == List.last(ids)
+      answer(run_e, 200)
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 5 end)
+      stop(pid)
+    end
+
+    test "a queued message's retry delay counts its wait on this node", ctx do
+      first = MemorySource.push(ctx.queue, "1")
+      second = MemorySource.push(ctx.queue, "2")
+
+      {_schedule, pid} =
+        start(ctx, %{
+          max_parallel: 1,
+          batch_size: 2,
+          timeout_ms: 1_000,
+          retry_base_ms: 40_000,
+          retry_max_ms: 40_000,
+          source_settings: %{"queue" => ctx.queue, "max_hold_ms" => 40_000}
+        })
+
+      assert_receive {:run, ^first, run_a}, 5_000
+      Process.sleep(1_000)
+      answer(run_a, 200)
+      assert_receive {:run, ^second, run_b}, 5_000
+      answer(run_b, 503)
+
+      # What is left of the 40 000 ms hold after a wait of at least 1 000 ms
+      # in the local queue and the 5 000 ms slack: never more than 34 000 ms.
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 2 end)
+      assert [{^first, :ack}, {^second, {:retry, delay}}] = MemorySource.settled(ctx.queue)
+      assert delay <= 34_000
+      stop(pid)
+    end
+
+    test "a stop releases the queued messages at once and ends when the run does", ctx do
+      ids = for n <- 1..3, do: MemorySource.push(ctx.queue, "#{n}")
+      {schedule, pid} = start(ctx, %{max_parallel: 1, batch_size: 3})
+      [first, second, third] = ids
+
+      assert_receive {:run, ^first, run}, 5_000
+      wait_until(fn -> :queue.len(runner_state(pid).queued) == 2 end)
+
+      ref = Process.monitor(pid)
+      Runner.stop(pid)
+
+      # Given back while the run is still in flight, not after it.
+      wait_until(fn ->
+        {second, {:retry, 0}} in MemorySource.settled(ctx.queue) and
+          {third, {:retry, 0}} in MemorySource.settled(ctx.queue)
+      end)
+
+      assert :queue.is_empty(runner_state(pid).queued)
+      refute_receive {:run, _id, _pid}, 200
+
+      answer(run, 200)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+      assert {first, :ack} in MemorySource.settled(ctx.queue)
+      assert Enum.sort(MemorySource.pending(ctx.queue)) == Enum.sort([second, third])
+
+      state = stored(schedule.id)
+      assert {state.received, state.acked, state.retried} == {3, 1, 2}
+    end
+
     test "a release at the stop that fails counts its messages not settled", ctx do
       id = MemorySource.push(ctx.queue, "first")
       {schedule, pid} = start(ctx)
@@ -778,7 +1004,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
   end
 
   describe "an export and import" do
-    test "keeps the source, its settings and the retry times", ctx do
+    test "keeps the source, its settings, the retry times and the batch", ctx do
       runner =
         create_proxy_user(ctx.tenant, %{display_name: "queue-runner", pipelines_may_act_as: true})
 
@@ -787,7 +1013,8 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
           proxy_user_id: runner.id,
           source_settings: %{"queue" => "{{QUEUE_NAME}}", "max_hold_ms" => 600_000},
           retry_base_ms: 1_000,
-          retry_max_ms: 60_000
+          retry_max_ms: 60_000,
+          batch_size: 5
         })
 
       doc = Transfer.document(schedule, %{to_string(runner.id) => "queue-runner"})
@@ -797,7 +1024,8 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
                "source" => "memory_queue",
                "source_settings" => %{"queue" => "{{QUEUE_NAME}}", "max_hold_ms" => 600_000},
                "retry_base_ms" => 1_000,
-               "retry_max_ms" => 60_000
+               "retry_max_ms" => 60_000,
+               "batch_size" => 5
              } = doc
 
       other = create_tenant()
@@ -813,6 +1041,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert copy.source == "memory_queue"
       assert copy.source_settings == doc["source_settings"]
       assert {copy.retry_base_ms, copy.retry_max_ms, copy.enabled} == {1_000, 60_000, false}
+      assert copy.batch_size == 5
     end
 
     test "names the variables of the source's settings in the file's requires", ctx do

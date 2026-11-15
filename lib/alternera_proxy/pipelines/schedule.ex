@@ -48,7 +48,8 @@ defmodule AlterneraProxy.Pipelines.Schedule do
     :source,
     :source_settings,
     :retry_base_ms,
-    :retry_max_ms
+    :retry_max_ms,
+    :batch_size
   ]
 
   @doc "The fields a create or an update may set."
@@ -268,7 +269,7 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       public? true
       constraints min: 1_000, max: 900_000
 
-      description "A run's limit in ms, covering a long poll and the work: 1000 to 900000, default 60000. In consume mode it is also how long a received message stays hidden from other consumers, with 30000 ms more to settle it. After a lost node the next one waits this long before its first run."
+      description "A run's limit in ms, covering a long poll and the work: 1000 to 900000, default 60000. In consume mode it is also how long a received message stays hidden from other consumers (times ceil(batch_size / max_parallel) when batch_size is set, for the wait on this node), with 30000 ms more to settle it. After a lost node the next one waits this long before its first run."
     end
 
     attribute :inputs, :map do
@@ -353,6 +354,13 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       constraints min: 0, max: 43_200_000
 
       description "consume mode: the longest wait before a retried message comes back, in ms; at most the source's longest hold. Default 900000."
+    end
+
+    attribute :batch_size, :integer do
+      public? true
+      constraints min: 1, max: 100
+
+      description "consume mode: the most messages one poll receives, at most the source's batch (10 for SQS), kept on this node and run max_parallel at once; the next poll waits until all have started. Unset, a poll receives as many as there are free slots. A message is held for timeout_ms times ceil(batch_size / max_parallel), plus 30000 ms to settle it, which must fit the source's longest hold."
     end
 
     create_timestamp :inserted_at, public?: true

@@ -4,7 +4,8 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
   tasks, so that the runner itself never waits on a source or a run:
 
   - `poll/3`: opens the source when it is not open, then receives up to
-    `max` messages, each held for the schedule's `timeout_ms` and the
+    `max` messages, each held for `hold_ms/1`: the schedule's `timeout_ms`
+    for each wave of runs they may wait through on this node, and the
     settle margin (`Validate.settle_margin_ms/0`);
   - `message/3`: runs the pipeline for one message (`MessageRun`), finds
     its verdict (`Verdict`) and settles it with the source;
@@ -78,9 +79,43 @@ defmodule AlterneraProxy.Pipelines.Schedules.Consumer do
     end
   end
 
-  @doc "How long a received message is held: a run's time and the settle margin, in ms."
+  @doc """
+  How long a received message is held, in ms: a run's time for each wave
+  of runs a poll's messages wait through on this node (`waves/2`), and the
+  settle margin.
+  """
   @spec hold_ms(Schedule.t()) :: pos_integer()
-  def hold_ms(schedule), do: schedule.timeout_ms + Validate.settle_margin_ms()
+  def hold_ms(schedule),
+    do: hold_ms(schedule.timeout_ms, schedule.batch_size, schedule.max_parallel)
+
+  @doc "`hold_ms/1` from the three settings it reads."
+  @spec hold_ms(pos_integer(), pos_integer() | nil, pos_integer()) :: pos_integer()
+  def hold_ms(timeout_ms, batch_size, max_parallel),
+    do: timeout_ms * waves(batch_size, max_parallel) + Validate.settle_margin_ms()
+
+  @doc """
+  How many runs, one after another, the last message of a poll may wait
+  through: `ceil(batch_size / max_parallel)`, 1 when `batch_size` is unset
+  (a poll receives only what the free slots start at once).
+  """
+  @spec waves(pos_integer() | nil, pos_integer()) :: pos_integer()
+  def waves(nil, _max_parallel), do: 1
+
+  def waves(batch_size, max_parallel),
+    do: max(div(batch_size + max_parallel - 1, max_parallel), 1)
+
+  @doc """
+  How many messages the next poll asks for with `free` slots on this node:
+  the free slots when `batch_size` is unset, else `batch_size`, at most
+  `free` times the waves its hold covers (`waves/2`). A node with a share
+  of a spread schedule's slots below `max_parallel` asks for fewer, so that
+  none of them waits past its hold.
+  """
+  @spec poll_size(Schedule.t(), pos_integer()) :: pos_integer()
+  def poll_size(%{batch_size: nil}, free), do: free
+
+  def poll_size(%{batch_size: batch, max_parallel: parallel}, free),
+    do: min(batch, free * waves(batch, parallel))
 
   @doc "Runs `schedule`'s pipeline for `message`, then settles it with `opened`."
   @spec message(Schedule.t(), Source.opened(), map()) :: message_result()

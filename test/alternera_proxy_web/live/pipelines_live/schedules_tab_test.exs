@@ -534,6 +534,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       refute has_element?(view, "#p0-schedule-source-settings")
       refute has_element?(view, "#p0-schedule-overlap")
       assert has_element?(view, "label[for=p0-schedule-max-parallel]", "Messages at once")
+      assert has_element?(view, "label[for=p0-schedule-batch-size]", "Messages per poll")
+      assert has_element?(view, "#p0-schedule-batch-size[value='']")
       assert has_element?(view, "label[for=p0-schedule-backoff-base]", "Poll pause base")
       assert has_element?(view, "label[for=p0-schedule-retry-base]", "Retry base")
 
@@ -549,7 +551,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
         "pipeline_name" => worker.name,
         "proxy_user_name" => ctx.proxy_user.username,
         "max_parallel" => "4",
-        "source_settings" => %{"queue" => "orders", "max_hold_ms" => "120000"},
+        "batch_size" => "8",
+        "source_settings" => %{"queue" => "orders", "max_hold_ms" => "180000"},
         "retry_base_ms" => "2000",
         "retry_max_ms" => "60000",
         "backoff_base_ms" => "1500"
@@ -562,18 +565,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert created.mode == :consume
       assert created.source == "memory_queue"
-      assert created.source_settings == %{"queue" => "orders", "max_hold_ms" => 120_000}
+      assert created.source_settings == %{"queue" => "orders", "max_hold_ms" => 180_000}
       assert created.retry_base_ms == 2000
       assert created.retry_max_ms == 60_000
       assert created.backoff_base_ms == 1500
       assert created.max_parallel == 4
+      assert created.batch_size == 8
 
       reopened = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, created.id))
 
       assert has_element?(reopened, "#p0-schedule-mode-consume[aria-checked=true]")
       assert has_element?(reopened, "#p0-schedule-source option[value=memory_queue][selected]")
       assert has_element?(reopened, "#p0-schedule-source-setting-queue[value=orders]")
-      assert has_element?(reopened, "#p0-schedule-source-setting-max_hold_ms[value='120000']")
+      assert has_element?(reopened, "#p0-schedule-source-setting-max_hold_ms[value='180000']")
+      assert has_element?(reopened, "#p0-schedule-batch-size[value='8']")
       assert has_element?(reopened, "#p0-schedule-retry-base[value='2000']")
       assert has_element?(reopened, "#p0-schedule-retry-max[value='60000']")
       refute has_element?(reopened, "#wb-schedule-unsaved")
@@ -610,18 +615,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
       assert updated.retry_max_ms == schedule.retry_max_ms
     end
 
+    test "Messages per poll whose hold does not fit says so under it; blank clears it", ctx do
+      schedule =
+        consumer!(ctx, %{
+          name: "batched",
+          batch_size: 2,
+          source_settings: %{"queue" => "orders", "max_hold_ms" => 600_000}
+        })
+
+      view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
+      assert has_element?(view, "#p0-schedule-batch-size[value='2']")
+      # The settings explained with the fields, the hold worked out from them.
+      assert has_element?(view, "#p0-schedule-consume-limits", "Messages per poll is how many")
+      assert has_element?(view, "#p0-schedule-consume-limits", "Message retry decides")
+
+      assert has_element?(
+               view,
+               "#p0-schedule-limits a[href='/docs/pipeline-schedules#polls-holds-and-pauses']"
+             )
+
+      assert has_element?(view, "#p0-schedule-hold", "2 min 30 s (1 min × 2 runs, and 30 s")
+
+      # As typed: 10 at 4 at once is three runs; blank is one.
+      change(view, %{"batch_size" => "10", "max_parallel" => "4", "timeout_s" => "90"})
+      assert has_element?(view, "#p0-schedule-hold", "5 min (1 min 30 s × 3 runs, and 30 s")
+      change(view, %{"batch_size" => "", "max_parallel" => "1", "timeout_s" => "60"})
+      assert has_element?(view, "#p0-schedule-hold", "1 min 30 s (1 min × 1 run, and 30 s")
+      change(view, %{"timeout_s" => "soon"})
+      refute has_element?(view, "#p0-schedule-hold")
+      change(view, %{"timeout_s" => "60"})
+
+      # 10 at 1 at once: 10 runs of 60 s and 30 s to settle, past 600 000 ms.
+      change(view, %{"batch_size" => "10"})
+      view |> element("#wb-schedule-save") |> render_click()
+
+      assert has_element?(view, "#p0-schedule-batch-size ~ p", "a hold of 630000 ms")
+      assert reload(schedule).batch_size == 2
+
+      change(view, %{"batch_size" => ""})
+      view |> element("#wb-schedule-save") |> render_click()
+      assert reload(schedule).batch_size == nil
+    end
+
     test "a consumer switched to another mode saves without its source", ctx do
-      schedule = consumer!(ctx, %{name: "was-consumer"})
+      schedule = consumer!(ctx, %{name: "was-consumer", batch_size: 2})
       view = mount_workbench(ctx.conn, ScheduleItem.key(ctx.tenant.id, schedule.id))
 
       view |> element("#p0-schedule-mode-continuous") |> render_click()
       refute has_element?(view, "#p0-schedule-source-section")
+      refute has_element?(view, "#p0-schedule-batch-size")
+      refute has_element?(view, "#p0-schedule-consume-limits")
       view |> element("#wb-schedule-save") |> render_click()
 
       updated = reload(schedule)
       assert updated.mode == :continuous
       assert updated.source == nil
       assert updated.source_settings == %{}
+      assert updated.batch_size == nil
     end
 
     test "a consume schedule without a source, or with settings it refuses, says so", ctx do

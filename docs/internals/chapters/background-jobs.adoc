@@ -437,23 +437,44 @@ logged already and the proxy does not log again).
 
 A schedule with `mode: :consume` names a `source` (a plugin id) and its
 `source_settings`. Its runner receives the messages and the pipeline holds
-only the work: it gets each message as its call input `message`, and the
-message is settled by how the run ended.
+only the work: it gets each message's body as the run's request body and
+the rest as its call input `message`, and the message is settled by how
+the run ended.
 
 The save check (`Schedules.Validate`) refuses a consumer without a
 source, a source of another mode, settings the source refuses
-(`Schedules.Source.check/2`), a `retry_max_ms` below `retry_base_ms`, and
-a `timeout_ms` that with the settle margin (30 000 ms,
-`Validate.settle_margin_ms/0`) is longer than the source's `max_hold_ms`.
+(`Schedules.Source.check/2`), a `retry_max_ms` below `retry_base_ms`, a
+`batch_size` past the source's `max_batch` or set in another mode, and a
+hold (`Consumer.hold_ms/1`) longer than the source's `max_hold_ms`: the
+`timeout_ms` times `Consumer.waves/2`, `ceil(batch_size / max_parallel)`
+(1 when `batch_size` is unset), and the settle margin (30 000 ms,
+`Validate.settle_margin_ms/0`). The message names the source's hold and
+the one asked for. A write that changes the source, its settings,
+`timeout_ms`, `batch_size` or `max_parallel` is checked.
 A pipeline that declares inputs must declare a json `message`, which the
 schedule's `inputs` may not set: `Declarations.bind/3` refuses a value
 for a name a pipeline does not declare, so every run would fail.
 
 The runner (`Schedules.Runner`, with the work in `Schedules.Consumer`)
 holds one poll at a time, a task that opens the source when it is not
-open and receives up to the free slots (its share of `max_parallel` less
-the messages in flight), each held for `timeout_ms` and the settle
-margin. Each message is a task of its own: `Schedules.MessageRun` runs the
+open and receives up to `Consumer.poll_size/2` messages, each held for
+`Consumer.hold_ms/1`. With `batch_size` unset that is the free slots (its
+share of `max_parallel` less the messages in flight), each held for
+`timeout_ms` and the settle margin, and every message starts at once.
+With it set, a poll asks for `batch_size`, at most the free slots times
+the waves the hold covers, so a spread node whose share is below
+`max_parallel` asks for fewer and none of its messages waits past its
+hold. What cannot start at once is queued on the runner (`queued`, an
+Erlang `:queue` in the order received) and starts as slots free; the
+next poll starts only once the queue is empty. A slot runs one message
+after another without a gap and each run ends by `timeout_ms`, so the
+`n`-th message of a poll (from 0) with `f` free slots starts within
+`floor(n / f)` runs: the waves bound the wait. A block (backoff, the
+pause below) holds back polls only; a queued message is held already and
+runs. An update that leaves the node fewer slots (a smaller share, a lower
+`max_parallel`) or a longer `timeout_ms` releases the queue at once
+(`{:retry, 0}`), since its messages were held for the old slots and
+timeout. Each message is a task of its own: `Schedules.MessageRun` runs the
 pipeline, `Schedules.Verdict` finds the verdict, and the task settles the
 message, so a slow settle never holds the runner. An empty poll waits
 `idle_delay_ms` before the next.
@@ -465,7 +486,8 @@ its `schema/1`, one field per schema entry (the key as its label, the
 description under it), each drawn by the Configuration step's own input
 (`PluginSettingsGroup.setting_input/1`), with `retry_base_ms` and
 `retry_max_ms`; `backoff_base_ms` and `backoff_max_ms` are labelled the
-poll pause there. The editor reads the picked source's schema and
+poll pause there, and Messages per poll (`batch_size`, blank for unset)
+stands beside Messages at once (`max_parallel`). The editor reads the picked source's schema and
 standing once per pick, not per render: a source installed but outside
 the installation's licensing (`PluginRegistry.licensed?/1`) is not
 offered for a new pick and, when saved, is shown under its name with a
@@ -545,7 +567,8 @@ the consumer, and the messages should survive until then. The delay is the
 `Retry-After`, else `retry_base_ms * 2^(receive_count - 1)`, at most
 `retry_max_ms` and what is left of the source's `max_hold_ms` after the
 time the message has been held (`held_ms`, which `Consumer.message/3`
-measures from the receipt `Consumer.poll/3` stamped), less 5 000 ms for
+measures from the receipt `Consumer.poll/3` stamped, so a wait in the
+runner's queue counts), less 5 000 ms for
 the broker's clock and the source's rounding: a broker counts its longest hold from the
 receipt (SQS's 12 hours) and refuses a delay past it. A reject is settled as a
 retry and counted as rejected: the queue's redrive policy moves a message
@@ -570,7 +593,8 @@ message in flight once every retried message was due back (the latest
 delay plus 1 000 ms for a source's rounding): the messages that kept
 failing have left the queue, its redrive moving them on. A message whose
 settle failed counts as retried whatever its run said, an ack included,
-due back when its hold lapses: it was not deleted. A message task that
+due back when its hold lapses, counted from its receipt (the runner keeps
+its `received_at`): it was not deleted. A message task that
 crashes leaves its message unsettled, back when its hold lapses. The
 runner keeps of a message in flight only its id and `receive_count`.
 
@@ -582,19 +606,20 @@ opened the source and then crashes closes it before it ends, since the
 runner learns of a source only from a poll's answer.
 
 A stopping consumer starts no poll, releases at once (`{:retry, 0}`) what
-a poll in flight brings back, in a task the runner waits for as it waits
+is queued and what a poll in flight brings back, in a task the runner waits for as it waits
 for a message run, counting each message retried, or `settle_failed` with
 a consumer error when the source did not take it back (all of them when
 the task crashed), lets its message runs end and
 settle, and closes the source. An update that changes the
 source, its settings or the proxy user, while the source is open or a
 poll in flight may be opening it, closes the source once nothing is in
-flight and opens it anew; any other update takes effect at the next poll.
+flight or queued and opens it anew; any other update takes effect at the next poll.
 A change of mode to or from consume is no update: the coordinator stops
 the runner and starts a new one once it has ended. At shutdown `terminate/2`
-waits up to 25 000 ms for the poll and the runs; a message it cannot
-settle in that time comes back after its hold, at most `timeout_ms`
-and 30 000 ms later.
+releases what is queued the same way, then waits up to 25 000 ms for the
+poll, the runs and the releases; so a lease is handed over once the runs
+in flight end, never after the queued messages' runs. A message it cannot
+settle in that time comes back after its hold (`Consumer.hold_ms/1`).
 
 === Conventions
 

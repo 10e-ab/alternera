@@ -42,6 +42,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     pipeline_schedules: {"pipeline-schedules", "the-schedules-tab"},
     pipeline_schedule_editor: {"pipeline-schedules", "editing-a-schedule"},
     pipeline_schedule_consume: {"pipeline-schedules", "setting-it-up"},
+    pipeline_schedule_consume_limits: {"pipeline-schedules", "polls-holds-and-pauses"},
     import_export: {"import-export", nil},
     tests: {"tests", nil},
     test_editor: {"tests", "the-test-editor"},

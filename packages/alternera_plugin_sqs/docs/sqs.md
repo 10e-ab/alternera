@@ -214,9 +214,11 @@ queue's and the credentials':
 | `secret_access_key` | One tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`. |
 
 No Configuration step runs for a source, so each is set here. The calls
-go out as the schedule's proxy user. The schedule polls for as many
-messages as it has room for, at most ten, waits up to 20 seconds for the
-first, and hides each for its **Timeout** and 30 seconds more. It runs the
+go out as the schedule's proxy user. A poll asks for at most ten
+messages, waits up to 20 seconds for the first, and hides each for the
+schedule's hold, at most SQS's 12 hours; how many a poll asks for and how
+long the hold is are in
+[Polls, holds and pauses](pipeline-schedules.md#polls-holds-and-pauses). It runs the
 pipeline once per message, then deletes a message the pipeline answered
 with a 2xx, and makes any other visible again after its retry time,
 where the queue's own redrive policy moves one that keeps coming back to

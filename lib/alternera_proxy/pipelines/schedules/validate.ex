@@ -7,12 +7,14 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
   - `spread`, which only a continuous or consume schedule may use;
   - a backoff cap below its base, and a retry cap below its base;
   - for a consume schedule: no `source`, a source whose settings its
-    plugin refuses (`Schedules.Source.check/2`), a `timeout_ms` that with
-    the settle margin is longer than the source holds a message, a
+    plugin refuses (`Schedules.Source.check/2`), a `batch_size` past the
+    source's `max_batch`, a hold (`Consumer.hold_ms/1`: `timeout_ms` for
+    each wave of runs a poll's messages wait through, and the settle
+    margin) longer than the source holds a message, a
     pipeline that cannot take the call input `message` (it declares
     inputs, none of them a json `message`), and `inputs` that hold a
-    `message` of their own; for any other mode, a `source` or source
-    settings;
+    `message` of their own; for any other mode, a `source`, source
+    settings or a `batch_size`;
   - a pipeline that is not the tenant's;
   - a proxy user that is not the tenant's, active and granted to pipelines;
   - a required call input of the pipeline that `inputs` leaves out;
@@ -33,6 +35,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schedule
+  alias AlterneraProxy.Pipelines.Schedules.Consumer
   alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxy.SystemActor
@@ -43,6 +46,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
          :ok <- placement(changeset),
          :ok <- backoff(changeset),
          :ok <- retry(changeset),
+         :ok <- batch_size(changeset),
          :ok <- source(changeset),
          :ok <- pipeline_and_inputs(changeset),
          :ok <- proxy_user(changeset) do
@@ -124,29 +128,68 @@ defmodule AlterneraProxy.Pipelines.Schedules.Validate do
       is_nil(source) ->
         {:error, field: :source, message: "a consume schedule needs a source"}
 
-      checking?(changeset, [:mode, :source, :source_settings, :timeout_ms]) ->
-        source_settings(source, settings, value(changeset, :timeout_ms))
+      checking?(changeset, [
+        :mode,
+        :source,
+        :source_settings,
+        :timeout_ms,
+        :batch_size,
+        :max_parallel
+      ]) ->
+        source_settings(source, settings, changeset)
 
       true ->
         :ok
     end
   end
 
-  defp source_settings(source, settings, timeout_ms) do
-    case Source.check(source, settings) do
-      {:ok, %{max_hold_ms: hold}} when timeout_ms + @settle_margin_ms > hold ->
+  defp batch_size(changeset) do
+    if value(changeset, :mode) != :consume and not is_nil(value(changeset, :batch_size)),
+      do:
         {:error,
-         field: :timeout_ms,
-         message:
-           "the source holds a message for at most #{hold} ms; a run's #{timeout_ms} ms " <>
-             "and #{@settle_margin_ms} ms to settle it do not fit"}
+         field: :batch_size, message: "only a consume schedule polls in batches: clear batch_size"},
+      else: :ok
+  end
 
-      {:ok, _capabilities} ->
-        :ok
+  defp source_settings(source, settings, changeset) do
+    timeout_ms = value(changeset, :timeout_ms)
+    batch = value(changeset, :batch_size)
+    parallel = value(changeset, :max_parallel)
+
+    case Source.check(source, settings) do
+      {:ok, %{max_batch: max_batch}} when is_integer(batch) and batch > max_batch ->
+        {:error,
+         field: :batch_size,
+         message: "the source receives at most #{max_batch} messages a poll; #{batch} do not fit"}
+
+      {:ok, %{max_hold_ms: hold}} ->
+        if Consumer.hold_ms(timeout_ms, batch, parallel) > hold,
+          do: hold_error(hold, timeout_ms, batch, parallel),
+          else: :ok
 
       {:error, messages} ->
         {:error, field: :source_settings, message: Enum.join(messages, "; ")}
     end
+  end
+
+  defp hold_error(hold, timeout_ms, nil, _parallel) do
+    {:error,
+     field: :timeout_ms,
+     message:
+       "the source holds a message for at most #{hold} ms; a run's #{timeout_ms} ms " <>
+         "and #{@settle_margin_ms} ms to settle it do not fit"}
+  end
+
+  defp hold_error(hold, timeout_ms, batch, parallel) do
+    waves = Consumer.waves(batch, parallel)
+    held = Consumer.hold_ms(timeout_ms, batch, parallel)
+
+    {:error,
+     field: :batch_size,
+     message:
+       "the source holds a message for at most #{hold} ms; #{batch} messages per poll at " <>
+         "#{parallel} at once wait through #{waves} runs of #{timeout_ms} ms, and with " <>
+         "#{@settle_margin_ms} ms to settle that is a hold of #{held} ms"}
   end
 
   defp pipeline_and_inputs(changeset) do
