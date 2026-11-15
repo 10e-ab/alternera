@@ -30,8 +30,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.YamlSource
 
-  @hosts_description "Exact hosts or *.suffix patterns the API is served on; give these or reverse_site_id, not both"
-  @site_description "The id of a reverse site whose hostnames the API follows; give this or hosts, not both"
+  @hosts_description "Exact hosts or *.suffix patterns serving the API; these or reverse_site_id, not both"
+  @site_description "The id of a reverse site whose hostnames the API follows; this or hosts, not both"
   @base_path_description "The path the document's paths come after, as OpenAPI's servers url " <>
                            "(/v1: the document's /orders is a request to /v1/orders); only " <>
                            "pipelines under it belong to the API. An empty text clears it"
@@ -340,7 +340,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     end
 
     action :delete_api_definition, :map do
-      description "Delete an API definition. Its registry schemas are kept."
+      description "Delete an API definition (refused while a step names it); its registry schemas stay."
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
 

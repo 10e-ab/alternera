@@ -162,7 +162,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
       argument :resource_type, :string do
         allow_nil? false
-        description "Resource type: 'test', 'pipeline', 'schema', 'api_definition' or 'settings'"
+        description "Resource type: test, pipeline, schema, api_definition or settings"
       end
 
       run fn input, context ->
@@ -275,7 +275,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions and settings as a ZIP archive. Returns base64-encoded content."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions and settings as a base64-encoded ZIP archive."
 
       run fn _input, context ->
         tenant_id = context.tenant
