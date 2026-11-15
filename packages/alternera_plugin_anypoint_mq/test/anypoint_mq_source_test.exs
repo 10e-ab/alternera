@@ -389,6 +389,29 @@ defmodule AlterneraProxy.Plugins.AnypointMqSourceTest do
     end
   end
 
+  describe "empty_receive?/2" do
+    @messages "https://mq.example.com/api/v1/organizations/o/environments/e/destinations/q/messages"
+
+    test "a receive answered 204, nothing or an empty list is empty" do
+      get = %{method: "GET", url: @messages <> "?pollingTime=20000", headers: []}
+
+      assert Source.empty_receive?(get, %{status: 204, headers: [], body: ""})
+      assert Source.empty_receive?(get, %{status: 200, headers: [], body: ""})
+      assert Source.empty_receive?(get, %{status: 200, headers: [], body: "[]"})
+    end
+
+    test "a receive with messages, a failed one and a settle call are not" do
+      get = %{method: "GET", url: @messages, headers: []}
+
+      refute Source.empty_receive?(get, %{status: 200, headers: [], body: ~s([{"body":"x"}])})
+      refute Source.empty_receive?(get, %{status: 503, headers: [], body: ""})
+      refute Source.empty_receive?(get, %{status: 200, headers: [], body: nil})
+
+      ack = %{method: "DELETE", url: @messages, headers: []}
+      refute Source.empty_receive?(ack, %{status: 204, headers: [], body: ""})
+    end
+  end
+
   # Every call the stub was told of, as `{method, url, rows}`.
   defp collect_calls(acc \\ []) do
     receive do

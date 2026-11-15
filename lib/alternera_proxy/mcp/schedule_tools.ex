@@ -163,6 +163,11 @@ defmodule AlterneraProxy.Mcp.ScheduleTools do
         description:
           "consume: messages one poll receives, 1 to the source's batch (10 for SQS), run max_parallel at once, the rest waiting on the node; unset (null) receives as many as are free. Each message is held timeout_ms x ceil(batch_size / max_parallel) + 30000 ms, which must fit the source's longest hold"
 
+      argument :record_source_calls, :atom do
+        description "consume: which of the source's own broker calls are recorded as exchanges, in a trace whose id is the schedule's id: off (default), messages (receives that brought messages and every settle call; nothing while idle) or all (empty polls too: one row per long poll while idle, about 4,320 a day for a source that waits 20 s, as Amazon SQS and Anypoint MQ do). Any other mode takes only off"
+        constraints one_of: [:off, :messages, :all]
+      end
+
       run fn input, context ->
         with_context(context, "save_pipeline_schedule", fn tenant_id, opts ->
           attrs = Map.take(input.arguments, @fields)

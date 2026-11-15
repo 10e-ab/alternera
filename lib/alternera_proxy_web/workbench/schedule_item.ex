@@ -32,7 +32,9 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   In consume mode a Source section picks a message source
   (`Schedules.Source.available/0`) and draws its settings from the
   source's schema (`Schedules.Source.schema/1`), one field per entry, with
-  the message retry delays (`retry_base_ms`, `retry_max_ms`), and Limits
+  the message retry delays (`retry_base_ms`, `retry_max_ms`) and which of
+  the source's own calls are recorded (`record_source_calls`, a segmented
+  control, sent as off in any other mode), and Limits
   gets "Messages per poll" (`batch_size`, blank for the free slots) beside
   "Messages at once"; the failed-run
   backoff is labelled the poll pause there. Save stores the non-blank
@@ -79,6 +81,11 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   ]
   @overlaps [{"skip", "Skip"}, {"coalesce", "Run after"}, {"allow", "Allow"}]
   @placements [{"one_node", "One instance"}, {"spread", "Spread"}]
+  @source_recordings [
+    {"off", "Off"},
+    {"messages", "Polls with messages"},
+    {"all", "Every call"}
+  ]
 
   # The posted strings each choice accepts, mapped to their atoms here so
   # user input never reaches `String.to_atom/1`.
@@ -90,7 +97,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       "consume" => :consume
     },
     "overlap" => %{"skip" => :skip, "coalesce" => :coalesce, "allow" => :allow},
-    "placement" => %{"one_node" => :one_node, "spread" => :spread}
+    "placement" => %{"one_node" => :one_node, "spread" => :spread},
+    "record_source_calls" => %{"off" => :off, "messages" => :messages, "all" => :all}
   }
 
   # Resource fields shown under another form field.
@@ -122,7 +130,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
     "source_settings" => %{},
     "retry_base_ms" => "5000",
     "retry_max_ms" => "900000",
-    "batch_size" => ""
+    "batch_size" => "",
+    "record_source_calls" => "off"
   }
 
   # ---- Keys ------------------------------------------------------------------
@@ -405,7 +414,8 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
       "source_settings" => shown_settings(schedule.source, schedule.source_settings),
       "retry_base_ms" => to_string(schedule.retry_base_ms),
       "retry_max_ms" => to_string(schedule.retry_max_ms),
-      "batch_size" => if(schedule.batch_size, do: to_string(schedule.batch_size), else: "")
+      "batch_size" => if(schedule.batch_size, do: to_string(schedule.batch_size), else: ""),
+      "record_source_calls" => to_string(schedule.record_source_calls)
     }
   end
 
@@ -777,10 +787,17 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
   # mode, so a consumer switched to another mode saves without them.
   defp source_attrs(state, :consume) do
     source = blank_nil(state.form["source"])
-    %{source: source, source_settings: form_settings(state, source)}
+
+    %{
+      source: source,
+      source_settings: form_settings(state, source),
+      record_source_calls:
+        @choices["record_source_calls"][state.form["record_source_calls"]] || :off
+    }
   end
 
-  defp source_attrs(_state, _mode), do: %{source: nil, source_settings: %{}}
+  defp source_attrs(_state, _mode),
+    do: %{source: nil, source_settings: %{}, record_source_calls: :off}
 
   # The form's settings for `source` as the source stores them: the fields
   # its schema names, the blank ones left out, each value as typed or of its
@@ -1044,6 +1061,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
         modes: @modes,
         overlaps: @overlaps,
         placements: @placements,
+        source_recordings: @source_recordings,
         timezone_options: timezone_options(state.form["timezone"]),
         viewer_timezone: TimezoneHelpers.user_timezone(assigns.current_user)
       )
@@ -1116,7 +1134,7 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                   ]}
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  Its Before, own Implementation steps and After run; no upstream is contacted.
+                  A run has no incoming request to forward, so it runs the pipeline's steps and stops there. To reach a server, call it from a step (Request, Call, SQS…).
                 </p>
                 <p :if={@pipeline_error} class="text-sm text-red-600 dark:text-red-400 mt-1">
                   {@pipeline_error}
@@ -1403,6 +1421,27 @@ defmodule AlterneraProxyWeb.Workbench.ScheduleItem do
                 error={first_error(@errors, "retry_max_ms")}
                 help="The longest a message waits; at most the source's longest hold."
               />
+            </div>
+            <div id={@dom_prefix <> "source-recording"}>
+              <.segmented
+                id={@dom_prefix <> "record-source-calls"}
+                label="Record the source's calls"
+                field="record_source_calls"
+                value={@form["record_source_calls"]}
+                options={@source_recordings}
+                myself={@myself}
+                error={first_error(@errors, "record_source_calls")}
+              />
+              <p
+                id={@dom_prefix <> "record-source-calls-help"}
+                class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+              >
+                The schedule's own calls to the queue (polls, deletes, retries), recorded as exchanges in the schedule's trace; Record runs covers the runs.
+                <strong>Polls with messages</strong>
+                writes nothing while the queue is empty: a row for each poll that brings messages and for each settle call.
+                <strong>Every call</strong>
+                adds the empty polls: one per long poll while idle, which for Amazon SQS and Anypoint MQ (20 s) is about 4,320 rows a day.
+              </p>
             </div>
           </section>
 

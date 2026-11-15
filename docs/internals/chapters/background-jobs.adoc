@@ -337,8 +337,19 @@ and the last 50 runs live in `pipeline_schedule_states`, apart from the
 schedule row, so a run never writes what an export, a release or a compare
 reads and a state write restarts nothing. A runner collects them and
 writes at most every 2 000 ms, and only when something happened
-(`Schedules.State.flush/5`): one upsert that adds the counts and prepends
-the new runs, capped at 50.
+(`Schedules.State.flush/6`): one upsert that adds the counts and prepends
+the new runs, capped at 50. An update that moves the schedule's `mode` to
+or from consume clears the counters, the last runs and the consumer's
+times and error (`Schedule.reset_on_mode_change/3`, `State.reset/2`,
+after the update's transaction commits; a failure is logged and the save
+stands), since a loop's runs and a queue's messages are not counted
+together; a change between cron, interval and continuous keeps them. The
+runner passes `consume?:` with each flush, and the upsert leaves an
+existing row alone when the schedule's mode no longer matches it, so a
+runner of the old mode that flushes after the reset drops what it had
+gathered instead of carrying it into the new mode. Such an update also
+sets `record_source_calls` to `:off` unless it names it
+(`Schedule.recording_off_outside_consume/2`).
 
 Each write is announced on the tenant's `State.topic/1`
 (`pipeline_schedule_states:<tenant>`) as
@@ -366,7 +377,9 @@ even with nothing else to write, and takes its entry out when it stops
 (`State.leave/2`). The Schedules tab's health pill reads the worst entry
 among the nodes in the cluster (`State.in_row_by_node/2`), so a node that
 went away without stopping says nothing; with no such entry it reads the
-two columns. A switched-off consumer shows **Off** whatever is stored. `last_received_at` and
+two columns. A switched-off consumer shows **Off** whatever is stored. `last_received_at`,
+`last_polled_at` (every answered poll, empty or not: the expanded row's
+**Last poll**, which tells an idle consumer from a stopped one) and
 `last_consumer_error` (an open, a receive or a settle that failed, at most
 500 bytes) with its time take the newer of the stored and the written
 value, so a slow node's flush never puts an older one back. Nothing in flight is stored: an upsert that adds
@@ -415,14 +428,42 @@ every `{{NAME}}` in the settings in the tenant's scope
 (`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused) except
 in the `reveal: true` fields, checks them (`Source.init/2`), reads the
 capabilities and calls `open/2` with a context of the tenant, the proxy
-user, the reveal keys, the plugin, `record_exchange: false` and a
+user, the reveal keys, the plugin, `record_exchange` (`record_exchange/2`,
+below) and a
 `time_left_ms` of the source's `max_wait_ms` plus 10 s, the time a call
 that names none takes, so a long poll's call outlasts its wait. A source
-runs outside any exchange: its calls have no parent and no trace, a
-secret reference resolves only through `Plugin.Secret.reveal/3`, and
-`OutboundCall.context_fields/1` reads `record_exchange: false` from such a
-context as it does from a run's `auth_info`, so none of its calls is
-recorded. A variable changed later reaches the source when it is opened
+runs outside any exchange: its calls have no parent, and a
+secret reference resolves only through `Plugin.Secret.reveal/3`.
+
+What of its calls is recorded is the schedule's `record_source_calls`,
+which `record_exchange/2` turns into the context's `record_exchange`:
+`:off` (the default) is `false`, which `OutboundCall.context_fields/1`
+reads as it does from a run's `auth_info`, so none is recorded and the
+forward door does no recording work for them; `:all` is `true`; and
+`:messages` is `{:unless_empty_receive, module}`, the source's module.
+That term travels as `false` does: `OutboundCall` puts it in the call's
+fields, `ForwardCall` in the forward door's `auth_info`, and
+`H1PoolForwarder` and `H2HolderCodec` (`Recording.record_exchange_of/1`)
+into the recording's context and into `Recording.start_stream/1`, which
+for this term keeps the answer's first bytes as they come
+(`response_probe`, up to 65 536). `Streaming.Recording` broadcasts no pending row for
+such a call, and at `emit/2` its recording gate asks
+`Provisional.Source.empty_receive?/3` with the call's method, URL and
+headers and its answer's status, headers and body (the captured body when
+it is in memory, whole and at most 65 536 bytes, else the probe's bytes,
+else nil for a larger answer); an empty
+receive is dropped before the tenant's rate-limit window is counted, and a
+call that did not complete is recorded whatever it was. A source without
+`empty_receive?/2` has every call recorded at `:messages`. A recorded call
+carries `trace_id/1`, the schedule's id, as its trace (the
+context's `trace_id`, which `OutboundCall.context_fields/1` prefers to the
+exchange's), and a `pipeline_calls_send_traceparent: false` directive, so
+no `traceparent` reaches the broker; the Schedules tab's **Source calls**
+link filters the Monitor on that trace. An idle consumer long-polls every
+`max_wait_ms` (20 000 ms for SQS and Anypoint MQ), so `:all` writes
+about 4 320 rows a day per schedule and `:messages` writes none while the queue
+is empty. The runner opens the source anew when `record_source_calls`
+changes (`opened_with/1`). A variable changed later reaches the source when it is opened
 again. `receive/3` takes a positive `max` and hold, asks for at most the
 source's `max_batch`, waits its `max_wait_ms` and holds at most its
 `max_hold_ms`; `settle/2` answers every handle and logs each distinct

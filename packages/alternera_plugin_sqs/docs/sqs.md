@@ -245,6 +245,17 @@ message adds its run and its delete. Give the proxy user no plan, or one
 whose quota and rate leave room for them: a poll the plan refuses counts
 as a failed poll, and the consumer backs off.
 
+These calls are not recorded unless the schedule's **Record the source's
+calls** says so
+([Seeing the source's calls](pipeline-schedules.md#seeing-the-sources-calls)).
+At **Polls with messages** a `ReceiveMessage` that SQS answered with no
+message is left out, and every other call is recorded: receives that
+brought messages, `DeleteMessageBatch` and `ChangeMessageVisibilityBatch`.
+At **Every call** the empty polls are recorded too. A recorded call is
+masked as a step's is ([The queue and its credentials](#the-queue-and-its-credentials)):
+its `Authorization` header and any credential field; the messages a
+receive brought are recorded as SQS sent them.
+
 ## Deleting and releasing
 
 A **Delete** or **Release** step names the message by its **Receipt

@@ -34,8 +34,9 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
   attributes as text; a Binary one is left out.
 
   Every call goes through `Plugin.Provisional.Outbound` as the schedule's
-  proxy user, its `Authorization` redacted, as a step's does. The proxy
-  records none of them.
+  proxy user, its `Authorization` redacted, as a step's does. The schedule's
+  `record_source_calls` says which the proxy records; `empty_receive?/2`
+  tells it a receive that brought nothing.
   """
 
   @behaviour AlterneraProxy.Plugin.Provisional.Source
@@ -343,6 +344,31 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
 
   @impl true
   def close(_session, _reason), do: :ok
+
+  # A `ReceiveMessage` (said by its `x-amz-target`) answered 2xx with no
+  # message: no body, `{}`, or an empty `Messages`. Anything else, an
+  # unreadable answer among them, is worth recording.
+  @impl true
+  def empty_receive?(%{headers: headers}, %{status: status, body: body})
+      when is_integer(status) and status in 200..299 and is_binary(body) do
+    receive? =
+      Enum.any?(headers, fn {name, value} ->
+        String.downcase(name) == "x-amz-target" and value == "AmazonSQS.ReceiveMessage"
+      end)
+
+    receive? and no_messages?(body)
+  end
+
+  def empty_receive?(_request, _response), do: false
+
+  defp no_messages?(""), do: true
+
+  defp no_messages?(body) do
+    case Jason.decode(body) do
+      {:ok, answer} -> Client.raw_messages(answer) == {:ok, []}
+      {:error, _not_json} -> false
+    end
+  end
 
   # One call: `{:ok, answer}`, the answer's JSON (nil when empty), or a failure.
   defp post(%{target: target, context: context}, action, fields, timeout_ms) do

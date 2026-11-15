@@ -519,8 +519,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
             phx-click={%JS{}}
             class="block min-w-0 truncate"
           >
+            <%!-- `data-workbench-open`: with the Workbench on, the
+                 pipeline opens there as a tab instead of leaving the page. --%>
             <.link
               id={"pipelines-schedule-pipeline-#{row.id}"}
+              data-workbench-open={"pipeline:#{row.schedule.pipeline_id}"}
               navigate={~p"/pipelines/#{row.schedule.pipeline_id}/flow"}
               class="text-blue-700 dark:text-blue-300 hover:underline"
               title={row.pipeline_name}
@@ -721,15 +724,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     <div id={"pipelines-schedule-details-#{@schedule.id}"}>
       <div :if={@schedule.mode == :consume} id={"pipelines-schedule-consumer-#{@schedule.id}"}>
         <.alternera_detail_list layout="grid" cols={4} size="xs" class="mb-3">
-          <:item label="Received">{count(@state, :received)}</:item>
+          <:item label="Polls">
+            <span id={"pipelines-schedule-polls-#{@schedule.id}"}>
+              {count(@state, :polls)}
+              <span class="text-gray-500 dark:text-gray-300">
+                ({count(@state, :empty_polls)} empty)
+              </span>
+            </span>
+          </:item>
+          <:item label="Last poll">
+            <span id={"pipelines-schedule-last-poll-#{@schedule.id}"}>
+              {if @state && @state.last_polled_at,
+                do: FormatHelpers.format_timestamp(@state.last_polled_at, @timezone),
+                else: "Never"}
+            </span>
+          </:item>
+          <:item :if={@state && @state.last_received_at} label="Last received">
+            {FormatHelpers.format_timestamp(@state.last_received_at, @timezone)}
+          </:item>
+          <:item label="Source calls">
+            <.link
+              :if={@schedule.record_source_calls != :off}
+              id={"pipelines-schedule-source-calls-#{@schedule.id}"}
+              navigate={source_calls_path(@schedule)}
+              class="text-blue-700 dark:text-blue-300 hover:underline"
+            >
+              {source_recording_word(@schedule.record_source_calls)}: open in the Monitor
+            </.link>
+            <span
+              :if={@schedule.record_source_calls == :off}
+              id={"pipelines-schedule-source-calls-#{@schedule.id}"}
+              class="text-gray-500 dark:text-gray-300"
+            >
+              Not recorded
+            </span>
+          </:item>
+          <:item label="Received">
+            <span
+              id={"pipelines-schedule-received-#{@schedule.id}"}
+              title="Deliveries, not distinct messages: a message delivered again after a retry counts each time."
+            >
+              {count(@state, :received)}
+              <span class="text-gray-500 dark:text-gray-300">{deliveries(count(@state, :received))}</span>
+            </span>
+          </:item>
           <:item label="Acked">{count(@state, :acked)}</:item>
           <:item label="Retried">{count(@state, :retried)}</:item>
           <:item label="Rejected">{count(@state, :rejected)}</:item>
           <:item :if={count(@state, :settle_failed) > 0} label="Not settled">
             {count(@state, :settle_failed)}
-          </:item>
-          <:item :if={@state && @state.last_received_at} label="Last received">
-            {FormatHelpers.format_timestamp(@state.last_received_at, @timezone)}
           </:item>
         </.alternera_detail_list>
       </div>
@@ -833,11 +876,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
     "#{loops_text}, #{place}"
   end
 
-  def timing(%{mode: :consume, source: source, max_parallel: slots, placement: placement}) do
+  def timing(
+        %{mode: :consume, source: source, max_parallel: slots, placement: placement} = schedule
+      ) do
     slots_text = if slots == 1, do: "1 message at once", else: "#{slots} messages at once"
     place = if placement == :spread, do: "spread", else: "one instance"
-    "#{Source.name(source)}, #{slots_text}, #{place}"
+
+    [Source.name(source), batch_text(Map.get(schedule, :batch_size)), slots_text, place]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(", ")
   end
+
+  defp batch_text(nil), do: nil
+  defp batch_text(batch), do: "#{batch} per poll"
+
+  @doc """
+  The Monitor's HTTP tab filtered on `schedule`'s recorded source calls:
+  the trace they are all in (`Schedules.Source.trace_id/1`).
+  """
+  @spec source_calls_path(Schedule.t()) :: String.t()
+  def source_calls_path(schedule) do
+    query = %{
+      "monitor_tab" => "http",
+      "trace_id" => Source.trace_id(schedule.id),
+      "tenant_id" => schedule.tenant_id
+    }
+
+    ~p"/monitor?#{query}"
+  end
+
+  defp source_recording_word(:messages), do: "Polls with messages"
+  defp source_recording_word(:all), do: "Every call"
 
   @doc """
   The next `count` runs after `now` (UTC) of a schedule that will run them:
@@ -874,13 +943,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
 
   defp lease_node(_none), do: nil
 
+  defp deliveries(1), do: "delivery"
+  defp deliveries(_count), do: "deliveries"
+
   # A consumer's message counters in words, `settle_failed` only when some
   # message could not be settled.
   defp message_counts(state) do
     settle_failed = count(state, :settle_failed)
 
     [
-      "#{count(state, :received)} received",
+      "#{count(state, :received)} #{deliveries(count(state, :received))}",
       "#{count(state, :acked)} acked",
       "#{count(state, :retried)} retried",
       "#{count(state, :rejected)} rejected",

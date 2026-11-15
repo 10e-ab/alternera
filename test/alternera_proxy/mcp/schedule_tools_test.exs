@@ -73,6 +73,40 @@ defmodule AlterneraProxy.Mcp.ScheduleToolsTest do
              })
   end
 
+  test "save sets which of a consumer's source calls are recorded", ctx do
+    saved =
+      create!(ctx, %{
+        mode: :consume,
+        source: "memory_queue",
+        source_settings: %{"queue" => "orders"},
+        record_source_calls: :messages
+      })
+
+    assert saved.record_source_calls == :messages
+
+    assert {:ok, %{record_source_calls: :all}} =
+             run(ctx, :save_pipeline_schedule, %{schedule_id: saved.id, record_source_calls: :all})
+
+    # Another mode with recording asked for is refused; without a word about
+    # it, the schedule leaves consume with its recording off.
+    assert {:error, _error} =
+             run(ctx, :save_pipeline_schedule, %{
+               schedule_id: saved.id,
+               mode: :continuous,
+               source: nil,
+               source_settings: %{},
+               record_source_calls: :all
+             })
+
+    assert {:ok, %{mode: :continuous, record_source_calls: :off}} =
+             run(ctx, :save_pipeline_schedule, %{
+               schedule_id: saved.id,
+               mode: :continuous,
+               source: nil,
+               source_settings: %{}
+             })
+  end
+
   test "save sets a consumer's messages per poll, and null clears it", ctx do
     saved =
       create!(ctx, %{

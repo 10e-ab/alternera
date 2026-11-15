@@ -122,6 +122,12 @@ defmodule AlterneraProxy.Pipelines.ScheduleState do
     attribute :empty_polls, :integer, allow_nil?: false, default: 0, public?: true
     attribute :last_received_at, :utc_datetime_usec, public?: true
 
+    attribute :last_polled_at, :utc_datetime_usec do
+      public? true
+
+      description "When a consume schedule's source last answered a poll, with messages or without: an idle consumer that polls moves it, a stopped one does not."
+    end
+
     attribute :last_consumer_error, :string do
       public? true
       constraints max_length: 500

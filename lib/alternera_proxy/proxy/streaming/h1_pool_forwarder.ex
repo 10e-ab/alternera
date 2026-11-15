@@ -1742,7 +1742,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
-      record_exchange: record_exchange?(state),
+      record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
     }
@@ -3429,6 +3429,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       on_overflow: overflow_strategy_for(state.tenant_id, url, parsed),
       directives: meta_of(parsed).directives,
       threshold: BodyStorage.inline_threshold(),
+      record_exchange: recording(state),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
     )
@@ -3460,7 +3461,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # The mock answered, but its request assertions may have failed — the
       # exchange says so instead of reporting a clean mock hit.
       test_assertion_failed: Map.get(parsed, :mock_test_assertion_failed, false),
-      record_exchange: record_exchange?(state),
+      record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
     }
@@ -8154,7 +8155,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
-      record_exchange: record_exchange?(state),
+      record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
     }
@@ -11412,6 +11413,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       on_overflow: overflow_strategy_for(state.tenant_id, url, parsed),
       directives: meta_of(parsed).directives,
       threshold: BodyStorage.inline_threshold(),
+      record_exchange: recording(state),
       tenant_id: state.tenant_id,
       request_content_type: request_content_type
     )
@@ -11470,7 +11472,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         tenant_id: state.tenant_id,
         client_ip: state.client_ip,
         client_protocol: parsed.version,
-        record_exchange: record_exchange?(state),
+        record_exchange: recording(state),
         redact_credentials: redact_credentials?(state),
         assistant_traffic: assistant_traffic?(state)
       },
@@ -11700,7 +11702,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
-      record_exchange: record_exchange?(state),
+      record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state),
       # Recording.emit reads this to label the row AND to bypass the
@@ -11721,9 +11723,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # An internal-token replay can opt out of being recorded as a new exchange.
   # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by
   # every recording ctx builder so `Recording.emit/2` can skip the row.
-  defp record_exchange?(state) do
-    get_in(state.auth_info || %{}, [:record_exchange]) != false
-  end
+  defp record_exchange?(state), do: recording(state) != false
+
+  # The recording's `record_exchange` (`Recording.record_exchange_of/1`):
+  # `true`, `false`, or a message source's `{:unless_empty_receive, source}`.
+  defp recording(state), do: Recording.record_exchange_of(state.auth_info)
 
   # An auth-profile token fetch carries credentials both ways; the flag rides
   # in `auth_info` like `record_exchange` and tells `Recording` to redact them.
@@ -11856,7 +11860,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
-      record_exchange: record_exchange?(state),
+      record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
     }

@@ -282,4 +282,32 @@ defmodule AlterneraProxy.Plugins.SqsSourceTest do
                Source.settle(session, [{"h1", :ack}, {"h2", {:retry, 1_000}}])
     end
   end
+
+  describe "empty_receive?/2" do
+    @receive_headers [{"X-Amz-Target", "AmazonSQS.ReceiveMessage"}]
+
+    defp receive_call(headers \\ @receive_headers),
+      do: %{method: "POST", url: @endpoint, headers: headers}
+
+    test "a receive answered with no message is empty, whatever form the nothing takes" do
+      for body <- ["", "{}", ~s({"Messages":[]})] do
+        assert Source.empty_receive?(receive_call(), %{status: 200, headers: [], body: body})
+      end
+    end
+
+    test "a receive that brought a message, failed, or answered unreadably is not" do
+      full = ~s({"Messages":[{"MessageId":"m1","ReceiptHandle":"h1","Body":"x"}]})
+
+      refute Source.empty_receive?(receive_call(), %{status: 200, headers: [], body: full})
+      refute Source.empty_receive?(receive_call(), %{status: 500, headers: [], body: "{}"})
+      refute Source.empty_receive?(receive_call(), %{status: 200, headers: [], body: "not json"})
+      refute Source.empty_receive?(receive_call(), %{status: 200, headers: [], body: nil})
+    end
+
+    test "a settle call is never an empty receive" do
+      delete = receive_call([{"x-amz-target", "AmazonSQS.DeleteMessageBatch"}])
+      refute Source.empty_receive?(delete, %{status: 200, headers: [], body: "{}"})
+    end
+  end
+
 end

@@ -49,7 +49,8 @@ defmodule AlterneraProxy.Pipelines.Schedule do
     :source_settings,
     :retry_base_ms,
     :retry_max_ms,
-    :batch_size
+    :batch_size,
+    :record_source_calls
   ]
 
   @doc "The fields a create or an update may set."
@@ -114,7 +115,9 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       primary? true
       require_atomic? false
       accept @writable_fields
+      change &__MODULE__.recording_off_outside_consume/2
       validate {AlterneraProxy.Pipelines.Schedules.Validate, []}, before_action?: true
+      change after_transaction(&__MODULE__.reset_on_mode_change/3)
       change after_transaction(&__MODULE__.announce/3)
     end
 
@@ -363,6 +366,15 @@ defmodule AlterneraProxy.Pipelines.Schedule do
       description "consume mode: the most messages one poll receives, at most the source's batch (10 for SQS), kept on this node and run max_parallel at once; the next poll waits until all have started. Unset, a poll receives as many as there are free slots. A message is held for timeout_ms times ceil(batch_size / max_parallel), plus 30000 ms to settle it, which must fit the source's longest hold."
     end
 
+    attribute :record_source_calls, :atom do
+      allow_nil? false
+      default :off
+      public? true
+      constraints one_of: [:off, :messages, :all]
+
+      description "consume mode: which of the source's own calls to the broker are recorded as exchanges, made as the schedule's proxy user in a trace whose id is the schedule's id: off (default, none), messages (every receive that brought messages and every settle call: delete, visibility change, nack) or all (every call, empty polls too: one row per long poll while idle, about 4,320 a day for a source that waits 20 s, as Amazon SQS and Anypoint MQ do). Calls count towards the proxy user's usage plan whatever this says."
+    end
+
     create_timestamp :inserted_at, public?: true
     update_timestamp :updated_at, public?: true
   end
@@ -398,4 +410,40 @@ defmodule AlterneraProxy.Pipelines.Schedule do
   end
 
   def announce(_changeset, result, _context), do: result
+
+  @doc false
+  # A consumer moved to another mode stops recording its source's calls,
+  # which only a consumer has: the caller need not say so (an explicit
+  # `record_source_calls` is kept, and refused by `Schedules.Validate`).
+  def recording_off_outside_consume(changeset, _context) do
+    if Ash.Changeset.changing_attribute?(changeset, :mode) and
+         Ash.Changeset.get_attribute(changeset, :mode) != :consume and
+         not names_record_source_calls?(changeset),
+       do: Ash.Changeset.force_change_attribute(changeset, :record_source_calls, :off),
+       else: changeset
+  end
+
+  # Whether the caller named `record_source_calls`, even as the value it
+  # already has (which Ash does not count as a change).
+  defp names_record_source_calls?(changeset) do
+    Ash.Changeset.changing_attribute?(changeset, :record_source_calls) or
+      Map.has_key?(changeset.params, :record_source_calls) or
+      Map.has_key?(changeset.params, "record_source_calls")
+  end
+
+  @doc false
+  # A schedule whose mode goes to or from consume starts counting afresh: a
+  # loop's or a timer's runs and a consumer's messages are not the same
+  # thing (`Schedules.State.reset/2`). After the commit, so a failed reset
+  # (logged there) does not fail the save and its announcement reads the
+  # new mode; a runner of the old mode that flushes later has its counts
+  # dropped (`State.flush/6`).
+  def reset_on_mode_change(changeset, {:ok, schedule} = result, _context) do
+    if changeset.data.mode == :consume != (schedule.mode == :consume),
+      do: Schedules.State.reset(schedule.id, schedule.tenant_id)
+
+    result
+  end
+
+  def reset_on_mode_change(_changeset, result, _context), do: result
 end

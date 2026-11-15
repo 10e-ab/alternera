@@ -1959,6 +1959,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       url: build_request_url_from_headers(decoded, state.upstream_scheme),
       on_overflow: :truncate,
       threshold: BodyStorage.inline_threshold(),
+      record_exchange: recording(state),
       tenant_id: state.tenant_id,
       request_content_type: h2_header_value(decoded, "content-type"),
       started_at: arrival.arrived_at,
@@ -7127,6 +7128,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
               ),
             directives: recording_directives(Map.get(pending_meta_for(state, sid), :metadata)),
             threshold: BodyStorage.inline_threshold(),
+            record_exchange: recording(state),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type
           )
@@ -9620,6 +9622,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
             directives: recording_directives(metadata),
             threshold: BodyStorage.inline_threshold(),
+            record_exchange: recording(state),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
             # Same anchor the mock path uses: rule evaluation, spy dispatch and
@@ -10424,6 +10427,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             on_overflow: holder_overflow_strategy_for(state.tenant_id, url, metadata),
             directives: recording_directives(metadata),
             threshold: BodyStorage.inline_threshold(),
+            record_exchange: recording(state),
             tenant_id: state.tenant_id,
             request_content_type: request_content_type,
             # Bridging to an H1 upstream costs a connection acquire on top of
@@ -10607,6 +10611,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         directives:
           recording_directives(Map.get(pending_meta_for(state, inbound_sid), :metadata)),
         threshold: BodyStorage.inline_threshold(),
+        record_exchange: recording(state),
         tenant_id: state.tenant_id,
         request_content_type: h2_header_value(refusal.decoded_headers, "content-type"),
         # A refusal that follows a failed upstream connect can take seconds;
@@ -10637,7 +10642,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           stream_id: inbound_sid,
           client_protocol: "HTTP/2",
           upstream_protocol: refusal.upstream_protocol,
-          record_exchange: record_exchange?(state),
+          record_exchange: recording(state),
           redact_credentials: redact_credentials?(state),
           auth_method: auth_info_field(state, inbound_sid, :method),
           proxy_user_id: auth_info_field(state, inbound_sid, :proxy_user_id),
@@ -13610,7 +13615,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       stream_id: sid,
       multiplexed?: state.streams_total > 1,
       client_protocol: "HTTP/2",
-      record_exchange: record_exchange?(state),
+      record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       # Who the stream is from, as `H1PoolForwarder` records it: the proxy
       # user and method on the forward door; on a reverse ingress
@@ -13706,7 +13711,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         tenant_id: state.tenant_id,
         client_ip: state.client_ip,
         client_protocol: "HTTP/2",
-        record_exchange: record_exchange?(state),
+        record_exchange: recording(state),
         redact_credentials: redact_credentials?(state)
       },
       state
@@ -13718,9 +13723,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # An internal-token replay can opt out of being recorded as a new exchange.
   # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by
   # the recording ctx builders so `Recording.emit/2` can skip the row.
-  defp record_exchange?(state) do
-    get_in(Map.get(state, :auth_info) || %{}, [:record_exchange]) != false
-  end
+  # The recording's `record_exchange` (`Recording.record_exchange_of/1`):
+  # `true`, `false`, or a message source's `{:unless_empty_receive, source}`.
+  defp recording(state), do: Recording.record_exchange_of(Map.get(state, :auth_info))
 
   # An auth-profile token fetch carries credentials both ways; the flag rides
   # in `auth_info` like `record_exchange` and tells `Recording` to redact them.

@@ -1126,8 +1126,131 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert state.empty_polls == 1
       assert {state.acked, state.retried, state.rejected, state.settle_failed} == {2, 1, 1, 1}
       assert state.last_received_at == later
+      assert state.last_polled_at == later
       assert state.last_consumer_error == "the broker is away"
       assert state.last_consumer_error_at == later
+    end
+
+    test "an empty poll moves the last poll, not the last receive", ctx do
+      first = ~U[2026-11-14 10:00:00.000000Z]
+      later = ~U[2026-11-14 10:05:00.000000Z]
+
+      pending = State.empty() |> State.add_poll(1, first) |> State.add_poll(0, later)
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, pending, 0, 0) == :ok
+
+      state = state(ctx.schedule.id)
+      assert state.last_received_at == first
+      assert state.last_polled_at == later
+    end
+
+    test "a change of mode clears the counters and the last runs", ctx do
+      pending =
+        State.empty()
+        |> State.add_poll(2, ~U[2026-11-14 10:00:00.000000Z])
+        |> State.add_settled(:acked, 2)
+        |> State.add_run(%{
+          outcome: :done,
+          at: DateTime.utc_now(),
+          duration_ms: 3,
+          error: nil,
+          exchange_id: nil
+        })
+
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, pending, 0, 0) == :ok
+
+      # A save that keeps the mode keeps the counts.
+      ctx.schedule
+      |> Ash.Changeset.for_update(:update, %{description: "same mode"}, authorize?: false)
+      |> Ash.update!(authorize?: false)
+
+      assert state(ctx.schedule.id).received == 2
+
+      ctx.schedule
+      |> Ash.Changeset.for_update(
+        :update,
+        %{mode: :continuous, source: nil, source_settings: %{}},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+      state = state(ctx.schedule.id)
+      assert {state.received, state.acked, state.polls, state.done} == {0, 0, 0, 0}
+      assert state.last_runs == []
+      assert state.last_polled_at == nil
+      assert state.last_received_at == nil
+
+      # The consumer's runner flushes what it still held after the reset:
+      # counted in a mode the schedule has left, it is dropped.
+      late = State.empty() |> State.add_poll(3, ~U[2026-11-14 10:01:00.000000Z])
+
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, late, 0, 0, consume?: true) == :ok
+      assert state(ctx.schedule.id).received == 0
+
+      # One counted in the schedule's mode is added.
+      runs = State.empty() |> State.add_skipped()
+      assert State.flush(ctx.schedule.id, ctx.tenant.id, runs, 0, 0, consume?: false) == :ok
+      assert state(ctx.schedule.id).skipped == 1
+    end
+
+    test "a change between two run modes keeps the counts", ctx do
+      continuous =
+        ctx.schedule
+        |> Ash.Changeset.for_update(
+          :update,
+          %{mode: :continuous, source: nil, source_settings: %{}},
+          authorize?: false
+        )
+        |> Ash.update!(authorize?: false)
+
+      assert State.flush(continuous.id, ctx.tenant.id, State.add_skipped(State.empty()), 0, 0) ==
+               :ok
+
+      continuous
+      |> Ash.Changeset.for_update(:update, %{mode: :interval, interval_ms: 60_000},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+      assert state(ctx.schedule.id).skipped == 1
+    end
+
+    test "only a consume schedule records its source's calls", ctx do
+      assert {:error, error} =
+               ctx.schedule
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{
+                   mode: :continuous,
+                   source: nil,
+                   source_settings: %{},
+                   record_source_calls: :all
+                 },
+                 authorize?: false
+               )
+               |> Ash.update(authorize?: false)
+
+      assert Exception.message(error) =~ "only a consume schedule has a source"
+
+      assert {:ok, updated} =
+               ctx.schedule
+               |> Ash.Changeset.for_update(:update, %{record_source_calls: :messages},
+                 authorize?: false
+               )
+               |> Ash.update(authorize?: false)
+
+      assert updated.record_source_calls == :messages
+
+      # Moved to another mode without a word about it, it stops recording.
+      assert {:ok, moved} =
+               updated
+               |> Ash.Changeset.for_update(
+                 :update,
+                 %{mode: :continuous, source: nil, source_settings: %{}},
+                 authorize?: false
+               )
+               |> Ash.update(authorize?: false)
+
+      assert moved.record_source_calls == :off
     end
 
     test "a run's entry says which message it ran and what became of it", ctx do
