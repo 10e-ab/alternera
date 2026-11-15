@@ -85,7 +85,8 @@ naming the host, such as **Camel host erp**. Saving a new value restarts the
 host's processes one at a time with it, and the notice says so (a new
 description alone restarts nothing); renaming it, or making it secret or
 plain, takes it from the host, which stops as on a delete, and the notice
-says that instead; deleting it first asks, naming the host, and stops the host: each
+says that instead; while the host still lacks another variable it lists,
+the notice names that one rather than promising a restart; deleting it first asks, naming the host, and stops the host: each
 process finishes the calls it has in hand, and none starts again until
 the variable is defined once more. A name a host lists that the tenant does not
 define is listed above the table, under **Read but not defined**: the

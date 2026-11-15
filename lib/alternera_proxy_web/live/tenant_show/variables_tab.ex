@@ -344,29 +344,12 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
   # the kind or the scope changed, and stops until it is defined again; a
   # reader of the name it has now takes the new value, its members
   # restarting one at a time, when the name is new to it or the value
-  # changed. A description alone changes nothing for them.
-  defp saved_notice(done, {before, var, value_changed?}, readers) do
-    old_name = reader_name(before)
-    new_name = reader_name(var)
-
-    lost = if old_name && old_name != new_name, do: readers_named(readers, old_name), else: []
-
-    taking =
-      if new_name && (old_name != new_name or value_changed?),
-        do: readers_named(readers, new_name),
-        else: []
-
+  # changed. A description alone changes nothing for them, and a reader
+  # that still lacks another name it lists (`missing_variables`, read after
+  # the save) waits for that one instead of restarting.
+  defp saved_notice(done, {before, var, value_changed?}, assigns) do
     done =
-      [
-        done,
-        lost != [] &&
-          "#{Enum.join(lost, ", ")} no longer find#{plural_s(lost)} #{old_name} and " <>
-            "stop#{plural_s(lost)} until it is defined again",
-        taking != [] &&
-          "#{Enum.join(taking, ", ")} restart#{plural_s(taking)} with the new value, " <>
-            "one member at a time"
-      ]
-      |> Enum.filter(& &1)
+      [done | reader_notes(reader_name(before), reader_name(var), value_changed?, assigns)]
       |> Enum.join(". ")
 
     case Conventions.check(:variable_key, var.key, var.tenant_id) do
@@ -374,6 +357,37 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
       warnings -> {:warning, "#{done}. " <> Enum.map_join(warnings, " ", &elem(&1, 1))}
     end
   end
+
+  defp reader_notes(old_name, new_name, value_changed?, %{
+         variable_readers: readers,
+         missing_variables: missing
+       }) do
+    lost = if old_name && old_name != new_name, do: readers_named(readers, old_name), else: []
+
+    {waiting, taking} =
+      if new_name && (old_name != new_name or value_changed?),
+        do: readers |> readers_named(new_name) |> Enum.split_with(&still_missing(missing, &1)),
+        else: {[], []}
+
+    lost_note =
+      lost != [] &&
+        "#{Enum.join(lost, ", ")} no longer find#{plural_s(lost)} #{old_name} and " <>
+          "stop#{plural_s(lost)} until it is defined again"
+
+    taking_note =
+      taking != [] &&
+        "#{Enum.join(taking, ", ")} restart#{plural_s(taking)} with the new value, " <>
+          "one member at a time"
+
+    Enum.filter([lost_note, taking_note], & &1) ++
+      Enum.map(waiting, &waiting_note(&1, still_missing(missing, &1)))
+  end
+
+  defp waiting_note(label, [_one] = names), do: waiting_note(label, names, "it is")
+  defp waiting_note(label, names), do: waiting_note(label, names, "they are")
+
+  defp waiting_note(label, names, verb),
+    do: "#{label} still lacks #{Enum.join(names, ", ")} and starts once #{verb} defined"
 
   # The name a reader lists for a global variable (`secret.KEY` for a
   # secret); nil for none or a variable of an environment, which no reader
@@ -384,6 +398,14 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
 
   defp readers_named(readers, name),
     do: for(%{label: label, variables: names} <- readers, name in names, do: label)
+
+  # The names `label` lists that the tenant does not define; nil for none.
+  defp still_missing(missing, label) do
+    case for {name, labels} <- missing, label in labels, do: name do
+      [] -> nil
+      names -> names
+    end
+  end
 
   defp plural_s([_one]), do: "s"
   defp plural_s(_many), do: ""
@@ -525,9 +547,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
           |> assign(:show_variable_modal, false)
           |> reload_variables()
 
-        notify_parent(
-          saved_notice("Variable created", {nil, var, true}, socket.assigns.variable_readers)
-        )
+        notify_parent(saved_notice("Variable created", {nil, var, true}, socket.assigns))
 
         {:noreply, socket}
 
@@ -575,7 +595,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
           saved_notice(
             "Variable updated",
             {var, updated_var, value_changed?(var, params)},
-            socket.assigns.variable_readers
+            socket.assigns
           )
         )
 

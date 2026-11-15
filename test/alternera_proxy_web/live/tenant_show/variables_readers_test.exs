@@ -78,9 +78,28 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesReadersTest do
     refute has_element?(view, "#missing-variable-ERP_SCHEMA")
   end
 
+  test "a create says what a host still lacks", %{conn: conn, tenant: tenant, admin: admin} do
+    {:ok, view, _html} =
+      live(log_in_user(conn, admin), "/tenants/#{tenant.id}?tenants_tab=variables")
+
+    view |> element("button", "New Variable") |> render_click()
+
+    view
+    |> form("#variable-form", %{"variable_form" => %{"key" => "ERP_SCHEMA", "value" => "dbo"}})
+    |> render_submit()
+
+    assert_push_event(view, "notification", %{message: message})
+
+    assert message =~
+             "Camel host #{@name} still lacks secret.ERP_PASSWORD and starts once it is defined"
+
+    refute message =~ "restarts"
+  end
+
   test "a save says what it means to the hosts that read the variable",
        %{conn: conn, tenant: tenant, admin: admin} do
     schema = create_global(tenant, "ERP_SCHEMA", false)
+    create_global(tenant, "ERP_PASSWORD", true)
 
     {:ok, view, _html} =
       live(log_in_user(conn, admin), "/tenants/#{tenant.id}?tenants_tab=variables")
