@@ -293,7 +293,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Settler do
   defp start_settle(state, opened, asks) do
     asks = Enum.reverse(asks)
     verdicts = Enum.flat_map(asks, &elem(&1, 0))
-    task = Task.async(fn -> Source.settle(opened, verdicts) end)
+    task = call(fn -> Source.settle(opened, verdicts) end)
     %{state | tasks: Map.put(state.tasks, task.ref, {:settle, asks})}
   end
 
@@ -355,7 +355,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Settler do
         asked =
           Enum.map(held, fn {handle, hold} -> {handle, min(@short_hold_ms, hold.until - at)} end)
 
-        task = Task.async(fn -> {now(), Source.extend(opened, asked)} end)
+        task = call(fn -> {now(), Source.extend(opened, asked)} end)
 
         %{
           state
@@ -408,6 +408,11 @@ defmodule AlterneraProxy.Pipelines.Schedules.Settler do
   # One source, opened once, is one key: its module and the session it was
   # opened with, kept whole so that two sources never share one.
   defp key(opened), do: {opened.module, opened.session}
+
+  # A broker call in a task the settler is not linked to, so a call that
+  # crashes reaches it as a `:DOWN` (answered `settle_crashed`) instead of
+  # taking the settler down with it.
+  defp call(fun), do: Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fun)
 
   defp now, do: System.monotonic_time(:millisecond)
 end
