@@ -19,7 +19,10 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
   each time it is delivered, and each delivery has a handle of its own, so a
   settle with the handle of an earlier delivery fails `stale`. `:ack`
   removes a message, `{:retry, ms}` makes it visible again after `ms`,
-  `:reject` moves it to the queue's rejected list. The queue's clock is the
+  `:reject` moves it to the queue's rejected list. With the setting
+  `"extend_hold"` true it can lengthen a hold (`extend/2`). `calls/1` lists
+  the settles and extends it was asked for, with how many messages each
+  took. The queue's clock is the
   node's monotonic clock plus what `advance/2` added, so a test can let a
   hold lapse without waiting for it. `fail_next/4` makes the next call of a
   callback fail.
@@ -41,6 +44,7 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
           offset: 0,
           settled: [],
           rejected: [],
+          calls: [],
           failures: %{}
         }
       end,
@@ -72,6 +76,25 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
   @spec settled(String.t()) :: [{String.t(), term()}]
   def settled(name), do: Agent.get(via(name), &Enum.reverse(&1.settled))
 
+  @doc """
+  The settles and extends asked of the queue, oldest first, as
+  `{:settle | :extend, how many messages}`.
+  """
+  @spec calls(String.t()) :: [{:settle | :extend, pos_integer()}]
+  def calls(name), do: Agent.get(via(name), &Enum.reverse(&1.calls))
+
+  @doc """
+  When the message `id` becomes visible again, on the queue's clock
+  (monotonic ms plus what `advance/2` added), or nil when it is not in the
+  queue.
+  """
+  @spec visible_at(String.t(), String.t()) :: integer() | nil
+  def visible_at(name, id) do
+    Agent.get(via(name), fn state ->
+      Enum.find_value(state.messages, &(&1.id == id and &1.visible_at))
+    end)
+  end
+
   @doc "The ids of the messages rejected, oldest first."
   @spec rejected(String.t()) :: [String.t()]
   def rejected(name), do: Agent.get(via(name), &Enum.reverse(&1.rejected))
@@ -95,12 +118,14 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
     do: Agent.update(via(name), &%{&1 | offset: &1.offset + ms})
 
   @doc """
-  Makes the next call of `callback` (`:open`, `:receive` or `:settle`) on
-  the queue answer `{:error, type, message}`.
+  Makes the next call of `callback` (`:open`, `:receive`, `:settle` or
+  `:extend`) on the queue answer `{:error, type, message}`.
   """
-  @spec fail_next(String.t(), :open | :receive | :settle, String.t(), String.t()) :: :ok
-  def fail_next(name, callback, type, message) when callback in [:open, :receive, :settle],
-    do: Agent.update(via(name), &put_in(&1, [:failures, callback], {type, message}))
+  @spec fail_next(String.t(), :open | :receive | :settle | :extend, String.t(), String.t()) ::
+          :ok
+  def fail_next(name, callback, type, message)
+      when callback in [:open, :receive, :settle, :extend],
+      do: Agent.update(via(name), &put_in(&1, [:failures, callback], {type, message}))
 
   @impl true
   def source_schema do
@@ -117,6 +142,13 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
         range: {1, 43_200_000},
         required: false,
         description: "The longest the queue hides a message, in ms; default 3600000."
+      },
+      %{
+        key: "extend_hold",
+        type: :boolean,
+        required: false,
+        description:
+          "Whether the queue can lengthen a message's hold (`extend/2`); default false."
       }
     ]
   end
@@ -125,9 +157,16 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
 
   @impl true
   def source_init(%{"queue" => queue} = settings) when is_binary(queue) and queue != "" do
-    case Map.get(settings, "max_hold_ms", @default_hold_ms) do
-      hold when is_integer(hold) and hold > 0 -> {:ok, %{queue: queue, max_hold_ms: hold}}
-      _other -> {:error, ["max_hold_ms is a positive number of ms"]}
+    case {Map.get(settings, "max_hold_ms", @default_hold_ms),
+          Map.get(settings, "extend_hold", false)} do
+      {hold, extend} when is_integer(hold) and hold > 0 and is_boolean(extend) ->
+        {:ok, %{queue: queue, max_hold_ms: hold, extend_hold: extend}}
+
+      {hold, _extend} when is_integer(hold) and hold > 0 ->
+        {:error, ["extend_hold is true or false"]}
+
+      _other ->
+        {:error, ["max_hold_ms is a positive number of ms"]}
     end
   end
 
@@ -138,7 +177,8 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
     do: %{
       max_batch: 10,
       max_wait_ms: 1_000,
-      max_hold_ms: Map.get(opts, :max_hold_ms, @default_hold_ms)
+      max_hold_ms: Map.get(opts, :max_hold_ms, @default_hold_ms),
+      extend_hold: Map.get(opts, :extend_hold, false)
     }
 
   @impl true
@@ -211,6 +251,8 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
   end
 
   defp settle_all(state, verdicts) do
+    state = %{state | calls: [{:settle, length(verdicts)} | state.calls]}
+
     {answers, state} =
       Enum.map_reduce(verdicts, state, fn {handle, verdict}, state ->
         case Enum.find(state.messages, &(&1.handle == handle and &1.handle != nil)) do
@@ -243,6 +285,33 @@ defmodule AlterneraProxy.Plugin.Test.MemorySource do
         released = %{message | visible_at: now(state) + ms, handle: nil}
         %{state | messages: Enum.map(state.messages, &if(&1 == message, do: released, else: &1))}
     end
+  end
+
+  @impl true
+  def extend(%{queue: queue}, holds) do
+    with :ok <- failure(queue, :extend) do
+      {:ok, Agent.get_and_update(via(queue), &extend_all(&1, holds))}
+    end
+  end
+
+  defp extend_all(state, holds) do
+    at = now(state)
+    state = %{state | calls: [{:extend, length(holds)} | state.calls]}
+
+    Enum.map_reduce(holds, state, fn {handle, hold_ms}, state ->
+      case Enum.find(state.messages, &(&1.handle == handle and &1.handle != nil)) do
+        # A hold that lapsed is not taken back: the message may be another
+        # consumer's by now.
+        %{visible_at: visible_at} = message when visible_at > at ->
+          held = %{message | visible_at: at + hold_ms}
+
+          {{handle, :ok},
+           %{state | messages: Enum.map(state.messages, &if(&1 == message, do: held, else: &1))}}
+
+        _gone_or_lapsed ->
+          {{handle, {:error, "stale", "no message is held under this handle"}}, state}
+      end
+    end)
   end
 
   @impl true

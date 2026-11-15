@@ -121,7 +121,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesSourceTest do
       assert available == Enum.sort_by(available, fn {_id, name} -> String.downcase(name) end)
 
       assert {:ok, fields} = Source.schema("memory_queue")
-      assert Enum.map(fields, & &1.key) == ["queue", "max_hold_ms"]
+      assert Enum.map(fields, & &1.key) == ["queue", "max_hold_ms", "extend_hold"]
       assert {:ok, [%{key: "queue_url"} | _]} = Source.schema("sqs")
       assert {:error, _message} = Source.schema("no_such_source")
     end

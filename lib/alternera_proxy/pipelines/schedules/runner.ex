@@ -69,6 +69,12 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   so a slow settle never holds the runner. A poll that came back empty
   waits `idle_delay_ms` before the next.
 
+  Settles go through the runner's settler (`Schedules.Settler`), which
+  sends those that end together in one call. From a source that can
+  extend a hold (`Consumer.beats?/2`), messages are received with the
+  settler's short hold instead, and the settler keeps it alive until they
+  are settled, at most for the hold above.
+
   A block (backoff, a pause) holds back polls only: a queued message is
   held already, so it runs, as one in flight does. An update that leaves
   fewer slots on this node or a longer `timeout_ms` releases what is
@@ -120,6 +126,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   alias AlterneraProxy.Pipelines.Schedules.Consumer
   alias AlterneraProxy.Pipelines.Schedules.Lease
   alias AlterneraProxy.Pipelines.Schedules.Run
+  alias AlterneraProxy.Pipelines.Schedules.Settler
   alias AlterneraProxy.Pipelines.Schedules.State
   alias AlterneraProxy.Pipelines.Schedules.Timing
   alias AlterneraProxy.Pipelines.Schedules.Verdict
@@ -224,7 +231,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       # that worked since the limit last changed.
       poll_limit: nil,
       poll_asked: nil,
-      polls_at_limit: 0
+      polls_at_limit: 0,
+      # The settler that batches settles and keeps holds alive
+      # (`Schedules.Settler`), started with the first poll.
+      settler: nil
     }
 
     state = if leased?(schedule), do: renew_now(state), else: state
@@ -379,7 +389,10 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         inspect(reason)
     )
 
-    message_done(state, ref, crashed(Map.fetch!(messages, ref)))
+    entry = Map.fetch!(messages, ref)
+    # Its hold is left to lapse: no one will settle it.
+    if state.settler, do: Settler.forget(state.settler, [entry.handle])
+    message_done(state, ref, crashed(entry))
   end
 
   def handle_info(:flush, state) do
@@ -408,6 +421,25 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
     }
 
     finished(state, ref, result)
+  end
+
+  # An extend of a held message failed (`Schedules.Settler`).
+  def handle_info({:settler_failed, text}, state) do
+    {:noreply,
+     %{state | pending: State.add_consumer_error(state.pending, text, DateTime.utc_now())}}
+  end
+
+  # The settler crashed and its holds with it: another starts at once and
+  # is handed the messages this runner still has, and a settle waiting for
+  # it finds it under the same name (`Settler.settle_all/3`).
+  def handle_info({:EXIT, pid, reason}, %{settler: pid} = state) do
+    Logger.error(
+      "[Schedules.Runner] Schedule #{state.schedule.id}'s settler crashed: #{inspect(reason)}"
+    )
+
+    state = ensure_settler(%{state | settler: nil})
+    hold_again(state)
+    {:noreply, state}
   end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
@@ -688,6 +720,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   end
 
   defp start_poll(state, free) do
+    state = ensure_settler(state)
     %{schedule: schedule, source: source} = state
 
     task =
@@ -696,6 +729,61 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       end)
 
     %{state | poll: task.ref, poll_asked: free}
+  end
+
+  defp ensure_settler(%{settler: nil} = state),
+    do: %{state | settler: start_settler(state.schedule.id, 20)}
+
+  defp ensure_settler(state), do: state
+
+  # The registry drops a crashed settler's name when it sees the exit, which
+  # may be after this runner does: a start that finds the name still taken
+  # tries again shortly.
+  defp start_settler(schedule_id, tries) do
+    case Settler.start_link(schedule_id) do
+      {:ok, settler} ->
+        settler
+
+      {:error, {:already_registered, _old}} when tries > 0 ->
+        Process.sleep(5)
+        start_settler(schedule_id, tries - 1)
+
+      # A runner that cannot settle cannot consume: it ends, and the
+      # coordinator starts the schedule again.
+      {:error, reason} ->
+        Logger.error(
+          "[Schedules.Runner] Schedule #{schedule_id}'s settler could not start: #{inspect(reason)}"
+        )
+
+        exit({:settler_not_started, reason})
+    end
+  end
+
+  # What a new settler is handed of the messages this runner still has:
+  # those running and those queued, each until its full hold ends. The old
+  # settler kept them held a short hold past its last extend, which is not
+  # known here, so each counts as held from now: one already lapsed fails
+  # its next extend, logged, and leaves the holds.
+  defp hold_again(%{source: nil}), do: :ok
+
+  defp hold_again(%{schedule: schedule, source: opened, settler: settler} = state) do
+    if Consumer.beats?(schedule, opened.capabilities) do
+      running = for {_ref, %{beats?: true} = entry} <- state.messages, do: entry
+      queued = :queue.to_list(state.queued)
+      held_from = now()
+
+      for %{handle: handle, received_at: at} <- running ++ queued do
+        Settler.hold(
+          settler,
+          opened,
+          [handle],
+          held_from,
+          Consumer.hold_until(schedule, opened.capabilities, at)
+        )
+      end
+    end
+
+    :ok
   end
 
   defp limited(%{poll_limit: nil}, size), do: size
@@ -758,6 +846,7 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
         {:noreply, after_empty_poll(state)}
 
       true ->
+        hold(state, opened, messages)
         queued = Enum.reduce(messages, state.queued, &:queue.in/2)
         {:noreply, fill_consume(%{state | queued: queued})}
     end
@@ -774,6 +863,24 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
       |> count_failures(:failed)
 
     if state.stopping?, do: maybe_finish(state), else: {:noreply, fill_consume(state)}
+  end
+
+  # Messages received with the short hold are kept alive by the settler
+  # until it would have ended without one (`Consumer.beats?/2`).
+  defp hold(%{schedule: schedule, settler: settler}, opened, [%{received_at: at} | _] = messages) do
+    if Consumer.beats?(schedule, opened.capabilities) do
+      handles = Enum.map(messages, & &1.handle)
+
+      Settler.hold(
+        settler,
+        opened,
+        handles,
+        at,
+        Consumer.hold_until(schedule, opened.capabilities, at)
+      )
+    end
+
+    :ok
   end
 
   # A source a poll failed on is opened anew. The message runs in flight
@@ -807,15 +914,18 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
   defp start_release(state, _opened, []), do: state
 
   defp start_release(state, opened, messages) do
+    state = ensure_settler(state)
+    settler = Settler.name(self())
+
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
-        Consumer.release(opened, messages)
+        Consumer.release(opened, messages, settler)
       end)
 
     %{state | releasing: Map.put(state.releasing, task.ref, length(messages))}
   end
 
-  # A release ended with the source's answers (`Consumer.release/2`), or
+  # A release ended with the source's answers (`Consumer.release/3`), or
   # crashed (`:crashed`), leaving its messages unsettled.
   defp released(state, ref, answers) do
     {count, releasing} = Map.pop!(state.releasing, ref)
@@ -865,19 +975,23 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   defp start_message(state, message) do
     %{schedule: schedule, source: opened} = state
+    settler = Settler.name(self())
 
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
-        Consumer.message(schedule, opened, message)
+        Consumer.message(schedule, opened, message, settler)
       end)
 
-    # Only what a crashed run's result needs (`crashed/1`) and when its hold
-    # started (`as_settled/3`), not the body.
+    # Only what a crashed run's result needs (`crashed/1`), its handle for
+    # the settler to forget then, and when its hold started and whether the
+    # settler keeps it alive (`held_until/3`), not the body.
     entry = %{
       at: DateTime.utc_now(),
       id: message.id,
+      handle: message.handle,
       receive_count: message.receive_count,
-      received_at: message.received_at
+      received_at: message.received_at,
+      beats?: Consumer.beats?(schedule, opened.capabilities)
     }
 
     %{
@@ -919,9 +1033,14 @@ defmodule AlterneraProxy.Pipelines.Schedules.Runner do
 
   # When a message's hold lapses: its hold counts from its receipt
   # (`Consumer.poll/3` stamps it), not from its settle, so a message that
-  # waited in the queue is back sooner than a whole hold from now.
-  defp held_until(%{received_at: received_at}, schedule),
+  # waited in the queue is back sooner than a whole hold from now. One the
+  # settler kept alive is back a short hold after its last extend at the
+  # latest, so within a short hold from now.
+  defp held_until(%{received_at: received_at, beats?: false}, schedule),
     do: received_at + Consumer.hold_ms(schedule)
+
+  defp held_until(%{received_at: received_at}, schedule),
+    do: min(received_at + Consumer.hold_ms(schedule), now() + Settler.short_hold_ms())
 
   defp settled_kind(:ack), do: :acked
   defp settled_kind({:retry, _delay}), do: :retried

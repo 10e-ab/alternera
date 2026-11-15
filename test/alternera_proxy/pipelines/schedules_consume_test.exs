@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
   alias AlterneraProxy.Pipelines.Schedules.Coordinator
   alias AlterneraProxy.Pipelines.Schedules.Lease
   alias AlterneraProxy.Pipelines.Schedules.Runner
+  alias AlterneraProxy.Pipelines.Schedules.Settler
   alias AlterneraProxy.Pipelines.Schedules.State
   alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.ScheduleState
@@ -311,6 +312,13 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
     end
 
     defp answer(run, status), do: send(run, {:answer, status})
+
+    defp by_error(schedule_id) do
+      case Ash.get(ScheduleState, schedule_id, authorize?: false) do
+        {:ok, state} -> state.last_consumer_error || ""
+        {:error, _none_yet} -> ""
+      end
+    end
 
     test "runs each message once, at most max_parallel at once, and acks them", ctx do
       ids = for n <- 1..3, do: MemorySource.push(ctx.queue, ~s({"n": #{n}}))
@@ -1000,6 +1008,188 @@ defmodule AlterneraProxy.Pipelines.SchedulesConsumeTest do
       assert {state.settle_failed, state.acked} == {1, 1}
       assert state.last_consumer_error =~ "could not settle: connection: away"
       assert Enum.any?(state.last_runs, &(&1["verdict"] == "unsettled"))
+    end
+
+    test "settles the messages whose runs end together in one call", ctx do
+      ids = for n <- 1..4, do: MemorySource.push(ctx.queue, "#{n}")
+      {_schedule, pid} = start(ctx, %{max_parallel: 4})
+
+      runs =
+        for _id <- ids do
+          assert_receive {:run, _id, run}, 5_000
+          run
+        end
+
+      Enum.each(runs, &answer(&1, 200))
+
+      wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 4 end)
+      stop(pid)
+
+      settles = for {:settle, n} <- MemorySource.calls(ctx.queue), do: n
+      assert Enum.sum(settles) == 4
+      assert Enum.max(settles) > 1
+    end
+
+    test "a source that extends holds is received short and kept alive while the run lasts",
+         ctx do
+      id = MemorySource.push(ctx.queue, "1")
+
+      {schedule, pid} =
+        start(ctx, %{
+          max_parallel: 1,
+          timeout_ms: 60_000,
+          source_settings: %{"queue" => ctx.queue, "extend_hold" => true}
+        })
+
+      assert Consumer.hold_ms(schedule) > Settler.short_hold_ms()
+      assert_receive {:run, ^id, run}, 5_000
+
+      # Received for the short hold, not the schedule's whole hold.
+      first = MemorySource.visible_at(ctx.queue, id) - System.monotonic_time(:millisecond)
+      assert first <= Settler.short_hold_ms()
+      assert first > Settler.short_hold_ms() - 5_000
+
+      # A beat later the hold runs a short hold from then.
+      MemorySource.advance(ctx.queue, 30_000)
+      send(runner_state(pid).settler, :beat)
+      wait_until(fn -> {:extend, 1} in MemorySource.calls(ctx.queue) end)
+
+      now = System.monotonic_time(:millisecond) + 30_000
+      assert MemorySource.visible_at(ctx.queue, id) > now + Settler.short_hold_ms() - 5_000
+
+      # Once settled it is extended no more.
+      answer(run, 200)
+      wait_until(fn -> {id, :ack} in MemorySource.settled(ctx.queue) end)
+      send(runner_state(pid).settler, :beat)
+      Process.sleep(200)
+      stop(pid)
+
+      assert Enum.count(MemorySource.calls(ctx.queue), &match?({:extend, _n}, &1)) == 1
+    end
+
+    test "a source that extends holds is held the whole way when that is short", ctx do
+      id = MemorySource.push(ctx.queue, "1")
+
+      {schedule, pid} =
+        start(ctx, %{
+          max_parallel: 1,
+          timeout_ms: 10_000,
+          source_settings: %{"queue" => ctx.queue, "extend_hold" => true}
+        })
+
+      assert_receive {:run, ^id, run}, 5_000
+      left = MemorySource.visible_at(ctx.queue, id) - System.monotonic_time(:millisecond)
+      assert left > Consumer.hold_ms(schedule) - 5_000
+      assert map_size(:sys.get_state(runner_state(pid).settler).holds) == 0
+
+      answer(run, 200)
+      wait_until(fn -> {id, :ack} in MemorySource.settled(ctx.queue) end)
+      stop(pid)
+    end
+
+    test "an extend that fails is a consumer error and the hold is tried again", ctx do
+      id = MemorySource.push(ctx.queue, "1")
+
+      {schedule, pid} =
+        start(ctx, %{
+          max_parallel: 1,
+          timeout_ms: 60_000,
+          source_settings: %{"queue" => ctx.queue, "extend_hold" => true}
+        })
+
+      assert_receive {:run, ^id, run}, 5_000
+      MemorySource.fail_next(ctx.queue, :extend, "connection", "away")
+      settler = runner_state(pid).settler
+      send(settler, :beat)
+
+      # Told to the runner, written at its next flush.
+      wait_until(fn ->
+        text =
+          case runner_state(pid).pending.consumer_error do
+            {text, _at} -> text
+            nil -> by_error(schedule.id)
+          end
+
+        text =~ "could not keep the hold of 1 message"
+      end)
+
+      # Still held, so the next beat extends it.
+      assert Map.has_key?(:sys.get_state(settler).holds, "#{id}/1")
+      send(settler, :beat)
+      wait_until(fn -> {:extend, 1} in MemorySource.calls(ctx.queue) end)
+
+      answer(run, 200)
+      wait_until(fn -> {id, :ack} in MemorySource.settled(ctx.queue) end)
+      stop(pid)
+
+      assert stored(schedule.id).last_consumer_error =~ "connection: away"
+    end
+
+    test "a message run that crashes leaves its hold to lapse", ctx do
+      id = MemorySource.push(ctx.queue, "1")
+
+      {_schedule, pid} =
+        start(ctx, %{
+          max_parallel: 1,
+          timeout_ms: 60_000,
+          source_settings: %{"queue" => ctx.queue, "extend_hold" => true}
+        })
+
+      assert_receive {:run, ^id, run}, 5_000
+      settler = runner_state(pid).settler
+      assert Map.has_key?(:sys.get_state(settler).holds, "#{id}/1")
+
+      # The forward call runs in the message's task.
+      Process.exit(run, :kill)
+
+      wait_until(fn -> map_size(:sys.get_state(settler).holds) == 0 end)
+      stop(pid)
+    end
+
+    test "a stopped runner's settler ends with it", ctx do
+      id = MemorySource.push(ctx.queue, "1")
+      {_schedule, pid} = start(ctx, %{max_parallel: 1})
+
+      assert_receive {:run, ^id, run}, 5_000
+      settler = runner_state(pid).settler
+      ref = Process.monitor(settler)
+      answer(run, 200)
+      stop(pid)
+
+      assert_receive {:DOWN, ^ref, :process, ^settler, _reason}, 1_000
+    end
+
+    test "a settler that crashes is replaced at once and keeps the messages' holds", ctx do
+      id = MemorySource.push(ctx.queue, "1")
+
+      {_schedule, pid} =
+        start(ctx, %{
+          max_parallel: 1,
+          timeout_ms: 60_000,
+          source_settings: %{"queue" => ctx.queue, "extend_hold" => true}
+        })
+
+      assert_receive {:run, ^id, run}, 5_000
+      old = runner_state(pid).settler
+      killed_at = System.monotonic_time(:millisecond)
+      Process.exit(old, :kill)
+
+      wait_until(fn ->
+        settler = runner_state(pid).settler
+
+        is_pid(settler) and settler != old and Process.alive?(settler) and
+          Map.has_key?(:sys.get_state(settler).holds, "#{id}/1")
+      end)
+
+      # Held a short hold from the takeover, not from the receipt, so a
+      # message received more than a short hold ago is extended, not dropped.
+      %{held_to: held_to} = :sys.get_state(runner_state(pid).settler).holds["#{id}/1"]
+      assert held_to >= killed_at + Settler.short_hold_ms()
+
+      # The run settles through the new one.
+      answer(run, 200)
+      wait_until(fn -> {id, :ack} in MemorySource.settled(ctx.queue) end)
+      stop(pid)
     end
 
     test "polls for no more than its share", ctx do

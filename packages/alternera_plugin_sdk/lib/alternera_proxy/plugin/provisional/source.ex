@@ -73,10 +73,21 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   (deliver it again, not before the delay) or `:reject` (it cannot be
   processed).
 
+  ## Keeping a hold alive
+
+  A source whose broker can lengthen a message's hold after the receive
+  says so with `extend_hold: true` in its capabilities and implements the
+  optional `extend/2`, which hides each handle for `hold_ms` more, counted
+  from the call. The proxy then receives with a short hold and extends it
+  while the message waits for its run and while the run lasts, so a message
+  whose consumer died comes back after that short hold, not after the
+  longest a run may take. A source without it is held, from the receive,
+  for as long as its run may take.
+
   ## Calling a source
 
   The proxy and the test kit call a source through `open/3`, `receive/5`,
-  `settle/3`, `close/3`, `capabilities/2` and `init/2` here, never directly:
+  `settle/3`, `extend/3`, `close/3`, `capabilities/2` and `init/2` here, never directly:
   they rescue a source that raises, check the shape of what it answers and
   log what is wrong, so a broken source is a consumer failure and never the
   runner's crash.
@@ -105,11 +116,16 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   consumers (`max_hold_ms`). A source must honour `{:retry, delay}`'s delay
   at the broker: the proxy's backoff and its floor on a reject rely on it,
   and a broker that can only redeliver at once cannot be a source.
+
+  `extend_hold` is optional, `false` when absent: `true` says `extend/2`
+  can lengthen a hold (see "Keeping a hold alive"). `capabilities/2` keeps
+  it `true` only when the source exports `extend/2`.
   """
   @type capabilities :: %{
           required(:max_batch) => pos_integer(),
           required(:max_wait_ms) => pos_integer(),
-          required(:max_hold_ms) => pos_integer()
+          required(:max_hold_ms) => pos_integer(),
+          optional(:extend_hold) => boolean()
         }
 
   @typedoc """
@@ -159,6 +175,15 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   @callback settle(session :: term(), [{handle :: term(), verdict()}]) ::
               {:ok, [{handle :: term(), settle_result()}]} | failure()
 
+  @doc """
+  Hides each handle from other consumers for its `hold_ms` more, counted
+  from the call (see "Keeping a hold alive"). Answers each handle with
+  `:ok` or why it failed, or one failure for all of them. Optional; called
+  only when the capabilities say `extend_hold: true`.
+  """
+  @callback extend(session :: term(), [{handle :: term(), hold_ms :: pos_integer()}]) ::
+              {:ok, [{handle :: term(), settle_result()}]} | failure()
+
   @doc "Closes the source; `reason` is why. Always answers `:ok`."
   @callback close(session :: term(), reason :: term()) :: :ok
 
@@ -186,7 +211,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   """
   @callback empty_receive?(call_request(), call_response()) :: boolean()
 
-  @optional_callbacks empty_receive?: 2
+  @optional_callbacks empty_receive?: 2, extend: 2
 
   # What each part of a delivered message must be, and what is wrong when it is not.
   @message_checks [
@@ -371,7 +396,10 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
       %{max_batch: batch, max_wait_ms: wait, max_hold_ms: hold} = capabilities
       when is_integer(batch) and batch > 0 and is_integer(wait) and wait > 0 and
              is_integer(hold) and hold > 0 ->
-        {:ok, Map.take(capabilities, [:max_batch, :max_wait_ms, :max_hold_ms])}
+        {:ok,
+         capabilities
+         |> Map.take([:max_batch, :max_wait_ms, :max_hold_ms])
+         |> Map.put(:extend_hold, extend_hold?(module, capabilities))}
 
       other ->
         {:error, "source_failed", message} = failed(module, :capabilities, inspect(other))
@@ -382,6 +410,23 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   catch
     kind, reason -> capabilities_failed(module, {kind, reason})
   end
+
+  # Declared and implemented: a source that declares it without `extend/2`
+  # is logged and held the long way.
+  defp extend_hold?(module, %{extend_hold: true}) do
+    if function_exported?(module, :extend, 2) do
+      true
+    else
+      Logger.error(
+        "[Provisional.Source] #{inspect(module)} declares extend_hold without extend/2; " <>
+          "its holds are not extended"
+      )
+
+      false
+    end
+  end
+
+  defp extend_hold?(_module, _capabilities), do: false
 
   defp capabilities_failed(module, error) do
     {:error, "source_failed", message} = failed_raise(module, :capabilities, error)
@@ -502,42 +547,54 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   @spec settle(module(), term(), [{term(), verdict()}]) :: [{term(), settle_result()}]
   def settle(_module, _session, []), do: []
 
-  def settle(module, session, verdicts) when is_list(verdicts) do
-    case module.settle(session, verdicts) do
+  def settle(module, session, verdicts) when is_list(verdicts),
+    do: per_handle(module, :settle, verdicts, fn -> module.settle(session, verdicts) end)
+
+  @doc """
+  `module.extend(session, holds)`, rescued and checked as `settle/3` is:
+  one answer per `{handle, hold_ms}` given, in the order given.
+  """
+  @spec extend(module(), term(), [{term(), pos_integer()}]) :: [{term(), settle_result()}]
+  def extend(_module, _session, []), do: []
+
+  def extend(module, session, holds) when is_list(holds),
+    do: per_handle(module, :extend, holds, fn -> module.extend(session, holds) end)
+
+  # One answer per entry, from what `call` answered: a handle the source did
+  # not answer, or a failure of the whole call, answers it with a failure.
+  defp per_handle(module, callback, entries, call) do
+    case call.() do
       {:ok, answers} when is_list(answers) ->
         {good, bad} = Enum.split_with(answers, &settle_answer?/1)
 
         if bad != [] do
           Logger.error(
-            "[Provisional.Source] #{inspect(module)}.settle answered entries that are not " <>
+            "[Provisional.Source] #{inspect(module)}.#{callback} answered entries that are not " <>
               "{handle, :ok | {:error, type, message}}: #{inspect(bad, limit: 10)}"
           )
         end
 
         by_handle = Map.new(good)
 
-        Enum.map(verdicts, fn {handle, _verdict} ->
+        Enum.map(entries, fn {handle, _asked} ->
           {handle,
            Map.get(by_handle, handle) ||
              {:error, "unsettled", "the source gave no answer for this message"}}
         end)
 
       {:error, type, message} = error when is_binary(type) and is_binary(message) ->
-        Enum.map(verdicts, fn {handle, _verdict} -> {handle, error} end)
+        all(entries, error)
 
       other ->
-        error = failed(module, :settle, inspect(other))
-        Enum.map(verdicts, fn {handle, _verdict} -> {handle, error} end)
+        all(entries, failed(module, callback, inspect(other)))
     end
   rescue
-    error ->
-      failure = failed_raise(module, :settle, error)
-      Enum.map(verdicts, fn {handle, _verdict} -> {handle, failure} end)
+    error -> all(entries, failed_raise(module, callback, error))
   catch
-    kind, reason ->
-      failure = failed_raise(module, :settle, {kind, reason})
-      Enum.map(verdicts, fn {handle, _verdict} -> {handle, failure} end)
+    kind, reason -> all(entries, failed_raise(module, callback, {kind, reason}))
   end
+
+  defp all(entries, failure), do: Enum.map(entries, fn {handle, _asked} -> {handle, failure} end)
 
   defp settle_answer?({_handle, :ok}), do: true
 
