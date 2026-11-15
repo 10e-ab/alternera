@@ -331,6 +331,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
       assert message =~ "line 2"
     end
 
+    # Ten levels of ten aliases each: 10^10 values from about 900 bytes.
+    block = fn name, item -> "#{name}: &#{name}\n" <> String.duplicate("  - #{item}\n", 10) end
+    laughs = block.("a0", "x") <> Enum.map_join(1..10, "", &block.("a#{&1}", "*a#{&1 - 1}"))
+    assert {:error, [message]} = import_new(ctx, "openapi: 3.1.0\n" <> laughs)
+    assert message =~ "more than 1000000 values"
+
     assert {:error, [message]} = import_new(ctx, @v30, %{namespace: "bad name"})
     assert message =~ "Namespace"
   end

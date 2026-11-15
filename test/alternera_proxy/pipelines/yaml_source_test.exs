@@ -62,6 +62,19 @@ defmodule AlterneraProxy.Pipelines.YamlSourceTest do
       assert {:error, "line 2: a key must be text, not an alias"} =
                YamlSource.read("a: &x 1\n? *x\n: 2\n")
     end
+
+    test "refuses aliases of aliases that expand past the limit, and keeps a few" do
+      # Ten levels of ten aliases: 10^10 values from about 900 bytes.
+      assert {:error, message} = YamlSource.read(laughs(10))
+      assert message =~ ~r/^line \d+: holds more than 1000000 values/
+      assert {:ok, %{"a2" => [[_ | _] | _]}, _text} = YamlSource.read(laughs(2))
+    end
+  end
+
+  # A map whose key `aN` holds ten aliases of `aN-1`, down to ten `x`.
+  defp laughs(depth) do
+    block = fn name, item -> "#{name}: &#{name}\n" <> String.duplicate("  - #{item}\n", 10) end
+    block.("a0", "x") <> Enum.map_join(1..depth, "", &block.("a#{&1}", "*a#{&1 - 1}"))
   end
 
   test "write/1 puts the keywords first and names alphabetically" do

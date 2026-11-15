@@ -149,23 +149,92 @@ defmodule AlterneraProxy.Pipelines.YamlSource do
     end
   end
 
+  @max_values 1_000_000
+
+  # The value count's state: a frame per open collection (`{values so
+  # far, its anchor}`), the sizes of the anchors closed so far, the anchor
+  # waiting for its node, and the values counted.
+  defp count_token({:yamerl_anchor, _line, _col, name}, state), do: %{state | anchor: name}
+
+  defp count_token({:yamerl_collection_start, _line, _col, _tag, _style, _kind}, state),
+    do: %{state | frames: [{0, state.anchor} | state.frames], anchor: nil}
+
+  defp count_token({:yamerl_collection_end, line, _col, _style, _kind}, state) do
+    [{values, anchor} | frames] = state.frames
+    anchors = if anchor, do: Map.put(state.anchors, anchor, values + 1), else: state.anchors
+    add(%{state | frames: frames, anchors: anchors}, values + 1, line, 1)
+  end
+
+  defp count_token({:yamerl_scalar, line, _col, _tag, _style, _substyle, _chars}, state) do
+    anchors = if state.anchor, do: Map.put(state.anchors, state.anchor, 1), else: state.anchors
+    add(%{state | anchors: anchors, anchor: nil}, 1, line, 1)
+  end
+
+  defp count_token({:yamerl_alias, line, _col, name}, state),
+    do: add(state, Map.get(state.anchors, name, 1), line, Map.get(state.anchors, name, 1))
+
+  defp count_token(_token, state), do: state
+
+  # Adds `size` to the open collection; `new` of them are values not
+  # counted before (a closed collection's were counted as they came).
+  defp add(state, size, line, new) do
+    total = state.total + new
+    if total > @max_values, do: throw({:too_many_values, line})
+
+    frames =
+      case state.frames do
+        [{values, anchor} | rest] -> [{values + size, anchor} | rest]
+        [] -> []
+      end
+
+    %{state | frames: frames, total: total}
+  end
+
   @doc """
-  A key written twice in one map, or a key that is a list, a map or an
-  alias, as `{line, message}`; `nil` when there is none or the text does
-  not parse (the reader says why). `read/1` refuses such a text; the
+  A key written twice in one map, a key that is a list, a map or an
+  alias, or more than #{@max_values} values once the aliases are
+  expanded, as `{line, message}`; `nil` when there is none or the text
+  does not parse (the reader says why). `read/1` refuses such a text; the
   editor marks it as it is typed.
+
+  The parser shares an aliased node, but the mapping to Elixir terms
+  copies it, so a few hundred bytes of aliases of aliases (ten levels of
+  ten aliases each are 10^10 values) would take the node's memory. The
+  count runs on the same tokens as the key checks, before any mapping: an
+  anchored node's size is recorded when it ends, an alias adds the size
+  of its anchor, and the count stops at the limit.
   """
   @spec keys_problem(String.t()) :: {pos_integer(), String.t()} | nil
   def keys_problem(text) do
+    sizes = %{frames: [{0, nil}], anchors: %{}, anchor: nil, total: 0}
+
     parser =
-      :yamerl_parser.string(String.to_charlist(text), token_fun: key_checker([], nil))
+      :yamerl_parser.string(String.to_charlist(text),
+        token_fun: checker(key_checker([], nil), sizes)
+      )
 
     case :yamerl_parser.get_token_fun(parser).(:result) do
       {:problem, problem} -> problem
       _state -> nil
     end
   catch
-    _kind, _reason -> nil
+    {:too_many_values, line} ->
+      {line, "holds more than #{@max_values} values once its aliases are expanded"}
+
+    _kind, _reason ->
+      nil
+  end
+
+  # Runs each token through the key checks and the value count.
+  defp checker(keys, sizes) do
+    fn
+      :result ->
+        keys.(:result)
+
+      token ->
+        {:ok, keys} = keys.(token)
+        {:ok, checker(keys, count_token(token, sizes))}
+    end
   end
 
   # A token fun with its state in the closure: `stack` holds a frame per

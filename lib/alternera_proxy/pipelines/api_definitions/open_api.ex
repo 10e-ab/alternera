@@ -39,7 +39,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   Reads `text` as JSON, or as YAML when it is not JSON: `{:ok, document}`
   (a map) or `{:error, message}`. YAML with a key that is a list, a map
   or an alias, or a key written twice, is refused
-  (`YamlSource.keys_problem/1`).
+  (`YamlSource.keys_problem/1`), and so is YAML whose aliases expand
+  past that check's limit.
   """
   @spec parse(String.t()) :: {:ok, map()} | {:error, String.t()}
   def parse(text) when is_binary(text) do
@@ -55,13 +56,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
     end
   end
 
+  # The keys are checked first: the check also refuses aliases that would
+  # expand past its limit, which the parse would otherwise copy out.
   defp parse_yaml(text) do
+    case YamlSource.keys_problem(text) do
+      nil -> construct_yaml(text)
+      {line, message} -> {:error, "the YAML is refused at line #{line}: #{message}"}
+    end
+  end
+
+  defp construct_yaml(text) do
     case YamlElixir.read_from_string(text) do
       {:ok, %{} = document} ->
-        case YamlSource.keys_problem(text) do
-          nil -> {:ok, stringify(document)}
-          {line, message} -> {:error, "the YAML is refused at line #{line}: #{message}"}
-        end
+        {:ok, stringify(document)}
 
       {:ok, _other} ->
         {:error, "the file is neither a JSON nor a YAML object"}

@@ -6363,7 +6363,13 @@ schema as the user wrote it, in YAML, comments and key order kept, and
 `body` the map read from it: `Pipelines.YamlSource.Change` reads a save's
 `source` (`YamlSource.read/1`, YAML, or JSON turned into YAML with its key
 order through `Jason`'s ordered objects; at most 524,288 bytes) and sets
-`body` from it, refusing a text that does not read under `source`, and a
+`body` from it, refusing a text that does not read under `source`. Before
+the text is mapped to terms, `YamlSource.keys_problem/1` refuses a key
+written twice, a key that is a list, a map or an alias, and aliases that
+expand past 1,000,000 values: the parser shares an aliased node but the
+mapping copies it, so a few hundred bytes of aliases of aliases would
+otherwise fill the node's memory. `OpenApi.parse/1` runs the same check
+on an imported definition. A
 save that gives only `body` writes `source` from it
 (`YamlSource.write/1`: the keys that shape a schema first, names
 alphabetically). Everything that validates reads `body`. `revision` starts at one past
