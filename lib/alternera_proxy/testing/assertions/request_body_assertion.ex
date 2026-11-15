@@ -82,6 +82,7 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertion do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.RegexCache
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
 
@@ -384,13 +385,20 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertion do
     end
   end
 
-  # Validate body against JSON Schema
+  # Validate body against JSON Schema: `Plugin.Provisional.JsonSchema`,
+  # shared with the Validate JSON step and the response body assertion. Its
+  # errors name a path and a constraint, never a value from the body.
   defp validate_against_schema(body, schema) do
-    case parse_json(body) do
-      {:ok, json_body} ->
-        cleaned_schema = clean_schema_for_jsonxema(schema)
-        xema_schema = JsonXema.new(cleaned_schema)
-        validate_with_xema(xema_schema, json_body)
+    with {:ok, json_body} <- parse_json(body),
+         :ok <- JsonSchema.run(schema, json_body) do
+      {:ok, "Request body validates against JSON Schema"}
+    else
+      {:error, [_ | _] = errors} ->
+        {:error, "Schema validation failed: #{JsonSchema.summary(errors)}"}
+
+      {:invalid_schema, reason} ->
+        Logger.warning("json_schema request assertion: the schema is not valid: #{reason}")
+        {:error, "Schema error: the schema is not valid: #{reason}"}
 
       {:error, %Jason.DecodeError{}} ->
         {:error, "Request body is not valid JSON"}
@@ -402,142 +410,14 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertion do
         {:error, "JSON parsing error: #{inspect(reason)}"}
     end
   rescue
-    e ->
-      stacktrace = __STACKTRACE__
-      handle_schema_validation_exception(e, schema, stacktrace)
-  end
+    # A validator that raises on a value fails the assertion. The message
+    # and the log name the exception only: its text may quote the body.
+    error ->
+      Logger.error(
+        "json_schema request assertion: validation raised #{inspect(error.__struct__)}"
+      )
 
-  # Remove unsupported $schema field if present (JsonXema supports draft-04, draft-06, draft-07)
-  defp clean_schema_for_jsonxema(schema) do
-    case Map.get(schema, "$schema") do
-      nil ->
-        schema
-
-      schema_uri when is_binary(schema_uri) ->
-        if String.contains?(schema_uri, ["2019-09", "2020-12"]) do
-          Logger.debug(
-            "Removing unsupported $schema field (#{schema_uri}). JsonXema supports draft-04, draft-06, and draft-07."
-          )
-
-          Map.delete(schema, "$schema")
-        else
-          schema
-        end
-
-      _ ->
-        schema
-    end
-  end
-
-  defp validate_with_xema(xema_schema, json_body) do
-    case JsonXema.validate(xema_schema, json_body) do
-      :ok ->
-        {:ok, "Request body validates against JSON Schema"}
-
-      {:error, errors} ->
-        error_messages = format_schema_errors(errors)
-        {:error, "Schema validation failed: #{error_messages}"}
-    end
-  end
-
-  defp handle_schema_validation_exception(e, schema, stacktrace) do
-    Logger.error("JSON Schema validation exception: #{inspect(e)}")
-    Logger.error("Schema was: #{inspect(schema)}")
-    Logger.error("Stacktrace: #{Exception.format_stacktrace(stacktrace)}")
-
-    error_msg = format_schema_exception(e)
-    {:error, error_msg}
-  end
-
-  defp format_schema_exception(%JsonXema.SchemaError{message: msg}) do
-    msg_str = if is_binary(msg), do: msg, else: inspect(msg)
-
-    if String.contains?(msg_str, "$schema") do
-      "#{msg_str}. JsonXema supports JSON Schema draft-04, draft-06, and draft-07."
-    else
-      "Schema error: #{msg_str}"
-    end
-  end
-
-  defp format_schema_exception(e) do
-    "Schema validation error: #{Exception.message(e)}"
-  end
-
-  # Format schema validation errors into human-readable messages
-  defp format_schema_errors(errors) when is_list(errors) do
-    errors
-    |> Enum.map(&format_single_error/1)
-    |> Enum.reject(&(&1 == "" || is_nil(&1)))
-    |> Enum.join("; ")
-  end
-
-  defp format_schema_errors(%JsonXema.ValidationError{} = error) do
-    # Handle JsonXema.ValidationError struct
-    format_validation_error(error)
-  end
-
-  defp format_schema_errors(%{} = error) do
-    format_single_error(error)
-  end
-
-  defp format_schema_errors(error) do
-    inspect(error)
-  end
-
-  # Format JsonXema.ValidationError struct
-  defp format_validation_error(%JsonXema.ValidationError{reason: reason}) when is_map(reason) do
-    format_single_error(reason)
-  end
-
-  defp format_validation_error(%JsonXema.ValidationError{message: message})
-       when is_binary(message) do
-    message
-  end
-
-  defp format_validation_error(error) do
-    inspect(error)
-  end
-
-  defp format_single_error(%{required: fields}) do
-    "Required field(s) missing: #{Enum.join(fields, ", ")}"
-  end
-
-  defp format_single_error(%{properties: properties}) do
-    Enum.map_join(properties, "; ", &format_property_error/1)
-  end
-
-  defp format_single_error(%{path: path, message: message}) do
-    format_path_message(path, message)
-  end
-
-  defp format_single_error(%{path: path}) do
-    format_path_message(path, "validation error")
-  end
-
-  defp format_single_error(%{message: message}) do
-    format_path_message([], message)
-  end
-
-  defp format_single_error(%{} = error), do: inspect(error)
-  defp format_single_error(error), do: inspect(error)
-
-  defp format_property_error({field, %{type: expected_type, value: actual_value}}) do
-    "Field '#{field}' has wrong type (expected #{expected_type}, got #{inspect(actual_value)})"
-  end
-
-  defp format_property_error({field, %{additionalProperties: _}}) do
-    "Field '#{field}' is not allowed (additional properties disabled)"
-  end
-
-  defp format_property_error({field, field_error}) do
-    "Field '#{field}': #{inspect(field_error)}"
-  end
-
-  defp format_path_message([], message), do: message
-
-  defp format_path_message(path, message) do
-    path_str = Enum.join(path, ".")
-    "Property '#{path_str}': #{message}"
+      {:error, "Schema error: validation raised #{inspect(error.__struct__)}"}
   end
 
   # Helper to get request body from request map

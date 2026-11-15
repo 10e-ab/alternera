@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Plugins.ValidateContractTest do
 
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugins.Validate
-  alias AlterneraProxy.Plugins.Validate.JsonSchema
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
   @schema %{
     "type" => "object",

@@ -3,7 +3,8 @@
 What a pipeline plugin builds on: the `AlterneraProxy.Plugin` behaviour and
 the shared step modules under it. The proxy depends on this package and this
 package depends on nothing of the proxy, so a plugin in a Mix project of its
-own can depend on it too.
+own can depend on it too. Its own dependencies are `jason`, and `jsv` and
+`json_xema` for the JSON Schema checks (`Plugin.Provisional.JsonSchema`).
 
 What the SDK needs from the application it runs in comes through
 `AlterneraProxy.Plugin.Host`:

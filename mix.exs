@@ -199,10 +199,6 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_request, path: "packages/alternera_plugin_request"},
       {:alternera_plugin_anypoint_mq, path: "packages/alternera_plugin_anypoint_mq"},
       {:alternera_plugin_sqs, path: "packages/alternera_plugin_sqs"},
-      # JSON Schema for the test body assertions (the Validate JSON plugin's
-      # package depends on it too); also a dependency of ash_json_api, made
-      # direct because lib/ calls it.
-      {:json_xema, "~> 0.6"},
       {:yaml_elixir, "~> 2.9"},
       {:brotli, "~> 0.3"},
       {:ezstd, "~> 1.0"},

@@ -24,8 +24,15 @@ so stored and exported pipelines are unchanged.
         - texts
 ```
 
-**JSON Schema** (`schema`) is draft 4, 6 or 7, at most 256 KiB as JSON. The
-step's section gives it its side; the stored step names none.
+**JSON Schema** (`schema`) is at most 256 KiB as JSON. Its `$schema` names
+the version: 2020-12, 2019-09 (read as 2020-12), or draft 7, 6 or 4; a
+schema without `$schema` is read as draft 7, so a schema written for draft
+7 that names 2020-12 is read by 2020-12's rules (an array under `items`,
+for one, is refused: 2020-12 writes it as `prefixItems`). A `format` the proxy knows
+(`email`, `date-time`, `uuid`, `uri` and the like) is checked, and one it
+does not know is ignored. A `$ref` must point inside the schema: the proxy
+never fetches one. The step's section gives it its side; the stored step
+names none.
 
 When the body does not match, or is not JSON, the step fails with type
 `validation`, and its message says where and why

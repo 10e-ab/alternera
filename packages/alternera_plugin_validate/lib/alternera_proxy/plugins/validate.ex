@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Plugins.Validate do
   @moduledoc """
-  Checks the body of its section's message against a JSON Schema (drafts
-  4, 6 and 7, `Plugins.Validate.JsonSchema`) and fails with type `validation`
-  when it does not hold (FR-091). The error's `status` is 400 for a
+  Checks the body of its section's message against a JSON Schema (2020-12
+  and drafts 4, 6 and 7, `Plugin.Provisional.JsonSchema`) and fails with
+  type `validation` when it does not hold (FR-091). The error's `status` is 400 for a
   request body and 502 for a response body (the upstream's): an On error
   answering with `${error.status}` uses it; uncaught, the step fails closed
   (502) as any step does. The body is not changed.
@@ -62,8 +62,8 @@ defmodule AlterneraProxy.Plugins.Validate do
 
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Plugin.Targets
-  alias AlterneraProxy.Plugins.Validate.JsonSchema
 
   @keys ~w(direction schema on_invalid targets)
   @on_invalid ~w(fail continue)
@@ -250,17 +250,8 @@ defmodule AlterneraProxy.Plugins.Validate do
         :valid
 
       {:error, errors} ->
-        shown =
-          errors
-          |> Enum.take(@shown_errors)
-          |> Enum.map_join("; ", &"#{&1.path}: #{&1.message}")
-
-        more =
-          if length(errors) > @shown_errors,
-            do: " (and #{length(errors) - @shown_errors} more)",
-            else: ""
-
-        message = truncate("the #{side} body does not match the schema: " <> shown <> more)
+        shown = JsonSchema.summary(errors, @shown_errors)
+        message = truncate("the #{side} body does not match the schema: " <> shown)
         {:invalid, message, error_entries(errors)}
     end
   end

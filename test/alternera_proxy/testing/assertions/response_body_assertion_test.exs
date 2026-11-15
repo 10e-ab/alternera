@@ -554,8 +554,7 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
       assert reason =~ "Validation failed"
-      assert reason =~ "Required field(s) missing"
-      assert reason =~ "id"
+      assert reason =~ "$: missing id"
     end
 
     test "fails when field type is wrong" do
@@ -574,7 +573,34 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
 
       assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
       assert reason =~ "Validation failed"
-      assert reason =~ "wrong type"
+      assert reason =~ "$.id: type must be integer"
+      refute reason =~ "not-a-number"
+    end
+
+    test "fails, without raising, when the schema is missing or not an object" do
+      response = %{response_text_body: ~s({"user":"john"})}
+
+      assert {:error, reason} =
+               ResponseBodyAssertion.evaluate(%{"operator" => "json_schema"}, %{}, response)
+
+      assert reason =~ "schema is required"
+
+      assert {:error, reason} =
+               ResponseBodyAssertion.evaluate(
+                 %{"operator" => "json_schema", "schema" => "type: object"},
+                 %{},
+                 response
+               )
+
+      assert reason =~ "must be a map"
+    end
+
+    test "fails when the schema does not build" do
+      config = %{"operator" => "json_schema", "schema" => %{"type" => "nope"}}
+      response = %{response_text_body: ~s({"user":"john"})}
+
+      assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
+      assert reason =~ "the schema is not valid"
     end
 
     test "fails when response is not valid JSON" do
@@ -671,6 +697,13 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
 
       assert {:error, reason} = ResponseBodyAssertion.validate_config(config)
       assert reason =~ "must have a 'type' property"
+    end
+
+    test "fails when the schema does not build" do
+      config = %{"operator" => "json_schema", "schema" => %{"type" => "nope"}}
+
+      assert {:error, reason} = ResponseBodyAssertion.validate_config(config)
+      assert reason =~ "the schema is not valid"
     end
   end
 end

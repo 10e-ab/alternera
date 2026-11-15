@@ -1,4 +1,5 @@
-The schema is draft 4, 6 or 7 JSON Schema, written as YAML under
+The schema is JSON Schema 2020-12 or draft 7 (also 2019-09, 6 and 4, named
+by "$schema"; none means draft 7), written as YAML under
 "schema" (at most 256 KiB as JSON). The step's section gives it its side:
 in before it checks the request body (a failure is status 400), in after
 the response body (502, the upstream's fault). To answer the client with

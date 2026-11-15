@@ -994,6 +994,37 @@ callback `Plugin.Host` declares.
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
   heap limit of a body step.
+* `Provisional.JsonSchema` is the JSON Schema check of Validate JSON and the
+  proxy's `json_schema` test assertions. `$schema` names the dialect, and a
+  schema without one is draft 7: 2020-12 and draft 7 are read by `JSV`,
+  2019-09 as 2020-12 (an embedded resource's `$schema` too, though not one
+  inside `const`, `enum`, `default` or `examples`, which are data), drafts
+  4 and 6 by `JsonXema` as before `JSV`, and any other `$schema` is
+  refused. A known `format` is asserted; an unknown one is ignored
+  (`JsonSchema.AnyFormat` claims it and checks nothing, since `JSV` refuses
+  a format no validator claims; should `JSV` refuse one anyway, the schema
+  is built again with formats as annotations and a warning logged). No `$ref` is fetched: `JSV`
+  has no resolver that reaches the network and no `:xema` loader is set.
+  `check/1` builds a schema or says why not; `run/2` checks a value
+  against a schema not checked before, answering `{:invalid_schema,
+  reason}` when it does not build, with one cache lookup; `validate/2` is
+  `run/2` raising `ArgumentError` for such a schema. Each answers one
+  error per failed constraint, sorted by path and message, its path
+  written as `$.texts[0]` and its message saying what the schema asked
+  for, never the value. A keyword that holds members (`properties`,
+  `items` and the like) reports its members' failures instead of its
+  own; `allOf`, `if` and `then` report their members' failures, and
+  `anyOf`, `oneOf` and `not` one failure of their own. A member name the
+  body chose is shown as `*` when it is longer than 64 bytes or holds a
+  control character. A compiled schema is kept through `Provisional.Cache`
+  under the name `json_schema` and the schema as key; a schema that does
+  not build is not kept, and a failure of the cache itself raises rather
+  than reading as an invalid schema. Both libraries
+  compile `pattern` and `patternProperties` with `Regex` themselves: they
+  do not go through the proxy's `RegexCache` and its `match_limit` of
+  100,000, but run under the VM's default limit (10,000,000) in the
+  calling process, so a tenant's catastrophic pattern costs at most that
+  per match, on a body within the tenant's cap.
 * `Plugin.Inputs.resolve_each/2` resolves a template a step declares
   into its parts, `{:text, text}` and `{:reference, reference, value}`,
   for a step that treats a reference's value apart from the text around

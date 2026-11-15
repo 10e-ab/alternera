@@ -6461,10 +6461,14 @@ with the outcomes of the body steps that ran before it and the stop, and
 after a head-phase stop no response body step runs. `Preview.mask/2`
 masks that stop's answer as it masks a head stop's.
 
-A Validate JSON step's outputs, its error list and its JSON Schema checks
-are its package's (xref:plugins.adoc#validate-plugin[Validate JSON]). A
-compiled schema is kept through `Plugin.Provisional.Cache`, under the name
-`validate` and the schema as key, about 512 of them. On the proxy
+A Validate JSON step's outputs and its error list are its package's
+(xref:plugins.adoc#validate-plugin[Validate JSON]); its JSON Schema checks
+are the SDK's `Plugin.Provisional.JsonSchema`
+(xref:plugins.adoc#plugin-sdk-provisional[The provisional modules]),
+which the `json_schema` test assertions (`Testing.Assertions.RequestBodyAssertion`,
+`ResponseBodyAssertion`) use too. A compiled schema is kept through
+`Plugin.Provisional.Cache`, under the name `json_schema` and the schema as
+key, about 512 of them, shared by the step and the assertions. On the proxy
 `Pipelines.PluginCache` holds such entries in `:pipelines_cache`, under a
 SHA-256 of the key, with the key itself in the row and compared on every hit,
 so two schemas never share a build. Each name has its own count, which is not

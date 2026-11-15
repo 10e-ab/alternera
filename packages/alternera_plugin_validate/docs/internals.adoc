@@ -2,9 +2,9 @@
 == Validate JSON
 
 `packages/alternera_plugin_validate` holds the Validate JSON step
-(`Plugins.Validate`), its JSON Schema checks (`Plugins.Validate.JsonSchema`)
-and its editor (`Plugins.Validate.Editor`). It depends on the SDK, the
-editor contract and `json_xema` alone. The step is shown as "Validate
+(`Plugins.Validate`) and its editor (`Plugins.Validate.Editor`). It
+depends on the SDK and the editor contract alone; its JSON Schema checks
+are the SDK's (<<validate-plugin-schema>>). The step is shown as "Validate
 JSON"; its id, `validate`, and its module name are what stored and compiled
 pipelines name, so neither changed when it was renamed and moved.
 
@@ -49,24 +49,11 @@ cannot be read.
 [[validate-plugin-schema]]
 === The JSON Schema checks
 
-`JsonSchema.validate/2` checks a decoded value against a schema with
-`JsonXema` (drafts 4, 6 and 7). A `$schema` naming 2019-09 or 2020-12,
-which `JsonXema` does not read, is dropped first. The errors walk
-`JsonXema`'s reason: one entry per failed constraint, sorted by path, the
-path written as `$.texts[0]` and a member that the body names (under
-`patternProperties` or `additionalProperties`) shown as `*` when it is
-longer than 64 bytes or holds a control character. A message says what
-the schema asked for, never the value.
-
-`validate/2` runs a schema's `pattern` and `patternProperties` regexes
-inside `JsonXema`, which compiles them with `Regex` itself: they do not
-go through the proxy's `RegexCache` and its `match_limit` of 100,000, but
-run under the VM's default limit (10,000,000), in the process that runs
-the step. A tenant's catastrophic pattern therefore costs at most that
-limit per match, on a body within the tenant's cap; it is not interrupted
-otherwise. A compiled schema is kept through `Plugin.Provisional.Cache`,
-under the name `validate` and the schema as key; how the proxy holds those
-entries is in xref:index.adoc#interception[Interception].
+The step checks a schema with the SDK's `Plugin.Provisional.JsonSchema`
+(<<plugin-sdk-provisional>>), which the proxy's `json_schema` test
+assertions use as well: `check/1` when the step's settings are prepared,
+`validate/2` on the decoded body, and `summary/2` for the first ten errors
+in the failure's message.
 
 [[validate-plugin-editor]]
 === The editor
