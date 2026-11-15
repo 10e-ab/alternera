@@ -346,9 +346,10 @@ export const closeAll = (stack) => ({
 
 // Whether `url` (a path, or a URL on `origin`) is one of `routes`: the route
 // patterns of the LiveView a modal is on, space-separated, as the modal's
-// `data-stack-patch` lists them ("/tests /tests/new /tests/:id/edit"). A `:name` segment matches any one non-empty
-// segment; the query is not looked at. A URL that matches is reached with a
-// live patch, which keeps the page mounted; any other with a navigation.
+// `data-stack-patch` lists them ("/tests /tests/new /tests/:id/edit"). A
+// `:name` segment matches any one non-empty segment; the query is not looked
+// at. A URL that matches is reached with a live patch, which keeps the page
+// mounted; any other with a navigation.
 export function servedBy(routes, url, origin = "http://localhost") {
   if (typeof routes !== "string" || typeof url !== "string" || url === "") return false;
 
