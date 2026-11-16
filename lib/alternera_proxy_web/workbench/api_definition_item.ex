@@ -164,9 +164,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def handle_info({:api_definition_item, key, state, effects}, %{key: key}, _ctx),
     do: {:ok, state, effects}
 
-  # A pipeline editor's Add to API definition (`Editor.AddToApi`), sent
-  # to this tab right after opening it: the saved pipeline's operations
-  # go into the document, unsaved.
+  # A pipeline's Add to API definition (`PipelinesLive.ApiSection`, on
+  # its flow and in its editor), sent to this tab right after opening it:
+  # the saved pipeline's operations go into the document, unsaved.
   def handle_info({:add_pipeline, pipeline_id}, %{state: state}, %{current_user: user}) do
     if state.can_write? do
       case Ash.get(Pipeline, pipeline_id, actor: user, tenant: state.tenant_id) do

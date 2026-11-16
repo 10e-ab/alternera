@@ -143,17 +143,30 @@ operations.
 
 ## From a pipeline
 
-In a Workbench tab, the pipeline editor's heading has **API** (in the
-flow's Parallel and Text layouts as well), a menu of
-the API definitions whose hosts and base path the saved pipeline
-answers. **Add to** a definition opens that definition's tab with the
-pipeline's operations added to its document, unsaved, as **Add to the
-definition** does from Drift; a definition that cannot take them says
-why. **Generate an API definition…** opens the
+A saved pipeline shows where it stands in the API definitions in an
+**API** section: on the flow, under the pipeline's card beside its
+schedules and the pipelines that wrap it, and in the pipeline editor,
+under the connected exchange. It lists the definitions whose hosts and
+base path the pipeline answers:
+
+- a definition with operations this pipeline answers names each one,
+  **In step** or **Drift** with the number of facts that differ, as the
+  definition's Drift tab shows them; press the definition's name to open
+  it;
+- a definition with operations this pipeline only wraps (another
+  pipeline answers them) says which;
+- a definition that has no operation for it says **Not in** that
+  definition, with **Add to** it: that opens the definition's tab with
+  the pipeline's operations added to its document, unsaved, as **Add to
+  the definition** does from Drift; a definition that cannot take them
+  says why instead.
+
+When no definition covers the pipeline's host and path, the section says
+so and offers **Generate one…**, which opens the
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab's **Generate** with the
-pipeline's host filled in, for when no definition covers it yet. The
-menu reads the definitions each time it opens, and the pipeline as saved,
-not a draft's unsaved changes.
+pipeline's host filled in. The section reads the pipeline as saved, not a
+draft's unsaved changes, when the pipeline opens and after each save; its
+refresh button reads it again after a definition changes.
 
 The report is read when the tab opens and after a save; **Refresh** reads
 it again after you change the pipelines. With

@@ -2543,16 +2543,25 @@ definition, on a pipeline the report lists as undocumented and its
 `addable` marks `:ok`, writes that pipeline's operations into the text the
 editor holds (`ApiDefinitions.AddPipeline.source/3`, through
 `SourceText.add_operations/3`), switches to the Document sub-tab and
-shows what it added (`added`); nothing is saved until Save. The pipeline
-editor's API menu (`PipelinesLive.Editor.AddToApi`, a LiveComponent in
-the heading's tools, one per pipeline id, drawn only in a Workbench tab:
-`host_tag` set, the flow's Parallel and Text layouts included) is a popover the server toggles; opening it reads the
-definitions whose hosts and base path the saved pipeline answers, each
-with `AddPipeline.check/4`; a pick sends `{:workbench_open, key,
-tenant_id}` for the definition's tab and then `{:workbench_item, key,
-{:add_pipeline, pipeline_id}}`, which the item's `handle_info/3` takes
-the same way, reading the pipeline as the user. Its **Generate an API
-definition…** navigates to the APIs tab with `generate_host`, which
+shows what it added (`added`); nothing is saved until Save. A saved, non-private
+pipeline's API section (`PipelinesLive.ApiSection`, a LiveComponent) is
+drawn under its card on the flow canvas, after the Schedules sheet (not
+while Parallel or Text hide the canvas, nor at an earlier revision), and
+in the editor's Details column after the Connected Exchange box, so every
+layout shows one. It reads `ApiDefinitions.PipelineStatus.of/3` when it
+first gets the pipeline, again when the saved pipeline's id or
+`updated_at` changes, and on its refresh button: per definition whose
+hosts and base path the pipeline answers, a drift report on the saved
+side, read as `:implements` (the pipeline is the endpoint of those
+operations, each with its drift), `:wraps` (it is in their chain),
+`:addable` or `{:skip, reason}` (`AddPipeline.check/4`). The definition
+names and Add are drawn only with the Workbench on (`data-workbench-open`
+on the name); Add sends `Workbench.open/3` for the definition's tab and
+then `Workbench.send_item/3` with `{:add_pipeline, pipeline_id}`, which
+the item's `handle_info/3` takes, reading the pipeline as the user; both
+go to the page's Workbench through the registry, so it works from a
+Workbench tab and from the flow page alike. With no definition at all
+the section offers Generate; its **Generate one…** navigates to the APIs tab with `generate_host`, which
 `PipelinesLive.Index` hands the tab and the tab turns into its Generate
 dialog with that host; it then sends the page `:generate_host_used`, and
 the page patches its address without it (`build_pipelines_uri/1` drops

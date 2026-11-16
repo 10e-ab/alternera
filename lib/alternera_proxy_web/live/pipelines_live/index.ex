@@ -340,8 +340,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       socket
       |> assign(:current_uri, current_uri)
       |> assign(:pipeline_executions_param, params["pipeline_executions"])
-      # The APIs tab's Generate, opened for a host (a pipeline editor's API
-      # menu, `Editor.AddToApi`).
+      # The APIs tab's Generate, opened for a host (a pipeline's API
+      # section, `PipelinesLive.ApiSection`).
       |> assign(:apis_generate_host, params["generate_host"])
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)

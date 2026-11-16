@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.ApiSection
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
@@ -816,6 +817,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                   tenant_id={@state.tenant_id}
                   can_write={@state.can_write?}
                 />
+                <%!-- Where the saved pipeline stands against the API
+                   definitions. Not while the canvas is hidden under
+                   Parallel or Text: the editor's Details column shows it
+                   there, and each one runs a drift report. --%>
+                <.live_component
+                  :if={api_section?(@state, @ctx, @parallel?)}
+                  module={ApiSection}
+                  id={"#{@id}-api-section"}
+                  prefix={@id}
+                  pipeline={@state.pipeline}
+                  tenant_id={@state.tenant_id}
+                  current_user={@current_user}
+                  can_write={@state.can_write?}
+                />
                 <.wrapped_by
                   :if={wrappers_offered?(@state)}
                   id={@id}
@@ -1500,6 +1515,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # Whether the Calls box has a call to offer: one not drawn yet.
   defp calls_offered?(state), do: Enum.any?(top_calls(state), &(not &1.open?))
+
+  # Whether the canvas draws the API section: a saved pipeline as it is
+  # now (not an earlier revision), one requests reach (not private).
+  defp api_section?(state, ctx, parallel?),
+    do:
+      not parallel? and not ctx.private? and not FlowState.new?(state) and
+        not FlowState.historical?(state)
 
   # Whether Wrapped by has a wrapper to offer: one not drawn yet.
   defp wrappers_offered?(state),
