@@ -257,7 +257,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
         :error ->
           Logger.error(
             "Camel source #{session.source}: a received message is malformed: " <>
-              inspect(Map.drop(entry, ["body", "body_base64"]), limit: 10)
+              inspect(without_body(entry), limit: 10)
           )
 
           {:halt,
@@ -290,6 +290,9 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
   end
 
   defp message(_entry), do: :error
+
+  defp without_body(%{} = entry), do: Map.drop(entry, ["body", "body_base64"])
+  defp without_body(entry), do: entry
 
   # A UTF-8 body comes as text, any other as base64.
   defp body(%{"body" => text}) when is_binary(text), do: {:ok, text}
