@@ -37,6 +37,14 @@ its own components, and `plugin_host` is one to start from (`mvn
 package`; see its README). `Plugins.Camel.HostSpec` builds a host's
 command line. The step editor is `Plugins.Camel.Editor`.
 
+The plugin also offers a consume schedule's message source
+(`Plugins.Camel.Source`, its `source/0`): a route on a host that serves
+HTTP, ending at `alternera:source:<name>`, whose deliveries the schedule
+pulls over the host's HTTP channel (RabbitMQ today; `host_runtime`'s
+README). Its test against a real broker,
+`test/alternera_proxy/plugin_hosts/camel_source_test.exs`, is tagged
+`:rabbitmq` and left out by default; its moduledoc says how to run it.
+
 `test/` here checks the contract with the SDK's kit and runs the hosts'
 `Host` and `Pool` against the built Camel host (`mvn package` first; the
 JVM tests skip when it is not built). The internals section is

@@ -174,7 +174,9 @@ pipeline once for each message that arrives, up to its parallel runs at
 once. The pipeline holds only the work: no receive, no For each, no
 acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-schedules-source)
 queue and an [Anypoint MQ](plugin-anypoint_mq.md#as-a-schedules-source)
-queue are such sources.
+queue are such sources, and so is a RabbitMQ queue a Camel host's route
+consumes, where the installation runs Camel hosts (the Camel plugin's
+page says how).
 
 The message's body is the run's request body, a `POST` typed
 `application/json` when the body is a JSON object or array, `text/plain`
@@ -230,7 +232,9 @@ section appears:
   and the secret access key as a secret reference
   (`{{secret.NAME}}`). For Anypoint MQ: the broker's URL, the
   organization, the environment and the queue; its token comes from the
-  tenant's auth profile for the broker. A setting may hold a tenant variable (`{{NAME}}`),
+  tenant's auth profile for the broker. For Camel: the host and the
+  source's name; a Camel source is one schedule's at a time, and a
+  second schedule on it fails with `source_busy` until the first stops. A setting may hold a tenant variable (`{{NAME}}`),
   read again each time the source is opened; Save checks the settings
   and shows what the source refuses under them.
 - **Retry base** and **Retry cap**: how long a message that comes back

@@ -131,7 +131,11 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   @typedoc """
   What a source makes its calls with: `tenant_id`, `proxy_user_id` (whom
   its calls are made as), `reveal_keys` (the `reveal: true` fields of
-  `source_schema/0`) and, from the host, whatever it needs to make them.
+  `source_schema/0`) and, from the host, whatever it needs to make them,
+  among it `max_messages`, the most messages the schedule's runner holds at
+  once (its runs in flight and one poll waiting), for a source whose broker
+  takes a prefetch, and `schedule_id`, the schedule that opens it, for a
+  source that is one schedule's at a time.
   """
   @type context :: %{
           required(:tenant_id) => String.t() | nil,

@@ -33,15 +33,17 @@ builds the command line.
 ## Components
 
 This host has `direct`, `bean` and `jackson` (through the runtime), and
-`sql`, `http`, `file`, `ftp` (SFTP and FTPS too), `jsonpath`, `log` and
-`xslt`, Hikari, the SQL Server driver (with MSAL, for Entra ID) and
-slf4j-simple. Another component is one more dependency in `pom.xml`; a
-Camel component takes its version from the `camel-bom` import:
+`sql`, `http`, `file`, `ftp` (SFTP and FTPS too), `jsonpath`, `log`,
+`xslt` and `spring-rabbitmq` (a consume schedule's RabbitMQ source, see
+`../host_runtime/README.md`), Hikari, the SQL Server driver (with MSAL,
+for Entra ID) and slf4j-simple. Another component is one more dependency
+in `pom.xml`; a Camel component takes its version from the `camel-bom`
+import:
 
 ```xml
 <dependency>
   <groupId>org.apache.camel</groupId>
-  <artifactId>camel-spring-rabbitmq</artifactId>
+  <artifactId>camel-kafka</artifactId>
 </dependency>
 ```
 

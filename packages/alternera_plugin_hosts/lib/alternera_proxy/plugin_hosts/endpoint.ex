@@ -52,7 +52,35 @@ defmodule AlterneraProxy.PluginHosts.Endpoint do
   @spec url(module(), String.t(), String.t(), :inet.port_number(), String.t(), String.t()) ::
           String.t()
   def url(kind, tenant_id, name, port, op, scheme \\ "http"),
-    do: "#{scheme}://#{host_name(kind, tenant_id, name)}:#{port}/ops/#{URI.encode(op)}"
+    do: origin(kind, tenant_id, name, port, scheme) <> "/ops/#{URI.encode(op)}"
+
+  @doc """
+  The scheme, host and port of a member of the tenant's host `name`
+  listening on `port`, with no path.
+  """
+  @spec origin(module(), String.t(), String.t(), :inet.port_number(), String.t()) :: String.t()
+  def origin(kind, tenant_id, name, port, scheme),
+    do: "#{scheme}://#{host_name(kind, tenant_id, name)}:#{port}"
+
+  @doc "The URL scheme of a member that speaks `protocol`."
+  @spec scheme(atom()) :: String.t()
+  def scheme(protocol) when protocol in [:https1, :https2], do: "https"
+  def scheme(_protocol), do: "http"
+
+  @doc """
+  The `upstream:` of an outbound call to `member`, a member of one of
+  `kind`'s hosts (`Plugin.Provisional.Outbound`): its wire, and its token,
+  which leaves as the request does, never in the call's headers, where a
+  forward pipeline could read it and the recording keep it.
+  """
+  @spec upstream(module(), %{protocol: atom(), token: String.t()}) :: map()
+  def upstream(kind, member) do
+    %{
+      plugin: kind,
+      protocol: if(member.protocol in [:http2, :https2], do: :http2, else: :http1),
+      headers: [{token_header(), member.token}]
+    }
+  end
 
   @doc """
   The TLS options of a dial to `host`, one of `kind`'s names, a name under the suffix: `{:ok,
