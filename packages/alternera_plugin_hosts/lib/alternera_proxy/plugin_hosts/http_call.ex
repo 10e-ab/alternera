@@ -337,31 +337,18 @@ defmodule AlterneraProxy.PluginHosts.HttpCall do
   defp request({kind, tenant_id, name}, op, {content, headers}, deadline_ms, member) do
     %{
       method: "POST",
-      url: Endpoint.url(kind, tenant_id, name, member.port, op, scheme(member.protocol)),
+      url: Endpoint.url(kind, tenant_id, name, member.port, op, Endpoint.scheme(member.protocol)),
       headers: headers ++ [{"alternera-deadline-ms", Integer.to_string(deadline_ms)}],
       body: content
     }
   end
-
-  # The member's token leaves as the request does, never in the call's
-  # headers, where a forward pipeline could read it and the recording keep it.
-  defp upstream(kind, _name, member) do
-    %{
-      plugin: kind,
-      protocol: if(member.protocol in [:http2, :https2], do: :http2, else: :http1),
-      headers: [{Endpoint.token_header(), member.token}]
-    }
-  end
-
-  defp scheme(protocol) when protocol in [:https1, :https2], do: "https"
-  defp scheme(_protocol), do: "http"
 
   defp exchange(request, context, deadline_ms, {kind, name, op, member}) do
     started = System.monotonic_time(:microsecond)
 
     result =
       Outbound.call(context, request,
-        upstream: upstream(kind, name, member),
+        upstream: Endpoint.upstream(kind, member),
         timeout_ms: deadline_ms
       )
 

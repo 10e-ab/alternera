@@ -151,6 +151,80 @@ on purpose, as a Fail step does, by setting the exchange property
 `AlterneraErrorType` (and optionally `AlterneraErrorMessage` and
 `AlterneraErrorStatus`).
 
+## As a schedule's source
+
+A [consume schedule](pipeline-schedules.md#consume-mode) can read
+messages a Camel route consumes: its source is `camel`, and its source
+settings name the host and the source.
+
+| Setting | |
+|---|---|
+| `host` | One of the tenant's Camel hosts. It must serve calls over HTTP (its label says **Recorded**). |
+| `source` | The source's name: the host's route that feeds it ends at `alternera:source:<name>`. |
+
+Whoever runs the proxy writes that route in the host's files. RabbitMQ is
+the broker a source supports today, through Camel's `spring-rabbitmq`
+component:
+
+```yaml
+- route:
+    id: orders.in
+    autoStartup: false
+    from:
+      uri: "spring-rabbitmq:default?queues=orders&acknowledgeMode=MANUAL&asyncConsumer=true&prefetchCount={{alternera:source:prefetch}}"
+      steps:
+        - to: "alternera:source:orders"
+```
+
+The route runs only while a schedule consumes it, so it says
+`autoStartup: false`. It must acknowledge by hand
+(`acknowledgeMode=MANUAL`) and consume asynchronously
+(`asyncConsumer=true`): otherwise RabbitMQ takes a message as done the
+moment it arrives, and opening the source fails, naming the setting.
+`{{alternera:source:prefetch}}` is how many messages RabbitMQ hands the
+host at once, filled from the schedule: its **Messages at once** plus its
+**Messages per poll** (or **Messages at once** again when that is blank).
+The rest wait in the queue, where the queue's own depth shows them. A
+route that writes its own number keeps it.
+
+The host keeps each message it received unanswered until the pipeline's
+run settles it: a 2xx acknowledges it, a failed run's retry puts it back
+on the queue after the retry time (the host waits, then RabbitMQ delivers
+it again at once), and a reject sends it to the queue's dead-letter
+exchange, or drops it when the queue has none. A message whose hold ran
+out goes back to the queue, and counts as delivered once more. When the
+schedule stops, or the host reloads its routes or restarts, every message
+the host holds goes back to the queue unanswered and is delivered again:
+a run may see a message twice, never lose one. So does everything the
+host holds when a message waits 20 minutes without the schedule taking
+it (the route's `alternera:source:<name>?maxParkedMs=` sets another
+time; keep it under RabbitMQ's 30-minute `consumer_timeout`), or when
+the schedule makes no call to the host for 5 minutes, as one that
+stopped without closing the source: the schedule opens the source again
+on its next poll.
+
+A source is one schedule's at a time. Another schedule that opens it
+while it is in use fails with `source_busy`, and keeps trying.
+
+A message whose body is UTF-8 text reaches the host's answer as text, so
+a recorded receive reads; other bytes travel as base64. The pipeline
+gets the same bytes either way.
+
+The pipeline gets each message's body as its request body, and its
+headers as the input `message`'s attributes, with what RabbitMQ says of
+the delivery beside them: `rabbitmq.exchange`, `rabbitmq.routing_key`,
+`rabbitmq.redelivered`, `rabbitmq.delivery_tag`, and the message's
+content type, correlation id, reply-to, type, app id and priority when
+it has them.
+
+The source's calls to the host (open, receive, settle, extend, close) are
+recorded as the schedule's **Record the source's calls** says
+([Seeing the source's calls](pipeline-schedules.md#seeing-the-sources-calls)),
+as exchanges to the host: a receive shows the messages as the host saw
+them, a settle every verdict. What passes between the host and RabbitMQ
+is not recorded. The calls are made as the plugin, not as the schedule's
+proxy user, so they do not count towards its usage plan.
+
 ## Try
 
 **Try** calls the route once with a sample for each input row, and a

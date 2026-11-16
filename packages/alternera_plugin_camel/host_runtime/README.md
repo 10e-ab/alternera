@@ -151,3 +151,53 @@ request carrying `Alternera-Host-Token` with the token in
 `ALTERNERA_HOST_TOKEN`, and the hello names the port. Over TLS the
 certificate and its key are PEM in `ALTERNERA_HOST_CERT` and
 `ALTERNERA_HOST_KEY`, minted by the proxy for this start.
+
+## Message sources
+
+A route that ends at `alternera:source:<name>` feeds a consume schedule's
+source (`Sources`, `SourceComponent`): its producer parks each exchange,
+uncompleted and unsettled at the broker, and the proxy pulls them over the
+HTTP channel with `POST /sources/<name>/open|receive|settle|extend|close`,
+JSON both ways (`HttpChannel`). The hello and a reload's catalogue name the
+sources (`"sources"`). A source needs an HTTP protocol.
+
+```yaml
+- route:
+    id: orders.in
+    autoStartup: false
+    from:
+      uri: "spring-rabbitmq:default?queues=orders&acknowledgeMode=MANUAL&asyncConsumer=true&prefetchCount={{alternera:source:prefetch}}"
+      steps:
+        - to: "alternera:source:orders"
+```
+
+The route starts at `open` and stops at `close`; one that starts on its
+own is stopped when the host starts. An open re-adds the route so that
+`{{alternera:source:prefetch}}` resolves to the schedule's number (Camel
+resolves a consumer URI's placeholders once, when it builds the route).
+Closing, reloading and stopping first complete every parked exchange
+without settling it, then stop the route: the closed channel gives the
+deliveries back to the broker at once, where stopping with them parked
+would wait Camel's shutdown timeout.
+
+A received delivery is requeued when its hold lapses (`extend` lengthens
+it). A `retry` waits its delay, then requeues. A settle of a delivery
+whose channel closed answers `gone`. Nothing never received is requeued
+one by one (each requeue counts towards a quorum queue's delivery
+limit): a session closes instead, giving everything back through its
+channel, when a delivery waited past `maxParkedMs` (an endpoint option,
+default 1200000, under RabbitMQ's 30-minute `consumer_timeout`) or when
+the proxy made no call on it for 5 minutes past its last hold.
+`maxParked` (default 1000) is the largest prefetch the route may take.
+An open names its owner, the schedule; another owner's open is refused
+`source_busy` while the session is in use. A message's body is `body`
+when it is UTF-8 text, else `body_base64`.
+
+Each component means something else by failing an exchange, so a source
+supports a component only through a `SourceKind`. `RabbitMqSource`
+(`spring-rabbitmq`) acks, nacks and requeues on the delivery's own
+channel, and refuses a route without `acknowledgeMode=MANUAL`,
+`asyncConsumer=true` and a `prefetchCount`. It compiles against
+`amqp-client` with `provided` scope: a host project brings it with
+`camel-spring-rabbitmq`. A native image needs RabbitMQ's metadata
+recorded first (not done yet).

@@ -268,8 +268,32 @@ defmodule AlterneraProxy.Pipelines.Schedules.Source do
       record_exchange: record_exchange(spec, plugin),
       time_left_ms: capabilities.max_wait_ms + @call_margin_ms
     }
+    |> with_max_messages(spec)
+    |> with_schedule_id(spec)
     |> with_trace(spec)
   end
+
+  # The most messages the runner holds at once: its runs in flight and one
+  # poll's worth waiting (`Consumer.poll_size/2`).
+  defp with_max_messages(context, %{max_parallel: parallel} = spec)
+       when is_integer(parallel) and parallel > 0 do
+    batch = Map.get(spec, :batch_size)
+
+    Map.put(
+      context,
+      :max_messages,
+      parallel + if(is_integer(batch) and batch > 0, do: batch, else: parallel)
+    )
+  end
+
+  defp with_max_messages(context, _spec), do: context
+
+  # Which schedule opens the source: a source a broker gives to one
+  # consumer at a time can refuse another schedule's open.
+  defp with_schedule_id(context, %{id: id}) when is_binary(id),
+    do: Map.put(context, :schedule_id, id)
+
+  defp with_schedule_id(context, _spec), do: context
 
   @doc """
   What of a source's calls the forward side records, for `spec`'s

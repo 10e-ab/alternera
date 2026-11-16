@@ -430,6 +430,123 @@ parameters; it is of access `:config`. A host failure is logged and answered as 
 `get_pipeline_guide` serves under `camel`, tells an agent to describe and
 check before it saves.
 
+[[camel-sources]]
+==== Camel as a message source
+
+The plugin offers a consume schedule's source (`source/0`,
+`Plugins.Camel.Source`, xref:index.adoc#schedule-sources[Message
+sources]): a route on one of the tenant's hosts whose consumer feeds the
+schedule. The route ends at `alternera:source:<name>`, the host runtime's
+own component (`SourceComponent`, registered with the `alternera`
+properties function before Camel builds the routes, in a `MainListener`'s
+`beforeConfigure`). Its producer is asynchronous and never completes the
+exchange itself: it parks it in `Sources`, unsettled at the broker, and
+returns, so an async consumer holds no thread for a parked delivery and
+the broker's prefetch bounds how many park. The proxy pulls them over the
+host's HTTP channel, `POST /sources/<name>/open|receive|settle|extend|close`
+(`HttpChannel.source`), JSON both ways; a host whose protocol is not one
+of `:http1`, `:http2`, `:https1`, `:https2` cannot be a source, and
+`open/2` says so as `invalid_config`, as it does for a host the tenant
+does not have. The hello and a reload's catalogue name the host's sources
+(`"sources"`), which the proxy does not read yet.
+
+A source's route runs only while a session is open. `Sources.scan` finds
+the routes whose outputs send to `alternera:source:` (a written route is
+never one) when Camel starts and after a reload, and stops any that
+started on its own. `open` holds `Sources`' route lock against a
+concurrent open or close and the runtime's read lock against a reload
+(`CamelRuntime.openSource`). The open names its `owner`, the schedule's
+id (the context's `schedule_id`): a source is one schedule's at a time,
+and while a session of another owner is in use, not expired as below,
+the open is refused `source_busy` (409), so two schedules on one source
+do not take it from each other on each reopen. Otherwise `open` closes
+the session already open and, when the route's consumer URI
+holds `{{alternera:source:prefetch}}`, removes the route and adds its
+definition again with the open's `prefetch` for the placeholder: Camel
+resolves a consumer URI's placeholders once, when it builds the route, and
+the same definition added again resolves them anew. Outside an open the
+function answers 1. The source's `prefetch` is the context's
+`max_messages`. `open` then refuses a consumer no `SourceKind` supports
+(`not_supported`), one whose `SourceKind.refusal` names a setting
+(`invalid_route`), read from the options as Camel set them on the endpoint
+(its `PropertyConfigurer`, `<scheme>-endpoint`) and from the URI's
+parameters when it has none or an option is unset, or whose prefetch is above the endpoint's `maxParked`
+(default 1000), starts the route and answers a random session id with
+the route, its component and its prefetch.
+
+A parked delivery waits until a receive takes it, then is held under a
+handle, `<session>:<n>`, until a settle or until its hold lapses. A
+receive waits up to its `wait_ms`, kept 1000 ms inside the call's
+deadline, for the first delivery and answers what is waiting then, up to
+`max`, with the counts parked and their bytes. Every 500 ms a sweep
+requeues a held delivery past its hold, which counts as a delivery as a
+lapsed SQS visibility timeout does, and drops one whose channel closed.
+Nothing never received is requeued one by one, because each requeue
+counts towards a quorum queue's `delivery-limit`: the sweep closes the
+whole session instead, as a close does (below), which counts nothing,
+when a waiting delivery is past the endpoint's `maxParkedMs` (default
+1 200 000, under RabbitMQ's 30-minute `consumer_timeout`), or when the
+session is idle: no open, receive, settle or extend for
+`Sources.SESSION_IDLE_MS` (300 000) and no hold it gave out runs longer,
+which is a schedule that stopped without closing it. The proxy's next
+call answers `unknown_session`. `ack` and `reject` settle at the broker
+and complete the exchange; `retry` keeps it, unsettled, for its delay,
+then requeues it (a delivery whose channel already closed is not kept);
+a settle of
+a handle the source no longer holds, or whose channel closed, answers
+`gone`, and one the broker refused `broker_failure`. `extend` sets a held
+delivery's hold anew from the call. A message carries its body as
+`body` when it is valid UTF-8, so a recorded receive reads, else as
+`body_base64`, the
+text headers as `CamelRuntime.answerHeaders` takes them and the
+component's facts as attributes, `receive_count` and `sent_at`.
+
+Close, a reload (`CamelRuntime.reload`, before it removes the routes) and
+the host's stop give back every parked, held and retrying delivery by
+completing its exchange unsettled, then stop the route: the stop closes
+the consumer's channel and the broker delivers them again at once. A stop
+with deliveries still parked would wait Camel's shutdown timeout (45 s by
+default) for them, and a requeue before the stop would have them
+delivered back to the consumer before it stops.
+
+Each component means something else by failing an exchange, so a source
+supports a component only through a `SourceKind`. `RabbitMqSource`
+(`spring-rabbitmq`) settles on the delivery's own channel and tag, the
+exchange's `CamelSpringRabbitmqChannel` property and
+`CamelSpringRabbitmqDeliveryTag` header: `basicAck`, `basicNack` without
+requeue (the queue's dead-letter exchange) and with it. It refuses a route
+without `acknowledgeMode=MANUAL` (with AUTO an async consumer acks a
+delivery on arrival, and a parked one is lost), without
+`asyncConsumer=true` (a sync consumer holds a listener thread per parked
+delivery, so only one parks) and without a `prefetchCount`. A delivery
+whose channel closed, because the broker's `consumer_timeout` closed it or
+the connection dropped, is redelivered by the broker while its old
+exchange may still be parked; the old one answers `gone`. Its `id` is the
+message id, `receive_count` the quorum queue's `x-delivery-count` plus one,
+else 2 when redelivered and 1 otherwise, `sent_at` its timestamp. The
+runtime compiles against `amqp-client` with `provided` scope.
+
+On the proxy, `open/2` checks the protocol, checks out a member
+(`Pool.checkout/2`, up to 30 s, so a pool at `min: 0` starts one) and
+keeps its process, port and token in the session: the deliveries are in
+that member's memory, so every later call goes to it. Each call claims the
+member (`Host.begin_http/1`, so a drain waits for it), checks that it
+still listens on the session's port (`Pool.listening?/3`) and goes through
+`Outbound.call/3` with the host as its upstream, the token in the
+upstream headers, as a Camel step's calls do: it is the plugin's call,
+made as no proxy user, and the schedule's `record_source_calls` records
+it. A member that is gone, or that started again (another port and
+token), answers `session_lost` without a call: a receive fails and the
+runner opens the source anew, and a settle or extend answers `gone` for
+each handle. A 409 `unknown_session` is `session_lost` too, a 409
+`source_busy` is `source_busy`; a 404 `unknown_source` or another 409 is
+`invalid_config`. The member's upstream and URL come from
+`PluginHosts.Endpoint` (`upstream/2`, `origin/5`, `scheme/1`), as a
+step's calls' do. `empty_receive?/2`
+reads a 2xx answer to a `…/receive` path whose `messages` is empty. The
+capabilities are a batch of 100, a 20 000 ms wait, a hold of at most
+25 minutes and `extend_hold`.
+
 [[camel-host-project]]
 The host's Java code is a library, `host_runtime`
 (`alterneraproxy:alternera-camel-host`, `mvn install` there): the

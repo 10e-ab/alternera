@@ -15,7 +15,7 @@
 # returns the moment the message lands — so a longer one costs nothing on a
 # healthy run.
 ExUnit.configure(
-  exclude: [:integration, :network, :assistant_eval, :elasticmq],
+  exclude: [:integration, :network, :assistant_eval, :elasticmq, :rabbitmq],
   assert_receive_timeout: 500
 )
 

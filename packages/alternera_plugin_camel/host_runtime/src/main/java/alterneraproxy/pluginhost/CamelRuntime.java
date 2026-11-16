@@ -57,15 +57,46 @@ final class CamelRuntime {
     private final WrittenRoutes written;
     // The secrets of the tenant variables the host's files read.
     private final Scrubber diskScrubber;
+    // The routes that end at alternera:source:<name>.
+    private final Sources sources;
 
-    private CamelRuntime(Main main, List<String> routes, WrittenGuard.Rules writtenRules, Scrubber diskScrubber) {
+    private CamelRuntime(Main main, List<String> routes, WrittenGuard.Rules writtenRules, Scrubber diskScrubber,
+            Sources sources) {
         this.main = main;
+        this.sources = sources;
         this.diskScrubber = diskScrubber;
         this.context = main.getCamelContext();
         this.producer = context.createProducerTemplate();
         this.routes = List.copyOf(routes);
         this.written = writtenRules == null ? null : new WrittenRoutes(context, writtenRules);
         this.operations = catalogue();
+        sources.attach(context);
+    }
+
+    /** The host's message sources ({@link Sources}). */
+    Sources sources() {
+        return sources;
+    }
+
+    /** Opens a source ({@link Sources#open}), with no reload running meanwhile. */
+    Map<String, Object> openSource(String name, int prefetch, String owner)
+            throws Sources.UnknownSource, Sources.Refused {
+        lock.readLock().lock();
+        try {
+            return sources.open(name, prefetch, owner);
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    /** Closes a source's session ({@link Sources#close}), with no reload running meanwhile. */
+    void closeSource(String name, String session) throws Sources.UnknownSource {
+        lock.readLock().lock();
+        try {
+            sources.close(name, session);
+        } finally {
+            lock.readLock().unlock();
+        }
     }
 
     /** Whether the host takes routes the proxy writes ({@link WrittenRoutes}). */
@@ -197,6 +228,9 @@ final class CamelRuntime {
             ModelCamelContext model = (ModelCamelContext) context;
             List<RouteDefinition> previous = new ArrayList<>(model.getRouteDefinitions());
             previous.removeIf(definition -> WrittenRoutes.GROUP.equals(definition.getGroup()));
+            // A source's parked deliveries go back first: stopping its
+            // route with them parked waits Camel's shutdown timeout.
+            sources.closeAll("reloaded");
             removeAll();
             if (written != null) written.clear();
             try {
@@ -210,14 +244,17 @@ final class CamelRuntime {
                 } catch (Exception again) {
                     System.err.println("plugin host: the old routes did not start again either: " + again);
                     operations = catalogue();
+                    sources.scan();
                     throw new ReloadFailed("the reloaded routes did not start (" + describe(e)
                             + "), and the old ones did not start again (" + describe(again) + ")", again);
                 }
                 operations = catalogue();
+                sources.scan();
                 throw new ReloadFailed("the reloaded routes did not start, so the routes are as they were: "
                         + describe(e), e);
             }
             operations = catalogue();
+            sources.scan();
             System.err.printf("plugin host: routes reloaded in %d ms, %d operation(s)%n",
                     (System.nanoTime() - started) / 1_000_000, operations.size());
             return operations();
@@ -292,7 +329,16 @@ final class CamelRuntime {
 
         CountDownLatch started = new CountDownLatch(1);
         Throwable[] failure = new Throwable[1];
+        Sources sources = new Sources();
         main.addMainListener(new MainListenerSupport() {
+            // Before the routes are built: their URIs name the component and
+            // may take the {{alternera:source:prefetch}} placeholder.
+            @Override
+            public void beforeConfigure(BaseMainSupport m) {
+                m.getCamelContext().addComponent(Sources.SCHEME, new SourceComponent(sources));
+                m.getCamelContext().getPropertiesComponent().addPropertiesFunction(sources.function());
+            }
+
             @Override
             public void afterStart(BaseMainSupport m) {
                 started.countDown();
@@ -312,7 +358,7 @@ final class CamelRuntime {
 
         if (!started.await(120, TimeUnit.SECONDS)) throw new IllegalStateException("Camel did not start in 120 s");
         if (failure[0] != null) throw new IllegalStateException("Camel failed to start", failure[0]);
-        return new CamelRuntime(main, routes, writtenRules, diskScrubber);
+        return new CamelRuntime(main, routes, writtenRules, diskScrubber, sources);
     }
 
     List<Map<String, Object>> operations() {
@@ -444,6 +490,9 @@ final class CamelRuntime {
     }
 
     void stop() {
+        // Given back before Camel stops their routes, as on a reload.
+        sources.closeAll("stopped");
+        sources.stop();
         try {
             main.stop();
         } catch (Throwable e) {

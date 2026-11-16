@@ -431,9 +431,15 @@ every `{{NAME}}` in the settings in the tenant's scope
 in the `reveal: true` fields, checks them (`Source.init/2`), reads the
 capabilities and calls `open/2` with a context of the tenant, the proxy
 user, the reveal keys, the plugin, `record_exchange` (`record_exchange/2`,
-below) and a
+below), a
 `time_left_ms` of the source's `max_wait_ms` plus 10 s, the time a call
-that names none takes, so a long poll's call outlasts its wait. A source
+that names none takes, so a long poll's call outlasts its wait, and
+`max_messages`, the most messages the runner holds at once:
+`max_parallel` plus `batch_size`, or `max_parallel` twice when
+`batch_size` is unset, for a source whose broker takes a prefetch (the
+Camel source, xref:plugins.adoc#camel-sources[Camel as a message source]),
+and `schedule_id`, the schedule's id, for a source that is one
+schedule's at a time (the Camel source again). A source
 runs outside any exchange: its calls have no parent, and a
 secret reference resolves only through `Plugin.Secret.reveal/3`.
 
@@ -462,7 +468,7 @@ context's `trace_id`, which `OutboundCall.context_fields/1` prefers to the
 exchange's), and a `pipeline_calls_send_traceparent: false` directive, so
 no `traceparent` reaches the broker; the Schedules tab's **Source calls**
 link filters the Monitor on that trace. An idle consumer long-polls every
-`max_wait_ms` (20 000 ms for SQS and Anypoint MQ), so `:all` writes
+`max_wait_ms` (20 000 ms for SQS, Anypoint MQ and Camel), so `:all` writes
 about 4 320 rows a day per schedule and `:messages` writes none while the queue
 is empty. The runner opens the source anew when `record_source_calls`
 changes (`opened_with/1`). A variable changed later reaches the source when it is opened

@@ -55,6 +55,10 @@ import org.msgpack.jackson.dataformat.MessagePackFactory;
  * (the hello stays JSON); {@code http1}, {@code http2}, {@code https1} or
  * {@code https2}, on a loopback port as well, see {@link HttpChannel}; the
  * hello names the port.
+ *
+ * <p>The hello and a reload's catalogue name the host's message sources,
+ * {@code "sources": [name, …]}: the routes that end at {@code
+ * alternera:source:<name>} ({@link Sources}).
  */
 public final class PluginHost {
     static final int PROTOCOL = 1;
@@ -205,6 +209,7 @@ public final class PluginHost {
         reply.put("v", PROTOCOL);
         reply.put("host", "camel");
         reply.set("ops", JSON.valueToTree(ops()));
+        reply.set("sources", JSON.valueToTree(camel.sources().names()));
         if (http != null) {
             Map<String, Object> endpoint = new LinkedHashMap<>();
             endpoint.put("port", http.port());
@@ -230,6 +235,7 @@ public final class PluginHost {
         try {
             camel.reload();
             catalogue.put("ops", ops());
+            catalogue.put("sources", camel.sources().names());
         } catch (CamelRuntime.ReloadFailed e) {
             System.err.println("plugin host: reload failed: " + e.getMessage());
             catalogue.put("error", Map.of("type", "reload_failed", "message", e.getMessage()));

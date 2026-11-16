@@ -106,6 +106,10 @@ defmodule AlterneraProxy.Plugins.Camel do
   @impl true
   def editor, do: AlterneraProxy.Plugins.Camel.Editor
 
+  @doc "The consume schedules' source: a route that ends at `alternera:source:<name>`."
+  @spec source() :: module()
+  def source, do: AlterneraProxy.Plugins.Camel.Source
+
   ## MCP tools: camel_check_route and camel_describe_host (`PluginHosts.StepTools`)
 
   @impl AlterneraProxy.Plugin.Provisional.Tools

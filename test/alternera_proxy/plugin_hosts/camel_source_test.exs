@@ -1,0 +1,532 @@
+defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
+  @moduledoc """
+  A Camel route as a consume schedule's source (`Plugins.Camel.Source`)
+  against a real RabbitMQ: a pool of the Camel package's plugin_host (built
+  with `mvn package`) whose route consumes a queue and ends at
+  `alternera:source:orders`, called through the SDK's source contract and
+  the forward side as a schedule's runner calls it.
+
+  Left out by default; with RabbitMQ on 127.0.0.1:5672 and its management
+  API on 15672 (`RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` for
+  others than the ones below):
+
+      docker run -d --rm --name alternera-rabbitmq -p 5672:5672 -p 15672:15672 \\
+        -e RABBITMQ_DEFAULT_USER=alternera -e RABBITMQ_DEFAULT_PASS=alternera \\
+        rabbitmq:4.1-management-alpine
+      mix test --only rabbitmq test/alternera_proxy/plugin_hosts/camel_source_test.exs
+
+  async: false — the hosts are configured through the application env.
+  """
+  use ExUnit.Case, async: false
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.CamelHostRun
+  alias AlterneraProxy.Pipelines.Schedules.Source, as: Schedules
+  alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
+  alias AlterneraProxy.PluginHosts
+  alias AlterneraProxy.PluginHosts.Host
+  alias AlterneraProxy.Plugins.Camel
+  alias AlterneraProxy.Plugins.Camel.HostSpec
+  alias AlterneraProxy.Plugins.Camel.Source
+  alias AlterneraProxy.TrafficRepo
+
+  @root Path.expand("../../../packages/alternera_plugin_camel/plugin_host", __DIR__)
+
+  if not HostSpec.built?(@root) do
+    @moduletag skip: "the Camel package's plugin_host is not built (mvn package)"
+  end
+
+  if reason = CamelHostRun.skip_reason(@root), do: @moduletag(skip: reason)
+
+  @moduletag :rabbitmq
+  @moduletag :tmp_dir
+  @moduletag timeout: 180_000
+
+  @capabilities Source.capabilities(nil)
+
+  setup_all do
+    {:ok, _apps} = Application.ensure_all_started(:inets)
+    :ok
+  end
+
+  setup %{tmp_dir: tmp_dir} do
+    checkout_proxy_repos!()
+    tenant = create_tenant(%{body_transformations_enabled: false})
+    queue = "alternera-test-#{System.unique_integer([:positive])}"
+    declare(queue)
+    on_exit(fn -> delete(queue) end)
+
+    File.write!(Path.join(tmp_dir, "source.yaml"), routes(queue))
+    previous = Application.get_env(:alternera_plugin_camel, :hosts)
+
+    entry = %{
+      name: "camel-source",
+      pool: %{min: 1, max: 1},
+      root: @root,
+      routes: ["file:" <> tmp_dir <> "/*.yaml"],
+      protocol: :http1,
+      log_path: Path.join(tmp_dir, "host.log"),
+      tenant: tenant.slug
+    }
+
+    Application.put_env(:alternera_plugin_camel, :hosts, [entry])
+    start_supervised!(PluginHosts.pool_child(Camel, CamelHostRun.entry(entry), tenant.id))
+
+    assert wait_until(fn ->
+             match?(
+               {:ok, [%{http_port: port}]} when is_integer(port),
+               CamelHostRun.status(Camel, "camel-source")
+             )
+           end),
+           "the host never served HTTP: #{inspect(CamelHostRun.status(Camel, "camel-source"))}"
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:alternera_plugin_camel, :hosts, previous),
+        else: Application.delete_env(:alternera_plugin_camel, :hosts)
+    end)
+
+    %{tenant: tenant, queue: queue, log: Path.join(tmp_dir, "host.log")}
+  end
+
+  defp routes(queue) do
+    """
+    - beans:
+        - name: rabbit
+          type: org.springframework.amqp.rabbit.connection.CachingConnectionFactory
+          properties:
+            host: "#{rabbit_host()}"
+            port: 5672
+            username: "#{user()}"
+            password: "#{password()}"
+    - route:
+        id: orders.in
+        autoStartup: false
+        from:
+          uri: "spring-rabbitmq:default?queues=#{queue}&autoDeclare=false&acknowledgeMode=MANUAL&asyncConsumer=true&prefetchCount={{alternera:source:prefetch}}&connectionFactory=#rabbit"
+          steps:
+            - to: "alternera:source:orders"
+    - route:
+        id: auto.in
+        autoStartup: false
+        from:
+          uri: "spring-rabbitmq:default?queues=#{queue}&autoDeclare=false&asyncConsumer=true&prefetchCount=5&connectionFactory=#rabbit"
+          steps:
+            - to: "alternera:source:auto"
+    - route:
+        id: brief.in
+        autoStartup: false
+        from:
+          uri: "spring-rabbitmq:default?queues=#{queue}&autoDeclare=false&acknowledgeMode=MANUAL&asyncConsumer=true&prefetchCount={{alternera:source:prefetch}}&connectionFactory=#rabbit"
+          steps:
+            - to: "alternera:source:brief?maxParkedMs=1000"
+    """
+  end
+
+  # A source opened as a schedule with `max_parallel` 2 and `batch_size` 1
+  # opens one: it may hold 3 messages at once.
+  defp open(ctx, source \\ "orders", spec \\ %{}) do
+    {:ok, opts} = Contract.init(Source, %{"host" => "camel-source", "source" => source})
+
+    spec =
+      Map.merge(
+        %{
+          id: Ecto.UUID.generate(),
+          tenant_id: ctx.tenant.id,
+          proxy_user_id: nil,
+          source: "camel",
+          source_settings: %{},
+          max_parallel: 2,
+          batch_size: 1,
+          record_source_calls: :off
+        },
+        spec
+      )
+
+    Contract.open(Source, opts, Schedules.context(spec, Camel, [], @capabilities))
+  end
+
+  # What receives bring until `max` came or one waited `wait_ms` for
+  # nothing: a receive answers once the first delivery is in.
+  defp receive_all(session, max, wait_ms \\ 3_000, hold_ms \\ 30_000, acc \\ []) do
+    {:ok, messages} = Contract.receive(Source, session, max - length(acc), wait_ms, hold_ms)
+    acc = acc ++ messages
+
+    if messages == [] or length(acc) >= max,
+      do: acc,
+      else: receive_all(session, max, min(wait_ms, 1_000), hold_ms, acc)
+  end
+
+  test "a receive brings the route's deliveries: as many as the schedule holds at once", ctx do
+    publish(ctx.queue, 1..10)
+    assert {:ok, session} = open(ctx)
+
+    messages = receive_all(session, 10)
+    assert length(messages) == 3
+
+    [first | _] = messages
+    assert first.id == "m1"
+    assert first.body == "msg 1"
+    assert first.receive_count == 1
+    assert first.attributes["rabbitmq.routing_key"] == ctx.queue
+    assert first.attributes["rabbitmq.redelivered"] == "false"
+    assert %DateTime{} = first.sent_at
+    assert first.attributes["origin"] == "test"
+
+    # Nothing more parks until one is settled: the prefetch holds them.
+    assert receive_all(session, 10, 500) == []
+
+    assert [{_, :ok}, {_, :ok}, {_, :ok}] =
+             Contract.settle(Source, session, Enum.map(messages, &{&1.handle, :ack}))
+
+    assert Enum.map(receive_all(session, 10), & &1.id) == ["m4", "m5", "m6"]
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "ack and reject and retry settle at the broker", ctx do
+    publish(ctx.queue, 1..3)
+    {:ok, session} = open(ctx)
+    [one, two, three] = receive_all(session, 3)
+
+    assert [{_, :ok}, {_, :ok}, {_, :ok}] =
+             Contract.settle(Source, session, [
+               {one.handle, :ack},
+               {two.handle, :reject},
+               {three.handle, {:retry, 300}}
+             ])
+
+    # The retry comes back after its delay, delivered again.
+    assert [again] = receive_all(session, 3, 5_000)
+    assert again.id == three.id
+    assert again.receive_count == 2
+    assert again.attributes["rabbitmq.redelivered"] == "true"
+
+    # The reject went to the dead-letter queue.
+    assert ["m2"] = get(ctx.queue <> ".dlq")
+
+    # A handle settled once is gone.
+    assert [{_, {:error, "gone", _}}] = Contract.settle(Source, session, [{one.handle, :ack}])
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "a lapsed hold goes back to the broker and an extended one does not", ctx do
+    publish(ctx.queue, 1..2)
+    {:ok, session} = open(ctx)
+    [one, two] = receive_all(session, 2, 3_000, 1_000)
+
+    assert [{_, :ok}] = Contract.extend(Source, session, [{two.handle, 10_000}])
+    Process.sleep(2_000)
+
+    assert [again] = receive_all(session, 3, 3_000)
+    assert again.id == one.id
+    assert again.receive_count == 2
+
+    assert [{_, :ok}, {_, {:error, "gone", _}}] =
+             Contract.settle(Source, session, [{two.handle, :ack}, {one.handle, :ack}])
+
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "a close gives back what the source holds and a reopened source gets it again", ctx do
+    publish(ctx.queue, 1..3)
+    {:ok, session} = open(ctx)
+    held = receive_all(session, 2)
+    assert length(held) == 2
+
+    :ok = Contract.close(Source, session, :test)
+
+    # The old session's receive and settle are refused.
+    assert {:error, "session_lost", _} = Contract.receive(Source, session, 1, 0, 1_000)
+
+    assert [{_, {:error, "gone", _}}] =
+             Contract.settle(Source, session, [{hd(held).handle, :ack}])
+
+    {:ok, session} = open(ctx)
+    ids = session |> receive_all(3) |> Enum.map(& &1.id) |> Enum.sort()
+    assert ids == ["m1", "m2", "m3"]
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "another schedule's open is refused while the source is in use and the same schedule's replaces it",
+       ctx do
+    publish(ctx.queue, 1..2)
+    id = Ecto.UUID.generate()
+    {:ok, session} = open(ctx, "orders", %{id: id})
+    assert [_, _] = receive_all(session, 2)
+
+    assert {:error, "source_busy", message} = open(ctx)
+    assert message =~ id
+
+    # The same schedule opening again (its runner reopening) takes it over,
+    # and what the old session held comes again.
+    {:ok, reopened} = open(ctx, "orders", %{id: id})
+    assert {:error, "session_lost", _} = Contract.receive(Source, session, 1, 0, 1_000)
+    assert ["m1", "m2"] = reopened |> receive_all(2) |> Enum.map(& &1.id) |> Enum.sort()
+    :ok = Contract.close(Source, reopened, :test)
+
+    # Closed, it is free for another.
+    {:ok, other} = open(ctx)
+    :ok = Contract.close(Source, other, :test)
+  end
+
+  test "a delivery that waits past maxParkedMs closes the session and comes again", ctx do
+    publish(ctx.queue, 1..1)
+    {:ok, session} = open(ctx, "brief")
+
+    # Parked at once (the prefetch), never received: the sweep closes the
+    # session rather than requeue it one by one.
+    Process.sleep(2_500)
+    assert {:error, "session_lost", _} = Contract.receive(Source, session, 1, 0, 1_000)
+
+    {:ok, session} = open(ctx)
+    assert [again] = receive_all(session, 1)
+    assert again.id == "m1"
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "a text body comes as it is and other bytes as they are", ctx do
+    publish(ctx.queue, 1..1)
+    publish_bytes(ctx.queue, "m2", <<0xFF, 0xFE, 0, 1, "ü"::utf8>>)
+    {:ok, session} = open(ctx)
+
+    assert [%{id: "m1", body: "msg 1"}, %{id: "m2", body: <<0xFF, 0xFE, 0, 1, "ü"::utf8>>}] =
+             session |> receive_all(2) |> Enum.sort_by(& &1.id)
+
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "a reload gives back what the source holds and its session is lost", ctx do
+    publish(ctx.queue, 1..2)
+    {:ok, session} = open(ctx)
+    held = receive_all(session, 2)
+    assert length(held) == 2
+
+    assert {:ok, _catalogue} = Host.reload(session.member.pid)
+
+    assert {:error, "session_lost", _} = Contract.receive(Source, session, 1, 0, 1_000)
+
+    assert [{_, {:error, "gone", _}}] =
+             Contract.settle(Source, session, [{hd(held).handle, :ack}])
+
+    {:ok, session} = open(ctx)
+    assert session |> receive_all(2) |> Enum.map(& &1.id) |> Enum.sort() == ["m1", "m2"]
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "a member that restarted loses the session and its deliveries come again", ctx do
+    publish(ctx.queue, 1..1)
+    {:ok, session} = open(ctx)
+    [held] = receive_all(session, 1)
+    old_port = session.member.port
+
+    :ok = Host.restart(session.member.pid)
+
+    assert wait_until(fn ->
+             match?(
+               {:ok, [%{status: :ready, http_port: port}]}
+               when is_integer(port) and port != old_port,
+               CamelHostRun.status(Camel, "camel-source")
+             )
+           end)
+
+    assert {:error, "session_lost", _} = Contract.receive(Source, session, 1, 0, 1_000)
+    assert [{_, {:error, "gone", _}}] = Contract.settle(Source, session, [{held.handle, :ack}])
+    :ok = Contract.close(Source, session, :test)
+
+    {:ok, session} = open(ctx)
+    assert [again] = receive_all(session, 1)
+    assert again.id == held.id
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  test "a route that acks on arrival is refused at open", ctx do
+    assert {:error, "invalid_config", message} = open(ctx, "auto")
+    assert message =~ "acknowledgeMode=MANUAL"
+  end
+
+  test "an unknown source and a host that is not the tenant's are refused at open", ctx do
+    assert {:error, "invalid_config", message} = open(ctx, "nope")
+    assert message =~ "alternera:source:nope"
+
+    {:ok, opts} = Contract.init(Source, %{"host" => "other", "source" => "orders"})
+
+    context =
+      Schedules.context(
+        %{tenant_id: ctx.tenant.id, proxy_user_id: nil, source: "camel", source_settings: %{}},
+        Camel,
+        [],
+        @capabilities
+      )
+
+    assert {:error, "invalid_config", "the tenant has no Camel host other"} =
+             Contract.open(Source, opts, context)
+  end
+
+  test "the calls are recorded in the schedule's trace with an empty receive left out at messages",
+       ctx do
+    publish(ctx.queue, 1..1)
+    schedule_id = Ecto.UUID.generate()
+    {:ok, session} = open(ctx, "orders", %{id: schedule_id, record_source_calls: :messages})
+
+    [message] = receive_all(session, 1)
+    assert receive_all(session, 1, 200) == []
+    [{_, :ok}] = Contract.settle(Source, session, [{message.handle, :ack}])
+    :ok = Contract.close(Source, session, :test)
+
+    paths = recorded_paths(ctx.tenant, Schedules.trace_id(schedule_id), 4)
+
+    assert paths == [
+             "/sources/orders/open",
+             "/sources/orders/receive",
+             "/sources/orders/settle",
+             "/sources/orders/close"
+           ]
+  end
+
+  test "empty_receive? tells a receive that brought nothing" do
+    request = %{
+      method: "POST",
+      url: "http://h.t.camel.internal:1/sources/orders/receive",
+      headers: []
+    }
+
+    assert Source.empty_receive?(request, %{
+             status: 200,
+             headers: [],
+             body: ~s({"messages":[],"parked":0})
+           })
+
+    refute Source.empty_receive?(request, %{status: 200, headers: [], body: ~s({"messages":[{}]})})
+
+    refute Source.empty_receive?(request, %{status: 409, headers: [], body: ~s({"messages":[]})})
+
+    refute Source.empty_receive?(
+             %{request | url: "http://h.t.camel.internal:1/sources/orders/settle"},
+             %{
+               status: 200,
+               headers: [],
+               body: ~s({"messages":[]})
+             }
+           )
+  end
+
+  ## The recording
+
+  defp recorded_paths(tenant, trace_id, count, attempts \\ 150) do
+    {:ok, %{rows: rows}} =
+      TrafficRepo.query(
+        "SELECT url FROM http_exchanges WHERE tenant_id = $1 AND trace_id = $2 ORDER BY requested_at",
+        [Ecto.UUID.dump!(tenant.id), Ecto.UUID.dump!(trace_id)]
+      )
+
+    paths = Enum.map(rows, fn [url] -> URI.parse(url).path end)
+
+    if length(paths) >= count or attempts == 0 do
+      paths
+    else
+      Process.sleep(20)
+      recorded_paths(tenant, trace_id, count, attempts - 1)
+    end
+  end
+
+  ## RabbitMQ's management API
+
+  defp rabbit_host, do: System.get_env("RABBITMQ_HOST", "127.0.0.1")
+  defp user, do: System.get_env("RABBITMQ_USER", "alternera")
+  defp password, do: System.get_env("RABBITMQ_PASSWORD", "alternera")
+
+  defp declare(queue) do
+    {201, _} = api(:put, "/api/queues/%2F/#{queue}.dlq", %{"durable" => true})
+
+    {201, _} =
+      api(:put, "/api/queues/%2F/#{queue}", %{
+        "durable" => true,
+        "arguments" => %{
+          "x-dead-letter-exchange" => "",
+          "x-dead-letter-routing-key" => queue <> ".dlq"
+        }
+      })
+  end
+
+  defp delete(queue) do
+    api(:delete, "/api/queues/%2F/#{queue}", nil)
+    api(:delete, "/api/queues/%2F/#{queue}.dlq", nil)
+  end
+
+  defp publish(queue, range) do
+    for i <- range do
+      {200, %{"routed" => true}} =
+        api(:post, "/api/exchanges/%2F/amq.default/publish", %{
+          "routing_key" => queue,
+          "payload" => "msg #{i}",
+          "payload_encoding" => "string",
+          "properties" => %{
+            "message_id" => "m#{i}",
+            "timestamp" => System.os_time(:second),
+            "headers" => %{"origin" => "test"}
+          }
+        })
+    end
+  end
+
+  defp publish_bytes(queue, id, bytes) do
+    {200, %{"routed" => true}} =
+      api(:post, "/api/exchanges/%2F/amq.default/publish", %{
+        "routing_key" => queue,
+        "payload" => Base.encode64(bytes),
+        "payload_encoding" => "base64",
+        "properties" => %{"message_id" => id}
+      })
+  end
+
+  # The ids of what `queue` holds, taken off it.
+  defp get(queue) do
+    {200, messages} =
+      api(:post, "/api/queues/%2F/#{queue}/get", %{
+        "count" => 50,
+        "ackmode" => "ack_requeue_false",
+        "encoding" => "auto"
+      })
+
+    Enum.map(messages, & &1["properties"]["message_id"])
+  end
+
+  defp api(method, path, body) do
+    url = String.to_charlist("http://#{rabbit_host()}:15672" <> path)
+    auth = ~c"Basic " ++ String.to_charlist(Base.encode64("#{user()}:#{password()}"))
+    headers = [{~c"authorization", auth}]
+
+    request =
+      if body,
+        do: {url, headers, ~c"application/json", Jason.encode!(body)},
+        else: {url, headers}
+
+    {:ok, {{_, status, _}, _headers, answer}} =
+      :httpc.request(method, request, [], body_format: :binary)
+
+    {status,
+     case Jason.decode(answer) do
+       {:ok, json} -> json
+       {:error, _} -> answer
+     end}
+  end
+
+  defp wait_until(fun, timeout \\ 60_000), do: wait_until(fun, now() + timeout, :deadline)
+
+  defp wait_until(fun, deadline, :deadline) do
+    cond do
+      fun.() ->
+        true
+
+      now() >= deadline ->
+        false
+
+      true ->
+        Process.sleep(25)
+        wait_until(fun, deadline, :deadline)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

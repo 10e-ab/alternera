@@ -79,6 +79,12 @@
       <groupId>org.apache.camel</groupId>
       <artifactId>camel-xslt</artifactId>
     </dependency>
+    <!-- RabbitMQ, the consumer of a message source (a route that ends at
+         alternera:source:<name>). -->
+    <dependency>
+      <groupId>org.apache.camel</groupId>
+      <artifactId>camel-spring-rabbitmq</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.zaxxer</groupId>
       <artifactId>HikariCP</artifactId>

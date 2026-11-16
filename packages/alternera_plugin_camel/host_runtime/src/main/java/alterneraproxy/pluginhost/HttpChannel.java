@@ -49,6 +49,10 @@ import org.apache.camel.Exchange;
  * answer's status says the outcome: 200 (or 204 for no body) with the
  * route's body and content type, else a JSON {@code {"error":{"type",
  * "message"}}}.
+ *
+ * <p>A consume schedule's source calls are {@code POST
+ * /sources/<name>/open|receive|settle|extend|close}, JSON both ways
+ * ({@link #source}, {@link Sources}).
  */
 final class HttpChannel {
     /** What each {@code ALTERNERA_HOST_PROTOCOL} that serves HTTP accepts. */
@@ -135,12 +139,13 @@ final class HttpChannel {
             error(response, 401, "unauthorized", "missing or wrong token");
             return;
         }
-        if (!path.startsWith("/ops/")) {
-            error(response, 404, "not_found", "calls are POST /ops/<operation>");
+        boolean source = path.startsWith("/sources/");
+        if (!path.startsWith("/ops/") && !source) {
+            error(response, 404, "not_found", "calls are POST /ops/<operation> or POST /sources/<name>/<verb>");
             return;
         }
         if (request.method() != HttpMethod.POST) {
-            error(response, 405, "method_not_allowed", "calls are POST /ops/<operation>");
+            error(response, 405, "method_not_allowed", "calls are POST /ops/<operation> or POST /sources/<name>/<verb>");
             return;
         }
 
@@ -165,7 +170,13 @@ final class HttpChannel {
             }
         });
         request.endHandler(ignored -> {
-            if (!refused.get()) run(context, response, new Call(op, definition, contentType, inputs, headers, properties, body.getBytes()), deadlineMs);
+            if (refused.get()) return;
+            if (source) {
+                run(context, response, () -> source(path.substring("/sources/".length()), body.getBytes(), deadlineMs), deadlineMs);
+            } else {
+                Call call = new Call(op, definition, contentType, inputs, headers, properties, body.getBytes());
+                run(context, response, () -> call(call), deadlineMs);
+            }
         });
     }
 
@@ -176,11 +187,22 @@ final class HttpChannel {
     private record Call(String op, String definition, String contentType, String inputs, String headers, String properties,
             byte[] body) {}
 
-    private void run(Context context, HttpServerResponse response, Call call, long deadlineMs) {
+    /** A call's work: its answer, or an exception {@link #run} maps to one. */
+    private interface Work {
+        Answer answer() throws Exception;
+    }
+
+    private void run(Context context, HttpServerResponse response, Work work, long deadlineMs) {
         FutureTask<Void> task = new FutureTask<>(() -> {
             Answer answer;
             try {
-                answer = call(call);
+                answer = work.answer();
+            } catch (Sources.UnknownSource e) {
+                answer = Answer.error(404, "unknown_source", e.getMessage());
+            } catch (Sources.UnknownSession e) {
+                answer = Answer.error(409, "unknown_session", e.getMessage());
+            } catch (Sources.Refused e) {
+                answer = Answer.error(409, e.type, e.getMessage());
             } catch (CamelRuntime.UnknownOperation e) {
                 answer = Answer.error(404, "unknown_op", e.getMessage());
             } catch (WrittenRoutes.UnknownDefinition e) {
@@ -257,6 +279,101 @@ final class HttpChannel {
         return Answer.of(exchange.getMessage().getBody(), exchange.getMessage().getHeader(Exchange.CONTENT_TYPE, String.class))
                 .with(scrubber.scrubHeaders(CamelRuntime.answerHeaders(exchange.getMessage())))
                 .traced(trace);
+    }
+
+    // What a receive's wait leaves of the call's deadline, for the answer.
+    private static final long RECEIVE_MARGIN_MS = 1_000;
+
+    /**
+     * A source call, {@code <name>/<verb>} with a JSON body:
+     *
+     * <ul>
+     * <li>{@code open} {@code {"prefetch", "owner"}} → {@code {"session",
+     *     "route", "component", "prefetch"}}, or 409 {@code source_busy}
+     *     while another owner's session is in use;
+     * <li>{@code receive} {@code {"session", "max", "wait_ms", "hold_ms"}}
+     *     → {@code {"messages": [{"id", "handle", "body" (UTF-8 text) or
+     *     "body_base64",
+     *     "attributes", "receive_count", "sent_at"}], "parked",
+     *     "parked_bytes"}}, waiting no longer than the call's deadline
+     *     allows;
+     * <li>{@code settle} {@code {"verdicts": [{"handle", "verdict":
+     *     "ack"|"reject"|"retry", "delay_ms"}]}} and {@code extend} {@code
+     *     {"holds": [{"handle", "hold_ms"}]}} → {@code {"results":
+     *     [{"handle", "ok": true} | {"handle", "error": {"type",
+     *     "message"}}]}}, in the order asked;
+     * <li>{@code close} {@code {"session"}} → 204.
+     * </ul>
+     */
+    private Answer source(String rest, byte[] body, long deadlineMs) throws Exception {
+        int slash = rest.lastIndexOf('/');
+        if (slash <= 0) throw new CamelRuntime.BadInput("a source call is POST /sources/<name>/<verb>");
+        String name = java.net.URLDecoder.decode(rest.substring(0, slash), StandardCharsets.UTF_8);
+        String verb = rest.substring(slash + 1);
+        Map<String, Object> request = sourceRequest(body);
+        Sources sources = camel.sources();
+        return switch (verb) {
+            case "open" -> Answer.of(camel.openSource(name, (int) number(request, "prefetch", 1),
+                    request.get("owner") instanceof String owner && !owner.isEmpty() ? owner : null), null);
+            case "receive" -> {
+                long wait = Math.max(0, Math.min(number(request, "wait_ms", 0), deadlineMs - RECEIVE_MARGIN_MS));
+                yield Answer.of(sources.receive(name, text(request, "session"),
+                        (int) Math.max(1, number(request, "max", 1)), wait, number(request, "hold_ms", 30_000)), null);
+            }
+            case "settle" -> Answer.of(Map.of("results", sources.settle(name, verdicts(request, "verdicts", "delay_ms"))), null);
+            case "extend" -> Answer.of(Map.of("results", sources.extend(name, verdicts(request, "holds", "hold_ms"))), null);
+            case "close" -> {
+                camel.closeSource(name, text(request, "session"));
+                yield new Answer(204, null, null, Map.of());
+            }
+            default -> throw new CamelRuntime.BadInput("a source's verbs are open, receive, settle, extend and close, not " + verb);
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> sourceRequest(byte[] body) throws CamelRuntime.BadInput {
+        if (body.length == 0) return Map.of();
+        try {
+            Object value = PluginHost.JSON.readValue(body, Object.class);
+            if (value instanceof Map<?, ?> map) return (Map<String, Object>) map;
+        } catch (Exception e) {
+            throw new CamelRuntime.BadInput("the body is not JSON: " + e.getMessage());
+        }
+        throw new CamelRuntime.BadInput("the body is not a JSON object");
+    }
+
+    private static long number(Map<String, Object> request, String key, long fallback) throws CamelRuntime.BadInput {
+        Object value = request.get(key);
+        if (value == null) return fallback;
+        if (value instanceof Number number) return number.longValue();
+        throw new CamelRuntime.BadInput(key + " is not a number");
+    }
+
+    private static String text(Map<String, Object> request, String key) throws CamelRuntime.BadInput {
+        Object value = request.get(key);
+        if (value instanceof String text && !text.isEmpty()) return text;
+        throw new CamelRuntime.BadInput(key + " is required");
+    }
+
+    // A settle's verdicts or an extend's holds: `ms` is the delay or the hold.
+    private static List<Sources.Verdict> verdicts(Map<String, Object> request, String key, String ms)
+            throws CamelRuntime.BadInput {
+        if (!(request.get(key) instanceof List<?> entries)) throw new CamelRuntime.BadInput(key + " is a list");
+        List<Sources.Verdict> verdicts = new java.util.ArrayList<>();
+        for (Object entry : entries) {
+            if (!(entry instanceof Map<?, ?> map) || !(map.get("handle") instanceof String handle)) {
+                throw new CamelRuntime.BadInput("each of " + key + " has a handle");
+            }
+            Object verdict = map.get("verdict");
+            String kind = key.equals("holds") ? "extend" : verdict instanceof String text ? text : "";
+            if (!key.equals("holds") && !List.of("ack", "reject", "retry").contains(kind)) {
+                throw new CamelRuntime.BadInput("a verdict is ack, reject or retry, not " + verdict);
+            }
+            Object value = map.get(ms);
+            long millis = value instanceof Number number ? number.longValue() : 0;
+            verdicts.add(new Sources.Verdict(handle, kind, millis));
+        }
+        return verdicts;
     }
 
     /** One of the call's JSON-object headers, or none. */

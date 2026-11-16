@@ -77,5 +77,15 @@
       <artifactId>jackson-dataformat-msgpack</artifactId>
       <version>0.9.8</version>
     </dependency>
+    <!-- A RabbitMQ source settles on the delivery's own channel
+         (RabbitMqSource). Provided: the host project brings it with
+         camel-spring-rabbitmq, and a host without RabbitMQ never loads the
+         class that uses it. -->
+    <dependency>
+      <groupId>com.rabbitmq</groupId>
+      <artifactId>amqp-client</artifactId>
+      <version>5.31.0</version>
+      <scope>provided</scope>
+    </dependency>
   </dependencies>
 </project>
