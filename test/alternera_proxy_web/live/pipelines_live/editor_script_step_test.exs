@@ -65,6 +65,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
     |> Map.fetch!(side)
   end
 
+  defp eventually(check, tries \\ 100) do
+    cond do
+      check.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(20) && eventually(check, tries - 1)
+    end
+  end
+
   defp open(conn, pipeline, side \\ :request) do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_script(view, side)
@@ -552,8 +560,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
 
       view |> element("#pipeline-step-before-1-generate") |> render_click()
 
-      assert view |> element("#pipeline-step-before-1-generate-note") |> render() =~
-               "body transformations are off"
+      # The note comes back through the editor (two `send_update`s after
+      # the click), so it can land after the next render.
+      assert eventually(fn ->
+               has_element?(
+                 view,
+                 "#pipeline-step-before-1-generate-note",
+                 "body transformations are off"
+               )
+             end)
     end
 
     test "a new step in After starts from the response body: text passes through",
