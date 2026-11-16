@@ -93,6 +93,14 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user, definition: definition}
   end
 
+  # Flows open in Parallel, where the pipeline editor is drawn.
+  defp parallel!(ctx) do
+    Ash.update!(ctx.user, %{default_editor_layout: "parallel"},
+      action: :update_preferences,
+      actor: ctx.user
+    )
+  end
+
   defp mount_workbench(conn, key) do
     {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
     render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
@@ -201,12 +209,13 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
   end
 
   test "Create pipeline opens a new pipeline seeded for the operation", ctx do
+    parallel!(ctx)
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
 
     view |> element("#p0-api-definition-op-#{@post}-create-pipeline") |> render_click()
 
     assert [_definition, new] = tab_keys(view)
-    assert new =~ ~r/^pipeline:new:/
+    assert new =~ ~r/^pipeline-flow:new:/
     assert has_element?(view, "#p0-pipeline-editor-form")
     assert has_element?(view, "#p0-pipeline_host_pattern[value='#{@host}']")
   end
@@ -437,11 +446,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
   test "a pipeline's link opens its flow tab, whose editor has the API section", ctx do
     delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
 
-    # The flow opens in Parallel, where its editor is drawn.
-    Ash.update!(ctx.user, %{default_editor_layout: "parallel"},
-      action: :update_preferences,
-      actor: ctx.user
-    )
+    parallel!(ctx)
 
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
@@ -506,7 +511,8 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
       ])
 
     # Implements its one operation, in step; no Generate, no Add.
-    view = mount_workbench(ctx.conn, "pipeline:" <> get.id)
+    parallel!(ctx)
+    view = mount_workbench(ctx.conn, "pipeline-flow:" <> get.id)
     assert has_element?(view, "#p0-pipeline-editor-api")
 
     assert has_element?(
@@ -525,7 +531,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     refute has_element?(view, "#p0-pipeline-editor-api-add-#{ctx.definition.id}")
 
     # Cannot be added: why.
-    render_hook(view, "open", %{"item" => "pipeline:" <> health.id})
+    render_hook(view, "open", %{"item" => "pipeline-flow:" <> health.id})
 
     assert has_element?(
              view,
@@ -536,7 +542,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     refute has_element?(view, "#p0-pipeline-editor-api-new-definition")
 
     # Not in it: Add opens the definition's tab with the operation added.
-    render_hook(view, "open", %{"item" => "pipeline:" <> delete.id})
+    render_hook(view, "open", %{"item" => "pipeline-flow:" <> delete.id})
     assert has_element?(view, "#p0-pipeline-editor-api-addable-#{ctx.definition.id}")
     refute has_element?(view, "#p0-pipeline-editor-api-new-definition")
     view |> element("#p0-pipeline-editor-api-add-#{ctx.definition.id}") |> render_click()
@@ -548,7 +554,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     # Saved, Refresh reads the definition again: the pipeline implements it.
     view |> element("#wb-api-definition-save") |> render_click()
-    render_hook(view, "open", %{"item" => "pipeline:" <> delete.id})
+    render_hook(view, "open", %{"item" => "pipeline-flow:" <> delete.id})
     view |> element("#p0-pipeline-editor-api-refresh") |> render_click()
 
     assert has_element?(
@@ -563,7 +569,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     other =
       pipeline!(ctx, "Other", [method("GET"), template("/x")], %{host_pattern: "other.test"})
 
-    render_hook(view, "open", %{"item" => "pipeline:" <> other.id})
+    render_hook(view, "open", %{"item" => "pipeline-flow:" <> other.id})
     assert has_element?(view, "#p0-pipeline-editor-api-none")
 
     assert has_element?(
