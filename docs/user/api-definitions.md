@@ -165,6 +165,40 @@ the same way checks the body against a definition instead: against this
 one, the request body and responses count as **Same**, whatever either
 states; against another, as **Differs**, with a note naming it.
 
+Two more facts look at what the operation's **Pipelines** do themselves,
+not at the checks. Both go one way only: what the pipelines can do and the
+definition does not state is drift, while what the definition states and
+no step does is not, since the upstream may do it. The note under each
+fact has one line per finding and names the pipeline and step it comes
+from.
+
+- **Answers**: the statuses the pipelines' own **Respond** steps answer
+  with, anywhere in the flow or On error, and the status of each **Fail**
+  step that gives one, against the definition's responses. A status
+  counts as listed when the definition gives it, or its range, such as
+  `4XX`; `default` covers nothing. A status not listed is **Only in the
+  pipeline**. For a listed status, a Respond step **Differs** when its
+  content type is not one the response lists, when it sends a body where
+  the response has no content or none where it has some, or when its
+  body is JSON written out in full that does not match the response's
+  schema. A status or body built from a template, such as
+  `${error.status}`, cannot be known before the request: the note says so
+  and it is not compared. What the upstream answers is not read. A Fail
+  counts only when its status can reach the client: not when it is set
+  to go on, when a catch keeps its error, or when the On error it reaches
+  always answers with a status of its own (the catch's and On error's
+  own Respond steps are read instead).
+- **Parameters**: the query parameters and request headers the pipelines
+  read, in their match conditions, the conditions inside the flow, the
+  locations a step reads from, and a cache key's `${header.<name>}`,
+  against the parameters the operation declares, an API key from its
+  security schemes included. A parameter read but not declared is **Only
+  in the pipeline**. Headers that are not described as parameters, such
+  as `Authorization`, `Accept`, `Content-Type`, `Host` and the
+  `X-Forwarded-*` ones, are not compared. Where a step may read more than
+  can be named, such as a Script or a step reading every query
+  parameter, the note says so.
+
 Last, folded with their count, come the **Pipelines the definition does
 not describe**: pipelines that answer requests to the definition's hosts
 (and under its base path)

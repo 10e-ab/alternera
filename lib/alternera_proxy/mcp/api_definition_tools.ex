@@ -278,7 +278,12 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       The drift report of an API definition: per operation, the pipelines that
       handle it (the matcher on a made-up request), whether the link is
       one_to_one, covered or not_implemented, and its facts (path parameters,
-      request body, responses, name, summary, scopes): same names those both
+      request body, responses, name, summary, scopes, answers: the statuses,
+      content types and literal bodies the chain's Respond and Fail steps can
+      answer with, parameters: the query parameters and request headers its
+      steps read; for those two only what the chain does and the definition
+      does not state is drift, and the note says which step, one line per
+      finding): same names those both
       sides state alike, facts holds the others (differs, definition_only,
       pipeline_only, or same with a note) with both values. undocumented lists
       the pipelines under its hosts that no operation reaches, each with

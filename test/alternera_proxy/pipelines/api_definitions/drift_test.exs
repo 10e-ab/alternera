@@ -477,4 +477,343 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
                Enum.find(seeded.conditions, &(&1["type"] == "path"))
     end
   end
+
+  describe "what the chain answers" do
+    defp respond(id, settings), do: %{"id" => id, "plugin" => "respond", "settings" => settings}
+
+    defp get_order(responses),
+      do: %{"/orders/{id}" => put_in(@get_order, ["get", "responses"], responses)}
+
+    defp ok_response,
+      do: %{
+        "description" => "ok",
+        "content" => %{"application/json" => %{"schema" => %{"$ref" => "registry:shop/Order"}}}
+      }
+
+    defp answering!(ctx, steps, attrs \\ %{}) do
+      pipeline!(
+        ctx,
+        "Get order",
+        [method("GET"), template("/orders/{id}")],
+        Map.merge(%{implementation: steps}, attrs)
+      )
+    end
+
+    defp answers(ctx, paths) do
+      {:ok, report} = Drift.report(definition!(ctx, paths))
+      row = row(report, "GET /orders/{id}")
+      {row, fact(row, :answers)}
+    end
+
+    test "a literal status the definition does not list is drift", ctx do
+      answering!(ctx, [
+        respond("limit", %{"status" => 429, "body" => ""}),
+        respond("ok", %{
+          "status" => 200,
+          "content_type" => "application/json",
+          "body" => ~s({"id": 1})
+        })
+      ])
+
+      {row, answers} = answers(ctx, get_order(%{"200" => ok_response()}))
+
+      assert answers.status == :pipeline_only
+      assert answers.definition == ["200"]
+      assert answers.pipeline == ["200", "429"]
+      assert answers.note =~ "429 is not in the definition: the pipeline's Respond step limit"
+      assert row.drift?
+    end
+
+    test "a 4XX range covers the status", ctx do
+      answering!(ctx, [respond("limit", %{"status" => "429"})])
+
+      {row, answers} = answers(ctx, get_order(%{"4XX" => %{"description" => "client error"}}))
+
+      assert answers.status == :same
+      refute row.drift?
+    end
+
+    test "a wrapper's On error Respond counts, named in the note", ctx do
+      wrapper =
+        continue_pipeline!(ctx, "Errors", 10, %{
+          on_error: [respond("unavailable", %{"status" => 503})]
+        })
+
+      answering!(ctx, [respond("ok", %{"status" => 200, "body" => ""})])
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => %{"description" => "ok"}}))
+
+      assert answers.status == :pipeline_only
+
+      assert answers.note =~
+               "503 is not in the definition: pipeline #{wrapper.name}'s Respond step unavailable"
+    end
+
+    test "a templated status is computed, not compared", ctx do
+      answering!(ctx, [respond("ok", %{"status" => 200})], %{
+        on_error: [respond("error", %{"status" => "${error.status}"})]
+      })
+
+      {row, answers} = answers(ctx, get_order(%{"200" => %{"description" => "ok"}}))
+
+      assert answers.status == :same
+      assert "computed (${error.status})" in answers.pipeline
+      assert answers.note =~ "The status of the pipeline's Respond step error is computed"
+      refute row.drift?
+    end
+
+    test "a status only the definition lists is not drift", ctx do
+      answering!(ctx, [respond("ok", %{"status" => 200})])
+
+      {row, answers} =
+        answers(
+          ctx,
+          get_order(%{"200" => %{"description" => "ok"}, "404" => %{"description" => "gone"}})
+        )
+
+      assert answers.status == :same
+      assert answers.note =~ "No step answers 404"
+      refute row.drift?
+    end
+
+    test "a covered Respond's body and content type are checked against the response", ctx do
+      answering!(ctx, [
+        respond("wrong-body", %{
+          "status" => 200,
+          "content_type" => "application/json",
+          "body" => ~s({"name": "x"})
+        }),
+        respond("wrong-type", %{
+          "status" => 200,
+          "content_type" => "text/plain",
+          "body" => "ok"
+        }),
+        respond("templated", %{
+          "status" => 200,
+          "content_type" => "application/json",
+          "body" => ~s({"id": "${path.id}"})
+        })
+      ])
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => ok_response()}))
+
+      assert answers.status == :differs
+      assert answers.note =~ "Respond step wrong-body: the body does not match the schema"
+      assert answers.note =~ "Respond step wrong-type: Content-Type text/plain"
+
+      assert answers.note =~
+               "Not checked, its body is computed: the pipeline's Respond step templated"
+    end
+
+    test "a Fail's status counts, but not inside a try that catches it", ctx do
+      fail = fn id, status ->
+        %{"id" => id, "plugin" => "fail", "settings" => %{"type" => "gone", "status" => status}}
+      end
+
+      answering!(ctx, [
+        %{
+          "id" => "try-1",
+          "type" => "try",
+          "steps" => [fail.("caught", 410)],
+          "catches" => [
+            %{
+              "errors" => [],
+              "then" => "continue",
+              "steps" => [respond("ok", %{"status" => 200})]
+            }
+          ]
+        },
+        fail.("missing", 404)
+      ])
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => %{"description" => "ok"}}))
+
+      assert answers.status == :pipeline_only
+      assert answers.pipeline == ["200", "404"]
+      assert answers.note =~ "404 is not in the definition: the pipeline's Fail step missing"
+    end
+
+    test "a Fail counts past a catch that does not keep it, but not when it goes on", ctx do
+      fail = fn id, type, status ->
+        %{"id" => id, "plugin" => "fail", "settings" => %{"type" => type, "status" => status}}
+      end
+
+      wrap = fn id, step, handler ->
+        %{
+          "id" => id,
+          "type" => "try",
+          "steps" => [step],
+          "catches" => [Map.put(handler, "steps", [])]
+        }
+      end
+
+      answering!(ctx, [
+        wrap.("other-type", fail.("timeout-only", "gone", 410), %{
+          "errors" => ["timeout"],
+          "then" => "continue"
+        }),
+        wrap.("passes-on", fail.("propagated", "gone", 409), %{
+          "errors" => ["*"],
+          "then" => "propagate"
+        }),
+        Map.put(fail.("goes-on", "gone", 418), "on_error", "continue"),
+        respond("ok", %{"status" => 200})
+      ])
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => %{"description" => "ok"}}))
+
+      assert answers.pipeline == ["200", "409", "410"]
+    end
+
+    test "an On error that answers with its own status keeps a Fail's from the client", ctx do
+      fail = %{"id" => "missing", "plugin" => "fail", "settings" => %{"status" => 404}}
+
+      answering!(ctx, [fail, respond("ok", %{"status" => 200})], %{
+        on_error: [respond("error", %{"status" => 500})]
+      })
+
+      {_row, answers} =
+        answers(
+          ctx,
+          get_order(%{"200" => %{"description" => "ok"}, "500" => %{"description" => "error"}})
+        )
+
+      assert answers.status == :same
+      assert answers.pipeline == ["200", "500"]
+    end
+
+    test "a covered Respond's empty body, or a body against no content, differs", ctx do
+      answering!(ctx, [
+        respond("empty", %{
+          "status" => 200,
+          "content_type" => "application/json",
+          "body" => ""
+        }),
+        respond("unexpected", %{"status" => 204, "content_type" => "text/plain", "body" => "x"})
+      ])
+
+      {_row, answers} =
+        answers(
+          ctx,
+          get_order(%{"200" => ok_response(), "204" => %{"description" => "no content"}})
+        )
+
+      assert answers.status == :differs
+      assert answers.note =~ "200 from the pipeline's Respond step empty sends no body"
+      assert answers.note =~ "204 from the pipeline's Respond step unexpected sends a body"
+    end
+
+    test "a chain that only passes the upstream's answer on has no Answers fact", ctx do
+      pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => ok_response()}))
+
+      assert answers == nil
+    end
+  end
+
+  describe "what the chain reads" do
+    defp query(name), do: %{"type" => "query", "name" => name, "operator" => "exists"}
+
+    defp header(name),
+      do: %{"type" => "header", "name" => name, "operator" => "exists"}
+
+    defp choice(id, conditions),
+      do: %{
+        "id" => id,
+        "type" => "choice",
+        "branches" => [%{"when" => conditions, "steps" => []}],
+        "otherwise" => []
+      }
+
+    defp with_parameters(parameters),
+      do: %{"/orders/{id}" => update_in(@get_order, ["get", "parameters"], &(&1 ++ parameters))}
+
+    defp parameters(ctx, paths) do
+      {:ok, report} = Drift.report(definition!(ctx, paths))
+      row = row(report, "GET /orders/{id}")
+      {row, fact(row, :parameters)}
+    end
+
+    test "a query parameter or header a step reads that the definition does not declare is drift",
+         ctx do
+      wrapper =
+        continue_pipeline!(ctx, "Tenant", 10, %{
+          before: [choice("choice-1", [header("X-Tenant")])]
+        })
+
+      pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")], %{
+        before: [
+          choice("expand", [query("expand")]),
+          %{
+            "id" => "copy",
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [
+                %{
+                  "from" => %{"in" => "query", "name" => "page"},
+                  "to" => %{"in" => "request_headers", "name" => "X-Page"}
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      {row, parameters} =
+        parameters(
+          ctx,
+          with_parameters([
+            %{"name" => "page", "in" => "query"},
+            %{"name" => "limit", "in" => "query"}
+          ])
+        )
+
+      assert parameters.status == :pipeline_only
+      assert parameters.pipeline == ["header X-Tenant", "query expand", "query page"]
+      assert parameters.definition == ["query limit", "query page"]
+
+      assert parameters.note =~
+               "header X-Tenant is not in the definition: read by pipeline #{wrapper.name}'s step choice-1"
+
+      assert parameters.note =~
+               "query expand is not in the definition: read by the pipeline's step expand"
+
+      assert parameters.note =~ "No step reads query limit"
+      refute parameters.note =~ "X-Page"
+      assert row.drift?
+    end
+
+    test "declared parameters, an API key and standard headers are not drift", ctx do
+      pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")], %{
+        before: [
+          choice("reads", [header("x-api-key"), header("Authorization"), query("page")])
+        ]
+      })
+
+      paths = with_parameters([%{"name" => "page", "in" => "query"}])
+
+      {:ok, report} =
+        Drift.report(
+          definition!(ctx, paths, %{
+            document: %{
+              "openapi" => "3.1.0",
+              "info" => %{"title" => "Shop", "version" => "1"},
+              "paths" => paths,
+              "security" => [%{"key" => []}],
+              "components" => %{
+                "securitySchemes" => %{
+                  "key" => %{"type" => "apiKey", "in" => "header", "name" => "X-API-Key"}
+                }
+              }
+            }
+          })
+        )
+
+      parameters = fact(row(report, "GET /orders/{id}"), :parameters)
+
+      assert parameters.status == :same
+      assert parameters.pipeline == ["header x-api-key", "query page"]
+    end
+  end
 end

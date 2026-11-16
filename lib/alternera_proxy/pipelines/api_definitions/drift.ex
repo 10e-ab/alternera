@@ -32,7 +32,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     * `:security`: the scopes the operation's security requirements name
       against the pipeline's access scopes; it can only be applied to the
       definition (OpenAPI's any-of sets, sign-in methods per site and caller
-      conditions have no pipeline form).
+      conditions have no pipeline form);
+    * `:answers`: the statuses, content types and literal bodies the
+      chain's own Respond and Fail steps can answer with against the
+      operation's `responses` (`ApiDefinitions.Answers`);
+    * `:parameters`: the query parameters and request headers the chain's
+      steps read against the ones the operation declares
+      (`ApiDefinitions.Parameters`).
+
+  The last two are one-directional: what the chain can answer or reads
+  and the definition does not state is drift; what the definition states
+  and no step answers or reads is not, since the upstream may, and is
+  only a line of the fact's note.
 
   A fact is `:same`, `:differs`, `:definition_only` or `:pipeline_only`.
   A body or the responses that the chain's Validate API definition step
@@ -58,12 +69,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Answers
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Links
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Parameters
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SiteUpstream
 
   @type status :: :same | :differs | :definition_only | :pipeline_only
@@ -128,25 +142,51 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     contracts = Map.new(pipelines, &{&1.id, Contract.of(&1)})
     operations = if document, do: Operations.list(document), else: []
 
-    rows =
+    # The request goes to the base path's path; the row shows the
+    # operation as the document writes it.
+    links =
       Enum.map(operations, fn operation ->
-        # The request goes to the base path's path; the row shows the
-        # operation as the document writes it.
         request_operation = %{operation | path: BasePath.join(base_path, operation.path)}
-        link = Links.link(request_operation, host, pipelines, contracts, definition.tenant_id)
+
+        {operation,
+         Links.link(request_operation, host, pipelines, contracts, definition.tenant_id)}
+      end)
+
+    # What each chain's steps answer and read, once per chain: most
+    # operations share their wrappers, many their whole chain.
+    walked =
+      for {_operation, %{endpoint: %{}} = link} <- links,
+          ids = Enum.map(link.chain, & &1.id),
+          into: %{},
+          do: {ids, {Answers.of_chain(link.chain), Parameters.of_chain(link.chain)}}
+
+    lookup = schema_lookup(definition.tenant_id, side, walked)
+
+    rows =
+      Enum.map(links, fn {operation, link} ->
         endpoint = link.endpoint
 
         facts =
-          if endpoint,
-            do:
-              facts(
-                operation,
-                Map.fetch!(contracts, endpoint.id),
-                Contract.chain_sides(link.chain),
-                endpoint,
-                definition.name
-              ),
-            else: []
+          if endpoint do
+            {answers, reads} = Map.fetch!(walked, Enum.map(link.chain, & &1.id))
+
+            facts(
+              operation,
+              Map.fetch!(contracts, endpoint.id),
+              Contract.chain_sides(link.chain),
+              endpoint,
+              definition.name
+            ) ++
+              Enum.reject(
+                [
+                  Answers.fact(operation, answers, document, endpoint, lookup),
+                  Parameters.fact(operation, reads, endpoint)
+                ],
+                &is_nil/1
+              )
+          else
+            []
+          end
 
         %{
           operation: operation,
@@ -175,6 +215,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       undocumented: undocumented,
       addable: addable(side, document, undocumented, contracts, {hosts, base_path})
     }
+  end
+
+  # The registry a response schema refers to, as the side's steps read it,
+  # read at once (`SchemaRegistry.snapshot/2`), and only when an answer
+  # has a literal body to check against a schema.
+  defp schema_lookup(tenant_id, side, walked) do
+    if Enum.any?(walked, fn {_ids, {answers, _reads}} -> Answers.checks_body?(answers) end),
+      do: SchemaRegistry.snapshot(tenant_id, if(side == :live, do: :live, else: :newest)),
+      else: fn _name -> :error end
   end
 
   # What Add to the definition would do with each undocumented pipeline

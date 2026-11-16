@@ -11,6 +11,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Operations do
     * `responses`: `%{status => schema | nil}`, each status as the document
       keys it (`"200"`, `"4XX"`, `"default"`), the schema its JSON content
       gives;
+    * `response_content`: `%{status => %{media type => schema | nil}}`,
+      every media type each response's `content` lists, the schema as the
+      document writes it (a `$ref` in it not followed), `%{}` for a
+      response without content;
+    * `parameters`: the `query`, `header` and `cookie` parameters, the
+      path item's and the operation's, as `%{in: in, name: name}`, and
+      the `query` and `header` keys of the `apiKey` security schemes the
+      operation's requirements name (OpenAPI declares those there, not as
+      parameters);
     * `security`: the operation's `security`, else the document's, as a
       list of requirement objects, nil when neither says;
     * `operation_id`, `summary`, `tags`.
@@ -31,6 +40,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Operations do
           path_params: [String.t()],
           request_schema: map() | nil,
           responses: %{String.t() => map() | nil},
+          response_content: %{String.t() => %{String.t() => map() | nil}},
+          parameters: [%{in: String.t(), name: String.t()}],
           security: [map()] | nil
         }
 
@@ -60,6 +71,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Operations do
         path_params: path_params(document, item, operation),
         request_schema: request_schema(document, operation["requestBody"]),
         responses: responses(document, operation["responses"]),
+        response_content: response_content(document, operation["responses"]),
+        parameters:
+          parameters(document, item, operation) ++
+            api_key_parameters(document, security(operation, document)),
         security: security(operation, document)
       }
     end)
@@ -104,6 +119,57 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Operations do
   end
 
   defp responses(_document, _responses), do: %{}
+
+  defp response_content(document, %{} = responses) do
+    Map.new(responses, fn {status, response} ->
+      case follow(document, response) do
+        %{"content" => %{} = content} ->
+          {to_string(status),
+           Map.new(content, fn {type, media} ->
+             {to_string(type), if(is_map(media) and is_map(media["schema"]), do: media["schema"])}
+           end)}
+
+        _other ->
+          {to_string(status), %{}}
+      end
+    end)
+  end
+
+  defp response_content(_document, _responses), do: %{}
+
+  @places ~w(query header cookie)
+
+  # The operation's win by place and name, as OpenAPI says.
+  defp parameters(document, item, operation) do
+    (List.wrap(item["parameters"]) ++ List.wrap(operation["parameters"]))
+    |> Enum.map(&follow(document, &1))
+    |> Enum.filter(
+      &match?(%{"in" => place, "name" => name} when place in @places and is_binary(name), &1)
+    )
+    |> Enum.map(&%{in: &1["in"], name: &1["name"]})
+    |> Enum.uniq_by(&{&1.in, parameter_key(&1)})
+  end
+
+  defp api_key_parameters(document, requirements) when is_list(requirements) do
+    schemes =
+      case document do
+        %{"components" => %{"securitySchemes" => %{} = schemes}} -> schemes
+        _other -> %{}
+      end
+
+    for %{} = requirement <- requirements,
+        name <- Map.keys(requirement),
+        %{"type" => "apiKey", "in" => place, "name" => key} <- [follow(document, schemes[name])],
+        place in ["query", "header"] and is_binary(key),
+        uniq: true,
+        do: %{in: place, name: key}
+  end
+
+  defp api_key_parameters(_document, _requirements), do: []
+
+  # A header's name is matched in any case.
+  defp parameter_key(%{in: "header", name: name}), do: String.downcase(name)
+  defp parameter_key(%{name: name}), do: name
 
   defp json_schema(content) do
     content

@@ -27,7 +27,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       agreement, orange for a difference, as `ObservatoryLive.StatusColours`).
       The line opens and closes its details, closed until opened: the chain of pipelines, each opening its editor; the reasons
       a link only covers it; and the facts that differ, with their status,
-      values and notes, the ones that agree on request (a `:same` value
+      values and notes (a note keeps its lines: the Answers and Parameters
+      facts write one per finding), the ones that agree on request (a `:same` value
       once, across both columns). A value of words is cut to one line and
       unfolds on a click (`JS.toggle_class`). A not-implemented operation
       has Create pipeline on its line for writers, which opens a new
@@ -1760,13 +1761,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
               <%= if fact.status == :same do %>
                 <td colspan="2" class="align-top">
                   <.fact_value value={fact.definition} />
-                  <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">{fact.note}</p>
+                  <.fact_note note={fact.note} />
                 </td>
               <% else %>
                 <td class="align-top"><.fact_value value={fact.definition} /></td>
                 <td class="align-top">
                   <.fact_value value={fact.pipeline} />
-                  <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">{fact.note}</p>
+                  <.fact_note note={fact.note} />
                 </td>
               <% end %>
             </tr>
@@ -1791,6 +1792,18 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           do: "Hide the facts that agree",
           else: "Show the #{length(@same)} facts that agree"}
       </button>
+    </div>
+    """
+  end
+
+  attr :note, :string, default: nil
+
+  # A note, one paragraph per line: the Answers and Parameters facts write
+  # one line per finding.
+  defp fact_note(assigns) do
+    ~H"""
+    <div :if={@note} class="mt-1 space-y-0.5 text-gray-500 dark:text-gray-300">
+      <p :for={line <- String.split(@note, "\n")}>{line}</p>
     </div>
     """
   end

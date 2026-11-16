@@ -208,6 +208,31 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     refute has_element?(view, "#p0-api-definition-side")
   end
 
+  test "a fact's note shows each of its lines as a paragraph", ctx do
+    respond = fn id, status ->
+      %{"id" => id, "plugin" => "respond", "settings" => %{"status" => status}}
+    end
+
+    pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")], %{
+      implementation: [respond.("limit", 429), respond.("down", 503)]
+    })
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    get = "#p0-api-definition-op-#{@get}"
+    view |> element("#{get}-toggle") |> render_click()
+
+    lines =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#{get}-facts tr[data-fact=answers] p")
+      |> Enum.map(&LazyHTML.text/1)
+      |> Enum.map(&String.trim/1)
+
+    assert "429 is not in the definition: the pipeline's Respond step limit" in lines
+    assert "503 is not in the definition: the pipeline's Respond step down" in lines
+  end
+
   test "Create pipeline opens a new pipeline seeded for the operation", ctx do
     parallel!(ctx)
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
